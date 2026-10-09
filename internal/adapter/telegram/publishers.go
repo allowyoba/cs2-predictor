@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
@@ -344,6 +346,8 @@ type MatchResultPublisher struct {
 	// DM instead of posting it in the group. Empty falls back to the old
 	// in-group callback button.
 	botUsername string
+	// Crests is optional; see CrestEmojis.
+	Crests *CrestEmojis
 }
 
 func NewMatchResultPublisher(client *Client, chats chat.Repository, texts *Texts, botUsername string) *MatchResultPublisher {
@@ -368,6 +372,27 @@ func movementIndicator(rank int, previousRank *int, texts *Texts, locale common.
 	}
 }
 
+// teamNames labels both teams the way the poll that was settled labelled
+// them: crest emoji when there is one, else the flag the chat prefers.
+func (p *MatchResultPublisher) teamNames(ctx context.Context, n common.MatchResultNotification) (crestName, crestName) {
+	preferHLTV := false
+	if settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID}); err == nil && settings != nil {
+		preferHLTV = settings.PreferHLTVFlags && n.Game == string(competition.GameCS2)
+	}
+	return p.Crests.name(badgeTeam(n.FirstSide), n.FirstTeam, preferHLTV),
+		p.Crests.name(badgeTeam(n.SecondSide), n.SecondTeam, preferHLTV)
+}
+
+// badgeTeam rebuilds enough of a team to look its crest and flag up, or nil
+// when the payload named none.
+func badgeTeam(b common.TeamBadge) *competition.Team {
+	id, err := uuid.Parse(b.TeamID)
+	if err != nil {
+		return nil
+	}
+	return &competition.Team{ID: common.TeamID{Value: id}, Location: b.Location, HLTVLocation: b.HLTVLocation}
+}
+
 func (p *MatchResultPublisher) Publish(ctx context.Context, message common.OutboxMessage) error {
 	var n common.MatchResultNotification
 	if err := json.Unmarshal([]byte(message.Payload), &n); err != nil {
@@ -389,7 +414,8 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 	}
 	standingsText := strings.Join(lines, "\n")
 
-	title := fmt.Sprintf("%s %s %s", bold(escapeHTML(n.FirstTeam)), code(escapeHTML(n.Score)), bold(escapeHTML(n.SecondTeam)))
+	first, second := p.teamNames(ctx, n)
+	title := fmt.Sprintf("%s %s %s", bold(first.HTML()), code(escapeHTML(n.Score)), bold(second.HTML()))
 	var contextParts []string
 	contextParts = append(contextParts, escapeHTML(n.EventName))
 	if n.Stage != nil && *n.Stage != "" {

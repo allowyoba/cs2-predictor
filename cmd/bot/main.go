@@ -314,10 +314,13 @@ func run() error {
 		PublishedOutboxMaxRows:  cfg.Retention.PublishedOutboxMaxRows,
 	}
 
+	resultPublisher := telegram.NewMatchResultPublisher(telegramClient, chats, texts, *botUser.Username)
+	resultPublisher.Crests = crests
+
 	dispatcher := &app.OutboxDispatcher{
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
 		Publishers: []common.OutboxPublisher{
-			telegram.WithQuietHours(telegram.NewMatchResultPublisher(telegramClient, chats, texts, *botUser.Username), chats, clock),
+			telegram.WithQuietHours(resultPublisher, chats, clock),
 			// Quiet hours apply to the proactive, non-urgent messages a
 			// chat receives; see telegram/quiet_hours.go for what is
 			// deliberately left out of that list.
