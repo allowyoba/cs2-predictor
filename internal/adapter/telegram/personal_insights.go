@@ -13,8 +13,8 @@ import (
 
 // The private stats screens answer "how much have I scored". These answer
 // "how well am I doing, lately, and at what" — the questions people
-// actually compare notes on. Everything here is user-scoped across every
-// chat they play in, which is the one view a group leaderboard cannot
+// compare notes on. Everything here is user-scoped across every
+// chat they play in, which is the one view a group leaderboard can't
 // give them.
 
 // personalInsights resolves the vote-level repository. Like
@@ -35,8 +35,8 @@ func (h *UpdateHandler) personalInsights() (scoring.PersonalInsightsRepository, 
 //
 // Somebody who follows two games is keeping two separate records — reading
 // Dota 2 well says nothing about reading Counter-Strike — so a merged
-// number is not a summary, it is an average of two unrelated things. The
-// games are taken from what the person has actually predicted rather than
+// number isn't a summary, it is an average of two unrelated things. The
+// games are taken from what the person has predicted rather than
 // from any chat's settings, which is what keeps the picker free of rows
 // that would open on "no data yet".
 func (h *UpdateHandler) renderPersonalInsights(ctx context.Context, target replyTarget, userID common.UserID,
@@ -51,7 +51,7 @@ func (h *UpdateHandler) renderPersonalInsights(ctx context.Context, target reply
 	}
 	perGame := scoring.SplitByGame(predictions, h.Clock.Now())
 	perChat := scoring.SplitByChat(predictions, h.Clock.Now())
-	// A game or chat with nothing in it cannot be selected from the
+	// A game or chat with nothing in it can't be selected from the
 	// picker, so a stale button falls back to the overall view rather than
 	// an empty one.
 	if game != "" && !hasGame(perGame, game) {
@@ -205,7 +205,7 @@ func filterByChat(predictions []scoring.UserPrediction, chatID common.ChatID) []
 
 // insightsText renders "My Form" as a small visual profile card rather than
 // a flat list of labeled numbers: a headline accuracy bar, a win/loss form
-// guide in colored squares, a streak framed by how hot it actually is, the
+// guide in colored squares, a streak framed by how hot it is, the
 // 30-day trend (only when there's an earlier window to compare against —
 // see PersonalInsights.Trend), and a medal-ranked list of best-read teams.
 func (h *UpdateHandler) insightsText(insights scoring.PersonalInsights, locale common.LocaleCode,
@@ -269,7 +269,7 @@ func (h *UpdateHandler) insightsText(insights scoring.PersonalInsights, locale c
 }
 
 // perGameBreakdown lists one line per game on the combined view: which
-// records the numbers above are actually an average of. Nobody should have
+// records the numbers above are an average of. Nobody should have
 // to tap through to discover that the two halves disagree. Empty for
 // somebody who plays a single game, where the breakdown would repeat the
 // card it sits under.
@@ -321,7 +321,7 @@ func formGuide(form []bool) string {
 	return b.String()
 }
 
-// streakLine frames the current streak by how notable it actually is,
+// streakLine frames the current streak by how notable it is,
 // rather than reporting the same neutral "current streak: N" regardless of
 // whether N is 1 or 15 — the framing is part of what makes a personal
 // stats screen feel alive rather than like a spreadsheet cell.

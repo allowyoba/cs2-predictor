@@ -57,7 +57,7 @@ func (h *UpdateHandler) sendOnboardingStep(ctx context.Context, settings chat.Se
 // onboardingNeedsTournament reports whether this chat has just finished
 // picking its first game and has nothing to follow yet — the moment to
 // point at the tournament list rather than leave the room waiting for
-// polls that cannot come.
+// polls that can't come.
 func (h *UpdateHandler) onboardingNeedsTournament(ctx context.Context, settings chat.Settings) bool {
 	if len(settings.EnabledGames) != 1 {
 		return false

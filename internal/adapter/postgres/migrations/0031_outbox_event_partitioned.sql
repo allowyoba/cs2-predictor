@@ -1,15 +1,12 @@
 -- +goose Up
--- Partitions outbox_event by RANGE(occurred_at), one partition per UTC day
--- (see outbox_partitions.go and retention.go's maintainOutboxPartitions) —
--- dropping an old empty partition reclaims space instantly, no DELETE/VACUUM
--- needed. processed_telegram_update is NOT partitioned: its dedup relies on
--- a UNIQUE constraint on update_id alone, and Postgres requires a
--- partitioned table's unique constraints to include the partition key.
+-- Partition outbox_event by UTC day so old empty partitions can be dropped without
+-- deleting rows. The primary key is (id, occurred_at); updates carry both fields for
+-- partition pruning.
 --
--- PRIMARY KEY becomes (id, occurred_at) — id alone is a UUID (practically
--- unique anyway), and every UPDATE keyed on id now also carries occurred_at.
+-- Keep processed_telegram_update unpartitioned: its unique update_id must work across
+-- all dates.
 --
--- Forward-only: no rollback provided.
+-- This migration is forward-only.
 
 ALTER TABLE outbox_event RENAME TO outbox_event_pre_partition;
 ALTER TABLE outbox_event_pre_partition RENAME CONSTRAINT outbox_event_pkey TO outbox_event_pre_partition_pkey;

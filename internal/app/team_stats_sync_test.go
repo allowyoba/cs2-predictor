@@ -174,7 +174,7 @@ func TestTeamStatsSync_MissingGRIDDataForATeamIsNotAFailure(t *testing.T) {
 
 	store := newFakeEnrichmentStore()
 	sync := &TeamStatsSync{
-		// No forms configured — GRID simply has nothing for either team yet.
+		// No forms configured — GRID has nothing for either team yet.
 		TeamStats:     &fakeTeamStatsProvider{},
 		MatchStats:    &fakeMatchStatsProvider{},
 		Catalog:       &fakeTeamStatsCatalog{matches: []competition.Match{match}},

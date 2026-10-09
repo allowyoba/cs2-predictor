@@ -6,14 +6,8 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// helpView renders the command reference for the surface it was opened
-// from: a group is shown the commands that work in a group, a private chat
-// the ones that work there.
-//
-// It used to be one screen listing both, which meant half of it was always
-// about somewhere else — the single most common way a help screen stops
-// being read. The page also carries the one link people actually come
-// looking for next to "what are the commands": how points are scored.
+// helpView shows commands for the current chat type and links to the scoring rules.
+// Keep group-only commands out of private-chat help and vice versa.
 func (h *UpdateHandler) helpView(ctx context.Context, target replyTarget, locale common.LocaleCode, backData string, private bool) error {
 	key := "help.group"
 	if private {
@@ -27,7 +21,7 @@ func (h *UpdateHandler) helpView(ctx context.Context, target replyTarget, locale
 }
 
 // rulesTarget encodes where the rules screen should return to, so opening
-// the rules from help does not drop somebody back at a menu they did not
+// the rules from help doesn't drop somebody back at a menu they did not
 // come from.
 func rulesTarget(backData string) string {
 	if backData == "" {

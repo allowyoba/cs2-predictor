@@ -107,7 +107,7 @@ func TestMiniappHistory_FiltersByGameAndResult(t *testing.T) {
 		t.Fatalf("filters must compose, got %d", got)
 	}
 
-	// A filter the API does not know is refused rather than silently
+	// A filter the API doesn't know is refused rather than silently
 	// ignored: a screen showing everything while a chip says otherwise is
 	// worse than an error.
 	recorder := httptest.NewRecorder()

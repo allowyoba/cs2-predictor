@@ -1,0 +1,39 @@
+package postgres
+
+import (
+	"context"
+	"time"
+
+	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/platform/common"
+)
+
+func (r *ChatRepository) TrackMenu(ctx context.Context, message chat.MenuMessage) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO chat_menu_message(chat_id,message_id,locale,last_activity,created_at) VALUES ($1,$2,$3,$4,$4)
+ ON CONFLICT (chat_id,message_id) DO UPDATE SET last_activity = excluded.last_activity, locale = excluded.locale`, message.ChatID.Value, message.MessageID, message.Locale, message.LastActivity)
+	return err
+}
+func (r *ChatRepository) TouchMenu(ctx context.Context, chatID common.ChatID, messageID int64, now time.Time) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE chat_menu_message SET last_activity = $3 WHERE chat_id = $1 AND message_id = $2`, chatID.Value, messageID, now)
+	return err
+}
+func (r *ChatRepository) StaleMenus(ctx context.Context, before time.Time, limit int) ([]chat.MenuMessage, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT chat_id,message_id,locale,last_activity,created_at FROM chat_menu_message WHERE created_at < $1 ORDER BY created_at LIMIT $2`, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var messages []chat.MenuMessage
+	for rows.Next() {
+		var m chat.MenuMessage
+		if err := rows.Scan(&m.ChatID.Value, &m.MessageID, &m.Locale, &m.LastActivity, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		messages = append(messages, m)
+	}
+	return messages, rows.Err()
+}
+func (r *ChatRepository) ForgetMenu(ctx context.Context, message chat.MenuMessage) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `DELETE FROM chat_menu_message WHERE chat_id = $1 AND message_id = $2 AND last_activity = $3`, message.ChatID.Value, message.MessageID, message.LastActivity)
+	return err
+}

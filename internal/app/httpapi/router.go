@@ -46,7 +46,7 @@ type RouterDeps struct {
 
 	// MiniApp wires the authenticated half of the Mini App API — the
 	// endpoints about one person. Left zero, those routes answer 503
-	// rather than disappearing: a client that cannot tell "not deployed"
+	// rather than disappearing: a client that can't tell "not deployed"
 	// from "wrong URL" retries the wrong thing.
 	MiniApp MiniAppDeps
 
@@ -54,7 +54,7 @@ type RouterDeps struct {
 	// because it is a different repository in the composition root, and
 	// bundling them would make one nil turn both off.
 	MiniAppHistory MiniAppHistory
-	// MiniAppActive backs the two screens that are not about the past:
+	// MiniAppActive backs the two screens that aren't about the past:
 	// predictions still running, and medals per chat.
 	MiniAppActive MiniAppActive
 
@@ -119,6 +119,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 	mux.Handle("GET /api/miniapp/v1/me/history", instrument("miniapp_history", historyHandler(deps.MiniApp, deps.MiniAppHistory)))
 	mux.Handle("GET /api/miniapp/v1/me/results", instrument("miniapp_results", resultsHandler(deps.MiniApp)))
 	mux.Handle("GET /api/miniapp/v1/me/segments", instrument("miniapp_segments", segmentsHandler(deps.MiniApp, deps.MiniAppFacts)))
+	mux.Handle("POST /api/miniapp/v1/me/support/invoice", instrument("miniapp_donation_invoice", donationInvoiceHandler(deps.MiniApp)))
 	mux.Handle("GET /api/miniapp/v1/me/settings", instrument("miniapp_settings", settingsHandler(deps.MiniApp, deps.MiniAppSettings, deps.Switches)))
 	mux.Handle("PATCH /api/miniapp/v1/me/settings", instrument("miniapp_settings_patch", patchSettingsHandler(deps.MiniApp, deps.MiniAppSettings, deps.Switches)))
 	mux.Handle("PATCH /api/miniapp/v1/chats/{id}/settings", instrument("miniapp_chat_settings_patch", patchChatSettingsHandler(deps.MiniApp, deps.MiniAppSettings, deps.Switches, deps.MiniAppAuthz)))

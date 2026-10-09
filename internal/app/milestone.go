@@ -33,7 +33,7 @@ type MilestoneService struct {
 //
 // The count is read after the awards are stored, and the "before" is derived
 // by subtracting the exact scores just added — rather than reading the count
-// twice — so this cannot be thrown off by another settlement landing in
+// twice — so this can't be thrown off by another settlement landing in
 // between.
 func (s *MilestoneService) Record(ctx context.Context, chatID common.ChatID, names map[common.UserID]string,
 	awards []scoring.Award) {

@@ -158,7 +158,7 @@ func TestLogoMirror_RevalidatesWithoutDownloadingAgain(t *testing.T) {
 }
 
 // Somebody else's bytes are about to be served from our own origin, so
-// anything that is not plainly a small image is refused rather than stored.
+// anything that isn't plainly a small image is refused rather than stored.
 func TestLogoMirror_RefusesAnythingThatIsNotASmallImage(t *testing.T) {
 	cases := map[string]http.HandlerFunc{
 		"html pretending to be a crest": func(w http.ResponseWriter, _ *http.Request) {
@@ -209,7 +209,7 @@ func TestLogoMirror_MeasuresCrestsItAlreadyHasWithoutFetchingThem(t *testing.T) 
 	cache := &fakeLogoCache{unmeasured: []enrichment.TeamLogo{
 		{TeamID: white, Source: enrichment.SourceHLTV, ContentType: "image/png",
 			Bytes: crestPNG(t, color.NRGBA{R: 255, G: 255, B: 255, A: 255})},
-		// An SVG cannot be decoded, so it stays unrecorded rather than
+		// An SVG can't be decoded, so it stays unrecorded rather than
 		// being guessed at.
 		{TeamID: common.NewTeamID(), Source: enrichment.SourceHLTV, ContentType: "image/svg+xml",
 			Bytes: []byte("<svg xmlns='http://www.w3.org/2000/svg'/>")},

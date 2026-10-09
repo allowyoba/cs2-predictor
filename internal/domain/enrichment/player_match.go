@@ -11,7 +11,7 @@ import (
 // Doing it per team is what makes that safe. Nicknames collide across the
 // scene — there is more than one "Twista", and a global nickname match would
 // eventually pick the wrong one with no way to notice — but two people on the
-// same team do not share a nickname, so inside one roster a nickname is a key.
+// same team don't share a nickname, so inside one roster a nickname is a key.
 // This is the one advantage the player pipeline has over the team pipeline
 // (see team_match.go), and it is why players need no operator review queue:
 // within a roster the answer is either unambiguous or absent.
@@ -39,9 +39,9 @@ type PlayerMatch struct {
 }
 
 // NormalizeNickname lowercases and trims a nickname for comparison. Unlike
-// NormalizeTeamName it does not collapse internal whitespace differently or
+// NormalizeTeamName it doesn't collapse internal whitespace differently or
 // strip organisational words — a nickname is one token and every character in
-// it is meaningful ("dev1ce" is not "device").
+// it is meaningful ("dev1ce" isn't "device").
 func NormalizeNickname(nickname string) string {
 	return normalizePlayerName(nickname)
 }
@@ -76,7 +76,7 @@ func FuzzyNicknameScore(a, b string) int {
 //
 // Whatever is left over is returned as unmatched rather than forced onto the
 // nearest candidate: an unmatched nickname is usually a stand-in or a
-// transfer one feed has and the other has not caught up with, and inventing a
+// transfer one feed has and the other hasn't caught up with, and inventing a
 // mapping for it would attach somebody's subscription to the wrong person.
 func MatchRoster(candidates []RosterCandidate, externalNicknames []string) (matched []PlayerMatch, unmatched []string) {
 	takenCandidate := make([]bool, len(candidates))

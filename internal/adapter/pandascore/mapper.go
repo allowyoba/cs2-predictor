@@ -176,7 +176,7 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 			}
 		}
 	}
-	// PandaScore's own opponents[] order is not guaranteed stable across
+	// PandaScore's own opponents[] order isn't guaranteed stable across
 	// two fetches of the same match (confirmed in production — repeated
 	// incidents where a poll built from one fetch's order scored wrong
 	// against a later fetch's opposite order). Sorting by the teams' own
@@ -215,7 +215,7 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 		// indistinguishable from a genuine 0-map result. PandaScore's own
 		// results[] aggregate has been observed lagging status flipping to
 		// "finished" (most likely right after the deciding map of a BO3+),
-		// so require both entries to actually be present before trusting
+		// so require both entries to be present before trusting
 		// them; otherwise leave score unset, same as an unfinished match —
 		// the next sync tick re-fetches and, once the aggregate has caught
 		// up, settles correctly instead of locking in a wrong score forever.
@@ -316,7 +316,7 @@ func mapRoster(dto teamRosterDTO) competition.ProviderRoster {
 	}
 	for _, player := range dto.Players {
 		if strings.TrimSpace(player.Name) == "" {
-			// A player with no nickname cannot be searched for or followed,
+			// A player with no nickname can't be searched for or followed,
 			// and the nickname is what identifies them across feeds.
 			continue
 		}

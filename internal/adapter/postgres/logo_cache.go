@@ -17,13 +17,13 @@ import (
 
 var _ enrichment.TeamLogoCache = (*EnrichmentRepository)(nil)
 
-// PendingLogos lists the crests the mirror does not have, or has from a
+// PendingLogos lists the crests the mirror doesn't have, or has from a
 // URL the catalogue has since replaced.
 //
 // The two sources are unioned rather than queried separately so the
 // per-pass cap means "this many requests", not "this many per source" —
 // the cap exists to bound outbound traffic, and a cap that quietly doubles
-// is not a cap.
+// isn't a cap.
 func (r *EnrichmentRepository) PendingLogos(ctx context.Context, limit int) ([]enrichment.TeamLogoNeed, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -76,7 +76,7 @@ func (r *EnrichmentRepository) SaveLogo(ctx context.Context, logo enrichment.Tea
 }
 
 // StaleLogos finds crests worth re-asking about: a team with a match
-// starting inside the window whose picture has not been checked lately.
+// starting inside the window whose picture hasn't been checked lately.
 //
 // Ordered by how long it has been, so a pass always spends its budget on
 // whatever is most out of date rather than re-checking the same few rows.

@@ -461,7 +461,7 @@ func (h *UpdateHandler) chatTitleOrID(ctx context.Context, chatID common.ChatID)
 
 // acceptInvitation is the "✅ Accept" callback: re-validates the invitation
 // (it may have been used/revoked/expired since the accept screen was
-// rendered), checks the accepting user is actually a member of the target
+// rendered), checks the accepting user is a member of the target
 // chat, then atomically claims the invitation and appoints them.
 func (h *UpdateHandler) acceptInvitation(ctx context.Context, cb *CallbackQuery, target replyTarget, userID common.UserID, locale common.LocaleCode, token string) error {
 	if h.Invitations == nil {

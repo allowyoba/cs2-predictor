@@ -10,13 +10,7 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// TargetCrossSellNotification is the payload behind
-// "telegram.target-cross-sell-offer": a one-tap tournament-subscribe
-// prompt for a chat that follows a team/player now playing in event but
-// isn't subscribed to it. Rendering this into an actual Telegram message
-// with a subscribe/dismiss button is the remaining piece of the Telegram
-// adapter — this is the notification the outbox already carries once that
-// consumer exists.
+// TargetCrossSellNotification offers a tournament to a followed team or player.
 type TargetCrossSellNotification struct {
 	ChatID     int64  `json:"chatId"`
 	EventID    string `json:"eventId"`
@@ -26,11 +20,12 @@ type TargetCrossSellNotification struct {
 }
 
 // TargetCrossSellService implements requirement (b): when a team/player a
-// chat follows turns up in a tournament that chat has not subscribed to,
+// chat follows turns up in a tournament that chat hasn't subscribed to,
 // offer a one-tap subscribe — once per (chat, tournament), gated by the
 // same notification switchboard every other proactive message goes
 // through (ChatNotifyTargetCrossSell), never a parallel opt-in path.
 type TargetCrossSellService struct {
+	RunTx   TxRunner
 	Catalog competition.Catalog
 	Subs    subscription.Repository
 	Targets subscription.TargetRepository
@@ -129,7 +124,7 @@ func (s *TargetCrossSellService) offerToFollowersOf(ctx context.Context, kind su
 		return err
 	}
 	for _, sub := range subs {
-		if skip[sub.ChatID] {
+		if skip[sub.ChatID] || !sub.OffersTournaments() {
 			continue
 		}
 		if err := s.offerOne(ctx, sub, event); err != nil && s.log != nil {
@@ -145,13 +140,16 @@ func (s *TargetCrossSellService) offerOne(ctx context.Context, sub subscription.
 	if err != nil || !wanted {
 		return err
 	}
+	return inTransaction(ctx, s.RunTx, func(ctx context.Context) error { return s.queueOffer(ctx, sub, event) })
+}
+func (s *TargetCrossSellService) queueOffer(ctx context.Context, sub subscription.TargetSubscription, event competition.Event) error {
 	isNew, err := s.Offers.RecordOffer(ctx, subscription.CrossSellOffer{
 		ChatID: sub.ChatID, EventID: event.ID, Kind: sub.Kind, TargetID: sub.TargetID, OfferedAt: s.Clock.Now(),
 	})
 	if err != nil || !isNew {
 		return err
 	}
-	// The name the chat actually followed, not sub.TargetID — that is a
+	// The name the chat followed, not sub.TargetID — that is a
 	// UUID for a team, and it was being rendered straight into the message.
 	name := sub.TargetName
 	if name == "" {
@@ -169,7 +167,7 @@ func (s *TargetCrossSellService) offerOne(ctx context.Context, sub subscription.
 	return err
 }
 
-// teamsOf lists every distinct team actually playing across matches.
+// teamsOf lists every distinct team playing across matches.
 func teamsOf(matches []competition.Match) []common.TeamID {
 	seen := map[common.TeamID]bool{}
 	var out []common.TeamID

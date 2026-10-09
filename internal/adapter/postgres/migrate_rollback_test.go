@@ -18,7 +18,7 @@ import (
 // incident, which is the one moment there is no time to fix it.
 //
 // The cycle here is up → all the way down → up again, which catches the
-// three things that actually go wrong: a Down that does not parse, a Down
+// three things that go wrong: a Down that doesn't parse, a Down
 // that leaves an object behind and makes the second Up collide with it,
 // and a Down that drops something a later migration still depends on.
 func TestMigrations_RollBackAndReapplyCleanly(t *testing.T) {

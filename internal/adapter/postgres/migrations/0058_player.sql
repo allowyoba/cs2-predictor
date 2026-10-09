@@ -1,17 +1,9 @@
 -- +goose Up
--- Players, as their own entity rather than the free text they have been so
--- far.
+-- Give players a stable local identity so they can be followed and joined to matches.
+-- Nicknames alone aren't unique identifiers.
 --
--- Until now the only player data anywhere was team_ranking_player: HLTV's
--- reported roster, stored as nicknames keyed by (team, source, position).
--- That is enough to print a roster and nothing else — a nickname is not an
--- identity, so nothing could be followed, counted or joined to a match.
---
--- Two feeds name the same person differently: PandaScore by a numeric id
--- (with a nickname in "name"), HLTV by a nickname on a roster and nothing
--- else. So the canonical key is ours, and each feed's own key hangs off it
--- in player_identity — the same shape team_identity already uses for teams,
--- for the same reason.
+-- player_identity maps each provider's key to the local player, just as team_identity
+-- does for teams.
 CREATE TABLE player (
     id          uuid PRIMARY KEY,
     game_id     smallint     NOT NULL REFERENCES game (id),
@@ -42,8 +34,8 @@ CREATE TABLE player_identity (
 );
 
 -- Who is on a team right now, from the match provider's own roster. Replaced
--- as a set on every sync: a player who left is not on it any more, and a row
--- nothing overwrote is not the same as a row that is true (the rule
+-- as a set on every sync: a player who left isn't on it any more, and a row
+-- nothing overwrote isn't the same as a row that is true (the rule
 -- SaveRanking already follows for team_ranking_player).
 CREATE TABLE team_roster (
     team_id   uuid     NOT NULL REFERENCES team (id) ON DELETE CASCADE,

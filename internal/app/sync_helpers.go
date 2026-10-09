@@ -11,7 +11,7 @@ import (
 // guardedDispatch runs fn under a named cluster lock, logging (not
 // propagating) any error the lock itself returns — the same "best-effort,
 // log don't fail" shape every scheduled sync job in this package shares.
-// A lost lock race (someone else already running this job) is not an
+// A lost lock race (someone else already running this job) isn't an
 // error and is silently skipped, same as it always was.
 func guardedDispatch(ctx context.Context, lock common.ClusterLock, lockKey string, log *slog.Logger, jobName string, fn func(ctx context.Context)) {
 	_, err := lock.Execute(ctx, lockKey, func(ctx context.Context) error {

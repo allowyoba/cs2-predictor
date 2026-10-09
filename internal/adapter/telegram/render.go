@@ -59,7 +59,7 @@ func paginationRow(page, totalPages int, counter string, dataFor func(page int) 
 
 // managedScreenContext keeps the selected group visible on every screen
 // rendered inside the DM management panel. Group-chat rendering is left
-// unchanged. Screens that already carry the group header are not prefixed
+// unchanged. Screens that already carry the group header aren't prefixed
 // a second time.
 func managedScreenContext(target replyTarget, settings chat.Settings, text string) string {
 	if target.chatID == settings.ChatID || strings.HasPrefix(text, "🎮 ") {
@@ -86,7 +86,7 @@ func sendTarget(chatID common.ChatID, topicID *int64) replyTarget {
 
 // editTargetFromCallback builds a target that edits the message a callback
 // query's button was attached to — always in cb.Message.Chat, the chat that
-// message actually lives in, which is NOT necessarily the chat the tapped
+// message lives in, which is NOT necessarily the chat the tapped
 // action logically operates on: a DM admin session dispatches group-chat
 // callback data (settings:*, subscribe:*, ...) from inside a private chat,
 // so the message being edited lives in the DM even though settings.ChatID
@@ -103,7 +103,7 @@ func editTargetFromCallback(cb *CallbackQuery, fallbackChatID common.ChatID) rep
 
 // respond renders text (already HTML-escaped/formatted by the caller) and
 // an optional keyboard to target. Editing that fails because the message
-// simply can't be edited anymore (deleted, older than 48h, ...) falls back
+// can't be edited anymore (deleted, older than 48h, ...) falls back
 // to sending a new message rather than surfacing an error the user can't
 // act on; editing that fails because the content is byte-identical to what
 // is already there (a double-tap on the same button) is treated as success.
@@ -125,6 +125,7 @@ func (h *UpdateHandler) respond(ctx context.Context, target replyTarget, text st
 	}
 	_, err := h.Client.Call(ctx, "editMessageText", payload)
 	if err == nil {
+		h.touchMenu(ctx, target.chatID, *target.messageID)
 		return nil
 	}
 	var apiErr *APIError
@@ -162,7 +163,10 @@ func (h *UpdateHandler) send(ctx context.Context, chatID common.ChatID, text str
 	if topicID != nil {
 		payload["message_thread_id"] = *topicID
 	}
-	_, err := h.Client.Call(ctx, "sendMessage", payload)
+	raw, err := h.Client.Call(ctx, "sendMessage", payload)
+	if err == nil {
+		h.trackMenu(ctx, chatID, raw, keyboard)
+	}
 	return err
 }
 
@@ -203,7 +207,7 @@ func (h *UpdateHandler) backButton(locale common.LocaleCode, data string) Inline
 // A refusal used to be posted with no keyboard at all. Because a callback
 // edits the message it was tapped on, that replaced whatever screen the
 // person was looking at with a dead end: no buttons, nothing to go back
-// to, and the only escape a command typed from memory. Saying no is not a
+// to, and the only escape a command typed from memory. Saying no isn't a
 // reason to strand somebody.
 func (h *UpdateHandler) refuse(ctx context.Context, target replyTarget, locale common.LocaleCode, backData string) error {
 	if backData == "" {

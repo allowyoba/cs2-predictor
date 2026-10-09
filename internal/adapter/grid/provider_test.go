@@ -14,7 +14,7 @@ import (
 
 // fakeGRID serves both the Central Data (allSeries) and Series State
 // (seriesState) endpoints from fixtures, and records every request's raw
-// GraphQL body for assertions on what was actually sent (auth header,
+// GraphQL body for assertions on what was sent (auth header,
 // variables). GetTeamStats/GetHeadToHead issue seriesState lookups
 // concurrently (see collectSeriesResults), so every field the handler
 // mutates is guarded by mu rather than assumed single-goroutine.

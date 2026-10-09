@@ -28,7 +28,7 @@ type MiniAppLogos interface {
 //
 // Public, like the teams list it belongs to: a crest is a picture of a
 // logo, not somebody's data, and putting it behind a signed launch would
-// mean the page could not use a plain <img> tag.
+// mean the page couldn't use a plain <img> tag.
 func logoHandler(logos MiniAppLogos) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if logos == nil {

@@ -12,10 +12,10 @@ import (
 // TestZZZLiveCheck_RealLiquipedia hits the real LPDB v3 API. The transport
 // (URL, auth header, envelope) is confirmed against real client source
 // code, but exact-name lookups against a real PandaScore event name may
-// simply miss (Liquipedia's own tournament page naming rarely matches
+// miss (Liquipedia's own tournament page naming rarely matches
 // PandaScore's verbatim) — this is expected and not itself a bug; run this
 // once you have a real LIQUIPEDIA_API_KEY to sanity-check the transport
-// still works and see how often a real event name actually resolves.
+// still works and see how often a real event name resolves.
 // Skipped entirely otherwise, including in normal `go test ./...` (this
 // file is excluded by the "live" build tag).
 func TestZZZLiveCheck_RealLiquipedia(t *testing.T) {

@@ -26,7 +26,7 @@ run unattended for months.
   read well or badly), full history, awards, and a profile — one shared filter bar drives every screen. **Closed by
   default**; access is requested and granted per person, verified against Telegram's own launch signature (see
   `docs/miniapp/SECURITY.md`).
-- **Every notification is opt-in**, each with its own switch — nudges, recaps, digests, alerts, all silent until
+- **Notifications have individual switches** — chat membership alerts default to on; other notices are opt-in — nudges, recaps, digests and other alerts stay silent until
   asked for. Direct replies to something you just did (a poll result, an unsubscribe confirmation) are not
   switchable — a reply nobody receives is a broken command, not a quiet one.
 - **Personal stats**: current streak, best streak ever, form over the last 10 predictions, per-team accuracy, and a

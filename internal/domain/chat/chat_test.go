@@ -124,7 +124,7 @@ func TestHasPermission_AdminBypassesGrantedPermissions(t *testing.T) {
 	}
 }
 
-// A moderator only has the permissions actually granted to them — holding
+// A moderator only has the permissions granted to them — holding
 // one doesn't imply holding another.
 func TestHasPermission_MemberOnlyHasGrantedPermission(t *testing.T) {
 	svc := NewAuthorizationService(fakeRepo{moderator: true, permissions: []Permission{PermissionViewStats}}, fakeMembership{role: RoleMember})
@@ -141,7 +141,7 @@ func TestHasPermission_MemberOnlyHasGrantedPermission(t *testing.T) {
 }
 
 // A member flagged as moderator but currently LEFT/KICKED never passes,
-// mirroring CanManage's rule — the moderator flag alone is not enough.
+// mirroring CanManage's rule — the moderator flag alone isn't enough.
 func TestHasPermission_DeniedWithoutCurrentMembership(t *testing.T) {
 	svc := NewAuthorizationService(fakeRepo{moderator: true, permissions: []Permission{PermissionViewStats}}, fakeMembership{role: RoleLeft})
 	ok, err := svc.HasPermission(context.Background(), common.ChatID{Value: -1}, common.UserID{Value: 1}, PermissionViewStats)

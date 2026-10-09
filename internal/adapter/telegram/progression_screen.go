@@ -19,7 +19,7 @@ func (h *UpdateHandler) progressionRepo() (scoring.ProgressionRepository, error)
 
 // sendProgressionChart renders and uploads a rating-movement chart for
 // period. Whether it draws every participant or just the caller's own line
-// follows the exact same "personal vs. group" signal renderLeaderboard's
+// follows the same "personal vs. group" signal renderLeaderboard's
 // title already uses (target.chatID != settings.ChatID means this
 // particular render is happening in a DM, proxied from an admin managing
 // settings.ChatID from their own private chat) — a chart asked for from

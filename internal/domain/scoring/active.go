@@ -8,11 +8,11 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// Predictions that have not been settled yet.
+// Predictions that haven't been settled yet.
 //
 // Everything else in this package is about what already happened. This is
 // the other half of somebody's record: the polls they have answered whose
-// matches have not been played, which is what a person actually wants to
+// matches haven't been played, which is what a person wants to
 // see when they open the app on a match day.
 
 // ActivePrediction is one vote on a match still to come.
@@ -21,7 +21,7 @@ type ActivePrediction struct {
 	ChatTitle string
 	Game      competition.GameCode
 	EventName string
-	// ScheduledAt is nil for a match whose time the provider has not
+	// ScheduledAt is nil for a match whose time the provider hasn't
 	// published yet — a real state, not a missing value, and one the
 	// screen says out loud rather than guessing at.
 	ScheduledAt    *time.Time
@@ -43,9 +43,9 @@ const ActivePredictionsMax = 50
 // chat, and when.
 //
 // A bare count answers "how many medals do I have" and nothing else. The
-// question somebody actually has in front of a trophy shelf is which
+// question somebody has in front of a trophy shelf is which
 // tournament each one is for — a gold in a four-person chat's minor and a
-// gold in a Major are not the same object, and a number that adds them
+// gold in a Major aren't the same object, and a number that adds them
 // together describes neither.
 type EventMedal struct {
 	ChatID    common.ChatID
@@ -60,7 +60,7 @@ type EventMedal struct {
 // ActiveRepository reads the not-yet-settled half of somebody's record,
 // and the medals they have won per chat.
 type ActiveRepository interface {
-	// ActivePredictions lists this person's votes on matches that have not
+	// ActivePredictions lists this person's votes on matches that haven't
 	// been played yet, soonest first.
 	ActivePredictions(ctx context.Context, userID common.UserID, limit int) ([]ActivePrediction, error)
 	// UserMedals lists this person's tournament placings, newest first —

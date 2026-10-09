@@ -13,7 +13,7 @@ import (
 )
 
 // A chat following two games runs two contests at once, and one merged
-// table hides which one somebody is actually good at. These cover the
+// table hides which one somebody is good at. These cover the
 // filter that separates them — and, just as importantly, its absence where
 // it would be furniture.
 
@@ -38,7 +38,7 @@ func TestStatsGameFilter_AppearsOnlyForAChatFollowingSeveralGames(t *testing.T) 
 		t.Fatalf("expected 'all' plus one button per game, got %+v", row)
 	}
 	// An event is one game by definition; a filter there would be a
-	// control that cannot change anything.
+	// control that can't change anything.
 	if row := h.statsGameFilterRow(statsSettings(competition.GameCS2, competition.GameDota2),
 		scoring.ForEvent(common.NewEventID()), callback); row != nil {
 		t.Fatalf("expected no filter on an event board, got %+v", row)

@@ -84,7 +84,7 @@ func TestRun_CorrectsASwappedMatchAndResettles(t *testing.T) {
 	scheduledAt := time.Now().Add(-2 * time.Hour)
 
 	// The real result: TeamA won 2:1. The poll (below) is built under
-	// FirstTeam=A/SecondTeam=B, matching what actually got rendered to
+	// FirstTeam=A/SecondTeam=B, matching what got rendered to
 	// voters. But the persisted match — exactly like the incident — is
 	// saved under the SWAPPED labeling (FirstTeam=B/SecondTeam=A), which
 	// is what SynchronizeMatches would have stored right before settling.
@@ -180,7 +180,7 @@ func TestRun_CorrectsASwappedMatchAndResettles(t *testing.T) {
 		t.Fatalf("voter points after correction = %d, want %d (exact match)", voterPoints, format.ExactPoints())
 	}
 
-	// The corrected result must actually reach the chat, not just the DB —
+	// The corrected result must reach the chat, not just the DB —
 	// this is the "resend the corrected table" half of the incident.
 	pending, err := outbox.Pending(ctx, 10)
 	if err != nil {

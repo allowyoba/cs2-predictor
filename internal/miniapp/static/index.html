@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <meta name="theme-color" content="#07090E" />
-  <title>Predictor — Multi‑Game Analyst</title>
+  <title data-i18n="ui.predictor_multi_game_analyst">Predictor — Multi‑Game Analyst</title>
   <link rel="stylesheet" href="styles.css" />
   <script src="https://telegram.org/js/telegram-web-app.js?63"></script>
 </head>
@@ -13,10 +13,10 @@
     <header class="app-header">
       <div class="brand-lockup">
         <div class="brand-mark" aria-hidden="true"><span>P</span></div>
-        <div class="brand-copy"><strong>Predictor</strong><small>ANALYST HUB</small></div>
+        <div class="brand-copy"><strong>Predictor</strong><small data-i18n="ui.analyst_hub">ANALYST HUB</small></div>
       </div>
       <div class="header-actions">
-        <button class="profile-pill" data-go="profile" aria-label="Открыть профиль"><span id="profilePill">—</span></button>
+        <button class="profile-pill" data-go="profile" aria-label="Открыть профиль" data-i18n-aria-label="ui.open_profile"><span id="profilePill">—</span></button>
       </div>
     </header>
 
@@ -27,10 +27,10 @@
       Ряд с одним вариантом не рисуется: фильтр из одного пункта — мебель.
     -->
     <div class="filter-bar" id="filterBar" hidden>
-      <div class="filter-row" id="gameRailRow" aria-label="Дисциплина" hidden>
+      <div class="filter-row" id="gameRailRow" aria-label="Дисциплина" hidden data-i18n-aria-label="ui.game">
         <div class="game-rail" id="gameRail"></div>
       </div>
-      <div class="filter-row" id="chatRailRow" aria-label="Чат" hidden>
+      <div class="filter-row" id="chatRailRow" aria-label="Чат" hidden data-i18n-aria-label="ui.chat">
         <div class="chat-rail" id="chatRail"></div>
       </div>
     </div>
@@ -46,48 +46,48 @@
       -->
       <section class="screen is-active" data-screen="dashboard" aria-labelledby="dashboard-title">
         <div class="section-heading hero-heading">
-          <div><div class="eyebrow">ТЕКУЩАЯ ФОРМА</div><h1 id="dashboard-title">Форма аналитика</h1></div>
+          <div><div class="eyebrow" data-i18n="ui.current_form">ТЕКУЩАЯ ФОРМА</div><h1 id="dashboard-title" data-i18n="ui.analyst_form">Форма аналитика</h1></div>
         </div>
 
         <article class="performance-card">
           <div class="performance-top">
             <div class="metric-block">
-              <span class="metric-label">Точность</span>
+              <span class="metric-label" data-i18n="ui.accuracy_2">Точность</span>
               <div class="metric-value"><span id="accuracyValue">—</span><small>%</small></div>
-              <p id="accuracySub">нет завершённых прогнозов</p>
+              <p id="accuracySub" data-i18n="ui.no_settled_predictions">нет завершённых прогнозов</p>
             </div>
-            <div class="rank-orbit" id="formOrbit" aria-label="Форма за последние прогнозы" style="--form-fill:0%">
-              <div class="rank-orbit-inner"><small>FORM</small><strong id="formScore">—</strong></div>
+            <div class="rank-orbit" id="formOrbit" aria-label="Форма за последние прогнозы" style="--form-fill:0%" data-i18n-aria-label="ui.form_over_recent_predictions">
+              <div class="rank-orbit-inner"><small data-i18n="ui.form_2">FORM</small><strong id="formScore">—</strong></div>
             </div>
           </div>
           <div class="delta-row">
             <span class="delta" id="trendValue">—</span>
-            <span class="muted">к предыдущему окну</span>
+            <span class="muted" data-i18n="ui.against_the_previous_window">к предыдущему окну</span>
           </div>
-          <div class="form-strip" id="formStrip" aria-label="Последние результаты"></div>
+          <div class="form-strip" id="formStrip" aria-label="Последние результаты" data-i18n-aria-label="ui.recent_results"></div>
         </article>
 
-        <div class="quick-metrics" aria-label="Ключевые показатели">
-          <article><span>Серия</span><strong id="streakValue">—</strong><small>верных подряд</small></article>
-          <article><span>Лучшая серия</span><strong id="bestStreakValue">—</strong><small>за всё время</small></article>
-          <article><span>Прогнозов</span><strong id="sampleValue">—</strong><small>всего</small></article>
+        <div class="quick-metrics" aria-label="Ключевые показатели" data-i18n-aria-label="ui.key_metrics">
+          <article><span data-i18n="ui.streak">Серия</span><strong id="streakValue">—</strong><small data-i18n="ui.correct_in_a_row_2">верных подряд</small></article>
+          <article><span data-i18n="ui.best_streak_2">Лучшая серия</span><strong id="bestStreakValue">—</strong><small data-i18n="ui.all_time_2">за всё время</small></article>
+          <article><span data-i18n="ui.predictions_5">Прогнозов</span><strong id="sampleValue">—</strong><small data-i18n="ui.total_2">всего</small></article>
         </div>
 
         <section class="section-block">
-          <div class="section-title-row"><div><div class="eyebrow">СЕЙЧАС</div><h2>Активные прогнозы</h2></div><span class="sample-chip" id="activeCount"></span></div>
+          <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.now_2">СЕЙЧАС</div><h2 data-i18n="ui.active_predictions_2">Активные прогнозы</h2></div><span class="sample-chip" id="activeCount"></span></div>
           <div class="match-list" id="activeList"></div>
         </section>
 
         <section class="section-block">
-          <div class="section-title-row"><div><div class="eyebrow">ПОСЛЕДНИЕ</div><h2>Завершённые</h2></div><button class="text-action" data-go="history">Вся история</button></div>
+          <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.recent">ПОСЛЕДНИЕ</div><h2 data-i18n="ui.settled">Завершённые</h2></div><button class="text-action" data-go="history" data-i18n="ui.full_history">Вся история</button></div>
           <div class="match-list" id="recentMatches"></div>
         </section>
 
-        <button class="wide-link" data-go="analytics">Разбор по играм и командам <span>→</span></button>
+        <button class="wide-link" data-go="analytics" data-i18n="ui.breakdown_by_games_and_teams">Разбор по играм и командам <span>→</span></button>
       </section>
 
       <section class="screen" data-screen="analytics" aria-labelledby="analytics-title">
-        <div class="section-heading"><div><div class="eyebrow">АНАЛИТИКА · <span id="analyticsGameLabel">—</span></div><h1 id="analytics-title">Паттерны и сегменты</h1></div></div>
+        <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.analytics">АНАЛИТИКА · <span id="analyticsGameLabel">—</span></div><h1 id="analytics-title" data-i18n="ui.patterns_and_segments">Паттерны и сегменты</h1></div></div>
 
         <!--
           Не повторяет «Обзор»: точность, серия и тренд живут там. Здесь —
@@ -95,9 +95,9 @@
           выборка достаточна, чтобы процент что-то значил.
         -->
         <div class="analytics-overview" id="analyticsOverview" data-comparing="false">
-          <article><span>Дисциплин</span><strong id="analyticsGameCount">—</strong><small id="analyticsCoverage">нет данных</small></article>
-          <article><span>Сильнее всего</span><strong id="analyticsBest">—</strong><small id="analyticsBestNote">по вашим прогнозам</small></article>
-          <article><span>Слабее всего</span><strong id="analyticsWorst">—</strong><small id="analyticsWorstNote">есть что подтянуть</small></article>
+          <article><span data-i18n="ui.games">Дисциплин</span><strong id="analyticsGameCount">—</strong><small id="analyticsCoverage" data-i18n="ui.no_data">нет данных</small></article>
+          <article><span data-i18n="ui.strongest">Сильнее всего</span><strong id="analyticsBest">—</strong><small id="analyticsBestNote" data-i18n="ui.based_on_your_predictions">по вашим прогнозам</small></article>
+          <article><span data-i18n="ui.weakest">Слабее всего</span><strong id="analyticsWorst">—</strong><small id="analyticsWorstNote" data-i18n="ui.room_to_improve">есть что подтянуть</small></article>
         </div>
 
         <!--
@@ -107,8 +107,8 @@
         -->
         <section class="glass-card analytics-card">
           <div class="section-title-row compact-row">
-            <div><div class="eyebrow">ФОРМА</div><h2>Скользящая точность</h2></div>
-            <div class="window-switch" id="rollingWindow" role="group" aria-label="Размер окна"></div>
+            <div><div class="eyebrow" data-i18n="ui.form">ФОРМА</div><h2 data-i18n="ui.rolling_accuracy">Скользящая точность</h2></div>
+            <div class="window-switch" id="rollingWindow" role="group" aria-label="Размер окна" data-i18n-aria-label="ui.window_size"></div>
           </div>
           <div class="rolling-chart" id="rollingChart"></div>
           <div class="rolling-legend" id="rollingLegend"></div>
@@ -119,7 +119,7 @@
           и видно сразу, где именно всё пошло не так.
         -->
         <section class="glass-card analytics-card">
-          <div class="section-title-row compact-row"><div><div class="eyebrow">ПОСЛЕДОВАТЕЛЬНОСТЬ</div><h2>Серии</h2></div><span class="sample-chip" id="streakSummary"></span></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.sequence">ПОСЛЕДОВАТЕЛЬНОСТЬ</div><h2 data-i18n="ui.streaks">Серии</h2></div><span class="sample-chip" id="streakSummary"></span></div>
           <div class="streak-timeline" id="streakTimeline"></div>
         </section>
 
@@ -128,15 +128,15 @@
           зашли. Провальную неделю видно, не читая ни одной цифры.
         -->
         <section class="glass-card analytics-card">
-          <div class="section-title-row compact-row"><div><div class="eyebrow">ПО ДНЯМ</div><h2>Календарь</h2></div><span class="sample-chip" id="calendarSummary"></span></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.by_day">ПО ДНЯМ</div><h2 data-i18n="ui.calendar">Календарь</h2></div><span class="sample-chip" id="calendarSummary"></span></div>
           <div class="calendar" id="calendar"></div>
-          <div class="calendar-legend"><span>хуже</span><i class="cal-cell lvl-0"></i><i class="cal-cell lvl-1"></i><i class="cal-cell lvl-2"></i><i class="cal-cell lvl-3"></i><span>лучше</span></div>
+          <div class="calendar-legend"><span data-i18n="ui.worse">хуже</span><i class="cal-cell lvl-0"></i><i class="cal-cell lvl-1"></i><i class="cal-cell lvl-2"></i><i class="cal-cell lvl-3"></i><span data-i18n="ui.better">лучше</span></div>
         </section>
 
         <section class="glass-card analytics-card">
-          <div class="section-title-row compact-row"><div><div class="eyebrow">ДИСЦИПЛИНЫ</div><h2>Где результат стабильнее</h2></div><span class="sample-chip">по вашим прогнозам</span></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.games_2">ДИСЦИПЛИНЫ</div><h2 data-i18n="ui.where_results_are_more_consistent">Где результат стабильнее</h2></div><span class="sample-chip" data-i18n="ui.based_on_your_predictions">по вашим прогнозам</span></div>
           <div class="segment-list" id="analyticsGames"></div>
-          <div class="context-note">Сегменты считаются только по завершённым матчам с вашим прогнозом.</div>
+          <div class="context-note" data-i18n="ui.segments_include_only_finished_matches_with_your_prediction">Сегменты считаются только по завершённым матчам с вашим прогнозом.</div>
         </section>
 
         <!--
@@ -144,7 +144,7 @@
           показывает, что в одной игре вы растёте, а в другой падаете.
         -->
         <section class="glass-card analytics-card" id="crossGameCard" hidden>
-          <div class="section-title-row compact-row"><div><div class="eyebrow">ДИСЦИПЛИНЫ РЯДОМ</div><h2>Сравнение</h2></div></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.games_side_by_side">ДИСЦИПЛИНЫ РЯДОМ</div><h2 data-i18n="ui.comparison">Сравнение</h2></div></div>
           <div class="small-multiples" id="crossGame"></div>
         </section>
 
@@ -154,9 +154,9 @@
           не видно, а на двух видно сразу.
         -->
         <section class="glass-card analytics-card">
-          <div class="section-title-row compact-row"><div><div class="eyebrow">НАДЁЖНОСТЬ</div><h2>Точность и выборка</h2></div></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.reliability">НАДЁЖНОСТЬ</div><h2 data-i18n="ui.accuracy_and_sample_size">Точность и выборка</h2></div></div>
           <div class="scatter" id="teamScatter"></div>
-          <p class="legal-note">По горизонтали — сколько прогнозов по команде, по вертикали — точность. Чем правее точка, тем больше её проценту можно верить.</p>
+          <p class="legal-note" data-i18n="ui.horizontal_prediction_count_for_a_team_vertical_accuracy_points_farther_">По горизонтали — сколько прогнозов по команде, по вертикали — точность. Чем правее точка, тем больше её проценту можно верить.</p>
         </section>
 
         <!--
@@ -164,7 +164,7 @@
           из направлений само по себе не ошибка — это наблюдение.
         -->
         <section class="glass-card analytics-card" id="biasCard" hidden>
-          <div class="section-title-row compact-row"><div><div class="eyebrow">ПРЕДПОЧТЕНИЯ</div><h2>Кого выбираете чаще, чем они выигрывают</h2></div></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.preferences">ПРЕДПОЧТЕНИЯ</div><h2 data-i18n="ui.teams_you_pick_more_often_than_they_win">Кого выбираете чаще, чем они выигрывают</h2></div></div>
           <div class="bias-list" id="teamBias"></div>
         </section>
 
@@ -174,7 +174,7 @@
           подписью.
         -->
         <section class="glass-card analytics-card" id="heatmapCard" hidden>
-          <div class="section-title-row compact-row"><div><div class="eyebrow">ФОРМАТ И СТАДИЯ</div><h2>Где вы точнее</h2></div></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.format_and_stage">ФОРМАТ И СТАДИЯ</div><h2 data-i18n="ui.where_you_re_more_accurate">Где вы точнее</h2></div></div>
           <div class="heatmap" id="heatmap"></div>
         </section>
 
@@ -184,9 +184,9 @@
           матче, а не диагноз.
         -->
         <section class="glass-card analytics-card" id="mistakesCard" hidden>
-          <div class="section-title-row compact-row"><div><div class="eyebrow">ОШИБКИ</div><h2>Что у них общего</h2></div><span class="sample-chip" id="mistakeTotal"></span></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.errors_3">ОШИБКИ</div><h2 data-i18n="ui.what_they_have_in_common">Что у них общего</h2></div><span class="sample-chip" id="mistakeTotal"></span></div>
           <div class="mistake-list" id="mistakes"></div>
-          <p class="legal-note">Один прогноз может попасть сразу в несколько строк, поэтому сумма больше числа ошибок.</p>
+          <p class="legal-note" data-i18n="ui.a_prediction_can_appear_in_several_rows_so_the_total_can_exceed_the_erro">Один прогноз может попасть сразу в несколько строк, поэтому сумма больше числа ошибок.</p>
         </section>
 
         <!--
@@ -195,7 +195,7 @@
           вся она — и экран говорит об этом прямо.
         -->
         <section class="glass-card analytics-card" id="opponentsCard" hidden>
-          <div class="section-title-row compact-row"><div><div class="eyebrow">СИЛА СОПЕРНИКА</div><h2>Какие матчи читаете</h2></div><span class="sample-chip" id="opponentCoverage"></span></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.opponent_strength">СИЛА СОПЕРНИКА</div><h2 data-i18n="ui.which_matches_you_read_well">Какие матчи читаете</h2></div><span class="sample-chip" id="opponentCoverage"></span></div>
           <div class="opponent-list" id="opponents"></div>
         </section>
 
@@ -205,21 +205,21 @@
           уверенность до матча, а бот спрашивает счёт.
         -->
         <section class="glass-card analytics-card" id="fingerprintCard" hidden>
-          <div class="section-title-row compact-row"><div><div class="eyebrow">ПОРТРЕТ</div><h2>Как вы прогнозируете</h2></div></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.portrait">ПОРТРЕТ</div><h2 data-i18n="ui.how_you_predict">Как вы прогнозируете</h2></div></div>
           <div class="fingerprint" id="fingerprint"></div>
-          <p class="legal-note">Пятой оси — насколько точно вы оцениваете собственную уверенность — здесь нет: для неё нужно называть вероятность до матча, а бот спрашивает счёт.</p>
+          <p class="legal-note" data-i18n="ui.there_s_no_confidence_axis_here_it_needs_a_probability_stated_before_the">Пятой оси — насколько точно вы оцениваете собственную уверенность — здесь нет: для неё нужно называть вероятность до матча, а бот спрашивает счёт.</p>
         </section>
 
         <!--
           Турниры: где результат держится, а где проседает.
         -->
         <section class="glass-card analytics-card" id="tournamentCard" hidden>
-          <div class="section-title-row compact-row"><div><div class="eyebrow">ТУРНИРЫ</div><h2>Где идёт лучше</h2></div><span class="sample-chip">к вашему среднему</span></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.tournaments">ТУРНИРЫ</div><h2 data-i18n="ui.where_things_go_better">Где идёт лучше</h2></div><span class="sample-chip" data-i18n="ui.against_your_average">к вашему среднему</span></div>
           <div class="tournament-table" id="tournamentTable"></div>
         </section>
 
         <section class="glass-card analytics-card">
-          <div class="section-title-row compact-row"><div><div class="eyebrow">КОМАНДЫ</div><h2>Кого вы читаете лучше</h2></div></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.teams">КОМАНДЫ</div><h2 data-i18n="ui.teams_you_read_best">Кого вы читаете лучше</h2></div></div>
           <div class="team-table" id="analyticsTeams"></div>
         </section>
 
@@ -229,46 +229,46 @@
           не на ту половину, с которой можно что-то сделать.
         -->
         <section class="glass-card analytics-card" id="worstTeamsCard" hidden>
-          <div class="section-title-row compact-row"><div><div class="eyebrow">КОМАНДЫ</div><h2>Кого вы читаете хуже</h2></div></div>
+          <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.teams">КОМАНДЫ</div><h2 data-i18n="ui.teams_you_read_worst">Кого вы читаете хуже</h2></div></div>
           <div class="team-table" id="analyticsWorstTeams"></div>
         </section>
-        <p class="legal-note">Команда попадает в списки, когда прогнозов по ней достаточно, чтобы процент что-то значил.</p>
+        <p class="legal-note" data-i18n="ui.a_team_appears_once_you_have_enough_predictions_for_a_meaningful_percent">Команда попадает в списки, когда прогнозов по ней достаточно, чтобы процент что-то значил.</p>
       </section>
 
       <section class="screen" data-screen="results" aria-labelledby="results-title">
-        <div class="section-heading"><div><div class="eyebrow">ПЕРИОД</div><h1 id="results-title">Результаты</h1></div></div>
+        <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.period">ПЕРИОД</div><h1 id="results-title" data-i18n="ui.results_2">Результаты</h1></div></div>
 
         <!--
           Тот же вопрос, что и в личных сообщениях бота («период/чат»), но
           с настоящей дельтой к предыдущему окну и разбивкой по чатам за то
           же самое окно — того и другого в сообщении Telegram не показать.
         -->
-        <div class="window-switch" id="resultsPeriodSwitch" role="group" aria-label="Период"></div>
+        <div class="window-switch" id="resultsPeriodSwitch" role="group" aria-label="Период" data-i18n-aria-label="ui.period_2"></div>
 
         <article class="performance-card">
           <div class="performance-top">
             <div class="metric-block">
-              <span class="metric-label">Точность</span>
+              <span class="metric-label" data-i18n="ui.accuracy_2">Точность</span>
               <div class="metric-value"><span id="resultsAccuracy">—</span><small>%</small></div>
-              <p id="resultsSub">нет завершённых прогнозов</p>
+              <p id="resultsSub" data-i18n="ui.no_settled_predictions">нет завершённых прогнозов</p>
             </div>
           </div>
           <div class="delta-row">
             <span class="delta" id="resultsDelta">—</span>
-            <span class="muted">к предыдущему периоду</span>
+            <span class="muted" data-i18n="ui.against_the_previous_period">к предыдущему периоду</span>
           </div>
         </article>
 
-        <div class="quick-metrics" aria-label="Ключевые показатели за период">
-          <article><span>Очки</span><strong id="resultsPoints">—</strong><small>за период</small></article>
-          <article><span>Прогнозов</span><strong id="resultsPredictions">—</strong><small id="resultsAccuracySample">точных попаданий</small></article>
-          <article><span>Турниров</span><strong id="resultsTournaments">—</strong><small>за период</small></article>
+        <div class="quick-metrics" aria-label="Ключевые показатели за период" data-i18n-aria-label="ui.key_metrics_for_this_period">
+          <article><span data-i18n="ui.points_2">Очки</span><strong id="resultsPoints">—</strong><small data-i18n="ui.in_this_period">за период</small></article>
+          <article><span data-i18n="ui.predictions_5">Прогнозов</span><strong id="resultsPredictions">—</strong><small id="resultsAccuracySample" data-i18n="ui.exact_scores_3">точных попаданий</small></article>
+          <article><span data-i18n="ui.tournaments_2">Турниров</span><strong id="resultsTournaments">—</strong><small data-i18n="ui.in_this_period">за период</small></article>
         </div>
 
         <section class="section-block">
-          <div class="section-title-row"><div><div class="eyebrow">ПО ЧАТАМ</div><h2>Разбивка за этот период</h2></div></div>
+          <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.by_chat">ПО ЧАТАМ</div><h2 data-i18n="ui.breakdown_for_this_period">Разбивка за этот период</h2></div></div>
           <div class="segment-list" id="resultsChats"></div>
-          <p class="legal-note">Чат появляется здесь только если в этом периоде в нём есть хотя бы один завершённый прогноз.</p>
+          <p class="legal-note" data-i18n="ui.a_chat_appears_only_if_it_has_at_least_one_settled_prediction_in_this_pe">Чат появляется здесь только если в этом периоде в нём есть хотя бы один завершённый прогноз.</p>
         </section>
       </section>
 
@@ -277,12 +277,12 @@
           Без собственных чипов дисциплин: они дублировали панель наверху.
           Здесь осталось только то, чего в ней нет, — верно или ошибка.
         -->
-        <div class="section-heading"><div><div class="eyebrow">ЗАВЕРШЁННЫЕ ПРОГНОЗЫ</div><h1 id="history-title">История</h1></div><button class="filter-button" id="filterButton"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span>Результат</span></button></div>
+        <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.settled_predictions">ЗАВЕРШЁННЫЕ ПРОГНОЗЫ</div><h1 id="history-title" data-i18n="ui.history_2">История</h1></div><button class="filter-button" id="filterButton"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span data-i18n="ui.outcome">Результат</span></button></div>
         <div class="history-feed" id="historyFeed"></div>
       </section>
 
       <section class="screen" data-screen="achievements" aria-labelledby="achievements-title">
-        <div class="section-heading"><div><div class="eyebrow">ПРОГРЕСС</div><h1 id="achievements-title">Награды</h1></div></div>
+        <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.progress">ПРОГРЕСС</div><h1 id="achievements-title" data-i18n="ui.awards">Награды</h1></div></div>
 
         <!--
           Медали принадлежат чату, а не человеку вообще: первое место среди
@@ -290,7 +290,7 @@
           не расскажет ни про одно из них.
         -->
         <section class="section-block">
-          <div class="section-title-row"><div><div class="eyebrow">ПО ЧАТАМ</div><h2>Медали и результат</h2></div></div>
+          <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.by_chat">ПО ЧАТАМ</div><h2 data-i18n="ui.medals_and_results">Медали и результат</h2></div></div>
           <div class="chat-list" id="chatStandings"></div>
         </section>
 
@@ -299,15 +299,15 @@
           Katowice, в чате Прогнозы» — то, вместо чего это число стояло.
         -->
         <section class="section-block">
-          <div class="section-title-row"><div><div class="eyebrow">ВАШИ МЕДАЛИ</div><h2>За какие турниры</h2></div></div>
+          <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.your_medals">ВАШИ МЕДАЛИ</div><h2 data-i18n="ui.for_which_tournaments">За какие турниры</h2></div></div>
           <div class="medal-list" id="medalList"></div>
         </section>
 
         <section class="section-block">
-          <div class="section-title-row"><div><div class="eyebrow">ВСЕ ДОСТИЖЕНИЯ</div><h2>Каталог и прогресс</h2></div></div>
+          <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.all_achievements">ВСЕ ДОСТИЖЕНИЯ</div><h2 data-i18n="ui.catalogue_and_progress">Каталог и прогресс</h2></div></div>
           <div class="achievement-summary" id="achievementSummary"></div>
           <div class="achievement-group" id="achievementList"></div>
-          <p class="legal-note">Правило написано на карточке, прогресс считается по вашим завершённым прогнозам.</p>
+          <p class="legal-note" data-i18n="ui.each_card_states_its_rule_progress_comes_from_your_settled_predictions">Правило написано на карточке, прогресс считается по вашим завершённым прогнозам.</p>
         </section>
       </section>
 
@@ -319,67 +319,86 @@
         — самый быстрый способ дать заглушить чат вместо себя.
       -->
       <section class="screen" data-screen="settings" aria-labelledby="settings-title">
-        <div class="section-heading"><div><div class="eyebrow">НАСТРОЙКИ</div><h1 id="settings-title">Что и куда приходит</h1></div></div>
+        <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.settings_2">НАСТРОЙКИ</div><h1 id="settings-title" data-i18n="ui.what_arrives_and_where">Что и куда приходит</h1></div></div>
 
         <section class="section-block">
-          <div class="section-title-row"><div><div class="eyebrow">ТОЛЬКО ВЫ</div><h2>Личные</h2></div></div>
+          <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.just_you">ТОЛЬКО ВЫ</div><h2 data-i18n="ui.personal">Личные</h2></div></div>
           <div class="settings-group" id="personalSettings"></div>
         </section>
 
         <section class="section-block" id="chatSettingsBlock" hidden>
-          <div class="section-title-row"><div><div class="eyebrow" id="chatSettingsHeading">ЧАТЫ, КОТОРЫМИ ВЫ УПРАВЛЯЕТЕ</div><h2>Настройки чата</h2></div></div>
+          <div class="section-title-row"><div><div class="eyebrow" id="chatSettingsHeading" data-i18n="ui.chats_you_manage">ЧАТЫ, КОТОРЫМИ ВЫ УПРАВЛЯЕТЕ</div><h2 data-i18n="ui.chat_settings">Настройки чата</h2></div></div>
           <div class="settings-group" id="chatSettings"></div>
-          <p class="legal-note">Назначение модераторов и журнал изменений остались в боте: первое делается ответом на сообщение участника, второе — запись, а не настройка.</p>
+          <p class="legal-note" data-i18n="ui.moderator_assignment_and_the_change_log_stay_in_the_bot_assignment_needs">Назначение модераторов и журнал изменений остались в боте: первое делается ответом на сообщение участника, второе — запись, а не настройка.</p>
         </section>
       </section>
 
       <section class="screen" data-screen="profile" aria-labelledby="profile-title">
-        <div class="profile-hero"><div class="profile-avatar" id="profileAvatar">—</div><div><div class="eyebrow">ANALYST PROFILE</div><h1 id="profile-title">—</h1><p id="profileSubtitle">—</p></div></div>
+        <div class="profile-hero"><div class="profile-avatar" id="profileAvatar">—</div><div><div class="eyebrow" data-i18n="ui.analyst_profile">ANALYST PROFILE</div><h1 id="profile-title">—</h1><p id="profileSubtitle">—</p></div></div>
         <div class="profile-kpis" id="profileKpis"></div>
 
         <section class="section-block" id="profileFormBlock" hidden>
-          <div class="section-title-row"><div><div class="eyebrow">ФОРМА</div><h2>Последние прогнозы</h2></div><span class="delta" id="profileTrend"></span></div>
-          <div class="form-strip" id="profileFormStrip" aria-label="Последние результаты"></div>
+          <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.form">ФОРМА</div><h2 data-i18n="ui.recent_predictions">Последние прогнозы</h2></div><span class="delta" id="profileTrend"></span></div>
+          <div class="form-strip" id="profileFormStrip" aria-label="Последние результаты" data-i18n-aria-label="ui.recent_results"></div>
         </section>
 
         <section class="section-block" id="profileGamesBlock" hidden>
-          <div class="section-title-row"><div><div class="eyebrow">ПО ИГРАМ</div><h2>Точность</h2></div></div>
+          <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.by_game">ПО ИГРАМ</div><h2 data-i18n="ui.accuracy_2">Точность</h2></div></div>
           <div class="segment-list" id="profileGames"></div>
         </section>
 
         <section class="section-block" id="profileTeamsBlock" hidden>
-          <div class="section-title-row"><div><div class="eyebrow">КОМАНДЫ</div><h2>Читаете лучше всего</h2></div></div>
+          <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.teams">КОМАНДЫ</div><h2 data-i18n="ui.games_you_read_best">Читаете лучше всего</h2></div></div>
           <div class="team-table" id="profileTeams"></div>
         </section>
 
-        <button class="wide-link" data-go="analytics">Разбор по играм и командам <span>→</span></button>
-        <button class="wide-link" data-go="settings">Настройки <span>→</span></button>
-        <section class="section-block"><div class="eyebrow">ИСТОЧНИКИ</div><article class="style-card"><div class="style-orb">i</div><div><h2>Откуда цифры</h2><p>Все показатели считаются из ваших завершённых прогнозов в чатах, где работает бот. Ничего не моделируется и не достраивается: если данных не хватает, показатель не выводится.</p></div></article></section>
+        <button class="wide-link" data-go="analytics" data-i18n="ui.breakdown_by_games_and_teams">Разбор по играм и командам <span>→</span></button>
+        <button class="wide-link" data-go="help" data-i18n="ui.help">Справка <span>→</span></button>
+        <button class="wide-link" data-go="settings" data-i18n="ui.settings_3">Настройки <span>→</span></button>
+        <section class="section-block"><div class="eyebrow" data-i18n="ui.sources">ИСТОЧНИКИ</div><article class="style-card"><div class="style-orb">i</div><div><h2 data-i18n="ui.where_the_figures_come_from">Откуда цифры</h2><p data-i18n="ui.all_metrics_come_from_your_settled_predictions_in_chats_using_the_bot_no">Все показатели считаются из ваших завершённых прогнозов в чатах, где работает бот. Ничего не моделируется и не достраивается: если данных не хватает, показатель не выводится.</p></div></article></section>
       </section>
 
+      <section class="screen" data-screen="help" aria-labelledby="help-title">
+        <h1 id="help-title" data-i18n="ui.help">Справка</h1>
+        <p class="help-copy" data-i18n="ui.predictions_are_available_in_bot_polls_until_the_match_starts_statistics">Прогнозы доступны в опросах бота до начала матча. Статистика обновляется после завершения матча. Настройки турниров и подписок находятся в меню бота.</p>
+        <p class="help-copy" data-i18n="ui.questions_and_suggestions_idea_in_a_private_chat_with_the_bot">Вопросы и предложения: /idea в личном чате с ботом.</p>
+        <details class="section-block">
+          <summary class="help-support-link" data-i18n="support.note">боту на vps и api</summary>
+          <p class="help-copy" data-i18n="support.voluntary">Добровольная поддержка в Telegram Stars, без дополнительных функций и влияния на рейтинг.</p>
+          <form id="supportForm">
+            <label for="supportStars" data-i18n="support.amount">Количество Stars</label>
+            <input id="supportStars" type="number" min="1" max="2500" step="1" value="50" inputmode="numeric" required>
+            <p class="help-copy" data-i18n="support.consent">Нажимая «Открыть счёт», вы соглашаетесь с выбранной суммой добровольной поддержки. Вопросы об оплате и возврате: /paysupport в личном чате с ботом.</p>
+            <button class="wide-link" type="submit" id="supportSubmit" data-i18n="support.open_invoice">Открыть счёт <span>→</span></button>
+            <p class="help-copy" id="supportStatus" role="status" aria-live="polite"></p>
+          </form>
+        </details>
+      </section>
     </main>
 
-    <nav class="bottom-nav" aria-label="Основная навигация">
-      <button data-target="dashboard" class="active" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v9H5v-9Z"/><path d="M9 20v-6h6v6"/></svg><span>Обзор</span></button>
-      <button data-target="analytics"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19V3"/></svg><span>Аналитика</span></button>
-      <button data-target="results"><svg viewBox="0 0 24 24"><path d="M8 3h8M8 21h8M9 3v3.6a3 3 0 0 0 1.2 2.4L12 10.5 13.8 9a3 3 0 0 0 1.2-2.4V3M9 21v-3.6a3 3 0 0 1 1.2-2.4L12 13.5l1.8 1.5a3 3 0 0 1 1.2 2.4V21"/></svg><span>Результаты</span></button>
-      <button data-target="history"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h11"/></svg><span>История</span></button>
-      <button data-target="achievements"><svg viewBox="0 0 24 24"><path d="M8 3h8v6a4 4 0 0 1-8 0V3Z"/><path d="M8 5H4v2a4 4 0 0 0 4 4M16 5h4v2a4 4 0 0 1-4 4M12 13v5M8 21h8"/></svg><span>Награды</span></button>
-      <button data-target="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.3-4 4-6 8-6s6.7 2 8 6"/></svg><span>Профиль</span></button>
+    <nav class="bottom-nav" aria-label="Основная навигация" data-i18n-aria-label="ui.main_navigation">
+      <button data-target="dashboard" class="active" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v9H5v-9Z"/><path d="M9 20v-6h6v6"/></svg><span data-i18n="ui.overview">Обзор</span></button>
+      <button data-target="analytics"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19V3"/></svg><span data-i18n="ui.analytics_2">Аналитика</span></button>
+      <button data-target="results"><svg viewBox="0 0 24 24"><path d="M8 3h8M8 21h8M9 3v3.6a3 3 0 0 0 1.2 2.4L12 10.5 13.8 9a3 3 0 0 0 1.2-2.4V3M9 21v-3.6a3 3 0 0 1 1.2-2.4L12 13.5l1.8 1.5a3 3 0 0 1 1.2 2.4V21"/></svg><span data-i18n="ui.results_2">Результаты</span></button>
+      <button data-target="history"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h11"/></svg><span data-i18n="ui.history_2">История</span></button>
+      <button data-target="achievements"><svg viewBox="0 0 24 24"><path d="M8 3h8v6a4 4 0 0 1-8 0V3Z"/><path d="M8 5H4v2a4 4 0 0 0 4 4M16 5h4v2a4 4 0 0 1-4 4M12 13v5M8 21h8"/></svg><span data-i18n="ui.awards">Награды</span></button>
+      <button data-target="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.3-4 4-6 8-6s6.7 2 8 6"/></svg><span data-i18n="ui.profile">Профиль</span></button>
     </nav>
   </div>
 
   <div class="sheet-backdrop" id="sheetBackdrop" hidden>
-    <section class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Фильтр по результату">
-      <div class="sheet-grabber"></div><div class="sheet-head"><div><div class="eyebrow">ИСТОРИЯ</div><h2>Результат</h2></div><button class="icon-button small" id="closeSheet" aria-label="Закрыть">×</button></div>
+    <section class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Фильтр по результату" data-i18n-aria-label="ui.outcome_filter">
+      <div class="sheet-grabber"></div><div class="sheet-head"><div><div class="eyebrow" data-i18n="ui.history_3">ИСТОРИЯ</div><h2 data-i18n="ui.outcome">Результат</h2></div><button class="icon-button small" id="closeSheet" aria-label="Закрыть" data-i18n-aria-label="ui.close">×</button></div>
       <!--
         Дисциплина и чат живут в общей панели наверху; здесь только то,
         что принадлежит именно истории.
       -->
-      <label>Результат<select id="filterResult"><option value="">Любой</option><option value="correct">Верно</option><option value="wrong">Ошибка</option></select></label>
-      <button class="primary-button" id="applyFilters">Показать результаты</button>
+      <label data-i18n="ui.outcome">Результат<select id="filterResult"><option value="" data-i18n="ui.any">Любой</option><option value="correct" data-i18n="ui.correct_3">Верно</option><option value="wrong" data-i18n="ui.incorrect_2">Ошибка</option></select></label>
+      <button class="primary-button" id="applyFilters" data-i18n="ui.show_results">Показать результаты</button>
     </section>
   </div>
+  <script src="translations.js"></script>
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

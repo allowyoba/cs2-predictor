@@ -1,15 +1,8 @@
 -- +goose Up
--- A local copy of each game's own logo, for the same reason the team
--- crests have one: nobody's browser should be fetching images from
--- somebody else's CDN because they opened this app.
+-- Cache game logos locally so opening the app doesn't send image requests to an
+-- external CDN. Use Valve's Steam artwork and the same paced mirror job as team crests.
 --
--- The source is the publisher's own: Valve serves the artwork for
--- Counter-Strike and Dota 2 from Steam's CDN, which is as official as a
--- game logo gets. It is fetched once, by the same slow, identified,
--- one-at-a-time job that mirrors the crests.
---
--- Keyed by the game's own code rather than by its numeric id: the code is
--- what every other table and every URL already uses.
+-- Key rows by game code, as the app's tables and URLs already do.
 CREATE TABLE game_logo_cache (
     game_code    text PRIMARY KEY,
     source_url   text NOT NULL,

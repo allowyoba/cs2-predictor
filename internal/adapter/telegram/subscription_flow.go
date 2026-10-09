@@ -100,7 +100,7 @@ func (h *UpdateHandler) subscribe(ctx context.Context, cb *CallbackQuery, target
 // them are reachable by DM yet (Telegram refuses a bot's first message to
 // a user who hasn't started a chat with it), the requester's own
 // confirmation is accepted instead of blocking the action on a safeguard
-// nobody can actually satisfy.
+// nobody can satisfy.
 func (h *UpdateHandler) unsubscribe(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, idStr string) (bool, error) {
 	actor := common.UserID{Value: cb.From.ID}
 	if err := h.requireManager(ctx, settings.ChatID, actor); err != nil {
@@ -124,7 +124,7 @@ func (h *UpdateHandler) unsubscribe(ctx context.Context, cb *CallbackQuery, targ
 	if err != nil {
 		return false, err
 	}
-	// Only managers the bot may actually DM can be asked: Telegram forbids a
+	// Only managers the bot may DM can be asked: Telegram forbids a
 	// bot's first message to a user who has never started a chat with it, so
 	// counting on someone unreachable would leave the request permanently
 	// unconfirmable.

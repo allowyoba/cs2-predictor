@@ -12,19 +12,10 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// The Mini App's first endpoint: the teams of one game, with their crests.
+// The teams endpoint reads names and cached crests already in the catalogue.
 //
-// The Mini App renders boards of teams, and a board of names is far slower
-// to read than a board of crests. Everything it needs is already in this
-// bot's own catalogue — collected as a by-product of the match sync, plus
-// whatever HLTV's ranking published — so this is a read of data that is
-// already there rather than a new integration.
-//
-// Deliberately not user-scoped: a team's name and crest are the same for
-// everybody, which is what lets this response be cached at the edge and
-// skip Telegram's initData handshake entirely. The endpoints that are
-// about a person — dashboard, history, coach — will need that handshake,
-// and it does not belong on this one.
+// This data is public and shared across users, so it can be cached without initData
+// authentication. Personal endpoints require the signed launch instead.
 
 // TeamCatalog is the read this endpoint needs, and nothing more.
 type TeamCatalog interface {
@@ -46,14 +37,14 @@ type miniappTeam struct {
 	LogoProvider string `json:"logo_provider,omitempty"`
 	LogoHLTV     string `json:"logo_hltv,omitempty"`
 	// Chip is the background to draw behind this crest: "dark" for a light
-	// mark, "light" for a dark one, empty when it could not be measured.
+	// mark, "light" for a dark one, empty when it couldn't be measured.
 	// No single colour shows a white wordmark and a black one equally
 	// well, so the answer is per team rather than per app.
 	Chip string `json:"chip,omitempty"`
 }
 
 // teamsResponse is the endpoint's envelope. Counts are included because a
-// client showing "6 of 30" needs them and cannot derive them from a capped
+// client showing "6 of 30" needs them and can't derive them from a capped
 // list.
 type teamsResponse struct {
 	Game    string        `json:"game"`
@@ -115,7 +106,7 @@ func teamsHandler(catalog TeamCatalog, logos MiniAppLogos) http.Handler {
 		}
 		// HLTV ranks Counter-Strike and nothing else, so its crests and
 		// countries exist for CS2 alone. Asking for them on another game
-		// is not an error — it is a preference that simply has no other
+		// isn't an error — it is a preference that has no other
 		// source to offer — and answering with the provider's pictures is
 		// the truthful reading of it.
 		preferHLTV := r.URL.Query().Get("logos") == "hltv" && game == competition.GameCS2
@@ -167,7 +158,7 @@ func teamsHandler(catalog TeamCatalog, logos MiniAppLogos) http.Handler {
 	})
 }
 
-// parseGame accepts the game codes this bot actually follows, case
+// parseGame accepts the game codes this bot follows, case
 // -insensitively, and refuses anything else rather than returning an empty
 // list that would read as "this game has no teams".
 func parseGame(raw string) (competition.GameCode, bool) {

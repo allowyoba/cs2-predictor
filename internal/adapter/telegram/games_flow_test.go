@@ -72,7 +72,7 @@ func TestGames_DisablingWaitsForASecondManager(t *testing.T) {
 	if err := chats.SetEnabledGames(context.Background(), chatID, []competition.GameCode{competition.GameCS2, competition.GameDota2}); err != nil {
 		t.Fatal(err)
 	}
-	// Two managers, both reachable by DM: the requester cannot approve alone.
+	// Two managers, both reachable by DM: the requester can't approve alone.
 	admins := []common.UserID{{Value: 1}, {Value: 2}}
 	handler.Authorization = chat.NewAuthorizationService(chats, &fakeAdminMembership{admins: admins})
 	for _, admin := range admins {

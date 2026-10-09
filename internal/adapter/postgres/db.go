@@ -39,7 +39,7 @@ func executor(ctx context.Context, pool *pgxpool.Pool) dbtx {
 }
 
 // claimOnce runs an idempotent "claim" INSERT ... ON CONFLICT DO NOTHING and
-// reports whether THIS call was the one that actually inserted the row —
+// reports whether THIS call was the one that inserted the row —
 // the shared implementation behind every exactly-once claim in this package
 // (Telegram update dedup, scheduled digest markers, ...), so each caller
 // only needs to supply its own table/conflict-target SQL and args.
@@ -55,6 +55,9 @@ func claimOnce(ctx context.Context, ex dbtx, sql string, args ...any) (bool, err
 // repository call in fn to that transaction, and commits iff fn returns nil
 // (rolling back otherwise).
 func RunInTx(ctx context.Context, pool *pgxpool.Pool, fn func(ctx context.Context) error) error {
+	if _, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
+		return fn(ctx)
+	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err

@@ -141,31 +141,15 @@ func buildChartSeries(points []scoring.ProgressionPoint, singleUser *common.User
 	return order, byUser
 }
 
-// buildRankSeries turns the same time-ordered flat list of scoring events
-// buildChartSeries uses into one leaderboard-position line per participant
-// instead of a cumulative-points one. Every voter of the same match shares
-// exactly one PlayedAt (see ProgressionRepository), so consecutive points
-// sharing a timestamp are grouped into one "step" — the standings are
-// recomputed once per step, after that whole match's points have been
-// added, the same way the real leaderboard updates once a match settles,
-// not once per individual vote within it.
+// buildRankSeries groups scoring events by PlayedAt and updates standings after each
+// whole match, rather than after each vote.
 //
-// Rank at each step follows scoring.DenseRank's own rule (a tie shares a
-// rank; the next distinct total's rank does not skip ahead) over every
-// participant with a cumulative total so far — not just whoever is in this
-// particular step — since someone who hasn't predicted in a while is still
-// on the board and still has a place to show. DenseRank additionally
-// breaks ties on exact-score/prediction counts that ProgressionPoint
-// doesn't carry; here a tie breaks on user id instead, purely for a stable
-// draw order — it never changes the rank NUMBER itself, only which of two
-// equal-points users is drawn "above" the other in the underlying data.
+// All participants with a cumulative total stay on the board. Equal totals share a
+// dense rank; user ID only stabilizes draw order. ProgressionPoint doesn't carry the
+// exact-score and prediction-count tie breakers used by DenseRank.
 //
-// Y is stored as the negative rank (1st place = -1) rather than the rank
-// itself: gonum/plot draws larger Y values higher, and negating is the
-// simplest way to get "1st place at the top" out of that without fighting
-// the library's own axis orientation. buildRankChart's custom tick marker
-// relabels those negative values back to the positive rank a reader
-// expects to see.
+// Store Y as negative rank so first place appears at the top. buildRankChart relabels
+// the ticks with positive ranks.
 func buildRankSeries(points []scoring.ProgressionPoint, singleUser *common.UserID) (order []common.UserID, byUser map[common.UserID]*chartSeries) {
 	totals := map[common.UserID]int{}
 	names := map[common.UserID]string{}
@@ -329,12 +313,12 @@ func buildProgressionChart(points []scoring.ProgressionPoint, title, xLabel, yLa
 // buildRankChart is buildProgressionChart's sibling for leaderboard
 // position instead of cumulative points — same figure, same "one line per
 // participant, best first" drawing (drawChartSeries doesn't care what the
-// Y axis actually measures), built from buildRankSeries instead of
+// Y axis measures), built from buildRankSeries instead of
 // buildChartSeries. The only real difference is the Y axis itself: ranks
 // are stored negative (see buildRankSeries) so 1st place plots at the top,
 // which means the default numeric tick labels would read "-1, -2, -3, ..."
 // instead of "1, 2, 3, ...". The custom ticker below is the fix — it
-// negates each tick's label back to the rank a reader actually expects.
+// negates each tick's label back to the rank a reader expects.
 func buildRankChart(points []scoring.ProgressionPoint, title, xLabel, yLabel string, singleUser *common.UserID) ([]byte, error) {
 	order, byUser := buildRankSeries(points, singleUser)
 	if len(order) == 0 {
@@ -371,19 +355,11 @@ func newChartPlot(title, xLabel, yLabel string) *plot.Plot {
 	return p
 }
 
-// drawChartSeries adds every participant's line — and, in group mode, its
-// end-of-line label — to p. Shared by buildProgressionChart and
-// buildRankChart: both draw the exact same shape of figure (a handful of
-// XY lines, best-first, labeled at their own endpoint), they just disagree
-// on what a line's Y values mean.
+// drawChartSeries draws the shared XY lines for points and rank charts. Group charts
+// label each line at its endpoint.
 //
-// End-of-line labels instead of a boxed legend: gonum/plot draws a Legend
-// inside the same canvas as the data with no automatic reserved gutter, so
-// with more than a couple of series it either overlaps the lines or gets
-// clipped past the image edge — exactly the "collision" this chart must
-// avoid. Naming each line at its own endpoint needs no color-matching
-// lookup from a separate box either, which reads faster on a phone screen
-// than a traditional legend would.
+// Endpoint labels avoid a boxed legend overlapping the data or getting clipped, and
+// save a separate colour lookup on a small screen.
 func drawChartSeries(p *plot.Plot, order []common.UserID, byUser map[common.UserID]*chartSeries, singleUser *common.UserID) error {
 	minY, maxY, maxX := chartDataBounds(order, byUser)
 	var endYByOrderIdx map[int]float64

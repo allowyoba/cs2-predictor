@@ -180,7 +180,7 @@ func TestRosterSync_PairsPandaScorePlayersWithHLTVNicknames(t *testing.T) {
 	}}
 	players := newPlayerStore()
 	// HLTV spells them differently in case, and lists a stand-in PandaScore
-	// has not caught up with.
+	// hasn't caught up with.
 	rankings := &fakeHLTVRankings{rosters: map[common.TeamID][]string{
 		navi.ID:     {"S1MPLE", "b1t", "someStandIn"},
 		vitality.ID: {"ZywOo"},
@@ -241,7 +241,7 @@ func TestRosterSync_DoesNotAskHLTVAboutDota(t *testing.T) {
 }
 
 // A team the provider has no answer for keeps whatever roster is on record:
-// "nothing published" is not "nobody on the team".
+// "nothing published" isn't "nobody on the team".
 func TestRosterSync_KeepsAStoredRosterWhenTheProviderSaysNothing(t *testing.T) {
 	eventID := common.EventID{Value: uuid.New()}
 	team := competition.Team{ID: common.NewTeamID(), Name: "Astralis", ExternalID: "400"}

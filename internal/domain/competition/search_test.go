@@ -68,7 +68,7 @@ func TestSearchKeys_OffersTheNameWithAndWithoutItsOrganisationalWords(t *testing
 	if keys[0] != "teamspirit" || keys[1] != "spirit" {
 		t.Fatalf("unexpected keys: %v", keys)
 	}
-	// A team actually called "Team" must survive the stripping.
+	// A team called "Team" must survive the stripping.
 	if got := SearchKeys("Team"); len(got) != 1 || got[0] != "team" {
 		t.Fatalf("stripping must not empty a name: %v", got)
 	}

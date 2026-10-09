@@ -14,18 +14,11 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// The settings the bot offers in a private conversation, offered here too.
+// Keep personal and managed-chat settings separate so a person can't accidentally
+// change a whole chat while adjusting their own preferences.
 //
-// Two owners, never mixed on one screen: what a person sets for themselves,
-// and what a manager sets for a chat. That separation is the whole reason
-// the bot's own settings are two different menus, and copying the menus
-// without copying the separation would be the fastest way to have somebody
-// mute a chat when they meant to mute themselves.
-//
-// What deliberately stays in the bot: appointing a moderator, which is done
-// by replying to that person's message and has no meaning outside a
-// conversation; and the change log, which is a record rather than a
-// setting. Both are linked to from here rather than reimplemented.
+// Moderator assignment stays in the bot because it needs a reply to a person's message.
+// Link to that flow and the change log rather than duplicate them here.
 
 // MiniAppSettings is everything these endpoints read and write.
 type MiniAppSettings interface {
@@ -81,10 +74,11 @@ type chatSettingsDTO struct {
 	PreferHLTVFlag bool   `json:"prefer_hltv_flags"`
 	// QuietFrom/QuietTo are minutes since local midnight, -1 when the chat
 	// has no quiet window at all.
-	QuietFrom int `json:"quiet_from"`
-	QuietTo   int `json:"quiet_to"`
+	QuietFrom             int `json:"quiet_from"`
+	QuietTo               int `json:"quiet_to"`
+	ResultLeaderboardSize int `json:"result_leaderboard_size"`
 	// Games and AutoSubscribe are the full catalogue with a flag each, not
-	// only the enabled ones: a list that hides what is off cannot be used
+	// only the enabled ones: a list that hides what is off can't be used
 	// to turn anything on.
 	Games         []gameToggleDTO `json:"games"`
 	Notify        []switchDTO     `json:"notify"`
@@ -110,18 +104,19 @@ func settingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.No
 			http.Error(w, "settings are not configured", http.StatusServiceUnavailable)
 			return
 		}
-		body, err := readSettings(r.Context(), store, switches, user.ID)
+		body, err := readSettings(r.Context(), store, switches, user.ID, user.Locale)
 		if err != nil {
 			miniAppError(w, deps.Log, "settings unavailable", err)
 			return
 		}
+		w.Header().Set("Content-Language", common.LocaleFrom(body.Personal.Locale).Language())
 		writeJSON(w, body)
 	})
 }
 
-func readSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, userID common.UserID) (settingsDTO, error) {
+func readSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, userID common.UserID, locale common.LocaleCode) (settingsDTO, error) {
 	var body settingsDTO
-	body.Personal.Locale = string(common.LocaleRU)
+	body.Personal.Locale = string(locale)
 	if locale, err := store.UserLocale(ctx, userID); err == nil && locale != nil {
 		body.Personal.Locale = string(*locale)
 	}
@@ -152,7 +147,11 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 		TopTierOnly:    settings.DefaultTopTierOnly,
 		PreferHLTVFlag: settings.PreferHLTVFlags,
 		QuietFrom:      -1, QuietTo: -1,
-		CanManage: true,
+		CanManage:             true,
+		ResultLeaderboardSize: settings.ResultLeaderboardSize,
+	}
+	if view.ResultLeaderboardSize == 0 {
+		view.ResultLeaderboardSize = 5
 	}
 	if settings.QuietHoursSet() {
 		view.QuietFrom, view.QuietTo = *settings.QuietFromMinute, *settings.QuietToMinute
@@ -201,7 +200,7 @@ func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope 
 
 // personalPatch is the writable half of a person's own settings. Every
 // field is a pointer: a PATCH says what changed and stays silent about
-// everything else, so two screens open at once cannot overwrite each
+// everything else, so two screens open at once can't overwrite each
 // other's untouched fields.
 type personalPatch struct {
 	Locale   *string `json:"locale"`
@@ -233,11 +232,12 @@ func patchSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches comm
 			miniAppError(w, deps.Log, "could not save the setting", err)
 			return
 		}
-		body, err := readSettings(r.Context(), store, switches, user.ID)
+		body, err := readSettings(r.Context(), store, switches, user.ID, user.Locale)
 		if err != nil {
 			miniAppError(w, deps.Log, "settings unavailable", err)
 			return
 		}
+		w.Header().Set("Content-Language", common.LocaleFrom(body.Personal.Locale).Language())
 		writeJSON(w, body)
 	})
 }
@@ -295,14 +295,15 @@ func applyPersonalIdentity(ctx context.Context, store MiniAppSettings, userID co
 
 // chatPatch is the writable half of a chat's settings.
 type chatPatch struct {
-	Locale         *string `json:"locale"`
-	Timezone       *string `json:"timezone"`
-	StreamLanguage *string `json:"stream_language"`
-	TopTierOnly    *bool   `json:"top_tier_only"`
-	PreferHLTVFlag *bool   `json:"prefer_hltv_flags"`
-	QuietFrom      *int    `json:"quiet_from"`
-	QuietTo        *int    `json:"quiet_to"`
-	Game           *struct {
+	Locale                *string `json:"locale"`
+	Timezone              *string `json:"timezone"`
+	StreamLanguage        *string `json:"stream_language"`
+	TopTierOnly           *bool   `json:"top_tier_only"`
+	PreferHLTVFlag        *bool   `json:"prefer_hltv_flags"`
+	QuietFrom             *int    `json:"quiet_from"`
+	QuietTo               *int    `json:"quiet_to"`
+	ResultLeaderboardSize *int    `json:"result_leaderboard_size"`
+	Game                  *struct {
 		Game          string `json:"game"`
 		Enabled       *bool  `json:"enabled"`
 		AutoSubscribe *bool  `json:"auto_subscribe"`
@@ -371,7 +372,7 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 
 //nolint:gocyclo // a patch of N independent optional fields is N independent branches; splitting it would only move the same count into helpers that each read worse
 func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, settings chat.Settings, patch chatPatch) error {
-	// The satellite tables first: they are their own writes and do not
+	// The satellite tables first: they are their own writes and don't
 	// travel through Save.
 	if patch.Game != nil {
 		game := competition.GameCode(strings.ToUpper(patch.Game.Game))
@@ -401,6 +402,13 @@ func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.
 	}
 
 	changed := false
+	if patch.ResultLeaderboardSize != nil {
+		size := *patch.ResultLeaderboardSize
+		if size != 5 && size != 10 && size != 15 && size != -1 {
+			return errInvalidSetting
+		}
+		settings.ResultLeaderboardSize, changed = size, true
+	}
 	if patch.Locale != nil {
 		locale, ok := parseLocale(*patch.Locale)
 		if !ok {
@@ -488,7 +496,7 @@ func knownGame(game competition.GameCode) bool {
 
 const (
 	// settingsPatchMaxBytes bounds a settings body. These carry one field
-	// each; anything larger is not a setting.
+	// each; anything larger isn't a setting.
 	settingsPatchMaxBytes = 4 << 10
 	// nicknameMaxRunes mirrors the bot's own limit for the same field, so
 	// a name accepted here is a name the leaderboards can render.
@@ -497,14 +505,14 @@ const (
 )
 
 // errInvalidSetting is a refusal the caller turns into a 400. A setting
-// the server does not recognise is never quietly ignored: a screen that
+// the server doesn't recognise is never quietly ignored: a screen that
 // shows a value the server did not store is worse than an error.
 var errInvalidSetting = errors.New("invalid setting")
 
-// parseLocale refuses a language the bot does not speak.
+// parseLocale refuses a language the bot doesn't speak.
 //
 // Checked on the raw string rather than through common.LocaleFrom, which
-// answers Russian for anything it does not recognise — a sensible default
+// answers Russian for anything it doesn't recognise — a sensible default
 // when reading Telegram's own language hint, and silent data loss when
 // reading a value somebody sent us on purpose.
 func parseLocale(value string) (common.LocaleCode, bool) {
@@ -518,7 +526,7 @@ func parseLocale(value string) (common.LocaleCode, bool) {
 	}
 }
 
-// validTimezone accepts only a zone the runtime can actually load, which
+// validTimezone accepts only a zone the runtime can load, which
 // is the same check the bot's /timezone command makes.
 func validTimezone(name string) bool {
 	_, err := time.LoadLocation(name)

@@ -33,7 +33,7 @@ func NameUUID(name string) uuid.UUID {
 // so advisory-lock keys stay stable across deployments.
 //
 // This operates on UTF-16 code units, not bytes or runes, because Java
-// strings are UTF-16 — for the ASCII lock names this app actually uses
+// strings are UTF-16 — for the ASCII lock names this app uses
 // ("cs2predictor:discover-events" etc.) the result is identical to a
 // byte-wise hash, but the UTF-16 path keeps it correct in general.
 func JavaStringHashCode(s string) int32 {

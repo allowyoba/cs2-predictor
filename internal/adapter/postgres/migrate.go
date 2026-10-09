@@ -43,7 +43,7 @@ func Migrate(ctx context.Context, dsn string) error {
 // MigrateDownTo rolls the schema back to a given version, used by the
 // rollback test (and available to an operator who has to undo a release by
 // hand). Every migration in this repository writes a Down section, but
-// until something actually runs them they are prose: a rollback that has
+// until something runs them they are prose: a rollback that has
 // never been executed is discovered to be broken at the worst possible
 // moment, in the middle of an incident.
 func MigrateDownTo(ctx context.Context, dsn string, version int64) error {

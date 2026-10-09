@@ -44,7 +44,7 @@ func crestPNG(t *testing.T, mark color.NRGBA) []byte {
 // No single background shows every logo: a white wordmark disappears on a
 // light chip and a black one disappears on a dark chip. The measurement is
 // what lets the app pick per team, so it has to be right about which is
-// which — and honest when it cannot tell.
+// which — and honest when it can't tell.
 func TestLogoIsLight(t *testing.T) {
 	white, ok := logoIsLight(crestPNG(t, color.NRGBA{R: 255, G: 255, B: 255, A: 255}))
 	if !ok || !white {
@@ -63,13 +63,13 @@ func TestLogoIsLight(t *testing.T) {
 		t.Fatalf("a bright yellow mark measured as light=%v, ok=%v", yellow, ok)
 	}
 
-	// Transparency is not darkness. An image that is mostly empty must be
-	// judged on the pixels that are actually drawn.
+	// Transparency isn't darkness. An image that is mostly empty must be
+	// judged on the pixels that are drawn.
 	if light, ok := logoIsLight(crestPNG(t, color.NRGBA{R: 240, G: 240, B: 240, A: 255})); !ok || !light {
 		t.Fatalf("a near-white mark on a transparent field measured as light=%v, ok=%v", light, ok)
 	}
 
-	// WebP is not in the standard library and a provider can serve it, so
+	// WebP isn't in the standard library and a provider can serve it, so
 	// it has to be registered explicitly — otherwise these crests measure
 	// as "unknown" and get the neutral chip this exists to avoid.
 	if !decodesWebP(t) {

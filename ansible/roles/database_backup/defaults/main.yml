@@ -8,7 +8,7 @@ db_backup_enabled: "{{ lookup('env', 'DB_BACKUP_ENABLED') | default('true', true
 
 # How many backups are kept before the oldest are pruned — a count, not an
 # age window, so "keep 5 backups" holds regardless of how often a backup
-# actually runs (once per deploy, or daily via ansible/backup.yml). Applies
+# runs (once per deploy, or daily via ansible/backup.yml). Applies
 # the same way to both "fs" (newest N files kept) and "s3" (newest N objects
 # under the prefix kept) storage.
 db_backup_retention_count: "{{ lookup('env', 'DB_BACKUP_RETENTION_COUNT') | default('10', true) | int }}"

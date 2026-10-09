@@ -7,7 +7,7 @@ import "strings"
 // be a bridge that fails quietly: an unmapped country means no flag, which
 // is what the screens already do for a team whose country nobody published.
 //
-// Only countries that actually appear in esports rosters are listed. The
+// Only countries that appear in esports rosters are listed. The
 // list is short on purpose: every entry is one somebody has seen in a
 // ranking, not a transcription of ISO 3166 that would have to be trusted
 // without ever being exercised.

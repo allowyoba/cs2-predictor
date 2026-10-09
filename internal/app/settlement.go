@@ -73,7 +73,7 @@ func NewResultSettlementService(predictions prediction.Repository, scoringRepo s
 // Settle processes every poll for match, skipping any poll whose stored
 // result hash already matches this score (so re-processing an unchanged
 // final score is a no-op, while a corrected score — a different hash —
-// re-triggers settlement). Returns how many polls were actually settled.
+// re-triggers settlement). Returns how many polls were settled.
 func (s *ResultSettlementService) Settle(ctx context.Context, event competition.Event, match competition.Match) (int, error) {
 	if match.Score == nil || match.Status != competition.MatchFinished {
 		return 0, nil
@@ -128,13 +128,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	if err != nil {
 		return err
 	}
-	// Captured before the cut below: the standings are trimmed to the top
-	// five for the message, and somebody sixth can still have just passed a
-	// milestone worth naming them for.
 	names := displayNames(after)
-	if len(after) > 5 {
-		after = after[:5]
-	}
 
 	standings := make([]common.StandingNotification, 0, len(after))
 	for _, st := range after {

@@ -15,7 +15,7 @@ host_firewall_docker_start_limit_burst: 10
 host_firewall_docker_start_limit_interval: 300
 
 # Superseded artifacts from earlier iterations of this setup, removed on
-# every run. Leaving them in place is not harmless: the old drop-in took
+# every run. Leaving them in place isn't harmless: the old drop-in took
 # Docker down at boot, and the old INPUT chain was inserted ahead of the
 # current one and silently swallowed everything it did not know about.
 host_firewall_legacy_units:

@@ -371,3 +371,64 @@ func TestReschedule_MovesClosesAtWithoutTouchingTelegram(t *testing.T) {
 		t.Fatalf("ClosesAt = %v, want %v", got.ClosesAt, newClose)
 	}
 }
+
+type retrySendGateway struct {
+	stubGateway
+	calls   int
+	failure error
+}
+
+func (g *retrySendGateway) Send(_ context.Context, _ Poll) (SentPoll, error) {
+	g.calls++
+	if g.failure != nil {
+		return SentPoll{}, g.failure
+	}
+	return SentPoll{PollID: "retry-poll", MessageID: 42}, nil
+}
+func TestCreateRetriesDraftWithoutDuplicatingDeliveredPoll(t *testing.T) {
+	now := time.Now().UTC()
+	repo := newInMemoryRepo()
+	gateway := &retrySendGateway{failure: errors.New("temporary error")}
+	service := NewService(repo, gateway, common.FixedClock(now))
+	match := testMatch(now.Add(time.Hour))
+	chat := common.ChatID{Value: -100}
+	if _, err := service.Create(context.Background(), match, chat, nil); err == nil {
+		t.Fatal("expected failure")
+	}
+	draft, err := repo.FindByMatchAndChat(context.Background(), match.ID, chat)
+	if err != nil || draft == nil || draft.TelegramPollID != nil {
+		t.Fatalf("draft: %+v %v", draft, err)
+	}
+	gateway.failure = nil
+	retried, created, err := service.Ensure(context.Background(), match, chat, nil)
+	if err != nil || !created || retried.ID != draft.ID || retried.TelegramPollID == nil {
+		t.Fatalf("retry: %+v %v %v", retried, created, err)
+	}
+	if _, created, err := service.Ensure(context.Background(), match, chat, nil); err != nil || created {
+		t.Fatalf("repeat: %v %v", created, err)
+	}
+	if gateway.calls != 2 || len(repo.polls) != 1 {
+		t.Fatalf("calls=%d polls=%d", gateway.calls, len(repo.polls))
+	}
+}
+func TestDraftRetryRejectsChangedParticipants(t *testing.T) {
+	now := time.Now().UTC()
+	repo := newInMemoryRepo()
+	gateway := &retrySendGateway{failure: errors.New("temporary error")}
+	service := NewService(repo, gateway, common.FixedClock(now))
+	match := testMatch(now.Add(time.Hour))
+	chat := common.ChatID{Value: -100}
+	if _, err := service.Create(context.Background(), match, chat, nil); err == nil {
+		t.Fatal("expected failure")
+	}
+	changed := *match.FirstTeam
+	changed.ID = common.NewTeamID()
+	match.FirstTeam = &changed
+	gateway.failure = nil
+	if _, err := service.Create(context.Background(), match, chat, nil); err == nil {
+		t.Fatal("changed participants must not reuse the draft")
+	}
+	if gateway.calls != 1 {
+		t.Fatal("an inconsistent poll was sent")
+	}
+}

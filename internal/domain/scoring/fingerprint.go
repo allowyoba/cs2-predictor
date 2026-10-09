@@ -4,7 +4,7 @@ package scoring
 //
 // Four axes, not five: the obvious fifth — how well somebody judges their
 // own confidence — needs them to state a confidence before the match, and
-// this bot asks for a scoreline. An axis drawn from data that does not
+// this bot asks for a scoreline. An axis drawn from data that doesn't
 // exist is the one thing a profile like this must not do, so it is absent
 // and the screen says why.
 
@@ -54,7 +54,7 @@ func BuildFingerprint(facts []PredictionFact) Fingerprint {
 
 // consistencyAxis measures streakiness rather than accuracy: how often a
 // result is the same as the one before it. Facts arrive newest first,
-// which does not matter here — agreement between neighbours reads the same
+// which doesn't matter here — agreement between neighbours reads the same
 // in either direction.
 func consistencyAxis(facts []PredictionFact) Axis {
 	if len(facts) < 2 {

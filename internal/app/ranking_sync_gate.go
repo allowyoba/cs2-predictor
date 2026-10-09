@@ -26,30 +26,17 @@ const apifyEndOfDayHour = 23 // UTC
 //
 // It is exported because it is the only honest answer to "how fresh should
 // this be?" for these sources, and the status screen needs that answer. The
-// tick interval is not it: this gate lets at most one fetch per calendar
+// tick interval isn't it: this gate lets at most one fetch per calendar
 // week through, so judging a weekly source against an hourly tick paints it
 // red for six days out of every seven — which is exactly what it did.
 const ApifyRankingPeriod = 7 * 24 * time.Hour
 
-// ApifyRankingGate caps a paid, Apify-backed RankingSync to at most one
-// fetch per calendar week: it opens at the Monday end-of-day cutoff above
-// and stays open for the rest of that week until this job's own run has
-// actually been collected. Deliberately simple and tournament-independent —
-// HLTV only republishes weekly regardless, so a mid-week fetch could still
-// only ever return the same Monday numbers.
+// ApifyRankingGate opens after Monday's end-of-day cutoff and stays open until this
+// week's paid result has been collected. A failed tick can retry later in the week.
 //
-// The window is the whole rest of the week rather than Monday's last hour
-// alone because a single failed attempt used to cost seven days of stale
-// rankings: the hourly tick that hit the cutoff was, in practice, the only
-// attempt the week ever got. Staying open costs nothing extra — the run
-// itself is what's billed, and the provider refuses to start a second one
-// for work already done or under way (see enrichment.ProviderRun).
-//
-// "Already ran this week" is answered from that same ProviderRun and not
-// from SyncState, because a Source can have two jobs writing it: the paid
-// Apify Valve feed shares enrichment.SourceValveVRS with the free, frequent
-// valvevrs one, whose successes kept this gate shut every week of its
-// existence — the paid Valve ranking was never once fetched.
+// Use ProviderRun to track completion, rather than SyncState: the paid Valve feed
+// shares its Source with the free sync, whose success doesn't mean the paid job ran.
+// The provider prevents duplicate paid runs while work is pending or already complete.
 type ApifyRankingGate struct {
 	Runs enrichment.ProviderRunRepository
 	// Key is the actor's ranking mode ("hltv"/"valve"), matching the Key

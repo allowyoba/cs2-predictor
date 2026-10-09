@@ -57,7 +57,7 @@ func TestUserTimezone_DefaultsToTheProductDefaultAndThenToTheirChoice(t *testing
 	}
 }
 
-// A zone this process does not have is refused rather than silently
+// A zone this process doesn't have is refused rather than silently
 // rendering everything in UTC.
 func TestUserTimezone_RefusesAChoiceOutsideThePicker(t *testing.T) {
 	server, _ := newRecordingServer(t)

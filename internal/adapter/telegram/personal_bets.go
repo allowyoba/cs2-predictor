@@ -33,9 +33,9 @@ func (h *UpdateHandler) personalBets() (scoring.PersonalBetsRepository, error) {
 // across every chat (chatID == nil, reached from the root personal-stats
 // menu) or narrowed to one (chatID != nil, reached from
 // renderPrivateChatStats's "my bets here" button) — newest first, each row
-// showing what was predicted against what actually happened. listPage is
+// showing what was predicted against what happened. listPage is
 // only meaningful when chatID != nil: it's the chats-picker page the caller
-// came from, carried through so the back button returns to the exact same
+// came from, carried through so the back button returns to the same
 // chat-detail screen rather than always its first page.
 func (h *UpdateHandler) privateBetsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, chatID *common.ChatID, page, listPage int) error {
 	repo, err := h.personalBets()
@@ -86,10 +86,10 @@ func (h *UpdateHandler) privateBetsMenu(ctx context.Context, target replyTarget,
 // any — a correct pick can still earn 0 if the awards for that poll haven't
 // settled, so this stays silent rather than claiming "+0"). The chat name is
 // only shown on the all-chats screen — on a chat-scoped one it would repeat
-// the same chat on every single row.
+// the same chat on every row.
 // betMarker distinguishes the two ways a bet can be right. Calling the
 // winner is worth a point; calling the scoreline exactly is worth several,
-// and is the thing people actually boast about — one glyph for both made
+// and is the thing people boast about — one glyph for both made
 // the harder result invisible on the very screen it is listed.
 func betMarker(bet scoring.UserBet) string {
 	switch bet.ResultKind() {
@@ -201,7 +201,7 @@ func (h *UpdateHandler) renderPersonalBets(ctx context.Context, target replyTarg
 // before new history arrived) to "all" rather than rendering an empty
 // screen the picker itself disagrees with, then returns the filtered rows
 // alongside the (possibly reset) filter values so the caller can build a
-// keyboard consistent with what was actually applied.
+// keyboard consistent with what was applied.
 func applyBetsFilter(bets []scoring.UserBet, game competition.GameCode, chatID *common.ChatID, kind scoring.BetResultKind) (competition.GameCode, *common.ChatID, scoring.BetResultKind, []scoring.UserBet) {
 	if game != "" && !hasBetGame(bets, game) {
 		game = ""
@@ -385,7 +385,7 @@ func filterBetsByResultKind(bets []scoring.UserBet, kind scoring.BetResultKind) 
 // bets screen's three filters plus a page, mirroring
 // insightsFilterCallback/parseInsightsCallback's convention of encoding
 // optional filter segments into one callback string. Unlike the insights
-// callback (where a trailing segment can simply be omitted), this one always
+// callback (where a trailing segment can be omitted), this one always
 // has four segments — page always needs to be there for pagination — so an
 // unset game/chat/kind is encoded as an empty segment instead of an omitted
 // one.

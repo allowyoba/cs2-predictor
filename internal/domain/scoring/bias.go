@@ -7,16 +7,16 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// Who somebody backs, against who actually wins.
+// Who somebody backs, against who wins.
 //
-// Accuracy per team answers "how well do you read this team". It does not
+// Accuracy per team answers "how well do you read this team". It doesn't
 // answer the more interesting question: do you back them more often than
 // they deserve. Those come apart — a person can read a team well and
 // rarely pick them, or pick them constantly and be wrong about it — and
 // the gap between the two is the closest thing here to a blind spot.
 
 // TeamBias is one team's side of that comparison, over the matches this
-// person actually voted on.
+// person voted on.
 type TeamBias struct {
 	TeamID   common.TeamID
 	TeamName string
@@ -26,7 +26,7 @@ type TeamBias struct {
 	Matches int
 	// Picks is how many of those they called this team to win.
 	Picks int
-	// Wins is how many of those this team actually won. The comparison
+	// Wins is how many of those this team won. The comparison
 	// with Picks is the whole point: it is measured over the same matches,
 	// not against the team's overall record, because a record built from
 	// matches somebody never saw says nothing about their reading of it.
@@ -39,7 +39,7 @@ type TeamBias struct {
 // PickRatePercent is how often this person backs the team.
 func (b TeamBias) PickRatePercent() int { return accuracyPercent(b.Picks, b.Matches) }
 
-// WinRatePercent is how often the team actually won those same matches.
+// WinRatePercent is how often the team won those same matches.
 func (b TeamBias) WinRatePercent() int { return accuracyPercent(b.Wins, b.Matches) }
 
 // AccuracyPercent is how often this person called those matches right.

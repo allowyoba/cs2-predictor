@@ -9,24 +9,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// partitionLockTimeout bounds how long partition maintenance is willing to
-// wait for the ACCESS EXCLUSIVE lock it needs on outbox_event.
+// partitionLockTimeout caps the wait for partition maintenance's ACCESS EXCLUSIVE
+// lock at two seconds. Even a pending lock can block new readers behind it, stalling
+// delivery during pg_dump.
 //
-// This is not a micro-optimization, it is the whole point. Both statements
-// below take a lock on the parent table, and in PostgreSQL a *pending*
-// ACCESS EXCLUSIVE request queues ahead of every ordinary reader that
-// arrives after it. So one blocked DROP does not merely stall itself: it
-// stalls the outbox dispatcher, the sync jobs and the digests behind it,
-// for as long as whatever it is waiting on runs. A real incident — the
-// pre-deploy pg_dump holds ACCESS SHARE on every table, and a sweep landing
-// during it took the whole application down for its entire job timeout:
-//
-//	WARN failed to drop outbox partition date=2026-08-08 error="context deadline exceeded"
-//	ERROR outbox dispatch failed error="context deadline exceeded"
-//
-// Two seconds is far longer than an uncontended lock needs, and dropping
-// yesterday's empty partition is optional work that loses nothing by
-// waiting for the next sweep.
+// A busy drop can wait for the next sweep; it isn't worth blocking the bot.
 const partitionLockTimeout = "2s"
 
 // outboxPartitionName is the shared "outbox_event_YYYYMMDD" naming scheme —
@@ -96,9 +83,9 @@ func (r *RetentionRepository) DropOutboxPartitionIfEmpty(ctx context.Context, da
 	return true, nil
 }
 
-// withLockTimeout runs fn in a transaction that will not queue for a lock
+// withLockTimeout runs fn in a transaction that won't queue for a lock
 // longer than partitionLockTimeout. SET LOCAL rather than a session-level
-// SET, so the bound cannot leak onto the next user of this pooled
+// SET, so the bound can't leak onto the next user of this pooled
 // connection.
 func (r *RetentionRepository) withLockTimeout(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	tx, err := r.pool.Begin(ctx)

@@ -380,7 +380,7 @@ func (h *UpdateHandler) applyCachedRanking(ctx context.Context, teamID common.Te
 
 // rejectTeamMatch is an operator's "none of these candidates are right"
 // decision — the request is marked rejected and Valve keeps reporting this
-// external name unmatched (it will not be re-opened automatically; a
+// external name unmatched (it won't be re-opened automatically; a
 // genuinely new local team for it would need a fresh /team_match_admin-
 // independent path, out of scope here).
 func (h *UpdateHandler) rejectTeamMatch(ctx context.Context, userID common.UserID, reqID common.RequestID) error {

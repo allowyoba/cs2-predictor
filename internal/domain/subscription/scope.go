@@ -29,7 +29,7 @@ type ChatStatsScope struct {
 	// TeamIDs / PlayerIDs are the targets this chat's subscriptions grant a
 	// scoped cut for in this tournament — populated only when
 	// FullTournament is false and the corresponding subscription's target
-	// actually plays in this tournament. When FullTournament is true these
+	// plays in this tournament. When FullTournament is true these
 	// are left empty since the tournament view already covers them.
 	TeamIDs   []string
 	PlayerIDs []string

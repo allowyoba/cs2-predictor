@@ -11,7 +11,7 @@ import (
 // mark, and the figures that say what it took to get there.
 //
 // Counting exact scores rather than correct winners on purpose. Picking the
-// winner of a best-of-three is close to a coin flip; calling 2:1 is not, and
+// winner of a best-of-three is close to a coin flip; calling 2:1 isn't, and
 // a hundred of those is a real thing to have done. A milestone on the easy
 // number would be a participation trophy.
 
@@ -55,10 +55,10 @@ func NextMilestone(count int) (int, bool) {
 // MilestoneJourney is what it took: not just the number reached, but the
 // scale of the effort behind it.
 //
-// All four figures answer a different question people actually ask — how
+// All four figures answer a different question people ask — how
 // often was I right, across how many tournaments, over how long, and am I
 // getting faster. A congratulation that says only "100!" says nothing the
-// leaderboard does not.
+// leaderboard doesn't.
 type MilestoneJourney struct {
 	// Milestone is the count just reached.
 	Milestone int

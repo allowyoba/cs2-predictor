@@ -4,9 +4,9 @@
 -- Spirit, Falcons and others field both — inherited a ranking it never
 -- earned, and polls showed it.
 --
--- The matching is now scoped to the games a feed actually ranks (see
+-- The matching is now scoped to the games a feed ranks (see
 -- enrichment.RanksGame). These two deletes remove what the unscoped
--- version wrote. Nothing is lost that cannot be rebuilt: both tables are
+-- version wrote. Nothing is lost that can't be rebuilt: both tables are
 -- caches, refilled by the next ranking sync for the teams that legitimately
 -- belong to them.
 DELETE FROM team_ranking r

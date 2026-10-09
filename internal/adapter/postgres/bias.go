@@ -7,18 +7,11 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// UserTeamBias compares how often somebody backs a team with how often
-// that team actually won — over the same matches, which is what makes the
-// comparison mean anything.
+// UserTeamBias compares picks and wins over the same matches. Include both teams, even
+// when the user backed the opponent.
 //
-// Both sides of every match are unnested, so a team counts whether it was
-// picked or played against: a bias is only visible against the matches
-// somebody saw and did not back them.
-//
-// The picked side comes from the poll's own team anchor rather than from
-// the match's current one. PandaScore's opponent order is not stable
-// across fetches, so a poll settled against the wrong anchor would silently
-// swap who was backed — see migration 0030.
+// Use the poll's captured team order for the picked side; the provider can reorder
+// match opponents later.
 func (r *ScoringRepository) UserTeamBias(ctx context.Context, userID common.UserID, limit int) ([]scoring.TeamBias, error) {
 	if limit <= 0 {
 		return nil, nil

@@ -118,7 +118,7 @@ func TestMilestoneService_SaysNothingBetweenMilestones(t *testing.T) {
 	}
 }
 
-// Guessing the winner is not the achievement: only exact scores count.
+// Guessing the winner isn't the achievement: only exact scores count.
 func TestMilestoneService_IgnoresAwardsThatAreNotExact(t *testing.T) {
 	store := newFakeMilestones(100)
 	outbox := &fakeOutboxForCrossSell{}
@@ -133,7 +133,7 @@ func TestMilestoneService_IgnoresAwardsThatAreNotExact(t *testing.T) {
 }
 
 // The achievement is theirs whether or not the room wants the message: the
-// switch silences the congratulation, it does not withhold the milestone.
+// switch silences the congratulation, it doesn't withhold the milestone.
 func TestMilestoneService_ClaimsTheMilestoneEvenWithTheChatSilenced(t *testing.T) {
 	store := newFakeMilestones(100)
 	outbox := &fakeOutboxForCrossSell{}

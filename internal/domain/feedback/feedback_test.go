@@ -82,7 +82,7 @@ func TestPolicy_PacesAcceptedIdeas(t *testing.T) {
 		t.Fatalf("outcome = %s, want quota reached", full.Outcome)
 	}
 
-	// Yesterday's ideas do not count against today's quota.
+	// Yesterday's ideas don't count against today's quota.
 	var old []Attempt
 	for i := 0; i < policy.Quota; i++ {
 		old = append(old, attempt(OutcomeAccepted, policy.QuotaWindow+time.Duration(i)*time.Hour, now))
@@ -112,7 +112,7 @@ func TestPolicy_CountsRejectedAttemptsTowardsTheFloodThreshold(t *testing.T) {
 	}
 
 	// Past the threshold nothing is sent back at all: a reply per message
-	// is what a flood is actually extracting from the bot.
+	// is what a flood is extracting from the bot.
 	beyond := policy.Evaluate(now, "hello", append(junk, attempt(OutcomeFlood, 0, now)), false)
 	if beyond.Outcome != OutcomeFlood || !beyond.Silent {
 		t.Fatalf("decision = %+v, want a silent refusal", beyond)

@@ -39,7 +39,7 @@ func TestMapMatch(t *testing.T) {
 
 // TestMapMatch_TeamOrderIsStableRegardlessOfOpponentsArrayOrder is a
 // regression test for a repeated, real production incident: PandaScore's
-// own opponents[] order for the same match is not stable across two
+// own opponents[] order for the same match isn't stable across two
 // fetches, which used to make mapMatch's FirstTeam/SecondTeam flip
 // depending on API response order — scoring predictions against the wrong
 // team's numbers whenever a poll was created from one fetch and the match

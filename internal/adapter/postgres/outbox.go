@@ -10,18 +10,15 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// Outbox implements common.Outbox against outbox_event:
-//   - Enqueue is a plain INSERT (call it inside RunInTx alongside the domain
-//     write it announces, via the same ctx, for exactly-once-enqueue).
-//   - Pending selects rows not yet published, under common.OutboxMaxAttempts
-//     attempts, whose next_attempt_at has arrived, ordered by occurred_at.
-//   - Failed backs off next_attempt_at by min(300, 2^attempts) seconds,
-//     computed from the attempts value BEFORE increment (Postgres evaluates
-//     every SET clause's RHS against the pre-update row).
-//   - last_error is truncated to 4000 chars, matching error.take(4000).
-//   - Published/Failed key on (id, occurred_at): outbox_event is partitioned
-//     by occurred_at (migration 0031), so occurred_at prunes the UPDATE to
-//     one partition instead of scanning all of them.
+// Outbox stores messages in outbox_event. Enqueue must share the domain write's
+// transaction.
+//
+// Pending returns due, undelivered rows below OutboxMaxAttempts. Failed delays retries
+// by min(300, 2^attempts) seconds using the pre-increment attempt count, and truncates
+// last_error to 4000 characters.
+//
+// Published and Failed use (id, occurred_at) so PostgreSQL can prune updates to the
+// right daily partition.
 type Outbox struct {
 	pool *pgxpool.Pool
 }
@@ -40,9 +37,12 @@ func (o *Outbox) Enqueue(ctx context.Context, aggregateType, aggregateID, eventT
 }
 
 func (o *Outbox) Pending(ctx context.Context, limit int) ([]common.OutboxMessage, error) {
+	if err := o.discardInactiveChats(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := executor(ctx, o.pool).Query(ctx,
 		`SELECT id, event_type, payload::text, occurred_at, attempts FROM outbox_event
-		 WHERE published_at IS NULL AND attempts < $1 AND next_attempt_at <= now()
+		 WHERE published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()
 		 ORDER BY occurred_at LIMIT $2`, common.OutboxMaxAttempts, limit)
 	if err != nil {
 		return nil, err
@@ -91,11 +91,14 @@ func (o *Outbox) Defer(ctx context.Context, id uuid.UUID, occurredAt time.Time, 
 // messages Pending has given up on: attempts at the ceiling, never
 // published, and invisible to every other query here.
 func (o *Outbox) DeadLetters(ctx context.Context) ([]common.DeadLetterGroup, error) {
+	if err := o.discardInactiveChats(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := executor(ctx, o.pool).Query(ctx,
 		`SELECT event_type, count(*), min(occurred_at), max(occurred_at),
 		        coalesce((array_agg(last_error ORDER BY occurred_at DESC))[1], '')
 		   FROM outbox_event
-		  WHERE published_at IS NULL AND attempts >= $1
+		  WHERE published_at IS NULL AND discarded_at IS NULL AND attempts >= $1
 		  GROUP BY event_type
 		  ORDER BY count(*) DESC, event_type`, common.OutboxMaxAttempts)
 	if err != nil {
@@ -118,11 +121,28 @@ func (o *Outbox) DeadLetters(ctx context.Context) ([]common.DeadLetterGroup, err
 // rather than staying at whatever the last backoff computed, so a replay
 // asked for by a human happens immediately.
 func (o *Outbox) ReplayDeadLetters(ctx context.Context) (int, error) {
+	if err := o.discardInactiveChats(ctx); err != nil {
+		return 0, err
+	}
 	tag, err := executor(ctx, o.pool).Exec(ctx,
 		`UPDATE outbox_event SET attempts = 0, next_attempt_at = now()
-		  WHERE published_at IS NULL AND attempts >= $1`, common.OutboxMaxAttempts)
+		  WHERE published_at IS NULL AND discarded_at IS NULL AND attempts >= $1`, common.OutboxMaxAttempts)
 	if err != nil {
 		return 0, err
 	}
 	return int(tag.RowsAffected()), nil
+}
+
+func (o *Outbox) Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time, reason string) error {
+	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event SET discarded_at = now(), last_error = $3 WHERE id = $1 AND occurred_at = $2`, id, occurredAt, reason)
+	return err
+}
+
+// Retire queued group messages without affecting personal notifications about that group.
+func (o *Outbox) discardInactiveChats(ctx context.Context) error {
+	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event o SET discarded_at = now()
+ FROM telegram_chat c WHERE c.active = false AND c.id < 0 AND o.payload->>'chatId' = c.id::text
+ AND o.published_at IS NULL AND o.discarded_at IS NULL
+ AND o.event_type IN ('telegram.match-result','telegram.event-finished','telegram.monthly-digest','telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed','telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone')`)
+	return err
 }

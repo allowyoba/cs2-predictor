@@ -11,7 +11,7 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// A chat that has picked no game is not a chat with nothing happening in
+// A chat that has picked no game isn't a chat with nothing happening in
 // it — it is a chat one tap away from everything working. These cover the
 // screens where that tap has to be findable.
 
@@ -83,14 +83,14 @@ func TestSubscribedEvents_EmptyStateOffersTheNextStep(t *testing.T) {
 		t.Fatalf("expected the add-tournament button on an empty list, got %s", markup)
 	}
 
-	// No games picked: searching cannot help yet, so the screen says the
+	// No games picked: searching can't help yet, so the screen says the
 	// real reason instead of "nothing found".
 	noGames := render(t, nil, true)
 	if text, _ := noGames["text"].(string); !strings.Contains(text, texts.Get("events.empty_no_games", common.LocaleRU)) {
 		t.Fatalf("expected the no-games explanation, got %q", text)
 	}
 
-	// In the group itself the action is not available to everyone, so the
+	// In the group itself the action isn't available to everyone, so the
 	// text points at who can do it rather than offering a button that
 	// would be refused.
 	inGroup := render(t, []competition.GameCode{competition.GameCS2}, false)

@@ -13,7 +13,7 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// The two screens that are not about the past: what is running right now,
+// The two screens that aren't about the past: what is running right now,
 // and what has been won — the second of which belongs to a chat, because
 // first place among four friends and among forty are different things.
 

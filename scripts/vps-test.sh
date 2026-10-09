@@ -1,23 +1,21 @@
 #!/usr/bin/env bash
-# Разворачивает/сносит любую локальную ветку этого репозитория на тестовом
-# VPS для ручной проверки. Запускать ЛОКАЛЬНО (Git Bash), из корня репо.
-# GitHub не участвует — код уходит прямо с вашей машины через `git archive`
-# по SSH, ровно так, как коммит будет выглядеть в ветке (некоммиченные
-# правки не попадут — сначала закоммитьте то, что хотите проверить).
+# Run a committed local branch on the test VPS. Start from the repo root in
+# a local Bash shell; git archive sends committed files directly over SSH.
+# Commit the changes you want to test first.
 #
-# Использование:
-#   scripts/vps-test.sh init                 # один раз: токены на VPS
-#   scripts/vps-test.sh start [ветка]        # поднять (по умолчанию — текущая ветка)
-#   scripts/vps-test.sh stop                 # остановить, данные/сертификат оставить
-#   scripts/vps-test.sh wipe                 # остановить и снести всё подчистую
-#   scripts/vps-test.sh status               # что сейчас крутится
-#   scripts/vps-test.sh logs                 # логи бота (Ctrl+C — выйти)
+# Usage:
+#   scripts/vps-test.sh init             # save tokens on the VPS once
+#   scripts/vps-test.sh start [branch]   # defaults to the current branch
+#   scripts/vps-test.sh stop             # keep data and certificates
+#   scripts/vps-test.sh wipe             # remove the stack and its data
+#   scripts/vps-test.sh status           # show running containers
+#   scripts/vps-test.sh logs             # follow bot logs; Ctrl+C to exit
 set -euo pipefail
 
 VPS_USER_HOST="vlad@194.58.39.250"
 VPS_PORT=6665
 REMOTE_DIR="cs2-predictor-branch-test"
-SECRETS_FILE=".cs2predictor-secrets.env"   # в $HOME на VPS, переживает start/stop
+SECRETS_FILE=".cs2predictor-secrets.env"   # stored in $HOME on the VPS; survives start/stop
 
 ssh_() { ssh -o BatchMode=yes -p "$VPS_PORT" "$VPS_USER_HOST" "$@"; }
 

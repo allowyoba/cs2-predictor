@@ -60,7 +60,7 @@ func hasAnyKeyboard(calls []map[string]any) bool {
 
 // The settings screen shows the timezone, so it must also be able to
 // change it — a setting you can see and not touch is worse than one you
-// cannot see.
+// can't see.
 func TestSettings_TimezoneIsChangeableFromWhereItIsShown(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()

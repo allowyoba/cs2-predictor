@@ -127,7 +127,7 @@ esac
         for value in self.new_env_values.values():
             # An empty value (DEPLOY_NOTIFY_CHAT_IDS when unset, as in this
             # fixture) can't leak anything and would trivially "match" any
-            # string, which is not what this check is for.
+            # string, which isn't what this check is for.
             if value:
                 self.assertNotIn(value, result.stdout)
         return result

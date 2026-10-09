@@ -19,7 +19,7 @@ import (
 // team's name and crest are the same for everybody — which is what lets it
 // skip the initData handshake and be cached. These cover the two things
 // that must not drift: the crest chosen for a request, and the refusal of
-// anything it was not asked about.
+// anything it wasn't asked about.
 
 type stubTeams struct {
 	teams []competition.Team
@@ -43,7 +43,7 @@ func decodeTeams(t *testing.T, body []byte) teamsResponse {
 }
 
 // stubLogos stands for the mirrored crests. Only digests matter here: the
-// endpoint builds URLs, it does not serve bytes.
+// endpoint builds URLs, it doesn't serve bytes.
 type stubLogos struct {
 	digests     map[common.TeamID]map[enrichment.Source]string
 	chips       map[common.TeamID]map[enrichment.Source]bool
@@ -148,7 +148,7 @@ func TestMiniappTeams_ServesCrestsFromThisOriginNeverTheProvidersCDN(t *testing.
 
 // No one background shows a white wordmark and a black one equally well,
 // so the chip is decided per crest — and left undecided rather than
-// guessed when the picture could not be measured.
+// guessed when the picture couldn't be measured.
 func TestMiniappTeams_TellsTheAppWhichChipToDrawBehindEachCrest(t *testing.T) {
 	light := common.NewTeamID()
 	unmeasured := common.NewTeamID()
@@ -176,7 +176,7 @@ func TestMiniappTeams_TellsTheAppWhichChipToDrawBehindEachCrest(t *testing.T) {
 	}
 }
 
-// Nothing mirrored yet is not a broken board: the app draws initials for a
+// Nothing mirrored yet isn't a broken board: the app draws initials for a
 // team with no crest, which is already what it does for teams nobody
 // published one for.
 func TestMiniappTeams_LeavesCrestsEmptyUntilTheyAreMirrored(t *testing.T) {
@@ -302,7 +302,7 @@ func TestMiniappGameLogo_ServedFromHereAndCachedForever(t *testing.T) {
 		t.Fatalf("Cache-Control = %q — the digest is in the URL, so these bytes are safe to keep", got)
 	}
 
-	// A digest that has not changed costs a header exchange, not an image.
+	// A digest that hasn't changed costs a header exchange, not an image.
 	revalidate := httptest.NewRequest(http.MethodGet, "/api/miniapp/v1/games/cs2/logo?v=abc123", nil)
 	revalidate.Header.Set("If-None-Match", `"abc123"`)
 	recorder = httptest.NewRecorder()
@@ -311,7 +311,7 @@ func TestMiniappGameLogo_ServedFromHereAndCachedForever(t *testing.T) {
 		t.Fatalf("status = %d, want 304", recorder.Code)
 	}
 
-	// A game this bot does not follow is a bad request, not an empty image.
+	// A game this bot doesn't follow is a bad request, not an empty image.
 	recorder = httptest.NewRecorder()
 	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/miniapp/v1/games/chess/logo", nil))
 	if recorder.Code != http.StatusBadRequest {
@@ -346,7 +346,7 @@ func TestGameLogoSourcesAreOfficialAndComplete(t *testing.T) {
 			t.Errorf("%s: %q is not https", game, url)
 		}
 		// Valve publishes both of these games and serves their artwork
-		// itself; anything else would not be the official source.
+		// itself; anything else wouldn't be the official source.
 		if !strings.Contains(url, "steamstatic.com") {
 			t.Errorf("%s: %q is not the publisher's own CDN", game, url)
 		}

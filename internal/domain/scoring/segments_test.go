@@ -68,7 +68,7 @@ func TestRankGapReadsFromThePickedSide(t *testing.T) {
 			t.Errorf("a two-place gap = %q, want even", got)
 		}
 	}
-	// A match with one side unranked cannot be read this way at all.
+	// A match with one side unranked can't be read this way at all.
 	unranked := fact(true)
 	if unranked.Ranked() || unranked.RankGap() != 0 {
 		t.Error("an unranked match must not pretend to have a gap")
@@ -101,7 +101,7 @@ func TestSegmentsByDropsSamplesTooSmallToQuote(t *testing.T) {
 }
 
 // A wrong call can be several things at once, and the tags say all of them
-// rather than choosing a cause the data does not contain.
+// rather than choosing a cause the data doesn't contain.
 func TestTagMistakeNamesEverythingThatWasTrue(t *testing.T) {
 	bo1, _ := competition.NewSeriesFormat(competition.BestOf, 1)
 	wrong := scoring.PredictionFact{
@@ -123,14 +123,14 @@ func TestTagMistakeNamesEverythingThatWasTrue(t *testing.T) {
 		}
 	}
 
-	// A correct call is not a mistake, whatever else was true about it.
+	// A correct call isn't a mistake, whatever else was true about it.
 	right := wrong
 	right.Correct = true
 	if tags := scoring.TagMistake(right, 1); tags != nil {
 		t.Errorf("a correct prediction was tagged: %v", tags)
 	}
 
-	// A team somebody has predicted often is not unfamiliar.
+	// A team somebody has predicted often isn't unfamiliar.
 	for _, tag := range scoring.TagMistake(wrong, 20) {
 		if tag == scoring.MistakeUnfamiliar {
 			t.Error("a team seen twenty times was called unfamiliar")

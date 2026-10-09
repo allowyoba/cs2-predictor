@@ -19,7 +19,7 @@ import (
 //
 // Every figure here is scoring.UserStats or scoring.UserChatStats read
 // again with a different scoring.StatsPeriod; nothing is estimated, and a
-// chat with no activity in the chosen window is simply absent from the
+// chat with no activity in the chosen window is absent from the
 // list rather than shown at zero.
 
 // periodOptionDTO is one entry the picker can choose: a month, or a bare
@@ -32,7 +32,7 @@ type periodOptionDTO struct {
 
 // resultsChatDTO is one chat's own record for the selected period —
 // UserChatStanding narrowed to a period rather than all-time, which is why
-// it is not the same type the achievements screen uses.
+// it isn't the same type the achievements screen uses.
 type resultsChatDTO struct {
 	ID          int64  `json:"id"`
 	Title       string `json:"title"`
@@ -85,7 +85,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 		}
 
 		var body resultsDTO
-		body.Period.Key, body.Period.Label = periodKeyAndLabel(period)
+		body.Period.Key, body.Period.Label = periodKeyAndLabel(period, user.Locale)
 		if stats != nil {
 			body.Summary = summaryDTO{
 				Predictions: stats.Predictions, Correct: stats.CorrectPredictions,
@@ -108,7 +108,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 		body.Chats = resultsChatBreakdown(r.Context(), deps, user.ID, selected, period)
 		months, err := deps.Stats.AvailableUserMonths(r.Context(), user.ID)
 		if err == nil {
-			body.AvailableMonths, body.AvailableYears = availablePeriods(months)
+			body.AvailableMonths, body.AvailableYears = availablePeriods(months, user.Locale)
 		} else {
 			deps.Log.Error("available months unavailable", "error", err)
 		}
@@ -118,7 +118,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 
 // resultsChatBreakdown reads every chat the person plays in and narrows
 // each to the selected period, dropping any chat with nothing in it — a
-// chat is only ever shown for a window it actually has data in.
+// chat is only ever shown for a window it has data in.
 func resultsChatBreakdown(ctx context.Context, deps MiniAppDeps, userID common.UserID, selected scope, period scoring.StatsPeriod) []resultsChatDTO {
 	chats, err := deps.Stats.UserChatStats(ctx, userID)
 	if err != nil {
@@ -147,7 +147,7 @@ func resultsChatBreakdown(ctx context.Context, deps MiniAppDeps, userID common.U
 
 // previousPeriod is the immediately preceding window of the same shape.
 // ok=false for all-time (nothing comes before it) and for anything that
-// is not a month or a year — this screen only ever offers those two.
+// isn't a month or a year — this screen only ever offers those two.
 func previousPeriod(p scoring.StatsPeriod) (scoring.StatsPeriod, bool) {
 	switch p.Kind {
 	case scoring.PeriodMonth:
@@ -167,13 +167,16 @@ func previousPeriod(p scoring.StatsPeriod) (scoring.StatsPeriod, bool) {
 // periodKeyAndLabel renders the same key the client sent (round-tripped so
 // the UI can tell which button is active) and a human label for the
 // period's own heading.
-func periodKeyAndLabel(p scoring.StatsPeriod) (key, label string) {
+func periodKeyAndLabel(p scoring.StatsPeriod, locale common.LocaleCode) (key, label string) {
 	switch p.Kind {
 	case scoring.PeriodMonth:
-		return fmt.Sprintf("month:%04d-%02d", p.Year, int(p.Month)), fmt.Sprintf("%s %d", ruMonthName(p.Month), p.Year)
+		return fmt.Sprintf("month:%04d-%02d", p.Year, int(p.Month)), fmt.Sprintf("%s %d", monthName(p.Month, locale), p.Year)
 	case scoring.PeriodYear:
 		return fmt.Sprintf("year:%d", p.Year), fmt.Sprintf("%d", p.Year)
 	default:
+		if locale == common.LocaleEN {
+			return "all", "All time"
+		}
 		return "all", "За всё время"
 	}
 }
@@ -181,12 +184,12 @@ func periodKeyAndLabel(p scoring.StatsPeriod) (key, label string) {
 // availablePeriods turns the flat list of months with data into the two
 // pickers the screen offers: every month, and the distinct years behind
 // them, both most-recent-first (AvailableUserMonths' own order).
-func availablePeriods(months []scoring.StatsMonth) (byMonth, byYear []periodOptionDTO) {
+func availablePeriods(months []scoring.StatsMonth, locale common.LocaleCode) (byMonth, byYear []periodOptionDTO) {
 	seenYear := map[int]bool{}
 	byMonth = make([]periodOptionDTO, 0, len(months))
 	for _, m := range months {
 		byMonth = append(byMonth, periodOptionDTO{
-			Key: fmt.Sprintf("month:%04d-%02d", m.Year, int(m.Month)), Label: fmt.Sprintf("%s %d", ruMonthName(m.Month), m.Year),
+			Key: fmt.Sprintf("month:%04d-%02d", m.Year, int(m.Month)), Label: fmt.Sprintf("%s %d", monthName(m.Month, locale), m.Year),
 		})
 		if !seenYear[m.Year] {
 			seenYear[m.Year] = true
@@ -199,11 +202,9 @@ func availablePeriods(months []scoring.StatsMonth) (byMonth, byYear []periodOpti
 var ruMonths = [...]string{"Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
 	"Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"}
 
-// ruMonthName gives a Russian month name — the whole app is Russian
-// labelled, matching the bot's own DM text, unlike time.Month's English
-// String().
-func ruMonthName(m time.Month) string {
-	if m < 1 || int(m) > len(ruMonths) {
+// monthName uses the same locale as the rest of the personal screen.
+func monthName(m time.Month, locale common.LocaleCode) string {
+	if m < 1 || int(m) > len(ruMonths) || locale == common.LocaleEN {
 		return m.String()
 	}
 	return ruMonths[m-1]

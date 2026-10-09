@@ -160,7 +160,7 @@ func TestMiniappSettings_SeparatesWhatIsYoursFromWhatIsTheChats(t *testing.T) {
 		t.Fatalf("quiet hours = %d..%d, want them carried across", body.Chats[0].QuietFrom, body.Chats[0].QuietTo)
 	}
 	// The whole catalogue, not only what is on: a list that hides what is
-	// off cannot be used to turn anything on.
+	// off can't be used to turn anything on.
 	if len(body.Chats[0].Games) != len(competition.Games) {
 		t.Fatalf("games = %+v, want every game with a flag", body.Chats[0].Games)
 	}
@@ -193,7 +193,7 @@ func TestMiniappSettings_RefusesAChatThisPersonDoesNotManage(t *testing.T) {
 }
 
 // A patch says what changed and stays silent about the rest, so two
-// screens open at once cannot overwrite each other's untouched fields.
+// screens open at once can't overwrite each other's untouched fields.
 func TestMiniappSettings_PatchTouchesOnlyWhatItNames(t *testing.T) {
 	store := newStubSettings()
 	store.settings[-100] = chat.Settings{
@@ -220,7 +220,7 @@ func TestMiniappSettings_PatchTouchesOnlyWhatItNames(t *testing.T) {
 	}
 }
 
-// A value the server does not recognise is refused, never stored and never
+// A value the server doesn't recognise is refused, never stored and never
 // quietly ignored: a screen showing something the server did not keep is
 // worse than an error.
 func TestMiniappSettings_RefusesValuesItDoesNotUnderstand(t *testing.T) {
@@ -242,7 +242,7 @@ func TestMiniappSettings_RefusesValuesItDoesNotUnderstand(t *testing.T) {
 		})
 	}
 
-	// An empty timezone is not a bad value: it is how somebody goes back
+	// An empty timezone isn't a bad value: it is how somebody goes back
 	// to following the chat's zone.
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/me/settings",
@@ -272,4 +272,20 @@ func (f *fakeSwitchboard) SetNotifyEnabled(_ context.Context, _ common.NotifySco
 
 func (f *fakeSwitchboard) NotifySubjects(_ context.Context, _ common.NotifyScope, _ string, c []int64) ([]int64, error) {
 	return c, nil
+}
+
+func TestChatLeaderboardSizePatchAcceptsOnlyOfferedChoices(t *testing.T) {
+	for _, size := range []int{5, 10, 15, -1, 0, 20, -2} {
+		store := newStubSettings()
+		settings := chat.Settings{ChatID: common.ChatID{Value: -100}, ResultLeaderboardSize: 5}
+		err := applyChatPatch(context.Background(), store, nil, settings, chatPatch{ResultLeaderboardSize: &size})
+		valid := size == 5 || size == 10 || size == 15 || size == -1
+		if valid {
+			if err != nil || store.settings[-100].ResultLeaderboardSize != size {
+				t.Fatalf("size %d: %v", size, err)
+			}
+		} else if err == nil {
+			t.Fatalf("accepted unsupported size %d", size)
+		}
+	}
 }

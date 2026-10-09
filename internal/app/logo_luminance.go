@@ -7,7 +7,7 @@ import (
 	_ "image/jpeg" // registered for decoding only
 	_ "image/png"  // registered for decoding only
 
-	// WebP is not in the standard library, and a third of a provider's
+	// WebP isn't in the standard library, and a third of a provider's
 	// crests can arrive in it. Without this they measure as "unknown" and
 	// fall back to a neutral chip, which is the one outcome this whole
 	// measurement exists to avoid.

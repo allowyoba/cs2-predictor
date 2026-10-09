@@ -28,29 +28,38 @@ func (s *Service) ChatParticipants(ctx context.Context, chatID common.ChatID, si
 	return s.repo.ChatParticipants(ctx, chatID, since)
 }
 
-// Create is idempotent per (matchID, chatID): if a poll already exists for
-// that pair it is returned as-is without re-sending to Telegram. Known
-// limitation: if a prior call persisted the draft but then failed to send
-// it to Telegram (so TelegramPollID is still nil), a later call just
-// returns that broken draft rather than retrying the send.
+// Create reuses delivered polls and retries unsent drafts.
 func (s *Service) Create(ctx context.Context, match competition.Match, chatID common.ChatID, topicID *int64) (Poll, error) {
+	poll, _, err := s.Ensure(ctx, match, chatID, topicID)
+	return poll, err
+}
+
+// Ensure reports whether this call delivered a new poll.
+func (s *Service) Ensure(ctx context.Context, match competition.Match, chatID common.ChatID, topicID *int64) (Poll, bool, error) {
 	if !match.ParticipantsKnown() {
-		return Poll{}, fmt.Errorf("both participants must be known")
+		return Poll{}, false, fmt.Errorf("both participants must be known")
 	}
 	now := s.clock.Now()
 	if match.ScheduledAt == nil || !match.ScheduledAt.After(now) {
-		return Poll{}, fmt.Errorf("match must be scheduled in the future")
+		return Poll{}, false, fmt.Errorf("match must be scheduled in the future")
 	}
 
 	if existing, err := s.repo.FindByMatchAndChat(ctx, match.ID, chatID); err != nil {
-		return Poll{}, err
+		return Poll{}, false, err
 	} else if existing != nil {
-		return *existing, nil
+		if existing.TelegramPollID != nil || existing.Status != PollOpen {
+			return *existing, false, nil
+		}
+		if !retryMatches(*existing, match) {
+			return Poll{}, false, fmt.Errorf("unsent poll participants or format changed")
+		}
+		delivered, err := s.send(ctx, *existing)
+		return delivered, err == nil, err
 	}
 
 	scores := match.Format.PossibleScores()
 	if len(scores) < 2 || len(scores) > 12 {
-		return Poll{}, fmt.Errorf("telegram polls support between 2 and 12 options")
+		return Poll{}, false, fmt.Errorf("telegram polls support between 2 and 12 options")
 	}
 
 	options := make([]Option, len(scores))
@@ -69,7 +78,7 @@ func (s *Service) Create(ctx context.Context, match competition.Match, chatID co
 		// ParticipantsKnown (checked above) guarantees both are non-nil —
 		// this is the exact match snapshot gateway.Send below renders the
 		// poll's question and options from, so anchoring here is anchoring
-		// to what the poll actually says, not to whatever the match record
+		// to what the poll says, not to whatever the match record
 		// happens to say later.
 		FirstTeamID:  match.FirstTeam.ID,
 		SecondTeamID: match.SecondTeam.ID,
@@ -77,18 +86,37 @@ func (s *Service) Create(ctx context.Context, match competition.Match, chatID co
 
 	stored, err := s.repo.SavePoll(ctx, draft)
 	if err != nil {
-		return Poll{}, err
+		return Poll{}, false, err
 	}
 
+	delivered, err := s.send(ctx, stored)
+	return delivered, err == nil, err
+}
+
+func (s *Service) send(ctx context.Context, stored Poll) (Poll, error) {
 	sent, err := s.gateway.Send(ctx, stored)
 	if err != nil {
 		return Poll{}, err
 	}
-
 	stored.TelegramPollID = &sent.PollID
 	stored.TelegramMessageID = &sent.MessageID
-	stored.TopicID = sent.TopicID // overwritten from the gateway's resolved topic, not the original parameter
+	stored.TopicID = sent.TopicID
 	return s.repo.SavePoll(ctx, stored)
+}
+func retryMatches(p Poll, m competition.Match) bool {
+	if (p.FirstTeamID != (common.TeamID{}) && p.FirstTeamID != m.FirstTeam.ID) || (p.SecondTeamID != (common.TeamID{}) && p.SecondTeamID != m.SecondTeam.ID) {
+		return false
+	}
+	scores := m.Format.PossibleScores()
+	if len(scores) != len(p.Options) {
+		return false
+	}
+	for i, score := range scores {
+		if p.Options[i].Score != score {
+			return false
+		}
+	}
+	return true
 }
 
 // RecordVote applies a Telegram poll_answer update. optionIds with anything
@@ -139,7 +167,7 @@ func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID 
 // CloseDue closes every OPEN poll whose ClosesAt has passed, returning how
 // many were processed. Idempotent: calling it again immediately afterward
 // processes zero, since the repository no longer reports them as open+due.
-// One poll's gateway failure does not stop the rest of this batch from
+// One poll's gateway failure doesn't stop the rest of this batch from
 // being attempted — each poll is independent, and OpenPollsDue will report
 // whichever ones are still open+due again on the next run — but every
 // failure is preserved (joined) in the returned error so the caller still
@@ -181,7 +209,7 @@ func (s *Service) CancelForMatch(ctx context.Context, matchID common.MatchID) (i
 }
 
 // closeMatching applies the same gateway-then-persist pattern as close():
-// one poll's failure (gateway or persist) does not stop the rest of this
+// one poll's failure (gateway or persist) doesn't stop the rest of this
 // batch from being attempted — see CloseDue's doc comment for why — with
 // every failure preserved (joined) in the returned error.
 func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, status PollStatus) (int, error) {

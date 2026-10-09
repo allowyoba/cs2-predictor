@@ -12,7 +12,7 @@ import (
 //
 // A message that exhausts its retries stops being selected for delivery and
 // is never mentioned again — the chat that should have received a poll, a
-// recap or a moderator invitation simply never does. This screen is the
+// recap or a moderator invitation never does. This screen is the
 // only place that state is visible to a human, and replaying is a
 // deliberate act rather than something the dispatcher does on its own: the
 // usual cause is a failure that has to be fixed first (a chat the bot was

@@ -11,7 +11,7 @@ import (
 // delivered later, never dropped.
 
 // hour renders a whole-hour boundary, which is every window a chat can
-// actually pick from the screen.
+// pick from the screen.
 func hour(h int) *int {
 	v := h * 60
 	return &v

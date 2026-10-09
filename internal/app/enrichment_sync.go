@@ -30,7 +30,7 @@ type RankingSync struct {
 	Provider enrichment.RankingProvider
 	Teams    enrichment.TeamLister
 	// TeamLogos stores the crest this feed publishes alongside each team.
-	// Optional: a deployment without it simply keeps whatever logo the
+	// Optional: a deployment without it keeps whatever logo the
 	// match provider supplied.
 	TeamLogos enrichment.TeamLogoWriter
 	Rankings  enrichment.RankingRepository
@@ -38,21 +38,12 @@ type RankingSync struct {
 	State     enrichment.SyncStateRepository
 	Snapshots enrichment.SnapshotRepository
 	Lock      common.ClusterLock
-	// LockKey overrides the cluster-lock name Dispatch acquires — normally
-	// derived from Source alone, which is fine as long as only one
-	// RankingSync instance ever maintains a given Source. That stops being
-	// true once a Source has both a free, frequent job and a paid, rarely-
-	// ticking one (see cmd/bot/main.go's vrsApifyRankingSync, sharing
-	// enrichment.SourceValveVRS with valveVRSSync): with no jitter and one
-	// interval an exact multiple of the other, their ticks stay phase-
-	// locked, and a shared lock name means the paid job can silently and
-	// indefinitely lose the advisory-lock race to the free one every single
-	// time they collide — ClusterLock.Execute returns (false, nil) on a
-	// lost race, not an error, so Dispatch logs nothing when that happens.
-	// Set LockKey to give such a job its own lock identity instead; both
-	// still write the same Source's rows, but do so independently rather
-	// than under one mutual-exclusion umbrella that was never required for
-	// correctness (every write here is a per-team UPSERT).
+	// LockKey gives a job its own cluster lock when multiple schedules write the same
+	// Source. Otherwise aligned ticks can let the frequent free job repeatedly crowd out
+	// the paid one.
+	//
+	// Each job still serializes its own runs; per-team UPSERTs handle writes to the shared
+	// source.
 	LockKey string
 	// Gate, if set, is consulted at the start of every Dispatch: a false
 	// result skips this tick's fetch entirely (no provider call, no
@@ -131,7 +122,7 @@ func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam,
 		return
 	}
 
-	matched, unmatched := 0, 0
+	matched, unmatched, failed := 0, 0, 0
 	for _, rt := range ranked {
 		teamID, ok := s.resolveTeam(ctx, candidates, rt.Identity)
 		if !ok {
@@ -141,10 +132,15 @@ func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam,
 		matched++
 		if err := s.Rankings.SaveRanking(ctx, enrichment.NewTeamRanking(teamID, rt)); err != nil {
 			s.Log.Error("ranking save failed", "source", s.Source, "team", rt.Identity.Name, "error", err)
+			failed++
 		}
 		s.saveAppearance(ctx, teamID, rt)
 	}
 
+	if failed > 0 {
+		s.recordFailure(ctx, fmt.Errorf("failed to save %d ranking rows", failed))
+		return
+	}
 	if err := s.State.RecordSuccess(ctx, s.Source); err != nil {
 		s.Log.Error("ranking sync state record-success failed", "source", s.Source, "error", err)
 	}
@@ -170,19 +166,11 @@ func (s *RankingSync) saveAppearance(ctx context.Context, teamID common.TeamID, 
 	}
 }
 
-// backfillAppearance writes the crests and countries out of a feed this
-// source has already recorded, without touching the rankings themselves.
+// backfillAppearance fills crests and countries from a cached feed without rewriting
+// rankings. Appearance can gain new fields even when the ranking snapshot hasn't
+// changed.
 //
-// It exists because a ranking is a snapshot and a team's appearance is
-// not. Re-applying a snapshot we already hold is write traffic for
-// nothing, so the startup catch-up skips it — correct, until the day the
-// same feed started carrying something new. Then the guard blocks a
-// backfill it was never meant to block, and the new column stays empty
-// until the remote schedule comes round again, which for a weekly feed is
-// most of a week.
-//
-// One idempotent UPDATE per team, at most MaxTeams of them, once per
-// process start; a stored value that already matches is not rewritten.
+// Run once at startup, bounded by MaxTeams; matching stored values aren't rewritten.
 func (s *RankingSync) backfillAppearance(ctx context.Context, ranked []enrichment.RankedTeam) {
 	if s.TeamLogos == nil {
 		return
@@ -199,22 +187,12 @@ func (s *RankingSync) backfillAppearance(ctx context.Context, ranked []enrichmen
 	}
 }
 
-// RefreshFromCache adopts a result the provider already holds, if it is
-// newer than what this source last recorded. Meant for startup: a remote
-// run can finish while the bot is down — during the very deploy that
-// restarts it, even — and the weekly gate would otherwise leave that
-// already-paid-for ranking unread for days.
+// RefreshFromCache adopts a newer result already held by the provider, without starting
+// a paid run. Use it at startup to collect work that finished while the bot was down.
 //
-// The provider call happens OUTSIDE the cluster lock on purpose. That lock
-// pins a pooled database connection for as long as it is held, and this
-// fetch is network I/O against someone else's API: holding a connection
-// across it starved the pool on the first deploy that shipped this, and
-// every background job then died on its own timeout waiting to acquire one.
-// Fetch first, lock only to write.
-//
-// Deliberately never starts remote work and never records a failure: this
-// is opportunistic catch-up, and a provider that cannot answer right now
-// still has its ordinary scheduled run ahead of it.
+// Fetch outside the cluster lock so network I/O doesn't pin a pooled connection.
+// Lock only for writes. This catch-up never starts remote work or records a failure;
+// the scheduled job can try again if the cache is unavailable.
 func (s *RankingSync) RefreshFromCache(ctx context.Context) {
 	cached, ok := s.Provider.(enrichment.CachedRankingProvider)
 	if !ok {
@@ -281,7 +259,7 @@ func (s *RankingSync) recordFailure(ctx context.Context, err error) {
 // roster-overlap step something to compare against even on a team that has
 // never matched by name/alias before.
 func (s *RankingSync) buildCandidates(ctx context.Context) ([]enrichment.TeamCandidate, error) {
-	// Only the games this feed actually ranks: see enrichment.RanksGame
+	// Only the games this feed ranks: see enrichment.RanksGame
 	// for what goes wrong when a ranking is matched against a team from a
 	// game it knows nothing about.
 	teams, err := s.Teams.ListTeams(ctx, enrichment.RankedGames(s.Source)...)
