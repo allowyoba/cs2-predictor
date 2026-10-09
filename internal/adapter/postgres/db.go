@@ -55,6 +55,9 @@ func claimOnce(ctx context.Context, ex dbtx, sql string, args ...any) (bool, err
 // repository call in fn to that transaction, and commits iff fn returns nil
 // (rolling back otherwise).
 func RunInTx(ctx context.Context, pool *pgxpool.Pool, fn func(ctx context.Context) error) error {
+	if _, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
+		return fn(ctx)
+	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err

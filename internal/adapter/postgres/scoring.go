@@ -1062,5 +1062,6 @@ func followClause(period scoring.StatsPeriod, next func(any) string) string {
 	if period.FollowID == "" {
 		return ""
 	}
-	return " AND EXISTS (SELECT 1 FROM target_follow_match fm WHERE fm.match_id = m.id AND fm.chat_id = p.chat_id AND fm.kind = " + next(period.FollowKind) + " AND fm.target_id = " + next(period.FollowID) + ")"
+	kind, id := next(period.FollowKind), next(period.FollowID)
+	return " AND EXISTS (SELECT 1 FROM target_follow_match fm JOIN target_subscription fs ON fs.id=fm.subscription_id WHERE fm.match_id=m.id AND fs.chat_id=p.chat_id AND ((" + kind + "='TEAM' AND fs.team_id=" + id + "::uuid) OR (" + kind + "='PLAYER' AND fs.player_id=" + id + "::uuid)))"
 }

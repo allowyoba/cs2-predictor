@@ -145,9 +145,6 @@ func (r *EnrichmentRepository) SaveRanking(ctx context.Context, ranking enrichme
 		}
 		return nil
 	}
-	if _, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
-		return save(ctx)
-	}
 	return RunInTx(ctx, r.pool, save)
 }
 

@@ -32,6 +32,15 @@ func (m *memoryStore) Paid(_ context.Context, id uuid.UUID, user common.UserID, 
 	return nil
 }
 
+func (m *memoryStore) Approve(_ context.Context, id uuid.UUID, user common.UserID, stars int, checkoutID string, after time.Time) (bool, error) {
+	i := &m.invoice
+	if i.ID != id || i.UserID != user || i.Stars != stars || i.ChargeID != "" || !i.CreatedAt.After(after) || (i.CheckoutID != "" && i.CheckoutID != checkoutID) {
+		return false, nil
+	}
+	i.CheckoutID = checkoutID
+	return true, nil
+}
+
 type invoiceGateway struct {
 	payload string
 	stars   int
@@ -72,20 +81,20 @@ func TestInvoiceCheckoutAndReceipt(t *testing.T) {
 	}{
 		{gateway.payload, user, "XTR", 50, true}, {gateway.payload, common.UserID{Value: 8}, "XTR", 50, false}, {gateway.payload, user, "USD", 50, false}, {gateway.payload, user, "XTR", 51, false}, {"invalid", user, "XTR", 50, false},
 	} {
-		got, err := service.Checkout(ctx, tc.payload, tc.user, tc.currency, tc.amount)
+		got, err := service.Checkout(ctx, tc.payload, tc.user, tc.currency, tc.amount, "checkout")
 		if err != nil || got != tc.want {
 			t.Fatalf("checkout: %v %v", got, err)
 		}
 	}
 	service.Clock = common.FixedClock(now.Add(24 * time.Hour))
-	if ok, _ := service.Checkout(ctx, gateway.payload, user, "XTR", 50); ok {
+	if ok, _ := service.Checkout(ctx, gateway.payload, user, "XTR", 50, "checkout"); ok {
 		t.Fatal("expired invoice accepted")
 	}
 	service.Clock = common.FixedClock(now)
 	if err := service.Paid(ctx, gateway.payload, user, "XTR", 50, "charge"); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := service.Checkout(ctx, gateway.payload, user, "XTR", 50); ok {
+	if ok, _ := service.Checkout(ctx, gateway.payload, user, "XTR", 50, "checkout"); ok {
 		t.Fatal("paid invoice accepted twice")
 	}
 }

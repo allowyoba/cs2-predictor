@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -476,12 +477,15 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 		incoming.ScheduledAt != nil && incoming.ScheduledAt.After(s.Clock.Now()) {
 		// New followers also need the offer when the participants were already known.
 		s.offerTargetCrossSell(ctx, incoming)
-		if err := s.deliverFollowMatches(ctx, incoming); err != nil {
-			return err
-		}
+		followErr := s.deliverFollowMatches(ctx, incoming)
+		var pending []common.RequestID
 		if previous == nil || !previous.ParticipantsKnown() {
-			return s.fanOutNewPolls(ctx, incoming, s.ensureTeamsMatched(ctx, incoming))
+			pending = s.ensureTeamsMatched(ctx, incoming)
 		}
+		if s.Subscriptions != nil {
+			return errors.Join(followErr, s.fanOutNewPolls(ctx, incoming, pending))
+		}
+		return followErr
 	}
 	return nil
 }
@@ -591,20 +595,13 @@ func (s *CompetitionSynchronization) fanOutNewPolls(ctx context.Context, incomin
 		return err
 	}
 	for _, chatID := range chatIDs {
-		// One chat's lookup failing (a transient DB blip) must not stop
-		// every chat ordered after it in chatIDs from getting this poll —
-		// same per-item resilience as announceBigEvent above. Unlike a
-		// failed Predictions.Create below, there's no later retry path for
-		// a chat skipped here: the trigger for this whole fan-out
-		// (incoming.ParticipantsKnown() flipping from false to true) is
-		// one-shot per match, so silently aborting the rest of chatIDs would
-		// permanently deny them this poll rather than just delaying it.
+		// Retry every future match so one failed chat does not lose its poll.
 		settings, err := s.Chats.Find(ctx, chatID)
 		if err != nil {
 			s.Log.Error("chat lookup failed, skipping this chat's poll", "chatId", chatID.Value, "matchId", incoming.ID.Value, "error", err)
 			continue
 		}
-		if settings == nil {
+		if settings == nil || !settings.Active {
 			continue
 		}
 		topic, err := s.Chats.EventTopic(ctx, chatID, incoming.EventID)
@@ -615,11 +612,14 @@ func (s *CompetitionSynchronization) fanOutNewPolls(ctx context.Context, incomin
 		if topic == nil {
 			topic = settings.DefaultTopicID
 		}
-		if _, err := s.Predictions.Create(ctx, incoming, chatID, topic); err != nil {
+		_, created, err := s.Predictions.Ensure(ctx, incoming, chatID, topic)
+		if err != nil {
 			s.Log.Error("poll creation failed", "chatId", chatID.Value, "matchId", incoming.ID.Value, "error", err)
 			continue
 		}
-		s.Metrics.PredictionPolls.WithLabelValues("created").Inc()
+		if created && s.Metrics != nil {
+			s.Metrics.PredictionPolls.WithLabelValues("created").Inc()
+		}
 
 		// This chat's own voters are a natural, contextual crowd to ask
 		// about a team whose Valve VRS identity is still unresolved — they

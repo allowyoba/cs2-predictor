@@ -20,7 +20,7 @@ func (c *Client) CreateDonationInvoice(ctx context.Context, payload string, star
 func (h *UpdateHandler) preCheckout(ctx context.Context, q *PreCheckoutQuery) error {
 	accepted := false
 	if h.Donations != nil {
-		ok, err := h.Donations.Checkout(ctx, q.InvoicePayload, common.UserID{Value: q.From.ID}, q.Currency, q.TotalAmount)
+		ok, err := h.Donations.Checkout(ctx, q.InvoicePayload, common.UserID{Value: q.From.ID}, q.Currency, q.TotalAmount, q.ID)
 		if err != nil && h.Log != nil {
 			h.Log.Error("donation checkout lookup failed", "error", err)
 		}

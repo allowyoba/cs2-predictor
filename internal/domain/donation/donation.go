@@ -9,19 +9,22 @@ import (
 )
 
 var ErrInvalid = errors.New("invalid donation")
+var ErrRateLimited = errors.New("too many donation invoices")
 
 const MaxStars = 2500
 
 type Invoice struct {
-	ID        uuid.UUID
-	UserID    common.UserID
-	Stars     int
-	CreatedAt time.Time
-	ChargeID  string
+	ID         uuid.UUID
+	UserID     common.UserID
+	Stars      int
+	CreatedAt  time.Time
+	ChargeID   string
+	CheckoutID string
 }
 type Repository interface {
 	Create(ctx context.Context, invoice Invoice) error
 	Find(ctx context.Context, id uuid.UUID) (*Invoice, error)
+	Approve(ctx context.Context, id uuid.UUID, userID common.UserID, stars int, checkoutID string, createdAfter time.Time) (bool, error)
 	Paid(ctx context.Context, id uuid.UUID, userID common.UserID, stars int, chargeID string) error
 }
 type Gateway interface {
@@ -44,16 +47,12 @@ func (s *Service) Invoice(ctx context.Context, userID common.UserID, stars int) 
 	}
 	return s.Gateway.CreateDonationInvoice(ctx, invoice.ID.String(), stars)
 }
-func (s *Service) Checkout(ctx context.Context, payload string, userID common.UserID, currency string, stars int) (bool, error) {
+func (s *Service) Checkout(ctx context.Context, payload string, userID common.UserID, currency string, stars int, checkoutID string) (bool, error) {
 	id, err := uuid.Parse(payload)
-	if err != nil {
+	if err != nil || currency != "XTR" || checkoutID == "" || userID.Value <= 0 || stars < 1 || stars > MaxStars {
 		return false, nil
 	}
-	invoice, err := s.Store.Find(ctx, id)
-	if err != nil {
-		return false, err
-	}
-	return invoice != nil && currency == "XTR" && invoice.UserID == userID && invoice.Stars == stars && invoice.ChargeID == "" && invoice.CreatedAt.Add(24*time.Hour).After(s.Clock.Now()), nil
+	return s.Store.Approve(ctx, id, userID, stars, checkoutID, s.Clock.Now().Add(-24*time.Hour))
 }
 func (s *Service) Paid(ctx context.Context, payload string, userID common.UserID, currency string, stars int, chargeID string) error {
 	id, err := uuid.Parse(payload)

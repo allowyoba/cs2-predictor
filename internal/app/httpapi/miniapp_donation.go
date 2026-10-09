@@ -34,6 +34,11 @@ func donationInvoiceHandler(deps MiniAppDeps) http.Handler {
 			return
 		}
 		link, err := deps.Donations.Invoice(r.Context(), user.ID, body.Stars)
+		if errors.Is(err, donation.ErrRateLimited) {
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "try again later", http.StatusTooManyRequests)
+			return
+		}
 		if errors.Is(err, donation.ErrInvalid) {
 			http.Error(w, "invalid amount", http.StatusBadRequest)
 			return

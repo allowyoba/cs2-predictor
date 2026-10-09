@@ -136,8 +136,7 @@ func cbPlayerUnsubscribe(id string) string {
 }
 
 // subscribePlayer creates (or reactivates) the chat's follow of one player.
-// Like the team half it creates no polls: a follow scopes statistics and
-// feeds the cross-sell offer, it does not by itself add a tournament.
+// A follow supplies polls and yearly statistics without adding a tournament.
 func (h *UpdateHandler) subscribePlayer(ctx context.Context, cb *CallbackQuery, target replyTarget,
 	settings chat.Settings, playerIDStr string) (bool, error) {
 	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); err != nil {

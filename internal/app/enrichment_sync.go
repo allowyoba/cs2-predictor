@@ -131,7 +131,7 @@ func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam,
 		return
 	}
 
-	matched, unmatched := 0, 0
+	matched, unmatched, failed := 0, 0, 0
 	for _, rt := range ranked {
 		teamID, ok := s.resolveTeam(ctx, candidates, rt.Identity)
 		if !ok {
@@ -141,10 +141,15 @@ func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam,
 		matched++
 		if err := s.Rankings.SaveRanking(ctx, enrichment.NewTeamRanking(teamID, rt)); err != nil {
 			s.Log.Error("ranking save failed", "source", s.Source, "team", rt.Identity.Name, "error", err)
+			failed++
 		}
 		s.saveAppearance(ctx, teamID, rt)
 	}
 
+	if failed > 0 {
+		s.recordFailure(ctx, fmt.Errorf("failed to save %d ranking rows", failed))
+		return
+	}
 	if err := s.State.RecordSuccess(ctx, s.Source); err != nil {
 		s.Log.Error("ranking sync state record-success failed", "source", s.Source, "error", err)
 	}

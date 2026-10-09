@@ -203,6 +203,7 @@ func run() error {
 		WithPersonalRecaps(chats).WithSwitches(chats)
 	rosterRepo := pg.NewRosterRepository(pool)
 	targetCrossSell := app.NewTargetCrossSellService(catalog, subscriptions, targetSubscriptions, crossSellOffers, rosterRepo, outbox, chats, clock, log)
+	targetCrossSell.RunTx = runTx
 	// rosters keeps the player catalogue current and pairs PandaScore's
 	// players with HLTV's roster nicknames — the identity resolution that
 	// makes following a player mean one person rather than one handle.
@@ -214,6 +215,7 @@ func run() error {
 	// for both the discovery-time announcement and the scheduled sweep that
 	// catches whatever discovery missed.
 	eventOffers := &app.EventOfferReconciler{
+		RunTx: runTx,
 		Chats: chats, Catalog: catalog, Subscriptions: subscriptions, Offers: pg.NewEventOfferRepository(pool),
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Log: log,
 	}

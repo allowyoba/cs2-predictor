@@ -40,6 +40,7 @@ const (
 // Now the asking is idempotent per (chat, tournament) instead of per insert,
 // so ordering stops mattering.
 type EventOfferReconciler struct {
+	RunTx         TxRunner
 	Chats         chat.ActiveChatLister
 	Catalog       competition.Catalog
 	Subscriptions subscription.Repository
@@ -213,6 +214,15 @@ func (s *EventOfferReconciler) decide(ctx context.Context, settings chat.Setting
 		return false, nil
 	}
 
+	var decided bool
+	err := inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
+		var err error
+		decided, err = s.recordDecision(ctx, settings, event, wanted, auto)
+		return err
+	})
+	return decided, err
+}
+func (s *EventOfferReconciler) recordDecision(ctx context.Context, settings chat.Settings, event competition.Event, wanted, auto bool) (bool, error) {
 	kind := subscription.EventOffered
 	eventType := "telegram.big-event-discovered"
 	if auto {

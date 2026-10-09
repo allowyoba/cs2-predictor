@@ -10,13 +10,7 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// TargetCrossSellNotification is the payload behind
-// "telegram.target-cross-sell-offer": a one-tap tournament-subscribe
-// prompt for a chat that follows a team/player now playing in event but
-// isn't subscribed to it. Rendering this into an actual Telegram message
-// with a subscribe/dismiss button is the remaining piece of the Telegram
-// adapter — this is the notification the outbox already carries once that
-// consumer exists.
+// TargetCrossSellNotification offers a tournament to a followed team or player.
 type TargetCrossSellNotification struct {
 	ChatID     int64  `json:"chatId"`
 	EventID    string `json:"eventId"`
@@ -31,6 +25,7 @@ type TargetCrossSellNotification struct {
 // same notification switchboard every other proactive message goes
 // through (ChatNotifyTargetCrossSell), never a parallel opt-in path.
 type TargetCrossSellService struct {
+	RunTx   TxRunner
 	Catalog competition.Catalog
 	Subs    subscription.Repository
 	Targets subscription.TargetRepository
@@ -145,6 +140,9 @@ func (s *TargetCrossSellService) offerOne(ctx context.Context, sub subscription.
 	if err != nil || !wanted {
 		return err
 	}
+	return inTransaction(ctx, s.RunTx, func(ctx context.Context) error { return s.queueOffer(ctx, sub, event) })
+}
+func (s *TargetCrossSellService) queueOffer(ctx context.Context, sub subscription.TargetSubscription, event competition.Event) error {
 	isNew, err := s.Offers.RecordOffer(ctx, subscription.CrossSellOffer{
 		ChatID: sub.ChatID, EventID: event.ID, Kind: sub.Kind, TargetID: sub.TargetID, OfferedAt: s.Clock.Now(),
 	})

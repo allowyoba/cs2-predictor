@@ -644,3 +644,22 @@ func TestRankingSync_NeverMatchesATeamFromAGameTheFeedDoesNotRank(t *testing.T) 
 		t.Fatal("the Dota 2 team shares an organisation, not a ranking")
 	}
 }
+
+type failingRankingStore struct{ *fakeEnrichmentStore }
+
+func (*failingRankingStore) SaveRanking(context.Context, enrichment.TeamRanking) error {
+	return errors.New("write unavailable")
+}
+func TestRankingSyncDoesNotReportSuccessAfterStorageFailure(t *testing.T) {
+	store := newFakeEnrichmentStore()
+	team := competition.Team{ID: common.NewTeamID(), Name: "Spirit"}
+	sync := &RankingSync{Source: enrichment.SourceHLTV, Provider: &fakeRankingProvider{ranked: []enrichment.RankedTeam{{Identity: enrichment.TeamIdentity{Name: "Spirit"}, GlobalRank: intPtr(1), PublishedAt: time.Now(), Source: enrichment.SourceHLTV}}}, Teams: &fakeTeamLister{teams: []competition.Team{team}}, Rankings: &failingRankingStore{store}, Identity: store, State: store, Lock: fakeClusterLock{}, Log: slog.Default()}
+	sync.Dispatch(context.Background())
+	state, err := store.State(context.Background(), enrichment.SourceHLTV)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LastSuccessAt != nil || state.LastErrorAt == nil || state.ConsecutiveFailures != 1 {
+		t.Fatalf("misleading state: %+v", state)
+	}
+}
