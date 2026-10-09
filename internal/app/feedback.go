@@ -32,7 +32,7 @@ type FeedbackService struct {
 }
 
 // Submit evaluates one attempt and returns what the person should be told.
-// An error means the attempt could not be evaluated at all (the database
+// An error means the attempt couldn't be evaluated at all (the database
 // is down); a refusal is a normal return with a non-accepted outcome.
 func (s *FeedbackService) Submit(ctx context.Context, userID common.UserID, displayName, username, raw string) (feedback.Decision, error) {
 	now := s.Clock.Now()
@@ -45,7 +45,7 @@ func (s *FeedbackService) Submit(ctx context.Context, userID common.UserID, disp
 		return feedback.Decision{}, err
 	}
 	// The duplicate check is a second read, so it is only worth making
-	// when the message could still be accepted — a flood is not asked
+	// when the message could still be accepted — a flood isn't asked
 	// whether it is also repetitive.
 	duplicate := false
 	if fingerprint := feedback.Fingerprint(raw); fingerprint != "" && len(recent) < s.Policy.FloodAttempts {

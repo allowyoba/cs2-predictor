@@ -1,38 +1,16 @@
-// Command backfill-team-order is a one-off remediation for a real production
-// incident (2026-09-12), now RETIRED: every match listed below has been
-// confirmed corrected against production (last verified 2026-09-12 — a
-// dry run reports every entry skipped, meaning matchesRecordedState no
-// longer matches any of them). It is kept here, and out of the production
-// Docker image (see docker/Dockerfile's history), purely as a reviewed
-// template for the next incident of this shape — do not `docker exec` this
-// against production expecting it to do anything; `go run` it locally
-// against a copy of the affected data instead if the list is ever extended.
+// Command backfill-team-order is a retired repair for the team-order incident of
+// 2026-09-12. All listed matches were confirmed corrected that day. Keep this as a
+// reviewed template, outside the production image; test any additions locally against a
+// database copy.
 //
-// internal/app.reconcileTeamOrder fixed
-// PandaScore's opponents[] order being unstable across two fetches for the
-// same match going forward, but couldn't retroactively correct matches
-// already settled under a swapped team order before the fix existed — by
-// the time the fix runs, the match's own persisted "previous" order is
-// already the wrong one, so there is nothing left locally to anchor to.
+// reconcileTeamOrder prevents new opponent-order swaps but can't recover an
+// already-settled match whose stored order is wrong. The fixed list below covers 16
+// matches identified by comparing awarded points with the swapped interpretation.
 //
-// The matches below were identified by comparing, for every FINISHED match
-// with at least one vote, the points actually awarded against the points
-// that would have been awarded had the match's own FirstTeam/SecondTeam
-// (and therefore its score) been swapped — 16 matches award strictly more
-// points under the swapped interpretation, a signal far too strong (up to
-// 8 votes agreeing) to be chance. See the incident's PR description for the
-// full query and reasoning.
+// Only matches that still match the recorded incident state are changed. This makes
+// reruns safe and avoids swapping an unrelated match.
 //
-// This program is intentionally a fixed, reviewed, hardcoded list rather
-// than a general "swap any match" tool: swapping a match that was never
-// actually affected would introduce the exact bug this exists to fix.
-// Idempotent and safe to re-run — reconcileTeamOrder-style swap is
-// self-inverse, so it checks each match's current state against what was
-// recorded during the investigation before touching anything, and skips
-// (rather than double-swapping) a match that no longer matches.
-//
-// Usage: DATABASE_URL/DATABASE_USER/DATABASE_PASSWORD as the bot itself
-// uses them (see internal/app.LoadConfig), then:
+// Use the bot's DATABASE_URL, DATABASE_USER and DATABASE_PASSWORD settings. Usage:
 //
 //	go run ./cmd/backfill-team-order            # dry run, no writes
 //	go run ./cmd/backfill-team-order -apply     # applies the corrections
@@ -58,7 +36,7 @@ import (
 )
 
 // affectedMatch pins down exactly the state observed during investigation
-// (team names, provider external ids are not available here, so the
+// (team names, provider external ids aren't available here, so the
 // database uuid plus the recorded first/second score is the identity
 // check) — see the package doc for how this list was derived.
 type affectedMatch struct {
@@ -95,7 +73,7 @@ var affectedMatches = []affectedMatch{
 	// interpretation (currentPoints 10 and 0 vs swapped 4 and 4). The score
 	// value itself (BetBoom 1, G2 2) was independently confirmed correct
 	// against PandaScore's live API; only the first/second team labeling
-	// was swapped relative to what the poll actually asked.
+	// was swapped relative to what the poll asked.
 	{id: "dcd6452e-d41a-30e3-9e97-d9aa9abfdfb5", firstTeamName: "BetBoom Team", firstScore: 1, secondTeamName: "G2", secondScore: 2, currentPoints: 10, swapped: 8, description: "FISSURE PLAYGROUND Season 3 2026"},
 }
 

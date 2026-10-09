@@ -7,19 +7,11 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// The gate in front of every personal Mini App endpoint.
+// Personal endpoints check Telegram's signature and launch age before checking the
+// access grant.
 //
-// Two checks, in this order, because they answer different questions and
-// only one of them is about trust:
-//
-//  1. Did Telegram sign this launch, and is it recent? (VerifyInitData)
-//  2. Is this person allowed in at all? (the access grant)
-//
-// A failure of the first is 401 and says nothing else: the caller has not
-// proven who they are, so they are owed no information about what exists
-// behind it. A failure of the second is 403 with the standing, because by
-// then the caller has proven who they are and "you have not been granted
-// access yet" is precisely what they need to know.
+// Return 401 for an untrusted launch without revealing access state. Once identity is
+// verified, return 403 with the grant status if access hasn't been approved.
 
 // miniAppHandler is a handler that runs with a verified user.
 type miniAppHandler func(w http.ResponseWriter, r *http.Request, user authenticatedUser)

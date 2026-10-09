@@ -1,22 +1,8 @@
 /**
- * Predictor Mini App — prototype shell.
- *
- * The screens, the game rail and the demo figures are still a prototype:
- * they exist to try the interface, not to report anything true. The one
- * part that is real is the team crests — those come from this bot's own
- * API (`GET /api/miniapp/v1/teams`), which serves what the match sync and
- * the HLTV ranking already collected.
- *
- * Three rules this file keeps, because a prototype is where they get set:
- *
- *  1. Nothing from the network is ever written into innerHTML. Team names
- *     are somebody else's data, and a prototype that interpolates them is
- *     the version that ships.
- *  2. Every remote read has a timeout, an error state and a fallback. A
- *     Mini App opens on a phone in a stadium; "it hung" is the failure
- *     mode to design for.
- *  3. Nothing is shown as a fact that the backend does not hold. Demo
- *     numbers are labelled as such.
+ * Predictor Mini App reads prediction data from the bot API. Keep provider text out
+ * of innerHTML, bound network requests with timeouts, and show errors or empty
+ * states instead of invented figures. Personal requests use Telegram's signed
+ * initData.
  */
 (() => {
   'use strict';
@@ -33,7 +19,7 @@
       tg.setBackgroundColor?.('#07090E');
       tg.setBottomBarColor?.('#090C12');
     } catch (_) {
-      // An older Telegram client simply lacks these; the page still works.
+      // An older Telegram client lacks these; the page still works.
     }
   }
 
@@ -65,7 +51,7 @@
   const params = new URLSearchParams(location.search);
   /**
    * The API lives on the same origin in production (Caddy proxies
-   * /api/miniapp/*). `?api=` exists so the prototype can be opened from a
+   * /api/miniapp/*). `?api=` exists so the page can be opened from a
    * laptop against a deployed bot.
    */
   const API_BASE = params.get('api') || '';
@@ -80,34 +66,20 @@
   let logoSource = params.get('logos') === 'hltv' ? 'hltv' : 'provider';
 
   /**
-   * logos maps a lowercased team name to its crest URL, per game.
-   *
-   * Every URL points back at this bot: the crests are mirrored server-side
-   * so that opening this app never sends a request to HLTV's or
-   * PandaScore's CDN. The page's own Content-Security-Policy refuses
-   * images from anywhere else, so a third-party URL finding its way back
-   * in here fails visibly instead of quietly resuming that traffic.
+   * logos maps lowercased team names to cached crest URLs per game. Images stay on
+   * the bot's origin; CSP blocks external CDN URLs.
    */
   const logos = new Map();
 
   /**
-   * chips maps a lowercased team name to the background its crest needs.
-   *
-   * There is no one colour that shows every logo: esports marks are either
-   * light wordmarks drawn for dark backgrounds or dark ones drawn for
-   * light, and a single chip loses half of them. The bot measures each
-   * crest when it mirrors it and says which chip to use; a crest it could
-   * not measure gets the neutral default.
+   * chips maps team names to light or dark crest backgrounds. The bot measures
+   * cached images; unmeasured crests use the neutral fallback.
    */
   const chips = new Map();
 
   /**
-   * fetchJSON is every network read here: bounded, and never throwing past
-   * the caller.
-   *
-   * Personal reads carry Telegram's own signed launch parameters, which is
-   * the only credential this app has — there is no token of ours to store,
-   * and nothing to leak if the page is opened anywhere else.
+   * fetchJSON bounds requests and returns failures to the caller. Personal requests
+   * carry Telegram's signed launch data; there's no separate stored token.
    */
   async function fetchJSON(path, { timeoutMs = 6000, signed = false, method = 'GET', body } = {}) {
     const controller = new AbortController();
@@ -144,7 +116,7 @@
   }
 
   /**
-   * loadLogos fills the crest map for one game. A failure is not an error
+   * loadLogos fills the crest map for one game. A failure isn't an error
    * state on screen: the team component falls back to initials, which is
    * what it does for an unranked team anyway.
    */
@@ -165,12 +137,8 @@
   }
 
   /**
-   * logoFor looks a crest up in the game's own map, then in every other
-   * loaded one.
-   *
-   * A feed mixes disciplines: the history screen shows CS2 and Dota 2 rows
-   * together, and looking only in the selected game's map is why those
-   * rows came out with initials where a crest belonged.
+   * logoFor checks the selected game, then the other loaded games. Mixed-game
+   * history rows need the same crest lookup as single-game screens.
    */
   function logoFor(game, teamName) {
     if (!teamName) return '';
@@ -193,9 +161,7 @@
 
   // --- rendering ------------------------------------------------------
   //
-  // Everything below builds DOM nodes rather than HTML strings. Team names
-  // come from a provider, and the moment they are interpolated into markup
-  // this prototype becomes the thing somebody ships.
+  // Build DOM nodes and use textContent for provider text to keep it out of markup.
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -204,16 +170,9 @@
     return node;
   }
 
-  /** teamMark renders one team's crest with an initials fallback. */
   /**
-   * teamMark draws a team's crest, or its initials when there is no crest
-   * to draw.
-   *
-   * One or the other, never both. The initials sit behind the image as a
-   * fallback, so until the image has actually painted they must stay
-   * visible — and the moment it has, they must not: a crest is rarely a
-   * filled square, and letters showing around its edges and through its
-   * transparent parts read as a rendering fault.
+   * teamMark shows initials until the crest loads, then hides them so letters don't
+   * show through transparent parts of the image.
    */
   function teamMark(game, name) {
     const wrap = el('span', 'team-logo');
@@ -272,17 +231,13 @@
   //
   // Everything on these screens is the person's own record, read from the
   // bot's database through a signed launch. Nothing is seeded, modelled or
-  // filled in: when a figure cannot be loaded — no access yet, no network
+  // filled in: when a figure can't be loaded — no access yet, no network
   // — the screen says so instead of showing a number that means nothing.
 
   let dashboard = null;
   /**
-   * scope is the app's one filter, and the only one. Every screen renders
-   * what it describes and every request carries it, so "CS2" cannot mean
-   * one thing on the history page and another on the awards page — which
-   * is what happened while each screen narrowed its own data.
-   *
-   * Empty game means every discipline; null chat means every chat.
+   * scope is shared by every screen and request. Empty game means all disciplines;
+   * null chat means all chats.
    */
   const scope = { game: '', chat: null };
 
@@ -368,15 +323,11 @@
   // --- analytics --------------------------------------------------------
 
   /**
-   * renderAnalytics draws the breakdown for whatever the rail has
-   * selected: one discipline, or all of them together.
-   *
-   * The rail used to change only which crests were fetched, so tapping
-   * Dota 2 left a Counter-Strike breakdown on screen — the numbers never
-   * moved, which is worse than not offering the filter at all.
+   * renderAnalytics shows the breakdown for the selected discipline or all
+   * disciplines together. The rail must filter the figures as well as the crests.
    */
   function renderAnalytics(data) {
-    // The rail's own options, which the API deliberately does not narrow.
+    // The rail's own options, which the API deliberately doesn't narrow.
     const all = [...(data.games || [])].filter((g) => g.predictions > 0);
     const games = scope.game ? all.filter((g) => g.game.toLowerCase() === scope.game) : all;
 
@@ -483,7 +434,7 @@
     } catch (error) {
       if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
       // These four are extra readings of a record the rest of the app
-      // already shows, so losing them is not worth an error banner over
+      // already shows, so losing them isn't worth an error banner over
       // the screens that did load.
       console.warn('segments unavailable', error);
     }
@@ -623,12 +574,8 @@
   // --- where a percentage is worth believing ---------------------------
 
   /**
-   * renderScatter plots accuracy against how many predictions it rests on.
-   *
-   * A percentage on its own hides its own reliability: 91% over seven
-   * predictions and 85% over thirty-four look like a ranking, and are not.
-   * Two axes separate the claim from the evidence behind it, which is the
-   * only honest way to show both at once.
+   * renderScatter plots accuracy against prediction count. Show the sample size
+   * alongside the percentage so a few lucky picks don't look like a reliable record.
    */
   function renderScatter(teams) {
     const root = document.querySelector('#teamScatter');
@@ -688,12 +635,8 @@
   const MIN_SCATTER_POINTS = 3;
 
   /**
-   * renderBias shows who somebody backs more often than that team wins,
-   * and who they back less often than it does.
-   *
-   * Drawn as bars either side of a centre line, because the direction is
-   * the finding: a team you back too rarely is as interesting as one you
-   * back too often, and a ranked list would bury one of them.
+   * renderBias draws picks minus wins around a centre line. Keep both directions
+   * visible: backing a team too rarely matters as well as backing it too often.
    */
   function renderBias(rows) {
     const card = document.querySelector('#biasCard');
@@ -732,7 +675,7 @@
    *
    * One number per tab answers "how am I doing in this game" and never
    * "in which game am I improving", which is the question somebody with
-   * two games actually has.
+   * two games has.
    */
   function renderCrossGame(games, entries) {
     const card = document.querySelector('#crossGameCard');
@@ -833,7 +776,7 @@
   // --- the shape of a record -------------------------------------------
   //
   // Three views of the same settled predictions, each answering something
-  // a single percentage cannot.
+  // a single percentage can't.
   //
   // All three are built from the history feed the app already loads: no
   // extra request, and nothing here can disagree with the list below it
@@ -844,12 +787,8 @@
   let rollingWindow = 20;
 
   /**
-   * renderForm draws the rolling accuracy, the streak timeline and the
-   * calendar from one ordered list of settled predictions.
-   *
-   * entries arrive newest first, which is right for a feed and wrong for
-   * everything here: a line that reads right-to-left is a line nobody
-   * reads correctly.
+   * renderForm builds the rolling accuracy, streaks and calendar from settled
+   * predictions. Reverse the newest-first feed so the charts read chronologically.
    */
   function renderForm(entries) {
     const ordered = [...entries].reverse();
@@ -861,12 +800,9 @@
   }
 
   /**
-   * renderRolling draws accuracy over the last N predictions against the
-   * all-time average.
-   *
-   * The point of the chart is the gap between the two lines: a number on
-   * its own says how somebody has done, and the distance from their own
-   * average says whether they are doing it better or worse than usual.
+   * renderRolling compares accuracy over the last N predictions with the all-time
+   * average, showing whether recent results are above or below the person's usual
+   * level.
    */
   function renderRolling(ordered) {
     const chart = document.querySelector('#rollingChart');
@@ -875,7 +811,7 @@
     if (!chart || !legend || !switcher) return;
 
     // A window as long as the whole history draws one point and calls it
-    // a trend. Windows that cannot produce a readable line are offered but
+    // a trend. Windows that can't produce a readable line are offered but
     // refused, with the reason on them, rather than silently missing.
     const usable = (size) => ordered.length - Math.min(size, ordered.length) + 1 >= MIN_ROLLING_POINTS;
     if (!usable(rollingWindow)) {
@@ -998,7 +934,7 @@
 
   /**
    * renderStreakTimeline shows the last results in order, so a run of
-   * three and a run of nine do not look like the same "streak: 3".
+   * three and a run of nine don't look like the same "streak: 3".
    */
   function renderStreakTimeline(ordered) {
     const root = document.querySelector('#streakTimeline');
@@ -1085,7 +1021,7 @@
 
   // --- active predictions ----------------------------------------------
   //
-  // The half of somebody's record that has not happened yet: what they
+  // The half of somebody's record that hasn't happened yet: what they
   // have riding right now. This is what the app is opened for on a match
   // day, so it sits above the finished ones rather than behind a tab.
 
@@ -1221,7 +1157,7 @@
         el('small', null, `${chat.predictions} прогнозов · ${percentText(chat.accuracy)} · ${chat.points} очков`));
       row.append(copy);
       const medals = el('div', 'medal-row');
-      // Only the medals actually won: a row of zeroes reads as a scoreboard
+      // Only the medals won: a row of zeroes reads as a scoreboard
       // of failures rather than as an empty cabinet.
       for (const [icon, count] of [['🥇', chat.gold], ['🥈', chat.silver], ['🥉', chat.bronze]]) {
         if (count > 0) medals.append(el('span', 'medal', `${icon} ${count}`));
@@ -1236,15 +1172,11 @@
   //
   // Derived from the same figures, with the rule written on each card.
   // Nothing is invented: a badge is a threshold over a number the database
-  // actually holds, and its progress is that number.
+  // holds, and its progress is that number.
 
   /**
-   * ACHIEVEMENTS is the whole catalogue, always shown in full.
-   *
-   * A list that hides what somebody has not earned answers "what have I
-   * done" and never "what is there to do" — and the second question is the
-   * one a progress screen exists for. Each entry carries the rule it is
-   * measured by, so nothing here is a number without a reason.
+   * ACHIEVEMENTS includes earned and unearned goals, with their rules, so people can
+   * see what to aim for next.
    */
   const ACHIEVEMENTS = [
     { title: 'Первый прогноз', rule: 'Сделать первый завершённый прогноз', goal: 1, of: (s) => s.summary.predictions },
@@ -1412,15 +1344,8 @@
   }
 
   /**
-   * failedLine is what a screen shows when its data did not arrive, and it
-   * always comes with a way to try again.
-   *
-   * Every one of these used to be a flat "could not load" and nothing
-   * else: a dead end after a dropped connection, a restart mid-deploy, or
-   * a phone that lost signal for a second — all of which fix themselves on
-   * a retry the screen refused to offer. It also said the same thing when
-   * the real answer was "you do not have access yet", which is not a
-   * failure and is not fixed by retrying, so that case says so instead.
+   * failedLine gives load failures a retry action. Missing access gets its own
+   * explanation because another request won't grant permission.
    */
   function failedLine(text, retry) {
     const wrap = el('div', 'load-failed');
@@ -1453,7 +1378,7 @@
 
   /**
    * historyResult is the one narrowing this screen owns: correct or
-   * wrong. The discipline and the chat are the app's filter and are not
+   * wrong. The discipline and the chat are the app's filter and aren't
    * repeated here — the page used to carry its own chips for them right
    * under the bar that already did the same job.
    */
@@ -1659,13 +1584,8 @@
   }
 
   /**
-   * renderFilterBar draws the app's one filter: the disciplines this
-   * person actually predicts in, and the chats they play in. Both live
-   * here and nowhere else — a screen that grows its own copy of either is
-   * how "CS2" started meaning two different things.
-   *
-   * A row with fewer than two options is not a choice, so it is not
-   * rendered: one discipline filtered to itself is furniture.
+   * renderFilterBar owns the shared game and chat choices. Hide rows with fewer than
+   * two options: they don't offer a choice.
    */
   function renderFilterBar(games, chats) {
     renderGameRail(games);
@@ -1686,14 +1606,9 @@
   }
 
   /**
-   * knownGames is every discipline this person has been seen to play.
-   *
-   * The rail is built from the current scope, and picking a chat narrows
-   * that scope — so a chat that follows one game would collapse the rail
-   * to nothing and the whole page would jump up under the finger that had
-   * just tapped. The rail is a control, and a control that disappears
-   * because you used it is worse than one that shows an option leading
-   * nowhere.
+   * knownGames remembers every discipline the person plays. Keep the rail stable
+   * when a chat filter narrows the current scope, so it doesn't disappear under the
+   * tapping finger.
    */
   const knownGames = new Map();
 
@@ -1732,7 +1647,7 @@
       chip.dataset.game = entry.code;
       chip.setAttribute('aria-pressed', String(entry.code === scope.game));
       // The publisher's own logo when it has been mirrored, and the
-      // coloured dot when it has not: the name is always there either way,
+      // coloured dot when it hasn't: the name is always there either way,
       // because a logo alone is a guess about what somebody recognises.
       const logo = entry.logo ? gameLogoImage(entry.logo, entry.label) : el('i', 'game-dot');
       chip.append(logo, el('span', null, entry.label));
@@ -1897,9 +1812,8 @@
       personal.replaceChildren(
         choiceRow('Язык', data.personal.locale === 'EN' ? 'English' : 'Русский',
           () => patchPersonal({ locale: data.personal.locale === 'EN' ? 'RU' : 'EN' })),
-        // Источник логотипов — решение всей установки, его принимает
-        // оператор бота: одна и та же команда должна выглядеть одинаково
-        // у всех, кто её видит. Здесь он показан, но не редактируется.
+        // The operator chooses one logo source for the whole installation.
+        // Show it here as read-only so teams look the same for everyone.
         choiceRow('Логотипы команд (CS2)', logoSource === 'hltv' ? 'HLTV' : 'провайдер', null,
           'Общая настройка бота — меняет оператор'),
         choiceRow('Часовой пояс', data.personal.timezone || 'как в чате', null,
@@ -1915,7 +1829,7 @@
     const chats = document.querySelector('#chatSettings');
     const heading = document.querySelector('#chatSettingsHeading');
     if (!block || !chats) return;
-    // Nothing to manage is not an empty section: it is a section that does
+    // Nothing to manage isn't an empty section: it is a section that does
     // not belong on this person's screen at all.
     if (!data.chats.length) {
       block.hidden = true;
@@ -1934,7 +1848,7 @@
         : 'ВЫБРАННЫЙ ЧАТ';
     }
 
-    // Picked a chat they play in but do not manage: say so, rather than
+    // Picked a chat they play in but don't manage: say so, rather than
     // showing an empty block that reads as a loading failure.
     if (shown.length === 0) {
       chats.replaceChildren(emptyLine('В выбранном чате у вас нет прав на настройки. Снимите фильтр наверху, чтобы увидеть остальные.'));
@@ -1986,7 +1900,7 @@
       const label = GAME_TOGGLE_LABELS[game.game] || game.game;
       card.append(switchRow({ kind: game.game, on: game.enabled }, (on) =>
         patch({ game: { game: game.game, enabled: on } }), label));
-      // Auto-subscribing to a game the chat does not follow is a setting
+      // Auto-subscribing to a game the chat doesn't follow is a setting
       // with nothing to act on, so it only appears once the game is on.
       if (game.enabled) {
         card.append(switchRow({ kind: game.game + ':auto', on: game.auto_subscribe }, (on) =>
@@ -2082,15 +1996,8 @@
   const navButtons = [...document.querySelectorAll('.bottom-nav button')];
 
   /**
-   * screenStack remembers how somebody got here, one step at a time.
-   *
-   * Telegram's back button used to go straight to the overview from
-   * anywhere, so Profile → Settings → Back skipped the screen it was
-   * opened from. A back button that lands somewhere you were not is worse
-   * than none: it teaches people not to trust it.
-   *
-   * Only the tabs reset it — tapping a tab is starting somewhere, not
-   * going deeper.
+   * screenStack tracks the path through nested screens so Back returns to the
+   * previous screen. Switching tabs starts a new path.
    */
   const screenStack = [];
 
@@ -2103,7 +2010,7 @@
       screen.classList.toggle('is-active', active);
       screen.classList.remove('is-entering', 'from-back');
       if (!active) continue;
-      // Re-triggered by hand: a CSS animation does not replay because an
+      // Re-triggered by hand: a CSS animation doesn't replay because an
       // element went from display:none to block, so without this a screen
       // animates the first time it is opened and snaps in for ever after.
       // Reading offsetWidth forces the reflow that makes the restart take.
@@ -2205,7 +2112,7 @@
     }
 
     for (const button of navButtons) button.addEventListener('click', () => showScreen(button.dataset.target));
-    // A link into another screen goes deeper; a tab does not.
+    // A link into another screen goes deeper; a tab doesn't.
     for (const button of document.querySelectorAll('[data-go]')) {
       button.addEventListener('click', () => showScreen(button.dataset.go, { deeper: true }));
     }

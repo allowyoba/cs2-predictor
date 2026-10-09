@@ -210,7 +210,7 @@ func TestEventEve_SendsOnceInsideTheLeadWindow(t *testing.T) {
 	}
 }
 
-// A tournament further out than the lead is not announced yet — the message
+// A tournament further out than the lead isn't announced yet — the message
 // is worth reading precisely because it means "tomorrow".
 func TestEventEve_StaysQuietBeyondTheLead(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
@@ -255,7 +255,7 @@ func TestEventEve_CountsOnlyTheOpeningLocalDay(t *testing.T) {
 }
 
 // The reigning champion is the social hook; a chat that has never finished
-// a tournament simply does not get that line, rather than getting an empty
+// a tournament doesn't get that line, rather than getting an empty
 // one or no message at all.
 func TestEventEve_CarriesThePreviousChampionWhenThereIsOne(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
@@ -289,7 +289,7 @@ func TestEventEve_NegativeLeadDisablesTheJob(t *testing.T) {
 
 // A tournament already under way always has an unplayed match coming up,
 // so "the next match is within a day" is true for it too. Announcing that
-// as "it starts tomorrow" is simply false — and on a fresh deploy it would
+// as "it starts tomorrow" is false — and on a fresh deploy it would
 // be false for every running tournament at once.
 func TestEventEve_SaysNothingAboutATournamentAlreadyUnderWay(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)

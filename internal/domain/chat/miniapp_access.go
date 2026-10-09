@@ -12,7 +12,7 @@ import (
 // The app shows one person their whole prediction history, so it is closed
 // by default and opened per person. Root operators are exempt in code
 // rather than by a stored grant: they are who approves the others, and a
-// bootstrap that has to grant itself cannot start.
+// bootstrap that has to grant itself can't start.
 
 // MiniAppStatus is where a request stands. Persisted, so the values are
 // stable.
@@ -23,7 +23,7 @@ const (
 	MiniAppPending MiniAppStatus = "PENDING"
 	MiniAppGranted MiniAppStatus = "GRANTED"
 	// MiniAppDenied is a decision, not an absence of one — it is recorded
-	// so a refusal is not silently re-asked on the next tap.
+	// so a refusal isn't silently re-asked on the next tap.
 	MiniAppDenied MiniAppStatus = "DENIED"
 )
 
@@ -42,7 +42,7 @@ type MiniAppAccessRepository interface {
 	// never asked.
 	MiniAppAccess(ctx context.Context, userID common.UserID) (*MiniAppAccess, error)
 	// RequestMiniAppAccess records a request. Asking again while a
-	// request is pending is not an error and does not reset it — a second
+	// request is pending isn't an error and doesn't reset it — a second
 	// tap must not push somebody back down a queue.
 	RequestMiniAppAccess(ctx context.Context, userID common.UserID, at time.Time) error
 	// DecideMiniAppAccess records an approval or a refusal, naming who

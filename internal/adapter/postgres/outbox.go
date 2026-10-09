@@ -10,18 +10,15 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// Outbox implements common.Outbox against outbox_event:
-//   - Enqueue is a plain INSERT (call it inside RunInTx alongside the domain
-//     write it announces, via the same ctx, for exactly-once-enqueue).
-//   - Pending selects rows not yet published, under common.OutboxMaxAttempts
-//     attempts, whose next_attempt_at has arrived, ordered by occurred_at.
-//   - Failed backs off next_attempt_at by min(300, 2^attempts) seconds,
-//     computed from the attempts value BEFORE increment (Postgres evaluates
-//     every SET clause's RHS against the pre-update row).
-//   - last_error is truncated to 4000 chars, matching error.take(4000).
-//   - Published/Failed key on (id, occurred_at): outbox_event is partitioned
-//     by occurred_at (migration 0031), so occurred_at prunes the UPDATE to
-//     one partition instead of scanning all of them.
+// Outbox stores messages in outbox_event. Enqueue must share the domain write's
+// transaction.
+//
+// Pending returns due, undelivered rows below OutboxMaxAttempts. Failed delays retries
+// by min(300, 2^attempts) seconds using the pre-increment attempt count, and truncates
+// last_error to 4000 characters.
+//
+// Published and Failed use (id, occurred_at) so PostgreSQL can prune updates to the
+// right daily partition.
 type Outbox struct {
 	pool *pgxpool.Pool
 }

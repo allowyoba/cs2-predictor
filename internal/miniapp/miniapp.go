@@ -1,14 +1,5 @@
-// Package miniapp serves the Telegram Mini App's own files.
-//
-// They are embedded in the binary rather than shipped to the server as
-// files and mounted into the reverse proxy. That was the first design, and
-// it failed twice in a row for the same reason: the page is only as
-// deployed as whatever copied it there, and a release checkout that did
-// not carry the directory produced a green deploy serving 404s.
-//
-// Embedded, the page is part of the image — the same artifact that is
-// signed, verified and rolled back as one thing. There is nothing left to
-// copy, nothing to mount, and a rollback takes the page back with it.
+// Package miniapp serves files embedded in the bot binary. The page ships and rolls
+// back with the same verified image, without a separate copy or proxy mount.
 package miniapp
 
 import (
@@ -26,7 +17,7 @@ var files embed.FS
 //
 // Cached briefly rather than not at all: Telegram reloads a Mini App on
 // every open, and the API it calls carries its own caching — markup that
-// outlives a release while the data behind it does not is the confusing
+// outlives a release while the data behind it doesn't is the confusing
 // half of that pair.
 func Handler(prefix string) (http.Handler, error) {
 	static, err := fs.Sub(files, "static")

@@ -59,7 +59,7 @@ func TestEventDetails_ShowsLiquipediaRegionAndSeriesWhenCached(t *testing.T) {
 	}
 }
 
-// No cached metadata (Liquipedia disabled, or simply no match yet) must
+// No cached metadata (Liquipedia disabled, or no match yet) must
 // omit the line entirely, not show an empty/broken one.
 func TestEventDetails_OmitsLiquipediaLineWhenNothingCached(t *testing.T) {
 	server, calls := newRecordingServer(t)

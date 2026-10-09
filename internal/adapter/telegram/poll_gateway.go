@@ -21,7 +21,7 @@ import (
 // PollEnrichmentSources bundles the optional (nil-safe) enrichment caches
 // Send may read from when building a poll's insight lines. Every field
 // may be nil independently, e.g. a provider that isn't configured. Send
-// treats a nil source, a lookup error, or simply no cached data for a
+// treats a nil source, a lookup error, or no cached data for a
 // team/pair the same way: omit that line. All reads are cache-only; Send
 // never calls an external provider directly, only a background sync job
 // does.
@@ -214,7 +214,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	question := composePollQuestion(firstName, firstRecord, secondName, secondRecord)
 
 	eventName := event.Tier.Badge() + escapeHTML(event.Name)
-	// Named only where it is actually ambiguous: a chat that follows one
+	// Named only where it is ambiguous: a chat that follows one
 	// game knows what it is looking at, and a poll is dense enough already.
 	// It rides on the tournament line rather than taking one of its own.
 	if settings != nil && len(settings.EnabledGames) > 1 {
@@ -314,7 +314,7 @@ const (
 	// documented 5-second minimum for close_date, so a poll whose match is
 	// starting almost immediately doesn't risk sendPoll rejecting the call
 	// outright over a lead time that rounds down past the limit between
-	// this check and the request actually reaching Telegram.
+	// this check and the request reaching Telegram.
 	minPollCloseDateLead = 10 * time.Second
 )
 
@@ -508,7 +508,7 @@ func formatRankingSide(texts *Texts, locale common.LocaleCode, rank, points, pre
 }
 
 // formatForm renders each side's recent-form win-loss record ("4–1 · 3–2")
-// for whichever side(s) actually have cached data — a side with none
+// for whichever side(s) have cached data — a side with none
 // contributes nothing rather than a "—" placeholder. Returns "" when
 // neither side has one, so the caller omits the whole line.
 func formatForm(home, away *enrichment.RecentForm) string {
@@ -533,7 +533,7 @@ func formatH2H(h2h *enrichment.HeadToHead) string {
 	return fmt.Sprintf("%d–%d", h2h.TeamAWins, h2h.TeamBWins)
 }
 
-// clearTopic clears whichever topic override actually matched what was
+// clearTopic clears whichever topic override matched what was
 // used: the event-specific override first, else the chat's default topic.
 func (g *PollGateway) clearTopic(ctx context.Context, chatID common.ChatID, eventID common.EventID, usedTopic int64) error {
 	eventTopic, err := g.chats.EventTopic(ctx, chatID, eventID)
@@ -557,7 +557,7 @@ func (g *PollGateway) clearTopic(ctx context.Context, chatID common.ChatID, even
 
 // PollStreamRecorder remembers which broadcast a chat has already been sent
 // for a poll. Optional: with no recorder wired the announcement still goes
-// out, it just cannot be proven a second attempt would not repeat it.
+// out, it just can't be proven a second attempt wouldn't repeat it.
 type PollStreamRecorder interface {
 	MarkPollStreamAnnounced(ctx context.Context, pollID common.PollID, streamURL string) error
 }
@@ -566,7 +566,7 @@ func (g *PollGateway) Close(ctx context.Context, poll prediction.Poll) error {
 	if err := g.stop(ctx, poll); err != nil {
 		return err
 	}
-	// Closing is the moment the match actually starts, which is both the
+	// Closing is the moment the match starts, which is both the
 	// last point a broadcast can still appear and the first point a link is
 	// of any use to the chat — a URL posted with the poll hours earlier is
 	// dead weight until now. Failing to announce must never fail the

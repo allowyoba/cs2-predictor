@@ -57,7 +57,7 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 
 	// The flag source is offered only where it can do anything: HLTV
 	// publishes a country for the Counter-Strike teams it ranks and for
-	// nothing else, so a chat that does not follow CS2 would be choosing
+	// nothing else, so a chat that doesn't follow CS2 would be choosing
 	// between the provider's answer and the provider's answer.
 	appearance := [][]InlineButton{{button(languageLabel, "settings:locale")}}
 	if settings.GameEnabled(competition.GameCS2) {
@@ -207,7 +207,7 @@ func (h *UpdateHandler) moderatorName(ctx context.Context, chatID common.ChatID,
 // adminActionKinds enumerates every chat.AdminAction.Kind this handler
 // writes. It exists so the i18n parity test can check that each one has a
 // label in both bundles — historyKindKey composes its key at runtime, which
-// the bundle scanner cannot see. Adding a logAdminAction call site without
+// the bundle scanner can't see. Adding a logAdminAction call site without
 // adding its kind here fails that test.
 var adminActionKinds = []string{
 	"subscribe", "unsubscribe", "locale", "timezone",
@@ -229,7 +229,7 @@ func (h *UpdateHandler) historyView(ctx context.Context, target replyTarget, set
 	if h.AdminActions == nil {
 		// Distinct from "no history yet" (below): this deployment has no
 		// AdminActionLog wired at all, which is a configuration gap, not a
-		// chat that simply hasn't had any admin activity.
+		// chat that hasn't had any admin activity.
 		return newValidationError("admin action history is not configured")
 	}
 	actions, err := h.AdminActions.Recent(ctx, settings.ChatID, chat.AdminActionHistorySize)

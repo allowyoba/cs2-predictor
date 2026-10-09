@@ -17,7 +17,7 @@ import (
 // teamMatchParticipantWindow bounds "recent" the same way
 // screens_moderators.go's participantWindow does for moderator candidates:
 // Telegram gives a bot no member list, so a plausible helper is someone who
-// has actually voted in the chat lately, not everyone who ever has.
+// has voted in the chat lately, not everyone who ever has.
 const teamMatchParticipantWindow = 90 * 24 * time.Hour
 
 // teamMatchAskBatchSize bounds how many NEW helpers get asked per single
@@ -25,18 +25,11 @@ const teamMatchParticipantWindow = 90 * 24 * time.Hour
 // a team keeps appearing in, rather than all at once.
 const teamMatchAskBatchSize = 2
 
-// TeamMatchService is the identity-resolution pipeline's third tier: for a
-// team that has no cached ranking at all from one of Sources, it either
-// accepts a near-certain fuzzy name match automatically, or opens a
-// TeamMatchRequest that an operator resolves via /team_matches —
-// optionally informed by a few chat members' yes/no votes first
-// (RecordResponse; see enrichment.CrowdAdjustedScore for why the crowd
-// alone can never confirm one). See
-// internal/domain/enrichment/team_match.go for the scoring rules this
-// pipeline is built on. The pipeline itself has nothing source-specific
-// about it — the same code resolves a Valve VRS identity and an HLTV one,
-// each tracked independently, since they're different rankings that can
-// each be matched or not on their own.
+// TeamMatchService resolves teams missing a source ranking: accept a near-certain fuzzy
+// match or open an operator review request.
+//
+// Chat votes only inform the decision. The same pipeline handles HLTV and Valve,
+// keeping each source's mapping independent.
 type TeamMatchService struct {
 	Requests  enrichment.TeamMatchRepository
 	Helpers   enrichment.TeamMatchHelperRepository
@@ -130,7 +123,7 @@ func (s *TeamMatchService) ensureRequest(ctx context.Context, team competition.T
 		// A second local team fuzzy-matching the same external name as an
 		// already-pending request must not be silently dropped — offer it
 		// as a competing candidate instead, so an operator (or the crowd)
-		// can actually tell the two apart rather than one vanishing
+		// can tell the two apart rather than one vanishing
 		// without a trace.
 		if err := s.addCompetingCandidate(ctx, existing.ID, team, bestScore); err != nil {
 			return nil, err
@@ -296,7 +289,7 @@ func (s *TeamMatchService) AskChatHelpers(ctx context.Context, requestID common.
 }
 
 // eligibleHelpersFor narrows chatID's recent voters down to people the bot
-// can actually DM and who haven't opted out or exhausted their lifetime
+// can DM and who haven't opted out or exhausted their lifetime
 // quota — the three independent filters AskChatHelpers needs before it can
 // pick anyone to ask.
 func (s *TeamMatchService) eligibleHelpersFor(ctx context.Context, chatID common.ChatID) ([]common.UserID, error) {

@@ -278,24 +278,8 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 	return matches, nil
 }
 
-// fetchPages replicates PandaScoreProvider.get(): appends
-// per_page=<pageSize>&page=<n> (using '&' if the path already has a '?'),
-// loops while page<=maxPages (maxPages<0 means unlimited) AND the page
-// returned exactly pageSize rows AND (X-Total is unknown OR fewer rows than
-// X-Total have been collected so far).
-//
-// matchWindow renders PandaScore's range filter for begin_at, bounding a
-// request to the matches that can still change or still need settling.
-// Without it every request re-reads a long tournament's entire history:
-// a Major's group stage is several hundred finished matches, which is
-// several extra pages — several extra requests — on every single run, for
-// data that has been final for a week.
-//
-// Empty when either bound is unset, which keeps the old fetch-everything
-// behaviour available rather than silently truncating what a deployment
-// asks for.
-// matchesPath builds one batch's request: the series filter every batch
-// carries, plus the time window when one is configured.
+// matchesPath combines the series filter with an optional begin_at window, avoiding
+// repeated reads of finished history. Leave the window empty if either bound is unset.
 func (p *Provider) matchesPath(game gameSpec, serieIDs []string) string {
 	params := []string{"filter[serie_id]=" + strings.Join(serieIDs, ",")}
 	if window := p.matchWindow(); window != "" {
@@ -376,18 +360,11 @@ func fetchPages[T any](ctx context.Context, p *Provider, path string, maxPages i
 	return result, nil
 }
 
-// Rosters implements competition.RosterProvider: who plays for each of
-// externalTeamIDs right now.
+// Rosters reads players embedded in each team response, batching team requests rather
+// than fetching each player.
 //
-// One request per batch of teams rather than one per team, and no request
-// per player at all — PandaScore returns "players" inline on the team object
-// (confirmed against its own /teams response sample), so a roster is a
-// by-product of asking about the team.
-//
-// A team PandaScore has no answer for is simply absent from the result: the
-// caller must be able to tell "this team's roster is unknown" from "this
-// team has nobody on it", and replacing a stored roster with an empty one on
-// the strength of a missing record would wipe it.
+// A missing team stays absent from the result. Unknown rosters mustn't replace a stored
+// roster with an empty one.
 func (p *Provider) Rosters(ctx context.Context, game competition.GameCode, externalTeamIDs []string) ([]competition.ProviderRoster, error) {
 	spec, ok := specFor(game)
 	if !ok {

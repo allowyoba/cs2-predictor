@@ -90,8 +90,8 @@ func (h *UpdateHandler) readOnlyGroupMenu(ctx context.Context, target replyTarge
 }
 
 // emptySubscriptionsText explains why a chat is seeing nothing, in terms of
-// the thing it can actually change: a chat with no games enabled is not
-// "out of tournaments", it has not chosen a game yet, and no amount of
+// the thing it can change: a chat with no games enabled isn't
+// "out of tournaments", it hasn't chosen a game yet, and no amount of
 // searching will help until it does.
 func (h *UpdateHandler) emptySubscriptionsText(settings chat.Settings, dmContext bool) string {
 	if len(settings.EnabledGames) == 0 {
@@ -270,7 +270,7 @@ func (h *UpdateHandler) gameSectionRows(events []competition.Event, locale commo
 		appendSection(code, byGame[code])
 		delete(byGame, code)
 	}
-	// Anything the catalog reports under a game this build does not know
+	// Anything the catalog reports under a game this build doesn't know
 	// still has to be reachable, so it goes last rather than vanishing.
 	for code, section := range byGame {
 		appendSection(code, section)
@@ -341,18 +341,11 @@ func (h *UpdateHandler) filterUnsubscribedEvents(ctx context.Context, chatID com
 	return out, nil
 }
 
-// requestEventSearch prompts the clicking manager for a search term via a
-// ForceReply, sent into cb.Message.Chat (the group or, today, exclusively
-// the DM the button was tapped in) — not necessarily settings.ChatID, the
-// chat whose subscriptions are being searched for. "selective" alone does
-// nothing without one of the two things Telegram actually keys it on: the
-// message being a reply to that user, or the message text containing a
-// mention of them (see the Bot API docs on ForceReply.selective) — without
-// either, EVERY member of a group chat gets their reply box forced open,
-// not just the manager who tapped the button (harmless but redundant in a
-// DM, where there's only the one other participant anyway). mentionHTML
-// supplies that mention (as a tg://user?id= link, which works even for a
-// user with no @username) so selective genuinely scopes to them.
+// requestEventSearch sends ForceReply into the chat where the manager tapped the
+// button, which may differ from the managed settings.ChatID.
+//
+// Mention the tapping user: selective only scopes ForceReply when the message mentions
+// or replies to that person. mentionHTML also works without an @username.
 func (h *UpdateHandler) requestEventSearch(ctx context.Context, cb *CallbackQuery, settings chat.Settings) error {
 	text := h.Texts.Get("events.search_prompt", settings.Locale) + "\n" + mentionHTML(cb.From)
 	payload := map[string]any{
@@ -486,9 +479,9 @@ func (h *UpdateHandler) eventStatusText(status competition.EventStatus, locale c
 
 // liquipediaLine surfaces the region/series metadata Liquipedia already
 // caches for this tournament (see internal/app.TournamentMetadataSync) —
-// fetched and stored for a while but never actually shown anywhere until
+// fetched and stored for a while but never shown anywhere until
 // now. Best-effort like every other optional enrichment source: a nil
-// repository, a lookup error, or simply no cached row yet all just omit
+// repository, a lookup error, or no cached row yet all just omit
 // the line rather than fail the whole card.
 func (h *UpdateHandler) liquipediaLine(ctx context.Context, eventID common.EventID, locale common.LocaleCode) string {
 	if h.TournamentMetadata == nil {
@@ -537,10 +530,10 @@ func (h *UpdateHandler) upcoming(ctx context.Context, target replyTarget, settin
 		byEvent[event.ID] = event
 	}
 
-	// With more than one game followed, a tournament name alone does not
-	// say which game its matches belong to — and team names do not either.
+	// With more than one game followed, a tournament name alone doesn't
+	// say which game its matches belong to — and team names don't either.
 	// The label is added only then: a single-game chat has nothing to
-	// disambiguate and does not need the extra word.
+	// disambiguate and doesn't need the extra word.
 	multiGame := len(distinctGames(events)) > 1
 
 	upcoming := make([]upcomingMatch, 0, len(matches))
@@ -589,7 +582,7 @@ func (h *UpdateHandler) upcoming(ctx context.Context, target replyTarget, settin
 // upcomingBody renders the schedule, or — when there is none — says which
 // of its two very different causes applies. A chat that follows nothing yet
 // can act on that; one whose tournaments have no published schedule is
-// simply waiting, and offering it a button would be misleading.
+// waiting, and offering it a button would be misleading.
 func (h *UpdateHandler) upcomingBody(target replyTarget, settings chat.Settings, upcoming []upcomingMatch,
 	followed int, loc *time.Location) (string, [][]InlineButton) {
 	if len(upcoming) > 0 {
@@ -658,7 +651,7 @@ func (h *UpdateHandler) renderUpcomingGroups(upcoming []upcomingMatch, settings 
 }
 
 // gameOf answers which discipline a match belongs to, or empty when the
-// event is not in hand.
+// event isn't in hand.
 func gameOf(byEvent map[common.EventID]competition.Event, eventID common.EventID) competition.GameCode {
 	if event, ok := byEvent[eventID]; ok {
 		return event.Game

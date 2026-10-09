@@ -8,19 +8,11 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// WebhookWatchdog watches the one channel nothing else can see.
+// WebhookWatchdog checks whether Telegram can still deliver updates. Readiness and
+// provider health alone won't catch DNS, TLS or proxy failures on that path.
 //
-// Every other health signal in this process answers "is the bot running":
-// the readiness probe, the provider breakers, the job metrics. None of them
-// notices the failure that actually silences the bot — Telegram being
-// unable to deliver updates to it. A wrong DNS record, an expired
-// certificate, a firewall change, a proxy returning 502: the process stays
-// healthy and the chats simply stop responding.
-//
-// The test is deliberately "errors are still happening now", not "an error
-// happened": every deploy restarts the bot and produces one failed delivery
-// as the container comes back, and an alert on that would fire on every
-// deploy until nobody read it any more.
+// Alert on errors that are still happening, not an isolated delivery failure during a
+// deploy.
 type WebhookWatchdog struct {
 	Inspector common.WebhookInspector
 	Alerter   *AdminAlerter

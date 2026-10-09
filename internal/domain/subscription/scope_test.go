@@ -36,7 +36,7 @@ func TestResolveChatStatsScope_TeamOnly_NoTournamentSub(t *testing.T) {
 
 // Chat with team subscription AND a tournament subscription for a
 // tournament that team plays in: full tournament view, and the team scope
-// is not separately populated (redundant once full view is granted).
+// isn't separately populated (redundant once full view is granted).
 func TestResolveChatStatsScope_TeamPlusTournamentSub(t *testing.T) {
 	scope := ResolveChatStatsScope(true, []TargetSubscription{teamSub("100")}, TournamentParticipants{TeamIDs: []string{"100"}})
 
@@ -123,8 +123,8 @@ func TestResolveChatStatsScope_OverlappingTeamAndPlayer(t *testing.T) {
 	}
 }
 
-// A target subscription whose team/player does not actually play in this
-// tournament must not leak in — it simply contributes nothing here.
+// A target subscription whose team/player doesn't play in this
+// tournament must not leak in — it contributes nothing here.
 func TestResolveChatStatsScope_TargetNotInThisTournament(t *testing.T) {
 	scope := ResolveChatStatsScope(false, []TargetSubscription{teamSub("999")}, TournamentParticipants{TeamIDs: []string{"100", "200"}})
 	if scope.HasAnyAccess() {

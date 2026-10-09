@@ -106,10 +106,10 @@ func (h *UpdateHandler) collectProviderRows(ctx context.Context, locale common.L
 }
 
 // providerSeverity judges one source: whether it is broken, and whether it
-// is simply late.
+// is late.
 //
 // A feed polled every fifteen minutes that last succeeded three hours ago
-// is broken; one fetched weekly is not. Without the expected interval the
+// is broken; one fetched weekly isn't. Without the expected interval the
 // same timestamp means both things, which is why this screen used to leave
 // the judgement to whoever remembered the configuration. Two intervals of
 // grace before calling it late: one missed run is a blip, two in a row is
@@ -137,7 +137,7 @@ func resolved(st *enrichment.SyncState) bool {
 }
 
 // enrichmentRow renders one source, and judges its freshness against how
-// often it is actually configured to run.
+// often it is configured to run.
 func (h *UpdateHandler) enrichmentRow(locale common.LocaleCode, source enrichment.Source, st *enrichment.SyncState) providerRow {
 	now := h.Clock.Now()
 	expected, haveExpected := h.EnrichmentIntervals[source]
@@ -176,7 +176,7 @@ func (h *UpdateHandler) enrichmentRow(locale common.LocaleCode, source enrichmen
 	return providerRow{severity: severity, text: strings.Join(lines, "\n")}
 }
 
-// age renders how long ago something happened, or "never" when it has not.
+// age renders how long ago something happened, or "never" when it hasn't.
 func (h *UpdateHandler) age(locale common.LocaleCode, now time.Time, at *time.Time) string {
 	if at == nil {
 		return h.Texts.Get("providers.never", locale)

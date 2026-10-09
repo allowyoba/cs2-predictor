@@ -76,7 +76,7 @@ func TestI18n_BundlesDefineTheSameKeys(t *testing.T) {
 // is how every message in this package is looked up.
 var textsGetKey = regexp.MustCompile(`Texts\.Get\("([a-z][a-zA-Z0-9._]*)"`)
 
-// Every key the code actually asks for must exist in both bundles — the
+// Every key the code asks for must exist in both bundles — the
 // other half of the same failure mode: a typo at a call site is invisible
 // until a user sees the raw key.
 func TestI18n_EveryReferencedKeyResolves(t *testing.T) {
@@ -117,7 +117,7 @@ func TestI18n_EveryReferencedKeyResolves(t *testing.T) {
 
 // Every nomination the domain can hand out must have a title and a value
 // format in both bundles. Like the change-history labels below, these keys
-// are composed at runtime ("award."+kind), so the scanner above cannot see
+// are composed at runtime ("award."+kind), so the scanner above can't see
 // them — enumerating the pool here is what keeps a new nomination from
 // shipping as a raw key.
 func TestI18n_EveryEventAwardHasALabel(t *testing.T) {

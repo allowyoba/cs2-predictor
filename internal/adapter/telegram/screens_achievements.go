@@ -45,7 +45,7 @@ func (h *UpdateHandler) achievementsView(ctx context.Context, target replyTarget
 		lines = append(lines, h.Texts.Get("achievements.complete", locale))
 	}
 	if total == 0 {
-		// The ladder alone does not say why it starts at ten, and a shelf
+		// The ladder alone doesn't say why it starts at ten, and a shelf
 		// somebody has just opened for the first time is exactly where that
 		// belongs.
 		lines = append(lines, "", h.Texts.Get("achievements.empty", locale))

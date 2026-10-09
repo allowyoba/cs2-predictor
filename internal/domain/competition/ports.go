@@ -70,7 +70,7 @@ type Catalog interface {
 	// FindPlayableMatchesForEvents is the same batch widened by one status:
 	// matches already under way as well as ones still to come.
 	//
-	// A match does not stop existing when it kicks off. It is at its most
+	// A match doesn't stop existing when it kicks off. It is at its most
 	// interesting between the poll closing and the result landing, and a
 	// screen called "what's on" that drops it at exactly that moment is
 	// answering a different question than the one being asked. Separate
@@ -86,7 +86,7 @@ type Catalog interface {
 // LiveMatchCatalog is an optional extension, checked with a type assertion
 // like MatchFactsCatalog: which of these events have a match in play right
 // now. It exists so the match sync can tell a tournament that is actually
-// being played from one that merely has not finished yet — the difference
+// being played from one that merely hasn't finished yet — the difference
 // between "poll this every few minutes" and "poll this twice an hour".
 type LiveMatchCatalog interface {
 	EventsWithLiveMatches(ctx context.Context, eventIDs []common.EventID) ([]common.EventID, error)
@@ -94,7 +94,7 @@ type LiveMatchCatalog interface {
 
 // DataProvider is an external competition-data feed (PandaScore today).
 // Implementations must resolve the supplied canonical Events back to their
-// own provider-specific ids before fetching matches — Matches is not a pure
+// own provider-specific ids before fetching matches — Matches isn't a pure
 // pass-through by EventID.
 type DataProvider interface {
 	ProviderName() string

@@ -179,22 +179,11 @@ func (h *UpdateHandler) personalStats(ctx context.Context, target replyTarget, s
 	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("stats.empty", settings.Locale)), h.statsExit(settings.Locale, "stats:events"))
 }
 
-// leaderboardRows favors a compact, wrap-safe list over a faux table.
-// Telegram clients render proportional text, emoji and Unicode names at
-// different widths, so padding with spaces is not stable on mobile. viewer
-// marks that row with 👤 when it matches one of the standings; the zero
-// common.UserID never matches a real Telegram user, so callers with no
-// viewer to highlight can simply pass it.
+// leaderboardRows uses a compact list: space-padded tables don't align reliably across
+// Telegram clients, emoji and Unicode names.
 //
-// eventScoped selects which board is being rendered. A single event's own
-// leaderboard (mid-tournament and after it completes are the same call, same
-// rendering — see renderLeaderboard's callers) already marks that event's
-// own top 3 with a medal prefix; an aggregate medal count on the same row
-// would just repeat the one bit that prefix already says (a win count in
-// that scope is always 0 or 1). A period board (all-time/game/year/month/
-// team) has no such single-event medal prefix of its own, so it is where an
-// aggregate "medals won during this period" figure actually adds
-// information, and only there is it shown.
+// Mark the viewer with 👤; a zero user ID means no highlight. Event boards show
+// their top-three prefixes; only period boards add aggregate medal counts.
 func leaderboardRows(standings []scoring.UserStanding, viewer common.UserID, eventScoped bool) string {
 	var b strings.Builder
 	for i, s := range standings {
@@ -224,7 +213,7 @@ func leaderboardRows(standings []scoring.UserStanding, viewer common.UserID, eve
 		// mirroring betLine's own result-line/metadata-line split in
 		// personal_bets.go — it gets its own indented, italicized sub-line
 		// instead, and only when this board isn't event-scoped and the user
-		// actually has a nonzero count to show.
+		// has a nonzero count to show.
 		if !eventScoped {
 			if medals := medalSummary(s); medals != "" {
 				fmt.Fprintf(&b, "\n%s", italic(medals))
@@ -357,7 +346,7 @@ func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scori
 		rows = append(rows, nav)
 	}
 	// The scoring rules belong on the board that shows the scores. This is
-	// where "why do I have that many points" is actually asked, and the
+	// where "why do I have that many points" is asked, and the
 	// answer used to live one menu up, next to the command reference,
 	// where nobody looking at a table would think to go.
 	rows = append(rows, []InlineButton{

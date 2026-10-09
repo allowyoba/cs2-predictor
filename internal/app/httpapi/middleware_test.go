@@ -76,7 +76,7 @@ func TestWithRateLimit_RejectsOnceBurstExhausted(t *testing.T) {
 }
 
 // TestWithRateLimit_ZeroBurstDoesNotBlackholeEveryRequest guards against a
-// real footgun: rate.NewLimiter(rps, 0) rejects every single call forever
+// real footgun: rate.NewLimiter(rps, 0) rejects every call forever
 // (the bucket never holds a token), so a WEBHOOK_RATE_LIMIT_BURST=0
 // misconfiguration would otherwise silently take the whole webhook down
 // with no startup error. withRateLimit must clamp burst to at least 1.

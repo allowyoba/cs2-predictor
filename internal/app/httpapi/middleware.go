@@ -68,7 +68,7 @@ func withRateLimit(next http.Handler, cfg app.WebhookRateLimitConfig) http.Handl
 	}
 	burst := cfg.Burst
 	if burst < 1 {
-		// rate.NewLimiter with burst 0 rejects every single request,
+		// rate.NewLimiter with burst 0 rejects every request,
 		// forever (the bucket never holds a token to spend) — a
 		// WEBHOOK_RATE_LIMIT_BURST=0 misconfiguration would otherwise take
 		// the whole webhook down silently, with no error at startup.

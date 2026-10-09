@@ -7,19 +7,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// ClusterLock guards a scheduled job so only one instance in a multi-instance
-// deployment runs it at a time. Execute returns (result, false) if the lock
-// could not be acquired — the caller must treat that as "skipped, another
-// instance is running it", not an error. Backed by Postgres
-// pg_try_advisory_lock in the postgres adapter.
+// ClusterLock lets one instance run a scheduled job at a time. Execute returns
+// (false, nil) when another instance holds the lock; treat that as a skipped run.
 type ClusterLock interface {
 	Execute(ctx context.Context, name string, action func(ctx context.Context) error) (acquired bool, err error)
 }
 
-// UpdateDeduplicator makes Telegram webhook update processing idempotent.
-// Claim must atomically record updateID and report whether this call was the
-// first to claim it; Release un-claims it (e.g. after a failed handler) so a
-// Telegram webhook retry can reprocess the same update.
+// UpdateDeduplicator atomically claims Telegram update IDs. Release a failed claim
+// so Telegram can retry the handler.
 type UpdateDeduplicator interface {
 	Claim(ctx context.Context, updateID int64) (bool, error)
 	Release(ctx context.Context, updateID int64) error
@@ -34,11 +29,8 @@ type OutboxMessage struct {
 	Attempts   int
 }
 
-// OutboxMaxAttempts bounds how many times Failed can back off a message
-// before Pending stops returning it — a message that hits this cap goes
-// permanently quiet rather than erroring loudly, so callers that dispatch
-// (see app.OutboxDispatcher) must treat crossing it as its own observable
-// event (metric/log), not assume "no longer pending" means "resolved".
+// OutboxMaxAttempts caps retries. Reaching it moves a message out of Pending, not
+// into success: dispatchers must record that transition in logs or metrics.
 const OutboxMaxAttempts = 20
 
 // Outbox is the transactional-outbox port. Enqueue must be called in the
@@ -50,11 +42,8 @@ type Outbox interface {
 	Pending(ctx context.Context, limit int) ([]OutboxMessage, error)
 	Published(ctx context.Context, id uuid.UUID, occurredAt time.Time) error
 	Failed(ctx context.Context, id uuid.UUID, occurredAt time.Time, errText string) error
-	// Defer holds a message until the given time without spending one of
-	// its delivery attempts. It exists for the case where the message is
-	// perfectly fine and the moment is not — a chat's quiet hours — which
-	// must not look like a failure, or a long enough night would exhaust
-	// the retry budget and lose the message outright.
+	// Defer reschedules delivery without spending a retry, so quiet hours
+	// can't exhaust the budget before the chat is ready for the message.
 	Defer(ctx context.Context, id uuid.UUID, occurredAt time.Time, until time.Time) error
 }
 
@@ -80,7 +69,7 @@ func Deferred(until time.Time, reason string) error {
 type WebhookInfo struct {
 	URL string
 	// PendingUpdateCount is how many updates Telegram is holding because
-	// it could not hand them over.
+	// it couldn't hand them over.
 	PendingUpdateCount int
 	// LastErrorAt/LastErrorMessage describe the most recent delivery
 	// failure, zero when Telegram has never failed to reach this bot.
@@ -95,17 +84,15 @@ type WebhookInspector interface {
 	WebhookInfo(ctx context.Context) (WebhookInfo, error)
 }
 
-// DeadLetterStore is the operator's view of messages that ran out of
-// retries. Separate from Outbox because nothing on the delivery path needs
-// it: a dead letter is only ever looked at, or deliberately replayed, by a
-// human — see app.DeadLetterWatch and the /outbox command.
+// DeadLetterStore exposes exhausted messages for operator review and explicit replay
+// through /outbox. Normal delivery doesn't need this port.
 type DeadLetterStore interface {
 	// DeadLetters counts undelivered messages that have exhausted their
 	// retry budget, grouped by event type, worst first.
 	DeadLetters(ctx context.Context) ([]DeadLetterGroup, error)
 	// ReplayDeadLetters puts them back in the delivery queue by clearing
 	// their attempt count, and returns how many were released. Delivery
-	// itself is unchanged: a message that fails again simply exhausts its
+	// itself is unchanged: a message that fails again exhausts its
 	// budget again rather than looping forever.
 	ReplayDeadLetters(ctx context.Context) (int, error)
 }
@@ -288,7 +275,7 @@ const (
 	AdminAlertProviderRecovered AdminAlertKind = "provider_recovered"
 	// AdminAlertWebhookBroken reports that Telegram is failing to deliver
 	// updates to this bot. Nothing else notices: the process is healthy,
-	// the database answers, and the chats simply go quiet.
+	// the database answers, and the chats go quiet.
 	AdminAlertWebhookBroken AdminAlertKind = "webhook_broken"
 	// AdminAlertWebhookRecovered closes that loop.
 	AdminAlertWebhookRecovered AdminAlertKind = "webhook_recovered"
@@ -380,7 +367,7 @@ type MiniAppAccessNotification struct {
 
 // ReleaseAnnouncementStore records which releases have already been
 // announced, so a restart, a second instance or a rollback-and-forward
-// cannot repeat the same announcement. Claim returns true only for the
+// can't repeat the same announcement. Claim returns true only for the
 // caller that recorded it first.
 type ReleaseAnnouncementStore interface {
 	Claim(ctx context.Context, version, commit string) (bool, error)
@@ -471,7 +458,7 @@ func KnownNotificationKind(kind NotificationKind) bool {
 // on the chat domain.
 type NotificationAudience interface {
 	// Recipients returns the subset of candidates who opted into kind and
-	// can be reached by DM. Order is not significant.
+	// can be reached by DM. Order isn't significant.
 	Recipients(ctx context.Context, kind NotificationKind, candidates []UserID) ([]UserID, error)
 }
 
@@ -501,7 +488,7 @@ type PollReminderNotification struct {
 	FirstTeam  string `json:"firstTeam"`
 	SecondTeam string `json:"secondTeam"`
 	// MinutesLeft is rounded to whole minutes at enqueue time; the message
-	// says "about N minutes" rather than a deadline it cannot guarantee.
+	// says "about N minutes" rather than a deadline it can't guarantee.
 	MinutesLeft int    `json:"minutesLeft"`
 	Locale      string `json:"locale"`
 }
@@ -518,7 +505,7 @@ type EventEveMatchNotification struct {
 
 // EventEveNotification is the payload for the "telegram.event-eve" outbox
 // event type: one message to a subscribed chat the day before a tournament
-// it follows starts. It leads with what is actually happening (when, how
+// it follows starts. It leads with what is happening (when, how
 // many matches, who opens) rather than a bare "get ready", and carries the
 // defending champion when the chat has one — the social hook that makes a
 // prediction game worth showing up for.

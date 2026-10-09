@@ -853,7 +853,7 @@ func TestStop_TreatsAlreadyClosedAsSuccess(t *testing.T) {
 // production incident: Telegram uses "poll can't be stopped" for the exact
 // same already-closed condition "poll has already been closed" covers, and
 // the un-caught wording left CloseDue retrying the same handful of stuck
-// polls on every single tick, indefinitely, since a stop() that returned an
+// polls on every tick, indefinitely, since a stop() that returned an
 // error never let close() persist the local CLOSED status.
 func TestStop_TreatsCantBeStoppedAsSuccess(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1007,7 +1007,7 @@ func TestSend_NeverShowsACounterStrikeRankingInAnotherGamesPoll(t *testing.T) {
 		t.Fatalf("a Dota 2 poll must carry no Counter-Strike ranking, got %q", sent.description)
 	}
 	// The rest of the poll is unaffected: this removes a wrong line, it
-	// does not blank the description.
+	// doesn't blank the description.
 	if !strings.Contains(sent.description, "🏆 Major") {
 		t.Fatalf("expected the tournament line to survive, got %q", sent.description)
 	}

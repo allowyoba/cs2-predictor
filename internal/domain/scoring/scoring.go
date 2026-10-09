@@ -54,7 +54,7 @@ type StatsPeriod struct {
 	// them, which is what a chat following a single game always sees. A
 	// chat following two games is really keeping two different contests at
 	// once — somebody who predicts every Dota 2 match and no CS2 one is
-	// not "mid-table", they are first at what they actually play — and one
+	// not "mid-table", they are first at what they play — and one
 	// merged table hides exactly that.
 	Game competition.GameCode
 	// ChatID narrows every figure to one chat's polls; nil means all of
@@ -64,7 +64,7 @@ type StatsPeriod struct {
 	ChatID *common.ChatID
 	// TeamID narrows every figure to matches that team played in; nil
 	// means every match. This is the team-scoped cut a team subscription
-	// grants (subscription.ResolveChatStatsScope) for a chat that has not
+	// grants (subscription.ResolveChatStatsScope) for a chat that hasn't
 	// also subscribed to the tournament itself.
 	TeamID     *common.TeamID
 	FollowKind string
@@ -191,7 +191,7 @@ func (s TeamSynergyInsight) AccuracyPercent() int {
 }
 
 // AnnualSpecials contains year-end metrics that need vote chronology or team
-// joins and therefore cannot be derived from a plain leaderboard aggregate.
+// joins and therefore can't be derived from a plain leaderboard aggregate.
 type AnnualSpecials struct {
 	ComebackBaselines []ComebackBaseline
 	LongestStreak     *CorrectStreakInsight
@@ -241,7 +241,7 @@ type Repository interface {
 	// at least one finished match with a recorded prediction. Results are
 	// ordered newest first and power the stats period picker.
 	AvailableMonths(ctx context.Context, chatID common.ChatID) ([]StatsMonth, error)
-	// AvailableEventIDs returns events that actually have finished predictions
+	// AvailableEventIDs returns events that have finished predictions
 	// in this chat, newest first. It is deliberately independent of current
 	// subscriptions so historical tournament statistics remain accessible.
 	AvailableEventIDs(ctx context.Context, chatID common.ChatID) ([]common.EventID, error)
@@ -310,7 +310,7 @@ func DenseRank(rows []UserStanding) []UserStanding {
 
 // Calculate returns the (points, kind) award for a predicted vs. actual
 // score under the given format, or (0, "", false) if the outcome was wrong
-// (no award row at all — the vote is simply excluded from scoring).
+// (no award row at all — the vote is excluded from scoring).
 //
 // Test vectors: BO5 exact=3, correct-winner-wrong-score=1,
 // wrong-winner=none; FIXED_MAPS(2) exact draw=2;

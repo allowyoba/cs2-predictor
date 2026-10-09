@@ -67,7 +67,7 @@ type CompetitionProviderGateway struct {
 
 	// health, when set, is told about the two transitions worth alerting
 	// on: a provider's circuit opening, and its first success afterwards.
-	// Optional — nil simply means nobody is listening.
+	// Optional — nil means nobody is listening.
 	health common.ProviderHealthObserver
 
 	mu               sync.Mutex

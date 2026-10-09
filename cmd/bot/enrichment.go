@@ -29,7 +29,7 @@ type backgroundJob struct {
 }
 
 // enrichmentBuild is everything run() needs from the optional enrichment
-// providers: which sources are actually producing data (for /healthz and
+// providers: which sources are producing data (for /healthz and
 // TeamMatchService) and which background jobs to register. Pulled out of
 // run() itself because this is the one part of composition-root wiring
 // with real decisions to get right (which slices to append to, whether to
@@ -75,24 +75,16 @@ func buildEnrichment(
 		b.Jobs = append(b.Jobs, backgroundJob{"valve-vrs", cfg.ValveVRSSyncInterval, sync.Dispatch})
 	}
 
-	// hltvSync and vrsApifySync are a paired weekly fetch — both hit the
-	// same Apify actor, just in its two different ranking modes (see
-	// apifyhltv.DefaultConfig/DefaultValveConfig) — and share one
-	// ApifyRankingGate so both fire (or both stay quiet) together, at most
-	// once a calendar week, on HLTV's own Monday update day. vrsApifySync
-	// writes to the exact same enrichment.SourceValveVRS as the free
-	// GitHub-based sync above (if enabled); that one keeps running on its
-	// own frequent schedule as the fallback for the rest of the week. It
-	// gets its own LockKey (see RankingSync.LockKey's doc comment) rather
-	// than sharing the free sync's Source-derived one: with no jitter and
-	// an interval that's an exact multiple of this job's check interval, a
-	// shared lock name would let the two silently and repeatedly starve
-	// each other.
+	// The two Apify jobs fetch HLTV and Valve rankings on the same weekly gate. The free
+	// Valve job continues on its own schedule as a fallback.
+	//
+	// Give the paid Valve job its own LockKey so aligned ticks don't let the frequent free
+	// job repeatedly win their shared-source lock.
 	if cfg.HLTVEnabled {
 		newSync := func(source enrichment.Source, providerConfig apifyhltv.Config, lockKey string) *app.RankingSync {
 			providerConfig.MaxTeams = cfg.ApifyMaxTeams
 			// One gate per ranking mode, keyed the same way the provider
-			// records its run — a gate shared across both modes cannot tell
+			// records its run — a gate shared across both modes can't tell
 			// whose week is already done.
 			return &app.RankingSync{
 				Source: source, Provider: apifyhltv.NewProvider(providerConfig, httpClient, repo, clock),
@@ -115,13 +107,13 @@ func buildEnrichment(
 	}
 
 	// SourceValveVRS is registered once here, covering either or both of
-	// the free and paid syncs above being the one(s) actually running —
+	// the free and paid syncs above being the one(s) running —
 	// team-matching against VALVE_VRS only needs at least one of them
 	// producing data, not both.
 	if cfg.ValveVRSEnabled || cfg.HLTVEnabled {
 		b.Sources = append(b.Sources, enrichment.SourceValveVRS)
 		b.TeamMatchSources = append(b.TeamMatchSources, enrichment.SourceValveVRS)
-		// Whichever of the two actually runs; when both do, the free feed
+		// Whichever of the two runs; when both do, the free feed
 		// is the faster one and is what the freshness should be read
 		// against.
 		b.Intervals[enrichment.SourceValveVRS] = cfg.ValveVRSSyncInterval

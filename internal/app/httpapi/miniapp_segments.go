@@ -47,12 +47,12 @@ type mistakeDTO struct {
 
 // axisDTO is one side of the fingerprint. Sample travels with the score
 // because an axis resting on four predictions and one resting on eighty
-// are not the same claim.
+// aren't the same claim.
 type axisDTO struct {
 	Axis   string `json:"axis"`
 	Score  int    `json:"score"`
 	Sample int    `json:"sample"`
-	// Meaningful is false when there is not enough behind it to draw. The
+	// Meaningful is false when there isn't enough behind it to draw. The
 	// app shows the axis anyway, greyed, rather than hiding it: an absent
 	// axis reads as a bug, a grey one reads as "not yet".
 	Meaningful bool `json:"meaningful"`
@@ -65,7 +65,7 @@ type segmentsDTO struct {
 	Heatmap []heatCellDTO `json:"heatmap"`
 	// Mistakes is the wrong calls, grouped by what was true of them.
 	Mistakes []mistakeDTO `json:"mistakes"`
-	// MistakeTotal is how many wrong calls there were, which is not the
+	// MistakeTotal is how many wrong calls there were, which isn't the
 	// sum of the tags — one mistake can carry several.
 	MistakeTotal int `json:"mistake_total"`
 	// Fingerprint is the four axes.
@@ -183,7 +183,7 @@ func buildMistakes(facts []scoring.PredictionFact) []mistakeDTO {
 			counts[tag]++
 		}
 	}
-	// A fixed order, so the bars do not reshuffle between two views of the
+	// A fixed order, so the bars don't reshuffle between two views of the
 	// same record.
 	order := []scoring.MistakeTag{
 		scoring.MistakeEvenMatch, scoring.MistakeUpsetPick, scoring.MistakeBO1,

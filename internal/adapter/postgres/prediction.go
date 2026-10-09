@@ -165,7 +165,7 @@ func (r *PredictionRepository) OpenPollsDue(ctx context.Context, at time.Time) (
 }
 
 // PollsAwaitingReminder finds open polls closing within the caller's
-// window that have not been reminded about. reminded_at is the marker, so
+// window that haven't been reminded about. reminded_at is the marker, so
 // a poll is only ever picked up once however often the job runs.
 func (r *PredictionRepository) PollsAwaitingReminder(ctx context.Context, closingBefore time.Time, limit int) ([]prediction.Poll, error) {
 	if limit <= 0 {
@@ -207,7 +207,7 @@ func (r *PredictionRepository) ChatParticipants(ctx context.Context, chatID comm
 }
 
 // MarkPollStreamAnnounced records the broadcast link a chat has been given
-// for this poll, so a retry of the same closure cannot post it twice.
+// for this poll, so a retry of the same closure can't post it twice.
 func (r *PredictionRepository) MarkPollStreamAnnounced(ctx context.Context, pollID common.PollID, streamURL string) error {
 	ex := executor(ctx, r.pool)
 	_, err := ex.Exec(ctx, `UPDATE match_poll SET stream_url=$2, updated_at=now() WHERE id=$1`, pollID.Value, streamURL)

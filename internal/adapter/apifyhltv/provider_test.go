@@ -465,7 +465,7 @@ func TestFetchRankings_PublishedAtUsesScrapedAtNotFetchTime(t *testing.T) {
 }
 
 // A missing/zero scrapedAt must not silently produce the Unix epoch as
-// PublishedAt — it falls back to when the run actually finished.
+// PublishedAt — it falls back to when the run finished.
 func TestFetchRankings_FallsBackToFetchTimeWhenScrapedAtIsMissing(t *testing.T) {
 	fake := newFakeApify(t)
 	fake.succeeded = []runInfo{{ID: "r", Status: statusSucceeded, DefaultKeyValueStoreID: "ds", FinishedAt: finishedAt(time.Minute)}}
@@ -530,7 +530,7 @@ func TestFetchLatestCached_ReadsTheLastFinishedRunWithoutStartingOne(t *testing.
 	}
 }
 
-// Nothing finished recently is not an error: the scheduled job will start a
+// Nothing finished recently isn't an error: the scheduled job will start a
 // run when its window opens.
 func TestFetchLatestCached_NoFinishedRunIsNotAnError(t *testing.T) {
 	fake := newFakeApify(t)
@@ -624,7 +624,7 @@ func TestFetchRankings_AbandonsARunStuckInFlight(t *testing.T) {
 	}
 }
 
-// Abandoning must stay inside the weekly budget: a stalled run cannot be a
+// Abandoning must stay inside the weekly budget: a stalled run can't be a
 // way to buy unlimited runs.
 func TestFetchRankings_AbandoningStillRespectsTheRunBudget(t *testing.T) {
 	fake := newFakeApify(t)

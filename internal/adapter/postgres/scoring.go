@@ -188,7 +188,7 @@ func teamClause(teamID *common.TeamID, next func(any) string) string {
 	return " AND EXISTS (SELECT 1 FROM match_team mt WHERE mt.match_id = m.id AND mt.team_id = " + next(teamID.Value) + ")"
 }
 
-// betweenClause bounds a period by when its matches were actually played.
+// betweenClause bounds a period by when its matches were played.
 func betweenClause(from, until time.Time, next func(any) string) string {
 	return " AND COALESCE(m.actual_started_at, m.scheduled_at) >= " + next(from.In(time.UTC)) +
 		" AND COALESCE(m.actual_started_at, m.scheduled_at) < " + next(until.In(time.UTC))
@@ -216,18 +216,11 @@ const scoringAggregateSelect = `
 	       COUNT(DISTINCT v.poll_id) AS prediction_count,
 	       COUNT(DISTINCT m.event_id) AS tournament_count`
 
-// leaderboardWinsQuery adds three more figures on top of leaderboardQuery's
-// own aggregate: how many tournaments (within the same chat and period
-// scope) each user finished dense rank 1, 2 or 3 in. "scoped" re-runs the
-// exact same join/filter leaderboardQuery uses, as one CTE, so both the
-// headline aggregate and the per-tournament medal counts are guaranteed to
-// agree on which votes count. event_points then re-aggregates per
-// tournament instead of overall, and medals keeps
-// DENSE_RANK() OVER (PARTITION BY event_id ORDER BY points DESC) — the same
-// "rank only advances when points differ" rule scoring.DenseRank applies in
-// Go, just computed in SQL per event instead of once across the whole chat
-// — and buckets rnk 1/2/3 into gold/silver/bronze counts with FILTER,
-// following the same style as exact_count/correct_count below.
+// leaderboardWinsQuery adds tournament medal counts to the overall totals. Reuse the
+// same scoped votes so both aggregates agree on the chat and period.
+//
+// Rank event totals with DENSE_RANK: ties share a place and the next distinct total
+// advances by one. Bucket ranks 1, 2 and 3 into gold, silver and bronze.
 const leaderboardWinsQuery = `
 	WITH scoped AS (
 		SELECT v.poll_id, v.user_id, m.event_id, a.points, a.kind
@@ -324,7 +317,7 @@ func (r *ScoringRepository) PointsProgression(ctx context.Context, chatID common
 	// The inner query takes the most recent ProgressionMaxRows points within
 	// period (newest first, so a cap never silently drops recent activity
 	// in favor of ancient history); the outer ORDER BY restores the
-	// oldest-first order the chart actually needs to draw a time series.
+	// oldest-first order the chart needs to draw a time series.
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT * FROM (
 			SELECT v.user_id, COALESCE(NULLIF(u.nickname, ''), u.display_name) AS display_name,
@@ -419,7 +412,7 @@ func (r *ScoringRepository) UserStats(ctx context.Context, userID common.UserID,
 }
 
 // UserChatStats powers the "by chats" screen in a private conversation with
-// the bot. Only chats where the user actually voted on a finished match are
+// the bot. Only chats where the user voted on a finished match are
 // returned, newest activity first.
 func (r *ScoringRepository) UserChatStats(ctx context.Context, userID common.UserID) ([]scoring.UserChatStanding, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
@@ -459,7 +452,7 @@ func (r *ScoringRepository) UserChatStats(ctx context.Context, userID common.Use
 // (streaks, form, per-team accuracy, trend) is computed in the domain —
 // see scoring.BuildPersonalInsights — so this query stays a plain read.
 //
-// A vote counts as correct when the winner they backed actually won.
+// A vote counts as correct when the winner they backed won.
 // That is deliberately the "who wins" question rather than the exact
 // scoreline: a person reads a team well or badly regardless of how many
 // maps it took, and score_award would conflate the two.
@@ -743,18 +736,12 @@ func (r *SettlementRepository) MarkSettled(ctx context.Context, pollID common.Po
 	return err
 }
 
-// AnnualSpecials calculates the year-end metrics that require vote chronology
-// or team joins. All boundaries use the chat's configured local timezone,
-// exactly like the regular yearly leaderboard.
+// AnnualSpecials calculates chronology and team metrics within the chat's local-year
+// boundaries.
 //
-// The three sub-queries are independent (none consumes another's result) and
-// run concurrently via errgroup against the pool — safe because pgxpool
-// hands out a separate connection per concurrent query. This does assume ctx
-// does NOT already carry an active transaction (see executor/WithTx in
-// db.go): a pgx.Tx is not safe for concurrent use from multiple goroutines,
-// so a future caller must not invoke AnnualSpecials from inside RunInTx. The
-// current (and only) caller, DigestScheduler.enqueueAnnual, calls it before
-// its own claim/enqueue transaction begins, so this holds today.
+// The independent queries run concurrently against the pool. Don't call this inside
+// RunInTx: pgx.Tx isn't safe for concurrent use. DigestScheduler reads these metrics
+// before its claim/enqueue transaction.
 func (r *ScoringRepository) AnnualSpecials(ctx context.Context, chatID common.ChatID, year int) (scoring.AnnualSpecials, error) {
 	zone, err := r.chatTimezone(ctx, chatID)
 	if err != nil {
@@ -955,7 +942,7 @@ SELECT g.user_id, g.display_name, t.name, g.correct, g.predictions
 }
 
 // EventSpecials computes the per-user numbers a tournament recap needs that
-// a leaderboard aggregate cannot answer, in one pass: they all depend on
+// a leaderboard aggregate can't answer, in one pass: they all depend on
 // either the chat's other votes on the same poll (who went against the
 // crowd, who was the only one right) or on the chronology of one person's
 // calls (the longest unbroken run).

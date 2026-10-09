@@ -25,7 +25,7 @@ func mentionHTML(u User) string {
 
 // streamPlatforms names the hosts worth showing by brand — a link labelled
 // "Twitch" tells someone what they are about to open in a way "Трансляция"
-// does not. Anything unlisted falls back to its bare hostname.
+// doesn't. Anything unlisted falls back to its bare hostname.
 var streamPlatforms = map[string]string{
 	"twitch.tv":      "Twitch",
 	"youtube.com":    "YouTube",
@@ -68,18 +68,11 @@ func streamPlatformLabel(rawURL, fallback string) string {
 	return host
 }
 
-// countryFlag turns a team's ISO 3166-1 alpha-2 country code into its flag
-// emoji — the two regional indicator symbols for those letters.
+// countryFlag turns a two-letter uppercase country code into regional-indicator emoji.
+// Return empty for unknown or invalid codes.
 //
-// This is the compact form of "show the team's badge" that Telegram can
-// actually carry: a poll's question is plain text (no HTML, and custom
-// emoji are reserved for bots that bought a username on Fragment), and its
-// description is HTML without image support, so an actual logo cannot go
-// into the poll at all. A flag is two characters, needs no fetching, and is
-// what HLTV itself puts next to a team name.
-//
-// Empty for anything that is not two uppercase letters, which is also the
-// "we do not know where this team is from" case — about one team in ten.
+// Poll questions can't display team images, so flags provide a compact badge without an
+// image fetch.
 func countryFlag(alpha2 string) string {
 	if len(alpha2) != 2 {
 		return ""
@@ -96,7 +89,7 @@ func countryFlag(alpha2 string) string {
 }
 
 // teamNameWithFlag prefixes a team's name with its country flag when the
-// country is known, and changes nothing when it is not — a missing flag
+// country is known, and changes nothing when it isn't — a missing flag
 // must not turn into a placeholder box or a stray space. preferHLTV picks
 // which source's country to believe; see Team.LocationFor.
 func teamNameWithFlag(team *competition.Team, name string, preferHLTV bool) string {
@@ -146,7 +139,7 @@ func chatZone(settings chat.Settings) *time.Location {
 }
 
 // streamLine renders one broadcast as a single HTML line: the platform's
-// brand as the link text, plus the stream's own language when it is not the
+// brand as the link text, plus the stream's own language when it isn't the
 // one the chat asked for — so a chat that prefers Russian and is being shown
 // the English feed can see that at a glance rather than discovering it on
 // arrival. Shared by the upcoming-matches screen and the poll surfaces so

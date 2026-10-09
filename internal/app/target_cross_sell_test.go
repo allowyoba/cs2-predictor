@@ -208,7 +208,7 @@ func TestTargetCrossSellService_DoesNotRepeatAnExistingOffer(t *testing.T) {
 	}
 }
 
-// The offer's text names the team the chat actually followed. It used to
+// The offer's text names the team the chat followed. It used to
 // carry sub.TargetID instead, so every one of these messages showed a bare
 // UUID where the team name belonged.
 func TestTargetCrossSellService_OfferNamesTheTeamNotItsID(t *testing.T) {

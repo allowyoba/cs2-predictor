@@ -590,7 +590,7 @@ func TestSettingsLocaleCallback_DeniedForPlainMember(t *testing.T) {
 // regression coverage for a gap where both routes had no guard at all and
 // so were reachable (including via a forged/replayed callback_data
 // naming a chat the caller has nothing to do with — Telegram doesn't bind
-// callback_data to the button actually tapped) with no check whatsoever.
+// callback_data to the button tapped) with no check whatsoever.
 func TestMenuSettingsAndModeratorsCallback_DeniedForPlainMember(t *testing.T) {
 	for _, data := range []string{"menu:settings", "settings:moderators"} {
 		t.Run(data, func(t *testing.T) {
@@ -820,7 +820,7 @@ func TestStatsPageCallbacks_RouteThroughRealDispatch(t *testing.T) {
 
 // TestStatsPageCallback_RejectsMalformedPayloads checks the validation
 // paths routeStatsPage's helpers each carry (wrong field count, bad
-// numbers) actually reject rather than panic on a malformed callback.
+// numbers) reject rather than panic on a malformed callback.
 func TestStatsPageCallback_RejectsMalformedPayloads(t *testing.T) {
 	for _, data := range []string{
 		"stats:p:a",      // missing page

@@ -57,8 +57,8 @@ type MatchOdds struct {
 // implement it — the same "optional capability via type assertion" pattern
 // already used for MatchFactsCatalog/AdministratorLister/ModeratorLister.
 type TeamLister interface {
-	// games narrows the result to those games. It is not an optimization:
-	// a ranking feed matched against a team from a game it does not cover
+	// games narrows the result to those games. It isn't an optimization:
+	// a ranking feed matched against a team from a game it doesn't cover
 	// produces a confidently wrong answer whenever two rosters share an
 	// organisation's name — see RanksGame. An empty games list returns
 	// every team, for the callers that genuinely want all of them.
@@ -117,7 +117,7 @@ type TournamentMetadataRepository interface {
 	FindTournamentMetadata(ctx context.Context, eventID common.EventID, source Source) (*TournamentMetadata, error)
 }
 
-// MatchConfidence records which matching step actually resolved a team
+// MatchConfidence records which matching step resolved a team
 // identity — kept alongside the mapping for audit/debugging, never used to
 // gate display (an accepted match is an accepted match).
 type MatchConfidence string
@@ -180,7 +180,7 @@ type SyncStateRepository interface {
 
 // ErrFetchPending is returned by a RankingProvider whose fetch is a remote
 // job that hasn't finished yet — the work is under way and will be
-// collected on a later tick. It is not a failure: RankingSync neither
+// collected on a later tick. It isn't a failure: RankingSync neither
 // records it against the source's health nor counts it as a success, so a
 // slow provider never looks like a broken one.
 var ErrFetchPending = errors.New("provider fetch still running")
@@ -217,7 +217,7 @@ type ProviderRun struct {
 
 // RunStatusCollected marks a ProviderRun whose result has been read and
 // stored. The row is kept, rather than deleted, because "this period's run
-// is already done" is what a weekly gate has to check — and it cannot ask
+// is already done" is what a weekly gate has to check — and it can't ask
 // SyncState for it when two jobs write the same Source (a paid weekly feed
 // alongside a free frequent one, where the free one's successes would
 // otherwise permanently convince the paid one it has already run).

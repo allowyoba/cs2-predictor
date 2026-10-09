@@ -140,7 +140,7 @@ type UpsetCall struct {
 // BiggestUpsetCalled picks the largest rank gap among correctly-called
 // underdogs in the period — "biggest upset correctly called" from the
 // brief. Ties break on the earlier call, so an upset is credited to
-// whoever actually called it first rather than to a later coincidence of
+// whoever called it first rather than to a later coincidence of
 // the same gap.
 func BiggestUpsetCalled(calls []UpsetCall) (UpsetCall, bool) {
 	if len(calls) == 0 {

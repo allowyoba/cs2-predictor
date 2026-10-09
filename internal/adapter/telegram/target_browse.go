@@ -18,7 +18,7 @@ import (
 // costs a ForceReply nobody expects, it fails silently if the reply is sent
 // to the wrong message, and it assumes the person already knows what the
 // thing is called. A list with a page of buttons asks nothing and shows what
-// is actually there — which is also the only way to discover a player whose
+// is there — which is also the only way to discover a player whose
 // handle you would never guess how to spell.
 //
 // Typing still works, and now finds far more (see competition.FoldForSearch);
@@ -54,7 +54,7 @@ var (
 )
 
 // browseEntry is one row of either list, flattened so the rendering below
-// does not care which of the two it is showing.
+// doesn't care which of the two it is showing.
 type browseEntry struct {
 	id       string
 	label    string
@@ -111,7 +111,7 @@ func (h *UpdateHandler) browseTargets(ctx context.Context, target replyTarget, s
 }
 
 // browseEntries is the list itself: the teams or players this chat's games
-// have actually seen play, most recent first, which is the order that puts
+// have seen play, most recent first, which is the order that puts
 // the answer on the first page.
 func (h *UpdateHandler) browseEntries(ctx context.Context, settings chat.Settings, kind targetBrowseKind) ([]browseEntry, error) {
 	followed, err := h.followedTargetIDs(ctx, settings.ChatID, kind.kind)
@@ -156,9 +156,9 @@ func (h *UpdateHandler) browseEntries(ctx context.Context, settings chat.Setting
 // anybody will scroll, far below the whole catalogue.
 const targetBrowseLimit = 120
 
-// teamsToBrowse prefers the teams actually in play (TeamsForGame orders by
+// teamsToBrowse prefers the teams in play (TeamsForGame orders by
 // most recently seen), falling back to the plain catalogue search for a
-// catalog implementation that cannot answer that.
+// catalog implementation that can't answer that.
 func (h *UpdateHandler) teamsToBrowse(ctx context.Context, settings chat.Settings) ([]competition.Team, error) {
 	lister, ok := h.Catalog.(interface {
 		TeamsForGame(ctx context.Context, game competition.GameCode, limit int) ([]competition.Team, error)

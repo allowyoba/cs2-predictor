@@ -20,7 +20,7 @@ const maxTargetSearchResults = 20
 // new team, or see/undo what is already followed.
 func (h *UpdateHandler) targetsMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
 	// The lists come first and the typing second: picking from what is
-	// actually there asks less of the reader than knowing how a handle is
+	// there asks less of the reader than knowing how a handle is
 	// spelled, and this menu used to offer only the latter.
 	rows := [][]InlineButton{
 		{button(h.Texts.Get("targets.follow_team", settings.Locale), "targets:browse:0")},
@@ -129,7 +129,7 @@ func cbTargetUnsubscribe(teamID string) string {
 // subscribeTarget creates (or reactivates) the chat's follow of one team.
 // Unlike tournament subscribe, no polls are created here — a team
 // subscription's only effect today is scoping targetTeamStats and feeding
-// the cross-sell prompt (internal/app/target_cross_sell.go); it does not by
+// the cross-sell prompt (internal/app/target_cross_sell.go); it doesn't by
 // itself add any tournament.
 func (h *UpdateHandler) subscribeTarget(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, teamIDStr string) (bool, error) {
 	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); err != nil {

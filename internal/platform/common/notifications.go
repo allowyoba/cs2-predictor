@@ -77,7 +77,7 @@ func KnownChatNotification(kind ChatNotificationKind) bool {
 	return false
 }
 
-// AdminAlertKinds is the operator catalogue. The recovery notices are not
+// AdminAlertKinds is the operator catalogue. The recovery notices aren't
 // separately switchable: an alert you can turn on without its "it is over
 // again" counterpart is a worse alert, not a more configurable one — so
 // each pair travels under the kind that opens it.

@@ -46,7 +46,7 @@ type RouterDeps struct {
 
 	// MiniApp wires the authenticated half of the Mini App API — the
 	// endpoints about one person. Left zero, those routes answer 503
-	// rather than disappearing: a client that cannot tell "not deployed"
+	// rather than disappearing: a client that can't tell "not deployed"
 	// from "wrong URL" retries the wrong thing.
 	MiniApp MiniAppDeps
 
@@ -54,7 +54,7 @@ type RouterDeps struct {
 	// because it is a different repository in the composition root, and
 	// bundling them would make one nil turn both off.
 	MiniAppHistory MiniAppHistory
-	// MiniAppActive backs the two screens that are not about the past:
+	// MiniAppActive backs the two screens that aren't about the past:
 	// predictions still running, and medals per chat.
 	MiniAppActive MiniAppActive
 

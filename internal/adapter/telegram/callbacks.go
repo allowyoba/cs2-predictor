@@ -62,20 +62,13 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 	return finalErr
 }
 
-// routeCallback dispatches on the button's callback data and reports
-// whether it already answered the callback query itself (via a toast),
-// so handleCallback doesn't try to answer it a second time.
+// routeCallback dispatches button data and reports whether the handler already answered
+// with a toast, avoiding a second answer.
 //
-// Navigation between screens the bot itself renders (menus, submenus,
-// period pickers, the leaderboard itself) edits the tapped message in place
-// via editTargetFromCallback — one evolving panel instead of a new message
-// per click, the same in a group as in a DM. The one deliberate exception
-// is the stats:notif: family: those buttons live on a standalone
-// match-result notification, not on a screen this handler owns, and
-// editing one in place would silently overwrite that historical result
-// with a leaderboard. They always send a new message instead.
+// Menu navigation edits the tapped panel in place. stats:notif: buttons send a new
+// message so opening standings doesn't overwrite a historical match result.
 //
-// The actual match/guard/handle table lives in callback_routes.go.
+// The route table lives in callback_routes.go.
 func (h *UpdateHandler) routeCallback(ctx context.Context, cb *CallbackQuery, settings chat.Settings, data string) (answered bool, err error) {
 	target := editTargetFromCallback(cb, settings.ChatID)
 	if data == "noop" {
@@ -452,19 +445,11 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	return finalErr
 }
 
-// tryDelegateToManagedChat handles a button tap using the group-chat admin
-// panel's own callback vocabulary (menu:events, settings:locale,
-// subscribe:<id>, ...) reached from within a DM: it looks up which managed
-// chat this user's DM session (chat.Repository.DMSession) currently points
-// at and, if one is set, re-dispatches through the exact same
-// routeCallback used for the group rendering path. Every
-// mutating leaf inside routeCallback already re-verifies RequireManager
-// against settings.ChatID (here, the managed chat) using cb.From.ID (the
-// tapping user, correct regardless of which chat cb.Message physically
-// lives in), so no extra authorization check is needed here — establishing
-// the session (openManagedChat) is where that live check happens.
-// delegated is false when there's no active session, so the caller falls
-// back to its own default handling instead.
+// tryDelegateToManagedChat resolves the DM's managed-chat session and passes its
+// callback to the shared group route table.
+//
+// Mutating routes recheck manager rights against the managed chat using the tapping
+// user's ID. With no session, return delegated=false so normal DM handling continues.
 func (h *UpdateHandler) tryDelegateToManagedChat(ctx context.Context, cb *CallbackQuery, userID common.UserID, data string) (delegated, answered bool, err error) {
 	settings, ok, err := h.targetManagedChat(ctx, userID)
 	if err != nil || !ok {

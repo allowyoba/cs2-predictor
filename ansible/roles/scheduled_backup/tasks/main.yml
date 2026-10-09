@@ -35,7 +35,7 @@
     group: root
     mode: '0755'
 
-# Optional: only (re-)encrypts when a value is actually supplied (e.g.
+# Optional: only (re-)encrypts when a value is supplied (e.g.
 # `--extra-vars scheduled_backup_s3_access_key_id=... scheduled_backup_s3_secret_access_key=...`,
 # never committed). Skipped, and the existing .cred files left untouched,
 # whenever this role runs without them — see "Rotating the S3 credential"
@@ -67,7 +67,7 @@
 - name: Confirm the encrypted credential files exist
   # Catches the case where this role runs for the first time without
   # ever supplying the secrets above — the timer would otherwise install
-  # cleanly and then fail every single run.
+  # cleanly and then fail every run.
   ansible.builtin.stat:
     path: "{{ item }}"
   loop:

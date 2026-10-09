@@ -78,7 +78,7 @@ func (s *Service) Ensure(ctx context.Context, match competition.Match, chatID co
 		// ParticipantsKnown (checked above) guarantees both are non-nil —
 		// this is the exact match snapshot gateway.Send below renders the
 		// poll's question and options from, so anchoring here is anchoring
-		// to what the poll actually says, not to whatever the match record
+		// to what the poll says, not to whatever the match record
 		// happens to say later.
 		FirstTeamID:  match.FirstTeam.ID,
 		SecondTeamID: match.SecondTeam.ID,
@@ -167,7 +167,7 @@ func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID 
 // CloseDue closes every OPEN poll whose ClosesAt has passed, returning how
 // many were processed. Idempotent: calling it again immediately afterward
 // processes zero, since the repository no longer reports them as open+due.
-// One poll's gateway failure does not stop the rest of this batch from
+// One poll's gateway failure doesn't stop the rest of this batch from
 // being attempted — each poll is independent, and OpenPollsDue will report
 // whichever ones are still open+due again on the next run — but every
 // failure is preserved (joined) in the returned error so the caller still
@@ -209,7 +209,7 @@ func (s *Service) CancelForMatch(ctx context.Context, matchID common.MatchID) (i
 }
 
 // closeMatching applies the same gateway-then-persist pattern as close():
-// one poll's failure (gateway or persist) does not stop the rest of this
+// one poll's failure (gateway or persist) doesn't stop the rest of this
 // batch from being attempted — see CloseDue's doc comment for why — with
 // every failure preserved (joined) in the returned error.
 func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, status PollStatus) (int, error) {

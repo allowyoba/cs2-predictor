@@ -12,7 +12,7 @@ import (
 // all — a message that is written, delivered and then dropped costs a row,
 // a retry budget and a Telegram call to achieve silence.
 //
-// A gate with no store behind it answers no. That is not defensive
+// A gate with no store behind it answers no. That isn't defensive
 // programming, it is the default itself: nothing here is on until
 // something says it is, and a misconfigured deployment should go quiet
 // rather than start broadcasting.

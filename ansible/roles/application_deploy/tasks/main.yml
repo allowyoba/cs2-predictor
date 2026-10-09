@@ -244,7 +244,7 @@
               failed_when: false
 
             - name: Restart the reverse proxy when it could not reload
-              # A reload failure is not fatal in itself — a restart picks
+              # A reload failure isn't fatal in itself — a restart picks
               # the configuration up too, at the cost of a moment of
               # refused connections, which is better than serving stale
               # routes until somebody notices.

@@ -9,18 +9,9 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// The Ideas screen: the one place somebody using this bot can say
-// something back to the people who run it.
-//
-// It lives in a private chat only. The same message in a group would be
-// read by a room full of people who did not ask for it, and the rate
-// limits below are per person — which only means anything where a person
-// is the one speaking.
-//
-// Everything about how much and how often is decided by feedback.Policy;
-// this file is only the conversation around it. The limits are stated in
-// the prompt itself rather than discovered by hitting them, which is the
-// difference between a form and a trap.
+// Collect ideas in a private chat so feedback doesn't interrupt a group.
+// feedback.Policy owns the per-person limits; show them in the prompt before
+// submission.
 
 // suggestionMenu explains the channel and offers the one action.
 func (h *UpdateHandler) suggestionMenu(ctx context.Context, target replyTarget, locale common.LocaleCode) error {
@@ -77,7 +68,7 @@ func isSuggestionReply(msg *Message, locale common.LocaleCode, texts *Texts, max
 // Every refusal names what to do next — shorten it, wait this long, it is
 // already here — except the flood case past its threshold, which is
 // answered exactly once and then not at all: a reply per message is the
-// one thing a flood is actually extracting from this bot.
+// one thing a flood is extracting from this bot.
 func (h *UpdateHandler) applySuggestionReply(ctx context.Context, msg *Message, user *User, locale common.LocaleCode, raw string) error {
 	if h.Feedback == nil {
 		return h.respond(ctx, sendTarget(common.ChatID{Value: msg.Chat.ID}, nil), h.Texts.Get("idea.unavailable", locale), nil)

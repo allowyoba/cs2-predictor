@@ -80,7 +80,7 @@ func TestWebhookWatchdog_AlertsWhenDeliveryKeepsFailing(t *testing.T) {
 		{LastErrorAt: now.Add(-1 * time.Minute), LastErrorMessage: "connection refused"},
 	})
 
-	// The first check cannot tell a failure from ten minutes ago apart
+	// The first check can't tell a failure from ten minutes ago apart
 	// from one from ten days ago being seen for the first time, so it only
 	// starts counting.
 	w.Check(context.Background())
@@ -123,7 +123,7 @@ func TestWebhookWatchdog_AlertsOnABacklogAndClosesTheLoopOnRecovery(t *testing.T
 
 // Telegram being unreachable is a different failure, already covered by
 // provider health — and alerting through Telegram about Telegram being
-// down would not arrive anyway.
+// down wouldn't arrive anyway.
 func TestWebhookWatchdog_StaysQuietWhenItCannotAsk(t *testing.T) {
 	outbox := &fakeSyncOutbox{}
 	w := &WebhookWatchdog{

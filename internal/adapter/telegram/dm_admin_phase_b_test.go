@@ -13,7 +13,7 @@ import (
 
 // findKeyboardButtons walks every recorded API call's reply_markup and
 // returns the set of callback_data/url values seen — used to assert which
-// buttons a screen actually offered.
+// buttons a screen offered.
 func findKeyboardButtons(calls []map[string]any) (callbackData, urls []string) {
 	for _, c := range calls {
 		kb, ok := c["reply_markup"].(map[string]any)

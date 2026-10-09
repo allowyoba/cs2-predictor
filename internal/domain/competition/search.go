@@ -2,26 +2,13 @@ package competition
 
 import "strings"
 
-// Finding a team or a player by what somebody actually types.
+// Search folds names and queries to the same shape so "ропз" can find "r0pz" and
+// "спирит" can find "Team Spirit".
 //
-// The catalogue spells things one way and people type them another: the
-// roster says "r0pz" and the query says "ропз"; the catalogue says "Team
-// Spirit" and the query says "спирит". A plain substring match over the
-// stored name finds neither, which is why searching for a team or a player
-// mostly returned nothing.
-//
-// So both sides are folded to the same shape before they are compared. The
-// fold is deliberately lossy — it throws away case, punctuation, alphabet,
-// the digits people substitute for letters, and the handful of consonants
-// Russian and English spell differently — because every one of those is a
-// difference between how a name is written and how it is said, and a search
-// box is asking about the latter.
-//
-// This never decides that two things ARE the same, only that one is worth
-// offering as an answer to the other; the person picks from the list. That
-// is what makes an aggressive fold safe here and unsafe in identity
-// resolution (see enrichment.MatchTeam, which folds far less for exactly
-// that reason).
+// The fold drops differences in case, punctuation, alphabet, digit substitutions and
+// common consonant spellings. It's intentionally lossy: it suggests candidates for a
+// person to pick, never proves identity. Identity matching in enrichment.MatchTeam
+// needs stricter rules.
 
 // cyrillicToLatin maps each Cyrillic letter to the Latin letters a Russian
 // speaker reaches for when typing the same sound. Multi-letter values are
@@ -53,7 +40,7 @@ var orgWords = map[string]bool{
 
 // FoldForSearch reduces a name to the shape a query is compared against:
 // lower case, Cyrillic transliterated, digits-for-letters undone, everything
-// that is not a letter or digit dropped, and the consonants that differ only
+// that isn't a letter or digit dropped, and the consonants that differ only
 // between spellings collapsed.
 //
 // "r0pz", "ropz", "rops", "ропз" and "ропс" all fold to "rops". "Team
@@ -133,7 +120,7 @@ func SearchKeys(name string) []string {
 }
 
 // withoutOrgWords drops the organisational words, unless they are all there
-// is — a team actually called "Team" must still be findable.
+// is — a team called "Team" must still be findable.
 func withoutOrgWords(name string) string {
 	fields := strings.Fields(strings.ToLower(name))
 	kept := make([]string, 0, len(fields))

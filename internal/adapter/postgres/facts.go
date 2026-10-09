@@ -7,21 +7,11 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// UserPredictionFacts reads every settled prediction with the match around
-// it: tier, stage, format, both teams and their ranks.
+// UserPredictionFacts loads settled votes with tier, stage, format, teams and ranks for
+// the personal insight screens.
 //
-// One query for four screens — see scoring.PredictionFact.
-//
-// Both ranks always come from the SAME feed. That is the whole subtlety
-// here: Valve's standings run to about 390 places and HLTV's to about 100,
-// so a team's position means a different thing in each. Taking whichever
-// number is smaller — as this did at first — compares a top-ten place on
-// one scale against a hundred-and-twentieth on the other and calls the
-// difference a gap, which is arithmetic on two different units. On
-// production data it mis-sorted a quarter of the matches.
-//
-// A match neither feed ranks on both sides is simply not readable as
-// favourite against underdog, and says so by leaving both ranks null.
+// Take both ranks from the same feed; HLTV and Valve positions aren't interchangeable.
+// If neither feed ranks both teams, leave both ranks null.
 func (r *ScoringRepository) UserPredictionFacts(ctx context.Context, userID common.UserID, limit int) ([]scoring.PredictionFact, error) {
 	if limit <= 0 {
 		return nil, nil

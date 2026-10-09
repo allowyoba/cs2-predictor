@@ -133,7 +133,7 @@ func TestModeratorsAdd_DeniedForPlainModerator(t *testing.T) {
 	chatID := common.ChatID{Value: -1}
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: chatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	// newTestHandler wires a MEMBER-role membership by default; the actor
-	// is flagged as a full-access moderator but is not a Telegram admin.
+	// is flagged as a full-access moderator but isn't a Telegram admin.
 	_ = chats.AddModerator(context.Background(), chat.Moderator{ChatID: chatID, UserID: common.UserID{Value: 1}, AppointedBy: common.UserID{Value: 999}, Permissions: chat.PresetFullAccess()})
 
 	data := "moderators:add"
@@ -325,7 +325,7 @@ func buttonCallbackDatas(buttons []map[string]any) []string {
 
 // TestModeratorsCardCallback_RendersPermissionsAndEditButton is the
 // route-table wiring test for "moderators:card:<id>": tapping a moderator
-// in the list must actually reach moderatorCardView with their current
+// in the list must reach moderatorCardView with their current
 // permissions, not just work when reached indirectly as a post-save
 // redirect (the only way earlier tests exercised it).
 func TestModeratorsCardCallback_RendersPermissionsAndEditButton(t *testing.T) {
@@ -448,7 +448,7 @@ func TestPermWizard_ManualToggleFlow(t *testing.T) {
 		t.Fatalf("expected the confirm screen to list manage_events, got %q", text)
 	}
 
-	// apply: actually saves it.
+	// apply: saves it.
 	tap(cbPermApply(permPurposeEditModerator, subject, newMask))
 	perms, err := chats.ModeratorPermissions(context.Background(), chatID, target)
 	if err != nil {

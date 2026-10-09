@@ -3,7 +3,7 @@
   ansible.builtin.systemd_service:
     daemon_reload: true
 
-# Applies both halves immediately, so a rule change does not wait for the
+# Applies both halves immediately, so a rule change doesn't wait for the
 # next boot. The docker half is skipped when the daemon is down: it writes
 # into DOCKER-USER, a chain only Docker creates.
 - name: Apply the firewall rules
@@ -17,8 +17,8 @@
     executable: /bin/bash
   changed_when: true
 
-# Only fires when a drop-in actually changed. It restarts every container
-# with it, which is why it is not simply run on every pass.
+# Only fires when a drop-in changed. It restarts every container
+# with it, which is why it isn't run on every pass.
 - name: Restart Docker
   ansible.builtin.systemd_service:
     name: docker

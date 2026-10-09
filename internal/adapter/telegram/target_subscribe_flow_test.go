@@ -130,7 +130,7 @@ func TestTargets_MenuIsReachableFromEventsMenu(t *testing.T) {
 }
 
 // Search-then-pick, end to end: a team name reply lists candidates, and
-// tapping one actually creates the subscription.
+// tapping one creates the subscription.
 func TestTargets_SearchPickAndSubscribe(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
@@ -180,7 +180,7 @@ func TestTargets_SearchPickAndSubscribe(t *testing.T) {
 	}
 }
 
-// Unsubscribing from the "mine" screen actually clears it.
+// Unsubscribing from the "mine" screen clears it.
 func TestTargets_ListAndUnsubscribe(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()

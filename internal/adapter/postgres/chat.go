@@ -110,7 +110,7 @@ func (r *ChatRepository) enabledGames(ctx context.Context, chatIDs []int64) (gam
 }
 
 // SetAutoSubscribeGame flips the flag on the chat's row for that game. A
-// game the chat does not follow has no row to flip, and silently gains
+// game the chat doesn't follow has no row to flip, and silently gains
 // nothing — enabling it later starts from the default, off.
 func (r *ChatRepository) SetAutoSubscribeGame(ctx context.Context, chatID common.ChatID, game competition.GameCode, enabled bool) error {
 	_, err := executor(ctx, r.pool).Exec(ctx,

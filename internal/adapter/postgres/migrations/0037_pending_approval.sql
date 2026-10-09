@@ -6,7 +6,7 @@
 ALTER TABLE pending_unsubscribe RENAME TO pending_approval;
 ALTER TABLE pending_approval ALTER COLUMN event_id DROP NOT NULL;
 ALTER TABLE pending_approval ADD COLUMN kind varchar(32) NOT NULL DEFAULT 'unsubscribe';
--- What the action is about when it is not an event: the game code for a
+-- What the action is about when it isn't an event: the game code for a
 -- game being switched off, say.
 ALTER TABLE pending_approval ADD COLUMN subject varchar(64) NOT NULL DEFAULT '';
 

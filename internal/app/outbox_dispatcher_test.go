@@ -143,7 +143,7 @@ func TestOutboxDispatcher_RecordsExhaustedMetricOnTheFinalAttempt(t *testing.T) 
 }
 
 // A message with attempts still comfortably under the cap must NOT trip the
-// exhausted signal — only the attempt that actually crosses the cap should.
+// exhausted signal — only the attempt that crosses the cap should.
 func TestOutboxDispatcher_DoesNotRecordExhaustedBeforeTheFinalAttempt(t *testing.T) {
 	msg := common.OutboxMessage{
 		ID: uuid.New(), Type: "telegram.match-result", Payload: "{}", OccurredAt: time.Now(),

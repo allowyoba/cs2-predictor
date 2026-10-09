@@ -12,16 +12,9 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// The player half of the follow flow, mirroring target_subscribe_flow.go's
-// team half: search a nickname, follow the person behind it, and undo it from
-// the same list the teams are on.
-//
-// This used to be deliberately absent, because there was no player anywhere
-// in the codebase to search — matches carry teams, and the only player data
-// was HLTV's roster nicknames, which identify nobody. There is a player
-// entity now (app.RosterSync builds it from the match provider's rosters and
-// pairs it with HLTV's nicknames), so the picker has something real behind it.
-
+// The player follow flow shares the team flow's search and unsubscribe pattern.
+// RosterSync supplies canonical players, so a follow tracks a person rather than a
+// nickname string.
 // requestPlayerSearch prompts for a nickname, the same ForceReply pattern the
 // team and tournament searches use.
 func (h *UpdateHandler) requestPlayerSearch(ctx context.Context, cb *CallbackQuery, settings chat.Settings) error {

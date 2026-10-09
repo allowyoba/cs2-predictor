@@ -13,7 +13,7 @@ import (
 // pointing at their CDN. Handing that URL to every viewer means every
 // screen anybody opens fetches images from a third party who never agreed
 // to carry our traffic — their bandwidth, their logs, and every viewer's
-// IP address disclosed to them. At this size it is not a load anyone would
+// IP address disclosed to them. At this size it isn't a load anyone would
 // notice, which is exactly why it is worth fixing before it is.
 //
 // So the bot fetches each crest once and serves it from its own origin.
@@ -36,14 +36,14 @@ type TeamLogo struct {
 	ETag         string
 	LastModified string
 	// IsLight says whether the mark itself is light or dark, so the app
-	// can put the opposite chip behind it. Nil when the format could not
+	// can put the opposite chip behind it. Nil when the format couldn't
 	// be measured — an SVG, say — and the app then falls back rather than
 	// guessing, since a wrong chip is what this is here to avoid.
 	IsLight   *bool
 	FetchedAt time.Time
 }
 
-// TeamLogoNeed is one crest the mirror has not got, or has got from a
+// TeamLogoNeed is one crest the mirror hasn't got, or has got from a
 // different URL than the catalogue now carries.
 type TeamLogoNeed struct {
 	TeamID    common.TeamID
@@ -68,14 +68,14 @@ type TeamLogoCache interface {
 	// whose crest nobody published.
 	FindLogo(ctx context.Context, teamID common.TeamID, source Source) (*TeamLogo, error)
 	// LogoDigests returns the digest of every cached crest, so the API can
-	// build immutable URLs without reading the bytes it is not serving.
+	// build immutable URLs without reading the bytes it isn't serving.
 	LogoDigests(ctx context.Context) (map[common.TeamID]map[Source]string, error)
 	// LogoChips reports, per team and source, whether the mark is light.
 	// Read alongside the digests so the teams endpoint can tell the app
 	// which chip to draw without loading a single image.
 	LogoChips(ctx context.Context) (map[common.TeamID]map[Source]bool, error)
 	// StaleLogos lists crests worth re-checking: teams with a match about
-	// to be played whose picture has not been checked since notBefore.
+	// to be played whose picture hasn't been checked since notBefore.
 	//
 	// Tied to a team taking the field rather than to a timer over the
 	// whole catalogue, because that is when a crest is about to be looked
@@ -84,7 +84,7 @@ type TeamLogoCache interface {
 	// instead of the whole table being swept on one schedule.
 	StaleLogos(ctx context.Context, notBefore time.Time, within time.Duration, limit int) ([]TeamLogoNeed, error)
 	// TouchLogo records that a crest was checked and had not changed, so
-	// an unchanged answer is not mistaken for one never asked about.
+	// an unchanged answer isn't mistaken for one never asked about.
 	TouchLogo(ctx context.Context, teamID common.TeamID, source Source, at time.Time) error
 	// UnmeasuredLogos returns stored crests nothing has measured yet, with
 	// their bytes, so the measurement can be made from what is already

@@ -76,8 +76,8 @@ func (r *EnrichmentRepository) ListTeams(ctx context.Context, games ...competiti
 // untouched — which of the two is shown is a display preference, decided
 // per chat, not something a sync job gets to overwrite.
 //
-// Only HLTV publishes one today; a source that does not is ignored rather
-// than quietly writing into a column that is not its own. IS DISTINCT FROM
+// Only HLTV publishes one today; a source that doesn't is ignored rather
+// than quietly writing into a column that isn't its own. IS DISTINCT FROM
 // keeps the weekly refresh from rewriting rows that already match, and
 // treats a NULL logo as different from a real one.
 func (r *EnrichmentRepository) SetRankingAppearance(ctx context.Context, teamID common.TeamID, source enrichment.Source, logoURL, countryCode string) error {
@@ -126,8 +126,8 @@ func (r *EnrichmentRepository) SaveRanking(ctx context.Context, ranking enrichme
 			return nil
 		}
 
-		// Replace-the-set: a player who left the roster is not on it any more,
-		// and a row nothing overwrote is not the same as a row that is true.
+		// Replace-the-set: a player who left the roster isn't on it any more,
+		// and a row nothing overwrote isn't the same as a row that is true.
 		if _, err := ex.Exec(ctx, `DELETE FROM team_ranking_player WHERE team_id = $1 AND source = $2`,
 			ranking.TeamID.Value, string(ranking.Source)); err != nil {
 			return err

@@ -19,7 +19,7 @@ const (
 
 // TargetSubscription is a chat's subscription to a team or player, across
 // whatever tournaments that team/player plays in — unlike EventSubscription
-// it is not scoped to one event. TargetID is a common.TeamID.Value for
+// it isn't scoped to one event. TargetID is a common.TeamID.Value for
 // TargetTeam and common.PlayerID.Value for TargetPlayer.
 type TargetSubscription struct {
 	ChatID       common.ChatID

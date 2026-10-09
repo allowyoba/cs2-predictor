@@ -72,7 +72,7 @@ func (h *UpdateHandler) crestSourceLabel(ctx context.Context, locale common.Loca
 
 // crestSourceIsHLTV reads the stored choice; anything unreadable is the
 // default, because a settings row that errors is worse than one that shows
-// what the app is actually rendering.
+// what the app is rendering.
 func (h *UpdateHandler) crestSourceIsHLTV(ctx context.Context) bool {
 	store, ok := h.Chats.(common.BotSettings)
 	if !ok {

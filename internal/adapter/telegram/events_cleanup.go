@@ -16,7 +16,7 @@ import (
 const subscribedEventsPageSize = 10
 
 // splitByLiveness separates subscriptions whose tournament can still
-// produce a poll from those whose cannot. A subscription whose event is no
+// produce a poll from those whose can't. A subscription whose event is no
 // longer in the catalog at all counts as finished: nothing will ever come
 // of it either, and leaving it unclassified would make it unclearable.
 func splitByLiveness(subs []subscription.EventSubscription, byID map[common.EventID]competition.Event, now time.Time) (live, finished []subscription.EventSubscription) {
@@ -53,7 +53,7 @@ func (h *UpdateHandler) finishedSubscriptions(ctx context.Context, chatID common
 //
 // Unlike the per-event unsubscribe, this deliberately does NOT go through
 // the second-manager confirmation flow. That safeguard exists so one
-// manager cannot silently stop a running tournament's polls; a finished
+// manager can't silently stop a running tournament's polls; a finished
 // tournament has no poll left to stop, so the safeguard would only be
 // friction — and friction is exactly why these pile up in the first place.
 func (h *UpdateHandler) cleanupMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {

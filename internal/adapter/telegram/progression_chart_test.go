@@ -18,7 +18,7 @@ import (
 // and every chart this bot draws is for participants whose display names
 // are frequently Cyrillic ("Серёжка", "Влад", ...). Without
 // registerChartFont, those names would render as empty boxes in the
-// legend — this pins that the DejaVu face is actually reachable through
+// legend — this pins that the DejaVu face is reachable through
 // gonum/plot's own font cache under the Font value the renderer uses.
 func TestRegisterChartFont_RegistersACyrillicCapableFace(t *testing.T) {
 	registerChartFont()

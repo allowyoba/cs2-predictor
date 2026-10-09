@@ -20,7 +20,7 @@ type TargetCrossSellNotification struct {
 }
 
 // TargetCrossSellService implements requirement (b): when a team/player a
-// chat follows turns up in a tournament that chat has not subscribed to,
+// chat follows turns up in a tournament that chat hasn't subscribed to,
 // offer a one-tap subscribe — once per (chat, tournament), gated by the
 // same notification switchboard every other proactive message goes
 // through (ChatNotifyTargetCrossSell), never a parallel opt-in path.
@@ -149,7 +149,7 @@ func (s *TargetCrossSellService) queueOffer(ctx context.Context, sub subscriptio
 	if err != nil || !isNew {
 		return err
 	}
-	// The name the chat actually followed, not sub.TargetID — that is a
+	// The name the chat followed, not sub.TargetID — that is a
 	// UUID for a team, and it was being rendered straight into the message.
 	name := sub.TargetName
 	if name == "" {
@@ -167,7 +167,7 @@ func (s *TargetCrossSellService) queueOffer(ctx context.Context, sub subscriptio
 	return err
 }
 
-// teamsOf lists every distinct team actually playing across matches.
+// teamsOf lists every distinct team playing across matches.
 func teamsOf(matches []competition.Match) []common.TeamID {
 	seen := map[common.TeamID]bool{}
 	var out []common.TeamID

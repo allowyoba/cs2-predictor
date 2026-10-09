@@ -10,7 +10,7 @@ import (
 
 // A callback edits the message it was tapped on. A screen rendered without
 // a keyboard therefore replaces whatever the person was looking at with
-// something they cannot leave — no buttons, nothing to go back to, and the
+// something they can't leave — no buttons, nothing to go back to, and the
 // only way out a command typed from memory.
 //
 // Refusals were the worst of it: eleven screens said "you may not do that"

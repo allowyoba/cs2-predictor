@@ -221,7 +221,7 @@ func run() error {
 	}
 
 	// teamMatch resolves a team with no cached ranking against whichever
-	// ranking feeds (teamMatchSources) are actually enabled — pointless
+	// ranking feeds (teamMatchSources) are enabled — pointless
 	// with none of them on, so it shares that gate rather than adding a
 	// separate on/off flag of its own.
 	var teamMatch *app.TeamMatchService
@@ -317,7 +317,7 @@ func run() error {
 			// deliberately left out of that list.
 			telegram.WithQuietHours(telegram.NewEventFinishedPublisher(telegramClient, chats, texts), chats, clock),
 			// The personal half of that recap is a DM, and quiet hours are
-			// a chat's setting — somebody's own inbox is not the room.
+			// a chat's setting — somebody's own inbox isn't the room.
 			telegram.NewEventRecapPublisher(telegramClient, chats, texts, metrics),
 			telegram.WithQuietHours(telegram.NewMonthlyDigestPublisher(telegramClient, chats, texts), chats, clock),
 			telegram.WithQuietHours(telegram.NewAnnualDigestPublisher(telegramClient, chats, texts), chats, clock),
@@ -337,7 +337,7 @@ func run() error {
 	}
 
 	// The two watchdogs. Neither can be satisfied by the readiness probe:
-	// a bot whose webhook Telegram cannot reach, and a message the outbox
+	// a bot whose webhook Telegram can't reach, and a message the outbox
 	// has given up on, both leave a perfectly healthy process behind.
 	webhookWatchdog := &app.WebhookWatchdog{
 		Inspector: telegramClient, Alerter: adminAlerter, Metrics: metrics, Clock: clock, Log: log,
@@ -356,7 +356,7 @@ func run() error {
 	}
 
 	// backgroundJobs tracks every scheduler goroutine so shutdown can wait
-	// for them to actually stop (they each respect ctx via RunFixedDelay's
+	// for them to stop (they each respect ctx via RunFixedDelay's
 	// select) before the deferred pool.Close() runs — otherwise a job still
 	// mid-query when the process exits could hit a closed pool.
 	var backgroundJobs sync.WaitGroup
@@ -479,7 +479,7 @@ func run() error {
 	}
 
 	// Announced from here rather than by the deploy pipeline: this reports
-	// the build that is actually serving, however it got here — a pipeline
+	// the build that is serving, however it got here — a pipeline
 	// deploy, a manual rollback, or a restart onto a hand-changed image.
 	adminAlerter.AnnounceRelease(ctx, version, commit)
 

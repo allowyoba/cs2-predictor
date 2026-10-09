@@ -14,7 +14,7 @@ var _ enrichment.GameLogoCache = (*EnrichmentRepository)(nil)
 
 // PendingGameLogos compares what is stored with what is configured, so a
 // publisher moving their artwork is noticed without re-downloading
-// anything that has not moved.
+// anything that hasn't moved.
 func (r *EnrichmentRepository) PendingGameLogos(ctx context.Context) ([]enrichment.GameLogoNeed, error) {
 	stored := map[competition.GameCode]string{}
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT game_code, source_url FROM game_logo_cache`)

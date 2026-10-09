@@ -12,7 +12,7 @@ import (
 )
 
 // ErrPollMissingTelegramMessage marks an attempt to close/cancel a poll that
-// was never actually sent to Telegram (no TelegramMessageID recorded) —
+// was never sent to Telegram (no TelegramMessageID recorded) —
 // distinguishable via errors.Is from any other Gateway failure.
 var ErrPollMissingTelegramMessage = errors.New("poll has no telegram message id")
 
@@ -44,18 +44,11 @@ type Poll struct {
 	Options   []Option
 	Status    PollStatus
 	ClosesAt  time.Time
-	// FirstTeamID/SecondTeamID anchor which physical team Options' "first"
-	// and "second" refer to, captured once at creation from the match
-	// snapshot the poll was actually rendered from. PandaScore's own
-	// opponents order is not guaranteed stable across two fetches of the
-	// same match (confirmed in production — see the incident this field
-	// exists to fix), so match.FirstTeam/SecondTeam can no longer be
-	// trusted at settlement time to mean what they meant when this poll's
-	// question and options were built. Zero-value TeamIDs mark a poll
-	// created before this field existed — its Options must be treated
-	// as-is (no correction possible, since we have no anchor to correct
-	// against). See scoring.Service.Settle for the settlement-time check
-	// this makes possible.
+	// FirstTeamID/SecondTeamID capture the team order shown when the poll was created.
+	// Provider opponent order can change before settlement.
+	//
+	// Zero IDs mean a legacy poll has no anchor; keep its options as-is.
+	// scoring.Service.Settle uses nonzero anchors to correct reversed order.
 	FirstTeamID  common.TeamID
 	SecondTeamID common.TeamID
 }
@@ -83,12 +76,12 @@ type Repository interface {
 	OpenPollsDue(ctx context.Context, at time.Time) ([]Poll, error)
 	Votes(ctx context.Context, pollID common.PollID) ([]Vote, error)
 	// PollsAwaitingReminder returns open polls closing before the given
-	// time that have not been reminded about yet, oldest deadline first.
+	// time that haven't been reminded about yet, oldest deadline first.
 	// Marking is a separate step (MarkReminded) so a crash between the two
 	// costs at most a duplicate reminder rather than a silently skipped one.
 	PollsAwaitingReminder(ctx context.Context, closingBefore time.Time, limit int) ([]Poll, error)
 	// MarkReminded records that this poll's pre-close reminder went out.
-	// Idempotent: marking an already-marked poll is not an error.
+	// Idempotent: marking an already-marked poll isn't an error.
 	MarkReminded(ctx context.Context, pollID common.PollID, at time.Time) error
 	// ChatParticipants lists everyone who has voted in this chat since the
 	// given time — the people a reminder could plausibly be for. It is

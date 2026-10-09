@@ -209,7 +209,7 @@ func newTestSync(t *testing.T, provider *fixedProvider, catalog *fakeSyncCatalog
 		Switches: allNotificationsOn{},
 		Gateway:  gw, Catalog: catalog, Subscriptions: subs, Chats: chats, ActiveChats: chats, Outbox: outbox,
 		// The announcement's decision lives in EventOfferReconciler now, so
-		// DiscoverEvents cannot announce anything without it wired — the
+		// DiscoverEvents can't announce anything without it wired — the
 		// same one main.go builds, minus the schedule.
 		EventOffers: &EventOfferReconciler{
 			Chats: chats, Catalog: catalog, Subscriptions: subs, Offers: newOfferStore(),
@@ -297,7 +297,7 @@ func TestDiscoverEvents_IgnoresTournamentsThatAreAlreadyOver(t *testing.T) {
 }
 
 // A chat auto-subscribing that game skips the offer entirely: it's
-// actually subscribed, and told via a different ("auto-subscribed")
+// subscribed, and told via a different ("auto-subscribed")
 // notification instead of the usual subscribe-button offer.
 func TestDiscoverEvents_AutoSubscribesChatsThatOptedIn(t *testing.T) {
 	event := topTierEvent("IEM Katowice")

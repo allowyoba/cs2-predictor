@@ -39,9 +39,9 @@ func (s *TeamStatsSync) sync(ctx context.Context) {
 	}
 
 	// succeeded counts lookups that returned without error — including a
-	// clean "GRID has nothing for this team yet" (nil, nil), which is not
+	// clean "GRID has nothing for this team yet" (nil, nil), which isn't
 	// itself a save. It's used only to detect the all-attempts-errored case
-	// below, not as a count of rows actually written.
+	// below, not as a count of rows written.
 	succeeded, attempted, lastErr := 0, 0, error(nil)
 	seenTeams := map[common.TeamID]bool{}
 	for _, m := range matches {
@@ -71,7 +71,7 @@ func (s *TeamStatsSync) sync(ctx context.Context) {
 		succeeded++
 	}
 
-	// A team/pair with simply no GRID data yet (nil, nil) is normal and
+	// A team/pair with no GRID data yet (nil, nil) is normal and
 	// doesn't count against health. But if EVERY attempted lookup came back
 	// an actual error (a bad key, GRID down, ...), that's worth recording
 	// as a sync failure rather than silently reporting success.

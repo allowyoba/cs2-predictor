@@ -611,7 +611,7 @@ func TestChatRepository_UserProfile(t *testing.T) {
 // TestInvitationRepository_CreateAcceptAndRevokeLifecycle exercises
 // moderator_invitation against a real Postgres, including the one property
 // a fake can only simulate rather than prove: UseInvitation's
-// compare-and-swap WHERE clause actually enforces one-time use under the
+// compare-and-swap WHERE clause enforces one-time use under the
 // database's own concurrency guarantees, not just in application code.
 func TestInvitationRepository_CreateAcceptAndRevokeLifecycle(t *testing.T) {
 	pool, ctx := newTestPool(t)
@@ -668,7 +668,7 @@ func TestInvitationRepository_CreateAcceptAndRevokeLifecycle(t *testing.T) {
 	}
 
 	// The one-time-use guarantee: a second accept must not succeed, and
-	// must not overwrite who actually claimed it.
+	// must not overwrite who claimed it.
 	ok, err = invitations.UseInvitation(ctx, inv.Token, common.UserID{Value: 3}, now.Add(2*time.Minute))
 	if err != nil {
 		t.Fatal(err)
@@ -853,7 +853,7 @@ func TestPendingApprovalRepository_CreateFindResolveRoundTrips(t *testing.T) {
 	// RecordManaged (like requireManager's wrapper does in production, before
 	// a pending-unsubscribe row referencing this user is ever created) is
 	// what ensures the telegram_user row pending_unsubscribe.requested_by FKs
-	// against actually exists.
+	// against exists.
 	if err := chats.RecordManaged(ctx, chatID, userID); err != nil {
 		t.Fatal(err)
 	}
@@ -992,7 +992,7 @@ func TestChatRepository_EverySwitchStartsOffAndRoundTrips(t *testing.T) {
 	if err != nil || !on {
 		t.Fatalf("operator switch = %v, %v; want it stored", on, err)
 	}
-	// Scopes do not leak into one another.
+	// Scopes don't leak into one another.
 	if on, _ := chats.NotifyEnabled(ctx, common.ScopeChat, 424242, string(common.AdminAlertHostPressure)); on {
 		t.Fatal("an operator switch answered for a chat with the same id")
 	}
@@ -1130,7 +1130,7 @@ func TestRetentionRepository_PartitionDropGivesUpRatherThanQueueingForALock(t *t
 
 // The tournament nominations depend on numbers no aggregate can produce:
 // who went against the chat's majority, who was the only one right, how
-// long a correct run lasted, and who voted in every single match. All four
+// long a correct run lasted, and who voted in every match. All four
 // come out of one query, so all four are checked against one real dataset.
 func TestScoringRepository_EventSpecialsCountsCrowdRelativeAchievements(t *testing.T) {
 	pool, ctx := newTestPool(t)
@@ -1208,7 +1208,7 @@ func TestScoringRepository_EventSpecialsCountsCrowdRelativeAchievements(t *testi
 	}
 
 	// A fourth match nobody but one person voted on: being "the only one
-	// right" there means being the only one there, which is not a
+	// right" there means being the only one there, which isn't a
 	// nomination.
 	soloMatch := competition.Match{
 		ID: common.NewMatchID(), EventID: event.ID, ExternalID: "m-spec-solo",
@@ -1627,7 +1627,7 @@ func TestCompetitionRepository_FindUnstartedMatchesForEventsBatchesAcrossEvents(
 	}
 }
 
-// A match does not stop existing when it kicks off. Between the poll
+// A match doesn't stop existing when it kicks off. Between the poll
 // closing and the result landing it is the most interesting thing on the
 // schedule, and the screen that lists what is on has to keep showing it —
 // while the poll pipeline, which reads the narrower set, must not start
@@ -3190,7 +3190,7 @@ func TestPredictionRepository_VotesAndRemoveVote(t *testing.T) {
 // TestClusterLock_MutualExclusion for the digest idempotency store: Claim
 // must be the exclusive "was this the first claim" signal Postgres's own
 // ON CONFLICT DO NOTHING guarantees, not something a fake could get subtly
-// wrong (e.g. by not actually being atomic under concurrent callers).
+// wrong (e.g. by not being atomic under concurrent callers).
 func TestScheduledReportRepository_ClaimIsExclusiveThenIdempotent(t *testing.T) {
 	pool, ctx := newTestPool(t)
 	chats := pg.NewChatRepository(pool)
@@ -3471,7 +3471,7 @@ func TestFeedbackRepository_RecordsAttemptsAndFindsDuplicates(t *testing.T) {
 	if other {
 		t.Fatal("a different idea must not look like a duplicate")
 	}
-	// Yesterday's copy does not block today's send.
+	// Yesterday's copy doesn't block today's send.
 	stale, err := repo.HasFingerprint(ctx, userID, suggestion.Fingerprint, now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
@@ -3649,7 +3649,7 @@ func TestScoringRepository_LeaderboardNarrowsToOneGame(t *testing.T) {
 	player := common.UserID{Value: 8401}
 
 	// One finished match per game, each worth a different number of points
-	// so the two slices cannot be confused for one another.
+	// so the two slices can't be confused for one another.
 	seed := func(game competition.GameCode, external string, points int) {
 		event := competition.Event{
 			ID: common.NewEventID(), Game: game, Name: string(game) + " Cup",
@@ -3809,7 +3809,7 @@ func TestScoringRepository_LeaderboardCountsRealLosses(t *testing.T) {
 
 // TestScoringRepository_LeaderboardCountsMedals guards the per-chat medal
 // counts (formerly a win-only ⭐N badge): each user's gold/silver/bronze
-// count must reflect the tournaments they actually finished dense rank
+// count must reflect the tournaments they finished dense rank
 // 1/2/3 in, not everyone who merely participated.
 func TestScoringRepository_LeaderboardCountsMedals(t *testing.T) {
 	pool, ctx := newTestPool(t)
@@ -3938,7 +3938,7 @@ func TestCompetitionRepository_TeamCrestsFromBothSources(t *testing.T) {
 		"https://img-cdn.hltv.org/vitality.png", "FR"); err != nil {
 		t.Fatal(err)
 	}
-	// A source that is not HLTV must not write into HLTV's columns.
+	// A source that isn't HLTV must not write into HLTV's columns.
 	if err := enrich.SetRankingAppearance(ctx, unranked.ID, enrichment.SourceValveVRS,
 		"https://example.invalid/vrs.png", "SE"); err != nil {
 		t.Fatal(err)
@@ -4592,7 +4592,7 @@ func TestCompetitionRepository_FillTeamAppearanceOnlyFillsGaps(t *testing.T) {
 		t.Fatalf("a stored country must not be replaced, got %q", untouched.Location)
 	}
 
-	// Nothing to say is not an error, and changes nothing.
+	// Nothing to say isn't an error, and changes nothing.
 	if err := catalog.FillTeamAppearance(ctx, bare.ID, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -4948,7 +4948,7 @@ func TestWallachiaLateVotesScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The file drives its own transaction, which pgx will not accept inside
+	// The file drives its own transaction, which pgx won't accept inside
 	// a simple Exec; the BEGIN/COMMIT are stripped for the test and covered
 	// by the statements between them either all applying or none.
 	body := strings.ReplaceAll(string(script), "BEGIN;", "")

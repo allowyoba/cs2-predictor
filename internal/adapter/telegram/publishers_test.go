@@ -81,7 +81,7 @@ func TestAnnualHighlightsText_RendersAllAgreedAwards(t *testing.T) {
 // TestBigEventPublisher_SendsBadgedAnnouncementWithSubscribeButton covers
 // the new "big event discovered" notification end to end: correct chat/
 // topic targeting, the tier badge on the event name, escaping of a
-// provider-supplied name, and a subscribe button wired to the exact same
+// provider-supplied name, and a subscribe button wired to the same
 // "subscribe:<eventId>" callback data /events search results use.
 func TestBigEventPublisher_SendsBadgedAnnouncementWithSubscribeButton(t *testing.T) {
 	server, calls := newRecordingServer(t)

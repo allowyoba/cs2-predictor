@@ -19,7 +19,7 @@ import (
 // check in, most-recently-confirmed first — tapping one live-reverifies
 // and opens its admin panel (openManagedChat). Entries can be stale (the
 // user may have since lost the rights that put them here); a stale one
-// simply fails openManagedChat's live recheck with a clear denial rather
+// fails openManagedChat's live recheck with a clear denial rather
 // than silently doing nothing.
 func (h *UpdateHandler) managedChatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, backData string) error {
 	chats, err := h.Chats.ManagedChats(ctx, userID)
@@ -84,19 +84,11 @@ func (h *UpdateHandler) openManagedChat(ctx context.Context, target replyTarget,
 
 const privateChatsPageSize = 8
 
-// privateStatsMenu renders the root of a person's own corner of the bot in
-// a private chat: a short list of destinations (results, form, bets) rather
-// than a flat dump of every leaf action. hasHubAccess mirrors startLanding's
-// own condition for showing the mode-switcher hub at all: a plain voter
-// with no managed chat and no operator rights has nowhere the hub would
-// send them back to, so no back button is added (the previous, correct
-// behavior for the common case), and this screen keeps Settings/Help itself
-// — it IS their root. Anyone who could have reached this screen via
-// hub:personal must be able to get back to it — this is exactly the dead
-// end reported in production: an operator opening the hub's personal-stats
-// panel had no way back to the hub at all. For that same person, Settings
-// and Help already live one level up on the hub (see modeHub), so repeating
-// them here would just be a second copy of the same two buttons.
+// privateStatsMenu is the personal root for voters with no managed chats or operator
+// access, so it includes Settings and Help.
+//
+// People who can reach the mode hub get a back button instead; Settings and Help
+// already live on that hub.
 func (h *UpdateHandler) hasHubAccess(ctx context.Context, userID common.UserID) (bool, error) {
 	chats, err := h.Chats.ManagedChats(ctx, userID)
 	if err != nil {
@@ -144,7 +136,7 @@ func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget
 // month and year, all time, another period, and the per-chat breakdown.
 // Split out from privateStatsMenu so the personal cabinet's root reads as a
 // short list of destinations instead of a mixture of navigation and period
-// buttons — this is the screen "Выберите период" actually describes.
+// buttons — this is the screen "Выберите период" describes.
 func (h *UpdateHandler) privateResultsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	personal, err := h.personalScoring()
 	if err != nil {

@@ -442,8 +442,8 @@ func TestEnsureRequest_DoesNotExceedMaxCandidatesPerRequest(t *testing.T) {
 }
 
 // A team can be ambiguous on one ranking source while already resolved (or
-// simply unranked) on another — EnsureRequests must check every configured
-// Source independently and only report the ones that actually opened a
+// unranked) on another — EnsureRequests must check every configured
+// Source independently and only report the ones that opened a
 // request, never conflating two different feeds' identities.
 func TestEnsureRequests_ChecksEachConfiguredSourceIndependently(t *testing.T) {
 	valveSnapshot := enrichment.RankedTeam{Identity: enrichment.TeamIdentity{Name: "Avangar"}, Source: enrichment.SourceValveVRS}

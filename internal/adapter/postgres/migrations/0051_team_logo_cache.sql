@@ -1,27 +1,14 @@
 -- +goose Up
--- A local copy of every team crest, so no viewer's browser ever talks to
--- somebody else's CDN.
+-- Cache crests locally so viewers don't send image requests or their IP addresses to
+-- external CDNs. LogoMirror fetches them slowly, one at a time.
 --
--- Until now the app handed out HLTV's and PandaScore's own image URLs and
---every browser fetched them directly: one request per crest, per screen, per
--- person, all of it landing on a third party who never agreed to serve our
--- users. It is not a load they would notice at this size, but it is their
--- bandwidth spent on our traffic, it leaks every viewer's IP to them, and
--- HLTV's URLs are signed and will eventually stop resolving.
---
--- Now the bot fetches each crest once, keeps the bytes here, and serves
--- them from its own origin. Fetching is deliberately slow and serial —
--- see app.LogoMirror.
---
--- The bytes live in the database rather than on disk because this
--- deployment has one machine, one backup story and no object store: a
--- 2 KB PNG per team is a rounding error next to the outbox, and a file
--- tree would be one more thing to back up and restore correctly.
+-- Store the small image blobs in PostgreSQL so the existing database backup covers
+-- them too.
 CREATE TABLE team_logo_cache (
     team_id      uuid NOT NULL REFERENCES team(id) ON DELETE CASCADE,
     source       text NOT NULL,
     -- source_url is what was fetched, so a rebrand (a new URL for the same
-    -- team) is noticed without re-downloading anything that has not moved.
+    -- team) is noticed without re-downloading anything that hasn't moved.
     source_url   text NOT NULL,
     content_type text NOT NULL,
     bytes        bytea NOT NULL,
@@ -36,7 +23,7 @@ CREATE TABLE team_logo_cache (
     last_modified text,
     fetched_at    timestamptz NOT NULL DEFAULT now(),
     -- checked_at is when we last asked, whether or not anything came back.
-    -- Separate from fetched_at so a run of unchanged answers does not read
+    -- Separate from fetched_at so a run of unchanged answers doesn't read
     -- as a crest that keeps being re-downloaded.
     checked_at   timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (team_id, source)

@@ -19,7 +19,7 @@ import (
 //
 // Every figure here is scoring.UserStats or scoring.UserChatStats read
 // again with a different scoring.StatsPeriod; nothing is estimated, and a
-// chat with no activity in the chosen window is simply absent from the
+// chat with no activity in the chosen window is absent from the
 // list rather than shown at zero.
 
 // periodOptionDTO is one entry the picker can choose: a month, or a bare
@@ -32,7 +32,7 @@ type periodOptionDTO struct {
 
 // resultsChatDTO is one chat's own record for the selected period —
 // UserChatStanding narrowed to a period rather than all-time, which is why
-// it is not the same type the achievements screen uses.
+// it isn't the same type the achievements screen uses.
 type resultsChatDTO struct {
 	ID          int64  `json:"id"`
 	Title       string `json:"title"`
@@ -118,7 +118,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 
 // resultsChatBreakdown reads every chat the person plays in and narrows
 // each to the selected period, dropping any chat with nothing in it — a
-// chat is only ever shown for a window it actually has data in.
+// chat is only ever shown for a window it has data in.
 func resultsChatBreakdown(ctx context.Context, deps MiniAppDeps, userID common.UserID, selected scope, period scoring.StatsPeriod) []resultsChatDTO {
 	chats, err := deps.Stats.UserChatStats(ctx, userID)
 	if err != nil {
@@ -147,7 +147,7 @@ func resultsChatBreakdown(ctx context.Context, deps MiniAppDeps, userID common.U
 
 // previousPeriod is the immediately preceding window of the same shape.
 // ok=false for all-time (nothing comes before it) and for anything that
-// is not a month or a year — this screen only ever offers those two.
+// isn't a month or a year — this screen only ever offers those two.
 func previousPeriod(p scoring.StatsPeriod) (scoring.StatsPeriod, bool) {
 	switch p.Kind {
 	case scoring.PeriodMonth:

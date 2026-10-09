@@ -54,7 +54,7 @@ func newValidationError(format string, args ...any) error {
 	return &validationError{msg: fmt.Sprintf(format, args...)}
 }
 
-// AdminMetrics records what the admin and DM surfaces actually do. Declared
+// AdminMetrics records what the admin and DM surfaces do. Declared
 // here, on the consumer side, so this adapter doesn't depend on the app
 // package that implements it; a nil Metrics disables recording entirely,
 // which is what tests use.
@@ -139,7 +139,7 @@ type UpdateHandler struct {
 	TeamSnapshots      enrichment.SnapshotRepository
 	// TournamentMetadata backs the Liquipedia region/series line on a
 	// tournament's own detail card (eventDetails) — nil (Liquipedia
-	// disabled) simply omits that line, same as any other optional
+	// disabled) omits that line, same as any other optional
 	// enrichment source.
 	TournamentMetadata enrichment.TournamentMetadataRepository
 	// TeamMatchOperatorChatIDs are the root /team_matches operators
@@ -155,7 +155,7 @@ type UpdateHandler struct {
 	// omits that section.
 	ProviderGateway *app.CompetitionProviderGateway
 	// EnrichmentState and EnrichmentSources back the per-source sections —
-	// the exact same provider_sync_state data /healthz/ready already
+	// the same provider_sync_state data /healthz/ready already
 	// exposes, just human-readable inside a DM. Nil/empty omits them.
 	EnrichmentState   enrichment.SyncStateRepository
 	EnrichmentSources []enrichment.Source
@@ -189,7 +189,7 @@ type UpdateHandler struct {
 	Feedback *app.FeedbackService
 
 	// MiniAppURL is where the Mini App is served from. Empty hides its
-	// button entirely — a deployment that does not host the page must not
+	// button entirely — a deployment that doesn't host the page must not
 	// offer a button that opens nothing.
 	MiniAppURL string
 }
@@ -380,24 +380,12 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 	}
 
 	if err := h.dispatch(ctx, update); err != nil {
-		// Un-claim so a Telegram webhook retry can reprocess this update,
-		// so a retried delivery gets a fresh attempt. This does mean a
-		// handler whose user-visible reply already went out before some
-		// later, unexpected failure (a DB write, a second Bot API call)
-		// will have that reply replayed too on retry — accepted rather
-		// than fixed, for two reasons: (1) every expected failure a
-		// handler can hit (chat.ErrAccessDenied, a validationError) is
-		// already caught by handleCommandError and turned into a friendly
-		// reply + nil before it ever reaches here, so an error actually
-		// reaching this point means something unexpected happened (DB or
-		// Telegram outage), not routine user input; and (2) this
-		// codebase's own handler convention is to run every mutation
-		// before the final h.respond/h.send call, not after, so the
-		// window where a reply has already gone out but the handler can
-		// still fail afterward is narrow in practice. Closing it for good
-		// would need every handler's side effects made idempotent
-		// end-to-end, which is out of proportion to how rarely this path
-		// is even reached.
+		// Release the claim so Telegram can retry an unexpected handler failure. Expected
+		// validation and access errors already become a reply plus nil.
+		//
+		// Handlers should finish mutations before sending their final reply. A later failure
+		// can still replay an already-sent reply; full protection would require idempotent
+		// side effects in every handler.
 		_ = h.Dedup.Release(ctx, update.UpdateID)
 		return err
 	}
@@ -510,7 +498,7 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 	// as a defensive fallback rather than removed outright, in case an
 	// old prompt is still sitting in a group as something to reply to.
 	// A group message need not have a sender: anonymous admins and channel
-	// posts arrive with from unset, and menus opened that way simply have no
+	// posts arrive with from unset, and menus opened that way have no
 	// owner to bind to (see ownerContext).
 	ownerCtx := h.ownerContext(ctx, msg.From)
 
@@ -545,7 +533,7 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 			// Per-event topic binding stays a lightweight group-only command
 			// (like /topic itself), not part of the DM admin hand-off: binding
 			// only works when invoked from inside the actual forum topic
-			// thread being bound, which a DM cannot represent. subscribedEvents
+			// thread being bound, which a DM can't represent. subscribedEvents
 			// with dmContext=false shows the bind-topic buttons but never
 			// unsubscribe, which is DM-only administration (see events:mine).
 			cmdErr = h.subscribedEvents(ownerCtx, sendTarget(chatID, msg.MessageThreadID), settings, false)
@@ -803,12 +791,12 @@ func parseEventSearch(query string) (override *bool, rest string) {
 }
 
 // searchEvents replies into msg.Chat (the group or DM the command/reply was
-// actually sent from) — NOT necessarily settings.ChatID, the chat whose
+// sent from) — NOT necessarily settings.ChatID, the chat whose
 // subscriptions are being managed: reached from a DM admin session, those
 // two differ, and the search results/browse screen must land back in the
 // DM the user is looking at, not silently post into the managed group.
 // requireManager and filterUnsubscribedEvents still correctly key off
-// settings.ChatID, the chat actually being managed.
+// settings.ChatID, the chat being managed.
 func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings chat.Settings, rawQuery string) error {
 	override, query := parseEventSearch(rawQuery)
 	if msg.From == nil {
@@ -880,7 +868,7 @@ func stripHTML(s string) string {
 // changeTimezone replies into msg.Chat — the group (its own /timezone was
 // retired in favor of a DM redirect, but the handler stays generic) or,
 // today, exclusively the DM the command was typed in — not necessarily
-// settings.ChatID, the chat whose timezone is actually being changed.
+// settings.ChatID, the chat whose timezone is being changed.
 func (h *UpdateHandler) changeTimezone(ctx context.Context, msg *Message, settings chat.Settings, value string) error {
 	if msg.From == nil {
 		return newValidationError("message.from is required")

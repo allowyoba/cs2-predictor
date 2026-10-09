@@ -47,7 +47,7 @@
   when: register_webhook_require_ipv4
 
 - name: Look for an IPv6 address when there is no IPv4 one
-  # Only to tell the two failures apart: "this name does not resolve at
+  # Only to tell the two failures apart: "this name doesn't resolve at
   # all" and "this name is IPv6-only" need different things done about them.
   ansible.builtin.command:
     argv: [getent, ahostsv6, "{{ register_webhook_env.CADDY_DOMAIN }}"]

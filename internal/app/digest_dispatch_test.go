@@ -66,7 +66,7 @@ func digestStandings() []scoring.UserStanding {
 const digestYear = 2026
 
 // atLocal builds an instant that reads as the given wall-clock time in the
-// chat's default timezone — the clock the scheduler actually compares
+// chat's default timezone — the clock the scheduler compares
 // against.
 func atLocal(t *testing.T, month time.Month, day, hour int) time.Time {
 	t.Helper()

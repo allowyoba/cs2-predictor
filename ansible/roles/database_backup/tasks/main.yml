@@ -42,19 +42,9 @@
           > {{ db_backup_staging.path | quote }}/{{ db_backup_label }}.dump
         executable: /bin/bash
       environment:
-        # compose.prod.yml's bot service is `image: ${APP_IMAGE:?required}`
-        # — Compose refuses to interpolate the file at all without it, even
-        # for a read-only `exec` into the already-running previous release
-        # (this task runs before "Pull and install the release" below,
-        # which is the only other place APP_IMAGE gets set). The actual
-        # value doesn't matter for `exec` — it never resolves an image to
-        # start — so the previous release's own recorded image is enough;
-        # application_deploy_previous_image is only set when a previous
-        # release recorded one (see application_deploy/tasks/main.yml), so
-        # this falls back to the release being installed now for the one
-        # edge case that survives database_backup's own "not a first
-        # install" guard without it (an older deployment.json missing the
-        # image field).
+        # Compose requires APP_IMAGE even for exec into the running database. Use the
+        # recorded previous image, or the incoming release if an older deployment record
+        # has no image field. exec doesn't start a new image.
         APP_IMAGE: "{{ application_deploy_previous_image | default(app_image) }}"
       changed_when: true
 
@@ -86,7 +76,7 @@
         - name: Prune filesystem backups beyond the retention count
           # Newest-first, keep the first N, delete the rest — a straight
           # count cap rather than an age window, so "keep 5 backups" holds
-          # regardless of how often this role actually runs (once a deploy,
+          # regardless of how often this role runs (once a deploy,
           # or daily via backup.yml).
           ansible.builtin.shell:
             cmd: >-
@@ -116,7 +106,7 @@
         # identical whatever the cause — a missing binary once (see the
         # comment below), an expired key, a bucket policy. With the secrets
         # confined to this one no_log'd task, the commands themselves can
-        # report what actually went wrong.
+        # report what went wrong.
         - name: Stage the S3 credentials for the AWS CLI container
           ansible.builtin.tempfile:
             state: file

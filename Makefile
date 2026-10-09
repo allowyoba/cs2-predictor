@@ -13,13 +13,8 @@ COMMIT      := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD_TIME  := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS     := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILD_TIME)
 
-# .env is intentionally NOT loaded/exported here: it holds real secrets, and
-# unconditionally exporting it into every target's environment (including
-# test) leaks those secrets into subprocesses that should run hermetically —
-# e.g. tests asserting "missing token is rejected" would silently observe
-# the real token instead. `run` and `db-status` load it explicitly, scoped
-# to just that command, via `env $$(grep -v '^#' .env | xargs)`.
-
+# Don't export .env into every target: it contains real secrets, and tests need an
+# isolated environment. Only run and db-status load it for their own command.
 .PHONY: help
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'

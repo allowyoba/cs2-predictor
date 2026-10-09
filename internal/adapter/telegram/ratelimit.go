@@ -8,20 +8,12 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// Telegram's documented ceilings for a bot: roughly 30 messages per second
-// overall, about one per second into any single chat, and — a separate,
-// tighter ceiling straight from Telegram's own FAQ — no more than 20
-// messages per minute into any one group. That per-minute cap binds first
-// on any burst longer than ~20 seconds even while the flat 1/sec cap is
-// respected instant-to-instant (a poll plus several admin-panel edits and
-// confirmations landing in the same group in quick succession is exactly
-// that kind of burst), so both budgets are enforced, not just the
-// per-second one. Applied to every chat uniformly, private chats included,
-// even though Telegram's 20/min wording is group-specific — DMs are
-// low-volume enough that the extra caution costs nothing observable.
-// Handling 429s after the fact (which Call already does) recovers from
-// crossing these; pacing keeps the bot from crossing them in the first
-// place, which matters most exactly when it's busiest.
+// Pace requests against all three budgets: roughly 30 messages/sec overall, 1/sec per
+// chat and 20/min per group. The minute budget matters even when each second stays
+// within its limit.
+//
+// Apply the per-chat budgets to DMs too. Call still handles 429 responses when pacing
+// isn't enough.
 const (
 	DefaultGlobalMessagesPerSecond  = 25 // a little under 30, deliberately
 	DefaultPerChatMessagesPerSecond = 1

@@ -12,7 +12,7 @@ import (
 
 // settingsRoutes is every destination the settings screen is responsible for
 // offering. Named here rather than derived from the screen itself, so
-// regrouping the keyboard cannot quietly drop one: a setting that stops being
+// regrouping the keyboard can't quietly drop one: a setting that stops being
 // rendered is unreachable, and nothing else in the bot links to it.
 var settingsRoutes = []string{
 	"settings:games", "settings:top_tier", "settings:auto_subscribe",
@@ -54,7 +54,7 @@ func TestSettings_OffersEverySettingExactlyOnce(t *testing.T) {
 }
 
 // The groups are what make eleven settings findable rather than a wall, so
-// each heading has to actually be rendered.
+// each heading has to be rendered.
 func TestSettings_GroupsTheSettingsUnderHeadings(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
@@ -98,7 +98,7 @@ func TestSettings_GroupsTheSettingsUnderHeadings(t *testing.T) {
 	}
 }
 
-// A chat that does not follow Counter-Strike is not offered a choice between
+// A chat that doesn't follow Counter-Strike isn't offered a choice between
 // HLTV's flags and the provider's, because HLTV has nothing to say about any
 // other game.
 func TestSettings_HidesTheFlagSourceWithoutCounterStrike(t *testing.T) {
@@ -128,7 +128,7 @@ func TestSettings_HidesTheFlagSourceWithoutCounterStrike(t *testing.T) {
 }
 
 // renderKeyboard flattens a keyboard to its text, for asserting on labels
-// that are not tied to a unique callback.
+// that aren't tied to a unique callback.
 func renderKeyboard(markup map[string]any) string {
 	var b strings.Builder
 	rows, _ := markup["inline_keyboard"].([]any)

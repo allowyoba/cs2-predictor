@@ -90,7 +90,7 @@ func TestBuildPersonalInsights_TeamAccuracyNeedsARealSample(t *testing.T) {
 	predictions := []UserPrediction{
 		at(9, "NAVI", true), at(8, "NAVI", true), at(7, "NAVI", false),
 		at(6, "G2", true), at(5, "G2", true), at(4, "G2", true),
-		// Two predictions is not a sample worth quoting a percentage for.
+		// Two predictions isn't a sample worth quoting a percentage for.
 		at(3, "Vitality", true), at(2, "Vitality", true),
 	}
 

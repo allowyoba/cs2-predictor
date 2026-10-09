@@ -184,7 +184,7 @@ func TestSuggestionReply_GoesSilentUnderAFlood(t *testing.T) {
 	}
 }
 
-// The reply is only recognized as an idea when it actually answers the
+// The reply is only recognized as an idea when it answers the
 // prompt — an unrelated message in a DM must not be swallowed by this flow.
 func TestIsSuggestionReply_OnlyMatchesThePrompt(t *testing.T) {
 	server, _ := newRecordingServer(t)

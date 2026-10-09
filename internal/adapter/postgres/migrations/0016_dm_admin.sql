@@ -17,11 +17,11 @@ CREATE INDEX chat_manager_seen_user_id_idx ON chat_manager_seen(user_id);
 
 -- dm_admin_session holds which single managed chat a user's private
 -- conversation with the bot is currently "pointed at" — Telegram inline
--- button callback_data has no room to carry a full chat id on every single
+-- button callback_data has no room to carry a full chat id on every
 -- admin-menu button (they're reused verbatim between the group and DM
 -- rendering paths), so this is the DM equivalent of "which group chat is
 -- this message in" for a private chat. One row per user: opening another
--- managed chat's panel simply overwrites it.
+-- managed chat's panel overwrites it.
 CREATE TABLE dm_admin_session (
     user_id     bigint PRIMARY KEY REFERENCES telegram_user(id),
     chat_id     bigint NOT NULL REFERENCES telegram_chat(id) ON DELETE CASCADE,

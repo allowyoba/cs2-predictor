@@ -12,13 +12,13 @@ import (
 // ProviderFailureThreshold is how many consecutive failures turn a
 // provider from flaky into broken for alerting purposes. Every data source
 // here is polled on a schedule and retried, so a single failure is noise —
-// what an administrator needs to know is that the retries are not working.
+// what an administrator needs to know is that the retries aren't working.
 const ProviderFailureThreshold = 3
 
 // AdminAlerter sends operational notices to the configured administrator
 // chats: a new release is live, a provider stopped working, a provider
 // started working again. Delivery goes through the outbox like every other
-// message, so an alert about the bot being unwell is not itself lost to a
+// message, so an alert about the bot being unwell isn't itself lost to a
 // Telegram hiccup.
 //
 // ChatIDs is DEPLOY_NOTIFY_CHAT_IDS (Config.TeamMatchOperatorChatIDs) —
@@ -28,10 +28,10 @@ type AdminAlerter struct {
 	Outbox   common.Outbox
 	Releases common.ReleaseAnnouncementStore
 	ChatIDs  []int64
-	// Switches decides which of these an operator chat actually wants.
+	// Switches decides which of these an operator chat wants.
 	// Each kind is off until somebody turns it on from /alerts — an alert
 	// nobody chose is the same unread noise as any other notification, and
-	// an operator who mutes the ones they do not act on is likelier to
+	// an operator who mutes the ones they don't act on is likelier to
 	// read the ones they kept.
 	Switches common.NotifySwitchboard
 	Log      *slog.Logger
@@ -41,7 +41,7 @@ var _ common.ProviderHealthObserver = (*AdminAlerter)(nil)
 
 // AnnounceRelease tells the administrators which build is now serving,
 // exactly once per version+commit. Called at startup rather than by the
-// deploy pipeline: the bot then reports what is actually running, whatever
+// deploy pipeline: the bot then reports what is running, whatever
 // put it there — a pipeline deploy, a manual rollback, or a restart onto an
 // image somebody changed by hand.
 func (a *AdminAlerter) AnnounceRelease(ctx context.Context, version, commit string) {
@@ -133,7 +133,7 @@ func (a *AdminAlerter) HostRecovered(ctx context.Context, resource, value string
 }
 
 // fanOut enqueues one message per administrator chat. Best effort by
-// design: an alert that cannot be enqueued is logged and dropped rather
+// design: an alert that can't be enqueued is logged and dropped rather
 // than propagated, since every caller is either a background job or a
 // startup path that must not fail over a notification.
 func (a *AdminAlerter) fanOut(ctx context.Context, aggregateType, aggregateID string, build func(chatID int64) common.AdminAlertNotification) {

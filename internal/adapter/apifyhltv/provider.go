@@ -1,48 +1,17 @@
-// Package apifyhltv implements enrichment.RankingProvider against
-// hltv.org/ranking/teams, fetched via the public Apify actor
-// paco_nassa/hltv-org-team-ranking — for either of the two rankings that
-// actor can scrape from that one page: HLTV's own ranking (rankingType
-// "hltv") or Valve's official ranking as mirrored on hltv.org (rankingType
-// "valve"). Both are exposed by the same Provider type, parameterized by
-// Config.RankingType/Config.Source — literally the same request/response
-// handling for both, since the actor's output shape is identical either
-// way.
+// Package apifyhltv fetches HLTV and Valve rankings through the Apify actor
+// paco_nassa/hltv-org-team-ranking. Config.RankingType and Config.Source select the
+// feed; both use the same request and response handling.
 //
-// The actor's input fields (rankingType/maxTeams) match its published
-// documentation. The response *shape* was corrected against a real sample
-// run: the dataset holds one item per run (not one item per team) —
-// {scrapedAt, rankingType, ..., rankings: [...]} — and each entry of that
-// inner "rankings" array carries a top-level "players" roster (not nested
-// under "team" as first assumed), which this adapter feeds into
-// Identity.Roster for the same roster-overlap matching fallback
-// internal/adapter/valvevrs already supports (see enrichment.MatchTeam).
+// Each dataset contains one run item with a rankings array. A ranking's top-level
+// players field supplies Identity.Roster for roster matching.
 //
-// # Why the run is asynchronous
+// Scrapes take longer than the shared HTTP timeout, so Fetch resumes a persisted
+// ProviderRun across ticks and restarts. It waits for an active run, reads a finished
+// run, adopts an existing successful result for the period, or starts a new run.
+// ErrFetchPending asks the scheduler to check again later.
 //
-// This used to POST run-sync-get-dataset-items, which holds the connection
-// open until the actor finishes. A real scrape takes minutes (an observed
-// run started at 23:00:00 UTC and finished at 23:02:19), while the app's
-// shared HTTP client gives up after 20 seconds — so every single fetch
-// failed with a client timeout while the run itself went on to succeed and
-// write its result into Apify's storage, which nothing then read. The
-// ranking was never updated and the run was billed anyway.
-//
-// So a fetch here is now a small state machine spread over several ticks of
-// the scheduled job, with the in-flight run recorded in
-// enrichment.ProviderRun so it survives both a timeout and a restart:
-//
-//  1. a run we started earlier is still going    -> enrichment.ErrFetchPending
-//  2. it finished                                -> read its dataset, done
-//  3. no run of ours, but Apify already holds a successful one from this
-//     period (the timed-out case, or a redeploy that lost our state)
-//     -> adopt its result, for free
-//  4. otherwise                                  -> start one, record it,
-//     and return ErrFetchPending for a later tick to collect
-//
-// Nothing here ever starts a run while one is in flight, while this
-// period's result already exists, or more than Config.MaxRunsPerPeriod
-// times in a period — the actor bills per run, so "how often can this
-// possibly spend money" has to be answerable by reading this file.
+// An active run or an existing period result prevents another paid run.
+// Config.MaxRunsPerPeriod caps retries when runs fail.
 package apifyhltv
 
 import (
@@ -66,11 +35,7 @@ const (
 	// defaultActorID is paco_nassa/hltv-org-team-ranking in Apify's
 	// tilde-separated "owner~actor" id form, used directly in the API path.
 	defaultActorID = "paco_nassa~hltv-org-team-ranking"
-	// defaultMaxTeams bounds both relevance (a poll only ever needs a
-	// team's own rank, never the full list) and cost: the actor is billed
-	// per result returned ($3/1000 as of writing). At the weekly cadence
-	// this is fetched (see app.ApifyRankingGate), 100 teams costs a small,
-	// predictable fraction of a cent either way.
+	// defaultMaxTeams limits the result size and paid fetch cost.
 	defaultMaxTeams = 100
 	// defaultMaxRunsPerPeriod caps how many runs a single weekly period can
 	// ever pay for. Above one only so a run that genuinely fails on Apify's
@@ -78,7 +43,7 @@ const (
 	// instead of writing the week off.
 	defaultMaxRunsPerPeriod = 3
 	// cachedRunLookback bounds how far back FetchLatestCached will look. A
-	// ranking older than this is not worth adopting: the weekly job will
+	// ranking older than this isn't worth adopting: the weekly job will
 	// have a fresher one shortly, and a month-old table is worse than none.
 	cachedRunLookback = 10 * 24 * time.Hour
 	// cachedScanLimit bounds how many finished runs the startup catch-up
@@ -91,16 +56,8 @@ const (
 	// examined when looking for one to adopt — two rankings a week means a
 	// handful at most, even counting retries.
 	adoptScanLimit = 10
-	// runPatience is how long a run we started may stay READY/RUNNING before
-	// this adapter stops waiting on it.
-	//
-	// Without a bound, a run wedged in RUNNING stalls its source forever and
-	// in total silence: every tick returns ErrFetchPending, which records
-	// neither a success nor a failure, so nothing is ever logged, no alert
-	// fires, and the only trace is a last-success timestamp drifting further
-	// into the past. Six hours is far beyond any honest run of this actor
-	// (they finish in minutes) while still leaving the same week's retry
-	// budget somewhere to go.
+	// runPatience stops a stuck READY/RUNNING run from keeping the source pending
+	// forever. A timeout leaves room for another attempt within this week's budget.
 	runPatience = 6 * time.Hour
 )
 
@@ -213,7 +170,7 @@ type rankingItem struct {
 		// Country is HLTV's own country for this team, in words
 		// ("Russia", "Denmark"). HLTV decides it from the roster rather
 		// than from an org's registration, which is what a flag beside a
-		// team name is actually meant to say.
+		// team name is meant to say.
 		Country string `json:"country"`
 	} `json:"team"`
 	Points int `json:"points"`
@@ -262,7 +219,7 @@ func (p *Provider) forgetRun(ctx context.Context, state *enrichment.ProviderRun)
 // FetchRankings implements enrichment.RankingProvider. Neither of the
 // actor's two ranking modes carries a regional breakdown, so
 // RegionalRank/Region stay zero — same as any RankedTeam field a source
-// simply doesn't report — but Identity.Name, Identity.Roster, GlobalRank
+// doesn't report — but Identity.Name, Identity.Roster, GlobalRank
 // and Points are all populated.
 //
 // Returns enrichment.ErrFetchPending when the result isn't in yet; that is
@@ -344,7 +301,7 @@ func (p *Provider) collectStartedRun(ctx context.Context, runID string, state *e
 		if !p.outOfPatience(state) {
 			return nil, true, enrichment.ErrFetchPending
 		}
-		// A run this old is not coming back. Forget its id so the next tick
+		// A run this old isn't coming back. Forget its id so the next tick
 		// can make another attempt (inside the same weekly budget — attempts
 		// and period are kept), and report it as a real error rather than
 		// yet another silent "pending": a stalled source has to be visible
@@ -387,7 +344,7 @@ func (p *Provider) adoptFinishedRun(ctx context.Context, period time.Time) ([]en
 		teams, err := p.readRunOutput(ctx, run)
 		if err != nil {
 			// A dataset that isn't ours to use (the actor's other ranking
-			// mode) is not an error — just keep looking.
+			// mode) isn't an error — just keep looking.
 			if isRankingTypeMismatch(err) {
 				continue
 			}

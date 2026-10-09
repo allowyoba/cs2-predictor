@@ -463,8 +463,8 @@ func TestRankingSync_RefreshFromCacheAdoptsANewerFinishedRun(t *testing.T) {
 	}
 }
 
-// Data we already hold is not re-applied: the comparison is on the
-// ranking's own published date, so a restart does not rewrite the same
+// Data we already hold isn't re-applied: the comparison is on the
+// ranking's own published date, so a restart doesn't rewrite the same
 // snapshot on every boot.
 func TestRankingSync_RefreshFromCacheSkipsDataAlreadyHeld(t *testing.T) {
 	teamID := common.NewTeamID()
@@ -485,7 +485,7 @@ func TestRankingSync_RefreshFromCacheSkipsDataAlreadyHeld(t *testing.T) {
 	}
 }
 
-// A ranking is a snapshot; a team's crest and country are not. Skipping a
+// A ranking is a snapshot; a team's crest and country aren't. Skipping a
 // snapshot we already hold is right, and it used to skip the appearance
 // with it — which is why the flag column stayed empty for a week after
 // shipping, on a feed that had already published every flag.
@@ -533,7 +533,7 @@ func (r *recordingAppearance) SetRankingAppearance(_ context.Context, teamID com
 	return nil
 }
 
-// A provider that cannot answer right now must not turn a startup into a
+// A provider that can't answer right now must not turn a startup into a
 // failure, nor mark the source as broken: its scheduled run is still ahead
 // of it.
 func TestRankingSync_RefreshFromCacheSwallowsProviderErrors(t *testing.T) {
@@ -552,7 +552,7 @@ func TestRankingSync_RefreshFromCacheSwallowsProviderErrors(t *testing.T) {
 	}
 }
 
-// Providers without anything cached (the free feeds) are simply skipped.
+// Providers without anything cached (the free feeds) are skipped.
 func TestRankingSync_RefreshFromCacheIgnoresPlainProviders(t *testing.T) {
 	store := newFakeEnrichmentStore()
 	provider := &fakeRankingProvider{}

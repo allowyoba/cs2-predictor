@@ -32,7 +32,7 @@ func TestPageCarriesNoFiguresOfItsOwn(t *testing.T) {
 }
 
 // A chip, a filter or a button that does nothing is worse than a missing
-// one: it promises a feature the bot does not have.
+// one: it promises a feature the bot doesn't have.
 func TestPageHasNoControlsWithoutBehaviour(t *testing.T) {
 	page := readStatic(t, "static/index.html")
 	script := readStatic(t, "static/app.js")
@@ -62,7 +62,7 @@ func readStatic(t *testing.T, name string) string {
 // The initials behind a crest are a fallback, not a backdrop. A crest is
 // rarely a filled square, so letters showing around its edges — and
 // through the transparent parts of a PNG — read as a rendering fault. The
-// page must hide them once an image has actually painted, and bring them
+// page must hide them once an image has painted, and bring them
 // back if it fails.
 func TestCrestAndInitialsAreNeverDrawnTogether(t *testing.T) {
 	style := readStatic(t, "static/styles.css")
@@ -84,7 +84,7 @@ func TestCrestAndInitialsAreNeverDrawnTogether(t *testing.T) {
 // for a second: all of them fix themselves on a retry, and every one of
 // these screens used to answer them with a flat "could not load" and no
 // way forward. They also said the same thing when the real answer was "you
-// do not have access yet", which retrying cannot fix.
+// don't have access yet", which retrying can't fix.
 func TestFailedScreensOfferARetry(t *testing.T) {
 	script := readStatic(t, "static/app.js")
 
@@ -108,20 +108,9 @@ func TestFailedScreensOfferARetry(t *testing.T) {
 	}
 }
 
-// Shared state the page keeps in a Map or a Set must actually be declared,
-// and nothing deeper may shadow its name.
-//
-// `chips` was used in two functions and declared in none: an edit meant to
-// add the declaration silently matched nothing. Nothing caught it —
-// `node --check` parses, it does not resolve names — so the page shipped
-// and threw ReferenceError the moment it drew a team, which the crest
-// loader swallowed into "falling back to initials" and the history screen
-// turned into "could not load".
-//
-// The shadowing half matters as much as the declaration half: a local
-// variable of the same name inside one function is what made the missing
-// declaration hard to see in the first place, and would make any check
-// like this one answer "declared" about the wrong thing.
+// Shared Map and Set state must be declared at page scope and not shadowed locally.
+// node --check catches syntax errors, but not missing names that fail only when a
+// screen renders.
 func TestSharedCollectionsAreDeclared(t *testing.T) {
 	script := readStatic(t, "static/app.js")
 

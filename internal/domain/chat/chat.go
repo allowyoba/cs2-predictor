@@ -40,9 +40,9 @@ type Settings struct {
 	// change it via Repository.SetAutoSubscribeGame, not Save.
 	AutoSubscribeGames []competition.GameCode
 	// QuietFromMinute/QuietToMinute bound the chat's quiet hours as
-	// minutes since local midnight; nil on both means the chat has not set
+	// minutes since local midnight; nil on both means the chat hasn't set
 	// any. A window may wrap past midnight (22:00–08:00), which is the
-	// shape almost every chat that sets one actually wants — read it
+	// shape almost every chat that sets one wants — read it
 	// through IsQuiet/QuietUntil rather than comparing the fields.
 	QuietFromMinute *int
 	QuietToMinute   *int
@@ -186,7 +186,7 @@ type ActiveChatLister interface {
 }
 
 // Repository is the chat-settings persistence port. Everything the admin
-// surface actually depends on lives here rather than in optional
+// surface depends on lives here rather than in optional
 // extensions asserted at runtime: a missing method is then a compile
 // error, not a screen that silently renders empty.
 type Repository interface {
@@ -231,7 +231,7 @@ type Repository interface {
 	// UserProfiles is UserProfile's batched sibling — one round trip to
 	// label a whole list of candidates (e.g. a chat's recent poll
 	// participants) instead of one query per person. A userID with no
-	// cached profile is simply absent from the result map.
+	// cached profile is absent from the result map.
 	UserProfiles(ctx context.Context, userIDs []common.UserID) (map[common.UserID]UserProfile, error)
 
 	EventTopic(ctx context.Context, chatID common.ChatID, eventID common.EventID) (*int64, error)
@@ -269,7 +269,7 @@ type Repository interface {
 	// SetDMReachable records whether the bot may message this user
 	// privately. Telegram forbids a bot's first message to someone who has
 	// never started a chat with it, so this is how the confirmation fan-out
-	// knows in advance who it can actually reach; FilterDMReachable narrows
+	// knows in advance who it can reach; FilterDMReachable narrows
 	// a candidate list to those users in one round trip.
 	SetDMReachable(ctx context.Context, userID common.UserID, reachable bool) error
 	FilterDMReachable(ctx context.Context, userIDs []common.UserID) ([]common.UserID, error)

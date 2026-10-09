@@ -104,7 +104,7 @@ func TestQuietHours_DoNothingForAChatThatSetNoWindow(t *testing.T) {
 	}
 }
 
-// A payload the decorator cannot read, or one not addressed to a chat, is
+// A payload the decorator can't read, or one not addressed to a chat, is
 // passed straight through: guessing here would silently swallow messages.
 func TestQuietHours_PassesThroughWhatItCannotRead(t *testing.T) {
 	chats, _ := quietChat(t, minutesAt(23), minutesAt(8))

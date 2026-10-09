@@ -9,7 +9,7 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// Two reads that are not about the past.
+// Two reads that aren't about the past.
 //
 // Everything else the app shows is settled history. These are the parts
 // somebody opens the app for on a match day — what they have riding right
@@ -38,7 +38,7 @@ type activeEntryDTO struct {
 	// published — which is most matches until shortly before they start.
 	Stream string `json:"stream,omitempty"`
 	// Live marks a match already under way: the poll is closed, the result
-	// is not in yet, and there is nothing left to do but watch.
+	// isn't in yet, and there is nothing left to do but watch.
 	Live bool `json:"live"`
 }
 
@@ -114,7 +114,7 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 }
 
 // chatsHandler serves GET /api/miniapp/v1/me/chats: the per-chat record,
-// with the medals that were actually awarded there.
+// with the medals that were awarded there.
 func chatsHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		if active == nil {

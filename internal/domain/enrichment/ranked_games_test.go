@@ -22,7 +22,7 @@ func TestRanksGame_CoversCounterStrikeOnly(t *testing.T) {
 }
 
 // A source that produces no rankings must not inherit a permissive
-// default: silence is the safe answer for a question it cannot answer.
+// default: silence is the safe answer for a question it can't answer.
 func TestRanksGame_RefusesSourcesThatDoNotRankTeams(t *testing.T) {
 	for _, source := range []Source{SourceGRID, SourceLiquipedia, Source("SOMETHING_NEW")} {
 		for _, game := range competition.Games {

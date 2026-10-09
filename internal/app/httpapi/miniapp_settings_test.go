@@ -160,7 +160,7 @@ func TestMiniappSettings_SeparatesWhatIsYoursFromWhatIsTheChats(t *testing.T) {
 		t.Fatalf("quiet hours = %d..%d, want them carried across", body.Chats[0].QuietFrom, body.Chats[0].QuietTo)
 	}
 	// The whole catalogue, not only what is on: a list that hides what is
-	// off cannot be used to turn anything on.
+	// off can't be used to turn anything on.
 	if len(body.Chats[0].Games) != len(competition.Games) {
 		t.Fatalf("games = %+v, want every game with a flag", body.Chats[0].Games)
 	}
@@ -193,7 +193,7 @@ func TestMiniappSettings_RefusesAChatThisPersonDoesNotManage(t *testing.T) {
 }
 
 // A patch says what changed and stays silent about the rest, so two
-// screens open at once cannot overwrite each other's untouched fields.
+// screens open at once can't overwrite each other's untouched fields.
 func TestMiniappSettings_PatchTouchesOnlyWhatItNames(t *testing.T) {
 	store := newStubSettings()
 	store.settings[-100] = chat.Settings{
@@ -220,7 +220,7 @@ func TestMiniappSettings_PatchTouchesOnlyWhatItNames(t *testing.T) {
 	}
 }
 
-// A value the server does not recognise is refused, never stored and never
+// A value the server doesn't recognise is refused, never stored and never
 // quietly ignored: a screen showing something the server did not keep is
 // worse than an error.
 func TestMiniappSettings_RefusesValuesItDoesNotUnderstand(t *testing.T) {
@@ -242,7 +242,7 @@ func TestMiniappSettings_RefusesValuesItDoesNotUnderstand(t *testing.T) {
 		})
 	}
 
-	// An empty timezone is not a bad value: it is how somebody goes back
+	// An empty timezone isn't a bad value: it is how somebody goes back
 	// to following the chat's zone.
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/me/settings",

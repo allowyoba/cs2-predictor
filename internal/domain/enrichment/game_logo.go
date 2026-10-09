@@ -17,10 +17,10 @@ import (
 //
 // The publisher's own CDN in both cases — Valve serves these for its own
 // games — which is the only source worth calling official for a logo. The
-// match provider does not publish one at all: its videogames endpoint
+// match provider doesn't publish one at all: its videogames endpoint
 // carries an id, a name and a slug and no image.
 //
-// A game missing from this map simply has no logo, and the app falls back
+// A game missing from this map has no logo, and the app falls back
 // to its name, which is what it did before any of this existed.
 var GameLogoSources = map[competition.GameCode]string{
 	competition.GameCS2:   "https://cdn.cloudflare.steamstatic.com/steam/apps/730/logo.png",
@@ -49,7 +49,7 @@ type GameLogoCache interface {
 	// FindGameLogo reads one back for serving; a miss is (nil, nil).
 	FindGameLogo(ctx context.Context, game competition.GameCode) (*GameLogo, error)
 	// GameLogoDigests returnsevery stored logo's digest, so the API can build
-	// immutable URLs without reading bytes it will not serve.
+	// immutable URLs without reading bytes it won't serve.
 	GameLogoDigests(ctx context.Context) (map[competition.GameCode]string, error)
 }
 

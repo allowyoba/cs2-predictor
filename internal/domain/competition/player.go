@@ -37,7 +37,7 @@ type ProviderRoster struct {
 	// LogoURL and Location are the team's own appearance as the provider's
 	// full team object reports it. They ride along because asking for a
 	// roster means asking for the team, and the full object carries a crest
-	// in cases where the opponent object inside a match does not — which is
+	// in cases where the opponent object inside a match doesn't — which is
 	// why so many teams in play had a country and no picture.
 	LogoURL  string
 	Location string
@@ -57,7 +57,7 @@ type ProviderPlayer struct {
 // RosterProvider is the optional half of DataProvider that can report who
 // plays for a team. Checked with a type assertion like MatchFactsCatalog, so
 // a provider that has no roster data (or a fake in a test) need not pretend
-// to: a game whose provider cannot answer this simply has no rosters, which
+// to: a game whose provider can't answer this has no rosters, which
 // is the honest outcome rather than an empty one presented as complete.
 type RosterProvider interface {
 	// Rosters reports the current roster for each of externalTeamIDs, in one

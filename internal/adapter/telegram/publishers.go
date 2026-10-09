@@ -73,14 +73,14 @@ func annualHighlightsText(texts *Texts, locale common.LocaleCode, year int, h co
 }
 
 // sendToChat sends a group message, recovering from the two failures that
-// are not about the message itself: a forum topic that no longer exists,
+// aren't about the message itself: a forum topic that no longer exists,
 // and a group that has since become a supergroup.
 //
 // The migration case matters because a supergroup gets a brand-new chat id
 // and every queued message still addressed to the old one fails until it
 // runs out of retries — thirteen match results died that way in production
 // before this existed. Telegram hands back the new id in the error, so the
-// send can simply be re-aimed; chats (when provided) also learns it, so the
+// send can be re-aimed; chats (when provided) also learns it, so the
 // next message starts out addressed correctly.
 func sendToChat(ctx context.Context, client *Client, chats chat.Repository, payload map[string]any) error {
 	if err := checkChatDestination(ctx, chats, payload); err != nil {
@@ -497,7 +497,7 @@ func (p *BigEventPublisher) Publish(ctx context.Context, message common.OutboxMe
 //
 // Telegram refuses a bot's first message to a user who has never started a
 // chat with it. That refusal is expected rather than exceptional here, so
-// it is not an error to retry: the recipient is marked unreachable — which
+// it isn't an error to retry: the recipient is marked unreachable — which
 // keeps future requests from counting on them — and the message is dropped.
 type UnsubscribeConfirmationPublisher struct {
 	client  *Client
@@ -1041,7 +1041,7 @@ func (p *EventEvePublisher) Publish(ctx context.Context, message common.OutboxMe
 //
 // The message leads with the number and then says what it took — how many
 // predictions, across how many tournaments, over how long. A bare "100!"
-// carries no information the leaderboard does not already show; the effort
+// carries no information the leaderboard doesn't already show; the effort
 // behind it is the part worth reading.
 type MilestonePublisher struct {
 	client *Client
@@ -1069,7 +1069,7 @@ func (p *MilestonePublisher) Publish(ctx context.Context, message common.OutboxM
 	return sendToChat(ctx, p.client, p.chats, payload)
 }
 
-// milestoneText builds the congratulation, leaving out whatever is not known
+// milestoneText builds the congratulation, leaving out whatever isn't known
 // rather than printing a zero: a first milestone has no previous stretch to
 // compare against, and a chat with no recorded start has no span.
 func milestoneText(texts *Texts, locale common.LocaleCode, n common.MilestoneNotification) string {

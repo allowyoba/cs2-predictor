@@ -14,18 +14,11 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// The settings the bot offers in a private conversation, offered here too.
+// Keep personal and managed-chat settings separate so a person can't accidentally
+// change a whole chat while adjusting their own preferences.
 //
-// Two owners, never mixed on one screen: what a person sets for themselves,
-// and what a manager sets for a chat. That separation is the whole reason
-// the bot's own settings are two different menus, and copying the menus
-// without copying the separation would be the fastest way to have somebody
-// mute a chat when they meant to mute themselves.
-//
-// What deliberately stays in the bot: appointing a moderator, which is done
-// by replying to that person's message and has no meaning outside a
-// conversation; and the change log, which is a record rather than a
-// setting. Both are linked to from here rather than reimplemented.
+// Moderator assignment stays in the bot because it needs a reply to a person's message.
+// Link to that flow and the change log rather than duplicate them here.
 
 // MiniAppSettings is everything these endpoints read and write.
 type MiniAppSettings interface {
@@ -85,7 +78,7 @@ type chatSettingsDTO struct {
 	QuietTo               int `json:"quiet_to"`
 	ResultLeaderboardSize int `json:"result_leaderboard_size"`
 	// Games and AutoSubscribe are the full catalogue with a flag each, not
-	// only the enabled ones: a list that hides what is off cannot be used
+	// only the enabled ones: a list that hides what is off can't be used
 	// to turn anything on.
 	Games         []gameToggleDTO `json:"games"`
 	Notify        []switchDTO     `json:"notify"`
@@ -206,7 +199,7 @@ func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope 
 
 // personalPatch is the writable half of a person's own settings. Every
 // field is a pointer: a PATCH says what changed and stays silent about
-// everything else, so two screens open at once cannot overwrite each
+// everything else, so two screens open at once can't overwrite each
 // other's untouched fields.
 type personalPatch struct {
 	Locale   *string `json:"locale"`
@@ -377,7 +370,7 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 
 //nolint:gocyclo // a patch of N independent optional fields is N independent branches; splitting it would only move the same count into helpers that each read worse
 func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, settings chat.Settings, patch chatPatch) error {
-	// The satellite tables first: they are their own writes and do not
+	// The satellite tables first: they are their own writes and don't
 	// travel through Save.
 	if patch.Game != nil {
 		game := competition.GameCode(strings.ToUpper(patch.Game.Game))
@@ -501,7 +494,7 @@ func knownGame(game competition.GameCode) bool {
 
 const (
 	// settingsPatchMaxBytes bounds a settings body. These carry one field
-	// each; anything larger is not a setting.
+	// each; anything larger isn't a setting.
 	settingsPatchMaxBytes = 4 << 10
 	// nicknameMaxRunes mirrors the bot's own limit for the same field, so
 	// a name accepted here is a name the leaderboards can render.
@@ -510,14 +503,14 @@ const (
 )
 
 // errInvalidSetting is a refusal the caller turns into a 400. A setting
-// the server does not recognise is never quietly ignored: a screen that
+// the server doesn't recognise is never quietly ignored: a screen that
 // shows a value the server did not store is worse than an error.
 var errInvalidSetting = errors.New("invalid setting")
 
-// parseLocale refuses a language the bot does not speak.
+// parseLocale refuses a language the bot doesn't speak.
 //
 // Checked on the raw string rather than through common.LocaleFrom, which
-// answers Russian for anything it does not recognise — a sensible default
+// answers Russian for anything it doesn't recognise — a sensible default
 // when reading Telegram's own language hint, and silent data loss when
 // reading a value somebody sent us on purpose.
 func parseLocale(value string) (common.LocaleCode, bool) {
@@ -531,7 +524,7 @@ func parseLocale(value string) (common.LocaleCode, bool) {
 	}
 }
 
-// validTimezone accepts only a zone the runtime can actually load, which
+// validTimezone accepts only a zone the runtime can load, which
 // is the same check the bot's /timezone command makes.
 func validTimezone(name string) bool {
 	_, err := time.LoadLocation(name)

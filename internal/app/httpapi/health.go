@@ -30,7 +30,7 @@ func livenessHandler() http.HandlerFunc {
 // readinessHandler reports DOWN if the database is unreachable, and
 // additionally reports the competition-providers health indicator so
 // orchestrators can tell a healthy-but-stale-data instance apart from one
-// that's simply still starting. A nil pool skips the DB check (used only
+// that's still starting. A nil pool skips the DB check (used only
 // by tests that don't wire one).
 //
 // enrichmentState/enrichmentSources report each enabled enrichment
@@ -87,7 +87,7 @@ func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, en
 }
 
 // versionHandler reports build metadata — useful for confirming which
-// image/commit is actually running in a given environment.
+// image/commit is running in a given environment.
 func versionHandler(version, commit, buildTime string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
