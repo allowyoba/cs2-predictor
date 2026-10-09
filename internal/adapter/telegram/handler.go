@@ -66,6 +66,9 @@ type AdminMetrics interface {
 // UpdateHandler dispatches Telegram updates: commands, callback queries,
 // and poll answers.
 type UpdateHandler struct {
+	MembershipObserver interface {
+		ChatMembershipChanged(context.Context, int64, string, bool)
+	}
 	Donations     *donation.Service
 	Dedup         common.UpdateDeduplicator
 	Predictions   *prediction.Service
@@ -423,37 +426,53 @@ func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
 	return nil
 }
 
-// handleMyChatMember reacts to the bot's own membership changing in a chat.
-// Removed (kicked, or an admin used "leave group" on the bot's behalf)
-// marks the chat inactive — the same flag ListActive/ManagedChats already
-// filter on — so the bot stops listing it as manageable and stops trying
-// to post into a chat it's no longer in; re-added flips it back to active.
-// Without this, a chat the bot was removed from stayed listed as active
-// forever, since nothing else in this codebase ever clears the flag.
+// Membership changes update delivery eligibility before notifying operators.
 func (h *UpdateHandler) handleMyChatMember(ctx context.Context, update *ChatMemberUpdated) error {
 	settings, err := h.Chats.Find(ctx, common.ChatID{Value: update.Chat.ID})
 	if err != nil {
 		return err
 	}
+	present := chatMemberPresent(update.NewChatMember)
+	before := settings != nil && settings.Active
+	if update.OldChatMember.Status != "" {
+		before = chatMemberPresent(update.OldChatMember)
+	}
 	if settings == nil {
-		// No row yet. Being added is the one case worth acting on: that is
-		// the bot's first moment in this room, and saying nothing leaves a
-		// group waiting for polls that will never come (see
-		// welcomeNewChat). Anything else — added and removed before anyone
-		// typed — has nothing to update.
-		if update.NewChatMember.Status == "member" || update.NewChatMember.Status == "administrator" {
-			return h.welcomeNewChat(ctx, update)
+		if present && isGroupChat(update.Chat) {
+			if err := h.welcomeNewChat(ctx, update); err != nil {
+				return err
+			}
 		}
-		return nil
+	} else {
+		settings.Active = present
+		if _, err := h.Chats.Save(ctx, *settings); err != nil {
+			return err
+		}
 	}
-	switch update.NewChatMember.Status {
-	case "left", "kicked":
-		settings.Active = false
+	if before != present && h.MembershipObserver != nil && isGroupChat(update.Chat) {
+		title := "Telegram chat"
+		if settings != nil {
+			title = settings.Title
+		}
+		if update.Chat.Title != nil {
+			title = *update.Chat.Title
+		}
+		h.MembershipObserver.ChatMembershipChanged(ctx, update.Chat.ID, title, present)
+	}
+	return nil
+}
+
+func isGroupChat(chat Chat) bool { return chat.Type == "group" || chat.Type == "supergroup" }
+
+func chatMemberPresent(member ChatMember) bool {
+	switch member.Status {
+	case "creator", "administrator", "member":
+		return true
+	case "restricted":
+		return member.IsMember
 	default:
-		settings.Active = true
+		return false
 	}
-	_, err = h.Chats.Save(ctx, *settings)
-	return err
 }
 
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter

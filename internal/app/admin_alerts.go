@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 
 	"cs2predictor/internal/domain/enrichment"
@@ -25,11 +26,14 @@ const ProviderFailureThreshold = 3
 // reused rather than introducing a second admin-contact list. With none
 // configured every method is a no-op, which is the whole opt-out.
 type AdminAlerter struct {
+	Locales interface {
+		UserLocale(context.Context, common.UserID) (*common.LocaleCode, error)
+	}
 	Outbox   common.Outbox
 	Releases common.ReleaseAnnouncementStore
 	ChatIDs  []int64
 	// Switches decides which of these an operator chat wants.
-	// Each kind is off until somebody turns it on from /alerts — an alert
+	// Membership alerts default to on; other kinds need /alerts — an alert
 	// nobody chose is the same unread noise as any other notification, and
 	// an operator who mutes the ones they don't act on is likelier to
 	// read the ones they kept.
@@ -60,6 +64,13 @@ func (a *AdminAlerter) AnnounceRelease(ctx context.Context, version, commit stri
 		return common.AdminAlertNotification{
 			ChatID: chatID, Kind: common.AdminAlertRelease, Version: version, Commit: commit,
 		}
+	})
+}
+
+// ChatMembershipChanged shares the operator outbox and preference switch.
+func (a *AdminAlerter) ChatMembershipChanged(ctx context.Context, chatID int64, title string, joined bool) {
+	a.fanOut(ctx, "CHAT_MEMBERSHIP", fmt.Sprint(chatID), func(recipient int64) common.AdminAlertNotification {
+		return common.AdminAlertNotification{ChatID: recipient, Kind: common.AdminAlertChatMembership, MembershipChatID: chatID, ChatTitle: title, Joined: joined}
 	})
 }
 
@@ -140,6 +151,11 @@ func (a *AdminAlerter) fanOut(ctx context.Context, aggregateType, aggregateID st
 	gate := NotifyGate{Switches: a.Switches}
 	for _, chatID := range a.ChatIDs {
 		notification := build(chatID)
+		if notification.Kind == common.AdminAlertChatMembership && a.Locales != nil {
+			if locale, err := a.Locales.UserLocale(ctx, common.UserID{Value: chatID}); err == nil && locale != nil {
+				notification.Locale = *locale
+			}
+		}
 		wanted, err := gate.OperatorWants(ctx, chatID, notification.Kind)
 		if err != nil {
 			a.Log.Error("admin alert preference lookup failed", "chatId", chatID, "error", err)

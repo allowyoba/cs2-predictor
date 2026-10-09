@@ -171,7 +171,7 @@ func TestChatNotifications_DefaultToOffAndToggleIndependently(t *testing.T) {
 
 // Every operator alert must be reachable from the alerts screen, or it is
 // an alert nobody can silence.
-func TestOperatorAlerts_EveryKindHasASwitchAndStartsOff(t *testing.T) {
+func TestOperatorAlerts_EveryKindHasASwitchAndExpectedDefault(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
@@ -187,8 +187,12 @@ func TestOperatorAlerts_EveryKindHasASwitchAndStartsOff(t *testing.T) {
 	}
 	for _, kind := range common.AdminAlertKinds {
 		label := allButtonLabels(*calls)["alerts:toggle:"+string(kind)]
-		if !strings.HasPrefix(label, "❌ ") {
-			t.Fatalf("%s alert reads as on before anybody asked: %q", kind, label)
+		prefix := "❌ "
+		if kind == common.AdminAlertChatMembership {
+			prefix = "✅ "
+		}
+		if !strings.HasPrefix(label, prefix) {
+			t.Fatalf("wrong default for %s: %q", kind, label)
 		}
 	}
 }
@@ -264,5 +268,25 @@ func TestRules_LiveOnTheBoardThatShowsThePoints(t *testing.T) {
 	}
 	if rules != 1 {
 		t.Fatalf("the leaderboard offers the rules %d times, want exactly one: %v", rules, cds)
+	}
+}
+
+func TestMembershipAlertTogglePersistsExplicitOptOut(t *testing.T) {
+	server, _ := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	ctx := context.Background()
+	id := common.ChatID{Value: 42}
+	for _, expected := range []bool{false, true} {
+		if err := h.toggleAlert(ctx, sendTarget(id, nil), id, common.LocaleEN, string(common.AdminAlertChatMembership)); err != nil {
+			t.Fatal(err)
+		}
+		prefs, err := chats.NotifySettings(ctx, common.ScopeOperator, id.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if on, exists := prefs[string(common.AdminAlertChatMembership)]; !exists || on != expected {
+			t.Fatalf("wrong saved preference: %v", prefs)
+		}
 	}
 }

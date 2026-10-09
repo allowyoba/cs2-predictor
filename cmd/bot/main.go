@@ -128,7 +128,7 @@ func run() error {
 	// the ObservedSyncState decorator below.
 	adminAlerter := &app.AdminAlerter{
 		Outbox: outbox, Releases: enrichmentRepo, ChatIDs: cfg.TeamMatchOperatorChatIDs,
-		Switches: chats, Log: log,
+		Switches: chats, Locales: chats, Log: log,
 	}
 	gateway.ObserveHealth(adminAlerter)
 	enrichmentState := &app.ObservedSyncState{SyncStateRepository: enrichmentRepo, Observer: adminAlerter}
@@ -243,8 +243,9 @@ func run() error {
 
 	donations := &donation.Service{Store: pg.NewDonationRepository(pool), Gateway: telegramClient, Clock: clock}
 	updateHandler := &telegram.UpdateHandler{
-		Donations:    donations,
-		MenuMessages: chats, Dedup: dedup, Predictions: predictionService, Chats: chats, Authorization: authorization,
+		Donations:          donations,
+		MembershipObserver: adminAlerter,
+		MenuMessages:       chats, Dedup: dedup, Predictions: predictionService, Chats: chats, Authorization: authorization,
 		Catalog: catalog, Subscriptions: subscriptions, Scoring: scoringRepo, Texts: texts,
 		Client: telegramClient, Clock: clock, Log: log, BotUsername: *botUser.Username,
 		PendingApprovals: pendingApprovals, Outbox: outbox, RunTx: runTx, Metrics: metrics,

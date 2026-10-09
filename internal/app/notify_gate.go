@@ -34,6 +34,10 @@ func (g NotifyGate) UserWants(ctx context.Context, userID common.UserID, kind co
 // Recovery notices travel under the kind that opened them, so an operator
 // who turned an alert on always hears that it is over.
 func (g NotifyGate) OperatorWants(ctx context.Context, chatID int64, kind common.AdminAlertKind) (bool, error) {
+	if kind == common.AdminAlertChatMembership && g.Switches != nil {
+		prefs, err := g.Switches.NotifySettings(ctx, common.ScopeOperator, chatID)
+		return err == nil && common.OperatorAlertEnabled(prefs, kind), err
+	}
 	return g.wants(ctx, common.ScopeOperator, chatID, string(common.AlertSwitch(kind)))
 }
 

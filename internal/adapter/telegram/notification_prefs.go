@@ -160,6 +160,8 @@ func (h *UpdateHandler) toggleChatNotification(ctx context.Context, target reply
 
 func alertLabelKey(kind common.AdminAlertKind) string {
 	switch kind {
+	case common.AdminAlertChatMembership:
+		return "notify.alert.chat_membership"
 	case common.AdminAlertRelease:
 		return "notify.alert.release"
 	case common.AdminAlertProviderDown:
@@ -185,7 +187,7 @@ func (h *UpdateHandler) alertsMenu(ctx context.Context, target replyTarget, chat
 
 	rows := make([][]InlineButton, 0, len(common.AdminAlertKinds)+1)
 	for _, kind := range common.AdminAlertKinds {
-		rows = append(rows, h.switchRow(locale, alertLabelKey(kind), "alerts:toggle:"+string(kind), prefs[string(kind)]))
+		rows = append(rows, h.switchRow(locale, alertLabelKey(kind), "alerts:toggle:"+string(kind), common.OperatorAlertEnabled(prefs, kind)))
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, "hub:system")})
 
@@ -202,7 +204,8 @@ func (h *UpdateHandler) toggleAlert(ctx context.Context, target replyTarget, cha
 	if err != nil {
 		return err
 	}
-	on, err := repo.NotifyEnabled(ctx, common.ScopeOperator, chatID.Value, raw)
+	prefs, err := repo.NotifySettings(ctx, common.ScopeOperator, chatID.Value)
+	on := common.OperatorAlertEnabled(prefs, kind)
 	if err != nil {
 		return err
 	}

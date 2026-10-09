@@ -752,20 +752,23 @@ func NewAdminAlertPublisher(client *Client, chats chat.Repository, texts *Texts,
 			locale := common.LocaleRU
 			var text string
 			switch n.Kind {
+			case common.AdminAlertChatMembership:
+				locale = common.LocaleFrom(string(n.Locale))
+				key := "admin.alert_chat_removed"
+				if n.Joined {
+					key = "admin.alert_chat_added"
+				}
+				text = texts.Get(key, locale, escapeHTML(n.ChatTitle), n.MembershipChatID)
 			case common.AdminAlertRelease:
 				text = texts.Get("admin.alert_release", locale, escapeHTML(n.Version), escapeHTML(shortCommit(n.Commit)))
 			case common.AdminAlertProviderDown:
 				text = texts.Get("admin.alert_provider_down", locale, escapeHTML(n.Provider), n.Failures)
-				if detail := strings.TrimSpace(n.Detail); detail != "" {
-					text += "\n" + code(escapeHTML(truncate(detail, 200)))
-				}
+				text = appendAlertDetail(text, n.Detail)
 			case common.AdminAlertProviderRecovered:
 				text = texts.Get("admin.alert_provider_recovered", locale, escapeHTML(n.Provider))
 			case common.AdminAlertWebhookBroken:
 				text = texts.Get("admin.alert_webhook_broken", locale, n.Count)
-				if detail := strings.TrimSpace(n.Detail); detail != "" {
-					text += "\n" + code(escapeHTML(truncate(detail, 200)))
-				}
+				text = appendAlertDetail(text, n.Detail)
 			case common.AdminAlertWebhookRecovered:
 				text = texts.Get("admin.alert_webhook_recovered", locale)
 			case common.AdminAlertHostPressure:
@@ -774,9 +777,7 @@ func NewAdminAlertPublisher(client *Client, chats chat.Repository, texts *Texts,
 				text = texts.Get("admin.alert_host_recovered", locale, escapeHTML(n.Provider), escapeHTML(n.Detail))
 			case common.AdminAlertDeadLetters:
 				text = texts.Get("admin.alert_dead_letters", locale, n.Count)
-				if detail := strings.TrimSpace(n.Detail); detail != "" {
-					text += "\n" + code(escapeHTML(truncate(detail, 200)))
-				}
+				text = appendAlertDetail(text, n.Detail)
 			default:
 				// An unknown kind is a bug in the enqueuing side, but
 				// dropping the message silently would hide it twice over.
@@ -785,6 +786,13 @@ func NewAdminAlertPublisher(client *Client, chats chat.Repository, texts *Texts,
 			return n.ChatID, text, nil
 		},
 	}
+}
+
+func appendAlertDetail(text, detail string) string {
+	if detail = strings.TrimSpace(detail); detail != "" {
+		return text + "\n" + code(escapeHTML(truncate(detail, 200)))
+	}
+	return text
 }
 
 // NewSuggestionPublisher delivers one accepted idea to one administrator

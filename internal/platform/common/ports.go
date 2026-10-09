@@ -265,7 +265,8 @@ type AdminAlertKind string
 
 const (
 	// AdminAlertRelease reports that a new build is now serving traffic.
-	AdminAlertRelease AdminAlertKind = "release"
+	AdminAlertRelease        AdminAlertKind = "release"
+	AdminAlertChatMembership AdminAlertKind = "chat_membership"
 	// AdminAlertProviderDown reports a data provider that has failed often
 	// enough in a row to be considered broken rather than flaky.
 	AdminAlertProviderDown AdminAlertKind = "provider_down"
@@ -296,8 +297,12 @@ const (
 // type for every kind — these are rare, low-volume messages, and one
 // publisher that switches on Kind beats three near-identical ones.
 type AdminAlertNotification struct {
-	ChatID int64          `json:"chatId"`
-	Kind   AdminAlertKind `json:"kind"`
+	MembershipChatID int64          `json:"membershipChatId,omitempty"`
+	ChatTitle        string         `json:"chatTitle,omitempty"`
+	Joined           bool           `json:"joined,omitempty"`
+	Locale           LocaleCode     `json:"locale,omitempty"`
+	ChatID           int64          `json:"chatId"`
+	Kind             AdminAlertKind `json:"kind"`
 	// Version/Commit are set for AdminAlertRelease.
 	Version string `json:"version,omitempty"`
 	Commit  string `json:"commit,omitempty"`

@@ -206,3 +206,39 @@ func TestObservedSyncState_StaysQuietBelowTheThreshold(t *testing.T) {
 		t.Fatalf("expected no recovery alert without a preceding outage, got %+v", outbox.messages)
 	}
 }
+
+type membershipAlertPrefs struct {
+	allNotificationsOn
+	prefs map[string]bool
+}
+
+func (p membershipAlertPrefs) NotifySettings(context.Context, common.NotifyScope, int64) (map[string]bool, error) {
+	return p.prefs, nil
+}
+
+func TestMembershipAlertsDefaultOnAndRespectOptOut(t *testing.T) {
+	for _, muted := range []bool{false, true} {
+		outbox := &adminAlertOutbox{}
+		a := newAlerter(outbox, nil, 42, 43)
+		prefs := map[string]bool{}
+		if muted {
+			prefs[string(common.AdminAlertChatMembership)] = false
+		}
+		a.Switches = membershipAlertPrefs{prefs: prefs}
+		a.ChatMembershipChanged(context.Background(), -100, "Our group", true)
+		if muted {
+			if len(outbox.messages) != 0 {
+				t.Fatal("muted membership alert was queued")
+			}
+			continue
+		}
+		if len(outbox.messages) != 2 {
+			t.Fatal("missing operator recipients")
+		}
+		for _, n := range outbox.messages {
+			if n.Kind != common.AdminAlertChatMembership || n.MembershipChatID != -100 || n.ChatTitle != "Our group" || !n.Joined {
+				t.Fatalf("wrong alert: %+v", n)
+			}
+		}
+	}
+}

@@ -191,3 +191,28 @@ func TestDeadLetterAlertIncludesQueueAction(t *testing.T) {
 		t.Fatalf("alert has no queue action: %+v", callbacks)
 	}
 }
+
+func TestMembershipAlertPublisherLocalizesAndEscapesChatTitle(t *testing.T) {
+	for _, joined := range []bool{true, false} {
+		server, calls := newRecordingServer(t)
+		h, chats := newTestHandler(t, server)
+		n := common.AdminAlertNotification{ChatID: 42, Kind: common.AdminAlertChatMembership, MembershipChatID: -100, ChatTitle: "A <group> & friends", Joined: joined, Locale: common.LocaleEN}
+		raw, err := json.Marshal(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		publisher := NewAdminAlertPublisher(h.Client, chats, h.Texts, nil)
+		if err := publisher.Publish(context.Background(), common.OutboxMessage{Payload: string(raw)}); err != nil {
+			t.Fatal(err)
+		}
+		text := (*calls)[0]["text"].(string)
+		want := "Bot removed from a chat"
+		if joined {
+			want = "Bot added to a chat"
+		}
+		if !strings.Contains(text, want) || !strings.Contains(text, "A &lt;group&gt; &amp; friends") || !strings.Contains(text, "-100") {
+			t.Fatalf("wrong alert: %s", text)
+		}
+		server.Close()
+	}
+}
