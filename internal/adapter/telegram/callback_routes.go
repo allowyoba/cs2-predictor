@@ -198,6 +198,13 @@ var callbackRoutes = []callbackRoute{
 		return false, h.personalStats(ctx, notifTarget, settings, cb.From, common.EventID{Value: id})
 	}},
 	{match: exact("stats:events"), handle: simple((*UpdateHandler).eventStatsMenu)},
+	{match: prefixed("fy:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.routeFollowYear(ctx, cb, target, settings, data)
+	}},
+	{match: prefixed("tmode:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.toggleFollowMode(ctx, cb, target, settings, data)
+	}},
+
 	{match: exact("stats:teams"), handle: simple((*UpdateHandler).targetStatsMenu)},
 	{match: prefixed("stats:target:team:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.targetTeamStats(ctx, target, settings, strings.TrimPrefix(data, "stats:target:team:"), common.UserID{Value: cb.From.ID})

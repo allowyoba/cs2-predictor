@@ -66,7 +66,9 @@ type StatsPeriod struct {
 	// means every match. This is the team-scoped cut a team subscription
 	// grants (subscription.ResolveChatStatsScope) for a chat that has not
 	// also subscribed to the tournament itself.
-	TeamID *common.TeamID
+	TeamID     *common.TeamID
+	FollowKind string
+	FollowID   string
 }
 
 // ForGame narrows a period to one game; an empty code widens it back to
@@ -321,4 +323,9 @@ func Calculate(predicted, actual competition.MatchScore, format competition.Seri
 		return 1, AwardOutcome, true
 	}
 	return 0, "", false
+}
+
+func (p StatsPeriod) ForFollow(kind, id string) StatsPeriod {
+	p.FollowKind, p.FollowID = kind, id
+	return p
 }

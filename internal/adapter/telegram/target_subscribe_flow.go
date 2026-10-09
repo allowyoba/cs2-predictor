@@ -212,9 +212,10 @@ func (h *UpdateHandler) targetsMine(ctx context.Context, target replyTarget, set
 				name = s.TargetID
 			}
 			body = append(body, []InlineButton{
-				button(truncate(name, 40), "noop"),
+				button(truncate(name, 40), followYearData(s.Kind, s.TargetID, h.Clock.Now().In(chat.ZoneOrDefault(settings.Timezone)).Year(), 0)),
 				button(h.Texts.Get("targets.unfollow", settings.Locale), section.callback(s.TargetID)),
 			})
+			body = append(body, []InlineButton{button(h.followModeLabel(s, settings), "tmode:"+followKindToken(s.Kind)+":"+compactUUIDString(s.TargetID))})
 		}
 		if len(body) == 0 {
 			continue
@@ -225,16 +226,14 @@ func (h *UpdateHandler) targetsMine(ctx context.Context, target replyTarget, set
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:targets")})
 	body := h.Texts.Get("targets.empty", settings.Locale)
 	if len(rows) > 1 {
-		body = bold(escapeHTML(h.Texts.Get("targets.mine", settings.Locale)))
+		body = bold(escapeHTML(h.Texts.Get("targets.mine", settings.Locale))) + "\n\n" + h.Texts.Get("follow.mode_explainer", settings.Locale)
 	}
 	return h.respond(ctx, target, managedScreenContext(target, settings, body), &InlineKeyboard{InlineKeyboard: rows})
 }
 
 // unsubscribeTarget removes a chat's follow of a team. Unlike tournament
 // unsubscribe, no cross-manager confirmation dance guards this — a team
-// follow creates no polls and no per-user data to lose, so the same
-// one-tap-reversible rule notify_prefs.go's switches follow applies here
-// too, not the heavier removal-confirmation flow.
+// follow can be resumed without losing its past forecasts.
 func (h *UpdateHandler) unsubscribeTarget(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, teamID string) (bool, error) {
 	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); err != nil {
 		return false, err

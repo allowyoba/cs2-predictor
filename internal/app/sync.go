@@ -39,6 +39,7 @@ type CompetitionSynchronization struct {
 	// disables the offer entirely, same as every other optional dependency
 	// here.
 	TargetCrossSell *TargetCrossSellService
+	FollowFeed      subscription.FeedRepository
 	// EventOffers owns the "tell this chat about this tournament" decision,
 	// shared with the scheduled sweep that catches whatever discovery-time
 	// announcing misses — nil disables announcing, same as every other
@@ -146,6 +147,13 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		eventIDs, err := s.Subscriptions.ActiveEventIDs(ctx)
 		if err != nil {
 			return err
+		}
+		if s.FollowFeed != nil {
+			following, err := s.FollowFeed.CandidateEventIDs(ctx)
+			if err != nil {
+				return err
+			}
+			eventIDs = append(eventIDs, following...)
 		}
 		seen := map[string]bool{}
 		var activeEvents []competition.Event
@@ -468,6 +476,9 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 		incoming.ScheduledAt != nil && incoming.ScheduledAt.After(s.Clock.Now()) {
 		// New followers also need the offer when the participants were already known.
 		s.offerTargetCrossSell(ctx, incoming)
+		if err := s.deliverFollowMatches(ctx, incoming); err != nil {
+			return err
+		}
 		if previous == nil || !previous.ParticipantsKnown() {
 			return s.fanOutNewPolls(ctx, incoming, s.ensureTeamsMatched(ctx, incoming))
 		}

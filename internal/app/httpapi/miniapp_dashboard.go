@@ -68,9 +68,10 @@ type MiniAppAccessChecker interface {
 // needs. Any of it missing turns those endpoints off rather than serving
 // half an answer.
 type MiniAppDeps struct {
-	BotToken string
-	Stats    MiniAppStats
-	Access   MiniAppAccessChecker
+	Donations MiniAppDonation
+	BotToken  string
+	Stats     MiniAppStats
+	Access    MiniAppAccessChecker
 	// Logos serves the mirrored game logos the rail draws.
 	Logos MiniAppLogos
 	// Names resolves the display name the rest of the bot uses.

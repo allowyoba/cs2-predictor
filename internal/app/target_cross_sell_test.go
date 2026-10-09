@@ -385,3 +385,17 @@ func TestKnownMatchOffersTournamentToNewFollower(t *testing.T) {
 		t.Fatalf("new follower was not offered known tournament: %+v", outbox.enqueued)
 	}
 }
+
+func TestTargetCrossSellSkipsMatchesOnly(t *testing.T) {
+	team := common.NewTeamID()
+	subs := followedBy(common.ChatID{Value: -100}, team)
+	subs[0].Mode = subscription.MatchesOnly
+	outbox := &fakeOutboxForCrossSell{}
+	service := &TargetCrossSellService{Targets: &fakeTargetsForCrossSell{subsByTarget: map[string][]subscription.TargetSubscription{"TEAM:" + team.Value.String(): subs}}, Outbox: outbox}
+	if err := service.offerToFollowersOf(context.Background(), subscription.TargetTeam, team.Value.String(), competition.Event{ID: common.NewEventID()}, map[common.ChatID]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox.enqueued) != 0 {
+		t.Fatal("matches-only subscription offered a tournament")
+	}
+}

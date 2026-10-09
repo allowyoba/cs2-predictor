@@ -21,12 +21,15 @@ func NewTargetSubscriptionRepository(pool *pgxpool.Pool) *TargetSubscriptionRepo
 }
 
 func (r *TargetSubscriptionRepository) SubscribeTarget(ctx context.Context, s subscription.TargetSubscription) (subscription.TargetSubscription, error) {
+	if s.Mode == "" {
+		s.Mode = subscription.OfferAndMatches
+	}
 	_, err := executor(ctx, r.pool).Exec(ctx,
-		`INSERT INTO target_subscription(chat_id, kind, target_id, target_name, subscribed_at, active)
-		 VALUES ($1, $2, $3, $4, $5, true)
+		`INSERT INTO target_subscription(chat_id, kind, target_id, target_name, subscribed_at, active,mode)
+		 VALUES ($1, $2, $3, $4, $5, true, $6)
 		 ON CONFLICT (chat_id, kind, target_id) DO UPDATE
-		   SET subscribed_at = excluded.subscribed_at, active = true, target_name = excluded.target_name`,
-		s.ChatID.Value, string(s.Kind), s.TargetID, s.TargetName, s.SubscribedAt)
+		   SET subscribed_at = excluded.subscribed_at, active = true, target_name = excluded.target_name, mode = excluded.mode`,
+		s.ChatID.Value, string(s.Kind), s.TargetID, s.TargetName, s.SubscribedAt, s.Mode)
 	s.Active = true
 	return s, err
 }
@@ -40,7 +43,7 @@ func (r *TargetSubscriptionRepository) UnsubscribeTarget(ctx context.Context, ch
 
 func (r *TargetSubscriptionRepository) TargetSubscriptions(ctx context.Context, chatID common.ChatID) ([]subscription.TargetSubscription, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT chat_id, kind, target_id, target_name, subscribed_at, active
+		`SELECT chat_id, kind, target_id, target_name, subscribed_at, active, mode
 		   FROM target_subscription WHERE chat_id = $1 AND active = true`, chatID.Value)
 	if err != nil {
 		return nil, err
@@ -51,7 +54,7 @@ func (r *TargetSubscriptionRepository) TargetSubscriptions(ctx context.Context, 
 		var s subscription.TargetSubscription
 		var chatVal int64
 		var kind string
-		if err := rows.Scan(&chatVal, &kind, &s.TargetID, &s.TargetName, &s.SubscribedAt, &s.Active); err != nil {
+		if err := rows.Scan(&chatVal, &kind, &s.TargetID, &s.TargetName, &s.SubscribedAt, &s.Active, &s.Mode); err != nil {
 			return nil, err
 		}
 		s.ChatID = common.ChatID{Value: chatVal}
@@ -63,7 +66,7 @@ func (r *TargetSubscriptionRepository) TargetSubscriptions(ctx context.Context, 
 
 func (r *TargetSubscriptionRepository) SubscribersOf(ctx context.Context, kind subscription.TargetKind, targetID string) ([]subscription.TargetSubscription, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT chat_id, kind, target_id, target_name, subscribed_at, active
+		`SELECT chat_id, kind, target_id, target_name, subscribed_at, active, mode
 		   FROM target_subscription WHERE kind = $1 AND target_id = $2 AND active = true`,
 		string(kind), targetID)
 	if err != nil {
@@ -75,7 +78,7 @@ func (r *TargetSubscriptionRepository) SubscribersOf(ctx context.Context, kind s
 		var s subscription.TargetSubscription
 		var chatVal int64
 		var kindVal string
-		if err := rows.Scan(&chatVal, &kindVal, &s.TargetID, &s.TargetName, &s.SubscribedAt, &s.Active); err != nil {
+		if err := rows.Scan(&chatVal, &kindVal, &s.TargetID, &s.TargetName, &s.SubscribedAt, &s.Active, &s.Mode); err != nil {
 			return nil, err
 		}
 		s.ChatID = common.ChatID{Value: chatVal}

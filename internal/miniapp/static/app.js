@@ -2209,6 +2209,30 @@
     for (const button of document.querySelectorAll('[data-go]')) {
       button.addEventListener('click', () => showScreen(button.dataset.go, { deeper: true }));
     }
+    document.querySelector('#supportForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = document.querySelector('#supportSubmit');
+      const status = document.querySelector('#supportStatus');
+      if (!tg?.initData || typeof tg.openInvoice !== 'function') {
+        status.textContent = 'Откройте mini-app в Telegram для поддержки.';
+        return;
+      }
+      const stars = Number(document.querySelector('#supportStars').value);
+      if (!Number.isInteger(stars) || stars < 1 || stars > 2500 || button.disabled) return;
+      button.disabled = true;
+      status.textContent = 'Создаём счёт…';
+      try {
+        const invoice = await fetchJSON('/api/miniapp/v1/me/support/invoice', { signed: true, method: 'POST', body: { stars } });
+        tg.openInvoice(invoice.url, (result) => {
+          status.textContent = result === 'paid' ? 'Спасибо за поддержку.' : result === 'pending' ? 'Платёж обрабатывается Telegram.' : result === 'failed' ? 'Платёж не завершён. Можно попробовать ещё раз.' : '';
+          button.disabled = false;
+        });
+        status.textContent = '';
+      } catch (_) {
+        status.textContent = 'Не удалось открыть счёт. Попробуйте позже.';
+        button.disabled = false;
+      }
+    });
     initFilters();
     initSheet();
 

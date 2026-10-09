@@ -25,6 +25,7 @@ import (
 	"cs2predictor/internal/app/httpapi"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/donation"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
@@ -238,7 +239,9 @@ func run() error {
 		Clock: clock, Metrics: metrics, Log: log, AdminChatIDs: cfg.TeamMatchOperatorChatIDs,
 	}
 
+	donations := &donation.Service{Store: pg.NewDonationRepository(pool), Gateway: telegramClient, Clock: clock}
 	updateHandler := &telegram.UpdateHandler{
+		Donations:    donations,
 		MenuMessages: chats, Dedup: dedup, Predictions: predictionService, Chats: chats, Authorization: authorization,
 		Catalog: catalog, Subscriptions: subscriptions, Scoring: scoringRepo, Texts: texts,
 		Client: telegramClient, Clock: clock, Log: log, BotUsername: *botUser.Username,
@@ -270,7 +273,7 @@ func run() error {
 	synchronizer := &app.CompetitionSynchronization{
 		Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
 		Predictions: predictionService, Settlement: settlement, EventCompletion: completion, TeamMatch: teamMatch,
-		TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
+		FollowFeed: targetSubscriptions, TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Metrics: metrics, Log: log,
 		MatchSyncColdInterval: cfg.SyncMatchesColdInterval,
 	}
@@ -426,7 +429,7 @@ func run() error {
 		MiniAppHistory: scoringRepo,
 		MiniAppActive:  scoringRepo,
 		MiniApp: httpapi.MiniAppDeps{
-			BotToken: cfg.Telegram.Token, Stats: scoringRepo, Access: chats, Names: chats, Prefs: chats,
+			Donations: donations, BotToken: cfg.Telegram.Token, Stats: scoringRepo, Access: chats, Names: chats, Prefs: chats,
 			Logos:     enrichmentRepo,
 			Operators: cfg.TeamMatchOperatorChatIDs, Clock: clock, Log: log,
 		},

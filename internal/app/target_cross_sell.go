@@ -129,7 +129,7 @@ func (s *TargetCrossSellService) offerToFollowersOf(ctx context.Context, kind su
 		return err
 	}
 	for _, sub := range subs {
-		if skip[sub.ChatID] {
+		if skip[sub.ChatID] || !sub.OffersTournaments() {
 			continue
 		}
 		if err := s.offerOne(ctx, sub, event); err != nil && s.log != nil {

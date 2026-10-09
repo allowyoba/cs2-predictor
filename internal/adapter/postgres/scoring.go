@@ -175,7 +175,7 @@ func periodClause(period scoring.StatsPeriod, zone *time.Location) (string, []an
 		from := time.Date(period.Day.Year(), period.Day.Month(), period.Day.Day(), 0, 0, 0, 0, zone)
 		clause = betweenClause(from, from.AddDate(0, 0, 1), next)
 	}
-	return clause + gameClause(period.Game, next) + teamClause(period.TeamID, next), args
+	return clause + gameClause(period.Game, next) + teamClause(period.TeamID, next) + followClause(period, next), args
 }
 
 // teamClause narrows a period to matches one team played in, either side —
@@ -392,7 +392,7 @@ func userPeriodClause(period scoring.StatsPeriod) (string, []any) {
 	if period.ChatID != nil {
 		clause += " AND p.chat_id = " + next(period.ChatID.Value)
 	}
-	return clause + gameClause(period.Game, next) + teamClause(period.TeamID, next), args
+	return clause + gameClause(period.Game, next) + teamClause(period.TeamID, next) + followClause(period, next), args
 }
 
 // UserStats aggregates one Telegram user's finished predictions across every
@@ -1056,4 +1056,11 @@ SELECT e.user_id,
 		return scoring.EventSpecials{}, err
 	}
 	return out, nil
+}
+
+func followClause(period scoring.StatsPeriod, next func(any) string) string {
+	if period.FollowID == "" {
+		return ""
+	}
+	return " AND EXISTS (SELECT 1 FROM target_follow_match fm WHERE fm.match_id = m.id AND fm.chat_id = p.chat_id AND fm.kind = " + next(period.FollowKind) + " AND fm.target_id = " + next(period.FollowID) + ")"
 }

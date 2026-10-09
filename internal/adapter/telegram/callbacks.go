@@ -126,6 +126,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	var err error
 	var answered bool
 	switch {
+
 	case data == "noop":
 		err = nil
 	case data == "pstats:menu":

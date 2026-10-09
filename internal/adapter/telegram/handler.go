@@ -14,6 +14,7 @@ import (
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/donation"
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
@@ -65,6 +66,7 @@ type AdminMetrics interface {
 // UpdateHandler dispatches Telegram updates: commands, callback queries,
 // and poll answers.
 type UpdateHandler struct {
+	Donations     *donation.Service
 	Dedup         common.UpdateDeduplicator
 	Predictions   *prediction.Service
 	Chats         chat.Repository
@@ -362,7 +364,7 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 		return nil
 	}
 
-	if actor, ok := updateActor(update); ok && !h.InboundLimiter.Allow(actor) {
+	if actor, ok := updateActor(update); ok && update.PreCheckoutQuery == nil && (update.Message == nil || update.Message.SuccessfulPayment == nil) && !h.InboundLimiter.Allow(actor) {
 		log.Debug("inbound rate limit exceeded, dropping update", "userId", actor)
 		h.recordAdminAction("inbound_rate_limit", "dropped")
 		if update.CallbackQuery != nil {
@@ -403,6 +405,12 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 }
 
 func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
+	if update.PreCheckoutQuery != nil {
+		return h.preCheckout(ctx, update.PreCheckoutQuery)
+	}
+	if update.Message != nil && update.Message.SuccessfulPayment != nil {
+		return h.donationPaid(ctx, update.Message)
+	}
 	if update.PollAnswer != nil {
 		a := update.PollAnswer
 		if err := h.Predictions.RecordVote(ctx, a.PollID, common.UserID{Value: a.User.ID}, a.OptionIDs, a.User.Username, a.User.DisplayName()); err != nil {
@@ -593,6 +601,8 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 			h.handleTeamMatchAdminCommand(ctx, chatID, userID, locale, strings.TrimSpace(strings.TrimPrefix(text, "/team_match_admin"))))
 	case strings.HasPrefix(text, "/team_matches"):
 		return h.teamMatchQueueMenu(ctx, sendTarget(chatID, nil), userID, locale, 0)
+	case strings.HasPrefix(text, "/paysupport"):
+		return h.sendText(ctx, chatID, h.Texts.Get("donation.support", locale), nil)
 	case strings.HasPrefix(text, "/provider_status"):
 		return h.providerStatusView(ctx, sendTarget(chatID, nil), userID, locale)
 	case strings.HasPrefix(text, "/help"):

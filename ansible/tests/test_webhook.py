@@ -73,6 +73,7 @@ esac
         self.assertIn("https://api.telegram.org/bottest-token-123/setWebhook", call)
         self.assertIn("url=https://bot.example.com/telegram/webhook", call)
         self.assertIn("secret_token=abcdefghijklmnop", call)
+        self.assertIn("pre_checkout_query", call)
 
         (self.app / ".env").write_text(
             "TELEGRAM_BOT_TOKEN=test-token-123\n"

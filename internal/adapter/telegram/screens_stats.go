@@ -39,7 +39,7 @@ func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, setti
 		return err
 	}
 	if len(available) == 0 {
-		rows := [][]InlineButton{{h.backButton(settings.Locale, "menu:main")}}
+		rows := [][]InlineButton{{button(h.Texts.Get("stats.teams", settings.Locale), "stats:teams")}, {h.backButton(settings.Locale, "menu:main")}}
 		text := h.Texts.Get("stats.choose", settings.Locale) + "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
 		if target.chatID != settings.ChatID {
 			text = h.Texts.Get("stats.managed_choose", settings.Locale, escapeHTML(settings.Title)) + "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
