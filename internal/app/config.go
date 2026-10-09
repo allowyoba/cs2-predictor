@@ -70,6 +70,11 @@ type Config struct {
 	// Telegram will open it. Empty hides the button that opens it: a
 	// deployment that doesn't host the page must not offer one.
 	MiniAppURL string
+	// CrestEmojiOwnerID is the Telegram user that owns the team-crest emoji
+	// sets (CREST_EMOJI_OWNER_ID). Zero leaves the feature off: chats show
+	// country flags. The user must have Telegram Premium for the emoji to
+	// appear in this bot's messages.
+	CrestEmojiOwnerID int64
 	// HostLimits are the machine-resource levels that raise an alert. See
 	// DefaultHostLimits for why they fire with room to spare.
 	HostLimits HostLimits
@@ -463,6 +468,11 @@ func LoadConfig() (Config, error) {
 		// Telegram refuses anything else outright, and the failure shows
 		// up as a button that does nothing rather than as an error.
 		return Config{}, fmt.Errorf("MINIAPP_URL must be an https:// address, got %q", cfg.MiniAppURL)
+	}
+	if raw := strings.TrimSpace(envString("CREST_EMOJI_OWNER_ID", "")); raw != "" {
+		if cfg.CrestEmojiOwnerID, err = strconv.ParseInt(raw, 10, 64); err != nil || cfg.CrestEmojiOwnerID <= 0 {
+			return Config{}, fmt.Errorf("CREST_EMOJI_OWNER_ID must be a positive Telegram user id, got %q", raw)
+		}
 	}
 	if cfg.WatchdogInterval, err = envDuration("WATCHDOG_INTERVAL", 5*time.Minute); err != nil {
 		return Config{}, err

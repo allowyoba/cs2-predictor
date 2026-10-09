@@ -667,9 +667,9 @@ func (h *UpdateHandler) upcomingMatchLines(item upcomingMatch, settings chat.Set
 	locale := settings.Locale
 	// The same flags the poll carries: this list and the poll are the two
 	// places a team is named, and they should look like the same product.
-	first := teamNameWithFlag(item.match.FirstTeam, formatTeamCompact(item.match.FirstTeam), item.preferHLTVFlags)
-	second := teamNameWithFlag(item.match.SecondTeam, formatTeamCompact(item.match.SecondTeam), item.preferHLTVFlags)
-	match := matchStatusIcon(item.match.Status) + " " + code(item.when.Format("15:04")) + " " + bold(escapeHTML(first)) + " — " + bold(escapeHTML(second))
+	first := h.Crests.name(item.match.FirstTeam, formatTeamCompact(item.match.FirstTeam), item.preferHLTVFlags)
+	second := h.Crests.name(item.match.SecondTeam, formatTeamCompact(item.match.SecondTeam), item.preferHLTVFlags)
+	match := matchStatusIcon(item.match.Status) + " " + code(item.when.Format("15:04")) + " " + bold(first.HTML()) + " — " + bold(second.HTML())
 	meta := item.match.Format.Label()
 	if item.match.Stage != nil {
 		if stage := strings.TrimSpace(*item.match.Stage); stage != "" {

@@ -44,6 +44,9 @@ type PollGateway struct {
 
 	// StreamRecorder is optional; see PollStreamRecorder.
 	StreamRecorder PollStreamRecorder
+	// Crests is optional: with it a team's name carries its crest as a
+	// custom emoji, without it the country flag as before.
+	Crests *CrestEmojis
 }
 
 func NewPollGateway(client *Client, catalog competition.Catalog, chats chat.Repository, texts *Texts, log *slog.Logger, enrichmentSources PollEnrichmentSources) *PollGateway {
@@ -195,8 +198,8 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		dateWhen = local.Format("02.01")
 		timeWhen = local.Format("15:04 MST")
 	}
-	firstName := teamNameWithFlag(match.FirstTeam, formatTeamCompact(match.FirstTeam), preferHLTV)
-	secondName := teamNameWithFlag(match.SecondTeam, formatTeamCompact(match.SecondTeam), preferHLTV)
+	firstName := g.Crests.name(match.FirstTeam, formatTeamCompact(match.FirstTeam), preferHLTV)
+	secondName := g.Crests.name(match.SecondTeam, formatTeamCompact(match.SecondTeam), preferHLTV)
 
 	// The question is just "Team (record) · Team (record)" — short, single
 	// line, no parse_mode (question_parse_mode only honors custom-emoji
@@ -211,7 +214,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		firstRecord = formatTeamRecord(facts.FirstEventBalance)
 		secondRecord = formatTeamRecord(facts.SecondEventBalance)
 	}
-	question := composePollQuestion(firstName, firstRecord, secondName, secondRecord)
+	question, questionEntities := composePollQuestionEmoji(firstName, secondName, firstRecord, secondRecord)
 
 	eventName := event.Tier.Badge() + escapeHTML(event.Name)
 	// Named only where it is ambiguous: a chat that follows one
@@ -248,6 +251,9 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		"options":                 options,
 		"is_anonymous":            false,
 		"allows_multiple_answers": false,
+	}
+	if len(questionEntities) > 0 {
+		payload["question_entities"] = questionEntities
 	}
 	if description != "" {
 		payload["description"] = truncate(description, telegramPollDescriptionLimit)

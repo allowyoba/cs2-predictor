@@ -49,6 +49,9 @@ services:
       # Public Mini App URL; Caddy proxies /app/ to the bot's embedded files.
       # Empty hides its button; Telegram only accepts an https:// address.
       MINIAPP_URL: ${MINIAPP_URL:-}
+      # Telegram user (with Premium) that owns the team-crest emoji sets.
+      # Empty keeps country flags beside team names.
+      CREST_EMOJI_OWNER_ID: ${CREST_EMOJI_OWNER_ID:-}
       # Machine-resource alert levels; see .env.example for the units.
       HOST_ALERT_MEMORY: ${HOST_ALERT_MEMORY:-}
       HOST_ALERT_DISK: ${HOST_ALERT_DISK:-}
