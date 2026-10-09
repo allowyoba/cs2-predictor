@@ -30,7 +30,9 @@ func (f *fakeEmojiStore) SaveEmoji(_ context.Context, e enrichment.TeamEmoji) er
 	f.saved = append(f.saved, e)
 	return nil
 }
-func (f *fakeEmojiStore) LatestSet(context.Context) (string, int, error) { return f.latest, f.size, nil }
+func (f *fakeEmojiStore) LatestSet(context.Context) (string, int, error) {
+	return f.latest, f.size, nil
+}
 func (f *fakeEmojiStore) EmojiIDs(context.Context) (map[common.TeamID]string, error) {
 	out := map[common.TeamID]string{}
 	for _, e := range f.saved {
