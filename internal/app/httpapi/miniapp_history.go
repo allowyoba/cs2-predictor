@@ -16,7 +16,7 @@ import (
 // first, across every chat they play in.
 //
 // The bot's own bets screen is scoped to one chat and can leave the
-// tournament implicit. This one cannot: a cross-chat list of team names
+// tournament implicit. This one can't: a cross-chat list of team names
 // with no discipline and no tournament reads as a pile of near-duplicates,
 // which is why UserBet carries both.
 
@@ -30,7 +30,7 @@ type historyEntryDTO struct {
 	PlayedAt time.Time `json:"played_at"`
 	Game     string    `json:"game"`
 	Event    string    `json:"event"`
-	// Tier is the tournament's own tier, so a Major and a qualifier do not
+	// Tier is the tournament's own tier, so a Major and a qualifier don't
 	// read as the same row.
 	Tier      string `json:"tier,omitempty"`
 	Chat      string `json:"chat"`

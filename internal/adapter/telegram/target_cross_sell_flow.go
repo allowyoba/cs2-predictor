@@ -14,7 +14,7 @@ import (
 // (see internal/app/target_cross_sell.go): marks the offer dismissed so
 // nothing re-offers it, and clears the prompt in place. The subscribe half
 // of this same offer deliberately reuses the plain "subscribe:<eventID>"
-// route (h.subscribe) rather than a bespoke one — it is the exact same
+// route (h.subscribe) rather than a bespoke one — it is the same
 // action a chat takes from the events list.
 func (h *UpdateHandler) dismissCrossSell(ctx context.Context, target replyTarget, settings chat.Settings, idStr string) (bool, error) {
 	id, err := uuid.Parse(idStr)

@@ -87,7 +87,7 @@ func TestAchievements_CountsMilestonesPassedBeforeAnythingRecordedThem(t *testin
 	}
 	body := achievementsText(t, *calls)
 
-	// 10, 25 and 50 are earned; 100 is not. Counted as ladder rungs rather
+	// 10, 25 and 50 are earned; 100 isn't. Counted as ladder rungs rather
 	// than as medals in the text, since the heading carries one too.
 	earned := strings.Count(body, "\n🏅 ")
 	if earned != 3 {

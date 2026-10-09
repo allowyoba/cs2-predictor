@@ -10,7 +10,7 @@ import (
 )
 
 // findEditMessageText returns the text of the first editMessageText call —
-// what a callback-driven screen like this one actually sends, since it
+// what a callback-driven screen like this one sends, since it
 // edits the panel in place rather than posting a new message.
 func findEditMessageText(t *testing.T, calls []map[string]any) string {
 	t.Helper()

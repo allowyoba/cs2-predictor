@@ -5,7 +5,7 @@
 -- Stored as minutes since local midnight rather than as a time, because
 -- that is what the comparison needs and it sidesteps every question about
 -- what a "time" column means across a DST change. NULL on both means the
--- chat has not set a window, which is the default for every chat.
+-- chat hasn't set a window, which is the default for every chat.
 ALTER TABLE telegram_chat
     ADD COLUMN quiet_from_minute smallint,
     ADD COLUMN quiet_to_minute   smallint;

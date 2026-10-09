@@ -245,7 +245,7 @@ func TestUpcomingEvents_NeverPutsQueryParametersInThePath(t *testing.T) {
 
 // The Counter-Strike roster request must not carry the videogame_title
 // filter. PandaScore rejects it on /{game}/teams with HTTP 400 ("Provided
-// attributes do not exist for this resource"), so every CS2 roster — and
+// attributes don't exist for this resource"), so every CS2 roster — and
 // with it every CS2 crest the full team object would have filled in —
 // silently failed, while Dota 2, which has no such filter, worked fine.
 func TestRosters_DoesNotSendTheGameFilterToTheTeamsEndpoint(t *testing.T) {

@@ -257,7 +257,7 @@ func (s *EventCompletionService) fanOutPersonalRecaps(ctx context.Context, event
 	}
 }
 
-// participantsAmong lists everybody who actually predicted something —
+// participantsAmong lists everybody who predicted something —
 // the people a personal recap can be about, and the "out of how many" a
 // placing is measured against.
 func participantsAmong(standings []scoring.UserStanding) []common.UserID {
@@ -287,7 +287,7 @@ func (s *EventCompletionService) enqueuePersonalRecap(ctx context.Context, event
 
 // awards picks this tournament's nominations. Best effort: a recap without
 // its nominations is still a recap, whereas failing the whole completion —
-// and with it the medals — over a decorative section would not be.
+// and with it the medals — over a decorative section wouldn't be.
 func (s *EventCompletionService) awards(ctx context.Context, chatID common.ChatID, eventID common.EventID,
 	standings []scoring.UserStanding) []common.EventAwardNotification {
 	if s.specials == nil {
@@ -308,7 +308,7 @@ func (s *EventCompletionService) awards(ctx context.Context, chatID common.ChatI
 	return out
 }
 
-// anyPredictions reports whether anybody in the chat actually predicted
+// anyPredictions reports whether anybody in the chat predicted
 // anything in this tournament. Standings can be non-empty without it — a
 // member can appear with a zero count — so the votes are counted rather
 // than the rows.

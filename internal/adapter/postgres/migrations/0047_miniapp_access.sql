@@ -5,7 +5,7 @@
 -- history, and a surface like that opens to nobody until somebody decides
 -- otherwise. Root operators are exempt in code rather than by a row here —
 -- they are the ones who grant it, and a bootstrap that needs itself
--- granted is a bootstrap that cannot start.
+-- granted is a bootstrap that can't start.
 CREATE TABLE miniapp_access (
     user_id      bigint PRIMARY KEY REFERENCES telegram_user(id) ON DELETE CASCADE,
     status       text NOT NULL CHECK (status IN ('PENDING', 'GRANTED', 'DENIED')),

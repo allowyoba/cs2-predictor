@@ -21,7 +21,7 @@ func TestCountryCode(t *testing.T) {
 		// only be a chance to get it wrong.
 		"BR": "BR",
 		"br": "BR",
-		// A region is not a country and has no flag. Known, and
+		// A region isn't a country and has no flag. Known, and
 		// deliberately blank.
 		"Europe": "",
 		// Nothing recognises this, so nothing is claimed about it.

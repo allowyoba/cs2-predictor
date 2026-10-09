@@ -12,16 +12,9 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// The player half of the follow flow, mirroring target_subscribe_flow.go's
-// team half: search a nickname, follow the person behind it, and undo it from
-// the same list the teams are on.
-//
-// This used to be deliberately absent, because there was no player anywhere
-// in the codebase to search — matches carry teams, and the only player data
-// was HLTV's roster nicknames, which identify nobody. There is a player
-// entity now (app.RosterSync builds it from the match provider's rosters and
-// pairs it with HLTV's nicknames), so the picker has something real behind it.
-
+// The player follow flow shares the team flow's search and unsubscribe pattern.
+// RosterSync supplies canonical players, so a follow tracks a person rather than a
+// nickname string.
 // requestPlayerSearch prompts for a nickname, the same ForceReply pattern the
 // team and tournament searches use.
 func (h *UpdateHandler) requestPlayerSearch(ctx context.Context, cb *CallbackQuery, settings chat.Settings) error {
@@ -47,7 +40,7 @@ func isPlayerSearchReply(msg *Message, locale common.LocaleCode, texts *Texts) b
 	if msg == nil || msg.ReplyToMessage == nil || msg.ReplyToMessage.Text == nil {
 		return false
 	}
-	return strings.TrimSpace(*msg.ReplyToMessage.Text) == strings.TrimSpace(stripHTML(texts.Get("targets.search_player_prompt", locale)))
+	return matchesSearchPrompt(msg, locale, texts, "targets.search_player_prompt")
 }
 
 // searchPlayers mirrors searchTargets, including replying into msg.Chat
@@ -85,12 +78,14 @@ func (h *UpdateHandler) searchPlayers(ctx context.Context, msg *Message, setting
 		}
 		rows = append(rows, []InlineButton{button(label, cbPlayerSubscribe(p.ID))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:targets")})
+	rows = append(rows, []InlineButton{button(h.Texts.Get("targets.search_by_nickname", settings.Locale), "targets:psearch")}, []InlineButton{h.backButton(settings.Locale, "targets:pbrowse:0")})
 
 	body := bold(escapeHTML(query)) + "\n\n" + h.Texts.Get("targets.search_player_pick_prompt", settings.Locale)
 	if len(found) == 0 {
 		body = bold(escapeHTML(query)) + "\n\n" + h.Texts.Get("targets.search_player_empty", settings.Locale)
 	}
+	ctx = withCallbackScope(ctx, chatScope(settings.ChatID))
+	body = managedScreenContext(sendTarget(replyChatID, msg.MessageThreadID), settings, body)
 	return h.sendTextWithKeyboard(ctx, replyChatID, body, InlineKeyboard{InlineKeyboard: rows}, msg.MessageThreadID)
 }
 
@@ -130,12 +125,11 @@ func cbPlayerSubscribe(id common.PlayerID) string {
 }
 
 func cbPlayerUnsubscribe(id string) string {
-	return "targets:punsub:" + id
+	return "targets:punsub:" + compactUUIDString(id)
 }
 
 // subscribePlayer creates (or reactivates) the chat's follow of one player.
-// Like the team half it creates no polls: a follow scopes statistics and
-// feeds the cross-sell offer, it does not by itself add a tournament.
+// A follow supplies polls and yearly statistics without adding a tournament.
 func (h *UpdateHandler) subscribePlayer(ctx context.Context, cb *CallbackQuery, target replyTarget,
 	settings chat.Settings, playerIDStr string) (bool, error) {
 	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); err != nil {
@@ -167,10 +161,10 @@ func (h *UpdateHandler) subscribePlayer(ctx context.Context, cb *CallbackQuery, 
 
 	text := h.Texts.Get("targets.player_subscribed", settings.Locale, escapeHTML(name))
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("targets.follow_another_player", settings.Locale), "targets:psearch")},
+		{button(h.Texts.Get("targets.follow_another_player", settings.Locale), "targets:pbrowse:0")},
 		{button(h.Texts.Get("targets.mine", settings.Locale), "targets:mine")},
 	}}
-	return false, h.respond(ctx, target, text, &kb)
+	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }
 
 // unsubscribePlayer removes a chat's follow of a player — one tap, no
@@ -183,6 +177,11 @@ func (h *UpdateHandler) unsubscribePlayer(ctx context.Context, cb *CallbackQuery
 	if h.Targets == nil {
 		return false, newValidationError("target subscriptions unavailable")
 	}
+	id, err := uuid.Parse(playerID)
+	if err != nil {
+		return false, newValidationError("invalid target id")
+	}
+	playerID = id.String()
 	if err := h.Targets.UnsubscribeTarget(ctx, settings.ChatID, subscription.TargetPlayer, playerID); err != nil {
 		return false, err
 	}

@@ -15,28 +15,15 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// LogoMirror copies team crests to this bot's own storage, one at a time,
-// slowly, and never again once it has them.
+// LogoMirror caches team crests with one request at a time and a pause between
+// requests. Per-pass, response-size and timeout limits keep the job small even when the
+// catalogue grows.
 //
-// The whole point is to be unnoticeable to the people we are copying from.
-// Everything here is shaped by that:
+// Fetch only catalogue URLs whose bytes aren't already cached. The User-Agent
+// identifies the bot and gives operators a way to reach us.
 //
-//   - one request at a time, never concurrent, with a deliberate pause
-//     between them — a burst of thirty parallel fetches is what makes a
-//     scraper look like an attack even when it is thirty small files;
-//   - a hard cap on how many are fetched per pass, so a catalogue that
-//     suddenly grows does not turn into a flood;
-//   - a size cap and a short timeout, so one hostile or broken response
-//     cannot hold the job open or fill the disk;
-//   - a User-Agent that says who this is and how to reach us, because an
-//     operator who wants it stopped should not have to guess;
-//   - only ever fetching a URL the catalogue already holds, which the
-//     provider published for this team, and only when we do not already
-//     have that exact URL's bytes.
-//
-// A failure is logged and left for the next pass. There is no retry loop:
-// a crest is decoration, and the fallback — a team's initials — is already
-// what the app draws for teams nobody published a picture for.
+// Failures wait for the next pass; there's no retry loop. The app can show team
+// initials while a crest is unavailable.
 type LogoMirror struct {
 	Cache enrichment.TeamLogoCache
 	// Games mirrors each discipline's own logo from its publisher, on the
@@ -79,12 +66,12 @@ const (
 	// LogoMirrorRecheckAfter is how long a stored crest is trusted.
 	//
 	// A team rebrands every few years, so thirty days is already far more
-	// often than the picture actually changes. It is a floor, not a
+	// often than the picture changes. It is a floor, not a
 	// schedule: nothing is re-checked before this, and even after it a
 	// crest is only looked at when that team is about to play.
 	LogoMirrorRecheckAfter = 30 * 24 * time.Hour
 	// LogoMirrorMatchWindow is how far ahead a match counts as "about to
-	// be played" for the purpose of re-checking a crest.
+	// be played" for re-checking a crest.
 	LogoMirrorMatchWindow = 48 * time.Hour
 	// LogoMirrorMeasurePerRun bounds the local measurement half of a pass.
 	// Decoding a 2 KB crest is cheap, but a job that decodes the whole
@@ -93,13 +80,13 @@ const (
 	// LogoMirrorRecheckPerRun bounds the revalidation half of a pass,
 	// separately from and smaller than the first-fetch half: these are
 	// requests for something we already have, so they should never crowd
-	// out the ones for something we do not.
+	// out the ones for something we don't.
 	LogoMirrorRecheckPerRun = 5
 )
 
 // allowedLogoTypes is what we are willing to store and serve back. An
 // allow-list rather than a block-list: this is somebody else's bytes going
-// out under our own origin, and "not obviously bad" is not good enough.
+// out under our own origin, and "not obviously bad" isn't good enough.
 var allowedLogoTypes = map[string]bool{
 	"image/png":     true,
 	"image/jpeg":    true,
@@ -254,15 +241,15 @@ func (m *LogoMirror) measureStored(ctx context.Context) {
 	}
 }
 
-// fetch performs exactly one request, and refuses anything that does not
+// fetch performs exactly one request, and refuses anything that doesn't
 // look like the small image it asked for.
 //
-// Returns (nil, nil) when the far end says the picture has not changed —
+// Returns (nil, nil) when the far end says the picture hasn't changed —
 // the politest possible outcome, and the usual one for a revalidation.
 func (m *LogoMirror) fetch(ctx context.Context, need enrichment.TeamLogoNeed) (*enrichment.TeamLogo, error) {
 	if !strings.HasPrefix(need.SourceURL, "https://") {
 		// Only ever https, and only ever a URL a provider published. A
-		// plain-http crest is not worth the downgrade.
+		// plain-http crest isn't worth the downgrade.
 		return nil, fmt.Errorf("refusing non-https crest url")
 	}
 	ctx, cancel := context.WithTimeout(ctx, LogoMirrorTimeout)

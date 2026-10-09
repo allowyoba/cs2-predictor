@@ -71,7 +71,7 @@ func TestEventLabel_UsesADistinctBadgePerTier(t *testing.T) {
 // TestSettingsTopTierCallback_TogglesAndRequiresManager mirrors
 // TestSettingsLocaleCallback_TogglesAndRequiresManager for the new
 // "settings:top_tier" toggle: a manager can flip chat.Settings.DefaultTopTierOnly,
-// a plain member cannot.
+// a plain member can't.
 func TestSettingsTopTierCallback_TogglesAndRequiresManager(t *testing.T) {
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
@@ -411,7 +411,7 @@ func (s *dataSubsForTopicButtonTest) Subscriptions(context.Context, common.ChatI
 // TestSettingsGamesToggleCallback_TogglesAndRequiresManager mirrors
 // TestSettingsTopTierCallback_TogglesAndRequiresManager for
 // "settings:games:toggle:<code>": a manager can turn a game on and back
-// off, a plain member cannot change it at all.
+// off, a plain member can't change it at all.
 func TestSettingsGamesToggleCallback_TogglesAndRequiresManager(t *testing.T) {
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
@@ -450,7 +450,7 @@ func TestSettingsGamesToggleCallback_TogglesAndRequiresManager(t *testing.T) {
 		t.Fatal("a plain member's toggle attempt must be denied, Dota2 should remain enabled")
 	}
 
-	// Switching a game OFF is not the mirror image of switching it on: it
+	// Switching a game OFF isn't the mirror image of switching it on: it
 	// silences every tournament of that game at once, so it waits for a
 	// second manager (see games_flow.go) instead of applying on the tap.
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})

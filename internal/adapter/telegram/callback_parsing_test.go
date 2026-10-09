@@ -56,7 +56,7 @@ func TestParseChartPeriod_RejectsAnythingItCannotRead(t *testing.T) {
 }
 
 // The deep link is how an invited moderator arrives from outside the group,
-// so anything that is not one must fall through to the normal /start.
+// so anything that isn't one must fall through to the normal /start.
 func TestParseInvitationDeepLink(t *testing.T) {
 	token, ok := parseInvitationDeepLink("/start invite_abc123")
 	if !ok || token != "abc123" {

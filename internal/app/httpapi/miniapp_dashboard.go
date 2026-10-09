@@ -21,7 +21,7 @@ import (
 // Every figure here comes from the same tables the Telegram screens read,
 // so the app and the bot can never disagree about how somebody is doing.
 // Nothing is modelled, estimated or filled in: a figure the database
-// cannot produce is absent from the response rather than approximated,
+// can't produce is absent from the response rather than approximated,
 // which is the Mini App spec's own first rule.
 
 // MiniAppStats is the read side of the dashboard.
@@ -51,7 +51,7 @@ type MiniAppNames interface {
 //
 // The crest source is one answer for everybody, set by an operator: which
 // pictures this bot shows is a decision about the product, and the same
-// team looking different depending on who opened the app is not a
+// team looking different depending on who opened the app isn't a
 // preference, it is an inconsistency.
 type MiniAppPrefs interface {
 	BotSetting(ctx context.Context, key common.BotSettingKey) (string, error)
@@ -64,13 +64,19 @@ type MiniAppAccessChecker interface {
 	RequestMiniAppAccess(ctx context.Context, userID common.UserID, at time.Time) error
 }
 
-// MiniAppDeps is everything the authenticated half of the Mini App API
-// needs. Any of it missing turns those endpoints off rather than serving
-// half an answer.
+// MiniAppLocales reads personal language preferences, independent of managed chats.
+type MiniAppLocales interface {
+	UserLocale(ctx context.Context, userID common.UserID) (*common.LocaleCode, error)
+}
+
+// MiniAppDeps supplies the authenticated Mini App endpoints. Optional ports keep
+// their defaults; missing authentication dependencies disable personal endpoints.
 type MiniAppDeps struct {
-	BotToken string
-	Stats    MiniAppStats
-	Access   MiniAppAccessChecker
+	Locales   MiniAppLocales
+	Donations MiniAppDonation
+	BotToken  string
+	Stats     MiniAppStats
+	Access    MiniAppAccessChecker
 	// Logos serves the mirrored game logos the rail draws.
 	Logos MiniAppLogos
 	// Names resolves the display name the rest of the bot uses.
@@ -133,7 +139,7 @@ type teamDTO struct {
 }
 
 // biasDTO is how often somebody backs a team against how often it won the
-// same matches. Both rates are over the matches this person actually voted
+// same matches. Both rates are over the matches this person voted
 // on, so the comparison is about their reading rather than about the
 // team's record in games they never saw.
 type biasDTO struct {
@@ -149,7 +155,7 @@ type biasDTO struct {
 
 // chatRefDTO is one chat the person plays in, for the filter bar. Carries
 // its id because the filter travels back as a query parameter, and a title
-// is not a key — two chats may well be called the same thing.
+// isn't a key — two chats may well be called the same thing.
 type chatRefDTO struct {
 	ID          int64  `json:"id"`
 	Title       string `json:"title"`
@@ -161,6 +167,7 @@ type dashboardDTO struct {
 		ID          int64  `json:"id"`
 		DisplayName string `json:"display_name"`
 		PhotoURL    string `json:"photo_url,omitempty"`
+		Locale      string `json:"locale"`
 		// LogoSource is "provider" or "hltv": which crests this
 		// deployment shows. The app sends it back when it fetches the team
 		// list, which keeps that endpoint public and cacheable while the
@@ -227,6 +234,7 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 
 		var body dashboardDTO
 		body.User.ID = user.ID.Value
+		body.User.Locale = string(user.Locale)
 		body.User.DisplayName = deps.displayName(r.Context(), user)
 		body.User.PhotoURL = user.Profile.PhotoURL
 		body.User.LogoSource = "provider"
@@ -257,7 +265,7 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		if chats, err := chatRefs(r.Context(), active, user.ID); err == nil {
 			body.Chats = chats
 		} else {
-			// The filter bar losing its chat list is not worth failing the
+			// The filter bar losing its chat list isn't worth failing the
 			// whole screen over; the rest of the dashboard is intact.
 			deps.Log.Error("chat list unavailable", "error", err)
 		}
@@ -301,7 +309,7 @@ func attachGameLogos(ctx context.Context, deps MiniAppDeps, games []gameDTO) {
 
 // teamExtremes names the teams somebody reads best and worst, from the
 // same ranking. The worst end is read off the bottom rather than resorted,
-// so a team cannot appear in both lists with different numbers.
+// so a team can't appear in both lists with different numbers.
 func teamExtremes(scoped []scoring.UserPrediction) (best, worst []teamDTO) {
 	ranked := scoring.TeamAccuracyOf(scoped)
 	render := func(teams []scoring.TeamAccuracy) []teamDTO {
@@ -315,7 +323,7 @@ func teamExtremes(scoped []scoring.UserPrediction) (best, worst []teamDTO) {
 	}
 	// With too few teams to have two ends, there is one list and it is the
 	// ranking: splitting three teams into "best" and "worst" invents a
-	// verdict the sample cannot support.
+	// verdict the sample can't support.
 	if len(ranked) < 2*scoring.InsightsTeamLimit {
 		half := len(ranked) / 2
 		return render(ranked[:half]), reverse(render(ranked[half:]))

@@ -16,18 +16,10 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// This file holds routeCallback's routing table: what callback data a route
-// matches, what access it requires, and what it does. Splitting match/guard/
-// handle into data (rather than writing all three as one linear switch) is
-// what makes an ungated route a decision instead of an omission — grep this
-// file for "guard: nil" to see every callback that runs with no
-// authorization check beyond routeCallback's own scope check, rather than
-// trusting each of ~40 case bodies to have remembered its own.
+// Keep callback matching, access guards and handlers in one route table. Routes with
+// guard:nil are easy to audit for intentional access without a manager check.
 //
-// A route's handle sees the exact same cb/target/settings routeCallback
-// already resolved, plus the full, untrimmed callback data — precisely what
-// the old switch cases closed over, so every handler below is a direct,
-// behavior-preserving lift of its old case body.
+// Handlers receive the resolved callback, reply target, settings and untrimmed data.
 
 type callbackHandler func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (answered bool, err error)
 
@@ -131,7 +123,7 @@ var callbackRoutes = []callbackRoute{
 	// parent route. A callback naming "menu:settings" directly (a forged/
 	// replayed callback_data reaching this route without going through
 	// menu:main first — Telegram doesn't cryptographically bind
-	// callback_data to the button actually tapped) skipped it entirely.
+	// callback_data to the button tapped) skipped it entirely.
 	// Every one of this screen's own child actions already requires at
 	// least this bar (or the stricter guardPermission), so gating the
 	// parent screen the same way costs no legitimate moderator anything.
@@ -198,6 +190,13 @@ var callbackRoutes = []callbackRoute{
 		return false, h.personalStats(ctx, notifTarget, settings, cb.From, common.EventID{Value: id})
 	}},
 	{match: exact("stats:events"), handle: simple((*UpdateHandler).eventStatsMenu)},
+	{match: prefixed("fy:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.routeFollowYear(ctx, cb, target, settings, data)
+	}},
+	{match: prefixed("tmode:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.toggleFollowMode(ctx, cb, target, settings, data)
+	}},
+
 	{match: exact("stats:teams"), handle: simple((*UpdateHandler).targetStatsMenu)},
 	{match: prefixed("stats:target:team:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.targetTeamStats(ctx, target, settings, strings.TrimPrefix(data, "stats:target:team:"), common.UserID{Value: cb.From.ID})
@@ -253,6 +252,11 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("moderators:invite:revoke:do:"), guard: guardTelegramAdmin, handle: routeModeratorsInviteRevokeDo},
 	{match: prefixed("moderators:remove:ask:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveAsk},
 	{match: prefixed("moderators:remove:do:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveDo},
+
+	{match: exact("settings:result_size"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).resultSizeView)},
+	{match: prefixed("settings:result_size:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.setResultSize(ctx, cb, target, settings, strings.TrimPrefix(data, "settings:result_size:"))
+	}},
 	{match: exact("settings:locale"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsLocale},
 	{match: exact("settings:top_tier"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsTopTier},
 	{match: exact("settings:auto_subscribe"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsAutoSubscribe},
@@ -410,7 +414,7 @@ func routeStatsPageEvent(h *UpdateHandler, ctx context.Context, target replyTarg
 // opposed to "stats:evbets:me:<eventId>"'s always-the-viewer shortcut. The
 // subject's display name for the title comes from the same event
 // leaderboard the picker itself was built from, so a stale/forged userId
-// that never actually appears in it just renders an empty screen rather
+// that never appears in it just renders an empty screen rather
 // than guessing a name.
 func routeEventBetsForUser(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 	parts := strings.Split(strings.TrimPrefix(data, "stats:evbets:u:"), ":")

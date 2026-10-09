@@ -9,7 +9,7 @@ import (
 // A team's country is already in the catalog (PandaScore fills it for about
 // nine teams in ten), and a flag is the only form of "team badge" a poll can
 // carry: its question is plain text and its description is HTML without
-// images, so an actual logo cannot go there at all.
+// images, so an actual logo can't go there at all.
 func TestCountryFlag(t *testing.T) {
 	cases := map[string]string{
 		"RU": "🇷🇺",
@@ -47,7 +47,7 @@ func TestTeamNameWithFlag(t *testing.T) {
 
 // The two sources are a preference, not a replacement: both are stored, and
 // a chat that asked for HLTV's answer still gets the provider's for the
-// teams HLTV does not rank.
+// teams HLTV doesn't rank.
 func TestTeamNameWithFlag_ChoosesTheChatsSource(t *testing.T) {
 	both := &competition.Team{Name: "Spirit", Location: "DE", HLTVLocation: "RU"}
 	if got := teamNameWithFlag(both, "Spirit", false); got != "🇩🇪 Spirit" {

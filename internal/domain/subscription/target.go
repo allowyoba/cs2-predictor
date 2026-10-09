@@ -19,9 +19,8 @@ const (
 
 // TargetSubscription is a chat's subscription to a team or player, across
 // whatever tournaments that team/player plays in — unlike EventSubscription
-// it is not scoped to one event. TargetID is a common.TeamID.Value for
-// TargetTeam and a player's external/provider id for TargetPlayer (there is
-// no domain Player entity yet — see PlayerRef).
+// it isn't scoped to one event. TargetID is a common.TeamID.Value for
+// TargetTeam and common.PlayerID.Value for TargetPlayer.
 type TargetSubscription struct {
 	ChatID       common.ChatID
 	Kind         TargetKind
@@ -29,6 +28,7 @@ type TargetSubscription struct {
 	TargetName   string
 	SubscribedAt time.Time
 	Active       bool
+	Mode         FollowMode
 }
 
 // TargetRepository is the persistence port for team/player subscriptions,

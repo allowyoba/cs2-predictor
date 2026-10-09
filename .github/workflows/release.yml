@@ -1,17 +1,10 @@
 name: Release
 
-# Runs after CI finishes on the default branch, not directly on push: it
-# waits for the same "CI" run every merge already triggers (unit tests,
-# integration tests, the image build validation with its Trivy scan)
-# rather than duplicating that work or risking a release built from a
-# commit CI hasn't actually finished checking. See the `if:` below.
+# Release only after the default branch's CI succeeds. semantic-release creates the tag
+# and release; this job builds, pushes and signs that version's image.
 #
-# semantic-release (release.config.mjs) then decides whether a release is
-# warranted and, if so, creates the tag and GitHub release via the API;
-# this job builds, pushes and signs the image for that version. Both live
-# in one job because a tag created via GITHUB_TOKEN doesn't trigger
-# another workflow run, so a separate tag-triggered workflow would never
-# fire.
+# Keep these steps in one job: tags created with GITHUB_TOKEN don't trigger a separate
+# tag workflow.
 
 on:
   workflow_run:
@@ -21,7 +14,7 @@ on:
   # Manual fallback — e.g. re-running a release that failed after the
   # image was already pushed but before it was signed, with no new
   # commit to wait for CI on. Still runs semantic-release itself, so it
-  # only actually publishes when there's a releasable commit since the
+  # only publishes when there's a releasable commit since the
   # last tag.
   workflow_dispatch:
 

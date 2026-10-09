@@ -1,27 +1,14 @@
 # syntax=docker/dockerfile:1
 #
-# BuildKit is required rather than optional: the RUN --mount lines below
-# are BuildKit syntax and the classic builder cannot parse them at all.
-# That is the point — the build fails loudly instead of falling back to a
-# mode where the cache and secret mounts would become ordinary layers.
-# Docker Desktop and CI runners ship the buildx plugin; a plain Docker
-# Engine or Colima install needs it added separately.
+# BuildKit is required for the cache and secret mounts below. Install buildx when the
+# local Docker setup doesn't include it.
 #
-# Credentials never travel through ARG or ENV. Both are recorded in the
-# image's history, so a token passed that way stays readable by anyone
-# who can pull the image, forever. When a build genuinely needs one — a
-# private Go module, a company proxy — pass it as a build secret:
+# Pass credentials as build secrets, never ARG or ENV, which can expose them in image
+# history. For private dependencies, use --secret id=netrc,src=... with docker buildx
+# build.
 #
-#   docker buildx build --secret id=netrc,src="$HOME/.netrc" \
-#     -f docker/Dockerfile -t cs2predictor:local .
-#
-# The secret is mounted as a tmpfs file into the single RUN that needs
-# it and is gone from the filesystem the moment that RUN finishes; it
-# never becomes part of any layer. The mount is optional, so with no
-# --secret flag the file simply isn't there and the build proceeds
-# unchanged — which is the normal case, since every dependency this
-# project has is public.
-
+# The optional secret mount exists only during its RUN step and isn't copied into a
+# layer. Public dependencies don't need it.
 FROM golang:1.27-alpine AS build
 
 WORKDIR /src
@@ -35,9 +22,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
 # Named directories rather than `COPY . .`: what reaches the build stage
-# is then decided here, in the file itself, and does not depend on an
+# is then decided here, in the file itself, and doesn't depend on an
 # ignore file being picked up correctly. A stray .env or key in the
-# working tree cannot end up in a layer even if the context filter is
+# working tree can't end up in a layer even if the context filter is
 # bypassed. Both directories hold embedded assets as well as Go sources —
 # the SQL migrations and the i18n property files.
 COPY cmd ./cmd

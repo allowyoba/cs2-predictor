@@ -11,8 +11,8 @@ import (
 // The game filter on the statistics screens.
 //
 // A chat following two games is really running two contests at once.
-// Somebody who predicts every Dota 2 match and never touches CS2 is not
-// mid-table — they are first at the thing they actually play — and one
+// Somebody who predicts every Dota 2 match and never touches CS2 isn't
+// mid-table — they are first at the thing they play — and one
 // merged leaderboard is precisely what hides that. So every period-based
 // screen can be narrowed to one game, and the filter only appears where it
 // means something: a chat following a single game has nothing to choose

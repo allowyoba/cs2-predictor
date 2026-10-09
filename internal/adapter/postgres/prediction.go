@@ -165,7 +165,7 @@ func (r *PredictionRepository) OpenPollsDue(ctx context.Context, at time.Time) (
 }
 
 // PollsAwaitingReminder finds open polls closing within the caller's
-// window that have not been reminded about. reminded_at is the marker, so
+// window that haven't been reminded about. reminded_at is the marker, so
 // a poll is only ever picked up once however often the job runs.
 func (r *PredictionRepository) PollsAwaitingReminder(ctx context.Context, closingBefore time.Time, limit int) ([]prediction.Poll, error) {
 	if limit <= 0 {
@@ -207,7 +207,7 @@ func (r *PredictionRepository) ChatParticipants(ctx context.Context, chatID comm
 }
 
 // MarkPollStreamAnnounced records the broadcast link a chat has been given
-// for this poll, so a retry of the same closure cannot post it twice.
+// for this poll, so a retry of the same closure can't post it twice.
 func (r *PredictionRepository) MarkPollStreamAnnounced(ctx context.Context, pollID common.PollID, streamURL string) error {
 	ex := executor(ctx, r.pool)
 	_, err := ex.Exec(ctx, `UPDATE match_poll SET stream_url=$2, updated_at=now() WHERE id=$1`, pollID.Value, streamURL)
@@ -215,6 +215,10 @@ func (r *PredictionRepository) MarkPollStreamAnnounced(ctx context.Context, poll
 }
 
 func (r *PredictionRepository) SavePoll(ctx context.Context, p prediction.Poll) (prediction.Poll, error) {
+	err := RunInTx(ctx, r.pool, func(ctx context.Context) error { return r.savePoll(ctx, p) })
+	return p, err
+}
+func (r *PredictionRepository) savePoll(ctx context.Context, p prediction.Poll) error {
 	ex := executor(ctx, r.pool)
 	// first_team_id/second_team_id are deliberately absent from the ON
 	// CONFLICT clause — like poll_option, they're write-once: the anchor
@@ -236,23 +240,23 @@ func (r *PredictionRepository) SavePoll(ctx context.Context, p prediction.Poll) 
 		p.ID.Value, p.ChatID.Value, p.MatchID.Value, p.TopicID, p.TelegramPollID, p.TelegramMessageID, p.Status, p.ClosesAt,
 		firstTeamVal, secondTeamVal, nullIfEmpty(p.StreamURL))
 	if err != nil {
-		return prediction.Poll{}, err
+		return err
 	}
 
 	var existingOptions int
 	if err := ex.QueryRow(ctx, `SELECT count(*) FROM poll_option WHERE poll_id = $1`, p.ID.Value).Scan(&existingOptions); err != nil {
-		return prediction.Poll{}, err
+		return err
 	}
 	if existingOptions == 0 {
 		for _, o := range p.Options {
 			if _, err := ex.Exec(ctx,
 				`INSERT INTO poll_option(poll_id, option_index, first_score, second_score) VALUES ($1, $2, $3, $4)`,
 				p.ID.Value, o.Index, o.Score.First, o.Score.Second); err != nil {
-				return prediction.Poll{}, err
+				return err
 			}
 		}
 	}
-	return p, nil
+	return nil
 }
 
 func (r *PredictionRepository) Votes(ctx context.Context, pollID common.PollID) ([]prediction.Vote, error) {

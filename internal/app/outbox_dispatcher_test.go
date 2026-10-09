@@ -143,7 +143,7 @@ func TestOutboxDispatcher_RecordsExhaustedMetricOnTheFinalAttempt(t *testing.T) 
 }
 
 // A message with attempts still comfortably under the cap must NOT trip the
-// exhausted signal — only the attempt that actually crosses the cap should.
+// exhausted signal — only the attempt that crosses the cap should.
 func TestOutboxDispatcher_DoesNotRecordExhaustedBeforeTheFinalAttempt(t *testing.T) {
 	msg := common.OutboxMessage{
 		ID: uuid.New(), Type: "telegram.match-result", Payload: "{}", OccurredAt: time.Now(),
@@ -191,5 +191,25 @@ func TestDispatch_HeldMessageIsRescheduledWithoutSpendingAnAttempt(t *testing.T)
 	}
 	if !got.Equal(until) {
 		t.Fatalf("deferred until %s, want %s", got, until)
+	}
+}
+
+type discardableTestOutbox struct {
+	*fakeOutbox
+	discarded []uuid.UUID
+}
+
+func (o *discardableTestOutbox) Discard(_ context.Context, id uuid.UUID, _ time.Time, _ string) error {
+	o.discarded = append(o.discarded, id)
+	return nil
+}
+func TestOutboxDispatcherDiscardsUnavailableDestinationWithoutReportingDelivery(t *testing.T) {
+	msg := common.OutboxMessage{ID: uuid.New(), Type: "telegram.match-result", OccurredAt: time.Now()}
+	outbox := &discardableTestOutbox{fakeOutbox: newFakeOutbox(msg)}
+	publisher := &fakePublisher{eventType: msg.Type, err: &common.DiscardedError{Reason: "group deleted"}}
+	dispatcher := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+	dispatcher.Dispatch(context.Background())
+	if len(outbox.discarded) != 1 || len(outbox.failed) != 0 || len(outbox.published) != 0 {
+		t.Fatalf("wrong terminal state: %+v", outbox)
 	}
 }

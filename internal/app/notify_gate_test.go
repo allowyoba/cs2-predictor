@@ -51,7 +51,7 @@ func TestNotifyGate_WithoutAStoreEverythingIsOff(t *testing.T) {
 	}
 }
 
-// The "it is working again" half of a pair is not separately switchable:
+// The "it is working again" half of a pair isn't separately switchable:
 // an operator who asked to hear about a broken provider must also hear
 // that it recovered, or the alert they kept is worse than none.
 func TestNotifyGate_RecoveryFollowsTheAlertThatOpenedIt(t *testing.T) {

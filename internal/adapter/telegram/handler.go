@@ -14,6 +14,7 @@ import (
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/donation"
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
@@ -53,7 +54,7 @@ func newValidationError(format string, args ...any) error {
 	return &validationError{msg: fmt.Sprintf(format, args...)}
 }
 
-// AdminMetrics records what the admin and DM surfaces actually do. Declared
+// AdminMetrics records what the admin and DM surfaces do. Declared
 // here, on the consumer side, so this adapter doesn't depend on the app
 // package that implements it; a nil Metrics disables recording entirely,
 // which is what tests use.
@@ -65,6 +66,10 @@ type AdminMetrics interface {
 // UpdateHandler dispatches Telegram updates: commands, callback queries,
 // and poll answers.
 type UpdateHandler struct {
+	MembershipObserver interface {
+		ChatMembershipChanged(context.Context, int64, string, bool)
+	}
+	Donations     *donation.Service
 	Dedup         common.UpdateDeduplicator
 	Predictions   *prediction.Service
 	Chats         chat.Repository
@@ -137,7 +142,7 @@ type UpdateHandler struct {
 	TeamSnapshots      enrichment.SnapshotRepository
 	// TournamentMetadata backs the Liquipedia region/series line on a
 	// tournament's own detail card (eventDetails) — nil (Liquipedia
-	// disabled) simply omits that line, same as any other optional
+	// disabled) omits that line, same as any other optional
 	// enrichment source.
 	TournamentMetadata enrichment.TournamentMetadataRepository
 	// TeamMatchOperatorChatIDs are the root /team_matches operators
@@ -153,7 +158,7 @@ type UpdateHandler struct {
 	// omits that section.
 	ProviderGateway *app.CompetitionProviderGateway
 	// EnrichmentState and EnrichmentSources back the per-source sections —
-	// the exact same provider_sync_state data /healthz/ready already
+	// the same provider_sync_state data /healthz/ready already
 	// exposes, just human-readable inside a DM. Nil/empty omits them.
 	EnrichmentState   enrichment.SyncStateRepository
 	EnrichmentSources []enrichment.Source
@@ -163,7 +168,8 @@ type UpdateHandler struct {
 	EnrichmentIntervals map[enrichment.Source]time.Duration
 	// DeadLetters backs the undelivered-messages panel next to it. Nil
 	// omits the panel, exactly like the sections above.
-	DeadLetters common.DeadLetterStore
+	DeadLetters  common.DeadLetterStore
+	MenuMessages chat.MenuMessageStore
 
 	// --- host metrics (see /hub:host_status, host_status.go) ---
 
@@ -186,7 +192,7 @@ type UpdateHandler struct {
 	Feedback *app.FeedbackService
 
 	// MiniAppURL is where the Mini App is served from. Empty hides its
-	// button entirely — a deployment that does not host the page must not
+	// button entirely — a deployment that doesn't host the page must not
 	// offer a button that opens nothing.
 	MiniAppURL string
 }
@@ -361,7 +367,7 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 		return nil
 	}
 
-	if actor, ok := updateActor(update); ok && !h.InboundLimiter.Allow(actor) {
+	if actor, ok := updateActor(update); ok && update.PreCheckoutQuery == nil && (update.Message == nil || update.Message.SuccessfulPayment == nil) && !h.InboundLimiter.Allow(actor) {
 		log.Debug("inbound rate limit exceeded, dropping update", "userId", actor)
 		h.recordAdminAction("inbound_rate_limit", "dropped")
 		if update.CallbackQuery != nil {
@@ -377,24 +383,12 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 	}
 
 	if err := h.dispatch(ctx, update); err != nil {
-		// Un-claim so a Telegram webhook retry can reprocess this update,
-		// so a retried delivery gets a fresh attempt. This does mean a
-		// handler whose user-visible reply already went out before some
-		// later, unexpected failure (a DB write, a second Bot API call)
-		// will have that reply replayed too on retry — accepted rather
-		// than fixed, for two reasons: (1) every expected failure a
-		// handler can hit (chat.ErrAccessDenied, a validationError) is
-		// already caught by handleCommandError and turned into a friendly
-		// reply + nil before it ever reaches here, so an error actually
-		// reaching this point means something unexpected happened (DB or
-		// Telegram outage), not routine user input; and (2) this
-		// codebase's own handler convention is to run every mutation
-		// before the final h.respond/h.send call, not after, so the
-		// window where a reply has already gone out but the handler can
-		// still fail afterward is narrow in practice. Closing it for good
-		// would need every handler's side effects made idempotent
-		// end-to-end, which is out of proportion to how rarely this path
-		// is even reached.
+		// Release the claim so Telegram can retry an unexpected handler failure. Expected
+		// validation and access errors already become a reply plus nil.
+		//
+		// Handlers should finish mutations before sending their final reply. A later failure
+		// can still replay an already-sent reply; full protection would require idempotent
+		// side effects in every handler.
 		_ = h.Dedup.Release(ctx, update.UpdateID)
 		return err
 	}
@@ -402,6 +396,12 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 }
 
 func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
+	if update.PreCheckoutQuery != nil {
+		return h.preCheckout(ctx, update.PreCheckoutQuery)
+	}
+	if update.Message != nil && update.Message.SuccessfulPayment != nil {
+		return h.donationPaid(ctx, update.Message)
+	}
 	if update.PollAnswer != nil {
 		a := update.PollAnswer
 		if err := h.Predictions.RecordVote(ctx, a.PollID, common.UserID{Value: a.User.ID}, a.OptionIDs, a.User.Username, a.User.DisplayName()); err != nil {
@@ -426,37 +426,53 @@ func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
 	return nil
 }
 
-// handleMyChatMember reacts to the bot's own membership changing in a chat.
-// Removed (kicked, or an admin used "leave group" on the bot's behalf)
-// marks the chat inactive — the same flag ListActive/ManagedChats already
-// filter on — so the bot stops listing it as manageable and stops trying
-// to post into a chat it's no longer in; re-added flips it back to active.
-// Without this, a chat the bot was removed from stayed listed as active
-// forever, since nothing else in this codebase ever clears the flag.
+// Membership changes update delivery eligibility before notifying operators.
 func (h *UpdateHandler) handleMyChatMember(ctx context.Context, update *ChatMemberUpdated) error {
 	settings, err := h.Chats.Find(ctx, common.ChatID{Value: update.Chat.ID})
 	if err != nil {
 		return err
 	}
+	present := chatMemberPresent(update.NewChatMember)
+	before := settings != nil && settings.Active
+	if update.OldChatMember.Status != "" {
+		before = chatMemberPresent(update.OldChatMember)
+	}
 	if settings == nil {
-		// No row yet. Being added is the one case worth acting on: that is
-		// the bot's first moment in this room, and saying nothing leaves a
-		// group waiting for polls that will never come (see
-		// welcomeNewChat). Anything else — added and removed before anyone
-		// typed — has nothing to update.
-		if update.NewChatMember.Status == "member" || update.NewChatMember.Status == "administrator" {
-			return h.welcomeNewChat(ctx, update)
+		if present && isGroupChat(update.Chat) {
+			if err := h.welcomeNewChat(ctx, update); err != nil {
+				return err
+			}
 		}
-		return nil
+	} else {
+		settings.Active = present
+		if _, err := h.Chats.Save(ctx, *settings); err != nil {
+			return err
+		}
 	}
-	switch update.NewChatMember.Status {
-	case "left", "kicked":
-		settings.Active = false
+	if before != present && h.MembershipObserver != nil && isGroupChat(update.Chat) {
+		title := "Telegram chat"
+		if settings != nil {
+			title = settings.Title
+		}
+		if update.Chat.Title != nil {
+			title = *update.Chat.Title
+		}
+		h.MembershipObserver.ChatMembershipChanged(ctx, update.Chat.ID, title, present)
+	}
+	return nil
+}
+
+func isGroupChat(chat Chat) bool { return chat.Type == "group" || chat.Type == "supergroup" }
+
+func chatMemberPresent(member ChatMember) bool {
+	switch member.Status {
+	case "creator", "administrator", "member":
+		return true
+	case "restricted":
+		return member.IsMember
 	default:
-		settings.Active = true
+		return false
 	}
-	_, err = h.Chats.Save(ctx, *settings)
-	return err
 }
 
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
@@ -501,7 +517,7 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 	// as a defensive fallback rather than removed outright, in case an
 	// old prompt is still sitting in a group as something to reply to.
 	// A group message need not have a sender: anonymous admins and channel
-	// posts arrive with from unset, and menus opened that way simply have no
+	// posts arrive with from unset, and menus opened that way have no
 	// owner to bind to (see ownerContext).
 	ownerCtx := h.ownerContext(ctx, msg.From)
 
@@ -536,7 +552,7 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 			// Per-event topic binding stays a lightweight group-only command
 			// (like /topic itself), not part of the DM admin hand-off: binding
 			// only works when invoked from inside the actual forum topic
-			// thread being bound, which a DM cannot represent. subscribedEvents
+			// thread being bound, which a DM can't represent. subscribedEvents
 			// with dmContext=false shows the bind-topic buttons but never
 			// unsubscribe, which is DM-only administration (see events:mine).
 			cmdErr = h.subscribedEvents(ownerCtx, sendTarget(chatID, msg.MessageThreadID), settings, false)
@@ -592,6 +608,8 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 			h.handleTeamMatchAdminCommand(ctx, chatID, userID, locale, strings.TrimSpace(strings.TrimPrefix(text, "/team_match_admin"))))
 	case strings.HasPrefix(text, "/team_matches"):
 		return h.teamMatchQueueMenu(ctx, sendTarget(chatID, nil), userID, locale, 0)
+	case strings.HasPrefix(text, "/paysupport"):
+		return h.sendText(ctx, chatID, h.Texts.Get("donation.support", locale), nil)
 	case strings.HasPrefix(text, "/provider_status"):
 		return h.providerStatusView(ctx, sendTarget(chatID, nil), userID, locale)
 	case strings.HasPrefix(text, "/help"):
@@ -792,12 +810,12 @@ func parseEventSearch(query string) (override *bool, rest string) {
 }
 
 // searchEvents replies into msg.Chat (the group or DM the command/reply was
-// actually sent from) — NOT necessarily settings.ChatID, the chat whose
+// sent from) — NOT necessarily settings.ChatID, the chat whose
 // subscriptions are being managed: reached from a DM admin session, those
 // two differ, and the search results/browse screen must land back in the
 // DM the user is looking at, not silently post into the managed group.
 // requireManager and filterUnsubscribedEvents still correctly key off
-// settings.ChatID, the chat actually being managed.
+// settings.ChatID, the chat being managed.
 func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings chat.Settings, rawQuery string) error {
 	override, query := parseEventSearch(rawQuery)
 	if msg.From == nil {
@@ -849,7 +867,16 @@ func isEventSearchReply(msg *Message, locale common.LocaleCode, texts *Texts) bo
 	if msg == nil || msg.ReplyToMessage == nil || msg.ReplyToMessage.Text == nil {
 		return false
 	}
-	return strings.TrimSpace(*msg.ReplyToMessage.Text) == strings.TrimSpace(stripHTML(texts.Get("events.search_prompt", locale)))
+	return matchesSearchPrompt(msg, locale, texts, "events.search_prompt")
+}
+
+func matchesSearchPrompt(msg *Message, locale common.LocaleCode, texts *Texts, key string) bool {
+	if msg == nil || msg.ReplyToMessage == nil || msg.ReplyToMessage.Text == nil {
+		return false
+	}
+	reply := strings.TrimSpace(*msg.ReplyToMessage.Text)
+	prompt := strings.TrimSpace(stripHTML(texts.Get(key, locale)))
+	return reply == prompt || strings.HasPrefix(reply, prompt+"\n")
 }
 
 func stripHTML(s string) string {
@@ -860,7 +887,7 @@ func stripHTML(s string) string {
 // changeTimezone replies into msg.Chat — the group (its own /timezone was
 // retired in favor of a DM redirect, but the handler stays generic) or,
 // today, exclusively the DM the command was typed in — not necessarily
-// settings.ChatID, the chat whose timezone is actually being changed.
+// settings.ChatID, the chat whose timezone is being changed.
 func (h *UpdateHandler) changeTimezone(ctx context.Context, msg *Message, settings chat.Settings, value string) error {
 	if msg.From == nil {
 		return newValidationError("message.from is required")

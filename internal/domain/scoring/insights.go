@@ -9,18 +9,10 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// UserPrediction is one settled vote: which team the person backed, when
-// the match was played, and whether they were right. It is the raw
-// material for every personal insight below — a flat list rather than
-// pre-aggregated numbers, so the interesting parts (streaks, trends,
-// which team they read well) stay pure Go that can be tested without a
-// database.
+// UserPrediction is a settled vote used by the pure-Go insight calculations.
 //
-// TeamID is the grouping key for teamAccuracy — TeamName is display-only.
-// Grouping by name would silently merge two different teams that happen to
-// share one (not rare among lower-tier orgs) and split one team's history
-// across two group entries the moment it's renamed; the id is stable
-// identity, the name is just what to print next to it.
+// Group team accuracy by TeamID, not display name: names can change or be shared by
+// unrelated teams.
 type UserPrediction struct {
 	PlayedAt time.Time
 	TeamID   common.TeamID
@@ -44,8 +36,8 @@ type GameInsights struct {
 }
 
 // SplitByGame buckets predictions per game and builds each bucket's own
-// insights, ordered by how much somebody actually plays each one — a game
-// with four predictions does not belong above the one with four hundred.
+// insights, ordered by how much somebody plays each one — a game
+// with four predictions doesn't belong above the one with four hundred.
 //
 // Games with too little history to say anything are still returned: the
 // screen decides whether to show "not enough yet", which is a friendlier
@@ -143,7 +135,7 @@ type PersonalInsights struct {
 	Teams []TeamAccuracy
 	// Recent and Previous are two equal, adjacent windows ending now —
 	// the comparison behind the trend arrow. Previous is empty for
-	// somebody who only started recently, which is not a decline.
+	// somebody who only started recently, which isn't a decline.
 	Recent   PeriodSummary
 	Previous PeriodSummary
 }
@@ -184,7 +176,7 @@ func (i PersonalInsights) Trend() (deltaPercentagePoints int, comparable bool) {
 }
 
 // BuildPersonalInsights derives every personal insight from one person's
-// settled predictions. Input order does not matter: it sorts
+// settled predictions. Input order doesn't matter: it sorts
 // chronologically itself, since "streak" and "recent" are only meaningful
 // against a known order and callers shouldn't have to guarantee one.
 func BuildPersonalInsights(predictions []UserPrediction, now time.Time) PersonalInsights {

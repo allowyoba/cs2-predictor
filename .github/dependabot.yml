@@ -17,7 +17,7 @@ updates:
         patterns: [ "*" ]
 
   # The Dockerfile's build and runtime base images. The postgres and
-  # caddy tags in the Compose files are not covered by this ecosystem and
+  # caddy tags in the Compose files aren't covered by this ecosystem and
   # are reviewed by hand.
   - package-ecosystem: docker
     directory: /docker

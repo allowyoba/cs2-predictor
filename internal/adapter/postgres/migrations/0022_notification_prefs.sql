@@ -10,7 +10,7 @@ ALTER TABLE telegram_user ADD COLUMN poll_reminders boolean NOT NULL DEFAULT fal
 -- set once, so a reminder job that runs every minute doesn't re-send.
 ALTER TABLE match_poll ADD COLUMN reminded_at timestamptz;
 
--- The reminder job's read pattern: open polls closing soon that have not
+-- The reminder job's read pattern: open polls closing soon that haven't
 -- been reminded about yet.
 CREATE INDEX match_poll_reminder_idx ON match_poll (closes_at) WHERE reminded_at IS NULL;
 

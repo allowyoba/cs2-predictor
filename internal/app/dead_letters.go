@@ -11,7 +11,7 @@ import (
 //
 // A dead letter is the quietest failure this system has: the dispatcher
 // stops selecting it, the logs said so once, and nothing ever mentions it
-// again — a chat simply never received its poll, its recap or its
+// again — a chat never received its poll, its recap or its
 // invitation. Fifteen of them sat undelivered in production before anybody
 // noticed, which is what this exists to prevent.
 type DeadLetterWatch struct {

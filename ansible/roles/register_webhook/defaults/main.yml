@@ -7,5 +7,5 @@
 #
 # Set to false only when the A record is deliberately published after this
 # runs (a proxy being cut over, say) — never as a way to make an
-# IPv6-only endpoint work, because it cannot.
+# IPv6-only endpoint work, because it can't.
 register_webhook_require_ipv4: true

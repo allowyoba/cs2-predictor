@@ -70,7 +70,7 @@ type UserID struct{ Value int64 }
 func (u UserID) String() string { return strconv.FormatInt(u.Value, 10) }
 func (c ChatID) String() string { return strconv.FormatInt(c.Value, 10) }
 
-// LocaleCode is the bot's supported UI locale. The zero value is not a valid
+// LocaleCode is the bot's supported UI locale. The zero value isn't a valid
 // locale — use RU or EN. The app defaults to RU wherever a locale isn't
 // yet known.
 type LocaleCode string

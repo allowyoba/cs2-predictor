@@ -12,7 +12,7 @@
 ALTER TABLE telegram_user ADD COLUMN prefer_hltv_logos boolean NOT NULL DEFAULT false;
 
 -- Carried across for the few chats that had set it, keyed to the people
--- who manage them, so a preference somebody expressed is not silently
+-- who manage them, so a preference somebody expressed isn't silently
 -- dropped just because it was being kept in the wrong place.
 INSERT INTO telegram_user (id, display_name, prefer_hltv_logos)
 SELECT DISTINCT m.user_id, '', true

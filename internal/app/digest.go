@@ -31,7 +31,7 @@ type ScheduledReportStore interface {
 }
 
 // DigestScheduler creates automatic leaderboard digests. Delivery itself goes
-// through the transactional outbox, so a Telegram outage cannot lose a report.
+// through the transactional outbox, so a Telegram outage can't lose a report.
 type DigestScheduler struct {
 	Chats    chat.ActiveChatLister
 	Scoring  scoring.Repository
@@ -69,7 +69,7 @@ func (d *DigestScheduler) dispatch(ctx context.Context) error {
 		monthlyYear, monthlyMonth, monthlyDue := dueMonthlyDigest(localNow)
 
 		// December's monthly Top-3 is embedded into the annual Dec-31 digest,
-		// so do not send two automatic messages at the same instant.
+		// so don't send two automatic messages at the same instant.
 		if monthlyDue && (!annualDue || monthlyYear != annualYear || monthlyMonth != time.December) {
 			if err := d.enqueueMonthly(ctx, settings, monthlyYear, monthlyMonth); err != nil {
 				d.Log.Error("monthly digest failed", "chatId", settings.ChatID.Value, "year", monthlyYear, "month", int(monthlyMonth), "error", err)
@@ -136,7 +136,7 @@ func digestTop(rows []scoring.UserStanding) []common.DigestStanding {
 
 func betterAccuracy(a, b scoring.UserStanding) bool {
 	// Compare ratios without floating point so ties are deterministic and
-	// rounding to a display percentage cannot accidentally change the winner.
+	// rounding to a display percentage can't accidentally change the winner.
 	lhs := int64(a.CorrectPredictions) * int64(b.Predictions)
 	rhs := int64(b.CorrectPredictions) * int64(a.Predictions)
 	if lhs != rhs {
@@ -293,7 +293,7 @@ func (d *DigestScheduler) enqueueMonthly(ctx context.Context, settings chat.Sett
 		return err
 	}
 	// No activity in the month means no unsolicited empty message. We still
-	// claim the period below so the scheduler does not reconsider it every minute.
+	// claim the period below so the scheduler doesn't reconsider it every minute.
 	if len(monthRows) == 0 {
 		return d.claim(ctx, settings.ChatID, monthlyReportType, periodKey, "", "")
 	}
@@ -355,7 +355,7 @@ func (d *DigestScheduler) enqueueAnnual(ctx context.Context, settings chat.Setti
 }
 
 func (d *DigestScheduler) claim(ctx context.Context, chatID common.ChatID, reportType, periodKey, eventType, payload string) error {
-	// Asked before the claim rather than after: a chat that does not want
+	// Asked before the claim rather than after: a chat that doesn't want
 	// digests should not have this period marked as reported, or turning
 	// them on later would start from a month that never arrived.
 	if eventType != "" {

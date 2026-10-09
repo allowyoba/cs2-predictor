@@ -21,7 +21,7 @@ const (
 	// PollReminderScheduler, and repeating that here would be noise.
 	DefaultEventEveLead = 24 * time.Hour
 	// EventEveMinLead is the floor under the nudge. Closer than this and
-	// "tomorrow" is simply false — the tournament is starting now, the
+	// "tomorrow" is false — the tournament is starting now, the
 	// first poll is already on its way, and the message would add nothing
 	// but a contradiction.
 	EventEveMinLead = 6 * time.Hour
@@ -41,7 +41,7 @@ const (
 // information is the kind people learn to swipe away, and this is a chat
 // message rather than a push: it has to earn its place in the room. One
 // message per tournament per chat, claimed through ScheduledReportStore, so
-// a restart or a second instance cannot repeat it.
+// a restart or a second instance can't repeat it.
 type EventEveScheduler struct {
 	Chats         chat.ActiveChatLister
 	ChatSettings  EventTopicLookup
@@ -139,7 +139,7 @@ func (s *EventEveScheduler) dispatchChat(ctx context.Context, settings chat.Sett
 // notifyIfDue posts the nudge for one event once its first match is inside
 // the lead window. Claimed/Claim are the same cheap-check-then-atomic-claim
 // pair the digests use: the pre-check skips the payload work for a
-// tournament already announced, the claim is what actually makes it once.
+// tournament already announced, the claim is what makes it once.
 func (s *EventEveScheduler) notifyIfDue(ctx context.Context, settings chat.Settings, eventID common.EventID,
 	upcoming []competition.Match, now time.Time) error {
 	if len(upcoming) == 0 {
@@ -248,7 +248,7 @@ func (s *EventEveScheduler) topic(ctx context.Context, settings chat.Settings, e
 
 // previousChampion is whoever topped this chat's most recent finished
 // tournament — the reigning title the new one is played for. Empty when the
-// chat has no finished tournament yet, which is simply a chat that has not
+// chat has no finished tournament yet, which is a chat that hasn't
 // crowned anybody.
 func (s *EventEveScheduler) previousChampion(ctx context.Context, chatID common.ChatID, upcomingEventID common.EventID) (string, error) {
 	past, err := s.Scoring.AvailableEventIDs(ctx, chatID)

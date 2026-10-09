@@ -12,7 +12,7 @@ import (
 // Every subscribed tournament used to be asked about on every run, which
 // meant a provider request budget spent mostly on matches nobody could be
 // watching — a Saturday final re-fetched every three minutes since
-// Wednesday. These cover which tournaments a run actually asks about, and
+// Wednesday. These cover which tournaments a run asks about, and
 // the far more important question of which ones it must never skip.
 
 // liveCatalog is a fakeSyncCatalog that can also answer "which of these
@@ -116,7 +116,7 @@ func TestSelectEventsToSync_SweepsEverythingOnTheColdTimer(t *testing.T) {
 	if len(sync.selectEventsToSync(context.Background(), []competition.Event{later})) != 1 {
 		t.Fatal("the first run must fetch everything")
 	}
-	// ...the next one is not...
+	// ...the next one isn't...
 	if len(sync.selectEventsToSync(context.Background(), []competition.Event{later})) != 0 {
 		t.Fatal("expected the quiet tournament to be skipped between sweeps")
 	}

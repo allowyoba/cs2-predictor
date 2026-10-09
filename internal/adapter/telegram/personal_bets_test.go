@@ -160,7 +160,7 @@ func TestPrivateBets_PaginatesOverflow(t *testing.T) {
 
 // A three-way mixed history: two games, two chats, and all three result
 // kinds represented, so each filter dimension (and their combination) has
-// something to actually narrow down.
+// something to narrow down.
 func mixedBetsFixture(now time.Time) []scoring.UserBet {
 	return []scoring.UserBet{
 		{

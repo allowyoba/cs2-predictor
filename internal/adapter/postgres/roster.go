@@ -108,7 +108,7 @@ func (r *RosterRepository) SavePlayerIdentity(ctx context.Context, id common.Pla
 
 // ReplaceRoster makes members the team's whole roster. Replace-the-set, for
 // the reason SaveRanking replaces team_ranking_player: somebody who left is
-// not on it any more, and a row nothing overwrote is not the same as a row
+// not on it any more, and a row nothing overwrote isn't the same as a row
 // that is true.
 func (r *RosterRepository) ReplaceRoster(ctx context.Context, teamID common.TeamID, members []competition.RosterMember) error {
 	ex := executor(ctx, r.pool)
@@ -241,7 +241,7 @@ func (r *RosterRepository) TeamsOfPlayer(ctx context.Context, id common.PlayerID
 }
 
 // PlayerIdentities lists the feeds already resolved for a player, so a match
-// pass can tell a player HLTV has been paired with from one it has not.
+// pass can tell a player HLTV has been paired with from one it hasn't.
 func (r *RosterRepository) PlayerIdentities(ctx context.Context, source string, ids []common.PlayerID) (map[common.PlayerID]string, error) {
 	if len(ids) == 0 {
 		return map[common.PlayerID]string{}, nil
@@ -282,7 +282,7 @@ func scanPlayer(row interface{ Scan(dest ...any) error }) (competition.Player, e
 
 // BackfillSearchKeys fills the folded key for rows that still have none —
 // teams first, then players, so one call makes progress on whichever still
-// needs it. See app.SearchKeyBackfill for why this is not a SQL expression.
+// needs it. See app.SearchKeyBackfill for why this isn't a SQL expression.
 func (r *RosterRepository) BackfillSearchKeys(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil

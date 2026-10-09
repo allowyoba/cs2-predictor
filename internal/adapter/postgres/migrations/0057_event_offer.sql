@@ -1,16 +1,9 @@
 -- +goose Up
--- Which chats have already been told about which tournament, so the
--- "a new top-tier tournament showed up" offer can be reconciled instead of
--- fired once and forgotten.
+-- Record each chat/event offer decision so a scheduled sweep can retry discovery missed
+-- due to late tiers or chat settings.
 --
--- Until now the offer (and the auto-subscription that replaces it) happened
--- in exactly one place: the instant an event row was first inserted. That
--- made it unreachable whenever the tier arrived on a later sync — which is
--- the normal case, PandaScore frequently reports no tier at first and the
--- adapter merges a better one in later — or the chat turned the switch on
--- afterwards, or the chat was added afterwards. With a record of what has
--- been decided, the same decision can be re-asked on a schedule and still
--- only ever produce one message per (chat, tournament).
+-- The unique pair prevents repeated checks from producing duplicate offers or
+-- auto-subscriptions.
 CREATE TABLE event_offer (
     chat_id    bigint      NOT NULL,
     event_id   uuid        NOT NULL REFERENCES tournament_event (id) ON DELETE CASCADE,

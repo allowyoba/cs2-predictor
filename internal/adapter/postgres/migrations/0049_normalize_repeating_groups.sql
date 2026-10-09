@@ -1,5 +1,5 @@
 -- +goose Up
--- Three places where the schema stored something that was not a single
+-- Three places where the schema stored something that wasn't a single
 -- value in a single column, and one where it stored the same fact twice.
 --
 -- 1. A match's broadcasts were a JSON array. A broadcast is an independent
@@ -35,7 +35,7 @@ ALTER TABLE esport_match DROP COLUMN streams;
 
 -- 2. A ranking snapshot's roster was a text[]. Same story: a player is a
 --    fact about that snapshot, and position in the array is information
---    the array type does not promise to keep.
+--    the array type doesn't promise to keep.
 CREATE TABLE team_ranking_player (
     team_id  uuid NOT NULL,
     source   text NOT NULL,
@@ -78,7 +78,7 @@ ALTER TABLE score_award DROP CONSTRAINT score_award_pkey;
 ALTER TABLE score_award DROP COLUMN id;
 -- Dropping the old unique constraint first: its index is what the new
 -- primary key would otherwise duplicate, and an index behind a constraint
--- cannot be dropped on its own.
+-- can't be dropped on its own.
 ALTER TABLE score_award DROP CONSTRAINT IF EXISTS score_award_poll_id_user_id_key;
 ALTER TABLE score_award ADD PRIMARY KEY (poll_id, user_id);
 

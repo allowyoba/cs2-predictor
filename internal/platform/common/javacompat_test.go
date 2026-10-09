@@ -30,7 +30,7 @@ func TestJavaStringHashCodeMatchesJava(t *testing.T) {
 
 func TestAdvisoryLockKey_MatchesJavaHashCode(t *testing.T) {
 	// int64(int32(332604669)) is a no-op sign-wise since it's positive and
-	// fits in 32 bits; this pins that the two functions actually agree.
+	// fits in 32 bits; this pins that the two functions agree.
 	if got := AdvisoryLockKey("cs2predictor:discover-events"); got != 332604669 {
 		t.Fatalf("AdvisoryLockKey = %d, want 332604669", got)
 	}

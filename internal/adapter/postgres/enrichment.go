@@ -76,8 +76,8 @@ func (r *EnrichmentRepository) ListTeams(ctx context.Context, games ...competiti
 // untouched — which of the two is shown is a display preference, decided
 // per chat, not something a sync job gets to overwrite.
 //
-// Only HLTV publishes one today; a source that does not is ignored rather
-// than quietly writing into a column that is not its own. IS DISTINCT FROM
+// Only HLTV publishes one today; a source that doesn't is ignored rather
+// than quietly writing into a column that isn't its own. IS DISTINCT FROM
 // keeps the weekly refresh from rewriting rows that already match, and
 // treats a NULL logo as different from a real one.
 func (r *EnrichmentRepository) SetRankingAppearance(ctx context.Context, teamID common.TeamID, source enrichment.Source, logoURL, countryCode string) error {
@@ -106,37 +106,46 @@ func (r *EnrichmentRepository) SaveRanking(ctx context.Context, ranking enrichme
 	if err != nil {
 		return err
 	}
-	ex := executor(ctx, r.pool)
-	if _, err := ex.Exec(ctx, `
+	save := func(ctx context.Context) error {
+		ex := executor(ctx, r.pool)
+		tag, err := ex.Exec(ctx, `
 		INSERT INTO team_ranking(team_id, source, global_rank, regional_rank, region, points, published_at, fetched_at, raw_payload)
 		VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, now(), $8)
 		ON CONFLICT (team_id, source) DO UPDATE SET
+		  previous_global_rank = CASE WHEN excluded.published_at > team_ranking.published_at THEN team_ranking.global_rank ELSE team_ranking.previous_global_rank END,
 		  global_rank = excluded.global_rank, regional_rank = excluded.regional_rank, region = excluded.region,
 		  points = excluded.points, published_at = excluded.published_at,
-		  fetched_at = now(), raw_payload = excluded.raw_payload`,
-		ranking.TeamID.Value, string(ranking.Source), ranking.GlobalRank, ranking.RegionalRank, ranking.Region,
-		ranking.Points, ranking.PublishedAt, raw); err != nil {
-		return err
-	}
-
-	// Replace-the-set: a player who left the roster is not on it any more,
-	// and a row nothing overwrote is not the same as a row that is true.
-	if _, err := ex.Exec(ctx, `DELETE FROM team_ranking_player WHERE team_id = $1 AND source = $2`,
-		ranking.TeamID.Value, string(ranking.Source)); err != nil {
-		return err
-	}
-	for position, player := range ranking.Roster {
-		if player == "" {
-			continue
-		}
-		if _, err := ex.Exec(ctx,
-			`INSERT INTO team_ranking_player(team_id, source, position, player) VALUES ($1, $2, $3, $4)
-			 ON CONFLICT (team_id, source, position) DO UPDATE SET player = excluded.player`,
-			ranking.TeamID.Value, string(ranking.Source), position+1, player); err != nil {
+		  fetched_at = now(), raw_payload = excluded.raw_payload
+		WHERE excluded.published_at >= team_ranking.published_at`,
+			ranking.TeamID.Value, string(ranking.Source), ranking.GlobalRank, ranking.RegionalRank, ranking.Region,
+			ranking.Points, ranking.PublishedAt, raw)
+		if err != nil {
 			return err
 		}
+		if tag.RowsAffected() == 0 {
+			return nil
+		}
+
+		// Replace-the-set: a player who left the roster isn't on it any more,
+		// and a row nothing overwrote isn't the same as a row that is true.
+		if _, err := ex.Exec(ctx, `DELETE FROM team_ranking_player WHERE team_id = $1 AND source = $2`,
+			ranking.TeamID.Value, string(ranking.Source)); err != nil {
+			return err
+		}
+		for position, player := range ranking.Roster {
+			if player == "" {
+				continue
+			}
+			if _, err := ex.Exec(ctx,
+				`INSERT INTO team_ranking_player(team_id, source, position, player) VALUES ($1, $2, $3, $4)
+			 ON CONFLICT (team_id, source, position) DO UPDATE SET player = excluded.player`,
+				ranking.TeamID.Value, string(ranking.Source), position+1, player); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	return nil
+	return RunInTx(ctx, r.pool, save)
 }
 
 // The roster is stored as rows (team_ranking_player) and gathered back
@@ -145,14 +154,14 @@ const rankingSelect = `SELECT team_id, global_rank, regional_rank, COALESCE(regi
        COALESCE((SELECT array_agg(p.player ORDER BY p.position)
                    FROM team_ranking_player p
                   WHERE p.team_id = team_ranking.team_id AND p.source = team_ranking.source), '{}'),
-       published_at FROM team_ranking`
+       published_at, previous_global_rank FROM team_ranking`
 
 func scanRanking(row interface {
 	Scan(dest ...any) error
 }, source enrichment.Source) (enrichment.TeamRanking, error) {
 	var rk enrichment.TeamRanking
 	rk.Source = source
-	if err := row.Scan(&rk.TeamID.Value, &rk.GlobalRank, &rk.RegionalRank, &rk.Region, &rk.Points, &rk.Roster, &rk.PublishedAt); err != nil {
+	if err := row.Scan(&rk.TeamID.Value, &rk.GlobalRank, &rk.RegionalRank, &rk.Region, &rk.Points, &rk.Roster, &rk.PublishedAt, &rk.PreviousGlobalRank); err != nil {
 		return enrichment.TeamRanking{}, err
 	}
 	return rk, nil

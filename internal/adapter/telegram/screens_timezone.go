@@ -12,13 +12,13 @@ import (
 // The settings screen shows the chat's timezone, but for a long time the
 // only way to change it was to know and type "/timezone Area/City" — a
 // setting you can see and not touch. This is the picker: the handful of
-// zones this bot's audience actually uses, one tap each, with the typed
+// zones this bot's audience uses, one tap each, with the typed
 // command still there for everything else.
 
 // commonTimezones is ordered west to east, so the list reads like a map
 // rather than an arbitrary ranking. The callback carries an index into
 // this slice rather than the name itself: an IANA zone can be 30+
-// characters, which does not fit the 64-byte callback budget once the
+// characters, which doesn't fit the 64-byte callback budget once the
 // chat scope is stamped on.
 var commonTimezones = []string{
 	"UTC",
@@ -65,7 +65,7 @@ func (h *UpdateHandler) setTimezone(ctx context.Context, cb *CallbackQuery, targ
 		return false, newValidationError("invalid timezone choice %q", raw)
 	}
 	zone := commonTimezones[index]
-	// Validated against the tzdata the process actually has, so a zone
+	// Validated against the tzdata the process has, so a zone
 	// missing from a slim container fails here rather than silently
 	// rendering every time in UTC.
 	loc, err := time.LoadLocation(zone)
@@ -118,7 +118,7 @@ func (h *UpdateHandler) setUserTimezone(ctx context.Context, cb *CallbackQuery, 
 		return newValidationError("invalid timezone choice %q", raw)
 	}
 	zone := commonTimezones[index]
-	// Validated against the tzdata this process actually has, for the same
+	// Validated against the tzdata this process has, for the same
 	// reason the chat picker does it: a zone missing from a slim container
 	// must fail here rather than silently render every time in UTC.
 	loc, err := time.LoadLocation(zone)

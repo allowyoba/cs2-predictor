@@ -26,27 +26,21 @@ const (
 	defaultEventOffersPerChatPerRun = 3
 )
 
-// EventOfferReconciler asks, on a schedule, the question
-// CompetitionSynchronization.announceBigEvent only ever asked at the instant
-// an event row was first inserted: for each active chat, is there a top-tier
-// tournament it could still join that it has not been told about?
+// EventOfferReconciler finds top-tier tournaments an active chat can still join but
+// hasn't heard about.
 //
-// The one-shot version lost the offer whenever anything arrived in the wrong
-// order — the tier resolved on a later sync (the normal case: PandaScore
-// often reports none at first, which is why the adapter merges a better tier
-// in later), the chat turned the switch on afterwards, the chat enabled the
-// game afterwards, or the chat was created afterwards. None of those were
-// recoverable, because nothing recorded that the chat had never been asked.
-// Now the asking is idempotent per (chat, tournament) instead of per insert,
-// so ordering stops mattering.
+// Recheck on a schedule: tiers, notification switches and enabled games can arrive
+// after event discovery. A per-chat/event decision record keeps repeated checks from
+// sending duplicate offers.
 type EventOfferReconciler struct {
+	RunTx         TxRunner
 	Chats         chat.ActiveChatLister
 	Catalog       competition.Catalog
 	Subscriptions subscription.Repository
 	Offers        subscription.EventOfferRepository
 	Outbox        common.Outbox
 	// Switches gates the message only. A chat that auto-subscribes still
-	// joins the tournament with the switch off, it just is not told it did —
+	// joins the tournament with the switch off, it just isn't told it did —
 	// the same split announceBigEvent draws.
 	Switches common.NotifySwitchboard
 	Lock     common.ClusterLock
@@ -181,7 +175,7 @@ func anyAutoSubscribed(settings chat.Settings, candidates []competition.Event) b
 }
 
 // Decide settles one (chat, tournament) pair and reports whether anything
-// actually happened. It is the single place both the discovery-time path and
+// happened. It is the single place both the discovery-time path and
 // the scheduled sweep go through, so a tournament can never be both
 // announced on insert and announced again on the next reconcile.
 //
@@ -213,14 +207,23 @@ func (s *EventOfferReconciler) decide(ctx context.Context, settings chat.Setting
 		return false, nil
 	}
 
+	var decided bool
+	err := inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
+		var err error
+		decided, err = s.recordDecision(ctx, settings, event, wanted, auto)
+		return err
+	})
+	return decided, err
+}
+func (s *EventOfferReconciler) recordDecision(ctx context.Context, settings chat.Settings, event competition.Event, wanted, auto bool) (bool, error) {
 	kind := subscription.EventOffered
 	eventType := "telegram.big-event-discovered"
 	if auto {
 		kind, eventType = subscription.EventAutoSubscribed, "telegram.auto-subscribed"
 	}
-	// Claimed before the subscription is written so two instances cannot
+	// Claimed before the subscription is written so two instances can't
 	// both join the chat and both announce it; the subscribe itself is an
-	// upsert, so the loser simply does nothing.
+	// upsert, so the loser does nothing.
 	isNew, err := s.Offers.RecordEventOffer(ctx, settings.ChatID, event.ID, kind, s.Clock.Now())
 	if err != nil || !isNew {
 		return false, err

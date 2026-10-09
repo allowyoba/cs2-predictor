@@ -61,7 +61,7 @@ func ClassifyStage(name string) StageBucket {
 	return StageUnknown
 }
 
-// stageWords is what the providers actually write, in the order the words
+// stageWords is what the providers write, in the order the words
 // have to be tested.
 var stageWords = []struct {
 	bucket StageBucket
@@ -86,7 +86,7 @@ const (
 // Ranking gaps, in places. Chosen against how esports rankings actually
 // spread rather than as round numbers: the distance between first and
 // fifth is a different kind of gap from the distance between fortieth and
-// forty-fifth, and beyond about twenty places the favourite is simply the
+// forty-fifth, and beyond about twenty places the favourite is the
 // favourite.
 const (
 	heavyGap = 20
@@ -150,7 +150,7 @@ func SegmentsBy(facts []PredictionFact, key func(PredictionFact) (string, bool))
 // MistakeTag names one thing that was true about a prediction that went
 // wrong. A mistake can carry several: they are observations about the
 // match, not a single cause, and pretending to pick one would be inventing
-// an explanation the data does not contain.
+// an explanation the data doesn't contain.
 type MistakeTag string
 
 const (

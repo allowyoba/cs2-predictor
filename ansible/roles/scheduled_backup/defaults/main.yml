@@ -2,9 +2,9 @@
 # Root-provisioned, run by hand via the pre-existing `admin` account
 # alongside bootstrap.yml (see its own header comment and
 # ansible/README.md) — not part of the routine deploy.yml pipeline, since
-# the deploy SSH user cannot write root-owned systemd units. Re-run is
+# the deploy SSH user can't write root-owned systemd units. Re-run is
 # idempotent and safe any time these defaults or the script template
-# change; it does not touch the encrypted credential files (see
+# change; it doesn't touch the encrypted credential files (see
 # "Rotating the S3 credential" in ansible/README.md).
 scheduled_backup_app_user: "{{ app_user | default('cs2predictor') }}"
 scheduled_backup_app_dir: "{{ app_dir | default('/opt/cs2predictor') }}"

@@ -20,7 +20,7 @@ type PredictionFact struct {
 	Game     competition.GameCode
 	ChatID   common.ChatID
 	// EventTier is "s", "a", … as the provider reports it; empty when it
-	// does not say.
+	// doesn't say.
 	EventTier string
 	// Stage is the provider's own stage name ("Playoffs", "Group A"), free
 	// text and sometimes absent. Classified rather than trusted verbatim.

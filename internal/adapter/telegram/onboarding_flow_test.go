@@ -56,7 +56,7 @@ func TestOnboarding_GreetsAGroupTheMomentItIsAdded(t *testing.T) {
 }
 
 // Being removed and re-added must not produce a second introduction: the
-// row already exists by then, and a group does not need to be told what
+// row already exists by then, and a group doesn't need to be told what
 // the bot is twice.
 func TestOnboarding_DoesNotRepeatItselfForAChatItAlreadyKnows(t *testing.T) {
 	server, calls := newRecordingServer(t)

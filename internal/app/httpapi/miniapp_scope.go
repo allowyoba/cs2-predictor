@@ -12,19 +12,9 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// One filter, applied once, for the whole app.
-//
-// Before this, each screen narrowed its own data: the history page had its
-// own discipline chips beside the app's, analytics recomputed some figures
-// per game and left others alone, and awards and the profile ignored the
-// choice entirely. The result was a control that meant something different
-// depending on where you were standing, which is worse than no control.
-//
-// So the scope lives here, at the API's edge. Every endpoint parses it the
-// same way and every screen sends the same two parameters, which makes the
-// app's one filter bar the only place a filter exists. A screen cannot
-// disagree with another screen about what "CS2" means, because neither of
-// them decides.
+// Parse game and period scope once at the API edge. All screens send the same
+// parameters, so dashboard, history, analytics and awards agree on what the filter
+// includes.
 
 // scope is what the filter bar selects: a discipline, a chat, or neither.
 type scope struct {

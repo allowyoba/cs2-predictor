@@ -1,15 +1,11 @@
-# Production stack deployed by ansible/deploy.yml from the selected release.
-# The project directory is <app_dir>/docker, and --env-file explicitly loads
-# <app_dir>/.env. Ansible provides APP_IMAGE as an immutable GHCR digest.
+# Production stack from ansible/deploy.yml. Load <app_dir>/.env explicitly; APP_IMAGE is
+# the selected release's immutable GHCR digest.
 #
-# Only Caddy publishes ports. PostgreSQL and the bot are reachable only
-# on the Compose network, so the database is never exposed to the
-# internet and the bot is never reachable except through Caddy's path
-# allow-list.
+# Only Caddy publishes ports. The bot and PostgreSQL stay on the Compose network, behind
+# Caddy's path allow-list.
 #
-# The project name is fixed rather than derived from the directory, so
-# Compose keeps recognizing the same containers and volumes as this
-# installation no matter where APP_PATH points.
+# Keep the project name fixed so moving APP_PATH doesn't create new containers or
+# volumes.
 name: cs2predictor
 
 services:
@@ -48,9 +44,9 @@ services:
       # ansible/roles/notify_admins already DMs on a failed deploy — reused
       # at runtime as the root /team_matches operator list (see
       # app.Config.TeamMatchOperatorChatIDs). Empty is a valid, supported
-      # value (the feature simply has no root operators configured).
+      # value (the feature has no root operators configured).
       DEPLOY_NOTIFY_CHAT_IDS: ${DEPLOY_NOTIFY_CHAT_IDS:-}
-      # Where the Mini App is served from (Caddy serves /app/ from disk).
+      # Public Mini App URL; Caddy proxies /app/ to the bot's embedded files.
       # Empty hides its button; Telegram only accepts an https:// address.
       MINIAPP_URL: ${MINIAPP_URL:-}
       # Machine-resource alert levels; see .env.example for the units.

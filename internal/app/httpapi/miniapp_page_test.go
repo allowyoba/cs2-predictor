@@ -44,7 +44,7 @@ func TestMiniappPage_IsServedByTheBinaryItself(t *testing.T) {
 	}
 }
 
-// A path outside the app is not the app's to answer.
+// A path outside the app isn't the app's to answer.
 func TestMiniappPage_DoesNotEscapeItsPrefix(t *testing.T) {
 	router := NewRouter(RouterDeps{Registry: prometheus.NewRegistry(), Webhook: noopHandler()})
 	recorder := httptest.NewRecorder()

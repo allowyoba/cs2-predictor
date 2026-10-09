@@ -24,7 +24,7 @@ type graphQLEnvelope struct {
 // execute POSTs a GraphQL query to url, authenticated with apiKey via the
 // x-api-key header (confirmed against GRID's own example client — GRID's
 // public docs mention x-auth-key in prose, but real working code uses
-// x-api-key; the header actually sent here is the latter), and decodes the
+// x-api-key; the header sent here is the latter), and decodes the
 // "data" field of the response into out.
 func execute(ctx context.Context, client *http.Client, url, apiKey, query string, variables map[string]any, out any) error {
 	body, err := json.Marshal(map[string]any{"query": query, "variables": variables})

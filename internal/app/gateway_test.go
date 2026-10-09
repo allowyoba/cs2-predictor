@@ -36,7 +36,7 @@ func (p *fixedProvider) Matches(context.Context, []competition.Event) ([]competi
 }
 
 // mutableClock is a common.Clock whose Now() can be advanced mid-test — used
-// to verify the circuit breaker's backoff window actually elapses.
+// to verify the circuit breaker's backoff window elapses.
 type mutableClock struct{ t time.Time }
 
 func (c *mutableClock) Now() time.Time { return c.t }

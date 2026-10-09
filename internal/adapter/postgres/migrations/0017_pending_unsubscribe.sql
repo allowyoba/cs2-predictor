@@ -3,7 +3,7 @@
 -- — the DM-era replacement for the old "second person sees the same group
 -- message" safeguard. resolved_at is set (to any value) once confirmed or
 -- rejected, so a second tap on a fanned-out button is a no-op; a request
--- nobody resolves in time is simply left alone here (no reaper job) and
+-- nobody resolves in time is left alone here (no reaper job) and
 -- treated as invalid by the domain's own Expired() check at read time.
 CREATE TABLE pending_unsubscribe (
     id                  uuid PRIMARY KEY,

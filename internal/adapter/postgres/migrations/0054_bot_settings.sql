@@ -1,16 +1,8 @@
 -- +goose Up
--- Settings that belong to the deployment rather than to a chat or a person.
+-- Store deployment-wide settings separately from chat and personal preferences. The
+-- crest source applies to everyone viewing the same team.
 --
--- The crest source is the first of them. It was a chat setting, where
--- nothing read it; then a personal one, which was closer — crests are only
--- ever drawn in the Mini App — but still wrong: which pictures this bot
--- shows is a decision about the product, not a matter of taste, and having
--- forty people answer it forty ways only means the same team looks
--- different depending on who is looking.
---
--- Key/value rather than a column per setting: these are rare, unrelated,
--- and read one at a time. A table that grows a column per answer is a
--- migration per answer.
+-- Key/value rows suit these sparse settings without adding a column for each one.
 CREATE TABLE bot_setting (
     key        text PRIMARY KEY,
     value      text NOT NULL,
@@ -21,7 +13,7 @@ CREATE TABLE bot_setting (
 );
 
 -- Carry the operators' own choice across, so a preference somebody
--- expressed today is not dropped by moving where it lives. Any operator
+-- expressed today isn't dropped by moving where it lives. Any operator
 -- having asked for HLTV is enough: they are the ones who would set it now.
 INSERT INTO bot_setting (key, value)
 SELECT 'crest_source', 'hltv'

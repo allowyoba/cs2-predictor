@@ -9,23 +9,11 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TestDeployWorkflowPassesEveryAnsibleEnvVar is a regression test for a real
-// production incident: DEPLOY_NOTIFY_CHAT_IDS was configured correctly as a
-// GitHub `production` environment variable and ansible's own .env template
-// (application_deploy/tasks/main.yml) correctly read it via
-// lookup('env', 'DEPLOY_NOTIFY_CHAT_IDS') — but deploy.yml's "Prepare, back
-// up and deploy with Ansible" step never actually set that variable in its
-// own `env:` block, so the ansible-playbook process ansible-lint couldn't
-// see never saw a value to look up, and it silently landed in the deployed
-// .env as empty regardless of what GitHub had configured. The failure mode
-// this test exists to catch: a new lookup('env', 'X') added to the ansible
-// template without a matching X: ${{ vars.X }}/${{ secrets.X }} added to
-// deploy.yml's main step.
+// TestDeployWorkflowPassesEveryAnsibleEnvVar checks that each lookup('env', 'NAME') in
+// the deployment template has a matching workflow env entry.
 //
-// This test derives the "required" var list directly from the ansible
-// template itself (rather than hard-coding a list here that could itself
-// drift out of sync) — every lookup('env', 'NAME') found there must appear
-// as a key in deploy.yml's main deploy step's env block.
+// Derive the list from the template so new settings can't silently reach the deployed
+// .env as empty.
 func TestDeployWorkflowPassesEveryAnsibleEnvVar(t *testing.T) {
 	root := moduleRoot(t)
 

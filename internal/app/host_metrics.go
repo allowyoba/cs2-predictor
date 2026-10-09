@@ -151,7 +151,7 @@ func ReadHostUsage(root string) (HostUsage, error) {
 }
 
 // readMemoryUsed uses MemAvailable, which is the kernel's own estimate of
-// what a new allocation could actually get — unlike MemFree, which counts
+// what a new allocation could get — unlike MemFree, which counts
 // cache as used and reports a healthy machine as nearly full.
 func readMemoryUsed() (float64, error) {
 	file, err := os.Open("/proc/meminfo")
@@ -196,9 +196,9 @@ func readDiskUsed(root string) (float64, error) {
 	if total <= 0 {
 		return 0, fmt.Errorf("statfs reported no blocks for %s", root)
 	}
-	// Available, not free: the reserve root-only blocks are not space this
+	// Available, not free: the reserve root-only blocks aren't space this
 	// process can use, and counting them is how a disk looks fine until
-	// the moment it does not.
+	// the moment it doesn't.
 	available := float64(stat.Bavail) * float64(stat.Bsize)
 	return 1 - available/total, nil
 }

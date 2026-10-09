@@ -96,7 +96,7 @@ const eventSelect = `SELECT id, game_id, provider_id, external_id, name, status,
 
 // escapeLikePattern escapes the three characters that are special inside a
 // SQL LIKE/ILIKE pattern (the wildcards '%' and '_', plus the escape
-// character itself) so a search term is matched literally instead of as a
+// character itself) so a search term is matched instead of as a
 // pattern — pairs with the "ESCAPE '\'" clause in SearchEvents.
 func escapeLikePattern(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
@@ -288,7 +288,7 @@ func (r *CompetitionRepository) SearchTeams(ctx context.Context, query string, l
 	}
 	// Matched on the folded key, not the stored spelling: "спирит" has to
 	// find "Team Spirit" and "ропз" has to find "r0pz". The name is still
-	// tested too, so a row whose key has not been backfilled yet (see
+	// tested too, so a row whose key hasn't been backfilled yet (see
 	// migration 0059) is no worse off than it was before.
 	folded := competition.FoldForSearch(query)
 	rows, err := executor(ctx, r.pool).Query(ctx, `
@@ -353,7 +353,7 @@ func trimTo[T any](rows []T, limit int) []T {
 //
 // The roster sync brings these from the provider's full team object, which
 // carries a crest in plenty of cases where the opponent object nested inside
-// a match does not — 71 of the 100 teams most recently in play had a country
+// a match doesn't — 71 of the 100 teams most recently in play had a country
 // stored and no picture at all. COALESCE rather than assignment because this
 // is filling a gap, not taking over the column: a crest already stored (from
 // a match payload that did have one) is the one chats have been seeing.
@@ -438,8 +438,8 @@ func (r *CompetitionRepository) SaveEvent(ctx context.Context, e competition.Eve
 // stage (if any), and both participant teams — in a single round trip via
 // LEFT JOINs, so listing N matches costs one query rather than N.
 // teamFrom assembles one side of a match from the nullable columns the
-// LEFT JOINs produce. Nil id means the side is not decided yet — a real
-// state on a bracket that has not been drawn, not a missing row.
+// LEFT JOINs produce. Nil id means the side isn't decided yet — a real
+// state on a bracket that hasn't been drawn, not a missing row.
 func teamFrom(id *[16]byte, name, externalID, location, logo, hltvLogo, hltvLocation *string) *competition.Team {
 	if id == nil {
 		return nil
@@ -666,7 +666,7 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 		}
 
 		// No existing row (ErrNoRows) is the expected case for a brand-new
-		// match and simply starts version at 0 -> 1; any other error (a
+		// match and starts version at 0 -> 1; any other error (a
 		// lost connection, a broken query) must fail the save rather than
 		// silently proceeding as if the match were new, which would let a
 		// concurrent update's version get overwritten unnoticed.
@@ -758,7 +758,7 @@ func (r *CompetitionRepository) saveTeam(ctx context.Context, gameID, providerID
 // scoped to the already-loaded match (the caller is expected to have fetched
 // it already, e.g. via FindMatch, so this doesn't repeat that lookup). The
 // balance is scoped to the current event/series, which is complete for a
-// subscribed event and therefore does not require extra PandaScore requests.
+// subscribed event and therefore doesn't require extra PandaScore requests.
 func (r *CompetitionRepository) MatchFacts(ctx context.Context, m *competition.Match) (competition.MatchFacts, error) {
 	var facts competition.MatchFacts
 	var err error

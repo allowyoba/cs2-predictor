@@ -209,7 +209,7 @@ func TestTournamentScopeService_NoSubscription_NoAccess(t *testing.T) {
 	}
 }
 
-// A team subscription for a team that does not play in this tournament
+// A team subscription for a team that doesn't play in this tournament
 // must not leak any access.
 func TestTournamentScopeService_SubscribedTeamNotInTournament_NoAccess(t *testing.T) {
 	eventID := common.EventID{Value: uuid.New()}

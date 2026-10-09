@@ -24,7 +24,7 @@ type Provider struct {
 	sampleSize int
 	// seriesSearchLimit bounds how many of the most recent series (across
 	// every team/title GRID has) are scanned client-side for a name match,
-	// since the exact server-side filter argument names could not be
+	// since the exact server-side filter argument names couldn't be
 	// confirmed (see package doc). allSeries is assumed to return
 	// most-recent-first, matching every public GRID example seen; this is
 	// itself unverified and should be checked once real access exists.

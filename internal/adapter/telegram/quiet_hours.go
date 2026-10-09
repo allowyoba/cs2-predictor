@@ -9,19 +9,11 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// Quiet hours: the window a chat asks not to be posted in.
+// Quiet hours defer proactive announcements, digests and recaps until the chat's quiet
+// window ends; messages aren't dropped.
 //
-// This wraps the proactive, non-urgent publishers — tournament
-// announcements, the day-before nudge, digests, match and tournament
-// recaps. A held message is rescheduled, never dropped: a chat that asked
-// for silence overnight still wants its announcement, at breakfast rather
-// than at three in the morning.
-//
-// Deliberately not wrapped: the polls themselves (a poll that arrives
-// after its match has started is worthless, not late), pre-close
-// reminders, anything a person just asked for, and the operational alerts
-// — an administrator being told the bot is broken is exactly the message
-// that must not wait for morning.
+// Polls, pre-close reminders, requested replies and operational alerts bypass this
+// delay: their timing matters.
 
 // quietHoursPublisher defers its inner publisher's messages while the
 // target chat is inside its window.

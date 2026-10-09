@@ -171,7 +171,7 @@ func (c *Client) GetMe(ctx context.Context) (User, error) {
 
 // WebhookInfo implements app.WebhookInspector: Telegram's own account of
 // whether it can deliver updates to this bot. Nothing on the receiving
-// side can answer that — a webhook Telegram cannot reach produces no
+// side can answer that — a webhook Telegram can't reach produces no
 // requests at all, which is indistinguishable from a quiet afternoon.
 func (c *Client) WebhookInfo(ctx context.Context) (common.WebhookInfo, error) {
 	raw, err := c.Call(ctx, "getWebhookInfo", nil)
@@ -312,7 +312,7 @@ func (c *Client) Call(ctx context.Context, method string, payload any) (json.Raw
 // so every method this client calls is expected to complete quickly.
 // context.WithTimeout takes the earlier of this and any deadline the caller
 // already set, so it only ever tightens, never loosens, an existing one.
-// A var, not a const, so a test can shrink it rather than actually waiting
+// A var, not a const, so a test can shrink it rather than waiting
 // out a 15s stall.
 var doCallTimeout = 15 * time.Second
 

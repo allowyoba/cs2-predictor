@@ -10,16 +10,8 @@ import (
 	"time"
 )
 
-// The page and the API are one product shipped as two files, and nothing
-// in Go's type system connects them: the app reads `entry.first_team`, the
-// DTO decides whether that key exists, and a rename on either side is a
-// blank line on somebody's screen rather than a compile error.
-//
-// This is the test that catches it. It marshals the real DTOs, collects
-// the keys they actually emit, and holds every field the page reads
-// against that list — which is precisely how the history screen came to
-// render empty team names.
-
+// Check the fields app.js reads against actual marshalled DTO keys. Go's type
+// checker can't catch a frontend field rename that leaves a screen blank.
 // jsonKeys collects every key name in a marshalled payload, at any depth.
 func jsonKeys(t *testing.T, value any) map[string]bool {
 	t.Helper()
@@ -51,7 +43,7 @@ func jsonKeys(t *testing.T, value any) map[string]bool {
 }
 
 // appScript is the page's own code, with comments stripped: a field name
-// mentioned in prose is not a field the page reads.
+// mentioned in prose isn't a field the page reads.
 func appScript(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile("../../miniapp/static/app.js")
@@ -192,7 +184,7 @@ func TestMiniappContract_ThePageOnlyReadsFieldsTheAPIEmits(t *testing.T) {
 	}}}) {
 		emitted[key] = true
 	}
-	// The two screens that are not about the past.
+	// The two screens that aren't about the past.
 	// starts_at is omitempty and legitimately absent for an unscheduled
 	// match, so the sample carries one — otherwise this check would call a
 	// field the API does emit a mistake.

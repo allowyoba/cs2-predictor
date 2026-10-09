@@ -37,7 +37,7 @@ const (
 // all.
 //
 // Valve's VRS and HLTV's world ranking rank Counter-Strike teams and
-// nothing else. The organisations behind them are not confined to one
+// nothing else. The organisations behind them aren't confined to one
 // game — BetBoom, Spirit, Falcons and many others field a CS2 roster and a
 // Dota 2 roster under the same name — but a ranking earned by one of those
 // rosters says nothing whatsoever about the other. Matching a ranking feed
@@ -103,18 +103,19 @@ type RankedTeam struct {
 // TeamRanking is a RankedTeam after identity resolution — the cached,
 // display-ready form keyed by our own team.
 type TeamRanking struct {
-	TeamID       common.TeamID
-	GlobalRank   *int
-	RegionalRank *int
-	Region       string
-	Points       *int
-	Roster       []string
-	PublishedAt  time.Time
-	Source       Source
+	PreviousGlobalRank *int
+	TeamID             common.TeamID
+	GlobalRank         *int
+	RegionalRank       *int
+	Region             string
+	Points             *int
+	Roster             []string
+	PublishedAt        time.Time
+	Source             Source
 }
 
 // NewTeamRanking builds a TeamRanking from an already identity-resolved
-// RankedTeam — the exact same mapping whether the resolution came from the
+// RankedTeam — the same mapping whether the resolution came from the
 // scheduled sync (RankingSync) or from an operator/crowd confirming a
 // fuzzy match (TeamMatchService), so both call this instead of repeating
 // the struct literal.

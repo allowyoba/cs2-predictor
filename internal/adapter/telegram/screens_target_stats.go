@@ -2,6 +2,9 @@ package telegram
 
 import (
 	"context"
+	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -11,55 +14,137 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// Requirement (c)'s minimal stats cut: a chat's team-scoped leaderboard,
-// following personal_insights.go's "one screen per breakdown" shape rather
-// than a miniapp redesign.
-//
-// This is a cross-tournament aggregate (scoring.AllTime().ForTeam(id)), not
-// a per-tournament one: fanOutNewPolls only ever creates polls for
-// tournament-subscribed chats (see CompetitionSynchronization), so a chat
-// with only a team subscription has no predictions at all in a tournament
-// it isn't also subscribed to — nothing exists there yet to scope into a
-// screen. What a team subscription does give a chat real data for is every
-// tournament it *is* subscribed to where that team also played, summed
-// across all of them — exactly what this screen shows.
+func followKindToken(kind subscription.TargetKind) string {
+	if kind == subscription.TargetPlayer {
+		return "P"
+	}
+	return "T"
+}
+func followYearData(kind subscription.TargetKind, id string, year, page int) string {
+	return fmt.Sprintf("fy:%s:%s:%d:%d", followKindToken(kind), compactUUIDString(id), year, page)
+}
 
-// targetStatsMenu lists the chat's active team subscriptions as buttons —
-// player subscriptions are stored (see subscription.TargetPlayer) but have
-// no leaderboard of their own yet: there is no Player/roster domain
-// concept to resolve which matches a player appeared in.
 func (h *UpdateHandler) targetStatsMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	if h.Targets == nil {
-		return h.respond(ctx, target, h.Texts.Get("stats.empty", settings.Locale), h.statsExit(settings.Locale, "menu:stats"))
-	}
-	subs, err := h.Targets.TargetSubscriptions(ctx, settings.ChatID)
-	if err != nil {
-		return err
-	}
-	var rows [][]InlineButton
-	for _, s := range subs {
-		if s.Kind != subscription.TargetTeam || s.TargetName == "" {
-			continue
+	rows := [][]InlineButton{}
+	if h.Targets != nil {
+		subs, err := h.Targets.TargetSubscriptions(ctx, settings.ChatID)
+		if err != nil {
+			return err
 		}
-		rows = append(rows, []InlineButton{button(truncate(s.TargetName, 48), "stats:target:team:"+s.TargetID)})
+		year := h.Clock.Now().In(chat.ZoneOrDefault(settings.Timezone)).Year()
+		for _, sub := range subs {
+			if !sub.Active {
+				continue
+			}
+			name := sub.TargetName
+			if name == "" {
+				name = sub.TargetID
+			}
+			prefix := "👥 "
+			if sub.Kind == subscription.TargetPlayer {
+				prefix = "👤 "
+			}
+			rows = append(rows, []InlineButton{button(prefix+truncate(name, 40), followYearData(sub.Kind, sub.TargetID, year, 0))})
+		}
+	}
+	body := h.Texts.Get("follow.stats_title", settings.Locale)
+	if len(rows) == 0 {
+		body += "\n\n" + h.Texts.Get("targets.empty", settings.Locale)
 	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:stats")})
-	body := h.Texts.Get("stats.empty", settings.Locale)
-	if len(rows) > 1 {
-		body = bold(escapeHTML(h.Texts.Get("stats.team", settings.Locale)))
-	}
 	return h.respond(ctx, target, managedScreenContext(target, settings, body), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-// targetTeamStats renders the chat's all-time leaderboard restricted to
-// matches that one followed team played, across every tournament the chat
-// is (or was) itself subscribed to.
-func (h *UpdateHandler) targetTeamStats(ctx context.Context, target replyTarget, settings chat.Settings, teamIDStr string, viewer common.UserID) error {
-	parsed, err := uuid.Parse(teamIDStr)
+func (h *UpdateHandler) targetTeamStats(ctx context.Context, target replyTarget, settings chat.Settings, id string, viewer common.UserID) error {
+	return h.followYearStats(ctx, target, settings, subscription.TargetTeam, id, h.Clock.Now().In(chat.ZoneOrDefault(settings.Timezone)).Year(), 0, viewer)
+}
+
+func (h *UpdateHandler) followYearStats(ctx context.Context, target replyTarget, settings chat.Settings, kind subscription.TargetKind, id string, year, page int, viewer common.UserID) error {
+	parsed, err := uuid.Parse(id)
 	if err != nil {
-		return newValidationError("invalid team id")
+		return newValidationError("invalid target id")
 	}
-	id := common.TeamID{Value: parsed}
-	period := scoring.AllTime().ForTeam(&id)
-	return h.renderLeaderboard(ctx, target, settings, period, "stats:teams", viewer)
+	id = parsed.String()
+	currentYear := h.Clock.Now().In(chat.ZoneOrDefault(settings.Timezone)).Year()
+	if year < 2000 || year > currentYear {
+		return newValidationError("invalid year")
+	}
+	name := id
+	if h.Targets != nil {
+		subs, err := h.Targets.TargetSubscriptions(ctx, settings.ChatID)
+		if err != nil {
+			return err
+		}
+		for _, sub := range subs {
+			if sub.Kind == kind && sub.TargetID == id {
+				name = sub.TargetName
+				break
+			}
+		}
+	}
+	standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForYear(year).ForFollow(string(kind), id))
+	if err != nil {
+		return err
+	}
+	pages := max(1, (len(standings)+leaderboardPageSize-1)/leaderboardPageSize)
+	page = clampPage(page, pages)
+	start := page * leaderboardPageSize
+	end := min(start+leaderboardPageSize, len(standings))
+	text := bold(escapeHTML(name)) + " · " + strconv.Itoa(year) + "\n\n" + h.Texts.Get("follow.stats_explainer", settings.Locale)
+	if len(standings) == 0 {
+		text += "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
+	} else {
+		text += "\n\n" + leaderboardRows(standings[start:end], viewer, true)
+	}
+	if expert := followExpert(standings); expert != nil {
+		text += "\n\n" + h.Texts.Get("follow.expert", settings.Locale, escapeHTML(expert.DisplayName), expert.CorrectPredictions*100/expert.Predictions, expert.Predictions)
+	} else {
+		text += "\n\n" + h.Texts.Get("follow.expert_minimum", settings.Locale)
+	}
+	rows := [][]InlineButton{}
+	if nav := paginationRow(page, pages, fmt.Sprintf("%d / %d", page+1, pages), func(p int) string { return followYearData(kind, id, year, p) }); nav != nil {
+		rows = append(rows, nav)
+	}
+	years := []InlineButton{button("‹ "+strconv.Itoa(year-1), followYearData(kind, id, year-1, 0))}
+	if year < currentYear {
+		years = append(years, button(strconv.Itoa(year+1)+" ›", followYearData(kind, id, year+1, 0)))
+	}
+	rows = append(rows, years, []InlineButton{h.backButton(settings.Locale, "stats:teams")})
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func followExpert(standings []scoring.UserStanding) *scoring.UserStanding {
+	var best *scoring.UserStanding
+	for i := range standings {
+		candidate := &standings[i]
+		if candidate.Predictions < 10 {
+			continue
+		}
+		if best == nil || candidate.CorrectPredictions*best.Predictions > best.CorrectPredictions*candidate.Predictions || (candidate.CorrectPredictions*best.Predictions == best.CorrectPredictions*candidate.Predictions && candidate.Points > best.Points) {
+			best = candidate
+		}
+	}
+	return best
+}
+
+func (h *UpdateHandler) routeFollowYear(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	parts := strings.Split(strings.TrimPrefix(data, "fy:"), ":")
+	if len(parts) != 4 {
+		return false, newValidationError("invalid follow statistics")
+	}
+	kind := subscription.TargetTeam
+	if parts[0] == "P" {
+		kind = subscription.TargetPlayer
+	} else if parts[0] != "T" {
+		return false, newValidationError("invalid target kind")
+	}
+	year, err := strconv.Atoi(parts[2])
+	if err != nil {
+		return false, newValidationError("invalid year")
+	}
+	page, err := strconv.Atoi(parts[3])
+	if err != nil {
+		return false, newValidationError("invalid page")
+	}
+	return false, h.followYearStats(ctx, target, settings, kind, parts[1], year, page, common.UserID{Value: cb.From.ID})
 }

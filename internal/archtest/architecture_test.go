@@ -1,10 +1,5 @@
-// Package archtest holds fitness-function tests for the module's
-// hexagonal layering: internal/domain implements pure business rules,
-// internal/app orchestrates them against ports, and internal/adapter/*
-// implements those ports against real infrastructure. Dependencies only
-// ever point inward (adapter -> app/domain, app -> domain), never the
-// other way — these tests fail the build the moment a file breaks that
-// rule, rather than relying on a reviewer to notice a stray import.
+// Package archtest checks that dependencies point inward: adapters implement ports,
+// app orchestrates them and domain stays independent of infrastructure.
 package archtest
 
 import (

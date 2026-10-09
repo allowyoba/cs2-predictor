@@ -3,38 +3,35 @@ package telegram
 // Update DTOs — the subset of Telegram's webhook update JSON this bot uses.
 
 type Update struct {
-	UpdateID      int64              `json:"update_id"`
-	Message       *Message           `json:"message"`
-	CallbackQuery *CallbackQuery     `json:"callback_query"`
-	PollAnswer    *PollAnswer        `json:"poll_answer"`
-	MyChatMember  *ChatMemberUpdated `json:"my_chat_member"`
+	PreCheckoutQuery *PreCheckoutQuery  `json:"pre_checkout_query"`
+	UpdateID         int64              `json:"update_id"`
+	Message          *Message           `json:"message"`
+	CallbackQuery    *CallbackQuery     `json:"callback_query"`
+	PollAnswer       *PollAnswer        `json:"poll_answer"`
+	MyChatMember     *ChatMemberUpdated `json:"my_chat_member"`
 }
 
-// ChatMemberUpdated is "my_chat_member": the bot's own membership status
-// changed in a chat — added, removed (kicked/left), or promoted/demoted.
-// Telegram's own doc for this field is explicit that it's always about the
-// bot itself ("The bot's chat member status was updated in a chat"), as
-// opposed to the separate "chat_member" update (about arbitrary members,
-// not subscribed to here) — so no identity check against getMe is needed.
+// ChatMemberUpdated describes the bot's own membership transition.
 type ChatMemberUpdated struct {
 	Chat          Chat       `json:"chat"`
+	OldChatMember ChatMember `json:"old_chat_member"`
 	NewChatMember ChatMember `json:"new_chat_member"`
 }
 
-// ChatMember here is only the one field this bot needs from it: Status is
-// one of "creator", "administrator", "member", "restricted", "left",
-// "kicked".
+// Restricted members need IsMember to tell presence from removal.
 type ChatMember struct {
-	Status string `json:"status"`
+	Status   string `json:"status"`
+	IsMember bool   `json:"is_member"`
 }
 
 type Message struct {
-	MessageID       int64    `json:"message_id"`
-	Chat            Chat     `json:"chat"`
-	From            *User    `json:"from"`
-	Text            *string  `json:"text"`
-	MessageThreadID *int64   `json:"message_thread_id"`
-	ReplyToMessage  *Message `json:"reply_to_message"`
+	SuccessfulPayment *SuccessfulPayment `json:"successful_payment"`
+	MessageID         int64              `json:"message_id"`
+	Chat              Chat               `json:"chat"`
+	From              *User              `json:"from"`
+	Text              *string            `json:"text"`
+	MessageThreadID   *int64             `json:"message_thread_id"`
+	ReplyToMessage    *Message           `json:"reply_to_message"`
 	// MigrateToChatID is set on the service message Telegram sends to a
 	// basic group the moment it's upgraded to a supergroup — the group's
 	// permanent new id. See handleMessage's handling of it: without this,
@@ -78,4 +75,18 @@ type CallbackQuery struct {
 	From    User     `json:"from"`
 	Message *Message `json:"message"`
 	Data    *string  `json:"data"`
+}
+
+type PreCheckoutQuery struct {
+	ID             string `json:"id"`
+	From           User   `json:"from"`
+	Currency       string `json:"currency"`
+	TotalAmount    int    `json:"total_amount"`
+	InvoicePayload string `json:"invoice_payload"`
+}
+type SuccessfulPayment struct {
+	Currency                string `json:"currency"`
+	TotalAmount             int    `json:"total_amount"`
+	InvoicePayload          string `json:"invoice_payload"`
+	TelegramPaymentChargeID string `json:"telegram_payment_charge_id"`
 }

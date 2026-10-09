@@ -10,18 +10,10 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// Who may open the Mini App, and how they come to.
+// Mini App access is granted per person because it exposes prediction history. Show one
+// action for each state: request access, wait for approval, or open the app.
 //
-// The app shows somebody their whole prediction history, so it is closed
-// by default and opened per person by a root operator. Three states are
-// visible here and each one has exactly one thing to offer:
-//
-//   - never asked → a button that asks;
-//   - asked → nothing to do but wait, said plainly;
-//   - granted → the button that opens it.
-//
-// Root operators skip all of it: they are who approves the others, and a
-// bootstrap that has to grant itself cannot start.
+// Root operators bypass the grant so they can bootstrap access for everyone else.
 
 // miniAppAccessRepo resolves the repository behind the grant, nil-safe for
 // deployments (and tests) that wire no such store.

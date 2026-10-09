@@ -10,19 +10,11 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// TournamentMetadataSync prefetches Liquipedia tournament metadata for
-// actively-subscribed events rather than the whole catalog: most events
-// never get subscribed to, and a resolved tournament's metadata never
-// changes, so this skips any event that already has a cached row rather
-// than re-querying every tick.
+// TournamentMetadataSync fetches metadata for actively subscribed events and skips rows
+// already cached.
 //
-// A miss (EnrichTournament returning nil — Liquipedia's own tournament page
-// naming frequently doesn't match PandaScore's event name exactly) leaves
-// no cached row, so that event IS retried on every subsequent run. That's
-// an accepted trade-off for now: the set of actively-subscribed events is
-// small and LIQUIPEDIA_SYNC_INTERVAL defaults to 24h, so the extra requests
-// are cheap against Liquipedia's rate limit — a negative cache could be
-// added later if that stops being true.
+// A provider miss leaves no cache row and is retried next run. With the small event set
+// and default daily cadence, a separate negative cache isn't needed yet.
 type TournamentMetadataSync struct {
 	Provider      enrichment.TournamentMetadataProvider
 	Catalog       competition.Catalog

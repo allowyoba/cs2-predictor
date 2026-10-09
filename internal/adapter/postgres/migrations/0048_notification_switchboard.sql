@@ -1,17 +1,8 @@
 -- +goose Up
--- One table for every switch the bot has, because the answer to "what is
--- this chat allowed to send me" had been spread across boolean columns on
--- two unrelated tables, and every new notification meant another column
--- and another migration.
+-- Keep notification opt-ins in one table. A missing row means off.
 --
--- A missing row means off. That is the whole default: nothing the bot
--- sends on its own initiative goes out until somebody has asked for it,
--- and "somebody has asked for it" is exactly a row here.
---
--- subject_id is deliberately not a foreign key. It means a chat under
--- 'chat', a person under 'user', and an operator's chat under 'operator' —
--- the last of which is a chat id read from configuration that may not
--- correspond to any row the bot has ever stored.
+-- subject_id has no foreign key because it can identify a chat, user or configured
+-- operator chat that hasn't been stored locally.
 CREATE TABLE notification_preference (
     scope      text   NOT NULL CHECK (scope IN ('chat', 'user', 'operator')),
     subject_id bigint NOT NULL,

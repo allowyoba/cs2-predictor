@@ -370,7 +370,7 @@ func TestEventCompletion_DMsEachParticipantTheirOwnResult(t *testing.T) {
 	}
 }
 
-// Without an audience wired the personal half is simply off, and the chat
+// Without an audience wired the personal half is off, and the chat
 // recap behaves exactly as it did before.
 func TestEventCompletion_SendsNoPersonalRecapsWithoutAnAudience(t *testing.T) {
 	eventID := common.NewEventID()

@@ -35,7 +35,7 @@ func TestCall_Success(t *testing.T) {
 	}
 }
 
-// SendPhoto must actually upload the image bytes as a multipart file (not,
+// SendPhoto must upload the image bytes as a multipart file (not,
 // say, a base64 string field or a URL) with the chat id and caption
 // alongside it — the one thing that made a JSON-only Call unsuitable for
 // this endpoint in the first place.

@@ -10,15 +10,8 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// One navigation contract, checked against the screens themselves rather
-// than trusted to review: every screen that is not a root menu ends with a
-// back button, alone on the last row, and that button leads one level up
-// — not to whichever menu the code happened to name.
-//
-// This is what makes the bot feel like one product instead of a pile of
-// screens: wherever somebody is, the way out is in the same place and does
-// the same thing.
-
+// Every non-root screen ends with a back button alone on its last row. It returns
+// one level up, keeping the way out predictable across screens.
 // screenUnderTest is one renderable screen plus where its back button must
 // lead.
 type screenUnderTest struct {

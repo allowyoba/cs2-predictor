@@ -2,7 +2,7 @@
 -- Which exact-score milestones somebody has already been congratulated for.
 --
 -- The claim, not the count: the count is derivable from score_award at any
--- time, but "have we already said this" is not, and a settlement that is
+-- time, but "have we already said this" isn't, and a settlement that is
 -- retried (or a result that is corrected and re-settled) would otherwise
 -- congratulate the same person for the same hundredth prediction again.
 --

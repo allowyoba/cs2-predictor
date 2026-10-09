@@ -11,17 +11,10 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// Golden files for the messages people actually read.
+// Golden files make message layout changes visible in review; key parity and numeric
+// assertions alone won't catch misplaced headings or blank lines.
 //
-// The i18n parity test proves every key exists in both bundles, and the
-// screen tests prove the right numbers reach the right places. Neither
-// notices when an assembled message's layout quietly changes: a stray
-// blank line, a heading that lost its bold, a block that moved above
-// another. Those only show up to a human looking at Telegram, which is
-// the worst place to find them.
-//
-// So the composed text of each message is written down, and any change to
-// it shows up as a diff in review. Updating is deliberate:
+// Update them deliberately with:
 //
 //	go test ./internal/adapter/telegram/ -run Golden -update
 var updateGolden = flag.Bool("update", false, "rewrite the golden files from the current output")

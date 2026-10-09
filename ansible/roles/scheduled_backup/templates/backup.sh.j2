@@ -1,18 +1,9 @@
 #!/usr/bin/env bash
-# Managed by ansible/roles/scheduled_backup — do not edit by hand, changes
-# are overwritten the next time that role runs.
+# Managed by ansible/roles/scheduled_backup; edits here are overwritten.
 #
-# Runs the database backup independent of any deploy, from a systemd timer
-# (cs2predictor-backup.timer) rather than the GitHub Actions pipeline —
-# unlike database_backup's Ansible role, this never depends on GitHub
-# Actions being reachable or billed, which is the entire point: it keeps
-# backing up the database even when the deploy pipeline can't run at all.
-#
-# AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY come from systemd's
-# LoadCredentialEncrypted (see cs2predictor-backup.service.j2) — decrypted
-# into $CREDENTIALS_DIRECTORY only for this unit's own run, never written
-# to disk in plaintext. See "Rotating the S3 credential" in
-# ansible/README.md for how those files are (re-)created.
+# The systemd timer runs backups even when the deploy pipeline is unavailable. S3 keys
+# come from LoadCredentialEncrypted and are exposed only in this run's
+# CREDENTIALS_DIRECTORY. See ansible/README.md for credential rotation.
 set -euo pipefail
 
 app_dir={{ scheduled_backup_app_dir | quote }}
@@ -25,7 +16,7 @@ label="db-$(date -u +%Y%m%dT%H%M%SZ)"
 # Compose refuses to interpolate the file at all without it, even for a
 # read-only `exec` into the already-running postgres container. The
 # currently-installed release's own image (from the last successful
-# deploy) is the only value that's actually correct here.
+# deploy) is the only value that's correct here.
 app_image="$(jq -r '.image' "$app_dir/deployment.json")"
 
 compose_args=(--project-directory "$app_dir/docker" --env-file "$app_dir/.env" -f "$app_dir/docker/compose.prod.yml")

@@ -1,22 +1,10 @@
-// Package grid implements enrichment.TeamStatsProvider and
-// enrichment.MatchStatsProvider against GRID's Open Access API
-// (https://grid.gg/open-access/) — recent team form and head-to-head,
-// derived from the Central Data and Series State GraphQL APIs.
+// Package grid reads team form and head-to-head data from GRID's Central Data and
+// Series State GraphQL APIs (https://grid.gg/open-access/).
 //
-// GRID Open Access is gated behind a free API key that must be requested
-// directly from GRID (grid.gg/open-access-application-form); the exact
-// GraphQL schema (in particular, filter arguments for "series involving
-// team X") could not be confirmed against the live API while building this
-// adapter, since no key was available. The endpoint URLs, auth header, and
-// request/response envelope below ARE confirmed (drawn from GRID's own
-// public blog examples and a working third-party client); the specific
-// allSeries/seriesState query shape used here follows that same confirmed
-// pattern but does client-side name matching rather than a server-side
-// team filter, since the filter argument names are unverified. Once a real
-// key is available, this should be revisited: introspect the schema and
-// switch to a proper server-side filter if one exists, which would both
-// reduce request volume and remove the client-side name-matching step's
-// false-match risk.
+// A GRID API key is required. The exact allSeries/seriesState schema and team-filter
+// arguments haven't been checked against a live authenticated API. The current queries
+// use client-side name matching; once a key is available, verify the schema and use
+// server-side filtering where supported.
 package grid
 
 // Config points at GRID's Open Access endpoints and carries the API key.

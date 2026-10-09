@@ -95,7 +95,7 @@ func TestService_Settle_RejectsAMatchWithNoScore(t *testing.T) {
 	}
 }
 
-// Re-settling with the exact same votes must still replace the award set
+// Re-settling with the same votes must still replace the award set
 // (not append to it) — ReplaceAwards is the caller's idempotency
 // mechanism, and Settle must always call it with the freshly computed set.
 func TestService_Settle_AlwaysReplacesRatherThanAccumulates(t *testing.T) {
@@ -125,7 +125,7 @@ func TestService_Settle_AlwaysReplacesRatherThanAccumulates(t *testing.T) {
 
 // TestService_Settle_CorrectsForATeamOrderThatDriftedSincePollCreation is a
 // regression test for a real, repeated production incident: PandaScore's
-// opponents order for a match is not stable across two fetches, so
+// opponents order for a match isn't stable across two fetches, so
 // match.FirstTeam/SecondTeam at settlement can differ from what they were
 // when poll.Options was built. G2 was FirstTeam when the poll asked "who
 // wins" (poll.FirstTeamID == g2.ID), but by settlement BetBoom had become

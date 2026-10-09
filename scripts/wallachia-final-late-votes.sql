@@ -1,31 +1,13 @@
--- Records the votes cast in the chat after the PGL Wallachia Season 9 final's
--- poll had already closed, and the points they earn.
+-- Restore predictions made in the chat before the final result was known, after the
+-- PGL Wallachia Season 9 poll had closed early.
 --
--- The match started sooner than expected and nobody got to the poll in time,
--- so the predictions were made in the room instead. They are real
--- predictions, made before the result was known, and the tournament table is
--- wrong without them.
+-- Run with psql -v ON_ERROR_STOP=1 -f scripts/wallachia-final-late-votes.sql against
+-- the bot's database. The single transaction uses upserts, so reruns are safe.
 --
--- Run it against the bot's database:
---
---   docker exec -i <postgres-container> psql -U <user> -d <db> \
---     -v ON_ERROR_STOP=1 -f - < wallachia-final-late-votes.sql
---
--- It is one transaction and it is safe to run twice: every insert is an
--- upsert, so a second run changes nothing. It refuses to do anything unless
--- the chat, the tournament, the final and its poll each resolve to exactly
--- one row — the ids are not hard-coded, so a wrong assumption stops the
--- script rather than writing into the wrong tournament.
---
--- What it writes:
---   @serjinho            3:0 for Team Yandex — exactly right, 3 points
---   every other voter    3:1 for Team Yandex — right winner,   1 point
---
--- "Every other voter" is whoever has voted on any other poll of this same
--- tournament in this chat: the people who were playing along, which is what
--- "the rest of the chat" means here. They are listed in the notice the
--- script prints before it commits.
-
+-- Require exactly one matching chat, tournament, final and poll before writing.
+-- @serjinho gets the exact 3:0 Team Yandex prediction (3 points); other voters in
+-- this chat's tournament get 3:1 (correct winner, 1 point). The script prints the
+-- affected voters before committing.
 BEGIN;
 
 DO $$

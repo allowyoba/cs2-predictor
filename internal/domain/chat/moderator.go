@@ -7,7 +7,7 @@ import (
 // Moderator/ModeratorInfo and the Permission model — an internally flagged
 // user, granted a subset of the four capabilities below, who can act on a
 // chat without being a Telegram admin themselves. See AuthorizationService
-// (authorization.go) for how a permission is actually checked.
+// (authorization.go) for how a permission is checked.
 
 type Moderator struct {
 	ChatID      common.ChatID
@@ -31,7 +31,7 @@ type ModeratorInfo struct {
 }
 
 // Permission is one granular capability a moderator can be granted,
-// independent of the others — a moderator with only ViewStats cannot touch
+// independent of the others — a moderator with only ViewStats can't touch
 // events, and vice versa. Telegram owner/admin bypass this entirely (see
 // AuthorizationService.HasPermission).
 type Permission string

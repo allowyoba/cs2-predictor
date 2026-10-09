@@ -68,7 +68,7 @@ type Config struct {
 	EventEveLead time.Duration
 	// MiniAppURL is the HTTPS address the Mini App is served from, as
 	// Telegram will open it. Empty hides the button that opens it: a
-	// deployment that does not host the page must not offer one.
+	// deployment that doesn't host the page must not offer one.
 	MiniAppURL string
 	// HostLimits are the machine-resource levels that raise an alert. See
 	// DefaultHostLimits for why they fire with room to spare.
@@ -100,7 +100,7 @@ type Config struct {
 // events/matches/schedule/results). GRID and Liquipedia are both gated
 // behind an API key that must be requested from each provider directly (see
 // grid.gg/open-access and liquipedia.net/api) — the adapters here are
-// unverified against the live APIs until one is actually configured.
+// unverified against the live APIs until one is configured.
 type EnrichmentConfig struct {
 	ValveVRSEnabled      bool
 	ValveVRSSyncInterval time.Duration
@@ -125,7 +125,7 @@ type EnrichmentConfig struct {
 	HLTVEnabled  bool
 	HLTVAPIToken string
 	// ApifyRankingCheckInterval is how often the *gate* is checked, not
-	// how often a fetch actually happens — actual cadence is capped to
+	// how often a fetch happens — actual cadence is capped to
 	// once a week (Monday, end of day) by ApifyRankingGate regardless of
 	// how often this ticks; this only bounds how promptly that weekly
 	// window is noticed.
@@ -383,7 +383,7 @@ func LoadConfig() (Config, error) {
 	// silently defeat the breaker: recordFailure treats a <=0 computed
 	// delay as "use CircuitBreakerMaxDelay instead", so a <=0 MaxDelay
 	// makes every opened circuit expire immediately (now+0), i.e. never
-	// actually short-circuit a call — failing fast here surfaces that
+	// short-circuit a call — failing fast here surfaces that
 	// misconfiguration at startup instead of as a puzzling non-symptom.
 	if circuitThreshold > 0 && (circuitBaseDelay <= 0 || circuitMaxDelay <= 0) {
 		return Config{}, fmt.Errorf("COMPETITION_PROVIDERS_CIRCUIT_BREAKER_BASE_DELAY and _MAX_DELAY must be positive when _THRESHOLD > 0")
@@ -553,7 +553,7 @@ func LoadConfig() (Config, error) {
 		return Config{}, fmt.Errorf("APIFY_TOKEN is required when HLTV_ENABLED=true")
 	}
 	// Hourly by default — this only bounds how promptly ApifyRankingGate
-	// notices a qualifying moment, not how often a fetch actually happens
+	// notices a qualifying moment, not how often a fetch happens
 	// (capped to once a week by the gate itself, regardless of this
 	// interval): unlike Valve VRS's free GitHub snapshots, every Apify
 	// fetch here costs real money (bills per result — see apifyhltv's doc
@@ -571,7 +571,7 @@ func LoadConfig() (Config, error) {
 
 // loadFeedbackPolicy reads the Ideas channel's limits, each defaulting to
 // feedback.DefaultPolicy's value. Every one of them is validated as
-// positive: a zero here would not "disable a limit", it would leave the
+// positive: a zero here wouldn't "disable a limit", it would leave the
 // one surface open to the whole internet with no ceiling at all, which is
 // never what somebody setting an environment variable meant.
 func loadFeedbackPolicy() (feedback.Policy, error) {

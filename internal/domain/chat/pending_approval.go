@@ -16,7 +16,7 @@ const (
 	ApprovalUnsubscribe ApprovalKind = "unsubscribe"
 	// ApprovalDisableGame switches a whole game off for the chat. Guarded
 	// for the same reason unsubscribing is, only more so: one tap silences
-	// every tournament of that game at once, and the polls simply stop
+	// every tournament of that game at once, and the polls stop
 	// appearing — nothing about the chat says why.
 	ApprovalDisableGame ApprovalKind = "disable_game"
 )
@@ -37,7 +37,7 @@ type PendingApproval struct {
 	ChatID common.ChatID
 	// EventID is set for ApprovalUnsubscribe and nil otherwise.
 	EventID *common.EventID
-	// Subject carries what the action is about when it is not an event —
+	// Subject carries what the action is about when it isn't an event —
 	// the game code for ApprovalDisableGame.
 	Subject     string
 	RequestedBy common.UserID
@@ -47,7 +47,7 @@ type PendingApproval struct {
 	// enough: either there was no other manager to ask, or every other
 	// manager turned out to be unreachable by DM (Telegram refuses a
 	// bot's first message to a user who has never started a chat with
-	// it). If false, at least one other manager was actually notified,
+	// it). If false, at least one other manager was notified,
 	// and the requester confirming their own request must be rejected.
 	SelfConfirmable bool
 }
@@ -72,6 +72,6 @@ type PendingApprovalRepository interface {
 	// Resolve marks the request resolved so a second tap on the same
 	// button (by the same or a different manager) is a no-op rather than a
 	// double action. Idempotent: resolving an already-resolved or unknown
-	// id is not an error.
+	// id isn't an error.
 	Resolve(ctx context.Context, id common.RequestID) error
 }

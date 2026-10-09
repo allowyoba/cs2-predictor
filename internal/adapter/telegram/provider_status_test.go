@@ -213,7 +213,7 @@ func TestProviderStatus_MarksAnErrorTheSourceRecoveredFromAsPast(t *testing.T) {
 	if !strings.Contains(recovered.text, ru(t, "providers.last_error_resolved")) {
 		t.Fatalf("expected the old error labelled as resolved, got %q", recovered.text)
 	}
-	// The message itself is still worth showing — it just is not current.
+	// The message itself is still worth showing — it just isn't current.
 	if !strings.Contains(recovered.text, "apify hltv ranking request failed") {
 		t.Fatalf("expected the error text kept for context, got %q", recovered.text)
 	}

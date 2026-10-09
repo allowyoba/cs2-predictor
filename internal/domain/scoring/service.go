@@ -21,7 +21,7 @@ func NewService(predictions prediction.Repository, repo Repository, clock common
 
 // Settle computes and atomically replaces every award for poll's votes
 // against the match's final score. Votes on options that can't be resolved,
-// or whose predicted outcome was wrong, are simply skipped (no award row) —
+// or whose predicted outcome was wrong, are skipped (no award row) —
 // re-running settlement (e.g. after a score correction) is always safe: old
 // awards for this poll are wiped even if the freshly computed set is empty.
 func (s *Service) Settle(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll) ([]Award, error) {
@@ -76,7 +76,7 @@ func (s *Service) Settle(ctx context.Context, event competition.Event, match com
 // realignToPollTeamOrder corrects for a team order that drifted between
 // this poll's creation and now: poll.Options was built from
 // match.FirstTeam/SecondTeam at creation time, but that's not guaranteed to
-// still be the current order (PandaScore's own opponents order is not
+// still be the current order (PandaScore's own opponents order isn't
 // stable across two fetches of the same match — confirmed in production).
 // Swapping actual back onto the poll's own anchor here means every
 // vote/option comparison in Settle is correct regardless of what happened

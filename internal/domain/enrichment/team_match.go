@@ -8,18 +8,12 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// This file is the identity-resolution pipeline's third and last tier,
-// after MatchTeam's exact-name/alias/roster steps (identity.go): a fuzzy
-// name-similarity score, used two ways. A very high score (>=
-// FuzzyAutoAcceptThreshold) is trusted automatically, on the same "no
-// guessing below a hard bar" principle as the roster step. Everything else
-// that still clears a much lower floor (>= FuzzyRequestThreshold — enough
-// to say "this probably IS in Valve's list, just under a name we don't
-// recognize" rather than "this team simply isn't ranked") becomes a
-// TeamMatchRequest: an operator decides via /team_matches, optionally
-// informed by a few chat members' yes/no votes first. Nothing here ever
-// writes an identity mapping on the crowd's word alone — see
-// CrowdAdjustedScore's cap.
+// Fuzzy matching is the last step after exact names, aliases and rosters. Scores above
+// FuzzyAutoAcceptThreshold can be accepted automatically; those above
+// FuzzyRequestThreshold go to operator review.
+//
+// Chat votes can inform that review but never create an identity mapping on their own;
+// CrowdAdjustedScore caps their influence.
 
 const (
 	// FuzzyAutoAcceptThreshold is how similar an external name must be to a
@@ -31,7 +25,7 @@ const (
 	// FuzzyRequestThreshold is the floor below which a name is treated as
 	// "not a plausible match at all" rather than "ambiguous" — below it, no
 	// TeamMatchRequest is created, because the far more likely explanation
-	// is that Valve simply doesn't rank this team, not that its name
+	// is that Valve doesn't rank this team, not that its name
 	// diverges from ours. Creating a request anyway would just be noise an
 	// operator or helper has no real way to resolve.
 	FuzzyRequestThreshold = 40
@@ -119,7 +113,7 @@ func stripOrgWords(normalized string) string {
 		}
 	}
 	if len(out) == 0 {
-		// Every word was an org word (e.g. the name is literally "Team") —
+		// Every word was an org word (e.g. the name is "Team") —
 		// stripping everything would make unrelated teams compare equal,
 		// so fall back to the un-stripped name instead.
 		return normalized
@@ -293,7 +287,7 @@ type TeamMatchHelperRepository interface {
 	RecordAsk(ctx context.Context, userID common.UserID, at time.Time) error
 	// SetOptedOut records a person's answer to "keep asking me these?" —
 	// true means they've opted out (stop asking), matching the wording
-	// people actually see on the follow-up prompt.
+	// people see on the follow-up prompt.
 	SetOptedOut(ctx context.Context, userID common.UserID, optedOut bool) error
 }
 

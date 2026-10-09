@@ -35,7 +35,7 @@ func TestNextMilestone_PointsAtTheOneStillAhead(t *testing.T) {
 	if got, ok := NextMilestone(100); !ok || got != 250 {
 		t.Fatalf("next after 100 = (%d, %v), want (250, true)", got, ok)
 	}
-	// A finished ladder is not an error.
+	// A finished ladder isn't an error.
 	if _, ok := NextMilestone(10000); ok {
 		t.Fatal("there is nothing after the last milestone")
 	}

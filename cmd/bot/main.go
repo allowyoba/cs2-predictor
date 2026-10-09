@@ -25,6 +25,7 @@ import (
 	"cs2predictor/internal/app/httpapi"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/donation"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
@@ -127,7 +128,7 @@ func run() error {
 	// the ObservedSyncState decorator below.
 	adminAlerter := &app.AdminAlerter{
 		Outbox: outbox, Releases: enrichmentRepo, ChatIDs: cfg.TeamMatchOperatorChatIDs,
-		Switches: chats, Log: log,
+		Switches: chats, Locales: chats, Log: log,
 	}
 	gateway.ObserveHealth(adminAlerter)
 	enrichmentState := &app.ObservedSyncState{SyncStateRepository: enrichmentRepo, Observer: adminAlerter}
@@ -202,6 +203,7 @@ func run() error {
 		WithPersonalRecaps(chats).WithSwitches(chats)
 	rosterRepo := pg.NewRosterRepository(pool)
 	targetCrossSell := app.NewTargetCrossSellService(catalog, subscriptions, targetSubscriptions, crossSellOffers, rosterRepo, outbox, chats, clock, log)
+	targetCrossSell.RunTx = runTx
 	// rosters keeps the player catalogue current and pairs PandaScore's
 	// players with HLTV's roster nicknames — the identity resolution that
 	// makes following a player mean one person rather than one handle.
@@ -213,12 +215,13 @@ func run() error {
 	// for both the discovery-time announcement and the scheduled sweep that
 	// catches whatever discovery missed.
 	eventOffers := &app.EventOfferReconciler{
+		RunTx: runTx,
 		Chats: chats, Catalog: catalog, Subscriptions: subscriptions, Offers: pg.NewEventOfferRepository(pool),
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Log: log,
 	}
 
 	// teamMatch resolves a team with no cached ranking against whichever
-	// ranking feeds (teamMatchSources) are actually enabled — pointless
+	// ranking feeds (teamMatchSources) are enabled — pointless
 	// with none of them on, so it shares that gate rather than adding a
 	// separate on/off flag of its own.
 	var teamMatch *app.TeamMatchService
@@ -238,8 +241,11 @@ func run() error {
 		Clock: clock, Metrics: metrics, Log: log, AdminChatIDs: cfg.TeamMatchOperatorChatIDs,
 	}
 
+	donations := &donation.Service{Store: pg.NewDonationRepository(pool), Gateway: telegramClient, Clock: clock}
 	updateHandler := &telegram.UpdateHandler{
-		Dedup: dedup, Predictions: predictionService, Chats: chats, Authorization: authorization,
+		Donations:          donations,
+		MembershipObserver: adminAlerter,
+		MenuMessages:       chats, Dedup: dedup, Predictions: predictionService, Chats: chats, Authorization: authorization,
 		Catalog: catalog, Subscriptions: subscriptions, Scoring: scoringRepo, Texts: texts,
 		Client: telegramClient, Clock: clock, Log: log, BotUsername: *botUser.Username,
 		PendingApprovals: pendingApprovals, Outbox: outbox, RunTx: runTx, Metrics: metrics,
@@ -270,7 +276,7 @@ func run() error {
 	synchronizer := &app.CompetitionSynchronization{
 		Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
 		Predictions: predictionService, Settlement: settlement, EventCompletion: completion, TeamMatch: teamMatch,
-		TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
+		FollowFeed: targetSubscriptions, TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Metrics: metrics, Log: log,
 		MatchSyncColdInterval: cfg.SyncMatchesColdInterval,
 	}
@@ -312,7 +318,7 @@ func run() error {
 			// deliberately left out of that list.
 			telegram.WithQuietHours(telegram.NewEventFinishedPublisher(telegramClient, chats, texts), chats, clock),
 			// The personal half of that recap is a DM, and quiet hours are
-			// a chat's setting — somebody's own inbox is not the room.
+			// a chat's setting — somebody's own inbox isn't the room.
 			telegram.NewEventRecapPublisher(telegramClient, chats, texts, metrics),
 			telegram.WithQuietHours(telegram.NewMonthlyDigestPublisher(telegramClient, chats, texts), chats, clock),
 			telegram.WithQuietHours(telegram.NewAnnualDigestPublisher(telegramClient, chats, texts), chats, clock),
@@ -332,7 +338,7 @@ func run() error {
 	}
 
 	// The two watchdogs. Neither can be satisfied by the readiness probe:
-	// a bot whose webhook Telegram cannot reach, and a message the outbox
+	// a bot whose webhook Telegram can't reach, and a message the outbox
 	// has given up on, both leave a perfectly healthy process behind.
 	webhookWatchdog := &app.WebhookWatchdog{
 		Inspector: telegramClient, Alerter: adminAlerter, Metrics: metrics, Clock: clock, Log: log,
@@ -351,7 +357,7 @@ func run() error {
 	}
 
 	// backgroundJobs tracks every scheduler goroutine so shutdown can wait
-	// for them to actually stop (they each respect ctx via RunFixedDelay's
+	// for them to stop (they each respect ctx via RunFixedDelay's
 	// select) before the deferred pool.Close() runs — otherwise a job still
 	// mid-query when the process exits could hit a closed pool.
 	var backgroundJobs sync.WaitGroup
@@ -376,7 +382,9 @@ func run() error {
 			})
 		}()
 	}
+	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
 	if cfg.SchedulingEnabled {
+		runBackground("menu-cleanup", 10*time.Minute, menuCleanup.Dispatch)
 		runBackground("discover-events", cfg.SyncEventsDelay, synchronizer.DiscoverEvents)
 		runBackground("synchronize-matches", cfg.SyncMatchesDelay, synchronizer.SynchronizeMatches)
 		// Reuses the event-discovery cadence: this is a cheap DB-only sweep,
@@ -424,7 +432,7 @@ func run() error {
 		MiniAppHistory: scoringRepo,
 		MiniAppActive:  scoringRepo,
 		MiniApp: httpapi.MiniAppDeps{
-			BotToken: cfg.Telegram.Token, Stats: scoringRepo, Access: chats, Names: chats, Prefs: chats,
+			Locales: chats, Donations: donations, BotToken: cfg.Telegram.Token, Stats: scoringRepo, Access: chats, Names: chats, Prefs: chats,
 			Logos:     enrichmentRepo,
 			Operators: cfg.TeamMatchOperatorChatIDs, Clock: clock, Log: log,
 		},
@@ -472,7 +480,7 @@ func run() error {
 	}
 
 	// Announced from here rather than by the deploy pipeline: this reports
-	// the build that is actually serving, however it got here — a pipeline
+	// the build that is serving, however it got here — a pipeline
 	// deploy, a manual rollback, or a restart onto a hand-changed image.
 	adminAlerter.AnnounceRelease(ctx, version, commit)
 

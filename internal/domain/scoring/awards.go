@@ -22,16 +22,16 @@ const (
 	AwardExact = "exact"
 	// AwardFlawless is a perfect record over a meaningful sample.
 	AwardFlawless = "flawless"
-	// AwardSniper is the best accuracy that is not perfect.
+	// AwardSniper is the best accuracy that isn't perfect.
 	AwardSniper = "sniper"
-	// AwardIronman is voting on every single match of the tournament.
+	// AwardIronman is voting on every match of the tournament.
 	AwardIronman = "ironman"
 	// AwardVolume is the most predictions made — the filler that keeps a
 	// quiet tournament from producing an empty section.
 	AwardVolume = "volume"
 )
 
-// Minimum samples. A nomination handed out on one lucky pick is not an
+// Minimum samples. A nomination handed out on one lucky pick isn't an
 // accolade, it is noise — each threshold is the point at which the number
 // starts to mean something.
 const (
@@ -59,7 +59,7 @@ type EventAward struct {
 }
 
 // EventUserSpecials holds the per-user numbers a tournament recap needs
-// that a plain leaderboard aggregate cannot answer: they need the chat's
+// that a plain leaderboard aggregate can't answer: they need the chat's
 // other votes on the same poll, or the chronology of one person's calls.
 type EventUserSpecials struct {
 	UserID      common.UserID
@@ -89,7 +89,7 @@ type EventSpecialsRepository interface {
 	EventSpecials(ctx context.Context, chatID common.ChatID, eventID common.EventID) (EventSpecials, error)
 }
 
-// PickEventAwards chooses which nominations a tournament actually gets.
+// PickEventAwards chooses which nominations a tournament gets.
 //
 // The pool is deliberately larger than the number shown: a tournament where
 // somebody went 9-for-9 deserves a different headline from one decided by a
@@ -110,7 +110,7 @@ func PickEventAwards(standings []UserStanding, specials EventSpecials, limit int
 	// Strength is "how unusual is this", on one shared scale, so the
 	// nominations can be compared against each other at all: being the only
 	// person to call a match outranks a good accuracy, and a good accuracy
-	// outranks simply having predicted a lot.
+	// outranks having predicted a lot.
 	var candidates []candidate
 	add := func(priority, strength int, award EventAward) {
 		if award.DisplayName == "" || strength <= 0 {
@@ -225,7 +225,7 @@ func collectStandingAwards(standings []UserStanding, add awardCollector) {
 	}
 	// A perfect record is its own nomination above, so the accuracy title
 	// goes to the best imperfect one. Measured from a coin flip rather than
-	// from zero: 55% is not an achievement, 90% is.
+	// from zero: 55% isn't an achievement, 90% is.
 	if row := best(standings,
 		func(r UserStanding) bool {
 			return r.Predictions >= MinSniperSample && r.CorrectPredictions < r.Predictions

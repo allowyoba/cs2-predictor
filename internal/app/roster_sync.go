@@ -31,7 +31,7 @@ type PlayerStore interface {
 // else.
 //
 // The pairing is deliberately done inside one team's roster at a time. A
-// nickname is not unique across the scene, so matching them globally would
+// nickname isn't unique across the scene, so matching them globally would
 // eventually attach somebody's subscription to a different person with the
 // same handle; two players on one roster never share a nickname, so scoped
 // that way the nickname is a key. See enrichment.MatchRoster.
@@ -97,7 +97,7 @@ type rosterTeam struct {
 
 // teamsToRefresh is every team with a match still to play (or in play) across
 // the tournaments somebody follows, grouped by game. A team nobody is about
-// to watch is not worth a request.
+// to watch isn't worth a request.
 func (s *RosterSync) teamsToRefresh(ctx context.Context) (map[competition.GameCode][]rosterTeam, error) {
 	eventIDs, err := s.Subscriptions.ActiveEventIDs(ctx)
 	if err != nil {
@@ -166,7 +166,7 @@ func (s *RosterSync) syncGame(ctx context.Context, game competition.GameCode, te
 		// most teams in play had no picture.
 		s.fillAppearance(ctx, team, roster)
 		if len(roster.Players) == 0 {
-			// Nothing published is not the same as nobody on the team, and
+			// Nothing published isn't the same as nobody on the team, and
 			// replacing a stored roster with an empty one would wipe it.
 			continue
 		}
@@ -252,7 +252,7 @@ func (s *RosterSync) pairWithHLTV(ctx context.Context, game competition.GameCode
 			}
 			if !claimed {
 				// A namesake elsewhere already holds this nickname; leaving
-				// it unresolved is the only answer that cannot be wrong.
+				// it unresolved is the only answer that can't be wrong.
 				unmatchedTotal++
 				continue
 			}

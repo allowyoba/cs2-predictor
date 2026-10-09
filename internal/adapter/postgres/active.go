@@ -15,7 +15,7 @@ import (
 // ActivePredictions lists votes on matches still to be played, soonest
 // first. A match with no published time sorts last: it is real, it is just
 // not scheduled, and putting it first would push the matches somebody can
-// actually plan around off the screen.
+// plan around off the screen.
 func (r *ScoringRepository) ActivePredictions(ctx context.Context, userID common.UserID, limit int) ([]scoring.ActivePrediction, error) {
 	if limit <= 0 {
 		return nil, nil

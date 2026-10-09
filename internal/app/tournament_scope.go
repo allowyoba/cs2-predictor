@@ -37,7 +37,7 @@ type TournamentStatsView struct {
 }
 
 // Resolve implements requirement (a) end to end for one (chat, tournament)
-// pair: it does not grant a full breakdown from a team/player subscription
+// pair: it doesn't grant a full breakdown from a team/player subscription
 // alone, and a chat with both a team subscription and a tournament
 // subscription for that tournament gets the full view.
 func (s *TournamentScopeService) Resolve(ctx context.Context, chatID common.ChatID, eventID common.EventID) (TournamentStatsView, error) {

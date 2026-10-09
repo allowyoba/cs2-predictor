@@ -189,7 +189,7 @@ func TestUpcoming_DisablesLinkPreview(t *testing.T) {
 // "Nothing upcoming" means two different things, and the screen has to
 // tell them apart: a chat that follows nothing needs to be pointed at the
 // tournament list, while one that follows a tournament with no published
-// schedule is simply waiting.
+// schedule is waiting.
 func TestUpcoming_EmptyStateDependsOnWhetherTheChatFollowsAnything(t *testing.T) {
 	settings := chat.Settings{ChatID: common.ChatID{Value: -1}, Locale: common.LocaleEN, Timezone: "UTC",
 		EnabledGames: []competition.GameCode{competition.GameCS2}}

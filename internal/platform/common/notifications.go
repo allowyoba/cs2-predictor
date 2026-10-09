@@ -2,15 +2,8 @@ package common
 
 import "context"
 
-// Every message the bot sends on its own initiative is off until somebody
-// turns it on. Not "off for new chats" — off, for everyone, including the
-// chats and people that already exist: a notification nobody asked for is
-// spam however long the bot has been sending it.
-//
-// What is NOT covered here, deliberately, is the bot answering something
-// somebody just did: a poll's own result, the confirmation of an
-// unsubscribe, the verdict on a Mini App request. Those are replies, and a
-// reply nobody receives is a broken command rather than a quiet one.
+// Membership alerts default to on; other proactive messages need an opt-in.
+// Replies to commands aren't covered by these switches.
 
 // NotifyScope says whose switch it is. The values reach SQL as a checked
 // column, so they must stay stable.
@@ -77,12 +70,13 @@ func KnownChatNotification(kind ChatNotificationKind) bool {
 	return false
 }
 
-// AdminAlertKinds is the operator catalogue. The recovery notices are not
+// AdminAlertKinds is the operator catalogue. The recovery notices aren't
 // separately switchable: an alert you can turn on without its "it is over
 // again" counterpart is a worse alert, not a more configurable one — so
 // each pair travels under the kind that opens it.
 var AdminAlertKinds = []AdminAlertKind{
 	AdminAlertRelease,
+	AdminAlertChatMembership,
 	AdminAlertProviderDown,
 	AdminAlertWebhookBroken,
 	AdminAlertDeadLetters,
@@ -114,18 +108,26 @@ func KnownAdminAlert(kind AdminAlertKind) bool {
 	return false
 }
 
-// NotifySwitchboard is the one store behind every switch. Absence is off,
-// so nothing here has to be seeded for a new chat or a new person.
+// NotifySwitchboard stores explicit choices. Membership alerts apply their
+// default through OperatorAlertEnabled, so an explicit false stays muted.
 type NotifySwitchboard interface {
 	// NotifyEnabled answers for one subject and kind. An unknown subject
 	// is off rather than an error: the bot asks this about chats and
 	// people it may never have stored a preference for.
 	NotifyEnabled(ctx context.Context, scope NotifyScope, subject int64, kind string) (bool, error)
-	// NotifySettings returns every switch this subject has turned on.
+	// NotifySettings returns explicit choices, including disabled switches.
 	NotifySettings(ctx context.Context, scope NotifyScope, subject int64) (map[string]bool, error)
 	// SetNotifyEnabled writes one switch.
 	SetNotifyEnabled(ctx context.Context, scope NotifyScope, subject int64, kind string, on bool) error
 	// NotifySubjects narrows candidates to those with kind on — the fan-out
 	// question, asked once per batch instead of once per recipient.
 	NotifySubjects(ctx context.Context, scope NotifyScope, kind string, candidates []int64) ([]int64, error)
+}
+
+// OperatorAlertEnabled keeps the requested membership default in one place.
+func OperatorAlertEnabled(prefs map[string]bool, kind AdminAlertKind) bool {
+	if on, exists := prefs[string(AlertSwitch(kind))]; exists {
+		return on
+	}
+	return kind == AdminAlertChatMembership
 }

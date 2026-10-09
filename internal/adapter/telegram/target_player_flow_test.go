@@ -82,7 +82,7 @@ func TestPlayers_SearchPickAndSubscribe(t *testing.T) {
 	targets := &fakeTargets{}
 	handler.Targets = targets
 
-	promptText := stripHTML(handler.Texts.Get("targets.search_player_prompt", settings.Locale))
+	promptText := stripHTML(handler.Texts.Get("targets.search_player_prompt", settings.Locale)) + "\nTest User"
 	replyText := "s1mp"
 	msg := &Message{
 		MessageID: 2, Chat: Chat{ID: settings.ChatID.Value, Type: "group"}, Text: &replyText,

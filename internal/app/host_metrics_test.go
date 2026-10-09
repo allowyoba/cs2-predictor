@@ -73,7 +73,7 @@ func TestHostMonitor_ADisabledLimitNeverFires(t *testing.T) {
 }
 
 // The reading itself has to come from somewhere real. On Linux that is
-// /proc and statfs; elsewhere (a developer's Mac) it simply reports an
+// /proc and statfs; elsewhere (a developer's Mac) it reports an
 // error, which the caller logs and moves on from.
 func TestReadHostUsage_ReportsPlausibleFractions(t *testing.T) {
 	usage, err := ReadHostUsage("/")

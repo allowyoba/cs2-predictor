@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -39,6 +40,7 @@ type CompetitionSynchronization struct {
 	// disables the offer entirely, same as every other optional dependency
 	// here.
 	TargetCrossSell *TargetCrossSellService
+	FollowFeed      subscription.FeedRepository
 	// EventOffers owns the "tell this chat about this tournament" decision,
 	// shared with the scheduled sweep that catches whatever discovery-time
 	// announcing misses — nil disables announcing, same as every other
@@ -125,7 +127,7 @@ func (s *CompetitionSynchronization) discoverOneEvent(ctx context.Context, event
 		}
 	}
 	// A tournament that is already over when it first appears in the
-	// catalog is not news: announcing it invites a chat to subscribe to a
+	// catalog isn't news: announcing it invites a chat to subscribe to a
 	// finished event, and auto-subscribing one drags it into the completion
 	// recap that fires the next time its matches sync. Enabling a new game
 	// discovers months of that game's history at once, which is how a chat
@@ -147,6 +149,13 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		if err != nil {
 			return err
 		}
+		if s.FollowFeed != nil {
+			following, err := s.FollowFeed.CandidateEventIDs(ctx)
+			if err != nil {
+				return err
+			}
+			eventIDs = append(eventIDs, following...)
+		}
 		seen := map[string]bool{}
 		var activeEvents []competition.Event
 		for _, id := range eventIDs {
@@ -167,11 +176,11 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 			return nil
 		}
 		// Not every subscribed tournament needs asking about every few
-		// minutes. A match that starts on Saturday cannot change in a way
+		// minutes. A match that starts on Saturday can't change in a way
 		// anybody notices on Wednesday, while a match being played right
 		// now changes every round. Splitting the two is what keeps the
 		// provider's request budget spent on the matches people are
-		// actually watching — see selectEventsToSync.
+		// watching — see selectEventsToSync.
 		activeEvents = s.selectEventsToSync(ctx, activeEvents)
 		if len(activeEvents) == 0 {
 			return nil
@@ -226,7 +235,7 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 //
 // It costs nothing to run this on every subscribed event, every time:
 // EventCompletionService.Complete already re-derives "is this event
-// actually over" from the matches themselves rather than trusting
+// over" from the matches themselves rather than trusting
 // event.Status, and completeForChat is hash-guarded per chat, so calling
 // it again for an event that already got its recap is a no-op read.
 func (s *CompetitionSynchronization) ReconcileEventCompletions(ctx context.Context) {
@@ -297,19 +306,12 @@ func (s *CompetitionSynchronization) CloseDuePolls(ctx context.Context) {
 // perceive — while still covering a schedule that moved.
 const MatchSyncHotLead = 90 * time.Minute
 
-// selectEventsToSync narrows an active-subscription list to the
-// tournaments worth asking the provider about on this run.
+// selectEventsToSync checks hot tournaments every run: matches starting soon, in play
+// or overdue for a result. Sweep cold tournaments less often to pick up future schedule
+// changes without rereading them constantly.
 //
-// A tournament is "hot" — polled every run — when something about it can
-// change in the next few minutes: a match starting soon, a match in play,
-// or a match whose start time has passed but whose result has not arrived
-// yet. Everything else is "cold" and is swept in full on a slower timer,
-// so a schedule change days ahead is still picked up, just not sixty times
-// an hour.
-//
-// A tournament this bot has never fetched matches for is always hot: with
-// no local matches there is nothing to decide from, and the first fetch is
-// what creates its polls.
+// An event with no local matches is always hot, since its first fetch creates the
+// polls.
 func (s *CompetitionSynchronization) selectEventsToSync(ctx context.Context, events []competition.Event) []competition.Event {
 	now := s.Clock.Now()
 	if s.MatchSyncColdInterval <= 0 || now.Sub(s.lastFullMatchSync) >= s.MatchSyncColdInterval {
@@ -337,7 +339,7 @@ func (s *CompetitionSynchronization) selectEventsToSync(ctx context.Context, eve
 
 // classifyEvents answers, per event, "can anything about this change in
 // the next few minutes" (hot) and "do we know anything about it at all"
-// (known). ok is false when the local picture could not be read, which the
+// (known). ok is false when the local picture couldn't be read, which the
 // caller treats as "fetch everything" rather than risking a silent skip.
 func (s *CompetitionSynchronization) classifyEvents(ctx context.Context, events []competition.Event,
 	now time.Time) (hot, known map[common.EventID]bool, ok bool) {
@@ -383,21 +385,11 @@ func (s *CompetitionSynchronization) classifyEvents(ctx context.Context, events 
 	return hot, known, true
 }
 
-// reconcileTeamOrder anchors incoming's FirstTeam/SecondTeam (and, with it,
-// Score) to whichever order was established the first time this match's
-// participants were resolved and persisted (previous) — a real production
-// incident: PandaScore's own opponents[] order for a match isn't guaranteed
-// stable across two separate API calls, and prediction.Service.Create builds
-// every poll option's MatchScore{First, Second} from the match snapshot at
-// the moment its participants first became known (sync.go's
-// MatchNotStarted branch below). If a later fetch (e.g. the one that
-// reports the match as finished) returns the same two teams in the opposite
-// order, mapMatch would relabel FirstTeam/SecondTeam accordingly and the
-// final score would then be compared against poll options built under the
-// original labeling — silently crediting the wrong side's voters. Swapping
-// back here, before the match is ever saved or settled, keeps every
-// downstream consumer (SaveMatch, Settle, notifications) working with one
-// stable team identity → position mapping for the lifetime of the match.
+// reconcileTeamOrder keeps participants and score aligned with the first persisted team
+// order. The provider can swap opponents between fetches.
+//
+// When both incoming teams match the stored pair in reverse, swap them and the score
+// together. Unresolved or different participants need no correction.
 func reconcileTeamOrder(previous *competition.Match, incoming competition.Match) competition.Match {
 	if previous == nil || previous.FirstTeam == nil || previous.SecondTeam == nil ||
 		incoming.FirstTeam == nil || incoming.SecondTeam == nil {
@@ -446,18 +438,9 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 			if _, err := s.Settlement.Settle(ctx, *event, incoming); err != nil {
 				return err
 			}
-			// Gating this on event.Status == EventFinished used to make a
-			// tournament's own status field (only ever refreshed by
-			// DiscoverEvents, from an "upcoming/running/past" listing a
-			// long-since-finished event can fall out of before that
-			// transition is ever observed) a second, independent
-			// precondition for the recap — on top of Complete's own
-			// "every match terminal" check, which is authoritative and
-			// already safe to call unconditionally (a no-op until it's
-			// actually true). A confirmed production incident (missed
-			// recap for an event whose matches all finished normally)
-			// traced back to exactly that: the event never got observed
-			// transitioning to FINISHED, so this branch never even tried.
+			// Complete checks whether every match is terminal and is a no-op until then. Don't
+			// gate it on event.Status: discovery can miss a tournament's transition to FINISHED
+			// after it leaves the provider's listings.
 			if err := s.EventCompletion.Complete(ctx, *event); err != nil {
 				return err
 			}
@@ -465,10 +448,18 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 	}
 
 	if incoming.Status == competition.MatchNotStarted && incoming.ParticipantsKnown() &&
-		incoming.ScheduledAt != nil && incoming.ScheduledAt.After(s.Clock.Now()) &&
-		(previous == nil || !previous.ParticipantsKnown()) {
+		incoming.ScheduledAt != nil && incoming.ScheduledAt.After(s.Clock.Now()) {
+		// New followers also need the offer when the participants were already known.
 		s.offerTargetCrossSell(ctx, incoming)
-		return s.fanOutNewPolls(ctx, incoming, s.ensureTeamsMatched(ctx, incoming))
+		followErr := s.deliverFollowMatches(ctx, incoming)
+		var pending []common.RequestID
+		if previous == nil || !previous.ParticipantsKnown() {
+			pending = s.ensureTeamsMatched(ctx, incoming)
+		}
+		if s.Subscriptions != nil {
+			return errors.Join(followErr, s.fanOutNewPolls(ctx, incoming, pending))
+		}
+		return followErr
 	}
 	return nil
 }
@@ -496,7 +487,7 @@ func (s *CompetitionSynchronization) offerTargetCrossSell(ctx context.Context, i
 }
 
 // ensureTeamsMatched is the identity-resolution trigger point: a team only
-// ever gets checked against a ranking feed once it actually shows up in a
+// ever gets checked against a ranking feed once it shows up in a
 // match about to be predicted, not for every team that feed ranks (most of
 // which no subscribed chat will ever see) — see
 // TeamMatchService.EnsureRequests. Called once per match, not once per
@@ -508,7 +499,7 @@ func (s *CompetitionSynchronization) ensureTeamsMatched(ctx context.Context, m c
 	}
 	// The game decides whether there is anything to resolve at all, and it
 	// lives on the event rather than the match — see
-	// TeamMatchService.EnsureRequests for why a non-CS2 team is not worth
+	// TeamMatchService.EnsureRequests for why a non-CS2 team isn't worth
 	// asking a ranking feed about.
 	event, err := s.Catalog.FindEvent(ctx, m.EventID)
 	if err != nil || event == nil {
@@ -578,20 +569,13 @@ func (s *CompetitionSynchronization) fanOutNewPolls(ctx context.Context, incomin
 		return err
 	}
 	for _, chatID := range chatIDs {
-		// One chat's lookup failing (a transient DB blip) must not stop
-		// every chat ordered after it in chatIDs from getting this poll —
-		// same per-item resilience as announceBigEvent above. Unlike a
-		// failed Predictions.Create below, there's no later retry path for
-		// a chat skipped here: the trigger for this whole fan-out
-		// (incoming.ParticipantsKnown() flipping from false to true) is
-		// one-shot per match, so silently aborting the rest of chatIDs would
-		// permanently deny them this poll rather than just delaying it.
+		// Retry every future match so one failed chat doesn't lose its poll.
 		settings, err := s.Chats.Find(ctx, chatID)
 		if err != nil {
 			s.Log.Error("chat lookup failed, skipping this chat's poll", "chatId", chatID.Value, "matchId", incoming.ID.Value, "error", err)
 			continue
 		}
-		if settings == nil {
+		if settings == nil || !settings.Active {
 			continue
 		}
 		topic, err := s.Chats.EventTopic(ctx, chatID, incoming.EventID)
@@ -602,11 +586,14 @@ func (s *CompetitionSynchronization) fanOutNewPolls(ctx context.Context, incomin
 		if topic == nil {
 			topic = settings.DefaultTopicID
 		}
-		if _, err := s.Predictions.Create(ctx, incoming, chatID, topic); err != nil {
+		_, created, err := s.Predictions.Ensure(ctx, incoming, chatID, topic)
+		if err != nil {
 			s.Log.Error("poll creation failed", "chatId", chatID.Value, "matchId", incoming.ID.Value, "error", err)
 			continue
 		}
-		s.Metrics.PredictionPolls.WithLabelValues("created").Inc()
+		if created && s.Metrics != nil {
+			s.Metrics.PredictionPolls.WithLabelValues("created").Inc()
+		}
 
 		// This chat's own voters are a natural, contextual crowd to ask
 		// about a team whose Valve VRS identity is still unresolved — they
