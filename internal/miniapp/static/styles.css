@@ -244,3 +244,7 @@ main{padding:0 16px calc(84px + var(--safe-bottom))}.screen{display:none;animati
 .opponent-row small,.axis-row small{font-size:8px;color:var(--text-3);white-space:nowrap}
 .axis-row.is-thin{opacity:.45}
 .axis-row.is-thin .axis-track i{background:var(--text-3)}
+
+.setting-row select{max-width:55%;min-height:36px;color:var(--text);background:var(--surface-2);border:1px solid var(--border);border-radius:8px}
+.setting-row:disabled{opacity:.6;cursor:wait}
+.settings-error{color:var(--text);font-size:12px}

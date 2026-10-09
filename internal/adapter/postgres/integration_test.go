@@ -5028,3 +5028,109 @@ func TestWallachiaLateVotesScript(t *testing.T) {
 		t.Fatalf("a second run changed the awards: %d, want 3", awards)
 	}
 }
+
+func TestChatImprovementsPersistAndRetireOnlyGroupDelivery(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	chats := pg.NewChatRepository(pool)
+	settings := chat.Settings{ChatID: common.ChatID{Value: -987}, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true, ResultLeaderboardSize: 15}
+	if _, err := chats.Save(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	found, err := chats.Find(ctx, settings.ChatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found.ResultLeaderboardSize != 15 {
+		t.Fatalf("size not persisted: %+v", found)
+	}
+	outbox := pg.NewOutbox(pool)
+	groupID, err := outbox.Enqueue(ctx, "chat", "-987", "telegram.match-result", `{"chatId":-987}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personalID, err := outbox.Enqueue(ctx, "chat", "-987", "telegram.result-recap", `{"chatId":-987,"userId":7}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := outbox.Pending(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range pending {
+		if m.ID == groupID {
+			for i := 0; i < common.OutboxMaxAttempts; i++ {
+				if err := outbox.Failed(ctx, m.ID, m.OccurredAt, "chat not found"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	settings.Active = false
+	if _, err := chats.Save(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	groups, err := outbox.DeadLetters(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 0 {
+		t.Fatalf("inactive chat still alerted: %+v", groups)
+	}
+	replayed, err := outbox.ReplayDeadLetters(ctx)
+	if err != nil || replayed != 0 {
+		t.Fatalf("replay %d, %v", replayed, err)
+	}
+	pending, err = outbox.Pending(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].ID != personalID {
+		t.Fatalf("personal delivery affected: %+v", pending)
+	}
+	var published, discarded *time.Time
+	if err := pool.QueryRow(ctx, `SELECT published_at,discarded_at FROM outbox_event WHERE id=$1`, groupID).Scan(&published, &discarded); err != nil {
+		t.Fatal(err)
+	}
+	if published != nil || discarded == nil {
+		t.Fatal("discarded message was marked as delivered")
+	}
+}
+
+func TestMenuLifetimeDoesNotExtendWithButtonActivity(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	chats := pg.NewChatRepository(pool)
+	settings := chat.Settings{ChatID: common.ChatID{Value: -988}, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}
+	if _, err := chats.Save(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	old := chat.MenuMessage{ChatID: settings.ChatID, MessageID: 1, Locale: common.LocaleRU, LastActivity: now.Add(-47*time.Hour - time.Minute)}
+	fresh := old
+	fresh.MessageID = 2
+	fresh.LastActivity = now.Add(-46 * time.Hour)
+	for _, m := range []chat.MenuMessage{old, fresh} {
+		if err := chats.TrackMenu(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := chats.TouchMenu(ctx, old.ChatID, old.MessageID, now); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stale) != 1 || stale[0].MessageID != 1 {
+		t.Fatalf("unexpected stale menus: %+v", stale)
+	}
+	if stale[0].CreatedAt.After(now.Add(-chat.MenuLifetime)) {
+		t.Fatal("creation timestamp was extended")
+	}
+	if err := chats.ForgetMenu(ctx, stale[0]); err != nil {
+		t.Fatal(err)
+	}
+	stale, err = chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), 100)
+	if err != nil || len(stale) != 0 {
+		t.Fatalf("closed menu still tracked: %+v, %v", stale, err)
+	}
+}

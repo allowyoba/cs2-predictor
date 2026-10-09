@@ -273,3 +273,19 @@ func (f *fakeSwitchboard) SetNotifyEnabled(_ context.Context, _ common.NotifySco
 func (f *fakeSwitchboard) NotifySubjects(_ context.Context, _ common.NotifyScope, _ string, c []int64) ([]int64, error) {
 	return c, nil
 }
+
+func TestChatLeaderboardSizePatchAcceptsOnlyOfferedChoices(t *testing.T) {
+	for _, size := range []int{5, 10, 15, -1, 0, 20, -2} {
+		store := newStubSettings()
+		settings := chat.Settings{ChatID: common.ChatID{Value: -100}, ResultLeaderboardSize: 5}
+		err := applyChatPatch(context.Background(), store, nil, settings, chatPatch{ResultLeaderboardSize: &size})
+		valid := size == 5 || size == 10 || size == 15 || size == -1
+		if valid {
+			if err != nil || store.settings[-100].ResultLeaderboardSize != size {
+				t.Fatalf("size %d: %v", size, err)
+			}
+		} else if err == nil {
+			t.Fatalf("accepted unsupported size %d", size)
+		}
+	}
+}

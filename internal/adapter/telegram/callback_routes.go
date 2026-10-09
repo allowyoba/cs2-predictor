@@ -253,6 +253,11 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("moderators:invite:revoke:do:"), guard: guardTelegramAdmin, handle: routeModeratorsInviteRevokeDo},
 	{match: prefixed("moderators:remove:ask:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveAsk},
 	{match: prefixed("moderators:remove:do:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveDo},
+
+	{match: exact("settings:result_size"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).resultSizeView)},
+	{match: prefixed("settings:result_size:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.setResultSize(ctx, cb, target, settings, strings.TrimPrefix(data, "settings:result_size:"))
+	}},
 	{match: exact("settings:locale"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsLocale},
 	{match: exact("settings:top_tier"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsTopTier},
 	{match: exact("settings:auto_subscribe"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsAutoSubscribe},

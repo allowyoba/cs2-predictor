@@ -465,10 +465,12 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 	}
 
 	if incoming.Status == competition.MatchNotStarted && incoming.ParticipantsKnown() &&
-		incoming.ScheduledAt != nil && incoming.ScheduledAt.After(s.Clock.Now()) &&
-		(previous == nil || !previous.ParticipantsKnown()) {
+		incoming.ScheduledAt != nil && incoming.ScheduledAt.After(s.Clock.Now()) {
+		// New followers also need the offer when the participants were already known.
 		s.offerTargetCrossSell(ctx, incoming)
-		return s.fanOutNewPolls(ctx, incoming, s.ensureTeamsMatched(ctx, incoming))
+		if previous == nil || !previous.ParticipantsKnown() {
+			return s.fanOutNewPolls(ctx, incoming, s.ensureTeamsMatched(ctx, incoming))
+		}
 	}
 	return nil
 }

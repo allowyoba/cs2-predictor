@@ -69,6 +69,18 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 		// not (a chat's quiet hours). Counting it as an attempt would let
 		// a long enough night exhaust the retry budget and lose the
 		// message for good.
+		var discarded *common.DiscardedError
+		if errors.As(err, &discarded) {
+			if store, ok := d.Outbox.(common.OutboxDiscarder); ok {
+				if discardErr := store.Discard(ctx, message.ID, message.OccurredAt, discarded.Reason); discardErr != nil {
+					d.Log.Error("could not discard outbox message", "error", discardErr)
+					return
+				}
+				d.Metrics.OutboxEvents.WithLabelValues("discarded", message.Type).Inc()
+				d.Log.Info("outbox destination unavailable", "eventId", message.ID, "reason", discarded.Reason)
+				return
+			}
+		}
 		var deferred *common.DeferredError
 		if errors.As(err, &deferred) {
 			if deferErr := d.Outbox.Defer(ctx, message.ID, message.OccurredAt, deferred.Until); deferErr != nil {

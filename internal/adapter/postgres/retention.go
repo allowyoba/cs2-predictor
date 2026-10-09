@@ -43,7 +43,7 @@ func (r *RetentionRepository) DeleteProcessedUpdatesBefore(ctx context.Context, 
 // old: those are still owed to somebody.
 func (r *RetentionRepository) DeletePublishedOutboxBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	tag, err := executor(ctx, r.pool).Exec(ctx,
-		`DELETE FROM outbox_event WHERE published_at IS NOT NULL AND published_at < $1`, cutoff)
+		`DELETE FROM outbox_event WHERE coalesce(published_at, discarded_at) < $1`, cutoff)
 	if err != nil {
 		return 0, err
 	}
@@ -94,9 +94,9 @@ func (r *RetentionRepository) DeletePublishedOutboxExceeding(ctx context.Context
 	}
 	tag, err := executor(ctx, r.pool).Exec(ctx, `
 		DELETE FROM outbox_event
-		 WHERE published_at IS NOT NULL
-		   AND published_at < COALESCE(
-		     (SELECT published_at FROM outbox_event WHERE published_at IS NOT NULL ORDER BY published_at DESC OFFSET ($1 - 1) LIMIT 1),
+		 WHERE coalesce(published_at, discarded_at) IS NOT NULL
+		   AND coalesce(published_at, discarded_at) < COALESCE(
+		     (SELECT coalesce(published_at, discarded_at) FROM outbox_event WHERE coalesce(published_at, discarded_at) IS NOT NULL ORDER BY coalesce(published_at, discarded_at) DESC OFFSET ($1 - 1) LIMIT 1),
 		     '-infinity'::timestamptz)`, maxRows)
 	if err != nil {
 		return 0, err

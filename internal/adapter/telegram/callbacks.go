@@ -47,6 +47,7 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 		return h.alert(ctx, cb.ID, h.Texts.Get("menu.not_yours", settings.Locale))
 	}
 	ctx = withCallbackScope(ctx, scope)
+	h.touchMenu(ctx, settings.ChatID, cb.Message.MessageID)
 
 	answered, cbErr := h.routeCallback(ctx, cb, *settings, data)
 	finalErr := h.handleCommandError(ctx, *settings, nil, data, cbErr)

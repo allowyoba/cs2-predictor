@@ -11,20 +11,7 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// The team-follow flow: search a team by name, subscribe a chat to it, and
-// manage (list/unsubscribe from) whatever it already follows. This is the
-// active counterpart of screens_target_stats.go (which only ever reads
-// subscriptions already made) and of target_cross_sell_flow.go (which only
-// ever offers one reactively) — until this file, a chat's own admin had no
-// way to start a subscription in the first place.
-//
-// Player subscriptions are deliberately not offered here: subscription.
-// TargetPlayer exists in the domain and its persistence, but there is still
-// no player/roster concept anywhere in this codebase to search or pick
-// from (matches carry Teams only). Building a picker with nothing behind
-// it would be a fake feature, so only the team half of TargetKind gets a
-// menu entry; TargetPlayer stays reachable only via whatever created it
-// historically (nothing does, today).
+// Search, follow and manage a chat's team subscriptions.
 
 const maxTargetSearchResults = 20
 
@@ -71,7 +58,7 @@ func isTargetSearchReply(msg *Message, locale common.LocaleCode, texts *Texts) b
 	if msg == nil || msg.ReplyToMessage == nil || msg.ReplyToMessage.Text == nil {
 		return false
 	}
-	return strings.TrimSpace(*msg.ReplyToMessage.Text) == strings.TrimSpace(stripHTML(texts.Get("targets.search_prompt", locale)))
+	return matchesSearchPrompt(msg, locale, texts, "targets.search_prompt")
 }
 
 // searchTargets mirrors searchEvents: replies into msg.Chat (not necessarily
@@ -119,13 +106,15 @@ func (h *UpdateHandler) searchTargets(ctx context.Context, msg *Message, setting
 		}
 		rows = append(rows, []InlineButton{button(label, cbTargetSubscribe(t.ID))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:targets")})
+	rows = append(rows, []InlineButton{button(h.Texts.Get("targets.search_by_name", settings.Locale), "targets:search")}, []InlineButton{h.backButton(settings.Locale, "targets:browse:0")})
 
 	header := bold(escapeHTML(query))
 	body := header + "\n\n" + h.Texts.Get("targets.search_pick_prompt", settings.Locale)
 	if len(found) == 0 {
 		body = header + "\n\n" + h.Texts.Get("targets.search_empty", settings.Locale)
 	}
+	ctx = withCallbackScope(ctx, chatScope(settings.ChatID))
+	body = managedScreenContext(sendTarget(replyChatID, msg.MessageThreadID), settings, body)
 	return h.sendTextWithKeyboard(ctx, replyChatID, body, InlineKeyboard{InlineKeyboard: rows}, msg.MessageThreadID)
 }
 
@@ -134,7 +123,7 @@ func cbTargetSubscribe(teamID common.TeamID) string {
 }
 
 func cbTargetUnsubscribe(teamID string) string {
-	return "targets:unsub:" + teamID
+	return "targets:unsub:" + compactUUIDString(teamID)
 }
 
 // subscribeTarget creates (or reactivates) the chat's follow of one team.
@@ -169,10 +158,10 @@ func (h *UpdateHandler) subscribeTarget(ctx context.Context, cb *CallbackQuery, 
 
 	text := h.Texts.Get("targets.subscribed", settings.Locale, escapeHTML(team))
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("targets.follow_another", settings.Locale), "targets:search")},
+		{button(h.Texts.Get("targets.follow_another", settings.Locale), "targets:browse:0")},
 		{button(h.Texts.Get("targets.mine", settings.Locale), "targets:mine")},
 	}}
-	return false, h.respond(ctx, target, text, &kb)
+	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }
 
 // resolveTeamName looks a team up by id for its display name: the callback
@@ -253,6 +242,11 @@ func (h *UpdateHandler) unsubscribeTarget(ctx context.Context, cb *CallbackQuery
 	if h.Targets == nil {
 		return false, newValidationError("target subscriptions unavailable")
 	}
+	id, err := uuid.Parse(teamID)
+	if err != nil {
+		return false, newValidationError("invalid target id")
+	}
+	teamID = id.String()
 	if err := h.Targets.UnsubscribeTarget(ctx, settings.ChatID, subscription.TargetTeam, teamID); err != nil {
 		return false, err
 	}
