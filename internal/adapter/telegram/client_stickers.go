@@ -55,14 +55,13 @@ func (c *Client) CreateCustomEmojiSet(ctx context.Context, userID int64, name, t
 	if err != nil {
 		return &APIError{Method: "createNewStickerSet", Message: "encode createNewStickerSet payload failed"}
 	}
-	_, err = c.callMultipart(ctx, "createNewStickerSet", map[string]string{
+	return c.callMultipart(ctx, "createNewStickerSet", map[string]string{
 		"user_id":      strconv.FormatInt(userID, 10),
 		"name":         name,
 		"title":        title,
 		"sticker_type": "custom_emoji",
 		"stickers":     string(stickers),
 	}, "emoji", png)
-	return err
 }
 
 // AddCustomEmojiToSet appends one emoji to a set this bot created.
@@ -73,12 +72,11 @@ func (c *Client) AddCustomEmojiToSet(ctx context.Context, userID int64, name str
 	if err != nil {
 		return &APIError{Method: "addStickerToSet", Message: "encode addStickerToSet payload failed"}
 	}
-	_, err = c.callMultipart(ctx, "addStickerToSet", map[string]string{
+	return c.callMultipart(ctx, "addStickerToSet", map[string]string{
 		"user_id": strconv.FormatInt(userID, 10),
 		"name":    name,
 		"sticker": string(sticker),
 	}, "emoji", png)
-	return err
 }
 
 // GetStickerSet reads a set back. Telegram's answer to an upload carries no
@@ -107,14 +105,15 @@ func (e *APIError) IsStickerSetFull() bool {
 	return e.isDescriptionContains("stickers_too_much", "too many stickers", "sticker set is full")
 }
 
-// callMultipart sends fields plus one file part and returns the raw result,
-// with the same token-free error contract as doCall.
-func (c *Client) callMultipart(ctx context.Context, method string, fields map[string]string, fileField string, file []byte) (json.RawMessage, error) {
+// callMultipart sends fields plus one file part, with the same token-free
+// error contract as doCall. Both methods that use it answer with a bare
+// true, so there is no result to hand back.
+func (c *Client) callMultipart(ctx context.Context, method string, fields map[string]string, fileField string, file []byte) error {
 	if err := c.limiter.wait(ctx, 0); err != nil {
-		return nil, err
+		return err
 	}
 	if strings.TrimSpace(c.config.Token) == "" {
-		return nil, &APIError{Method: method, Message: "telegram token is not configured"}
+		return &APIError{Method: method, Message: "telegram token is not configured"}
 	}
 
 	var body bytes.Buffer
@@ -122,18 +121,18 @@ func (c *Client) callMultipart(ctx context.Context, method string, fields map[st
 	encodeErr := &APIError{Method: method, Message: fmt.Sprintf("encode %s form failed", method)}
 	for k, v := range fields {
 		if err := w.WriteField(k, v); err != nil {
-			return nil, encodeErr
+			return encodeErr
 		}
 	}
 	part, err := w.CreateFormFile(fileField, fileField+".png")
 	if err != nil {
-		return nil, encodeErr
+		return encodeErr
 	}
 	if _, err := part.Write(file); err != nil {
-		return nil, encodeErr
+		return encodeErr
 	}
 	if err := w.Close(); err != nil {
-		return nil, encodeErr
+		return encodeErr
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, doCallTimeout)
@@ -141,31 +140,31 @@ func (c *Client) callMultipart(ctx context.Context, method string, fields map[st
 	url := fmt.Sprintf("%s/bot%s/%s", c.config.BaseURL, c.config.Token, method)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, &body)
 	if err != nil {
-		return nil, &APIError{Method: method, Message: fmt.Sprintf("build %s request failed", method)}
+		return &APIError{Method: method, Message: fmt.Sprintf("build %s request failed", method)}
 	}
 	req.Header.Set("Content-Type", w.FormDataContentType())
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		// Never include err.Error(): it can contain the URL, and the URL the token.
-		return nil, &APIError{Method: method, Message: fmt.Sprintf("telegram %s request failed", method)}
+		return &APIError{Method: method, Message: fmt.Sprintf("telegram %s request failed", method)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil || len(respBody) == 0 {
-		return nil, &APIError{Method: method, Message: fmt.Sprintf("empty response from %s", method)}
+		return &APIError{Method: method, Message: fmt.Sprintf("empty response from %s", method)}
 	}
 	var envelope apiEnvelope
 	if err := json.Unmarshal(respBody, &envelope); err != nil {
-		return nil, &APIError{Method: method, Message: fmt.Sprintf("telegram %s returned an unparseable response", method)}
+		return &APIError{Method: method, Message: fmt.Sprintf("telegram %s returned an unparseable response", method)}
 	}
 	if !envelope.OK {
 		apiErr := &APIError{Method: method, Message: fmt.Sprintf("telegram %s failed: %s", method, envelope.Description), ErrorCode: envelope.ErrorCode}
 		if envelope.Parameters != nil {
 			apiErr.RetryAfter = envelope.Parameters.RetryAfter
 		}
-		return nil, apiErr
+		return apiErr
 	}
-	return envelope.Result, nil
+	return nil
 }
