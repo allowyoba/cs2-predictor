@@ -32,11 +32,12 @@ var ErrInitDataInvalid = errors.New("invalid init data")
 
 // InitDataUser is the person Telegram says opened the app.
 type InitDataUser struct {
-	ID        int64  `json:"id"`
-	FirstName string `json:"first_name"`
-	LastName  string `json:"last_name"`
-	Username  string `json:"username"`
-	PhotoURL  string `json:"photo_url"`
+	LanguageCode string `json:"language_code"`
+	ID           int64  `json:"id"`
+	FirstName    string `json:"first_name"`
+	LastName     string `json:"last_name"`
+	Username     string `json:"username"`
+	PhotoURL     string `json:"photo_url"`
 }
 
 // InitDataMaxAge bounds how long one launch stays usable. Long enough that
@@ -115,6 +116,7 @@ func initDataFromRequest(header, query string) string {
 type authenticatedUser struct {
 	ID      common.UserID
 	Profile InitDataUser
+	Locale  common.LocaleCode
 }
 
 // describeForLog renders the user for a log line without repeating

@@ -8,6 +8,9 @@
   'use strict';
 
   const tg = window.Telegram?.WebApp;
+  const i18n = window.PredictorI18n;
+  const t = (key, ...args) => i18n.t(key, ...args);
+  i18n.setLocale(tg?.initDataUnsafe?.user?.language_code || 'RU');
 
   /** Telegram's own chrome: colours, expansion, and the platform back button. */
   function initTelegram() {
@@ -40,7 +43,7 @@
    * scoreline are worth different numbers of points, and showing both as
    * a plain tick hides the harder one on the screen that lists it.
    */
-  const RESULT_TEXT = { exact: '🎯 Точный счёт', correct: '✓ Верно', wrong: '× Ошибка' };
+  const RESULT_TEXT = { get exact() { return t('ui.exact_score'); }, get correct() { return t('ui.correct'); }, get wrong() { return t('ui.incorrect'); } };
 
   /** resultOf names which of the three a row is. */
   function resultOf(entry) {
@@ -97,6 +100,7 @@
     }
     try {
       const response = await fetch(`${API_BASE}${path}`, options);
+      if (signed && response.headers.get('Content-Language')) i18n.setLocale(response.headers.get('Content-Language'));
       if (response.status === 401) throw new UnauthenticatedError();
       if (response.status === 403) throw new ForbiddenError(await response.json().catch(() => ({})));
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -212,7 +216,7 @@
       el('span', 'vs', 'vs'), teamMark(game, entry.second_team), el('strong', null, entry.second_team));
     const meta = el('div', 'match-meta');
     meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
-      el('span', null, new Date(entry.played_at).toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' })));
+      el('span', null, new Date(entry.played_at).toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' })));
     main.append(teams, meta);
 
     const result = el('div', `match-result ${entry.correct ? 'correct' : 'wrong'}`);
@@ -293,7 +297,7 @@
     }
     const summary = data.summary || {};
     setText('#accuracyValue', summary.accuracy ?? 0);
-    setText('#accuracySub', `${summary.correct ?? 0} верных из ${summary.predictions ?? 0} прогнозов`);
+    setText('#accuracySub', t('ui.correct_out_of_predictions', summary.correct ?? 0, summary.predictions ?? 0));
     setText('#sampleValue', summary.predictions ?? 0);
     setText('#streakValue', data.form?.current_streak ?? 0);
     setText('#bestStreakValue', data.form?.best_streak ?? 0);
@@ -312,8 +316,8 @@
     }
     const trend = data.trend;
     setText('#trendValue', trend
-      ? `${trend.delta_pp > 0 ? '↗ +' : trend.delta_pp < 0 ? '↘ −' : '→ '}${Math.abs(trend.delta_pp)} п.п.`
-      : '— недостаточно данных');
+      ? t('ui.pp', trend.delta_pp > 0 ? '↗ +' : trend.delta_pp < 0 ? '↘ −' : '→ ', Math.abs(trend.delta_pp))
+      : t('ui.not_enough_data'));
     renderGameRail(data.games || []);
     renderAnalytics(data);
     renderAchievements(data);
@@ -333,10 +337,10 @@
 
     setText('#analyticsGameLabel', scope.game && games.length
       ? gameLabel(games[0].game)
-      : (all.length ? 'все игры' : '—'));
+      : (all.length ? t('ui.all_games') : '—'));
     setText('#analyticsGameCount', games.length || '—');
     const total = games.reduce((sum, g) => sum + g.predictions, 0);
-    setText('#analyticsCoverage', total ? `${total} прогнозов` : 'нет данных');
+    setText('#analyticsCoverage', total ? t('ui.predictions', total) : t('ui.no_data'));
 
     // Comparing disciplines needs two of them. With one — or with one
     // selected — "strongest" and "weakest" name the same thing twice and
@@ -352,15 +356,15 @@
       const best = ranked[0];
       const worst = ranked.length > 1 ? ranked[ranked.length - 1] : null;
       setText('#analyticsBest', best ? gameLabel(best.game) : '—');
-      setText('#analyticsBestNote', best ? `${percentText(best.accuracy)} на ${best.predictions}` : `нужно ${MIN_SEGMENT_SAMPLE}+ прогнозов`);
+      setText('#analyticsBestNote', best ? t('ui.from', percentText(best.accuracy), best.predictions) : t('ui.needs_predictions', MIN_SEGMENT_SAMPLE));
       setText('#analyticsWorst', worst ? gameLabel(worst.game) : '—');
-      setText('#analyticsWorstNote', worst ? `${percentText(worst.accuracy)} на ${worst.predictions}` : 'пока не с чем сравнивать');
+      setText('#analyticsWorstNote', worst ? t('ui.from', percentText(worst.accuracy), worst.predictions) : t('ui.nothing_to_compare_yet'));
     }
 
     const gamesRoot = document.querySelector('#analyticsGames');
     if (gamesRoot) {
       gamesRoot.replaceChildren(...games.map(gameSegmentRow));
-      if (!games.length) gamesRoot.replaceChildren(emptyLine('Пока нет завершённых прогнозов.'));
+      if (!games.length) gamesRoot.replaceChildren(emptyLine(t('ui.no_settled_predictions_yet')));
     }
 
     renderScatter(data.teams || []);
@@ -380,14 +384,14 @@
     const root = document.querySelector(selector);
     if (!root) return;
     if (!teams.length) {
-      root.replaceChildren(emptyLine(`Команда появится здесь, когда прогнозов по ней станет достаточно (от ${MIN_TEAM_SAMPLE}).`));
+      root.replaceChildren(emptyLine(t('ui.the_team_will_appear_once_you_have_enough_predictions_for_it_at_least', MIN_TEAM_SAMPLE)));
       return;
     }
     root.replaceChildren(...teams.map((team, index) => {
       const row = el('div', 'team-row' + (team.accuracy < 50 ? ' low' : ''));
       row.append(el('span', 'rank-num', String(index + 1).padStart(2, '0')), teamMark(currentGame, team.team));
       const copy = el('div', 'team-copy');
-      copy.append(el('strong', null, team.team), el('small', null, `${team.predictions} прогнозов`));
+      copy.append(el('strong', null, team.team), el('small', null, t('ui.predictions', team.predictions)));
       row.append(copy, el('em', null, percentText(team.accuracy)));
       return row;
     }));
@@ -400,28 +404,28 @@
   // stage, what the wrong calls had in common, the shape of somebody's
   // reading, and how strong the other side was.
 
-  const STAGE_LABELS = { group: 'Группа', playoff: 'Плей-офф', qualifier: 'Квалификация' };
+  const STAGE_LABELS = { get group() { return t('ui.group_stage'); }, get playoff() { return t('ui.playoffs'); }, get qualifier() { return t('ui.qualifier'); } };
   const MISTAKE_LABELS = {
-    even: 'Равный по рейтингу матч',
-    upset_pick: 'Ставка на андердога',
+    get even() { return t('ui.evenly_ranked_match'); },
+    get upset_pick() { return t('ui.underdog_pick'); },
     bo1: 'BO1',
-    playoff: 'Плей-офф',
-    top_tier: 'Топовый турнир',
-    unfamiliar: 'Команда, которую вы почти не знаете',
+    get playoff() { return t('ui.playoffs'); },
+    get top_tier() { return t('ui.top_tier_tournament'); },
+    get unfamiliar() { return t('ui.team_with_little_prediction_history'); },
   };
   const OPPONENT_LABELS = {
-    heavy_favourite: 'Явный фаворит',
-    favourite: 'Фаворит',
-    even: 'Равные',
-    underdog: 'Андердог',
-    heavy_underdog: 'Явный андердог',
+    get heavy_favourite() { return t('ui.strong_favourite'); },
+    get favourite() { return t('ui.favourite'); },
+    get even() { return t('ui.even'); },
+    get underdog() { return t('ui.underdog'); },
+    get heavy_underdog() { return t('ui.strong_underdog'); },
   };
   const OPPONENT_ORDER = ['heavy_favourite', 'favourite', 'even', 'underdog', 'heavy_underdog'];
   const AXIS_LABELS = {
-    consistency: 'Стабильность',
-    upset_reading: 'Чтение андердогов',
-    big_matches: 'Большие матчи',
-    multi_game: 'Несколько игр',
+    get consistency() { return t('ui.consistency'); },
+    get upset_reading() { return t('ui.reading_underdogs'); },
+    get big_matches() { return t('ui.big_matches'); },
+    get multi_game() { return t('ui.multiple_games'); },
   };
 
   async function loadSegments() {
@@ -472,7 +476,7 @@
           continue;
         }
         const box = el('b', 'heat-cell lvl-' + heatLevel(cell.delta_pp), percentText(cell.accuracy));
-        box.title = `${format} · ${STAGE_LABELS[cell.stage] || cell.stage}: ${cell.accuracy}% на ${cell.predictions}, ${cell.delta_pp >= 0 ? '+' : '−'}${Math.abs(cell.delta_pp)} п.п. к среднему`;
+        box.title = t('ui.from_pp_against_your_average', format, STAGE_LABELS[cell.stage] || cell.stage, cell.accuracy, cell.predictions, cell.delta_pp >= 0 ? '+' : '−', Math.abs(cell.delta_pp));
         grid.append(box);
       }
     }
@@ -502,7 +506,7 @@
     }
     card.hidden = false;
     if (total) {
-      total.textContent = `${body.mistake_total} ${plural(body.mistake_total, 'ошибка', 'ошибки', 'ошибок')}`;
+      total.textContent = `${body.mistake_total} ${plural(body.mistake_total, t('ui.error'), t('ui.errors'), t('ui.errors_2'))}`;
     }
     const widest = Math.max(...rows.map((r) => r.count), 1);
     root.replaceChildren(...rows.map((row) => {
@@ -532,7 +536,7 @@
     // slice of the record. A chart that quietly answers about a quarter of
     // the data is a chart that misleads.
     if (coverage) {
-      coverage.textContent = `${body.ranked} из ${body.total}`;
+      coverage.textContent = t('ui.of', body.ranked, body.total);
     }
     const ordered = OPPONENT_ORDER.map((key) => rows.find((r) => r.key === key)).filter(Boolean);
     root.replaceChildren(...ordered.map((row) => {
@@ -566,7 +570,7 @@
       track.append(bar);
       // A thin axis shows why rather than a number nobody should read.
       line.append(track, el('b', null, axis.meaningful ? String(axis.score) : '—'),
-        el('small', null, axis.meaningful ? `n=${axis.sample}` : 'мало данных'));
+        el('small', null, axis.meaningful ? `n=${axis.sample}` : t('ui.too_little_data')));
       return line;
     }));
   }
@@ -582,7 +586,7 @@
     if (!root) return;
     const points = (teams || []).filter((t) => t.predictions > 0);
     if (points.length < MIN_SCATTER_POINTS) {
-      root.replaceChildren(emptyLine(`Появится, когда наберётся ${MIN_SCATTER_POINTS}+ команд с достаточной историей.`));
+      root.replaceChildren(emptyLine(t('ui.appears_once_teams_have_enough_prediction_history', MIN_SCATTER_POINTS)));
       return;
     }
 
@@ -603,7 +607,7 @@
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', 'Точность команд против числа прогнозов по ним');
+    svg.setAttribute('aria-label', t('ui.team_accuracy_against_prediction_count'));
 
     // The 50% line is the only reference that means anything here: above
     // it a call is better than a coin, below it worse.
@@ -626,7 +630,7 @@
         r: solid ? 5 : 3.5,
         class: 'scatter-dot' + (solid ? '' : ' thin') + (point.accuracy >= 50 ? '' : ' low'),
       });
-      dot.append(node('title', {}, `${point.team}: ${point.accuracy}% на ${point.predictions} ${plural(point.predictions, 'прогнозе', 'прогнозах', 'прогнозах')}`));
+      dot.append(node('title', {}, t('ui.from_2', point.team, point.accuracy, point.predictions, plural(point.predictions, t('ui.prediction'), t('ui.predictions_2'), t('ui.predictions_2')))));
       svg.append(dot);
     }
     root.replaceChildren(svg);
@@ -661,11 +665,11 @@
       track.append(el('i', 'bias-axis'), bar);
 
       const value = el('div', 'bias-value ' + (entry.bias_pp >= 0 ? 'over' : 'under'));
-      value.append(el('b', null, `${entry.bias_pp >= 0 ? '+' : '−'}${Math.abs(entry.bias_pp)} п.п.`),
-        el('small', null, `вы ${entry.pick_rate}% · они ${entry.win_rate}%`));
+      value.append(el('b', null, t('ui.pp', entry.bias_pp >= 0 ? '+' : '−', Math.abs(entry.bias_pp))),
+        el('small', null, t('ui.you_they', entry.pick_rate, entry.win_rate)));
 
       row.append(name, track, value);
-      row.title = `${entry.team}: выбираете в ${entry.pick_rate}% матчей, выигрывают ${entry.win_rate}%, ваша точность ${entry.accuracy}% на ${entry.matches}`;
+      row.title = t('ui.picked_in_of_matches_won_your_accuracy_from', entry.team, entry.pick_rate, entry.win_rate, entry.accuracy, entry.matches);
       return row;
     }));
   }
@@ -702,7 +706,7 @@
       const trend = game.trend;
       const delta = trend ? trend.delta_pp : 0;
       cell.append(el('small', trend ? (delta >= 0 ? 'positive-text' : 'negative-text') : 'muted',
-        trend ? `${delta >= 0 ? '+' : '−'}${Math.abs(delta)} п.п.` : `${game.predictions} ${plural(game.predictions, 'прогноз', 'прогноза', 'прогнозов')}`));
+        trend ? t('ui.pp', delta >= 0 ? '+' : '−', Math.abs(delta)) : `${game.predictions} ${plural(game.predictions, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4'))}`));
       return cell;
     }));
   }
@@ -757,7 +761,7 @@
       const copy = el('div');
       const title = el('strong', null, row.event);
       copy.append(title);
-      copy.append(el('small', null, `${row.total} ${plural(row.total, 'прогноз', 'прогноза', 'прогнозов')}${row.tier ? ' · ' + tierLabel(row.tier) : ''}`));
+      copy.append(el('small', null, `${row.total} ${plural(row.total, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4'))}${row.tier ? ' · ' + tierLabel(row.tier) : ''}`));
       const delta = row.accuracy - overall;
       line.append(copy, el('b', null, percentText(row.accuracy)),
         el('em', delta >= 0 ? 'positive-text' : 'negative-text', `${delta >= 0 ? '+' : '−'}${Math.abs(delta)}`));
@@ -822,7 +826,7 @@
       const button = el('button', 'window-chip' + (size === rollingWindow ? ' active' : ''), String(size));
       button.setAttribute('aria-pressed', String(size === rollingWindow));
       button.disabled = !ok;
-      if (!ok) button.title = `Нужно больше прогнозов: окно в ${size} пока покрывает всю историю целиком.`;
+      if (!ok) button.title = t('ui.more_predictions_needed_a_window_of_still_covers_your_entire_history', size);
       button.addEventListener('click', () => {
         if (!ok) return;
         rollingWindow = size;
@@ -836,7 +840,7 @@
     // and shorter prefix — which would draw a wild line out of two
     // predictions and call it form.
     if (ordered.length < MIN_ROLLING_SAMPLE) {
-      chart.replaceChildren(emptyLine(`Нужно хотя бы ${MIN_ROLLING_SAMPLE} завершённых прогнозов, чтобы линия что-то значила.`));
+      chart.replaceChildren(emptyLine(t('ui.at_least_settled_predictions_are_needed_for_a_useful_chart', MIN_ROLLING_SAMPLE)));
       legend.replaceChildren();
       return;
     }
@@ -859,10 +863,10 @@
     const earliest = series[0];
     const delta = latest - earliest;
     legend.replaceChildren(
-      legendItem('accent', `${latest}% сейчас`),
-      legendItem('muted', `${overall}% за всё время`),
+      legendItem('accent', t('ui.now', latest)),
+      legendItem('muted', t('ui.all_time', overall)),
       legendItem(delta >= 0 ? 'up' : 'down',
-        `${delta >= 0 ? '+' : '−'}${Math.abs(delta)} п.п. за ${series.length} ${plural(series.length, 'прогноз', 'прогноза', 'прогнозов')}`),
+        t('ui.pp_over', delta >= 0 ? '+' : '−', Math.abs(delta), series.length, plural(series.length, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4')))),
     );
   }
 
@@ -874,10 +878,11 @@
   const MIN_ROLLING_POINTS = 5;
 
   /**
-   * plural picks the Russian form. "1 прогнозов" is the kind of wrong that
+   * plural picks the current language's count form. "1 прогнозов" is the kind of wrong that
    * makes a careful screen look machine-made.
    */
   function plural(n, one, few, many) {
+    if (i18n.locale === 'EN') return n === 1 ? one : many;
     const mod100 = n % 100;
     if (mod100 >= 11 && mod100 <= 14) return many;
     switch (n % 10) {
@@ -911,7 +916,7 @@
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.setAttribute('preserveAspectRatio', 'none');
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', `Скользящая точность: сейчас ${series[series.length - 1]}%, в среднем ${overall}%`);
+    svg.setAttribute('aria-label', t('ui.rolling_accuracy_now_on_average', series[series.length - 1], overall));
 
     const node = (name, attrs) => {
       const n = document.createElementNS('http://www.w3.org/2000/svg', name);
@@ -942,19 +947,19 @@
     if (!root) return;
     const tail = ordered.slice(-STREAK_TIMELINE_LENGTH);
     if (tail.length === 0) {
-      root.replaceChildren(emptyLine('Здесь появится последовательность ваших результатов.'));
+      root.replaceChildren(emptyLine(t('ui.your_sequence_of_results_will_appear_here')));
       return;
     }
     root.replaceChildren(...tail.map((entry) => {
       const mark = el('i', 'streak-mark ' + (entry.correct ? 'won' : 'lost'));
-      const when = new Date(entry.played_at).toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' });
-      mark.title = `${when}: ${entry.first_team} — ${entry.second_team}, ${entry.correct ? 'верно' : 'ошибка'}`;
+      const when = new Date(entry.played_at).toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' });
+      mark.title = `${when}: ${entry.first_team} — ${entry.second_team}, ${entry.correct ? t('ui.correct_2') : t('ui.error')}`;
       return mark;
     }));
 
     let run = 0;
     for (let i = tail.length - 1; i >= 0 && tail[i].correct; i -= 1) run += 1;
-    if (summary) summary.textContent = run > 0 ? `${run} подряд` : 'серия прервана';
+    if (summary) summary.textContent = run > 0 ? t('ui.in_a_row', run) : t('ui.streak_ended');
   }
 
   const STREAK_TIMELINE_LENGTH = 30;
@@ -979,7 +984,7 @@
       byDay.set(key, cell);
     }
     if (byDay.size === 0) {
-      root.replaceChildren(emptyLine('Появится, когда наберётся история по дням.'));
+      root.replaceChildren(emptyLine(t('ui.appears_once_you_have_results_across_several_days')));
       return;
     }
 
@@ -993,16 +998,16 @@
     }
     root.replaceChildren(...days.map(({ key, day, cell }) => {
       const square = el('i', 'cal-cell lvl-' + calendarLevel(cell));
-      const label = day.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' });
+      const label = day.toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' });
       square.title = cell
-        ? `${label}: ${cell.correct} из ${cell.total}`
-        : `${label}: прогнозов не было`;
+        ? t('ui.of_2', label, cell.correct, cell.total)
+        : t('ui.no_predictions', label);
       square.dataset.day = key;
       return square;
     }));
     const active = days.filter((d) => d.cell).length;
     if (summary) {
-      summary.textContent = `${active} ${plural(active, 'день', 'дня', 'дней')} с прогнозами за ${CALENDAR_DAYS}`;
+      summary.textContent = t('ui.with_predictions_in', active, plural(active, t('ui.day'), t('ui.days'), t('ui.days_2')), CALENDAR_DAYS);
     }
   }
 
@@ -1035,7 +1040,7 @@
     } catch (error) {
       if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
       console.warn('active predictions unavailable', error);
-      root.replaceChildren(failedLine(describeFailure(error, 'активные прогнозы'), loadActive));
+      root.replaceChildren(failedLine(describeFailure(error, t('ui.active_predictions')), loadActive));
     }
   }
 
@@ -1043,7 +1048,7 @@
     const root = document.querySelector('#activeList');
     if (!root) return;
     if (entries.length === 0) {
-      root.replaceChildren(emptyLine('Нет прогнозов в ожидании — они появятся, когда вы ответите на опрос.'));
+      root.replaceChildren(emptyLine(t('ui.no_predictions_waiting_for_a_result_answer_a_poll_to_add_one')));
       return;
     }
     root.replaceChildren(...entries.map(activeRow));
@@ -1059,15 +1064,15 @@
 
     const meta = el('div', 'match-meta');
     meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
-      el('span', null, entry.live ? 'идёт сейчас' : startsAtText(entry.starts_at)));
+      el('span', null, entry.live ? t('ui.live_now') : startsAtText(entry.starts_at)));
     main.append(teams, meta);
 
     const side = el('div', 'match-result pending');
-    side.append(el('strong', null, entry.predicted), el('span', null, 'ваш прогноз'));
+    side.append(el('strong', null, entry.predicted), el('span', null, t('ui.your_prediction')));
     // The broadcast, when there is one: the single most useful thing to
     // offer somebody looking at a match they have money on.
     if (entry.stream) {
-      const watch = el('a', 'stream-link', 'Смотреть');
+      const watch = el('a', 'stream-link', t('ui.watch'));
       watch.href = entry.stream;
       watch.target = '_blank';
       watch.rel = 'noopener noreferrer';
@@ -1079,13 +1084,13 @@
 
   /** startsAtText says when, or says that nobody has published a time. */
   function startsAtText(value) {
-    if (!value) return 'время уточняется';
+    if (!value) return t('ui.time_to_be_confirmed');
     const at = new Date(value);
     const today = new Date();
     const sameDay = at.toDateString() === today.toDateString();
-    const time = at.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-    if (sameDay) return `сегодня ${time}`;
-    return `${at.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' })} ${time}`;
+    const time = at.toLocaleTimeString(i18n.tag, { hour: '2-digit', minute: '2-digit' });
+    if (sameDay) return t('ui.today', time);
+    return `${at.toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' })} ${time}`;
   }
 
   // --- chats -------------------------------------------------------------
@@ -1099,7 +1104,7 @@
       renderMedals(body.medals || []);
     } catch (error) {
       if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
-      root.replaceChildren(failedLine(describeFailure(error, 'статистику по чатам'), loadChats));
+      root.replaceChildren(failedLine(describeFailure(error, t('ui.chat_statistics')), loadChats));
     }
   }
 
@@ -1110,15 +1115,15 @@
    * remembers winning.
    */
   const PLACE_ICON = { 1: '🥇', 2: '🥈', 3: '🥉' };
-  const PLACE_NAME = { 1: '1 место', 2: '2 место', 3: '3 место' };
+  const PLACE_NAME = { get 1() { return t('ui.1st_place'); }, get 2() { return t('ui.2nd_place'); }, get 3() { return t('ui.3rd_place'); } };
 
   function renderMedals(medals) {
     const root = document.querySelector('#medalList');
     if (!root) return;
     if (medals.length === 0) {
       root.replaceChildren(emptyLine(scopeIsNarrowed()
-        ? 'В выбранной дисциплине и чате медалей пока нет.'
-        : 'Медали появятся, когда в чате завершится турнир с вашими прогнозами.'));
+        ? t('ui.no_medals_in_the_selected_game_and_chat_yet')
+        : t('ui.medals_appear_when_a_chat_tournament_with_your_predictions_finishes')));
       return;
     }
     root.replaceChildren(...medals.map((medal) => {
@@ -1126,7 +1131,7 @@
       row.append(el('div', 'medal-badge', PLACE_ICON[medal.place] || '🏅'));
       const copy = el('div');
       copy.append(el('strong', null, medal.event),
-        el('small', null, `${PLACE_NAME[medal.place] || 'призовое место'} · ${medal.chat} · ${gameLabel(medal.game)}`));
+        el('small', null, `${PLACE_NAME[medal.place] || t('ui.medal_place')} · ${medal.chat} · ${gameLabel(medal.game)}`));
       row.append(copy, el('time', 'medal-when', medalDate(medal.awarded_at)));
       return row;
     }));
@@ -1135,7 +1140,7 @@
   function medalDate(value) {
     const at = new Date(value);
     if (Number.isNaN(at.getTime())) return '';
-    return at.toLocaleDateString('ru-RU', { month: 'short', year: 'numeric' });
+    return at.toLocaleDateString(i18n.tag, { month: 'short', year: 'numeric' });
   }
 
   function renderChats(chats) {
@@ -1144,8 +1149,8 @@
     if (chats.length === 0) {
       chatMedalTotal = 0;
       root.replaceChildren(emptyLine(scopeIsNarrowed()
-        ? 'В выбранном фильтре завершённых прогнозов пока нет.'
-        : 'Здесь появятся ваши чаты, как только в них завершатся прогнозы.'));
+        ? t('ui.no_settled_predictions_match_this_filter_yet')
+        : t('ui.your_chats_appear_here_once_they_have_settled_predictions')));
       return;
     }
     chatMedalTotal = chats.reduce((sum, c) => sum + c.gold + c.silver + c.bronze, 0);
@@ -1154,7 +1159,7 @@
       const row = el('article', 'chat-row');
       const copy = el('div', 'chat-copy');
       copy.append(el('strong', null, chat.chat),
-        el('small', null, `${chat.predictions} прогнозов · ${percentText(chat.accuracy)} · ${chat.points} очков`));
+        el('small', null, t('ui.predictions_points', chat.predictions, percentText(chat.accuracy), chat.points)));
       row.append(copy);
       const medals = el('div', 'medal-row');
       // Only the medals won: a row of zeroes reads as a scoreboard
@@ -1162,7 +1167,7 @@
       for (const [icon, count] of [['🥇', chat.gold], ['🥈', chat.silver], ['🥉', chat.bronze]]) {
         if (count > 0) medals.append(el('span', 'medal', `${icon} ${count}`));
       }
-      if (!medals.childNodes.length) medals.append(el('span', 'medal muted', 'без медалей'));
+      if (!medals.childNodes.length) medals.append(el('span', 'medal muted', t('ui.no_medals')));
       row.append(medals);
       return row;
     }));
@@ -1179,16 +1184,16 @@
    * see what to aim for next.
    */
   const ACHIEVEMENTS = [
-    { title: 'Первый прогноз', rule: 'Сделать первый завершённый прогноз', goal: 1, of: (s) => s.summary.predictions },
-    { title: 'Полсотни', rule: '50 прогнозов', goal: 50, of: (s) => s.summary.predictions },
-    { title: 'Сотня верных', rule: '100 верных прогнозов', goal: 100, of: (s) => s.summary.correct },
-    { title: 'Снайпер', rule: '25 угаданных точных счётов', goal: 25, of: (s) => s.summary.exact },
-    { title: 'Серия', rule: '5 верных подряд', goal: 5, of: (s) => s.form.best_streak },
-    { title: 'Длинная серия', rule: '10 верных подряд', goal: 10, of: (s) => s.form.best_streak },
-    { title: 'Мультигейм', rule: '≥65% в двух дисциплинах при 25+ прогнозах', goal: 2, of: (s) => s.strongGames },
-    { title: 'Турнирный стаж', rule: 'Прогнозы в 10 турнирах', goal: 10, of: (s) => s.summary.tournaments },
-    { title: 'Медалист', rule: 'Призовое место в турнире чата', goal: 1, of: (s) => s.medals },
-    { title: 'Коллекция', rule: '5 призовых мест', goal: 5, of: (s) => s.medals },
+    { get title() { return t('ui.first_prediction'); }, get rule() { return t('ui.make_your_first_settled_prediction'); }, goal: 1, of: (s) => s.summary.predictions },
+    { get title() { return t('ui.half_a_hundred'); }, get rule() { return t('ui.50_predictions'); }, goal: 50, of: (s) => s.summary.predictions },
+    { get title() { return t('ui.a_hundred_correct'); }, get rule() { return t('ui.100_correct_predictions'); }, goal: 100, of: (s) => s.summary.correct },
+    { get title() { return t('ui.sharpshooter'); }, get rule() { return t('ui.25_exact_scores'); }, goal: 25, of: (s) => s.summary.exact },
+    { get title() { return t('ui.streak'); }, get rule() { return t('ui.5_correct_in_a_row'); }, goal: 5, of: (s) => s.form.best_streak },
+    { get title() { return t('ui.long_streak'); }, get rule() { return t('ui.10_correct_in_a_row'); }, goal: 10, of: (s) => s.form.best_streak },
+    { get title() { return t('ui.multigame'); }, get rule() { return t('ui.65_in_two_games_with_25_predictions_each'); }, goal: 2, of: (s) => s.strongGames },
+    { get title() { return t('ui.tournament_experience'); }, get rule() { return t('ui.predictions_in_10_tournaments'); }, goal: 10, of: (s) => s.summary.tournaments },
+    { get title() { return t('ui.medallist'); }, get rule() { return t('ui.a_medal_place_in_a_chat_tournament'); }, goal: 1, of: (s) => s.medals },
+    { get title() { return t('ui.collection'); }, get rule() { return t('ui.5_medal_places'); }, goal: 5, of: (s) => s.medals },
   ];
 
   /** achievementInputs reduces everything loaded so far to the few numbers
@@ -1231,8 +1236,8 @@
     // screen shows, filtered once, on the way here.
     if (recentEntries.length === 0) {
       root.replaceChildren(emptyLine(scopeIsNarrowed()
-        ? 'В выбранной дисциплине и чате завершённых прогнозов пока нет.'
-        : 'Здесь появятся ваши прогнозы после первых завершённых матчей.'));
+        ? t('ui.no_settled_predictions_in_the_selected_game_and_chat_yet')
+        : t('ui.your_predictions_appear_here_after_the_first_finished_matches')));
       return;
     }
     root.replaceChildren(...recentEntries.slice(0, RECENT_ON_DASHBOARD).map(matchRow));
@@ -1248,9 +1253,9 @@
     const items = achievementsFor(data);
     const earned = items.filter((item) => item.value >= item.goal).length;
     summary.replaceChildren(
-      summaryTile(String(earned), 'получено'),
-      summaryTile(String(items.length - earned), 'в работе'),
-      summaryTile(percentText(Math.round((earned / items.length) * 100)), 'каталога'),
+      summaryTile(String(earned), t('ui.earned')),
+      summaryTile(String(items.length - earned), t('ui.in_progress')),
+      summaryTile(percentText(Math.round((earned / items.length) * 100)), t('ui.in_the_catalogue')),
     );
 
     list.replaceChildren(...items.map((item) => {
@@ -1261,7 +1266,7 @@
       const body = el('div');
       const head = el('div', 'achievement-head');
       head.append(el('strong', null, item.title),
-        el('span', null, done ? 'получено' : `${Math.min(item.value, item.goal)} из ${item.goal}`));
+        el('span', null, done ? t('ui.earned') : t('ui.of', Math.min(item.value, item.goal), item.goal)));
       const bar = el('div', 'progress');
       const fill = el('i');
       fill.style.width = `${Math.min(100, Math.round((item.value / item.goal) * 100))}%`;
@@ -1288,17 +1293,17 @@
     setText('#profileAvatar', initial);
     setText('#profilePill', initial);
     setText('#profileSubtitle', summary.predictions
-      ? `${summary.predictions} прогнозов в ${summary.tournaments} турнирах`
-      : 'Здесь появится ваш профиль после первых прогнозов');
+      ? t('ui.predictions_across_tournaments', summary.predictions, summary.tournaments)
+      : t('ui.your_profile_appears_after_your_first_predictions'));
 
     const form = data.form || {};
     const kpis = document.querySelector('#profileKpis');
     if (kpis) {
       kpis.replaceChildren(
-        kpiTile('ВСЕГО', String(summary.predictions || 0), 'прогнозов'),
-        kpiTile('ТОЧНОСТЬ', summary.predictions ? percentText(summary.accuracy) : '—', 'all-time'),
-        kpiTile('ОЧКИ', String(summary.points || 0), 'за всё время'),
-        kpiTile('ЛУЧШАЯ СЕРИЯ', String(form.best_streak || 0), 'побед подряд'),
+        kpiTile(t('ui.total'), String(summary.predictions || 0), t('ui.predictions_4')),
+        kpiTile(t('ui.accuracy'), summary.predictions ? percentText(summary.accuracy) : '—', 'all-time'),
+        kpiTile(t('ui.points'), String(summary.points || 0), t('ui.all_time_2')),
+        kpiTile(t('ui.best_streak'), String(form.best_streak || 0), t('ui.correct_in_a_row')),
       );
     }
 
@@ -1312,7 +1317,7 @@
     const trendEl = document.querySelector('#profileTrend');
     if (trendEl) {
       trendEl.textContent = trend
-        ? `${trend.delta_pp > 0 ? '↗ +' : trend.delta_pp < 0 ? '↘ −' : '→ '}${Math.abs(trend.delta_pp)} п.п. за 30 дней`
+        ? t('ui.pp_over_30_days', trend.delta_pp > 0 ? '↗ +' : trend.delta_pp < 0 ? '↘ −' : '→ ', Math.abs(trend.delta_pp))
         : '';
       trendEl.className = 'delta' + (trend && trend.delta_pp !== 0 ? (trend.delta_pp > 0 ? ' positive' : ' negative') : '');
     }
@@ -1350,9 +1355,9 @@
   function failedLine(text, retry) {
     const wrap = el('div', 'load-failed');
     wrap.append(el('p', 'empty-line', text));
-    const again = el('button', 'text-action', 'Попробовать снова');
+    const again = el('button', 'text-action', t('ui.try_again'));
     again.addEventListener('click', () => {
-      wrap.replaceChildren(el('p', 'empty-line', 'Загружаем…'));
+      wrap.replaceChildren(el('p', 'empty-line', t('ui.loading')));
       haptic();
       void retry();
     });
@@ -1363,12 +1368,12 @@
   /** describeFailure turns an error into something worth reading. */
   function describeFailure(error, subject) {
     if (error instanceof ForbiddenError) {
-      return 'Доступ к приложению ещё не выдан — запросите его в боте.';
+      return t('ui.app_access_hasn_t_been_granted_yet_request_it_in_the_bot');
     }
     if (error instanceof UnauthenticatedError) {
-      return 'Откройте приложение из бота: вне Telegram оно не может подтвердить, кто вы.';
+      return t('ui.open_the_app_from_the_bot_outside_telegram_it_can_t_verify_who_you_are');
     }
-    return `Не удалось загрузить ${subject}. Проверьте связь и попробуйте снова.`;
+    return t('ui.couldn_t_load_check_your_connection_and_try_again', subject);
   }
 
   // --- history ----------------------------------------------------------
@@ -1403,7 +1408,7 @@
       setText('#resultsAccuracy', '—');
       setText('#resultsSub', '');
       setText('#resultsDelta', '—');
-      root?.replaceChildren(failedLine(describeFailure(error, 'результаты'), loadResults));
+      root?.replaceChildren(failedLine(describeFailure(error, t('ui.results')), loadResults));
     }
   }
 
@@ -1413,7 +1418,7 @@
   function resultsPeriodOptions(data) {
     const months = (data.available_months || []).slice(0, 3);
     const years = (data.available_years || []).slice(0, 3);
-    return [{ key: 'all', label: 'Всё время' }, ...months, ...years];
+    return [{ key: 'all', get label() { return t('ui.all_time_3'); } }, ...months, ...years];
   }
 
   function renderResults(data) {
@@ -1436,17 +1441,17 @@
     const summary = data.summary || {};
     const hasData = (summary.predictions || 0) > 0;
     setText('#resultsAccuracy', hasData ? summary.accuracy : '—');
-    setText('#resultsSub', hasData ? `${summary.correct} из ${summary.predictions} верно` : 'нет завершённых прогнозов за этот период');
+    setText('#resultsSub', hasData ? t('ui.of_correct', summary.correct, summary.predictions) : t('ui.no_settled_predictions_in_this_period'));
     setText('#resultsPoints', hasData ? summary.points : '—');
     setText('#resultsPredictions', hasData ? summary.predictions : '—');
-    setText('#resultsAccuracySample', hasData ? `${summary.exact} точных счётов` : 'точных счётов');
+    setText('#resultsAccuracySample', hasData ? t('ui.exact_scores', summary.exact) : t('ui.exact_scores_2'));
     setText('#resultsTournaments', hasData ? summary.tournaments : '—');
 
     const deltaEl = document.querySelector('#resultsDelta');
     if (deltaEl) {
       if (typeof data.delta_pp === 'number') {
         const sign = data.delta_pp > 0 ? '+' : '';
-        deltaEl.textContent = `${sign}${data.delta_pp} п.п.`;
+        deltaEl.textContent = t('ui.pp', sign, data.delta_pp);
         deltaEl.className = 'delta ' + (data.delta_pp > 0 ? 'up' : data.delta_pp < 0 ? 'down' : '');
       } else {
         deltaEl.textContent = '—';
@@ -1458,7 +1463,7 @@
     if (chatsRoot) {
       const chats = data.chats || [];
       chatsRoot.replaceChildren(...chats.map(resultsChatRow));
-      if (!chats.length) chatsRoot.replaceChildren(emptyLine('Пока нет прогнозов ни в одном чате за этот период.'));
+      if (!chats.length) chatsRoot.replaceChildren(emptyLine(t('ui.no_predictions_in_any_chat_during_this_period_yet')));
     }
   }
 
@@ -1468,7 +1473,7 @@
   function resultsChatRow(chat) {
     const row = el('div', 'segment-row' + (chat.accuracy < 50 ? ' is-warning' : ''));
     const copy = el('div', 'segment-copy');
-    copy.append(el('strong', null, chat.title), el('small', null, `${chat.predictions} прогнозов · ${chat.points} очков`));
+    copy.append(el('strong', null, chat.title), el('small', null, t('ui.predictions_points_2', chat.predictions, chat.points)));
     const meter = el('div', 'segment-meter');
     const fill = el('i');
     fill.style.width = `${Math.max(0, Math.min(100, chat.accuracy))}%`;
@@ -1480,7 +1485,7 @@
   async function loadHistory() {
     const feed = document.querySelector('#historyFeed');
     if (!feed) return;
-    feed.replaceChildren(emptyLine('Загружаем…'));
+    feed.replaceChildren(emptyLine(t('ui.loading')));
     try {
       const body = await fetchJSON(`/api/miniapp/v1/me/history${scopeQuery({ result: historyResult })}`, { signed: true });
       renderHistory(body.entries || []);
@@ -1496,7 +1501,7 @@
     } catch (error) {
       if (error instanceof ForbiddenError) showAccessNotice('forbidden');
       else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
-      feed.replaceChildren(failedLine(describeFailure(error, 'историю'), loadHistory));
+      feed.replaceChildren(failedLine(describeFailure(error, t('ui.history')), loadHistory));
     }
   }
 
@@ -1504,13 +1509,13 @@
     const feed = document.querySelector('#historyFeed');
     if (!feed) return;
     if (entries.length === 0) {
-      feed.replaceChildren(emptyLine('Здесь появятся ваши прогнозы после первых завершённых матчей.'));
+      feed.replaceChildren(emptyLine(t('ui.your_predictions_appear_here_after_the_first_finished_matches')));
       return;
     }
     const nodes = [];
     let lastDay = '';
     for (const entry of entries) {
-      const day = new Date(entry.played_at).toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' });
+      const day = new Date(entry.played_at).toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' });
       if (day !== lastDay) {
         nodes.push(el('div', 'date-label', day.toUpperCase()));
         lastDay = day;
@@ -1538,13 +1543,13 @@
     const left = el('div', 'team-side');
     left.append(teamMark(game, entry.first_team), el('strong', null, entry.first_team));
     const versus = el('div', 'versus');
-    versus.append(el('b', null, entry.actual), el('span', null, `прогноз ${entry.predicted}`));
+    versus.append(el('b', null, entry.actual), el('span', null, t('ui.prediction_3', entry.predicted)));
     const right = el('div', 'team-side right');
     right.append(teamMark(game, entry.second_team), el('strong', null, entry.second_team));
     matchup.append(left, versus, right);
 
     const foot = el('div', 'history-foot');
-    const where = entry.chats > 1 ? `${entry.chat} и ещё ${entry.chats - 1}` : entry.chat || '';
+    const where = entry.chats > 1 ? t('ui.and_more', entry.chat, entry.chats - 1) : entry.chat || '';
     foot.append(el('span', null, entry.event || ''), el('span', null, where));
     card.append(status, matchup, foot);
     return card;
@@ -1560,7 +1565,7 @@
     if (!strip) return;
     strip.replaceChildren(...recent.map((won) => {
       const mark = el('i', won ? 'form-mark won' : 'form-mark lost');
-      mark.setAttribute('aria-label', won ? 'верно' : 'ошибка');
+      mark.setAttribute('aria-label', won ? t('ui.correct_2') : t('ui.error'));
       return mark;
     }));
   }
@@ -1574,7 +1579,7 @@
   function gameSegmentRow(entry) {
     const row = el('div', 'segment-row' + (entry.accuracy < 50 ? ' is-warning' : ''));
     const copy = el('div', 'segment-copy');
-    copy.append(el('strong', null, gameLabel(entry.game)), el('small', null, `${entry.predictions} прогнозов`));
+    copy.append(el('strong', null, gameLabel(entry.game)), el('small', null, t('ui.predictions', entry.predictions)));
     const meter = el('div', 'segment-meter');
     const fill = el('i');
     fill.style.width = `${Math.max(0, Math.min(100, entry.accuracy))}%`;
@@ -1633,7 +1638,7 @@
     }
     row.hidden = false;
 
-    const options = [{ code: '', label: 'Все игры', accuracy: null },
+    const options = [{ code: '', get label() { return t('ui.all_games_2'); }, accuracy: null },
       ...[...knownGames.keys()].map((code) => ({
         code: code.toLowerCase(),
         label: gameLabel(code),
@@ -1672,7 +1677,7 @@
     }
     row.hidden = false;
 
-    const options = [{ id: null, label: 'Все чаты' },
+    const options = [{ id: null, get label() { return t('ui.all_chats'); } },
       ...chats.map((c) => ({ id: c.id, label: c.title, count: c.predictions }))];
     rail.replaceChildren(...options.map((entry) => {
       const active = entry.id === scope.chat;
@@ -1709,9 +1714,9 @@
     const shell = document.querySelector('#app');
     if (!notice || !shell) return;
     const messages = {
-      forbidden: 'Доступ к приложению ещё не выдан. Запросите его в личном кабинете бота — придёт ответ.',
-      unauthenticated: 'Откройте приложение из бота: вне Telegram оно не может подтвердить, кто вы.',
-      failed: 'Не удалось загрузить данные. Попробуйте открыть приложение ещё раз.',
+      get forbidden() { return t('ui.app_access_hasn_t_been_granted_yet_request_it_in_the_bot_s_personal_menu'); },
+      get unauthenticated() { return t('ui.open_the_app_from_the_bot_outside_telegram_it_can_t_verify_who_you_are'); },
+      get failed() { return t('ui.couldn_t_load_data_try_reopening_the_app'); },
     };
     notice.textContent = messages[kind] || messages.failed;
     notice.hidden = false;
@@ -1721,6 +1726,7 @@
   async function loadDashboard() {
     try {
       const data = await fetchJSON(`/api/miniapp/v1/me/dashboard${scopeQuery()}`, { signed: true });
+      i18n.setLocale(data.user.locale);
       applyDashboard(data);
       renderFilterBar((data.games || []).filter((g) => g.predictions > 0), data.chats || []);
       void loadHistory();
@@ -1779,14 +1785,14 @@
   // state you did not save — and rolls back visibly if the write fails.
 
   const NOTIFY_LABELS = {
-    recaps: 'Итоги матчей',
-    event_recaps: 'Итоги турниров',
-    reminders: 'Напоминания о голосовании',
-    new_events: 'Новые турниры',
-    event_eve: 'Турнир стартует завтра',
-    event_finished: 'Итоги турнира',
-    digests: 'Итоги месяца и года',
-    streams: 'Ссылка на трансляцию',
+    get recaps() { return t('ui.match_results'); },
+    get event_recaps() { return t('ui.tournament_results'); },
+    get reminders() { return t('ui.voting_reminders'); },
+    get new_events() { return t('ui.new_tournaments'); },
+    get event_eve() { return t('ui.tournament_starts_tomorrow'); },
+    get event_finished() { return t('ui.tournament_recap'); },
+    get digests() { return t('ui.monthly_and_yearly_recaps'); },
+    get streams() { return t('ui.stream_link'); },
   };
 
   const GAME_TOGGLE_LABELS = { CS2: 'CS2', DOTA2: 'Dota 2' };
@@ -1802,7 +1808,7 @@
     } catch (error) {
       if (error instanceof ForbiddenError) showAccessNotice('forbidden');
       else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
-      root.replaceChildren(failedLine(describeFailure(error, 'настройки'), loadSettings));
+      root.replaceChildren(failedLine(describeFailure(error, t('ui.settings')), loadSettings));
     }
   }
 
@@ -1810,16 +1816,16 @@
     const personal = document.querySelector('#personalSettings');
     if (personal) {
       personal.replaceChildren(
-        choiceRow('Язык', data.personal.locale === 'EN' ? 'English' : 'Русский',
+        choiceRow(t('ui.language'), data.personal.locale === 'EN' ? 'English' : t('ui.russian'),
           () => patchPersonal({ locale: data.personal.locale === 'EN' ? 'RU' : 'EN' })),
         // The operator chooses one logo source for the whole installation.
         // Show it here as read-only so teams look the same for everyone.
-        choiceRow('Логотипы команд (CS2)', logoSource === 'hltv' ? 'HLTV' : 'провайдер', null,
-          'Общая настройка бота — меняет оператор'),
-        choiceRow('Часовой пояс', data.personal.timezone || 'как в чате', null,
-          'Меняется в боте: /timezone Area/City'),
-        choiceRow('Имя в списках', data.personal.nickname || 'из Telegram', null,
-          'Меняется в боте: Настройки → Моё имя в списках'),
+        choiceRow(t('ui.team_logos_cs2'), logoSource === 'hltv' ? 'HLTV' : t('ui.provider'), null,
+          t('ui.bot_wide_setting_changed_by_an_operator')),
+        choiceRow(t('ui.timezone'), data.personal.timezone || t('ui.same_as_the_chat'), null,
+          t('ui.change_in_the_bot_timezone_area_city')),
+        choiceRow(t('ui.leaderboard_name'), data.personal.nickname || t('ui.from_telegram'), null,
+          t('ui.change_in_the_bot_settings_my_leaderboard_name')),
         ...data.personal.notify.map((entry) => switchRow(entry, (on) =>
           patchPersonal({ notify: { kind: entry.kind, on } }))),
       );
@@ -1844,14 +1850,14 @@
     const shown = scope.chat === null ? data.chats : data.chats.filter((c) => c.id === scope.chat);
     if (heading) {
       heading.textContent = scope.chat === null
-        ? 'ЧАТЫ, КОТОРЫМИ ВЫ УПРАВЛЯЕТЕ'
-        : 'ВЫБРАННЫЙ ЧАТ';
+        ? t('ui.chats_you_manage')
+        : t('ui.selected_chat');
     }
 
     // Picked a chat they play in but don't manage: say so, rather than
     // showing an empty block that reads as a loading failure.
     if (shown.length === 0) {
-      chats.replaceChildren(emptyLine('В выбранном чате у вас нет прав на настройки. Снимите фильтр наверху, чтобы увидеть остальные.'));
+      chats.replaceChildren(emptyLine(t('ui.you_can_t_manage_settings_in_this_chat_clear_the_filter_above_to_see_the')));
       return;
     }
     chats.replaceChildren(...shown.map(chatSettingsCard));
@@ -1859,30 +1865,30 @@
 
   function chatSettingsCard(chat) {
     const card = el('article', 'settings-card');
-    card.append(el('h3', null, chat.title || 'Без названия'));
+    card.append(el('h3', null, chat.title || t('ui.untitled')));
 
     const patch = (body) => patchChat(chat.id, body);
     card.append(
-      choiceRow('Язык', chat.locale === 'EN' ? 'English' : 'Русский',
+      choiceRow(t('ui.language'), chat.locale === 'EN' ? 'English' : t('ui.russian'),
         () => patch({ locale: chat.locale === 'EN' ? 'RU' : 'EN' })),
-      choiceRow('Язык трансляций', chat.stream_language === 'EN' ? 'English' : 'Русский',
+      choiceRow(t('ui.stream_language'), chat.stream_language === 'EN' ? 'English' : t('ui.russian'),
         () => patch({ stream_language: chat.stream_language === 'EN' ? 'RU' : 'EN' })),
-      ...(hasCS2(chat) ? [choiceRow('Флаги команд (CS2)', chat.prefer_hltv_flags ? 'HLTV' : 'провайдер',
+      ...(hasCS2(chat) ? [choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'),
         () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }),
-        'Для остальных игр всегда используется провайдер матчей')] : []),
-      choiceRow('Турниры по умолчанию', chat.top_tier_only ? 'только топ' : 'все',
+        t('ui.other_games_always_use_the_match_provider'))] : []),
+      choiceRow(t('ui.default_tournaments'), chat.top_tier_only ? t('ui.top_tier_only') : t('ui.all'),
         () => patch({ top_tier_only: !chat.top_tier_only })),
-      choiceRow('Тихие часы', quietText(chat), null, 'Меняются в боте: Настройки → Тихие часы'),
-      choiceRow('Часовой пояс', chat.timezone, null, 'Меняется в боте: Настройки → Часовой пояс'),
+      choiceRow(t('ui.quiet_hours'), quietText(chat), null, t('ui.change_in_the_bot_settings_quiet_hours')),
+      choiceRow(t('ui.timezone'), chat.timezone, null, t('ui.change_in_the_bot_settings_timezone')),
     );
 
     const leaderboard = el('div', 'setting-row');
-    const leaderboardLabel = el('label', null, 'Участников в результатах матча');
+    const leaderboardLabel = el('label', null, t('ui.participants_in_match_results'));
     const leaderboardSelect = el('select');
     leaderboardSelect.id = 'leaderboard-size-' + chat.id;
     leaderboardLabel.htmlFor = leaderboardSelect.id;
     for (const size of [5, 10, 15, -1]) {
-      const option = el('option', null, size === -1 ? 'Все (несколько сообщений в больших чатах)' : String(size));
+      const option = el('option', null, size === -1 ? t('ui.all_multiple_messages_in_large_chats') : String(size));
       option.value = String(size);
       option.selected = size === (chat.result_leaderboard_size || 5);
       leaderboardSelect.append(option);
@@ -1904,7 +1910,7 @@
       // with nothing to act on, so it only appears once the game is on.
       if (game.enabled) {
         card.append(switchRow({ kind: game.game + ':auto', on: game.auto_subscribe }, (on) =>
-          patch({ game: { game: game.game, auto_subscribe: on } }), label + ': добавлять топ-турниры сразу'));
+          patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
       }
     }
     for (const entry of chat.notify) {
@@ -1920,7 +1926,7 @@
   }
 
   function quietText(chat) {
-    if (chat.quiet_from < 0 || chat.quiet_to < 0) return 'не заданы';
+    if (chat.quiet_from < 0 || chat.quiet_to < 0) return t('ui.not_set');
     const hhmm = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
     return hhmm(chat.quiet_from) + ' — ' + hhmm(chat.quiet_to);
   }
@@ -1976,12 +1982,14 @@
     if (!container) return;
     let notice = container.querySelector('.settings-error');
     if (!notice) { notice = el('p', 'settings-error'); notice.setAttribute('role', 'alert'); container.append(notice); }
-    notice.textContent = 'Не удалось сохранить настройку. Попробуйте ещё раз.';
+    notice.textContent = t('ui.couldn_t_save_the_setting_try_again');
   }
 
   async function patchPersonal(body) {
     settings = await fetchJSON('/api/miniapp/v1/me/settings', { signed: true, method: 'PATCH', body });
+    i18n.setLocale(settings.personal.locale);
     renderSettings(settings);
+    if (body.locale) await refresh();
   }
 
   async function patchChat(chatID, body) {
@@ -2120,23 +2128,28 @@
       event.preventDefault();
       const button = document.querySelector('#supportSubmit');
       const status = document.querySelector('#supportStatus');
+      const setStatus = (key) => {
+        if (key) status.dataset.i18n = key;
+        else status.removeAttribute('data-i18n');
+        status.textContent = key ? t(key) : '';
+      };
       if (!tg?.initData || typeof tg.openInvoice !== 'function') {
-        status.textContent = 'Откройте mini-app в Telegram для поддержки.';
+        setStatus('support.telegram_only');
         return;
       }
       const stars = Number(document.querySelector('#supportStars').value);
       if (!Number.isInteger(stars) || stars < 1 || stars > 2500 || button.disabled) return;
       button.disabled = true;
-      status.textContent = 'Создаём счёт…';
+      setStatus('support.creating');
       try {
         const invoice = await fetchJSON('/api/miniapp/v1/me/support/invoice', { signed: true, method: 'POST', body: { stars } });
+        setStatus('');
         tg.openInvoice(invoice.url, (result) => {
-          status.textContent = result === 'paid' ? 'Спасибо за поддержку.' : result === 'pending' ? 'Платёж обрабатывается Telegram.' : result === 'failed' ? 'Платёж не завершён. Можно попробовать ещё раз.' : '';
+          setStatus(result === 'paid' ? 'support.paid' : result === 'pending' ? 'support.pending' : result === 'failed' ? 'support.failed' : '');
           button.disabled = false;
         });
-        status.textContent = '';
       } catch (_) {
-        status.textContent = 'Не удалось открыть счёт. Попробуйте позже.';
+        setStatus('support.unavailable');
         button.disabled = false;
       }
     });

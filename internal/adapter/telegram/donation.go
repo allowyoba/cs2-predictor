@@ -4,10 +4,17 @@ import (
 	"context"
 	"cs2predictor/internal/platform/common"
 	"encoding/json"
+	"sync"
 )
 
-func (c *Client) CreateDonationInvoice(ctx context.Context, payload string, stars int) (string, error) {
-	raw, err := c.Call(ctx, "createInvoiceLink", map[string]any{"title": "Поддержка бота", "description": "боту на vps и api", "payload": payload, "provider_token": "", "currency": "XTR", "prices": []map[string]any{{"label": "Поддержка", "amount": stars}}})
+var donationTexts = sync.OnceValues(LoadTexts)
+
+func (c *Client) CreateDonationInvoice(ctx context.Context, payload string, stars int, locale common.LocaleCode) (string, error) {
+	texts, err := donationTexts()
+	if err != nil {
+		return "", err
+	}
+	raw, err := c.Call(ctx, "createInvoiceLink", map[string]any{"title": texts.Get("support.invoice_title", locale), "description": texts.Get("support.note", locale), "payload": payload, "provider_token": "", "currency": "XTR", "prices": []map[string]any{{"label": texts.Get("support.price_label", locale), "amount": stars}}})
 	if err != nil {
 		return "", err
 	}
@@ -28,7 +35,7 @@ func (h *UpdateHandler) preCheckout(ctx context.Context, q *PreCheckoutQuery) er
 	}
 	payload := map[string]any{"pre_checkout_query_id": q.ID, "ok": accepted}
 	if !accepted {
-		payload["error_message"] = "Счёт недоступен. Откройте поддержку в mini-app ещё раз."
+		payload["error_message"] = h.Texts.Get("support.checkout_unavailable", h.resolveUserLocale(ctx, common.UserID{Value: q.From.ID}, &q.From))
 	}
 	_, err := h.Client.Call(ctx, "answerPreCheckoutQuery", payload)
 	return err

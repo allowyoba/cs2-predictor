@@ -11,7 +11,7 @@ import (
 )
 
 type MiniAppDonation interface {
-	Invoice(ctx context.Context, userID common.UserID, stars int) (string, error)
+	Invoice(ctx context.Context, userID common.UserID, stars int, locale common.LocaleCode) (string, error)
 }
 
 func donationInvoiceHandler(deps MiniAppDeps) http.Handler {
@@ -33,7 +33,7 @@ func donationInvoiceHandler(deps MiniAppDeps) http.Handler {
 			http.Error(w, "invalid amount", http.StatusBadRequest)
 			return
 		}
-		link, err := deps.Donations.Invoice(r.Context(), user.ID, body.Stars)
+		link, err := deps.Donations.Invoice(r.Context(), user.ID, body.Stars, user.Locale)
 		if errors.Is(err, donation.ErrRateLimited) {
 			w.Header().Set("Retry-After", "60")
 			http.Error(w, "try again later", http.StatusTooManyRequests)

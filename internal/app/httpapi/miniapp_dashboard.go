@@ -64,10 +64,15 @@ type MiniAppAccessChecker interface {
 	RequestMiniAppAccess(ctx context.Context, userID common.UserID, at time.Time) error
 }
 
-// MiniAppDeps is everything the authenticated half of the Mini App API
-// needs. Any of it missing turns those endpoints off rather than serving
-// half an answer.
+// MiniAppLocales reads personal language preferences, independent of managed chats.
+type MiniAppLocales interface {
+	UserLocale(ctx context.Context, userID common.UserID) (*common.LocaleCode, error)
+}
+
+// MiniAppDeps supplies the authenticated Mini App endpoints. Optional ports keep
+// their defaults; missing authentication dependencies disable personal endpoints.
 type MiniAppDeps struct {
+	Locales   MiniAppLocales
 	Donations MiniAppDonation
 	BotToken  string
 	Stats     MiniAppStats
@@ -162,6 +167,7 @@ type dashboardDTO struct {
 		ID          int64  `json:"id"`
 		DisplayName string `json:"display_name"`
 		PhotoURL    string `json:"photo_url,omitempty"`
+		Locale      string `json:"locale"`
 		// LogoSource is "provider" or "hltv": which crests this
 		// deployment shows. The app sends it back when it fetches the team
 		// list, which keeps that endpoint public and cacheable while the
@@ -228,6 +234,7 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 
 		var body dashboardDTO
 		body.User.ID = user.ID.Value
+		body.User.Locale = string(user.Locale)
 		body.User.DisplayName = deps.displayName(r.Context(), user)
 		body.User.PhotoURL = user.Profile.PhotoURL
 		body.User.LogoSource = "provider"

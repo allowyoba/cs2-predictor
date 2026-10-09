@@ -44,11 +44,13 @@ func (m *memoryStore) Approve(_ context.Context, id uuid.UUID, user common.UserI
 type invoiceGateway struct {
 	payload string
 	stars   int
+	locale  common.LocaleCode
 }
 
-func (g *invoiceGateway) CreateDonationInvoice(_ context.Context, payload string, stars int) (string, error) {
+func (g *invoiceGateway) CreateDonationInvoice(_ context.Context, payload string, stars int, locale common.LocaleCode) (string, error) {
 	g.payload = payload
 	g.stars = stars
+	g.locale = locale
 	return "https://t.me/$test", nil
 }
 func TestInvoiceCheckoutAndReceipt(t *testing.T) {
@@ -59,17 +61,17 @@ func TestInvoiceCheckoutAndReceipt(t *testing.T) {
 	service := Service{Store: store, Gateway: gateway, Clock: common.FixedClock(now)}
 	user := common.UserID{Value: 7}
 	for _, amount := range []int{-1, 0, MaxStars + 1} {
-		if _, err := service.Invoice(ctx, user, amount); err != ErrInvalid {
+		if _, err := service.Invoice(ctx, user, amount, common.LocaleRU); err != ErrInvalid {
 			t.Fatalf("invalid amount accepted: %d", amount)
 		}
 	}
 	if store.writes != 0 {
 		t.Fatal("invalid invoice persisted")
 	}
-	if _, err := service.Invoice(ctx, user, 50); err != nil {
+	if _, err := service.Invoice(ctx, user, 50, common.LocaleEN); err != nil {
 		t.Fatal(err)
 	}
-	if gateway.stars != 50 || gateway.payload != store.invoice.ID.String() {
+	if gateway.locale != common.LocaleEN || gateway.stars != 50 || gateway.payload != store.invoice.ID.String() {
 		t.Fatal("invoice mismatch")
 	}
 	for _, tc := range []struct {

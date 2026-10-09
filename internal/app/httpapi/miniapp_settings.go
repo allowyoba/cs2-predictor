@@ -104,18 +104,19 @@ func settingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.No
 			http.Error(w, "settings are not configured", http.StatusServiceUnavailable)
 			return
 		}
-		body, err := readSettings(r.Context(), store, switches, user.ID)
+		body, err := readSettings(r.Context(), store, switches, user.ID, user.Locale)
 		if err != nil {
 			miniAppError(w, deps.Log, "settings unavailable", err)
 			return
 		}
+		w.Header().Set("Content-Language", common.LocaleFrom(body.Personal.Locale).Language())
 		writeJSON(w, body)
 	})
 }
 
-func readSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, userID common.UserID) (settingsDTO, error) {
+func readSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, userID common.UserID, locale common.LocaleCode) (settingsDTO, error) {
 	var body settingsDTO
-	body.Personal.Locale = string(common.LocaleRU)
+	body.Personal.Locale = string(locale)
 	if locale, err := store.UserLocale(ctx, userID); err == nil && locale != nil {
 		body.Personal.Locale = string(*locale)
 	}
@@ -231,11 +232,12 @@ func patchSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches comm
 			miniAppError(w, deps.Log, "could not save the setting", err)
 			return
 		}
-		body, err := readSettings(r.Context(), store, switches, user.ID)
+		body, err := readSettings(r.Context(), store, switches, user.ID, user.Locale)
 		if err != nil {
 			miniAppError(w, deps.Log, "settings unavailable", err)
 			return
 		}
+		w.Header().Set("Content-Language", common.LocaleFrom(body.Personal.Locale).Language())
 		writeJSON(w, body)
 	})
 }

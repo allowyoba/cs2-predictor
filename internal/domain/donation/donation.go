@@ -28,7 +28,7 @@ type Repository interface {
 	Paid(ctx context.Context, id uuid.UUID, userID common.UserID, stars int, chargeID string) error
 }
 type Gateway interface {
-	CreateDonationInvoice(ctx context.Context, payload string, stars int) (string, error)
+	CreateDonationInvoice(ctx context.Context, payload string, stars int, locale common.LocaleCode) (string, error)
 }
 
 type Service struct {
@@ -37,7 +37,7 @@ type Service struct {
 	Clock   common.Clock
 }
 
-func (s *Service) Invoice(ctx context.Context, userID common.UserID, stars int) (string, error) {
+func (s *Service) Invoice(ctx context.Context, userID common.UserID, stars int, locale common.LocaleCode) (string, error) {
 	if stars < 1 || stars > MaxStars || userID.Value <= 0 {
 		return "", ErrInvalid
 	}
@@ -45,7 +45,7 @@ func (s *Service) Invoice(ctx context.Context, userID common.UserID, stars int) 
 	if err := s.Store.Create(ctx, invoice); err != nil {
 		return "", err
 	}
-	return s.Gateway.CreateDonationInvoice(ctx, invoice.ID.String(), stars)
+	return s.Gateway.CreateDonationInvoice(ctx, invoice.ID.String(), stars, locale)
 }
 func (s *Service) Checkout(ctx context.Context, payload string, userID common.UserID, currency string, stars int, checkoutID string) (bool, error) {
 	id, err := uuid.Parse(payload)

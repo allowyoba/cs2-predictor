@@ -431,7 +431,7 @@ func run() error {
 		MiniAppHistory: scoringRepo,
 		MiniAppActive:  scoringRepo,
 		MiniApp: httpapi.MiniAppDeps{
-			Donations: donations, BotToken: cfg.Telegram.Token, Stats: scoringRepo, Access: chats, Names: chats, Prefs: chats,
+			Locales: chats, Donations: donations, BotToken: cfg.Telegram.Token, Stats: scoringRepo, Access: chats, Names: chats, Prefs: chats,
 			Logos:     enrichmentRepo,
 			Operators: cfg.TeamMatchOperatorChatIDs, Clock: clock, Log: log,
 		},

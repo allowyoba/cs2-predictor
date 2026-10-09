@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"cs2predictor/internal/platform/common"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +30,7 @@ func TestDonationInvoiceUsesStarsAndSinglePrice(t *testing.T) {
 	}))
 	defer server.Close()
 	client := NewClient(Config{BaseURL: server.URL, Token: "t"}, server.Client())
-	link, err := client.CreateDonationInvoice(context.Background(), "invoice-id", 50)
+	link, err := client.CreateDonationInvoice(context.Background(), "invoice-id", 50, common.LocaleRU)
 	if err != nil || link != "https://t.me/$test" {
 		t.Fatalf("invoice: %s %v", link, err)
 	}
@@ -46,5 +47,44 @@ func TestCheckoutUnavailableIsAnsweredRatherThanIgnored(t *testing.T) {
 	}
 	if len(*calls) != 1 || (*calls)[0]["__method"] != "answerPreCheckoutQuery" || (*calls)[0]["ok"] != false {
 		t.Fatalf("checkout reply: %+v", *calls)
+	}
+}
+
+func TestDonationInvoiceLocalizesAllPaymentMetadata(t *testing.T) {
+	var payload struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Prices      []struct {
+			Label string `json:"label"`
+		} `json:"prices"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":"https://t.me/$test"}`))
+	}))
+	defer server.Close()
+	client := NewClient(Config{BaseURL: server.URL, Token: "t"}, server.Client())
+	if _, err := client.CreateDonationInvoice(context.Background(), "invoice-id", 50, common.LocaleEN); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Title != "Bot support" || payload.Description != "for the bot's VPS and API" || len(payload.Prices) != 1 || payload.Prices[0].Label != "Support" {
+		t.Fatalf("unlocalized metadata: %+v", payload)
+	}
+}
+
+func TestCheckoutRefusalUsesPersonalLanguage(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	handler, _ := newTestHandler(t, server)
+	if err := handler.Chats.SetUserLocale(context.Background(), common.UserID{Value: 42}, common.LocaleEN); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.preCheckout(context.Background(), &PreCheckoutQuery{ID: "checkout", From: User{ID: 42}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 1 || (*calls)[0]["error_message"] != "This invoice is unavailable. Open support in the Mini App again." {
+		t.Fatalf("unlocalized refusal: %+v", *calls)
 	}
 }

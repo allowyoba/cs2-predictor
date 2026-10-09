@@ -91,7 +91,7 @@ func TestFailedScreensOfferARetry(t *testing.T) {
 	if strings.Contains(script, "emptyLine('Не удалось загрузить") {
 		t.Error("a load failure is still rendered as a dead end; use failedLine, which carries a retry")
 	}
-	for _, needed := range []string{"function failedLine(", "function describeFailure(", "Попробовать снова"} {
+	for _, needed := range []string{"function failedLine(", "function describeFailure(", "ui.try_again"} {
 		if !strings.Contains(script, needed) {
 			t.Errorf("missing %q — a failed screen has no way out without it", needed)
 		}

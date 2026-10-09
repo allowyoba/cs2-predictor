@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/platform/common"
@@ -43,7 +44,21 @@ func authenticate(deps MiniAppDeps, requireAccess bool, next miniAppHandler) htt
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		user := authenticatedUser{ID: common.UserID{Value: profile.ID}, Profile: profile}
+		user := authenticatedUser{ID: common.UserID{Value: profile.ID}, Profile: profile, Locale: common.LocaleRU}
+		if strings.EqualFold(strings.Split(profile.LanguageCode, "-")[0], "en") {
+			user.Locale = common.LocaleEN
+		}
+		if deps.Locales != nil {
+			locale, err := deps.Locales.UserLocale(r.Context(), user.ID)
+			if err != nil {
+				miniAppError(w, deps.Log, "locale lookup failed", err)
+				return
+			}
+			if locale != nil {
+				user.Locale = common.LocaleFrom(string(*locale))
+			}
+		}
+		w.Header().Set("Content-Language", user.Locale.Language())
 
 		if requireAccess {
 			status, operator, err := miniAppStatus(r.Context(), deps, user.ID)
