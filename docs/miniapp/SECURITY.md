@@ -1,59 +1,62 @@
-# Mini App — security notes
+# Mini App security
 
-A Mini App runs in a WebView this bot does not control. Everything it
-sends can be written by hand, and the page itself can be opened by anybody
-who knows the URL. This is what that means here and what is done about it.
+Static `/app/` files are public; personal API reads and writes are authenticated
+and access-gated. Opening the HTML page is not evidence of access to predictions.
 
 ## Authentication
 
-The only thing a caller cannot forge is Telegram's signature over the
-launch parameters, so that signature is the whole of the authentication:
-no session, no token of ours, nothing to leak or revoke.
+[VerifyInitData](../../internal/app/httpapi/initdata.go) checks HMAC-SHA256 using
+Telegram's [documented validation scheme](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app)
+and compares the signature in constant time. Only the signed user ID is trusted;
+query/body `user_id` values do not select the authenticated person.
 
-- HMAC-SHA256 per Telegram's documented scheme, compared in constant time.
-  A byte-by-byte compare leaks the expected hash one request at a time.
-- `auth_date` is bounded (24h, both directions). Without it a signature is
-  a credential that never expires, and initData copied out of a client once
-  works forever. A launch from the future is somebody else's clock.
-- The user is read **from the signed payload only**. Signing the launch and
-  then trusting a `user_id` parameter beside it authenticates nothing; there
-  is a test for exactly that mistake.
-- A rejected launch gets `401` and no detail — and is never written to the
-  log, because it is a credentials-shaped string.
+The current `auth_date` window is **24 hours in either direction**, including future
+clock skew. This describes the implementation, not a Telegram-mandated lifetime.
+Rejected launches return `401`; raw initData is not logged. The client sends it in
+`Authorization: tma …`. The server's legacy `init_data` query fallback should not be
+used in new clients because URLs can enter history and intermediary logs.
 
-## Authorisation
+A saved personal language overrides the signed user's `language_code`; UI use of
+`initDataUnsafe` is only a first-render convenience, never server authorization.
 
-The app shows one person their entire prediction history, so it is closed
-by default.
+## Authorization
 
-- Everybody starts with no access. They can ask; a root operator decides.
-- Root operators (`DEPLOY_NOTIFY_CHAT_IDS`) are exempt in code — they are
-  who grants it, and a bootstrap that must grant itself cannot start.
-- A refusal is recorded as a decision, so it is not silently re-asked.
-- Refused-but-authenticated gets `403` **with** the standing: by then the
-  caller has proven who they are, and "not granted yet" is what they need.
-- Endpoints about access itself are reachable without access; everything
-  else is not. No personal read happens before both checks pass.
+- Ordinary users start without a Mini App grant and request it from the bot/app.
+- Root operators from `DEPLOY_NOTIFY_CHAT_IDS` grant access and are exempt from the grant check.
+- Authenticated users without a grant get `403` and their access state.
+- `GET` and `POST /me/access` allow a verified launch without a grant; other personal routes require one.
+- Operator status does not authorize reading another user's personal stats.
+- Chat-setting writes recheck the acting user's chat permissions every time.
 
-## Data handling
+## Data and rendering
 
-- Personal responses are `Cache-Control: no-store`. The public team/crest
-  endpoint carries no personal data at all, which is why it is cacheable
-  and needs no handshake.
-- The page never writes network data into `innerHTML`; team names come from
-  a provider and are set as text. XSS in a Telegram WebView would run
-  against the launch parameters.
-- The page is served by the bot's own binary (`/app/`), so it cannot drift
-  from the API it calls, and `nosniff`/`Referrer-Policy` are set on it.
-- Caddy's allow-list still governs what is reachable at all: `/app`,
-  `/api/miniapp/*` and the three public bot paths. `/metrics` and
-  `/healthz/live` remain unreachable from the internet.
+Personal JSON uses `Cache-Control: no-store`. Public team catalogues and cached
+logos are cacheable because they contain no personal prediction history. The page
+renders provider/user strings as text rather than inserting them into `innerHTML`.
 
-## What is deliberately not done
+Assets are embedded in the bot binary; there is no separate production static
+checkout. HTTP headers include `nosniff` and a referrer policy. Caddy exposes only
+`/telegram/webhook`, `/healthz/ready`, `/version`, `/app`, `/app/*`, `/api/miniapp/*`;
+`/metrics` and `/healthz/live` are not public in the production proxy configuration.
 
-- No cookies and no CSRF machinery: there is no ambient credential to
-  forge a request with, since every call carries initData explicitly.
-- No rate limit on the personal endpoints yet. They are authenticated and
-  access-gated, so the exposure is a granted user hammering their own
-  dashboard; the webhook's limiter remains the one that matters. If the
-  app grows a public surface, that changes.
+## Stars payments
+
+Invoice creation requires both a valid launch and a Mini App grant. The server
+validates the integer amount, binds the invoice to the signed user and allows at
+most five new invoices per user per minute. Checkout also checks `XTR`, amount,
+owner, age and reservation for a single checkout query. Only `successful_payment`
+persists the payment receipt; frontend `openInvoice` status is presentation only.
+See [payment flow](README.md#добровольная-поддержка).
+
+Paid receipts survive the unpaid-invoice retention sweep. No bot token or provider
+secret reaches the browser. The bot handles `/paysupport`; automatic refund UI is
+not implemented.
+
+## Current boundaries
+
+There is no ambient cookie/session credential, so the app does not use cookie-based
+CSRF machinery. There is no general Mini App request limiter; the Stars invoice
+quota is a narrower exception, and the webhook has its own independent limiter.
+There is no claim here of a completed penetration test, CSP audit or measured
+accessibility certification. Relevant checks live in `miniapp_auth_test.go`,
+`miniapp_settings_test.go`, `miniapp_donation_test.go` and Telegram payment tests.

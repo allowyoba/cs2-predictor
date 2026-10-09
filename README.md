@@ -2,7 +2,7 @@
 
 *[Читать по-русски](README.ru.md)*
 
-A Telegram bot that runs **non-anonymous** match-outcome prediction polls for CS2 in group chats — everyone in the
+A Telegram bot that runs **non-anonymous** match-outcome prediction polls for CS2 and Dota 2 in group chats — everyone in the
 chat can see who called it right. Matches and results come from PandaScore. Every chat is its own isolated world:
 its own subscriptions, settings, leaderboard, and medals, with zero bleed-over between chats.
 
@@ -23,7 +23,7 @@ run unattended for months.
 - **Paginated leaderboards** (10 rows/page) with quick filters for month / year / all-time / by tournament, your
   own row always visible even off-page, plus a ↑/↓ trend versus the previous period.
 - **A Mini App** for reading prediction history: an overview of current form, analytics (disciplines/teams you
-  read well or badly), full history, awards, and a profile — one shared filter bar drives every screen. **Closed by
+  read well or badly), recent settled history, awards, and a profile — one shared filter bar drives every screen. **Closed by
   default**; access is requested and granted per person, verified against Telegram's own launch signature (see
   `docs/miniapp/SECURITY.md`).
 - **Notifications have individual switches** — chat membership alerts default to on; other notices are opt-in — nudges, recaps, digests and other alerts stay silent until
@@ -32,14 +32,14 @@ run unattended for months.
 - **Personal stats**: current streak, best streak ever, form over the last 10 predictions, per-team accuracy, and a
   30-day trend comparison.
 - **Monthly/yearly digests** post automatically at 20:00 chat-local time; December 31st gets a full year-end wrap
-  with six awards. Backed by a transactional outbox — nothing skips or double-sends on a failure.
+  with six awards. Scheduled through the outbox, with retries and per-chat notification switches.
 - **Team crests/flags are source-selectable** per chat — PandaScore (every game) or HLTV (CS2 only, generally the
   better-recognized source) — two independent switches, both falling back to the provider when HLTV has no data.
 - **Team-data enrichment** (Valve Regional Standings, optionally HLTV ranking / GRID / Liquipedia) is context only
   — PandaScore alone is the source of truth for events, matches, and results. Providers are swappable with a
   circuit breaker: a failing one is skipped with exponentially growing cooldown.
-- **What it deliberately skips:** no links to hltv.org (no HLTV ID from PandaScore, and HLTV's ToS forbids
-  scraping), no betting odds (needs PandaScore's separate, unavailable Odds product).
+- **What it deliberately skips:** no guessed links between PandaScore teams and HLTV pages, and no betting odds. Optional ranking enrichment
+  stays separate from the match/result source.
 
 <details>
 <summary>More features (moderators, unsubscribe flow, tournament search, settings sync, change log, Topics, ops
@@ -49,16 +49,14 @@ infrastructure)</summary>
   a moderator, and when. `Settings → Recent changes`.
 - **Settings can be copied across every chat you manage** (language, timezone, tier filter), with a confirmation
   screen naming exactly which chats it touches. Permissions are re-checked per chat at apply time, not cached.
-- **Settings live in both the bot and the Mini App**, split the same way in both: what you set for yourself vs.
+- **Personal and core chat settings live in both the bot and the Mini App**, split the same way in both: what you set for yourself vs.
   what you set for a chat you manage, never mixed on one screen. Every control writes immediately and rolls back
-  visibly on failure. Appointing a moderator and the change log stay bot-only (reply-to-message / it's a record,
-  not a setting).
+  visibly on failure. Moderator assignment, change logs, target follows and system alerts stay in the bot.
 - **Your own display name** for leaderboards, independent of your real Telegram name — `My stats → ✏️ My name in
   lists`, one-tap reset back to your Telegram name.
 - **Tournament subscriptions**: cleanup of finished tournaments is one button + one confirmation; active ones
   always sort above finished. Search happens in-chat with tier badges (🌟 S, ⭐ A, 🔹 other); `/events top` restricts
-  to S/A, `/events all` searches everything. New S/A tournaments get proactively offered to every unsubscribed
-  chat.
+  to S/A, `/events all` searches everything. New S/A tournaments are offered to unsubscribed chats that enabled new-tournament notifications.
 - **Polls** support BO1/BO2/BO3/BO5 plus arbitrary formats, close on schedule or the moment a match goes live
   (whichever first), follow reschedules, and void outright on cancellation/forfeit. Fully idempotent against
   duplicate webhook deliveries and duplicate results.
@@ -72,6 +70,34 @@ infrastructure)</summary>
   retention job with per-table TTLs, and Bot API calls that self-throttle against Telegram's rate limits.
 
 </details>
+
+## Follows, chat housekeeping and support
+
+- Follow a team or player from the managed chat's team/player menu. Search uses the stored catalogue;
+  it cannot discover a player or team the providers have never supplied. Player matches follow their current team.
+- Each follow has two modes: **matches only**, or **matches + tournament offers**. Both send ordinary prediction
+  polls without needing a tournament subscription. Offers also require the chat's team/player notification switch.
+  Overlapping tournament/team/player subscriptions reuse one poll per match and chat.
+- Open a followed target to see its **calendar-year** standings. The match association preserves the player's
+  team at that match; a later transfer does not rewrite history. “Follow expert” requires at least 10 settled
+  predictions for the year and is separate from the six general annual awards.
+- Chat settings choose **5 / 10 / 15 / all** participants for post-match standings; the default is 5.
+  This does not change the full leaderboard's pagination.
+- Manually opened group menus are removed **47 hours after creation**, checked every 10 minutes. This is a menu
+  lifetime, not a two-week inactivity rule. After downtime beyond the deletion window, the bot tries to close the
+  menu instead. Automatically sent polls and result notices are not part of this cleanup.
+- Removed or deleted groups become inactive. Undeliverable messages for those chats are discarded; retryable
+  failures stay in **System → Undelivered messages**, where operators can retry them.
+- **System → Alerts → Chat joins and removals** controls membership notifications for each configured operator;
+  this category defaults to on. Promotions/demotions and private-chat blocks do not produce group membership alerts.
+- CS2 rank lines show movement since the previous measurement: `#5 ↑2`, `#8 ↓3`, `#4 →0`.
+  A first measurement has no delta; a same-date correction does not replace the comparison baseline.
+- Voluntary support is in **Mini App → Help**, under the discreet “for the bot's VPS and API” section.
+  The app creates a Telegram Stars invoice (`XTR`); the bot has no separate donation button.
+  Bot and Mini App copy, including payment metadata, support **Russian and English**.
+
+See [documentation index](docs/README.md), [Mini App/API reference](docs/miniapp/README.md),
+[configuration](docs/CONFIGURATION.md) and [database notes](docs/DATABASE.md).
 
 ## How the UI is put together
 
@@ -90,7 +116,7 @@ A few rules run through every screen, some learned the hard way:
 
 ## The stack
 
-Go 1.27 · PostgreSQL 17 · [pgx](https://github.com/jackc/pgx) (no ORM) · [goose](https://github.com/pressly/goose)
+Go 1.27.1 · PostgreSQL 17 · [pgx](https://github.com/jackc/pgx) (no ORM) · [goose](https://github.com/pressly/goose)
 migrations · standard library `net/http` (no web framework) ·
 [Prometheus client_golang](https://github.com/prometheus/client_golang) ·
 [testcontainers-go](https://github.com/testcontainers/testcontainers-go) for integration tests against a real
@@ -107,7 +133,8 @@ Hexagonal-ish, wired by hand — no DI framework, `cmd/bot/main.go` just constru
 cmd/bot                      composition root (main.go)
 internal/domain/competition  events, teams, matches, series formats, scores
 internal/domain/chat         chat settings, Topics, authorization
-internal/domain/subscription chat subscriptions to tournaments
+internal/domain/subscription tournament, team and player follows
+internal/domain/donation     Stars invoices, checkout and receipts
 internal/domain/prediction   polls and mutable votes
 internal/domain/scoring      point awards, dense ranking, leaderboards, medals
 internal/platform/common     shared identifiers and infrastructure ports
@@ -126,7 +153,7 @@ interface; notifying the outside world goes through the transactional outbox, ne
 
 ## Running it locally
 
-Needs either Docker, or Go 1.27+ with your own PostgreSQL 17.
+Needs either Docker, or Go 1.27.1+ with your own PostgreSQL 17.
 
 ```bash
 cp .env.example .env
@@ -152,7 +179,7 @@ you have one, register the webhook:
 curl -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
   -d "url=https://your-host.example/telegram/webhook" \
   -d "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
-  -d 'allowed_updates=["message","callback_query","poll_answer","my_chat_member"]'
+  -d 'allowed_updates=["message","callback_query","poll_answer","my_chat_member","pre_checkout_query"]'
 
 curl "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo"   # confirm it stuck
 ```
@@ -160,7 +187,7 @@ curl "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo"   # conf
 > The address must be reachable over IPv4 — Telegram
 > [does not deliver webhooks over IPv6](https://core.telegram.org/bots/webhooks); an IPv6-only name registers
 > successfully and then silently never receives an update. Dual-stack is fine. On a real server this is a one-time
-> setup step — every later deploy only changes code and containers.
+> setup step; repeat registration when the URL, secret, token or allowed update types change.
 
 The app **won't start** without its required secrets (no degraded mode), and `PANDASCORE_TOKEN` specifically must
 never reach a client — it's server-side only.
@@ -201,7 +228,7 @@ make build             # build the binary into bin/
 make run               # run locally, picking up .env
 make test              # unit tests
 make test-integration  # real Postgres via testcontainers-go — needs Docker
-make check             # fmt-check + vet + lint + test — same as CI
+make check             # fmt-check + lint (including govet) + test — same as CI
 make cover             # unit tests with coverage → coverage.html
 make up / make down    # bring the local stack up or down
 make lint              # golangci-lint, downloaded on demand
@@ -222,7 +249,7 @@ claim/release idempotency pattern, subscription soft-deletes, and the module bou
 suite spins up a real Postgres 17, runs every migration through goose, and walks poll → vote → scoring →
 leaderboard → medal end to end.
 
-`golangci-lint` (`.golangci.yml`) adds `gosec`, `bodyclose`, `unconvert`, `unparam`, and `misspell` to its default
+`golangci-lint` (`.golangci.yml`) adds `gosec`, `bodyclose`, `unconvert`, `unparam`, `misspell`, and `gocyclo` (complexity threshold 15) to its default
 set.
 
 ## Keeping an eye on it in production
@@ -290,7 +317,7 @@ Only `cmd/` and `internal/` (explicitly named in `COPY`) make it into the image 
 - The server's `.env` is assembled by `deploy.yml` itself, every run, from five GitHub `production` environment
   values (`POSTGRES_PASSWORD`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `PANDASCORE_TOKEN` as secrets,
   `CADDY_DOMAIN` as a plain variable) — miss one and the deploy refuses to run. Registering the Telegram webhook is
-  a separate, optional, manual job, needed only when the token or domain changes (most notably the first install).
+  a separate, optional, manual job, needed on the first install and when the token, domain, secret or allowed update types change.
 - A failed deploy can DM the bot's administrators directly — set `DEPLOY_NOTIFY_CHAT_IDS` (comma-separated
   Telegram numeric IDs) as a GitHub environment variable; unset means silent. The same list doubles as the root
   operator list for `/team_matches` (the Valve VRS team-identity review queue) — those IDs can run
@@ -305,4 +332,4 @@ tour; that one's the reference manual.
 
 `GET /api/miniapp/v1/teams?game=<cs2|dota2>&logos=<provider|hltv>` returns the game's teams with their crests,
 collected by the match sync (PandaScore, every game) and the weekly ranking fetch (HLTV, Counter-Strike). Carries
-no personal data, so it's cacheable and needs no `initData` handshake — see `docs/miniapp/TEAM_LOGOS.md`.
+no personal data, so it's cacheable and needs no `initData` handshake. Image URLs point to the bot’s local cache — see [team logos](docs/miniapp/TEAM_LOGOS.md).

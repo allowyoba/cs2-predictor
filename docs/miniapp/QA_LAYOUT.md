@@ -1,28 +1,43 @@
-# Layout QA — Multi-Game Analyst 2.1
+# Mini App layout and behavior checks
 
-## Проверено
+## Status of the image references
 
-Визуальный render review выполнен для всех пяти основных экранов на базовом mobile frame 390×844: Dashboard, Analytics, History, Achievements, Profile. Дополнительно Dashboard проверен на compact width 320 px и длинным full-page render для контроля поведения карточек при скролле.
+Historical Figma PNG renders were removed from the repository because they no longer
+represented current settings, RU/EN copy or Stars support. Store new screenshot
+results as QA artifacts outside the source tree. This documentation refresh does
+not claim a fresh visual run on real Telegram clients.
 
-## Результат
+## Required checks before a UI release
 
-- обычный контент не использует фиксированные высоты для текста;
-- сетки с текстом используют `minmax(0,1fr)` / `min-width:0`;
-- карточки растут по контенту;
-- team/event labels в плотных строках имеют controlled ellipsis;
-- fixed bottom navigation компенсируется нижним padding основного контента;
-- единственные намеренные horizontal scroll areas — GameRail и filter rail;
-- на 320 px page padding и gaps уменьшаются отдельным breakpoint;
-- декоративные absolute layers находятся внутри `overflow:hidden` карточек и не участвуют в layout;
-- logo component имеет initials fallback при недоступности внешнего image URL;
-- navigation и result states не зависят только от цвета.
+| Area | Cases |
+|---|---|
+| Width | 320, 360, 390, 412 px and narrow Desktop |
+| Languages | RU and EN, switching with a screen already open |
+| Text | Long team/event/user names, font scaling, Cyrillic provider names in EN |
+| Data | Loading, empty history, empty filtered result, large numbers |
+| Access | Outside Telegram, invalid/expired launch, pending/refused/granted access |
+| Network | Timeout, retry, API error, reconnect |
+| Settings | Successful save, rejected save and rollback, revoked manager rights |
+| Support | Invalid amount, quota, cancel/fail/paid window states, delayed receipt |
+| Navigation | BackButton, keyboard focus, safe areas, last row above bottom navigation |
 
-## Файлы для визуальной проверки
+Normal content must not overflow horizontally. Cards grow with text; text grid/flex
+children use `minmax(0,1fr)` / `min-width:0`. Logo failures show initials. Result
+states combine text/symbol/color. Intentional horizontal rails may scroll.
+Check `prefers-reduced-motion` and labels on icon-only controls.
 
-- `figma/predictor-multigame-board.png`
-- `figma/v2/viewport-final/*.png`
-- `figma/v2/screens/*.png`
+## Automated checks and their limits
 
-## Перед production
+```bash
+node --check internal/miniapp/static/app.js
+node --check internal/miniapp/static/i18n.js
+node --check internal/miniapp/static/translations.js
+make check
+make test-integration
+```
 
-Повторить screenshot regression на целевых Telegram WebView: iOS small/large, Android 360/390/412 и Desktop narrow. Отдельно проверить реальные длинные локализованные названия турниров/команд и системный font scaling.
+`internal/miniapp/i18n_test.go` checks catalogue parity, placeholders, referenced
+keys and translation markers. Its runtime check uses Node when available; absence
+of Node skips that runtime portion. Syntax/catalogue checks do not prove layout,
+contrast or Telegram WebView compatibility. Record the commit, client, viewport,
+language and result when running visual acceptance.

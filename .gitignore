@@ -22,3 +22,7 @@ __pycache__/
 
 # Node (release tooling only — semantic-release)
 node_modules/
+
+# Local OS metadata and obsolete generated design renders
+.DS_Store
+/figma/
