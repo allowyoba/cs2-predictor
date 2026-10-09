@@ -2,7 +2,7 @@
 
 The repository owns **application deployment**, plus the one-time migration of a host's SSH/sudo access to the model
 that deployment needs. Everything else about the VM — Docker Engine, the Compose plugin, the
-`cs2predictor` service account and directory, `<APP_PATH>/.env` — is provisioned outside this repository, before either
+`cs2predictor` service account and directory — is provisioned outside this repository, before either
 `bootstrap.yml` or
 `site.yml` ever runs. The one exception is the ingress firewall and the boot ordering around Docker, which
 `firewall.yml` now owns: see "Host firewall" below for why it was brought in.
@@ -16,7 +16,7 @@ runs, the target must already have:
 - Docker Engine and the Docker Compose plugin;
 - the service account `cs2predictor`;
 - the application directory, normally `/opt/cs2predictor`;
-- `<APP_PATH>/.env`, owned by the service account and mode `0600`;
+- a deploy can create `<APP_PATH>/.env`; webhook/notification jobs require a previous deploy to have created it;
 - inbound TCP 80/443 for Caddy and the configured SSH port (normally 22).
 
 Git, Ansible and repository credentials are not required on the target VM.
@@ -34,14 +34,17 @@ actual logic lives in roles.
 | `deploy.yml`         | Install an already-resolved release against an existing inventory                                                             |
 | `webhook.yml`        | Manual, optional: re-register the Telegram webhook using secrets read from the server's own `.env`                            |
 | `notify_failure.yml` | Triggered only by `deploy.yml`'s own failure: DM the bot's administrators, using secrets read from the server's own `.env`    |
+| `scheduled_backup.yml` | Manual: install the VM-local backup timer and encrypted S3 credentials as admin |
 | `firewall.yml`       | Manual, re-runnable: install the host ingress firewall, Docker's boot ordering, and clean off superseded rules/units          |
 
 | Role                   | Responsibility                                                                                                                                                             |
 |------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `database_backup` | Pre-deploy database dump, storage upload and retention |
+| `scheduled_backup` | Root-owned systemd timer, service and encrypted credentials for daily backups |
 | `host_firewall`        | Own the host's ingress rules (`CS2P-HOST`/`CS2P-DOCKER`), Docker's boot ordering and restart limits, and the removal of superseded firewall artifacts — see "Host firewall" |
 | `prepare_connection`   | Validate SSH/APP_PATH inputs, write the private key and known_hosts, add the target to the in-memory inventory — shared by every playbook that needs to reach `production` |
 | `prepare_deploy`       | Validate release inputs, resolve the GHCR tag to an immutable digest, **then** include `prepare_connection` and attach the release metadata to that host                   |
-| `host_access`          | Migrate a host's SSH/sudo policy for `cs2deploy` to ordinary exec/SFTP plus passwordless root sudo, reusing its existing keypair                                           |
+| `host_access`          | Migrate a host's SSH/sudo policy for `cs2deploy` to ordinary exec/SFTP plus passwordless sudo as the application account, reusing its existing keypair                                           |
 | `validate_host`        | Read-only: confirm Python, Docker, Compose and the application account/directory are all present                                                                           |
 | `configuration_backup` | Archive and verify existing application configuration before changes                                                                                                       |
 | `application_deploy`   | Lock the target, back up configuration, pull the image, install Compose/Caddy configuration and wait for health checks                                                     |
@@ -58,6 +61,21 @@ both must fail without anything having touched disk first, and both are tested (
 `site.yml` is the normal CI entry point. `deploy.yml` is useful for local administrative runs where inventory and
 release variables are supplied directly. `webhook.yml`, `bootstrap.yml` and `notify_failure.yml` are never run as part
 of `site.yml` or the ordinary deploy workflow — the first two by hand, the third automatically but only on failure.
+
+## Webhook registration
+
+Re-run `webhook.yml` when the token, domain, webhook secret **or allowed update set**
+changes. Normal deploy does not call Telegram's `setWebhook`.
+The current list is:
+
+```json
+["message", "callback_query", "poll_answer", "my_chat_member", "pre_checkout_query"]
+```
+
+`pre_checkout_query` is needed for Stars checkout; `message` includes successful-payment
+receipts; `my_chat_member` handles bot joins/removals and chat activity state.
+Registration keeps pending updates. Check `getWebhookInfo` after the run.
+See [Telegram Stars flow](../docs/miniapp/README.md#добровольная-поддержка).
 
 ## Host access migration
 
@@ -130,13 +148,13 @@ the fact, which SSH/sudo logs alone do not.
 ## GitHub production environment
 
 Both `.github/workflows/deploy.yml` and `.github/workflows/webhook.yml` read these settings from the GitHub `production`
-environment; `webhook.yml` uses only the connection-related ones (`APP_USER` is irrelevant to it):
+environment; `webhook.yml` uses only the connection-related ones (including `APP_USER` for its become target):
 
 | GitHub setting          | Kind     | Use                                                               |
 |-------------------------|----------|-------------------------------------------------------------------|
 | `DEPLOY_HOST`           | Variable | **Required.** VM hostname or IP address                           |
 | `DEPLOY_KEY`            | Secret   | **Required.** Private SSH key for `cs2deploy`                     |
-| `KNOWN_HOSTS`           | Secret   | **Required.** Trusted SSH host-key entries for the VM on port 22 |
+| `KNOWN_HOSTS`           | Secret   | **Required.** Trusted host keys for the configured port; non-default ports use `[host]:port` |
 | `DEPLOY_PORT`           | Variable | Optional override; default `22`                                  |
 | `DEPLOY_USER`           | Variable | Optional override; default `cs2deploy`                            |
 | `APP_USER`              | Variable | Optional override; default `cs2predictor`                         |
@@ -149,6 +167,11 @@ environment; `webhook.yml` uses only the connection-related ones (`APP_USER` is 
 | `TELEGRAM_WEBHOOK_SECRET`| Secret  | **Required.** Written into the server `.env`                                                                      |
 | `PANDASCORE_TOKEN`      | Secret   | **Required.** Written into the server `.env`                                                                      |
 | `CADDY_DOMAIN`          | Variable | **Required.** Written into the server `.env`; not sensitive on its own, so it's a variable, not a secret. Must have an **A record**: Telegram delivers webhooks over IPv4 only, so `register_webhook` refuses a name that resolves to IPv6 alone (an IPv6 `nip.io` name, for example). A dual-stack name is fine. |
+| `DEPLOY_NOTIFY_CHAT_IDS` | Variable | Optional comma-separated root-operator IDs, written to `.env`; also read directly by failure notification. Runtime switches do not mute deployment failures. |
+| `MINIAPP_URL` | Variable | Optional; defaults to `https://<CADDY_DOMAIN>/app/`, embedded assets served by the bot |
+| `EVENT_EVE_LEAD` | Variable | Optional; application default `24h` |
+| `DATABASE_POOL_SIZE` | Variable | Optional; application default `25` |
+| `HOST_ALERT_MEMORY`, `HOST_ALERT_DISK`, `HOST_ALERT_LOAD_PER_CPU` | Variable | Optional; application defaults `0.90`, `0.85`, `4` |
 | `VALVE_VRS_ENABLED`, `VALVE_VRS_SYNC_INTERVAL` | Variable | Optional. Written into the server `.env`; unset leaves the enrichment provider on its own default (see `.env.example`) |
 | `GRID_ENABLED`, `GRID_SYNC_INTERVAL`   | Variable | Optional. Written into the server `.env`; unset leaves the provider disabled |
 | `GRID_API_KEY`          | Secret   | Optional. Written into the server `.env`; required only once `GRID_ENABLED=true` |
@@ -240,6 +263,12 @@ HLTV_ENABLED=
 APIFY_TOKEN=
 APIFY_RANKING_CHECK_INTERVAL=
 APIFY_MAX_TEAMS=
+EVENT_EVE_LEAD=
+DATABASE_POOL_SIZE=
+MINIAPP_URL=https://bot.example.com/app/
+HOST_ALERT_MEMORY=
+HOST_ALERT_DISK=
+HOST_ALERT_LOAD_PER_CPU=
 ```
 
 Ansible always writes it with owner `APP_USER` and mode `0600`, regardless of what these values contain. `APP_IMAGE`
@@ -249,11 +278,15 @@ must not be stored there; Ansible supplies it only to the Compose invocation.
 and parse it as plain `KEY=VALUE` lines — they never `source` it as a shell script, so a value can't execute anything
 even if it were somehow malformed or tampered with.
 
-Admin chat IDs to notify on a failed deploy are *not* part of this file — see `DEPLOY_NOTIFY_CHAT_IDS` in "GitHub
-production environment" above. They aren't a real secret (just Telegram numeric user IDs, get one from a bot like
-@userinfobot), and keeping them out of `.env` means `notify_admins` never needs `.env` to exist at all when nobody is
-configured to be notified — useful before a VM has been fully provisioned. `DEPLOY_NOTIFY_CHAT_IDS` may freely contain
-spaces after the commas; each ID is trimmed.
+`DEPLOY_NOTIFY_CHAT_IDS` is written to `.env` for runtime operator authorization and
+alerts. The failure-notification role separately reads the same variable from its
+controller environment; it reads only the bot token from the server file. An empty
+recipient list skips reading `.env`, so notification is a no-op before a first install
+when nobody is configured. Spaces after commas are trimmed.
+
+Runtime membership alerts default to on and can be muted per operator through
+**System → Alerts → Chat joins and removals**. Other runtime categories are opt-in.
+Ansible's direct failure notification does not query these database preferences.
 
 ## Database backups
 
@@ -362,7 +395,7 @@ The normal GitHub Actions path is:
 5. `prepare_deploy` validates inputs, resolves the GHCR digest, verifies the image's Sigstore signature, and creates the
    in-memory inventory with strict host-key checking — see "Image signing" below.
 6. `deploy.yml` runs `application_deploy` with `become: true` on the VM.
-7. The role acquires `/var/lock/cs2predictor-ansible`, creates a configuration backup, authenticates to GHCR using an
+7. The role acquires `/var/lock/cs2predictor-ansible`, creates configuration and database backups, writes `.env`, authenticates to GHCR using an
    isolated temporary Docker config, installs the selected Compose/Caddy files and runs `docker compose up` with
    `--wait`.
 8. Controller SSH credentials created under `RUNNER_TEMP` are removed by the final play in `site.yml`.
@@ -370,8 +403,8 @@ The normal GitHub Actions path is:
 The target never checks out the repository and never needs a GitHub SSH deploy key.
 
 Registering the Telegram webhook is a separate, manual step (`.github/workflows/webhook.yml`, `ansible/webhook.yml`) —
-see "Entry points and roles" above. Run it once after the release that first needs it; every later `deploy.yml` run
-re-installs the same URL and does not need it run again.
+see "Entry points and roles" above. Run it once after the release that first needs it; subsequent deploys do not register it again. Re-run it when the URL, secret, token or
+allowed update types change, including the Stars checkout update added by this branch.
 
 If `deploy.yml`'s "Prepare, back up and deploy with Ansible" step fails for any reason, a following `if: failure()` step
 runs `ansible/notify_failure.yml`, which DMs every ID in the `DEPLOY_NOTIFY_CHAT_IDS` GitHub environment variable.
@@ -487,7 +520,9 @@ python3 -m venv .venv-ansible
 .venv-ansible/bin/ansible-playbook -i ansible/inventory.example.yml ansible/deploy.yml --syntax-check
 .venv-ansible/bin/ansible-playbook -i ansible/inventory.example.yml ansible/webhook.yml --syntax-check
 .venv-ansible/bin/ansible-playbook -i ansible/inventory.example.yml ansible/notify_failure.yml --syntax-check
-shellcheck scripts/configure-repository.sh
+.venv-ansible/bin/ansible-playbook -i ansible/inventory.example.yml ansible/scheduled_backup.yml --syntax-check
+.venv-ansible/bin/ansible-playbook -i ansible/inventory.example.yml ansible/firewall.yml --syntax-check
+shellcheck scripts/configure-repository.sh ansible/roles/host_firewall/files/cs2predictor-firewall
 
 docker build -t cs2predictor-ansible-tests -f ansible/tests/Dockerfile ansible
 docker run --rm \
