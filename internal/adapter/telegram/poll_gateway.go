@@ -475,25 +475,36 @@ func formatRankingCombined(texts *Texts, locale common.LocaleCode, rankings map[
 	if firstRank == nil && firstPoints == nil && secondRank == nil && secondPoints == nil {
 		return ""
 	}
-	return formatRankingSide(texts, locale, firstRank, firstPoints) + " · " + formatRankingSide(texts, locale, secondRank, secondPoints)
+	return formatRankingSide(texts, locale, firstRank, firstPoints, rankings[first.ID].PreviousGlobalRank) + " · " + formatRankingSide(texts, locale, secondRank, secondPoints, rankings[second.ID].PreviousGlobalRank)
 }
 
-// formatRankingSide renders one team's half of formatRankingCombined: "#rank
-// (points)" when both are cached, "#rank" or "(points)" alone when only one
-// is, or the localized "poll.no_data" placeholder when neither is cached for
-// this team at all — routed through texts.Get like every other user-facing
-// string here rather than a hardcoded English literal.
-func formatRankingSide(texts *Texts, locale common.LocaleCode, rank, points *int) string {
-	switch {
-	case rank != nil && points != nil:
-		return fmt.Sprintf("#%d (%d)", *rank, *points)
-	case rank != nil:
-		return fmt.Sprintf("#%d", *rank)
-	case points != nil:
-		return fmt.Sprintf("(%d)", *points)
-	default:
+// Rank movement compares measurements of the same source; lower ranks are better.
+func formatRankingSide(texts *Texts, locale common.LocaleCode, rank, points, previousRank *int) string {
+	value := ""
+	if rank != nil {
+		value = fmt.Sprintf("#%d", *rank)
+		if previousRank != nil {
+			delta := *previousRank - *rank
+			switch {
+			case delta > 0:
+				value += fmt.Sprintf(" ↑%d", delta)
+			case delta < 0:
+				value += fmt.Sprintf(" ↓%d", -delta)
+			default:
+				value += " →0"
+			}
+		}
+	}
+	if points != nil {
+		if value != "" {
+			value += " "
+		}
+		value += fmt.Sprintf("(%d)", *points)
+	}
+	if value == "" {
 		return texts.Get("poll.no_data", locale)
 	}
+	return value
 }
 
 // formatForm renders each side's recent-form win-loss record ("4–1 · 3–2")

@@ -103,14 +103,15 @@ type RankedTeam struct {
 // TeamRanking is a RankedTeam after identity resolution — the cached,
 // display-ready form keyed by our own team.
 type TeamRanking struct {
-	TeamID       common.TeamID
-	GlobalRank   *int
-	RegionalRank *int
-	Region       string
-	Points       *int
-	Roster       []string
-	PublishedAt  time.Time
-	Source       Source
+	PreviousGlobalRank *int
+	TeamID             common.TeamID
+	GlobalRank         *int
+	RegionalRank       *int
+	Region             string
+	Points             *int
+	Roster             []string
+	PublishedAt        time.Time
+	Source             Source
 }
 
 // NewTeamRanking builds a TeamRanking from an already identity-resolved
