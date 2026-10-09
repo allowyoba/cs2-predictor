@@ -1,4 +1,9 @@
-# Figma handoff — Predictor Multi-Game Analyst 2.1
+# Figma handoff — Predictor Mini App
+
+This is a design handoff guide, not proof that a live Figma file or every flow below
+is implemented. CS2 and Dota 2 are supported; Valorant/LoL variants are future examples.
+Use current [HTML/CSS/JS](../../internal/miniapp/static/) for implemented behavior and
+[API.md](API.md) for backend capabilities. Historical PNG renders have been removed; use the live implementation for references.
 
 ## Pages
 
@@ -71,11 +76,19 @@ Use variable alias `accent/current` at screen/frame level rather than duplicatin
 - Portfolio: 2-column mobile grid; cards hug content.
 - Achievement and Coach: vertical Auto Layout, hug height.
 
-## Import/reference assets
+## Reference implementation
 
-- `figma/predictor-multigame-board.png` — visual board of five core screens.
-- `figma/v2/viewport-final/*.png` — 390×844 screen references.
-- `miniapp-prototype/` — source-of-truth interactive reference for spacing/state behavior.
-- `miniapp-prototype/assets/teams/cs2/team-logos.json` — CS2 team-logo mapping based on HLTV ranking source.
+[internal/miniapp/static](../../internal/miniapp/static/) is the interactive source
+for current spacing and state behavior. [TEAM_LOGOS.md](TEAM_LOGOS.md) documents
+the local-cache catalogue; there is no static team-logo JSON. Old PNG renders were
+removed from source control. Store new review screenshots as external QA artifacts.
 
-The PNG board is for visual reference. Build production Figma screens from the component/variable rules above or import the HTML implementation through the team's preferred design-to-code workflow; do not trace screenshots as final components.
+Build future Figma screens with components/variables and Auto Layout; this guide
+does not require a Figma file to run or deploy the app.
+
+## Current states to include
+
+Add RU/EN variants, access states, managed-chat settings with post-match row limits,
+and the collapsed Help support panel. Payment completion follows the server receipt;
+the invoice window alone is not the payment record. Keep operator alerts and target
+follow management in bot flows unless their Mini App implementation is added.

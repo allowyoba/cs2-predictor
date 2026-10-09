@@ -1,56 +1,53 @@
-# Team crests — where they come from
+# Team logos and the local image cache
 
-The Mini App renders boards of teams, and a board of names is much slower
-to read than a board of crests. This is where those crests come from, why,
-and what happens when a team has none.
+The Mini App gets catalogue data and image bytes from the bot. A user's browser
+loads team/game logos from the same origin rather than the providers' CDNs.
 
-## Sources
+## Sources and display preference
 
-| Source | Games | Coverage | Cost |
-|---|---|---|---|
-| **PandaScore** (`image_url` on the match's opponents) | every game this bot follows | every team that appears in a match, including qualifier fields | none — it arrives inside the match sync that already runs |
-| **HLTV world ranking** (`team.logo` in the Apify payload) | Counter-Strike only | the ranked teams — thirty of them | none — it arrives inside the weekly ranking fetch that already runs |
+| Source | Coverage in this project | Stored metadata |
+|---|---|---|
+| PandaScore | Teams observed in CS2 and Dota 2 match synchronization | Provider logo URL and location |
+| HLTV through Apify | CS2 teams returned by the configured ranking job | HLTV logo URL and location |
+| Game artwork | Supported game logos mirrored by the application | Cached game image |
 
-Both are collected as a by-product of requests the bot already makes. No
-new integration, no extra request budget, and no scraping of a page that
-was not already being read.
+The number of ranked teams depends on the downloaded payload and `APIFY_MAX_TEAMS`;
+it is not fixed to thirty. HLTV enrichment is optional. Source URLs remain separate
+in `team.logo_url` and `team.hltv_logo_url`; preferring one does not overwrite the other.
 
-PandaScore is the default because it is the only source that answers for
-every game and every team. It was checked against the live API before
-being chosen: CS2, Dota 2, Valorant and LoL all return `image_url` on
-their teams, and the CS2 teams anybody recognises (Vitality, FURIA,
-Eternal Fire…) all carry one.
+For a catalogue request, `logos=provider` is the default and `logos=hltv` prefers
+HLTV for CS2. The UI also accepts `?logos=hltv`. Country flags use the managed chat's
+separate preference. Do not assume a flag setting also changes the Mini App's logo source.
 
-HLTV is kept because for Counter-Strike it is the picture that audience
-knows. It is a **display preference**, not a data decision: both URLs are
-stored side by side (`team.logo_url`, `team.hltv_logo_url`), and the chat
-setting *«Логотипы команд (CS2)»* switches which one is rendered. Changing
-your mind costs nothing and re-fetches nothing.
+Fallback order:
 
-## Fallbacks
+1. A cached logo from the preferred source.
+2. A cached logo from the other source.
+3. Initials rendered by the client, also used if an image fails to load.
 
-1. The preferred source's crest.
-2. The other source's crest — HLTV ranks thirty teams, so most teams fall
-   here.
-3. The team's initials, drawn by the Mini App itself.
+## Mirroring
 
-A crest that fails to load at render time also falls back to initials
-rather than leaving a broken image.
+[LogoMirror](../../internal/app/logo_mirror.go) downloads catalogue URLs on the
+server with pacing, validates size/type and stores bytes, a digest and display-chip
+metadata in PostgreSQL. The download limit is **512 KiB** per image. Cache population
+runs in the background; a provider URL alone does not mean bytes are available yet.
 
-## Other games
+The catalogue selects a light/dark backing plate from measured logo metadata so
+light wordmarks remain visible. Game accents do not replace semantic result colors.
 
-Valorant and League of Legends are already covered by the same PandaScore
-field, so no second source is needed for them today. If a game-specific
-feed is ever worth adding — Liquipedia for a discipline PandaScore covers
-thinly, say — it should follow the shape HLTV already uses here: its own
-column, its own writer, and a preference that decides what is shown.
-Nothing should overwrite another source's column.
+## Public API
 
-## Production note
+- `GET /api/miniapp/v1/teams?game=cs2&logos=hltv` — catalogue and local image URLs.
+- `GET /api/miniapp/v1/teams/{uuid}/logo?src=provider|hltv` — cached team bytes.
+- `GET /api/miniapp/v1/games/{code}/logo` — cached game bytes.
 
-The prototype consumed a hand-written JSON file of six HLTV URLs. That is
-gone: crests now come from `GET /api/miniapp/v1/teams?game=<code>`, which
-serves this bot's own catalogue. The URLs it returns still point at the
-providers' CDNs; caching or proxying them under our own domain is the next
-step if third-party CDN availability ever becomes a problem, and the API
-shape does not change when it does.
+These routes expose no prediction data and require no Telegram launch signature.
+Returned image URLs include `v=<digest>`; image responses have ETag and immutable
+cache headers. Missing cached bytes return `404`; unavailable cache dependencies
+return `503`. See [API.md](API.md).
+
+## Extending sources
+
+Keep source identity, metadata and cache entries separate. Reuse the enrichment and
+mirror ports for analogous providers instead of adding an independent image-fetch
+path to the frontend. Valorant and LoL design tokens do not imply an active catalogue.

@@ -1,4 +1,9 @@
-# Predictor — Multi-Game Analyst / Design System 2.1
+# Predictor Mini App — design guidelines
+
+Это рекомендации для дизайна, а не описание всех возможностей backend или отчёт
+о пройденной accessibility-проверке. Реальные CSS-токены — в
+[styles.css](../../internal/miniapp/static/styles.css); поддерживаемые дисциплины —
+CS2 и Dota 2. Valorant/LoL — заготовки для будущего расширения.
 
 ## Направление
 
@@ -74,7 +79,7 @@ Primary period accuracy + transparent form score + trend + compact spark bars. T
 Cross-game comparison. Always names the discipline, accuracy and sample. Game color identifies context only.
 
 ### TeamLogo
-For CS2: 28×28 compact / 38×38 match card. Logo sits on neutral light plate for legibility. Includes initials fallback if image fails. Production assets should be cached internally.
+For CS2: 28×28 compact / 38×38 match card. Logo sits on neutral light plate for legibility. Includes initials fallback if image fails. Production assets are served from the internal image cache; see [TEAM_LOGOS.md](TEAM_LOGOS.md).
 
 ### MatchRow / Matchup
 Team logos/monograms, competition metadata, score, prediction status. Never rely on red/green alone: status also includes symbol and text.
@@ -118,3 +123,11 @@ Five equal-width items, safe-area aware, min 53 px interactive height. Active ga
 - Focus-visible ring uses active game accent.
 - Result states combine text/icon/color.
 - Team logo `alt` equals canonical team name.
+
+## Локализация и состояния
+
+Все новые подписи, placeholder, aria-label, ошибки и динамические сообщения имеют
+RU/EN ключи; плейсхолдеры совпадают в обеих версиях. Не переводим имена из каталога.
+Проверяем обе версии на узкой ширине и при увеличенном системном шрифте.
+Суммы поддержки выражены в Stars без обещаний эквивалента в обычной валюте.
+Свёрнутый раздел поддержки не перетягивает внимание с основной статистики.
