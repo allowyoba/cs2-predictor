@@ -239,7 +239,7 @@ func run() error {
 	}
 
 	updateHandler := &telegram.UpdateHandler{
-		Dedup: dedup, Predictions: predictionService, Chats: chats, Authorization: authorization,
+		MenuMessages: chats, Dedup: dedup, Predictions: predictionService, Chats: chats, Authorization: authorization,
 		Catalog: catalog, Subscriptions: subscriptions, Scoring: scoringRepo, Texts: texts,
 		Client: telegramClient, Clock: clock, Log: log, BotUsername: *botUser.Username,
 		PendingApprovals: pendingApprovals, Outbox: outbox, RunTx: runTx, Metrics: metrics,
@@ -376,7 +376,9 @@ func run() error {
 			})
 		}()
 	}
+	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
 	if cfg.SchedulingEnabled {
+		runBackground("menu-cleanup", 10*time.Minute, menuCleanup.Dispatch)
 		runBackground("discover-events", cfg.SyncEventsDelay, synchronizer.DiscoverEvents)
 		runBackground("synchronize-matches", cfg.SyncMatchesDelay, synchronizer.SynchronizeMatches)
 		// Reuses the event-discovery cadence: this is a cheap DB-only sweep,

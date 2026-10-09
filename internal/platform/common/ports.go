@@ -596,3 +596,12 @@ type MilestoneNotification struct {
 	Days              int `json:"days"`
 	DaysSincePrevious int `json:"daysSincePrevious"`
 }
+
+// DiscardedError means the destination no longer accepts these messages.
+type DiscardedError struct{ Reason string }
+
+func (e *DiscardedError) Error() string { return e.Reason }
+
+type OutboxDiscarder interface {
+	Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time, reason string) error
+}

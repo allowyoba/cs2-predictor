@@ -128,13 +128,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	if err != nil {
 		return err
 	}
-	// Captured before the cut below: the standings are trimmed to the top
-	// five for the message, and somebody sixth can still have just passed a
-	// milestone worth naming them for.
 	names := displayNames(after)
-	if len(after) > 5 {
-		after = after[:5]
-	}
 
 	standings := make([]common.StandingNotification, 0, len(after))
 	for _, st := range after {

@@ -18,12 +18,13 @@ import (
 // "Europe/Moscow" (not UTC) — that default drives leaderboard period
 // bucketing whenever a chat hasn't set its own timezone.
 type Settings struct {
-	ChatID         common.ChatID
-	Title          string
-	Locale         common.LocaleCode
-	Timezone       string // IANA zone name, e.g. "Europe/Moscow"
-	DefaultTopicID *int64
-	Active         bool
+	ChatID                common.ChatID
+	Title                 string
+	Locale                common.LocaleCode
+	Timezone              string // IANA zone name, e.g. "Europe/Moscow"
+	DefaultTopicID        *int64
+	Active                bool
+	ResultLeaderboardSize int
 	// DefaultTopTierOnly makes "/events <query>" behave as if "top "/"топ "
 	// had been typed, without needing to type it every time — a manager
 	// toggles it from the settings menu. An explicit "top"/"топ" or

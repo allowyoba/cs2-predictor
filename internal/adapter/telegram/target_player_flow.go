@@ -47,7 +47,7 @@ func isPlayerSearchReply(msg *Message, locale common.LocaleCode, texts *Texts) b
 	if msg == nil || msg.ReplyToMessage == nil || msg.ReplyToMessage.Text == nil {
 		return false
 	}
-	return strings.TrimSpace(*msg.ReplyToMessage.Text) == strings.TrimSpace(stripHTML(texts.Get("targets.search_player_prompt", locale)))
+	return matchesSearchPrompt(msg, locale, texts, "targets.search_player_prompt")
 }
 
 // searchPlayers mirrors searchTargets, including replying into msg.Chat
@@ -85,12 +85,14 @@ func (h *UpdateHandler) searchPlayers(ctx context.Context, msg *Message, setting
 		}
 		rows = append(rows, []InlineButton{button(label, cbPlayerSubscribe(p.ID))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:targets")})
+	rows = append(rows, []InlineButton{button(h.Texts.Get("targets.search_by_nickname", settings.Locale), "targets:psearch")}, []InlineButton{h.backButton(settings.Locale, "targets:pbrowse:0")})
 
 	body := bold(escapeHTML(query)) + "\n\n" + h.Texts.Get("targets.search_player_pick_prompt", settings.Locale)
 	if len(found) == 0 {
 		body = bold(escapeHTML(query)) + "\n\n" + h.Texts.Get("targets.search_player_empty", settings.Locale)
 	}
+	ctx = withCallbackScope(ctx, chatScope(settings.ChatID))
+	body = managedScreenContext(sendTarget(replyChatID, msg.MessageThreadID), settings, body)
 	return h.sendTextWithKeyboard(ctx, replyChatID, body, InlineKeyboard{InlineKeyboard: rows}, msg.MessageThreadID)
 }
 
@@ -130,7 +132,7 @@ func cbPlayerSubscribe(id common.PlayerID) string {
 }
 
 func cbPlayerUnsubscribe(id string) string {
-	return "targets:punsub:" + id
+	return "targets:punsub:" + compactUUIDString(id)
 }
 
 // subscribePlayer creates (or reactivates) the chat's follow of one player.
@@ -167,10 +169,10 @@ func (h *UpdateHandler) subscribePlayer(ctx context.Context, cb *CallbackQuery, 
 
 	text := h.Texts.Get("targets.player_subscribed", settings.Locale, escapeHTML(name))
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("targets.follow_another_player", settings.Locale), "targets:psearch")},
+		{button(h.Texts.Get("targets.follow_another_player", settings.Locale), "targets:pbrowse:0")},
 		{button(h.Texts.Get("targets.mine", settings.Locale), "targets:mine")},
 	}}
-	return false, h.respond(ctx, target, text, &kb)
+	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }
 
 // unsubscribePlayer removes a chat's follow of a player — one tap, no
@@ -183,6 +185,11 @@ func (h *UpdateHandler) unsubscribePlayer(ctx context.Context, cb *CallbackQuery
 	if h.Targets == nil {
 		return false, newValidationError("target subscriptions unavailable")
 	}
+	id, err := uuid.Parse(playerID)
+	if err != nil {
+		return false, newValidationError("invalid target id")
+	}
+	playerID = id.String()
 	if err := h.Targets.UnsubscribeTarget(ctx, settings.ChatID, subscription.TargetPlayer, playerID); err != nil {
 		return false, err
 	}

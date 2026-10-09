@@ -351,3 +351,37 @@ func TestTargetCrossSellService_WorksWithoutRosters(t *testing.T) {
 		t.Fatalf("expected the team offer regardless, got %v", outbox.enqueued)
 	}
 }
+
+type crossSellSyncCatalog struct{ *fakeSyncCatalog }
+
+func (c crossSellSyncCatalog) FindMatches(_ context.Context, id common.EventID) ([]competition.Match, error) {
+	var out []competition.Match
+	for _, m := range c.matches {
+		if m.EventID == id {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+func TestKnownMatchOffersTournamentToNewFollower(t *testing.T) {
+	catalog := crossSellSyncCatalog{newFakeSyncCatalog()}
+	eventID := common.EventID{Value: uuid.New()}
+	teamA, teamB := common.TeamID{Value: uuid.New()}, common.TeamID{Value: uuid.New()}
+	match := matchBetween(eventID, teamA, teamB)
+	match.ID = common.NewMatchID()
+	match.Status = competition.MatchNotStarted
+	starts := crossSellNow.Add(time.Hour)
+	match.ScheduledAt = &starts
+	catalog.matches[match.ID] = match
+	catalog.events[eventID] = competition.Event{ID: eventID, Name: "Upcoming Cup"}
+	targets := &fakeTargetsForCrossSell{subsByTarget: map[string][]subscription.TargetSubscription{"TEAM:" + teamA.Value.String(): followedBy(common.ChatID{Value: -100}, teamA)}}
+	outbox := &fakeOutboxForCrossSell{}
+	crossSell := &TargetCrossSellService{Catalog: catalog, Subs: &fakeSubsForCompletion{}, Targets: targets, Offers: &fakeCrossSellOffers{isNew: true}, Outbox: outbox, Gate: NotifyGate{Switches: alwaysOnSwitchboard{}}, Clock: fixedClock{now: crossSellNow}}
+	syncer := &CompetitionSynchronization{Catalog: catalog, Clock: fixedClock{now: crossSellNow}, TargetCrossSell: crossSell}
+	if err := syncer.processMatch(context.Background(), match); err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox.enqueued) != 1 || outbox.enqueued[0] != "telegram.target-cross-sell-offer" {
+		t.Fatalf("new follower was not offered known tournament: %+v", outbox.enqueued)
+	}
+}

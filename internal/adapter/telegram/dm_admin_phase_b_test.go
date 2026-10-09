@@ -330,7 +330,7 @@ func TestPrivateMessage_SearchReplyDelegatesToManagedChat(t *testing.T) {
 	userID := common.UserID{Value: 42}
 	_ = chats.SetDMSession(context.Background(), userID, groupChatID)
 
-	promptText := stripHTML(handler.Texts.Get("events.search_prompt", common.LocaleRU))
+	promptText := stripHTML(handler.Texts.Get("events.search_prompt", common.LocaleRU)) + "\nTest User"
 	reply := &Message{Chat: Chat{ID: 42, Type: "private"}, MessageID: 100, Text: strPtr(promptText)}
 	msg := &Message{Chat: Chat{ID: 42, Type: "private"}, From: &User{ID: 42}, Text: strPtr("FISSURE"), ReplyToMessage: reply}
 	if err := handler.handlePrivateMessage(context.Background(), msg); err != nil {

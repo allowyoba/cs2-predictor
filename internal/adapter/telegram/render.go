@@ -125,6 +125,7 @@ func (h *UpdateHandler) respond(ctx context.Context, target replyTarget, text st
 	}
 	_, err := h.Client.Call(ctx, "editMessageText", payload)
 	if err == nil {
+		h.touchMenu(ctx, target.chatID, *target.messageID)
 		return nil
 	}
 	var apiErr *APIError
@@ -162,7 +163,10 @@ func (h *UpdateHandler) send(ctx context.Context, chatID common.ChatID, text str
 	if topicID != nil {
 		payload["message_thread_id"] = *topicID
 	}
-	_, err := h.Client.Call(ctx, "sendMessage", payload)
+	raw, err := h.Client.Call(ctx, "sendMessage", payload)
+	if err == nil {
+		h.trackMenu(ctx, chatID, raw, keyboard)
+	}
 	return err
 }
 

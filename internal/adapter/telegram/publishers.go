@@ -83,6 +83,9 @@ func annualHighlightsText(texts *Texts, locale common.LocaleCode, year int, h co
 // send can simply be re-aimed; chats (when provided) also learns it, so the
 // next message starts out addressed correctly.
 func sendToChat(ctx context.Context, client *Client, chats chat.Repository, payload map[string]any) error {
+	if err := checkChatDestination(ctx, chats, payload); err != nil {
+		return err
+	}
 	_, err := client.Call(ctx, "sendMessage", payload)
 	if err == nil {
 		return nil
@@ -91,8 +94,9 @@ func sendToChat(ctx context.Context, client *Client, chats chat.Repository, payl
 	if !errors.As(err, &apiErr) {
 		return err
 	}
-	if apiErr.IsTopicUnavailable() {
+	if apiErr.IsTopicUnavailable() || apiErr.IsReplyUnavailable() {
 		delete(payload, "message_thread_id")
+		delete(payload, "reply_parameters")
 		if _, retryErr := client.Call(ctx, "sendMessage", payload); retryErr == nil {
 			return nil
 		} else if !errors.As(retryErr, &apiErr) {
@@ -101,7 +105,7 @@ func sendToChat(ctx context.Context, client *Client, chats chat.Repository, payl
 	}
 	newID, migrated := apiErr.MigratedTo()
 	if !migrated {
-		return err
+		return retireChatDestination(ctx, chats, payload, apiErr)
 	}
 	oldID, _ := payload["chat_id"].(int64)
 	if chats != nil && oldID != 0 {
@@ -116,10 +120,6 @@ func sendToChat(ctx context.Context, client *Client, chats chat.Repository, payl
 	delete(payload, "message_thread_id")
 	_, err = client.Call(ctx, "sendMessage", payload)
 	return err
-}
-
-func sendDigest(ctx context.Context, client *Client, payload map[string]any) error {
-	return sendToChat(ctx, client, nil, payload)
 }
 
 type MonthlyDigestPublisher struct {
@@ -164,7 +164,7 @@ func (p *MonthlyDigestPublisher) Publish(ctx context.Context, message common.Out
 	if n.TopicID != nil {
 		payload["message_thread_id"] = *n.TopicID
 	}
-	return sendDigest(ctx, p.client, payload)
+	return sendToChat(ctx, p.client, p.chats, payload)
 }
 
 type AnnualDigestPublisher struct {
@@ -209,7 +209,7 @@ func (p *AnnualDigestPublisher) Publish(ctx context.Context, message common.Outb
 	if n.TopicID != nil {
 		payload["message_thread_id"] = *n.TopicID
 	}
-	return sendDigest(ctx, p.client, payload)
+	return sendToChat(ctx, p.client, p.chats, payload)
 }
 
 func medalFor(rank int) string {
@@ -330,7 +330,7 @@ func (p *TargetCrossSellPublisher) Publish(ctx context.Context, message common.O
 		"chat_id": n.ChatID, "text": text, "parse_mode": "HTML",
 		"reply_markup": kb,
 	}
-	return sendDigest(ctx, p.client, payload)
+	return sendToChat(ctx, p.client, p.chats, payload)
 }
 
 // MatchResultPublisher publishes the "telegram.match-result" outbox event
@@ -374,6 +374,10 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 		return err
 	}
 	locale := resolveLocale(ctx, p.chats, common.ChatID{Value: n.ChatID})
+
+	if err := p.limitStandings(ctx, &n); err != nil {
+		return err
+	}
 
 	var lines []string
 	for _, s := range n.Standings {
@@ -423,18 +427,19 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 		myStatsButton,
 	}}}
 
-	_, err := p.client.Call(ctx, "sendMessage", msgPayload)
-	if err != nil {
-		var apiErr *APIError
-		if errors.As(err, &apiErr) && (apiErr.IsTopicUnavailable() || apiErr.IsReplyUnavailable()) {
-			if apiErr.IsTopicUnavailable() {
-				delete(msgPayload, "message_thread_id")
-			}
-			delete(msgPayload, "reply_parameters") // unconditionally stripped on any retry
-			_, err = p.client.Call(ctx, "sendMessage", msgPayload)
+	chunks := splitResultText(text)
+	for i, chunk := range chunks {
+		msgPayload["text"] = chunk
+		if i < len(chunks)-1 {
+			delete(msgPayload, "reply_markup")
+		} else {
+			msgPayload["reply_markup"] = InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(p.texts.Get("stats.all", locale), "stats:notif:event:"+n.EventID), myStatsButton}}}
+		}
+		if err := sendToChat(ctx, p.client, p.chats, msgPayload); err != nil {
+			return err
 		}
 	}
-	return err
+	return nil
 }
 
 // BigEventPublisher publishes the "telegram.big-event-discovered" outbox
@@ -483,7 +488,7 @@ func (p *BigEventPublisher) Publish(ctx context.Context, message common.OutboxMe
 	if n.TopicID != nil {
 		payload["message_thread_id"] = *n.TopicID
 	}
-	return sendDigest(ctx, p.client, payload)
+	return sendToChat(ctx, p.client, p.chats, payload)
 }
 
 // UnsubscribeConfirmationPublisher delivers one manager's copy of an
@@ -568,7 +573,8 @@ type personalNotePublisher struct {
 	texts     *Texts
 	metrics   AdminMetrics
 	// compose renders the message and names its recipient.
-	compose func(payload string) (userID int64, text string, err error)
+	compose  func(payload string) (userID int64, text string, err error)
+	keyboard func(payload string) *InlineKeyboard
 }
 
 func (p *personalNotePublisher) Supports(eventType string) bool { return eventType == p.eventType }
@@ -584,9 +590,13 @@ func (p *personalNotePublisher) Publish(ctx context.Context, message common.Outb
 	if err != nil {
 		return err
 	}
-	_, err = p.client.Call(ctx, "sendMessage", map[string]any{
-		"chat_id": userID, "text": text, "parse_mode": "HTML",
-	})
+	payload := map[string]any{"chat_id": userID, "text": text, "parse_mode": "HTML"}
+	if p.keyboard != nil {
+		if kb := p.keyboard(message.Payload); kb != nil {
+			payload["reply_markup"] = *kb
+		}
+	}
+	_, err = p.client.Call(ctx, "sendMessage", payload)
 	if err == nil {
 		p.record("delivered")
 		return nil
@@ -727,6 +737,13 @@ func NewTeamMatchOperatorPingPublisher(client *Client, chats chat.Repository, te
 func NewAdminAlertPublisher(client *Client, chats chat.Repository, texts *Texts, metrics AdminMetrics) common.OutboxPublisher {
 	return &personalNotePublisher{
 		eventType: "telegram.admin-alert", client: client, chats: chats, texts: texts, metrics: metrics,
+		keyboard: func(payload string) *InlineKeyboard {
+			var n common.AdminAlertNotification
+			if json.Unmarshal([]byte(payload), &n) != nil || n.Kind != common.AdminAlertDeadLetters {
+				return nil
+			}
+			return &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(texts.Get("hub.outbox", common.LocaleRU), "hub:outbox")}}}
+		},
 		compose: func(payload string) (int64, string, error) {
 			var n common.AdminAlertNotification
 			if err := json.Unmarshal([]byte(payload), &n); err != nil {
@@ -1049,7 +1066,7 @@ func (p *MilestonePublisher) Publish(ctx context.Context, message common.OutboxM
 	payload := map[string]any{
 		"chat_id": n.ChatID, "text": milestoneText(p.texts, locale, n), "parse_mode": "HTML",
 	}
-	return sendDigest(ctx, p.client, payload)
+	return sendToChat(ctx, p.client, p.chats, payload)
 }
 
 // milestoneText builds the congratulation, leaving out whatever is not known
@@ -1075,4 +1092,69 @@ func milestoneText(texts *Texts, locale common.LocaleCode, n common.MilestoneNot
 		lines = append(lines, "", texts.Get("milestone.since_previous", locale, n.DaysSincePrevious))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// Split between complete HTML rows, leaving room for Telegram's text limit.
+func splitResultText(text string) []string {
+	var chunks []string
+	chunk := ""
+	for _, line := range strings.Split(text, "\n") {
+		if len(chunk)+len(line)+1 > 3500 && chunk != "" {
+			chunks = append(chunks, chunk)
+			chunk = ""
+		}
+		if chunk != "" {
+			chunk += "\n"
+		}
+		chunk += line
+	}
+	if chunk != "" {
+		chunks = append(chunks, chunk)
+	}
+	return chunks
+}
+
+func checkChatDestination(ctx context.Context, chats chat.Repository, payload map[string]any) error {
+	id, _ := payload["chat_id"].(int64)
+	if chats != nil && id < 0 {
+		settings, err := chats.Find(ctx, common.ChatID{Value: id})
+		if err != nil {
+			return err
+		}
+		if settings != nil && !settings.Active {
+			return &common.DiscardedError{Reason: "destination chat is inactive"}
+		}
+	}
+	return nil
+}
+
+func retireChatDestination(ctx context.Context, chats chat.Repository, payload map[string]any, apiErr *APIError) error {
+	oldID, _ := payload["chat_id"].(int64)
+	if chats != nil && oldID < 0 && apiErr.isDescriptionContains("chat not found", "bot was kicked", "group chat was deleted", "bot is not a member") {
+		settings, findErr := chats.Find(ctx, common.ChatID{Value: oldID})
+		if findErr != nil {
+			return findErr
+		}
+		if settings != nil {
+			settings.Active = false
+			if _, saveErr := chats.Save(ctx, *settings); saveErr != nil {
+				return saveErr
+			}
+		}
+		return &common.DiscardedError{Reason: apiErr.Error()}
+	}
+	return apiErr
+}
+
+func (p *MatchResultPublisher) limitStandings(ctx context.Context, n *common.MatchResultNotification) error {
+	limit := 5
+	if settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID}); err != nil {
+		return err
+	} else if settings != nil && settings.ResultLeaderboardSize != 0 {
+		limit = settings.ResultLeaderboardSize
+	}
+	if limit > 0 && len(n.Standings) > limit {
+		n.Standings = n.Standings[:limit]
+	}
+	return nil
 }

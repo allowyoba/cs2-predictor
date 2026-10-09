@@ -81,8 +81,9 @@ type chatSettingsDTO struct {
 	PreferHLTVFlag bool   `json:"prefer_hltv_flags"`
 	// QuietFrom/QuietTo are minutes since local midnight, -1 when the chat
 	// has no quiet window at all.
-	QuietFrom int `json:"quiet_from"`
-	QuietTo   int `json:"quiet_to"`
+	QuietFrom             int `json:"quiet_from"`
+	QuietTo               int `json:"quiet_to"`
+	ResultLeaderboardSize int `json:"result_leaderboard_size"`
 	// Games and AutoSubscribe are the full catalogue with a flag each, not
 	// only the enabled ones: a list that hides what is off cannot be used
 	// to turn anything on.
@@ -152,7 +153,11 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 		TopTierOnly:    settings.DefaultTopTierOnly,
 		PreferHLTVFlag: settings.PreferHLTVFlags,
 		QuietFrom:      -1, QuietTo: -1,
-		CanManage: true,
+		CanManage:             true,
+		ResultLeaderboardSize: settings.ResultLeaderboardSize,
+	}
+	if view.ResultLeaderboardSize == 0 {
+		view.ResultLeaderboardSize = 5
 	}
 	if settings.QuietHoursSet() {
 		view.QuietFrom, view.QuietTo = *settings.QuietFromMinute, *settings.QuietToMinute
@@ -295,14 +300,15 @@ func applyPersonalIdentity(ctx context.Context, store MiniAppSettings, userID co
 
 // chatPatch is the writable half of a chat's settings.
 type chatPatch struct {
-	Locale         *string `json:"locale"`
-	Timezone       *string `json:"timezone"`
-	StreamLanguage *string `json:"stream_language"`
-	TopTierOnly    *bool   `json:"top_tier_only"`
-	PreferHLTVFlag *bool   `json:"prefer_hltv_flags"`
-	QuietFrom      *int    `json:"quiet_from"`
-	QuietTo        *int    `json:"quiet_to"`
-	Game           *struct {
+	Locale                *string `json:"locale"`
+	Timezone              *string `json:"timezone"`
+	StreamLanguage        *string `json:"stream_language"`
+	TopTierOnly           *bool   `json:"top_tier_only"`
+	PreferHLTVFlag        *bool   `json:"prefer_hltv_flags"`
+	QuietFrom             *int    `json:"quiet_from"`
+	QuietTo               *int    `json:"quiet_to"`
+	ResultLeaderboardSize *int    `json:"result_leaderboard_size"`
+	Game                  *struct {
 		Game          string `json:"game"`
 		Enabled       *bool  `json:"enabled"`
 		AutoSubscribe *bool  `json:"auto_subscribe"`
@@ -401,6 +407,13 @@ func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.
 	}
 
 	changed := false
+	if patch.ResultLeaderboardSize != nil {
+		size := *patch.ResultLeaderboardSize
+		if size != 5 && size != 10 && size != 15 && size != -1 {
+			return errInvalidSetting
+		}
+		settings.ResultLeaderboardSize, changed = size, true
+	}
 	if patch.Locale != nil {
 		locale, ok := parseLocale(*patch.Locale)
 		if !ok {

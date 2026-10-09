@@ -193,3 +193,23 @@ func TestDispatch_HeldMessageIsRescheduledWithoutSpendingAnAttempt(t *testing.T)
 		t.Fatalf("deferred until %s, want %s", got, until)
 	}
 }
+
+type discardableTestOutbox struct {
+	*fakeOutbox
+	discarded []uuid.UUID
+}
+
+func (o *discardableTestOutbox) Discard(_ context.Context, id uuid.UUID, _ time.Time, _ string) error {
+	o.discarded = append(o.discarded, id)
+	return nil
+}
+func TestOutboxDispatcherDiscardsUnavailableDestinationWithoutReportingDelivery(t *testing.T) {
+	msg := common.OutboxMessage{ID: uuid.New(), Type: "telegram.match-result", OccurredAt: time.Now()}
+	outbox := &discardableTestOutbox{fakeOutbox: newFakeOutbox(msg)}
+	publisher := &fakePublisher{eventType: msg.Type, err: &common.DiscardedError{Reason: "group deleted"}}
+	dispatcher := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+	dispatcher.Dispatch(context.Background())
+	if len(outbox.discarded) != 1 || len(outbox.failed) != 0 || len(outbox.published) != 0 {
+		t.Fatalf("wrong terminal state: %+v", outbox)
+	}
+}

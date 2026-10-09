@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"cs2predictor/internal/domain/chat"
@@ -48,6 +49,7 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 	)
 	rows = append(rows, h.settingsSection(settings.Locale, "settings.section_messages",
 		[]InlineButton{button(h.Texts.Get("settings.notifications", settings.Locale), "settings:notify")},
+		[]InlineButton{button(h.Texts.Get("settings.result_size", settings.Locale, h.resultSizeLabel(settings)), "settings:result_size")},
 		[]InlineButton{button(h.quietHoursLabel(settings), "settings:quiet")},
 		[]InlineButton{button(timezoneLabel, "settings:timezone")},
 		[]InlineButton{button(streamLanguageLabel, "settings:stream_language")},
@@ -209,7 +211,7 @@ func (h *UpdateHandler) moderatorName(ctx context.Context, chatID common.ChatID,
 // adding its kind here fails that test.
 var adminActionKinds = []string{
 	"subscribe", "unsubscribe", "locale", "timezone",
-	"top_tier", "auto_subscribe", "stream_language", "notify", "quiet_hours", "logo_source", "flag_source", "games", "event_topic", "moderator_added", "moderator_removed",
+	"result_leaderboard_size", "top_tier", "auto_subscribe", "stream_language", "notify", "quiet_hours", "logo_source", "flag_source", "games", "event_topic", "moderator_added", "moderator_removed",
 	// stream_announce is retired as a call site — the switch moved into
 	// the notifications screen — but rows written under it are still in
 	// the history, and a label they no longer have would read as a bug.
@@ -261,3 +263,49 @@ func actorLabel(action chat.AdminAction) string {
 
 // moderatorsView, the moderator card, the permission wizard, participant
 // picking and invitation screens live in screens_moderators.go.
+
+func (h *UpdateHandler) resultSizeLabel(settings chat.Settings) string {
+	if settings.ResultLeaderboardSize == -1 {
+		return h.Texts.Get("settings.result_all", settings.Locale)
+	}
+	size := settings.ResultLeaderboardSize
+	if size == 0 {
+		size = 5
+	}
+	return strconv.Itoa(size)
+}
+
+func (h *UpdateHandler) resultSizeView(ctx context.Context, target replyTarget, settings chat.Settings) error {
+	var choices []InlineButton
+	current := settings.ResultLeaderboardSize
+	if current == 0 {
+		current = 5
+	}
+	for _, size := range []int{5, 10, 15, -1} {
+		choice := settings
+		choice.ResultLeaderboardSize = size
+		label := h.resultSizeLabel(choice)
+		if size == current {
+			label = "✅ " + label
+		}
+		choices = append(choices, button(label, "settings:result_size:"+strconv.Itoa(size)))
+	}
+	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("settings.result_size_help", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{choices, {h.backButton(settings.Locale, "menu:settings")}}})
+}
+
+func (h *UpdateHandler) setResultSize(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, raw string) (bool, error) {
+	size, err := strconv.Atoi(raw)
+	if err != nil || (size != 5 && size != 10 && size != 15 && size != -1) {
+		return false, newValidationError("invalid leaderboard size")
+	}
+	settings.ResultLeaderboardSize = size
+	saved, err := h.Chats.Save(ctx, settings)
+	if err != nil {
+		return false, err
+	}
+	h.logAdminAction(ctx, settings.ChatID, &cb.From, "result_leaderboard_size", h.resultSizeLabel(saved))
+	if err := h.toast(ctx, cb.ID, h.Texts.Get("settings.result_saved", settings.Locale)); err != nil {
+		return false, err
+	}
+	return true, h.resultSizeView(ctx, target, saved)
+}

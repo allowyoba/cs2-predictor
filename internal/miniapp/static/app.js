@@ -1962,6 +1962,26 @@
       choiceRow('Часовой пояс', chat.timezone, null, 'Меняется в боте: Настройки → Часовой пояс'),
     );
 
+    const leaderboard = el('div', 'setting-row');
+    const leaderboardLabel = el('label', null, 'Участников в результатах матча');
+    const leaderboardSelect = el('select');
+    leaderboardSelect.id = 'leaderboard-size-' + chat.id;
+    leaderboardLabel.htmlFor = leaderboardSelect.id;
+    for (const size of [5, 10, 15, -1]) {
+      const option = el('option', null, size === -1 ? 'Все (несколько сообщений в больших чатах)' : String(size));
+      option.value = String(size);
+      option.selected = size === (chat.result_leaderboard_size || 5);
+      leaderboardSelect.append(option);
+    }
+    leaderboardSelect.addEventListener('change', async () => {
+      leaderboardSelect.disabled = true;
+      try { await patch({ result_leaderboard_size: Number(leaderboardSelect.value) }); }
+      catch (_) { leaderboardSelect.value = String(chat.result_leaderboard_size || 5); settingsSaveError(card); }
+      finally { leaderboardSelect.disabled = false; }
+    });
+    leaderboard.append(leaderboardLabel, leaderboardSelect);
+    card.append(leaderboard);
+
     for (const game of chat.games) {
       const label = GAME_TOGGLE_LABELS[game.game] || game.game;
       card.append(switchRow({ kind: game.game, on: game.enabled }, (on) =>
@@ -2000,9 +2020,13 @@
     if (hint) copy.append(el('small', null, hint));
     row.append(copy, el('span', 'setting-value', value));
     if (onTap) {
-      row.addEventListener('click', () => {
+      row.addEventListener('click', async () => {
+        if (row.disabled) return;
+        row.disabled = true;
         haptic();
-        void onTap();
+        try { await onTap(); }
+        catch (_) { settingsSaveError(row.parentElement); }
+        finally { row.disabled = false; }
       });
     }
     return row;
@@ -2017,6 +2041,8 @@
     row.append(el('strong', null, labelOverride || NOTIFY_LABELS[entry.kind] || entry.kind));
     row.append(el('i', 'setting-switch'));
     row.addEventListener('click', async () => {
+      if (row.disabled) return;
+      row.disabled = true;
       const next = !row.classList.contains('is-on');
       row.classList.toggle('is-on', next);
       row.setAttribute('aria-pressed', String(next));
@@ -2026,9 +2052,17 @@
       } catch (_) {
         row.classList.toggle('is-on', !next);
         row.setAttribute('aria-pressed', String(!next));
-      }
+        settingsSaveError(row.parentElement);
+      } finally { row.disabled = false; }
     });
     return row;
+  }
+
+  function settingsSaveError(container) {
+    if (!container) return;
+    let notice = container.querySelector('.settings-error');
+    if (!notice) { notice = el('p', 'settings-error'); notice.setAttribute('role', 'alert'); container.append(notice); }
+    notice.textContent = 'Не удалось сохранить настройку. Попробуйте ещё раз.';
   }
 
   async function patchPersonal(body) {

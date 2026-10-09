@@ -163,7 +163,8 @@ type UpdateHandler struct {
 	EnrichmentIntervals map[enrichment.Source]time.Duration
 	// DeadLetters backs the undelivered-messages panel next to it. Nil
 	// omits the panel, exactly like the sections above.
-	DeadLetters common.DeadLetterStore
+	DeadLetters  common.DeadLetterStore
+	MenuMessages chat.MenuMessageStore
 
 	// --- host metrics (see /hub:host_status, host_status.go) ---
 
@@ -849,7 +850,16 @@ func isEventSearchReply(msg *Message, locale common.LocaleCode, texts *Texts) bo
 	if msg == nil || msg.ReplyToMessage == nil || msg.ReplyToMessage.Text == nil {
 		return false
 	}
-	return strings.TrimSpace(*msg.ReplyToMessage.Text) == strings.TrimSpace(stripHTML(texts.Get("events.search_prompt", locale)))
+	return matchesSearchPrompt(msg, locale, texts, "events.search_prompt")
+}
+
+func matchesSearchPrompt(msg *Message, locale common.LocaleCode, texts *Texts, key string) bool {
+	if msg == nil || msg.ReplyToMessage == nil || msg.ReplyToMessage.Text == nil {
+		return false
+	}
+	reply := strings.TrimSpace(*msg.ReplyToMessage.Text)
+	prompt := strings.TrimSpace(stripHTML(texts.Get(key, locale)))
+	return reply == prompt || strings.HasPrefix(reply, prompt+"\n")
 }
 
 func stripHTML(s string) string {
