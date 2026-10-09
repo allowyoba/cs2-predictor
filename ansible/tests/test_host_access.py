@@ -187,6 +187,7 @@ esac
                               "EVENT_EVE_LEAD=\n"
                               "DATABASE_POOL_SIZE=\n"
                               "MINIAPP_URL=https://bot.example.test/app/\n"
+                              "CREST_EMOJI_OWNER_ID=\n"
                               "HOST_ALERT_MEMORY=\n"
                               "HOST_ALERT_DISK=\n"
                               "HOST_ALERT_LOAD_PER_CPU=\n")
