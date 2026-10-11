@@ -92,6 +92,8 @@ esac
             # App is served from the same host, and a deployment that hosts
             # it should not have to name the address twice.
             "MINIAPP_URL": "https://bot.example.test/app/",
+            # Unset here, like the alert levels below: the feature is off.
+            "CREST_EMOJI_OWNER_ID": "",
             # Machine-resource alert levels: unset here, so the bot keeps
             # its own defaults rather than the deploy inventing numbers.
             "HOST_ALERT_MEMORY": "",

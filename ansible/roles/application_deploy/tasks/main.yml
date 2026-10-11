@@ -151,6 +151,7 @@
           EVENT_EVE_LEAD={{ lookup('env', 'EVENT_EVE_LEAD') | default('') }}
           DATABASE_POOL_SIZE={{ lookup('env', 'DATABASE_POOL_SIZE') | default('') }}
           MINIAPP_URL={{ lookup('env', 'MINIAPP_URL') | default('https://' ~ lookup('env', 'CADDY_DOMAIN') ~ '/app/', true) }}
+          CREST_EMOJI_OWNER_ID={{ lookup('env', 'CREST_EMOJI_OWNER_ID') | default('') }}
           HOST_ALERT_MEMORY={{ lookup('env', 'HOST_ALERT_MEMORY') | default('') }}
           HOST_ALERT_DISK={{ lookup('env', 'HOST_ALERT_DISK') | default('') }}
           HOST_ALERT_LOAD_PER_CPU={{ lookup('env', 'HOST_ALERT_LOAD_PER_CPU') | default('') }}

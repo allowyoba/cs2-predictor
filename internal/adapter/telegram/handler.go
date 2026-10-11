@@ -69,7 +69,9 @@ type UpdateHandler struct {
 	MembershipObserver interface {
 		ChatMembershipChanged(context.Context, int64, string, bool)
 	}
-	Donations     *donation.Service
+	Donations *donation.Service
+	// Crests is optional; see CrestEmojis.
+	Crests        *CrestEmojis
 	Dedup         common.UpdateDeduplicator
 	Predictions   *prediction.Service
 	Chats         chat.Repository

@@ -105,6 +105,15 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 	return count, nil
 }
 
+// teamBadge reduces a team to what the result message needs to decorate its
+// name; nothing for a match whose team isn't known yet.
+func teamBadge(team *competition.Team) common.TeamBadge {
+	if team == nil {
+		return common.TeamBadge{}
+	}
+	return common.TeamBadge{TeamID: team.ID.Value.String(), Location: team.Location, HLTVLocation: team.HLTVLocation}
+}
+
 func (s *ResultSettlementService) settleOne(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, hash string) error {
 	before, err := s.scoringRepo.Leaderboard(ctx, poll.ChatID, scoring.ForEvent(event.ID))
 	if err != nil {
@@ -159,6 +168,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 		ChatID: poll.ChatID.Value, TopicID: poll.TopicID, ReplyToMessageID: poll.TelegramMessageID,
 		EventID: event.ID.Value.String(), EventName: event.Name, Stage: stage, Format: match.Format.Label(),
 		FirstTeam: firstName, SecondTeam: secondName, Score: hash, Standings: standings,
+		Game: string(event.Game), FirstSide: teamBadge(match.FirstTeam), SecondSide: teamBadge(match.SecondTeam),
 	}
 	payload, err := json.Marshal(notification)
 	if err != nil {
