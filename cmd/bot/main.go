@@ -176,6 +176,10 @@ func run() error {
 	}
 	pollGateway := telegram.NewPollGateway(telegramClient, catalog, chats, texts, log, pollEnrichment)
 	pollGateway.StreamRecorder = predictionsRepo
+	// Team crests as custom emoji; stays empty, and names keep their
+	// flags, unless CREST_EMOJI_OWNER_ID is set.
+	crests := telegram.NewCrestEmojis()
+	pollGateway.Crests = crests
 
 	// --- domain services ---
 	predictionService := prediction.NewService(predictionsRepo, pollGateway, clock)
@@ -244,6 +248,7 @@ func run() error {
 	donations := &donation.Service{Store: pg.NewDonationRepository(pool), Gateway: telegramClient, Clock: clock}
 	updateHandler := &telegram.UpdateHandler{
 		Donations:          donations,
+		Crests:             crests,
 		MembershipObserver: adminAlerter,
 		MenuMessages:       chats, Dedup: dedup, Predictions: predictionService, Chats: chats, Authorization: authorization,
 		Catalog: catalog, Subscriptions: subscriptions, Scoring: scoringRepo, Texts: texts,
@@ -309,10 +314,13 @@ func run() error {
 		PublishedOutboxMaxRows:  cfg.Retention.PublishedOutboxMaxRows,
 	}
 
+	resultPublisher := telegram.NewMatchResultPublisher(telegramClient, chats, texts, *botUser.Username)
+	resultPublisher.Crests = crests
+
 	dispatcher := &app.OutboxDispatcher{
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
 		Publishers: []common.OutboxPublisher{
-			telegram.WithQuietHours(telegram.NewMatchResultPublisher(telegramClient, chats, texts, *botUser.Username), chats, clock),
+			telegram.WithQuietHours(resultPublisher, chats, clock),
 			// Quiet hours apply to the proactive, non-urgent messages a
 			// chat receives; see telegram/quiet_hours.go for what is
 			// deliberately left out of that list.
@@ -354,6 +362,21 @@ func run() error {
 
 	logoMirror := &app.LogoMirror{
 		Cache: enrichmentRepo, Games: enrichmentRepo, Client: httpClient, Clock: clock, Lock: clusterLock, Log: log,
+	}
+
+	emojiSync := &app.EmojiSync{
+		Store: enrichmentRepo, Sets: telegram.EmojiSetAPI{Client: telegramClient, OwnerUserID: cfg.CrestEmojiOwnerID},
+		Lock: clusterLock, Log: log, OwnerUserID: cfg.CrestEmojiOwnerID, BotUsername: *botUser.Username,
+		Publish: crests.Set,
+	}
+	if cfg.CrestEmojiOwnerID != 0 {
+		// Emoji made on an earlier run are usable at once; the sync below
+		// only adds what is missing.
+		if ids, err := enrichmentRepo.EmojiIDs(ctx); err != nil {
+			log.Warn("crest emoji table not loaded", "error", err)
+		} else {
+			crests.Set(ids)
+		}
 	}
 
 	// backgroundJobs tracks every scheduler goroutine so shutdown can wait
@@ -422,6 +445,9 @@ func run() error {
 		// from HLTV or PandaScore. Runs on the slow watchdog cadence and
 		// does nothing at all once it has them — see app.LogoMirror.
 		runBackground("logo-mirror", cfg.WatchdogInterval, logoMirror.Dispatch)
+		// Turns those mirrored crests into custom emoji, a few per pass.
+		// Off unless an owner for the emoji sets is configured.
+		runBackground("crest-emoji", cfg.WatchdogInterval, emojiSync.Dispatch)
 	}
 	defer backgroundJobs.Wait()
 

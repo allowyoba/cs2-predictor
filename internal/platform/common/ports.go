@@ -146,6 +146,22 @@ type MatchResultNotification struct {
 	SecondTeam       string                 `json:"secondTeam"`
 	Score            string                 `json:"score"`
 	Standings        []StandingNotification `json:"standings"`
+	// Game and the team fields below say what to draw beside each name: a
+	// crest emoji or a country flag. They are optional — a payload queued
+	// before they existed carries none, and its names are then shown bare,
+	// exactly as such a result always was.
+	Game       string    `json:"game,omitempty"`
+	FirstSide  TeamBadge `json:"firstSide,omitzero"`
+	SecondSide TeamBadge `json:"secondSide,omitzero"`
+}
+
+// TeamBadge is what identifies a team for decoration: its id (the key of its
+// crest emoji) and both countries it may be flagged with, since which one
+// applies depends on the chat's setting at the moment of sending.
+type TeamBadge struct {
+	TeamID       string `json:"teamId,omitempty"`
+	Location     string `json:"location,omitempty"`
+	HLTVLocation string `json:"hltvLocation,omitempty"`
 }
 
 // EventFinishedNotification is the payload for the "telegram.event-finished"
