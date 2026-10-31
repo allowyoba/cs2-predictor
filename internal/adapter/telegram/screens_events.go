@@ -552,6 +552,25 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 	if err != nil {
 		return err
 	}
+	upcoming := h.nearestUpcoming(settings, matches, events, game == "", loc)
+
+	body, rows := h.upcomingBody(target, settings, upcoming, len(events), loc)
+	title := h.Texts.Get("upcoming.title", settings.Locale)
+	back := "menu:main"
+	if game != "" {
+		title += " · " + h.Texts.Get(gameShortLabelKey(game), settings.Locale)
+		back = "menu:upcoming"
+	}
+	text := title + "\n\n" + body
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, back)})
+	kb := InlineKeyboard{InlineKeyboard: rows}
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
+}
+
+// nearestUpcoming picks the soonest listable matches, in chronological order.
+// mixedGames says the list isn't already narrowed to one game.
+func (h *UpdateHandler) nearestUpcoming(settings chat.Settings, matches []competition.Match, events []competition.Event,
+	mixedGames bool, loc *time.Location) []upcomingMatch {
 	byEvent := make(map[common.EventID]competition.Event, len(events))
 	for _, event := range events {
 		byEvent[event.ID] = event
@@ -561,7 +580,7 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 	// say which game its matches belong to — and team names don't either.
 	// The label is added only then: a single-game chat has nothing to
 	// disambiguate and doesn't need the extra word.
-	multiGame := game == "" && len(distinctGames(events)) > 1
+	multiGame := mixedGames && len(distinctGames(events)) > 1
 
 	upcoming := make([]upcomingMatch, 0, len(matches))
 	for _, m := range matches {
@@ -598,18 +617,7 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 	if len(upcoming) > upcomingMatchLimit {
 		upcoming = upcoming[:upcomingMatchLimit]
 	}
-
-	body, rows := h.upcomingBody(target, settings, upcoming, len(events), loc)
-	title := h.Texts.Get("upcoming.title", settings.Locale)
-	back := "menu:main"
-	if game != "" {
-		title += " · " + h.Texts.Get(gameShortLabelKey(game), settings.Locale)
-		back = "menu:upcoming"
-	}
-	text := title + "\n\n" + body
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, back)})
-	kb := InlineKeyboard{InlineKeyboard: rows}
-	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
+	return upcoming
 }
 
 // upcomingBody renders the schedule, or — when there is none — says which
