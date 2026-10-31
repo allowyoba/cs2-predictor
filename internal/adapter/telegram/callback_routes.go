@@ -131,6 +131,13 @@ var callbackRoutes = []callbackRoute{
 		return false, h.settingsView(ctx, target, settings, cb.Message.Chat.Type == "private")
 	}},
 	{match: exact("menu:upcoming"), handle: simple((*UpdateHandler).upcoming)},
+	{match: prefixed("menu:upcoming:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		game := parseGameToken(strings.TrimPrefix(data, "menu:upcoming:"))
+		if game == "" {
+			return false, h.upcoming(ctx, target, settings)
+		}
+		return false, h.upcomingMatches(ctx, target, settings, game)
+	}},
 	{match: prefixed("menu:rules"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		// The rules are reachable from more than one place now (the menu,
 		// and the help screen in either surface), so the screen carries

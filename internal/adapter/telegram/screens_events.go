@@ -504,9 +504,28 @@ func (h *UpdateHandler) liquipediaLine(ctx context.Context, eventID common.Event
 	return h.Texts.Get("events.liquipedia", locale, strings.Join(parts, " · "))
 }
 
-// upcoming lists the soonest matches across everything this chat is
-// subscribed to, grouped by tournament and then by local calendar day.
+// upcoming opens the matches screen. A chat following several games picks
+// one first, since a merged schedule buries each game's matches in the
+// other's; with a single game there is nothing to choose between.
 func (h *UpdateHandler) upcoming(ctx context.Context, target replyTarget, settings chat.Settings) error {
+	if len(settings.EnabledGames) < 2 {
+		return h.upcomingMatches(ctx, target, settings, "")
+	}
+	var games []InlineButton
+	for _, game := range competition.Games {
+		if settings.GameEnabled(game) {
+			games = append(games, button(h.Texts.Get(gameShortLabelKey(game), settings.Locale), "menu:upcoming:"+gameToken(game)))
+		}
+	}
+	text := h.Texts.Get("upcoming.title", settings.Locale) + "\n\n" + h.Texts.Get("upcoming.choose_game", settings.Locale)
+	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{games, {h.backButton(settings.Locale, "menu:main")}}}
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
+}
+
+// upcomingMatches lists the soonest matches across everything this chat is
+// subscribed to, grouped by tournament and then by local calendar day. A
+// non-empty game narrows the list to that game's tournaments.
+func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget, settings chat.Settings, game competition.GameCode) error {
 	subs, err := h.Subscriptions.Subscriptions(ctx, settings.ChatID)
 	if err != nil {
 		return err
@@ -517,11 +536,19 @@ func (h *UpdateHandler) upcoming(ctx context.Context, target replyTarget, settin
 	for i, sub := range subs {
 		eventIDs[i] = sub.EventID
 	}
-	matches, err := h.Catalog.FindPlayableMatchesForEvents(ctx, eventIDs)
+	events, err := h.Catalog.FindEvents(ctx, eventIDs)
 	if err != nil {
 		return err
 	}
-	events, err := h.Catalog.FindEvents(ctx, eventIDs)
+	if game != "" {
+		eventIDs = eventIDs[:0]
+		for _, event := range events {
+			if event.Game == game {
+				eventIDs = append(eventIDs, event.ID)
+			}
+		}
+	}
+	matches, err := h.Catalog.FindPlayableMatchesForEvents(ctx, eventIDs)
 	if err != nil {
 		return err
 	}
@@ -534,7 +561,7 @@ func (h *UpdateHandler) upcoming(ctx context.Context, target replyTarget, settin
 	// say which game its matches belong to — and team names don't either.
 	// The label is added only then: a single-game chat has nothing to
 	// disambiguate and doesn't need the extra word.
-	multiGame := len(distinctGames(events)) > 1
+	multiGame := game == "" && len(distinctGames(events)) > 1
 
 	upcoming := make([]upcomingMatch, 0, len(matches))
 	for _, m := range matches {
@@ -573,8 +600,14 @@ func (h *UpdateHandler) upcoming(ctx context.Context, target replyTarget, settin
 	}
 
 	body, rows := h.upcomingBody(target, settings, upcoming, len(events), loc)
-	text := h.Texts.Get("upcoming.title", settings.Locale) + "\n\n" + body
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:main")})
+	title := h.Texts.Get("upcoming.title", settings.Locale)
+	back := "menu:main"
+	if game != "" {
+		title += " · " + h.Texts.Get(gameShortLabelKey(game), settings.Locale)
+		back = "menu:upcoming"
+	}
+	text := title + "\n\n" + body
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, back)})
 	kb := InlineKeyboard{InlineKeyboard: rows}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }
