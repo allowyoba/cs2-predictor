@@ -95,7 +95,7 @@ TTL=0 отключает возрастную очистку этой табли
 | Источник | Включение и default | Остальные настройки |
 |---|---|---|
 | Valve VRS | `VALVE_VRS_ENABLED=true` | `VALVE_VRS_SYNC_INTERVAL=6h` |
-| HLTV / Valve через Apify | `HLTV_ENABLED=false` | `APIFY_TOKEN`, `APIFY_RANKING_CHECK_INTERVAL=1h`, `APIFY_MAX_TEAMS=200` |
+| HLTV / Valve через Apify | `HLTV_ENABLED=false` | `APIFY_TOKEN`, `APIFY_RANKING_CHECK_INTERVAL=1h`, `APIFY_MAX_TEAMS=100` |
 | GRID | `GRID_ENABLED=false` | `GRID_API_KEY`, `GRID_SYNC_INTERVAL=3h` |
 | Liquipedia | `LIQUIPEDIA_ENABLED=false` | `LIQUIPEDIA_API_KEY`, `LIQUIPEDIA_SYNC_INTERVAL=24h` |
 
@@ -158,7 +158,7 @@ Backup/SSH/registry-параметры читает Ansible, не приложе
 опросах Dota. Dota2ProTips не используется: дивизионы оцениваются независимо,
 а открытый набор лицензирован только для некоммерческого использования.
 
-Apify VRS запрашивает 200 команд максимум одним платным запуском в сутки UTC
+Apify VRS запрашивает до 100 команд максимум одним платным запуском в сутки UTC
 во время CS2-турниров с подписками на турнир, команды или игроков и в течение
 24 часов до старта. HLTV остаётся
 еженедельным. Данные уже оплаченных запусков используются при старте приложения.
@@ -208,3 +208,8 @@ PandaScore сохраняет её внутренний ID. Игроки соп�
 сохранённые статусы доступа, включая отказы и ожидающие заявки. Выключение не удаляет
 эти решения. Ошибка чтения политики не открывает доступ. Переменные окружения и
 миграция для этой настройки не требуются.
+
+Актор Apify допускает `maxTeams` от 1 до 100; адаптер ограничивает
+`APIFY_MAX_TEAMS` этим диапазоном, включая старые конфигурации со значением 200.
+Получение 200 команд одним запуском этого актора не поддерживается его
+[текущей схемой](https://apify.com/paco_nassa/hltv-org-team-ranking/input-schema).
