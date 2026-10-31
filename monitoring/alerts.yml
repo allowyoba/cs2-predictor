@@ -1,0 +1,57 @@
+groups:
+  - name: cs2predictor
+    rules:
+      - alert: PredictorMetricsUnavailable
+        expr: up{job="cs2predictor"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Bot metrics cannot be scraped
+      - alert: PredictorDatabaseSnapshotStale
+        expr: bot_database_sampler_up == 0 or time() - bot_database_sampler_last_success_timestamp_seconds > 180
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Database state snapshot is failing or stale
+      - alert: PredictorPoolSaturated
+        expr: database_pool_acquired_connections / database_pool_max_connections > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: PostgreSQL connection pool is nearly exhausted
+      - alert: PredictorJobTimeout
+        expr: increase(scheduled_job_runs_total{result="timeout"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Scheduled callback exceeded its deadline
+      - alert: PredictorDeliveryBacklog
+        expr: bot_database_state{state="outbox_oldest_due_age_seconds"} > 900 and on(job, instance) bot_database_sampler_up == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Undelivered message is older than 15 minutes
+      - alert: PredictorDeadLetters
+        expr: bot_database_state{state="outbox_exhausted"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Messages exhausted their retry budget
+      - alert: PredictorOddsBudgetExhausted
+        expr: increase(odds_fetches_total{result="quota_exhausted"}[30m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Odds retrieval was prevented by the local request budget
+      - alert: PredictorExternalErrors
+        expr: sum by(job, instance, provider) (rate(external_http_requests_total{result=~"transport_error|server_error|rate_limited"}[10m])) / sum by(job, instance, provider) (rate(external_http_requests_total[10m])) > 0.2 and sum by(job, instance, provider) (increase(external_http_requests_total[10m])) >= 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 20 percent of provider HTTP attempts fail

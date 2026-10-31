@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/platform/common"
 )
@@ -134,3 +135,48 @@ func (e *erroringRunStore) Run(context.Context, enrichment.Source, string) (*enr
 	return nil, e.err
 }
 func (e *erroringRunStore) ClearRun(context.Context, enrichment.Source, string) error { return nil }
+
+func TestDailyVRSWindowAndCollectedDay(t *testing.T) {
+	now := wednesdayMidday
+	for _, tc := range []struct {
+		name   string
+		game   competition.GameCode
+		status competition.EventStatus
+		offset time.Duration
+		want   bool
+	}{
+		{"tomorrow", competition.GameCS2, competition.EventUpcoming, 23 * time.Hour, true},
+		{"too early", competition.GameCS2, competition.EventUpcoming, 25 * time.Hour, false},
+		{"running", competition.GameCS2, competition.EventRunning, -time.Hour, true},
+		{"finished", competition.GameCS2, competition.EventFinished, -time.Hour, false},
+		{"cancelled", competition.GameCS2, competition.EventCancelled, -time.Hour, false},
+		{"dota", competition.GameDota2, competition.EventRunning, -time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start := now.Add(tc.offset)
+			id := common.NewEventID()
+			runs := newFakeRunStore()
+			gate := &ApifyRankingGate{Runs: runs, Key: "valve", Daily: true, Clock: common.FixedClock(now), Subscriptions: &fakeRosterSubs{active: []common.EventID{id}}, Catalog: &fakeRosterCatalog{events: []competition.Event{{ID: id, Game: tc.game, Status: tc.status, StartsAt: &start}}}}
+			got, err := gate.ShouldRun(context.Background(), enrichment.SourceValveVRS)
+			if err != nil || got != tc.want {
+				t.Fatalf("gate: %v %v", got, err)
+			}
+			if err := runs.SaveRun(context.Background(), enrichment.ProviderRun{Provider: enrichment.SourceValveVRS, Key: "valve", Status: enrichment.RunStatusCollected, PeriodStart: now.Truncate(24 * time.Hour)}); err != nil {
+				t.Fatal(err)
+			}
+			got, err = gate.ShouldRun(context.Background(), enrichment.SourceValveVRS)
+			if err != nil || got {
+				t.Fatalf("collected day should be closed: %v %v", got, err)
+			}
+		})
+	}
+}
+
+func TestDailyVRSIncludesFollowOnlyTournaments(t *testing.T) {
+	id := common.NewEventID()
+	gate := &ApifyRankingGate{Runs: newFakeRunStore(), Key: "valve", Daily: true, Clock: common.FixedClock(wednesdayMidday), Subscriptions: &fakeRosterSubs{}, FollowFeed: &followOnlyEvents{ids: []common.EventID{id}}, Catalog: &fakeRosterCatalog{events: []competition.Event{{ID: id, Game: competition.GameCS2, Status: competition.EventRunning}}}}
+	allowed, err := gate.ShouldRun(context.Background(), enrichment.SourceValveVRS)
+	if err != nil || !allowed {
+		t.Fatalf("follow-only tournament skipped: %v %v", allowed, err)
+	}
+}

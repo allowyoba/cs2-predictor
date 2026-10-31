@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -63,10 +62,12 @@ func (r *EnrichmentRepository) AllSnapshot(ctx context.Context, source enrichmen
 
 // --- enrichment.TeamMatchRepository ---
 
+const teamMatchRequestSelect = `
+		SELECT r.id, r.external_name, r.source, r.status, COALESCE(r.resolved_team_id,b.team_id) AS best_team_id, COALESCE(b.score,0) AS best_score, r.crowd_asks_sent, r.created_at, r.resolved_at
+ FROM team_match_request r LEFT JOIN LATERAL (SELECT team_id,score FROM team_match_candidate c WHERE c.request_id=r.id ORDER BY score DESC,team_id LIMIT 1) b ON true`
+
 func (r *EnrichmentRepository) FindPendingByExternalName(ctx context.Context, source enrichment.Source, externalName string) (*enrichment.TeamMatchRequest, error) {
-	row := executor(ctx, r.pool).QueryRow(ctx, `
-		SELECT id, external_name, source, status, best_team_id, best_score, crowd_asks_sent, created_at, resolved_at
-		  FROM team_match_request WHERE source = $1 AND external_name = $2 AND status = 'pending'`,
+	row := executor(ctx, r.pool).QueryRow(ctx, teamMatchRequestSelect+` WHERE r.source = $1 AND r.external_name = $2 AND r.status = 'pending'`,
 		string(source), externalName)
 	req, err := scanTeamMatchRequest(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -93,14 +94,7 @@ func scanTeamMatchRequest(row pgx.Row) (*enrichment.TeamMatchRequest, error) {
 func (r *EnrichmentRepository) CreateRequest(ctx context.Context, req enrichment.TeamMatchRequest, candidates []enrichment.TeamMatchCandidate) error {
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
-		var bestTeamID *uuid.UUID
-		if req.BestTeamID != nil {
-			bestTeamID = &req.BestTeamID.Value
-		}
-		if _, err := ex.Exec(ctx, `
-			INSERT INTO team_match_request(id, external_name, source, status, best_team_id, best_score, crowd_asks_sent, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			req.ID.Value, req.ExternalName, string(req.Source), string(req.Status), bestTeamID, req.BestScore, req.CrowdAsksSent, req.CreatedAt); err != nil {
+		if _, err := ex.Exec(ctx, `INSERT INTO team_match_request(id,external_name,source,status,crowd_asks_sent,created_at) VALUES($1,$2,$3,$4,$5,$6)`, req.ID.Value, req.ExternalName, string(req.Source), string(req.Status), req.CrowdAsksSent, req.CreatedAt); err != nil {
 			return err
 		}
 		for _, c := range candidates {
@@ -123,9 +117,7 @@ func (r *EnrichmentRepository) AddCandidate(ctx context.Context, requestID commo
 }
 
 func (r *EnrichmentRepository) ListPending(ctx context.Context, limit int) ([]enrichment.TeamMatchRequest, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT id, external_name, source, status, best_team_id, best_score, crowd_asks_sent, created_at, resolved_at
-		  FROM team_match_request WHERE status = 'pending'
+	rows, err := executor(ctx, r.pool).Query(ctx, teamMatchRequestSelect+` WHERE r.status = 'pending'
 		 ORDER BY best_score DESC, created_at ASC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
@@ -144,9 +136,7 @@ func (r *EnrichmentRepository) ListPending(ctx context.Context, limit int) ([]en
 }
 
 func (r *EnrichmentRepository) FindRequest(ctx context.Context, id common.RequestID) (*enrichment.TeamMatchRequest, []enrichment.TeamMatchCandidate, error) {
-	row := executor(ctx, r.pool).QueryRow(ctx, `
-		SELECT id, external_name, source, status, best_team_id, best_score, crowd_asks_sent, created_at, resolved_at
-		  FROM team_match_request WHERE id = $1`, id.Value)
+	row := executor(ctx, r.pool).QueryRow(ctx, teamMatchRequestSelect+` WHERE r.id = $1`, id.Value)
 	req, err := scanTeamMatchRequest(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, nil
@@ -195,56 +185,13 @@ func (r *EnrichmentRepository) RecordResponse(ctx context.Context, requestID com
 			return err
 		}
 
-		// FOR UPDATE locks every candidate row for this request until the
-		// transaction commits — without it, two people answering about the
-		// same candidate concurrently read the same starting score and the
-		// second UPDATE below silently overwrites the first (a lost
-		// update), and two people answering about different candidates on
-		// the same request could each compute "best" from a stale view of
-		// the other's just-written score.
-		rows, err := ex.Query(ctx,
-			`SELECT team_id, score FROM team_match_candidate WHERE request_id = $1 FOR UPDATE`,
-			requestID.Value)
-		if err != nil {
+		// The score is mutable; lock its row before applying this answer.
+		var current int
+		if err := ex.QueryRow(ctx, `SELECT score FROM team_match_candidate WHERE request_id=$1 AND team_id=$2 FOR UPDATE`, requestID.Value, candidateTeamID.Value).Scan(&current); err != nil {
 			return err
-		}
-		scores := map[uuid.UUID]int{}
-		for rows.Next() {
-			var teamID uuid.UUID
-			var score int
-			if err := rows.Scan(&teamID, &score); err != nil {
-				rows.Close()
-				return err
-			}
-			scores[teamID] = score
-		}
-		rowsErr := rows.Err()
-		rows.Close()
-		if rowsErr != nil {
-			return rowsErr
-		}
-
-		current, ok := scores[candidateTeamID.Value]
-		if !ok {
-			return fmt.Errorf("candidate %s not found on request %s", candidateTeamID.Value, requestID.Value)
 		}
 		adjusted := enrichment.CrowdAdjustedScore(current, answer)
-		if _, err := ex.Exec(ctx, `
-			UPDATE team_match_candidate SET score = $3, score_kind = 'crowd' WHERE request_id = $1 AND team_id = $2`,
-			requestID.Value, candidateTeamID.Value, adjusted); err != nil {
-			return err
-		}
-		scores[candidateTeamID.Value] = adjusted
-
-		bestTeamID, bestScore := candidateTeamID.Value, adjusted
-		for teamID, score := range scores {
-			if score > bestScore {
-				bestTeamID, bestScore = teamID, score
-			}
-		}
-		_, err = ex.Exec(ctx,
-			`UPDATE team_match_request SET best_team_id = $2, best_score = $3 WHERE id = $1`,
-			requestID.Value, bestTeamID, bestScore)
+		_, err := ex.Exec(ctx, `UPDATE team_match_candidate SET score=$3,score_kind='crowd' WHERE request_id=$1 AND team_id=$2`, requestID.Value, candidateTeamID.Value, adjusted)
 		return err
 	})
 }
@@ -269,7 +216,7 @@ func (r *EnrichmentRepository) Resolve(ctx context.Context, requestID common.Req
 		bestTeamID = &teamID.Value
 	}
 	_, err := executor(ctx, r.pool).Exec(ctx,
-		`UPDATE team_match_request SET status = $2, best_team_id = COALESCE($3, best_team_id), resolved_at = $4 WHERE id = $1`,
+		`UPDATE team_match_request SET status = $2, resolved_team_id = COALESCE($3, resolved_team_id), resolved_at = $4 WHERE id = $1`,
 		requestID.Value, string(status), bestTeamID, at)
 	return err
 }

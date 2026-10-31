@@ -106,6 +106,10 @@ jobs:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           APIFY_RANKING_CHECK_INTERVAL: ${{ vars.APIFY_RANKING_CHECK_INTERVAL }}
           APIFY_MAX_TEAMS: ${{ vars.APIFY_MAX_TEAMS }}
+          ODDSPAPI_KEY: ${{ secrets.ODDSPAPI_KEY }}
+          ODDSPAPI_BOOKMAKER: ${{ vars.ODDSPAPI_BOOKMAKER }}
+          OPENDOTA_ENABLED: ${{ vars.OPENDOTA_ENABLED }}
+          PANDASCORE_MAP_SCORES_ENABLED: ${{ vars.PANDASCORE_MAP_SCORES_ENABLED }}
           # Mandatory pre-deploy database backup (ansible/roles/database_backup) —
           # unlike the enrichment variables above, these are read by Ansible
           # itself (lookup('env', ...) in the role's defaults), not written

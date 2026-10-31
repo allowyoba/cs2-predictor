@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
@@ -36,8 +37,10 @@ type PlayerStore interface {
 // same handle; two players on one roster never share a nickname, so scoped
 // that way the nickname is a key. See enrichment.MatchRoster.
 type RosterSync struct {
+	Metrics       *Metrics
 	Catalog       competition.Catalog
 	Subscriptions subscription.Repository
+	FollowFeed    subscription.FeedRepository
 	Provider      competition.RosterProvider
 	Players       PlayerStore
 	// Rankings is where HLTV's roster comes from — it arrives as a
@@ -102,6 +105,13 @@ func (s *RosterSync) teamsToRefresh(ctx context.Context) (map[competition.GameCo
 	eventIDs, err := s.Subscriptions.ActiveEventIDs(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if s.FollowFeed != nil {
+		ids, err := s.FollowFeed.CandidateEventIDs(ctx)
+		if err != nil {
+			return nil, err
+		}
+		eventIDs = append(eventIDs, ids...)
 	}
 	if len(eventIDs) == 0 {
 		return nil, nil
@@ -194,7 +204,31 @@ func (s *RosterSync) fillAppearance(ctx context.Context, team rosterTeam, roster
 }
 
 func (s *RosterSync) storeRoster(ctx context.Context, game competition.GameCode, team rosterTeam,
-	roster competition.ProviderRoster) error {
+	roster competition.ProviderRoster) (resultErr error) {
+	start := time.Now()
+	defer s.observeStore(start, &resultErr, len(roster.Players))
+	existing, err := s.Players.Roster(ctx, team.ID)
+	if err != nil {
+		return err
+	}
+	candidates := make([]enrichment.RosterCandidate, 0, len(existing))
+	for _, m := range existing {
+		candidates = append(candidates, enrichment.RosterCandidate{PlayerID: m.Player.ID, Nickname: m.Player.Nickname})
+	}
+	names := make([]string, len(roster.Players))
+	for i, p := range roster.Players {
+		names[i] = p.Nickname
+	}
+	matched, _ := enrichment.MatchRoster(candidates, names)
+	for _, pair := range matched {
+		for _, p := range roster.Players {
+			if p.Nickname == pair.ExternalName {
+				if _, err := s.Players.SavePlayerIdentity(ctx, pair.PlayerID, providerSourcePandaScore, p.ExternalID, p.Nickname, string(pair.Confidence)); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	members := make([]competition.RosterMember, 0, len(roster.Players))
 	for i, reported := range roster.Players {
 		saved, err := s.Players.SavePlayer(ctx, game, providerSourcePandaScore, reported.ExternalID, competition.Player{
@@ -262,4 +296,16 @@ func (s *RosterSync) pairWithHLTV(ctx context.Context, game competition.GameCode
 	}
 	s.Log.Info("hltv rosters paired", "teams", len(teamIDs), "matched", matchedTotal, "unmatched", unmatchedTotal)
 	return nil
+}
+
+func (s *RosterSync) observeStore(start time.Time, resultErr *error, count int) {
+	if s.Metrics == nil {
+		return
+	}
+	result := "success"
+	if *resultErr != nil {
+		result = "error"
+		count = 0
+	}
+	s.Metrics.RecordBusiness("roster_store", result, time.Since(start), count)
 }

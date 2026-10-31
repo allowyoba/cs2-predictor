@@ -10,15 +10,29 @@ import (
 // outcomes and entity counts, provider call results/latency, poll
 // lifecycle events, and outbox delivery results.
 type Metrics struct {
-	SyncRuns        *prometheus.CounterVec
-	SyncEntities    *prometheus.HistogramVec
-	ProviderCalls   *prometheus.CounterVec
-	ProviderLatency *prometheus.HistogramVec
-	PredictionPolls *prometheus.CounterVec
-	OutboxEvents    *prometheus.CounterVec
-	HTTPRequests    *prometheus.CounterVec
-	HTTPDuration    *prometheus.HistogramVec
-	HTTPPanics      *prometheus.CounterVec
+	BusinessCalls      *prometheus.CounterVec
+	BusinessDuration   *prometheus.HistogramVec
+	BusinessItems      *prometheus.CounterVec
+	RankingOutcomes    *prometheus.CounterVec
+	RankingItems       *prometheus.CounterVec
+	RankingLastSuccess *prometheus.GaugeVec
+	OddsFetch          *prometheus.CounterVec
+	JobRuns            *prometheus.CounterVec
+	JobRunning         *prometheus.GaugeVec
+	JobDuration        *prometheus.HistogramVec
+	ClientRequests     *prometheus.CounterVec
+	ClientDuration     *prometheus.HistogramVec
+	OddsPreparation    *prometheus.CounterVec
+	HTTPInflight       *prometheus.GaugeVec
+	SyncRuns           *prometheus.CounterVec
+	SyncEntities       *prometheus.HistogramVec
+	ProviderCalls      *prometheus.CounterVec
+	ProviderLatency    *prometheus.HistogramVec
+	PredictionPolls    *prometheus.CounterVec
+	OutboxEvents       *prometheus.CounterVec
+	HTTPRequests       *prometheus.CounterVec
+	HTTPDuration       *prometheus.HistogramVec
+	HTTPPanics         *prometheus.CounterVec
 	// AdminActions/DMDeliveries cover the DM admin surface: what managers
 	// do, and whether the confirmation requests aimed at them actually
 	// arrive. Without these, "the bot never told me" has no answer.
@@ -55,6 +69,20 @@ func (m *Metrics) RecordDMDelivery(result string) {
 
 func NewMetrics(registry *prometheus.Registry) *Metrics {
 	m := &Metrics{
+		BusinessCalls:      prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bot_business_operations_total", Help: "Business operation outcomes; counts calls, not unique entities."}, []string{"operation", "result"}),
+		BusinessDuration:   prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "bot_business_operation_duration_seconds", Help: "Business operation elapsed time."}, []string{"operation"}),
+		BusinessItems:      prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bot_business_items_total", Help: "Items successfully handled, including partial operations."}, []string{"operation"}),
+		RankingOutcomes:    prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ranking_sync_outcomes_total", Help: "Ranking gate, remote run and import outcomes."}, []string{"source", "result"}),
+		RankingItems:       prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ranking_sync_teams_total", Help: "Ranking teams processed; matched can include failed writes."}, []string{"source", "result"}),
+		RankingLastSuccess: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "ranking_sync_last_success_timestamp_seconds", Help: "Successful imports during this process lifetime."}, []string{"source"}),
+		OddsFetch:          prometheus.NewCounterVec(prometheus.CounterOpts{Name: "odds_fetches_total", Help: "Odds cache, quota and remote fetch outcomes."}, []string{"result"}),
+		JobRuns:            prometheus.NewCounterVec(prometheus.CounterOpts{Name: "scheduled_job_runs_total", Help: "Callback completions; returned does not imply business success."}, []string{"job", "result"}),
+		JobRunning:         prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "scheduled_job_running", Help: "Currently running callbacks."}, []string{"job"}),
+		JobDuration:        prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "scheduled_job_duration_seconds", Help: "Callback runtime.", Buckets: []float64{.1, 1, 5, 15, 30, 60, 120, 300, 600}}, []string{"job"}),
+		ClientRequests:     prometheus.NewCounterVec(prometheus.CounterOpts{Name: "external_http_requests_total", Help: "Actual HTTP attempts by bounded provider and outcome."}, []string{"provider", "result"}),
+		ClientDuration:     prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "external_http_response_headers_seconds", Help: "HTTP time until response headers or transport error.", Buckets: prometheus.DefBuckets}, []string{"provider"}),
+		OddsPreparation:    prometheus.NewCounterVec(prometheus.CounterOpts{Name: "prediction_odds_preparations_total", Help: "Odds eligibility decisions before publishing a poll."}, []string{"result"}),
+		HTTPInflight:       prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "http_requests_in_flight", Help: "Requests currently being handled."}, []string{"route"}),
 		SyncRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "competition_sync_runs_total", Help: "Scheduled sync job runs.",
 		}, []string{"operation", "result"}),
@@ -113,6 +141,7 @@ func NewMetrics(registry *prometheus.Registry) *Metrics {
 	registry.MustRegister(m.JobLastRun, m.WebhookState, m.DeadLetters, m.Suggestions, m.HostUsage)
 	registry.MustRegister(m.SyncRuns, m.SyncEntities, m.ProviderCalls, m.ProviderLatency, m.PredictionPolls, m.OutboxEvents,
 		m.HTTPRequests, m.HTTPDuration, m.HTTPPanics, m.AdminActions, m.DMDeliveries)
+	registry.MustRegister(m.BusinessCalls, m.BusinessDuration, m.BusinessItems, m.RankingOutcomes, m.RankingItems, m.RankingLastSuccess, m.OddsFetch, m.JobRuns, m.JobRunning, m.JobDuration, m.ClientRequests, m.ClientDuration, m.OddsPreparation, m.HTTPInflight)
 	return m
 }
 
@@ -128,4 +157,31 @@ func (m *Metrics) RecordJobRun(job string, at time.Time) {
 func (m *Metrics) RecordCall(provider, operation, result string, duration time.Duration) {
 	m.ProviderCalls.WithLabelValues(provider, operation, result).Inc()
 	m.ProviderLatency.WithLabelValues(provider, operation, result).Observe(duration.Seconds())
+}
+
+func (m *Metrics) RecordOddsFetch(result string) {
+	switch result {
+	case "error", "cache_hit", "cache_invalid", "quota_exhausted", "fetched":
+	default:
+		result = "other"
+	}
+	m.OddsFetch.WithLabelValues(result).Inc()
+}
+
+func (m *Metrics) RecordBusiness(operation, result string, duration time.Duration, items int) {
+	switch operation {
+	case "roster_store", "poll_ensure", "vote", "poll_close_due", "poll_close_match", "poll_reschedule", "settlement", "completion", "follow_delivery":
+	default:
+		operation = "other"
+	}
+	switch result {
+	case "success", "error", "created", "reused", "accepted", "withdrawn", "unknown_poll", "closed", "invalid_option", "unchanged", "skipped", "disabled":
+	default:
+		result = "other"
+	}
+	m.BusinessCalls.WithLabelValues(operation, result).Inc()
+	m.BusinessDuration.WithLabelValues(operation).Observe(duration.Seconds())
+	if items > 0 {
+		m.BusinessItems.WithLabelValues(operation).Add(float64(items))
+	}
 }

@@ -117,6 +117,7 @@ func (s *RetentionSweep) sweep(ctx context.Context) {
 	}
 	s.Log.Debug("retention sweep finished", "rowsDeleted", total)
 
+	s.maintainProviderState(ctx, now)
 	s.maintainOutboxPartitions(ctx, now)
 }
 
@@ -156,5 +157,22 @@ func (s *RetentionSweep) maintainOutboxPartitions(ctx context.Context, now time.
 		if dropped {
 			s.Log.Info("dropped empty outbox partition", "date", day.Format(time.DateOnly))
 		}
+	}
+}
+
+func (s *RetentionSweep) maintainProviderState(ctx context.Context, now time.Time) {
+	store, ok := s.Store.(interface {
+		DeleteExpiredProviderState(context.Context, time.Time) (int64, error)
+	})
+	if !ok {
+		return
+	}
+	removed, err := store.DeleteExpiredProviderState(ctx, now)
+	if err != nil {
+		s.Log.Warn("provider cache cleanup failed", "error", err)
+		return
+	}
+	if removed > 0 {
+		s.Log.Info("provider cache cleanup finished", "rows", removed)
 	}
 }

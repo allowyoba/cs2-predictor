@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -81,6 +80,10 @@ func (r *EnrichmentRepository) ListTeams(ctx context.Context, games ...competiti
 // keeps the weekly refresh from rewriting rows that already match, and
 // treats a NULL logo as different from a real one.
 func (r *EnrichmentRepository) SetRankingAppearance(ctx context.Context, teamID common.TeamID, source enrichment.Source, logoURL, countryCode string) error {
+	if source == enrichment.SourceOpenDota {
+		_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE team SET logo_url=$2,updated_at=now() WHERE id=$1 AND COALESCE(logo_url,'')='' AND $2<>''`, teamID.Value, logoURL)
+		return err
+	}
 	if source != enrichment.SourceHLTV || (logoURL == "" && countryCode == "") {
 		return nil
 	}
@@ -102,23 +105,19 @@ func (r *EnrichmentRepository) SetRankingAppearance(ctx context.Context, teamID 
 // --- enrichment.RankingRepository ---
 
 func (r *EnrichmentRepository) SaveRanking(ctx context.Context, ranking enrichment.TeamRanking) error {
-	raw, err := json.Marshal(ranking)
-	if err != nil {
-		return err
-	}
 	save := func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
 		tag, err := ex.Exec(ctx, `
-		INSERT INTO team_ranking(team_id, source, global_rank, regional_rank, region, points, published_at, fetched_at, raw_payload)
-		VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, now(), $8)
+		INSERT INTO team_ranking(team_id, source, global_rank, regional_rank, region, points, published_at, fetched_at)
+		VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, now())
 		ON CONFLICT (team_id, source) DO UPDATE SET
 		  previous_global_rank = CASE WHEN excluded.published_at > team_ranking.published_at THEN team_ranking.global_rank ELSE team_ranking.previous_global_rank END,
 		  global_rank = excluded.global_rank, regional_rank = excluded.regional_rank, region = excluded.region,
 		  points = excluded.points, published_at = excluded.published_at,
-		  fetched_at = now(), raw_payload = excluded.raw_payload
+		  fetched_at = now()
 		WHERE excluded.published_at >= team_ranking.published_at`,
 			ranking.TeamID.Value, string(ranking.Source), ranking.GlobalRank, ranking.RegionalRank, ranking.Region,
-			ranking.Points, ranking.PublishedAt, raw)
+			ranking.Points, ranking.PublishedAt)
 		if err != nil {
 			return err
 		}
@@ -126,22 +125,14 @@ func (r *EnrichmentRepository) SaveRanking(ctx context.Context, ranking enrichme
 			return nil
 		}
 
-		// Replace-the-set: a player who left the roster isn't on it any more,
-		// and a row nothing overwrote isn't the same as a row that is true.
-		if _, err := ex.Exec(ctx, `DELETE FROM team_ranking_player WHERE team_id = $1 AND source = $2`,
-			ranking.TeamID.Value, string(ranking.Source)); err != nil {
+		if _, err := ex.Exec(ctx, `DELETE FROM team_ranking_player p WHERE team_id=$1 AND source=$2
+ AND NOT EXISTS(SELECT 1 FROM unnest($3::text[]) WITH ORDINALITY AS n(player,position) WHERE n.player<>'' AND n.position=p.position)`, ranking.TeamID.Value, string(ranking.Source), ranking.Roster); err != nil {
 			return err
 		}
-		for position, player := range ranking.Roster {
-			if player == "" {
-				continue
-			}
-			if _, err := ex.Exec(ctx,
-				`INSERT INTO team_ranking_player(team_id, source, position, player) VALUES ($1, $2, $3, $4)
-			 ON CONFLICT (team_id, source, position) DO UPDATE SET player = excluded.player`,
-				ranking.TeamID.Value, string(ranking.Source), position+1, player); err != nil {
-				return err
-			}
+		if _, err := ex.Exec(ctx, `INSERT INTO team_ranking_player(team_id,source,position,player)
+ SELECT $1,$2,position,player FROM unnest($3::text[]) WITH ORDINALITY AS n(player,position) WHERE player<>''
+ ON CONFLICT(team_id,source,position) DO UPDATE SET player=excluded.player WHERE team_ranking_player.player IS DISTINCT FROM excluded.player`, ranking.TeamID.Value, string(ranking.Source), ranking.Roster); err != nil {
+			return err
 		}
 		return nil
 	}

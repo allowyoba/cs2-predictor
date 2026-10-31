@@ -36,7 +36,7 @@ const (
 	// tilde-separated "owner~actor" id form, used directly in the API path.
 	defaultActorID = "paco_nassa~hltv-org-team-ranking"
 	// defaultMaxTeams limits the result size and paid fetch cost.
-	defaultMaxTeams = 100
+	defaultMaxTeams = 200
 	// defaultMaxRunsPerPeriod caps how many runs a single weekly period can
 	// ever pay for. Above one only so a run that genuinely fails on Apify's
 	// side (FAILED/ABORTED) still gets a couple of chances that week
@@ -80,6 +80,7 @@ type Config struct {
 	// MaxRunsPerPeriod caps paid runs per weekly period; zero means
 	// defaultMaxRunsPerPeriod.
 	MaxRunsPerPeriod int
+	Daily            bool
 	// Source is the enrichment.Source every RankedTeam this Provider
 	// returns is tagged with — SourceHLTV for RankingType "hltv",
 	// SourceValveVRS for RankingType "valve" (the two constructors below
@@ -227,19 +228,26 @@ func (p *Provider) forgetRun(ctx context.Context, state *enrichment.ProviderRun)
 func (p *Provider) FetchRankings(ctx context.Context) ([]enrichment.RankedTeam, error) {
 	now := p.clock.Now().UTC()
 	period := common.StartOfWeekUTC(now)
+	if p.config.Daily {
+		period = now.Truncate(24 * time.Hour)
+	}
 
 	state, err := p.runs.Run(ctx, p.config.Source, p.config.RankingType)
 	if err != nil {
 		return nil, fmt.Errorf("read apify %s run state: %w", p.config.RankingType, err)
 	}
 
-	if state != nil && state.RunID != "" {
+	if state != nil && state.RunID != "" && state.Status != enrichment.RunStatusCollected {
 		teams, done, err := p.collectStartedRun(ctx, state.RunID, state, period)
 		if err != nil || done {
 			return teams, err
 		}
 		// Terminal but unsuccessful — drop it and consider starting
 		// another below, still inside this period's run budget.
+	}
+
+	if state != nil && state.Status == enrichment.RunStatusCollected && !state.PeriodStart.Before(period) {
+		return nil, enrichment.ErrFetchPending
 	}
 
 	if teams, ok, err := p.adoptFinishedRun(ctx, period); err != nil {

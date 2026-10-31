@@ -40,6 +40,14 @@ func (w *statusRecorder) Write(b []byte) (int, error) {
 // plus Prometheus request-count/duration metrics labeled by route.
 func withObservability(route string, next http.Handler, metrics *app.Metrics, log *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := r.Method
+		switch method {
+		case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS":
+		default:
+			method = "OTHER"
+		}
+		metrics.HTTPInflight.WithLabelValues(route).Inc()
+		defer metrics.HTTPInflight.WithLabelValues(route).Dec()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
 		defer func() {
@@ -50,8 +58,8 @@ func withObservability(route string, next http.Handler, metrics *app.Metrics, lo
 					rec.WriteHeader(http.StatusInternalServerError)
 				}
 			}
-			metrics.HTTPRequests.WithLabelValues(route, r.Method, strconv.Itoa(rec.status)).Inc()
-			metrics.HTTPDuration.WithLabelValues(route, r.Method).Observe(time.Since(start).Seconds())
+			metrics.HTTPRequests.WithLabelValues(route, method, strconv.Itoa(rec.status)).Inc()
+			metrics.HTTPDuration.WithLabelValues(route, method).Observe(time.Since(start).Seconds())
 		}()
 		next.ServeHTTP(rec, r)
 	})

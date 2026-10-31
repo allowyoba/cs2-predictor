@@ -653,3 +653,33 @@ func TestFetchRankings_AbandoningStillRespectsTheRunBudget(t *testing.T) {
 		t.Fatalf("started %d runs, want no more than the budget of 2", fake.startedRuns())
 	}
 }
+
+func TestDailyVRSStartsNewDayWithoutRecollectingYesterdaysRun(t *testing.T) {
+	fake := newFakeApify(t)
+	server := fake.serve()
+	defer server.Close()
+	clock := &movingClock{at: testNow}
+	cfg := DefaultValveConfig("test-token")
+	cfg.BaseURL = server.URL
+	cfg.Daily = true
+	cfg.MaxRunsPerPeriod = 1
+	cfg.MaxTeams = 200
+	store := newMemoryRunStore()
+	if err := store.SaveRun(context.Background(), enrichment.ProviderRun{Provider: enrichment.SourceValveVRS, Key: "valve", RunID: "yesterday", Status: enrichment.RunStatusCollected, Attempts: 1, PeriodStart: testNow.Add(-24 * time.Hour).Truncate(24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	p := NewProvider(cfg, server.Client(), store, clock)
+	if _, err := p.FetchRankings(context.Background()); !errors.Is(err, enrichment.ErrFetchPending) {
+		t.Fatalf("start daily run: %v", err)
+	}
+	if len(fake.started) != 1 || fake.started[0].MaxTeams != 200 || fake.started[0].RankingType != "valve" {
+		t.Fatalf("daily input: %+v", fake.started)
+	}
+	fake.runsByID[fake.nextRunID] = runInfo{ID: fake.nextRunID, Status: statusRunning}
+	if _, err := p.FetchRankings(context.Background()); !errors.Is(err, enrichment.ErrFetchPending) {
+		t.Fatalf("resume pending: %v", err)
+	}
+	if len(fake.started) != 1 {
+		t.Fatal("started duplicate run")
+	}
+}

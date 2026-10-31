@@ -122,9 +122,46 @@ func (h *UpdateHandler) systemToolsMenu(ctx context.Context, target replyTarget,
 			[]InlineButton{button(h.Texts.Get("hub.outbox", locale), "hub:outbox")},
 			[]InlineButton{button(h.Texts.Get("notify.alert.title", locale), "hub:alerts")},
 			[]InlineButton{button(h.crestSourceLabel(ctx, locale), "hub:crest_source")},
+			[]InlineButton{button(h.miniAppApprovalLabel(ctx, locale), "hub:miniapp_approval")},
 			[]InlineButton{button(h.Texts.Get("hub.team_match_operators", locale), "hub:team_match_operators")},
 		)
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, "hub:root")})
 	return h.respond(ctx, target, bold(h.Texts.Get("hub.system_title", locale)), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) miniAppApprovalLabel(ctx context.Context, locale common.LocaleCode) string {
+	store, _ := h.Chats.(common.BotSettings)
+	required, err := common.MiniAppApprovalRequired(ctx, store)
+	state := h.Texts.Get("settings.miniapp_approval.off", locale)
+	if err != nil {
+		state = h.Texts.Get("settings.miniapp_approval.unknown", locale)
+	} else if required {
+		state = h.Texts.Get("settings.miniapp_approval.on", locale)
+	}
+	return h.Texts.Get("settings.miniapp_approval.label", locale, state)
+}
+func (h *UpdateHandler) toggleMiniAppApproval(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
+	if !h.isRootTeamMatchOperator(userID) {
+		return h.refuse(ctx, target, locale, "hub:system")
+	}
+	store, ok := h.Chats.(common.BotSettings)
+	if !ok {
+		return fmt.Errorf("chat repository does not support deployment settings")
+	}
+	required, err := common.MiniAppApprovalRequired(ctx, store)
+	if err != nil {
+		return err
+	}
+	next := "true"
+	if required {
+		next = "false"
+	}
+	if err := store.SetBotSetting(ctx, common.MiniAppApprovalRequiredKey, next, userID); err != nil {
+		return err
+	}
+	if h.Metrics != nil {
+		h.Metrics.RecordAdminAction("miniapp_approval_toggle", "success")
+	}
+	return h.systemToolsMenu(ctx, target, userID, locale)
 }

@@ -22,10 +22,13 @@ import (
 // data, ...) is always best-effort: logged and recorded for /healthz,
 // never propagated as a hard error that could affect anything else.
 type RankingSync struct {
+	Metrics *Metrics
 	// Source names which enrichment.Source this instance maintains — used
 	// throughout as the identity/ranking lookup key, and folded into this
 	// job's cluster-lock name and log lines so two sources' jobs never
 	// contend with each other and their logs stay distinguishable.
+	Catalog  enrichment.RankingCatalog
+	Rosters  enrichment.RankingRosters
 	Source   enrichment.Source
 	Provider enrichment.RankingProvider
 	Teams    enrichment.TeamLister
@@ -77,6 +80,7 @@ func (s *RankingSync) Dispatch(ctx context.Context) {
 				return
 			}
 			if !ok {
+				s.observe("gate_skipped")
 				return
 			}
 		}
@@ -91,6 +95,7 @@ func (s *RankingSync) sync(ctx context.Context) {
 		// will collect on a later tick. Neither a success nor a failure:
 		// recording either would make a provider that simply takes minutes
 		// look healthy-but-stale or outright broken in /provider_status.
+		s.observe("pending")
 		s.Log.Info("ranking sync waiting on the provider's remote job", "source", s.Source)
 		return
 	}
@@ -125,6 +130,16 @@ func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam,
 	matched, unmatched, failed := 0, 0, 0
 	for _, rt := range ranked {
 		teamID, ok := s.resolveTeam(ctx, candidates, rt.Identity)
+		if !ok && s.Catalog != nil {
+			var err error
+			teamID, err = s.Catalog.ImportRankedTeam(ctx, s.Source, rt.Identity)
+			if err != nil {
+				s.Log.Error("ranking team import failed", "error", err)
+				failed++
+				continue
+			}
+			ok = true
+		}
 		if !ok {
 			unmatched++
 			continue
@@ -134,16 +149,27 @@ func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam,
 			s.Log.Error("ranking save failed", "source", s.Source, "team", rt.Identity.Name, "error", err)
 			failed++
 		}
+		if s.Rosters != nil {
+			if err := s.Rosters.ImportRankingRoster(ctx, s.Source, enrichment.NewTeamRanking(teamID, rt)); err != nil {
+				s.Log.Error("ranking roster import failed", "error", err)
+				failed++
+			}
+		}
 		s.saveAppearance(ctx, teamID, rt)
 	}
 
+	s.observeItems(len(ranked), matched, unmatched, failed)
 	if failed > 0 {
 		s.recordFailure(ctx, fmt.Errorf("failed to save %d ranking rows", failed))
 		return
 	}
 	if err := s.State.RecordSuccess(ctx, s.Source); err != nil {
 		s.Log.Error("ranking sync state record-success failed", "source", s.Source, "error", err)
+		s.observe("state_error")
+		return
 	}
+	s.observe("success")
+	s.observeSuccessTime()
 	s.Log.Info(logMessage, "source", s.Source, "fetched", len(ranked), "matched", matched, "unmatched", unmatched)
 }
 
@@ -181,9 +207,29 @@ func (s *RankingSync) backfillAppearance(ctx context.Context, ranked []enrichmen
 		return
 	}
 	for _, rt := range ranked {
-		if teamID, ok := s.resolveTeam(ctx, candidates, rt.Identity); ok {
-			s.saveAppearance(ctx, teamID, rt)
+		teamID, ok := s.resolveTeam(ctx, candidates, rt.Identity)
+		if !ok && s.Catalog != nil {
+			var err error
+			teamID, err = s.Catalog.ImportRankedTeam(ctx, s.Source, rt.Identity)
+			if err != nil {
+				s.Log.Warn("catalogue backfill failed", "error", err)
+				continue
+			}
+			if err := s.Rankings.SaveRanking(ctx, enrichment.NewTeamRanking(teamID, rt)); err != nil {
+				s.Log.Warn("ranking backfill failed", "error", err)
+				continue
+			}
+			ok = true
 		}
+		if !ok {
+			continue
+		}
+		if s.Rosters != nil {
+			if err := s.Rosters.ImportRankingRoster(ctx, s.Source, enrichment.NewTeamRanking(teamID, rt)); err != nil {
+				s.Log.Warn("roster backfill failed", "error", err)
+			}
+		}
+		s.saveAppearance(ctx, teamID, rt)
 	}
 }
 
@@ -250,6 +296,7 @@ func (s *RankingSync) newerThanRecorded(ctx context.Context, ranked []enrichment
 }
 
 func (s *RankingSync) recordFailure(ctx context.Context, err error) {
+	s.observe("error")
 	recordSyncFailure(ctx, s.State, s.Source, s.Log, "ranking", err)
 }
 
@@ -295,7 +342,10 @@ func (s *RankingSync) buildCandidates(ctx context.Context) ([]enrichment.TeamCan
 // falling back to MatchTeam's name/alias/roster pipeline and persisting a
 // new mapping when that succeeds.
 func (s *RankingSync) resolveTeam(ctx context.Context, candidates []enrichment.TeamCandidate, identity enrichment.TeamIdentity) (common.TeamID, bool) {
-	externalID := enrichment.NormalizeTeamName(identity.Name)
+	externalID := identity.ExternalID
+	if externalID == "" {
+		externalID = enrichment.NormalizeTeamName(identity.Name)
+	}
 	if id, err := s.Identity.FindTeamByExternalID(ctx, s.Source, externalID); err != nil {
 		s.Log.Warn("ranking identity lookup failed, falling back to name/alias/roster matching", "source", s.Source, "team", identity.Name, "error", err)
 	} else if id != nil {
@@ -310,4 +360,24 @@ func (s *RankingSync) resolveTeam(ctx context.Context, candidates []enrichment.T
 		s.Log.Warn("ranking identity save failed", "source", s.Source, "team", identity.Name, "error", err)
 	}
 	return teamID, true
+}
+
+func (s *RankingSync) observe(result string) {
+	if s.Metrics != nil {
+		s.Metrics.RankingOutcomes.WithLabelValues(string(s.Source), result).Inc()
+	}
+}
+
+func (s *RankingSync) observeItems(fetched, matched, unmatched, failed int) {
+	if s.Metrics != nil {
+		for result, count := range map[string]int{"fetched": fetched, "matched": matched, "unmatched": unmatched, "failed_writes": failed} {
+			s.Metrics.RankingItems.WithLabelValues(string(s.Source), result).Add(float64(count))
+		}
+	}
+}
+
+func (s *RankingSync) observeSuccessTime() {
+	if s.Metrics != nil {
+		s.Metrics.RankingLastSuccess.WithLabelValues(string(s.Source)).Set(float64(time.Now().Unix()))
+	}
 }

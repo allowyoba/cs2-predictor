@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -20,6 +21,8 @@ import (
 
 // Provider implements competition.DataProvider against the PandaScore API.
 type Provider struct {
+	mapsMu sync.Mutex
+	maps   map[common.MatchID]mapsCacheEntry
 	config Config
 	client *http.Client
 	now    func() time.Time
@@ -260,7 +263,9 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 			}
 			batchMatches := make([]competition.Match, 0, len(dtos))
 			for _, dto := range dtos {
-				batchMatches = append(batchMatches, mapMatch(dto, gb.game.code))
+				mapped := mapMatch(dto, gb.game.code)
+				mapped.Maps = p.optionalMapScores(ctx, mapped, gb.game.code)
+				batchMatches = append(batchMatches, mapped)
 			}
 			results[i] = batchMatches
 			return nil

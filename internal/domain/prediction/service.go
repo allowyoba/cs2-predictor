@@ -11,6 +11,8 @@ import (
 )
 
 type Service struct {
+	Metrics common.BusinessObserver
+	Odds    OddsPreparer
 	repo    Repository
 	gateway Gateway
 	clock   common.Clock
@@ -35,7 +37,9 @@ func (s *Service) Create(ctx context.Context, match competition.Match, chatID co
 }
 
 // Ensure reports whether this call delivered a new poll.
-func (s *Service) Ensure(ctx context.Context, match competition.Match, chatID common.ChatID, topicID *int64) (Poll, bool, error) {
+func (s *Service) Ensure(ctx context.Context, match competition.Match, chatID common.ChatID, topicID *int64) (resultPoll Poll, created bool, resultErr error) {
+	start := time.Now()
+	defer s.observeEnsure(start, &created, &resultErr)
 	if !match.ParticipantsKnown() {
 		return Poll{}, false, fmt.Errorf("both participants must be known")
 	}
@@ -84,6 +88,13 @@ func (s *Service) Ensure(ctx context.Context, match competition.Match, chatID co
 		SecondTeamID: match.SecondTeam.ID,
 	}
 
+	if s.Odds != nil {
+		var err error
+		draft.Odds, err = s.Odds.PrepareOdds(ctx, match, chatID)
+		if err != nil {
+			return Poll{}, false, err
+		}
+	}
 	stored, err := s.repo.SavePoll(ctx, draft)
 	if err != nil {
 		return Poll{}, false, err
@@ -125,20 +136,35 @@ func retryMatches(p Poll, m competition.Match) bool {
 // single invalid index is silently dropped, leaving any prior vote intact.
 // Both "poll not found" and "poll not open / already past closesAt" are
 // silent no-ops.
-func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string) error {
+func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string) (resultErr error) {
+	start := time.Now()
+	result := "accepted"
+	defer func() {
+		if resultErr != nil {
+			result = "error"
+		}
+		count := 0
+		if result == "accepted" || result == "withdrawn" {
+			count = 1
+		}
+		s.observe("vote", result, start, count)
+	}()
 	poll, err := s.repo.FindByTelegramPollID(ctx, telegramPollID)
 	if err != nil {
 		return err
 	}
 	if poll == nil {
+		result = "unknown_poll"
 		return nil
 	}
 	now := s.clock.Now()
 	if poll.Status != PollOpen || !now.Before(poll.ClosesAt) {
+		result = "closed"
 		return nil
 	}
 
 	if len(optionIDs) != 1 {
+		result = "withdrawn"
 		return s.repo.RemoveVote(ctx, poll.ID, userID)
 	}
 
@@ -151,6 +177,7 @@ func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID 
 		}
 	}
 	if !valid {
+		result = "invalid_option"
 		return nil
 	}
 
@@ -172,7 +199,15 @@ func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID 
 // whichever ones are still open+due again on the next run — but every
 // failure is preserved (joined) in the returned error so the caller still
 // learns something went wrong rather than a silently partial run.
-func (s *Service) CloseDue(ctx context.Context, at time.Time) (int, error) {
+func (s *Service) CloseDue(ctx context.Context, at time.Time) (handled int, resultErr error) {
+	start := time.Now()
+	defer func() {
+		result := "success"
+		if resultErr != nil {
+			result = "error"
+		}
+		s.observe("poll_close_due", result, start, handled)
+	}()
 	due, err := s.repo.OpenPollsDue(ctx, at)
 	if err != nil {
 		return 0, err
@@ -212,7 +247,15 @@ func (s *Service) CancelForMatch(ctx context.Context, matchID common.MatchID) (i
 // one poll's failure (gateway or persist) doesn't stop the rest of this
 // batch from being attempted — see CloseDue's doc comment for why — with
 // every failure preserved (joined) in the returned error.
-func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, status PollStatus) (int, error) {
+func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, status PollStatus) (handled int, resultErr error) {
+	start := time.Now()
+	defer func() {
+		result := "success"
+		if resultErr != nil {
+			result = "error"
+		}
+		s.observe("poll_close_match", result, start, handled)
+	}()
 	polls, err := s.repo.OpenPollsForMatch(ctx, matchID)
 	if err != nil {
 		return 0, err
@@ -243,7 +286,15 @@ func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, sta
 // Reschedule updates only ClosesAt on every open poll for the match, keeping
 // it OPEN and never touching Telegram — used when a match's scheduled time
 // moves (POSTPONED handling) instead of cancelling the poll outright.
-func (s *Service) Reschedule(ctx context.Context, matchID common.MatchID, closesAt time.Time) (int, error) {
+func (s *Service) Reschedule(ctx context.Context, matchID common.MatchID, closesAt time.Time) (handled int, resultErr error) {
+	start := time.Now()
+	defer func() {
+		result := "success"
+		if resultErr != nil {
+			result = "error"
+		}
+		s.observe("poll_reschedule", result, start, handled)
+	}()
 	polls, err := s.repo.OpenPollsForMatch(ctx, matchID)
 	if err != nil {
 		return 0, err
@@ -257,4 +308,25 @@ func (s *Service) Reschedule(ctx context.Context, matchID common.MatchID, closes
 		count++
 	}
 	return count, nil
+}
+
+func (s *Service) observe(op, result string, start time.Time, count int) {
+	if s.Metrics != nil {
+		s.Metrics.RecordBusiness(op, result, time.Since(start), count)
+	}
+}
+
+func (s *Service) observeEnsure(start time.Time, created *bool, resultErr *error) {
+	result := "reused"
+	if *created {
+		result = "created"
+	}
+	if *resultErr != nil {
+		result = "error"
+	}
+	count := 0
+	if *created {
+		count = 1
+	}
+	s.observe("poll_ensure", result, start, count)
 }

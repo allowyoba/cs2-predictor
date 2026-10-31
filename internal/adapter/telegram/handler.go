@@ -78,6 +78,7 @@ type UpdateHandler struct {
 	Authorization *chat.AuthorizationService
 	Catalog       competition.Catalog
 	Subscriptions subscription.Repository
+	Odds          OddsStore
 	Scoring       scoring.Repository
 	Texts         *Texts
 	Client        *Client

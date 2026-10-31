@@ -235,9 +235,27 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	description := composePollDescription(g.texts, locale, eventName, stage, match.Format.Label(), dateWhen, timeWhen,
 		vrsLine, vrsUpdated, hltvLine, hltvUpdated, formLine, h2hLine)
 
+	if event.Game == competition.GameDota2 && g.enrichment.Rankings != nil && match.ParticipantsKnown() {
+		dota, err := g.enrichment.Rankings.FindRankings(ctx, []common.TeamID{match.FirstTeam.ID, match.SecondTeam.ID}, enrichment.SourceOpenDota)
+		if err != nil {
+			g.log.Warn("opendota ranking lookup failed", "error", err)
+		} else {
+			for id, ranking := range dota {
+				if ranking.Source != enrichment.SourceOpenDota {
+					delete(dota, id)
+				}
+			}
+			if line := formatRankingCombined(g.texts, locale, dota, match.FirstTeam, match.SecondTeam); line != "" {
+				description += "\n" + g.texts.Get("poll.opendota", locale, line)
+			}
+		}
+	}
+	if poll.Odds != nil {
+		description += "\n" + g.texts.Get("odds.poll", locale, escapeHTML(poll.Odds.Bookmaker))
+	}
 	options := make([]map[string]string, len(poll.Options))
 	for i, o := range poll.Options {
-		options[i] = map[string]string{"text": o.Score.String()}
+		options[i] = map[string]string{"text": poll.Odds.Label(o.Score)}
 	}
 
 	payload := map[string]any{

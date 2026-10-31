@@ -157,7 +157,7 @@ func (s *stubAccess) RequestMiniAppAccess(_ context.Context, userID common.UserI
 
 func miniAppTestDeps(access *stubAccess, stats *stubMiniAppStats, operators ...int64) MiniAppDeps {
 	return MiniAppDeps{
-		BotToken: testBotToken, Stats: stats, Access: access,
+		BotToken: testBotToken, Stats: stats, Access: access, BotSettings: &approvalSettings{value: "true"},
 		Operators: operators, Clock: common.SystemUTCClock(),
 	}
 }

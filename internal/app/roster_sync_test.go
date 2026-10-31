@@ -386,3 +386,27 @@ func TestRosterSync_WorksWithoutAnAppearanceWriter(t *testing.T) {
 		t.Fatalf("expected the roster stored regardless, got %+v", players.rosters)
 	}
 }
+
+type followOnlyEvents struct {
+	subscription.FeedRepository
+	ids []common.EventID
+}
+
+func (f *followOnlyEvents) CandidateEventIDs(context.Context) ([]common.EventID, error) {
+	return f.ids, nil
+}
+
+func TestRosterSyncRefreshesPlayerFollowWithoutTournamentSubscription(t *testing.T) {
+	id := common.NewEventID()
+	a := competition.Team{ID: common.NewTeamID(), Name: "A", ExternalID: "100"}
+	b := competition.Team{ID: common.NewTeamID(), Name: "B", ExternalID: "200"}
+	catalog := &fakeRosterCatalog{events: []competition.Event{{ID: id, Game: competition.GameCS2}}, playable: []competition.Match{rosterMatch(id, a, b)}}
+	provider := &fakeRosterProvider{byExternalID: map[string][]competition.ProviderPlayer{"100": {{ExternalID: "1", Nickname: "player"}}}}
+	players := newPlayerStore()
+	s := newRosterSync(catalog, &fakeRosterSubs{}, provider, players, nil)
+	s.FollowFeed = &followOnlyEvents{ids: []common.EventID{id}}
+	s.Dispatch(context.Background())
+	if len(players.rosters[a.ID]) != 1 {
+		t.Fatalf("follow-only roster was never refreshed: %+v", players.rosters)
+	}
+}

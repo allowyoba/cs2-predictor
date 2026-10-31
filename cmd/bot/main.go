@@ -15,9 +15,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"cs2predictor/internal/adapter/oddspapi"
 	"cs2predictor/internal/adapter/pandascore"
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/adapter/telegram"
@@ -69,14 +71,18 @@ func run() error {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 
-	pool, err := connectDatabase(ctx, dsn, cfg.DatabasePoolSize)
+	registry := prometheus.NewRegistry()
+	metrics := app.NewMetrics(registry)
+	pool, err := connectDatabase(ctx, dsn, cfg.DatabasePoolSize, app.NewDatabaseTracer(registry))
 	if err != nil {
 		return fmt.Errorf("connect database: %w", err)
 	}
 	defer pool.Close()
 
 	clock := common.SystemUTCClock()
+	app.RegisterRuntimeMetrics(registry, pool)
 	httpClient := newHTTPClient(cfg.HTTP)
+	httpClient.Transport = metrics.InstrumentTransport(httpClient.Transport)
 
 	// --- persistence adapters ---
 	chats := pg.NewChatRepository(pool)
@@ -101,16 +107,14 @@ func run() error {
 
 	// --- external providers ---
 	pandaConfig := pandascore.Config{
-		BaseURL: cfg.PandaScore.BaseURL, Token: cfg.PandaScore.Token,
+		MapScoresEnabled: cfg.PandaScore.MapScoresEnabled,
+		BaseURL:          cfg.PandaScore.BaseURL, Token: cfg.PandaScore.Token,
 		PageSize: cfg.PandaScore.PageSize, EventBatchSize: cfg.PandaScore.EventBatchSize,
 		MaxConcurrency:  cfg.PandaScore.MaxConcurrency,
 		MatchWindowPast: cfg.PandaScore.MatchWindowPast, MatchWindowFuture: cfg.PandaScore.MatchWindowFuture,
 	}
 	pandaProvider := pandascore.NewProvider(pandaConfig, httpClient)
 	providers := []competition.DataProvider{pandaProvider}
-
-	registry := prometheus.NewRegistry()
-	metrics := app.NewMetrics(registry)
 
 	gateway, err := app.NewCompetitionProviderGateway(providers, cfg.Providers, metrics, clock)
 	if err != nil {
@@ -133,7 +137,7 @@ func run() error {
 	gateway.ObserveHealth(adminAlerter)
 	enrichmentState := &app.ObservedSyncState{SyncStateRepository: enrichmentRepo, Observer: adminAlerter}
 
-	enrichmentBuilt := buildEnrichment(cfg.Enrichment, enrichmentRepo, enrichmentState, catalog, subscriptions, httpClient, clock, clusterLock, log)
+	enrichmentBuilt := buildEnrichment(cfg.Enrichment, enrichmentRepo, enrichmentState, catalog, subscriptions, targetSubscriptions, httpClient, clock, clusterLock, log, metrics)
 	enrichmentSources := enrichmentBuilt.Sources
 	teamMatchSources := enrichmentBuilt.TeamMatchSources
 
@@ -183,6 +187,13 @@ func run() error {
 
 	// --- domain services ---
 	predictionService := prediction.NewService(predictionsRepo, pollGateway, clock)
+	predictionService.Metrics = metrics
+	oddsRepo := pg.NewOddsRepository(pool)
+	if cfg.Enrichment.OddsPAPIKey != "" {
+		predictionService.Odds = &app.OddsPreparation{Metrics: metrics, Settings: oddsRepo, Catalog: catalog, Log: log, Provider: &oddspapi.Provider{Metrics: metrics, BaseURL: "https://api.oddspapi.io/v4", Key: cfg.Enrichment.OddsPAPIKey, Bookmaker: cfg.Enrichment.OddsBookmaker, Client: httpClient, Cache: oddsRepo, Clock: clock}}
+	} else {
+		predictionService.Odds = &app.OddsPreparation{Metrics: metrics, Settings: oddsRepo, Catalog: catalog, Log: log}
+	}
 	scoringService := scoring.NewService(predictionsRepo, scoringRepo, clock)
 
 	// chatTitle names a chat in a message that lands outside it — a private
@@ -205,15 +216,19 @@ func run() error {
 		})
 	completion := app.NewEventCompletionService(catalog, subscriptions, chats, scoringRepo, scoringRepo, outbox, clock, runTx, log).
 		WithPersonalRecaps(chats).WithSwitches(chats)
+	settlement.Metrics = metrics
+	completion.Metrics = metrics
+	completion.Odds = oddsRepo
+	completion.PollAudience = predictionsRepo
 	rosterRepo := pg.NewRosterRepository(pool)
 	targetCrossSell := app.NewTargetCrossSellService(catalog, subscriptions, targetSubscriptions, crossSellOffers, rosterRepo, outbox, chats, clock, log)
 	targetCrossSell.RunTx = runTx
 	// rosters keeps the player catalogue current and pairs PandaScore's
 	// players with HLTV's roster nicknames — the identity resolution that
 	// makes following a player mean one person rather than one handle.
-	rosters := &app.RosterSync{
+	rosters := &app.RosterSync{Metrics: metrics,
 		Catalog: catalog, Subscriptions: subscriptions, Provider: pandaProvider, Players: rosterRepo,
-		Rankings: enrichmentRepo, Appearance: catalog, Lock: clusterLock, Log: log,
+		Rankings: enrichmentRepo, Appearance: catalog, FollowFeed: targetSubscriptions, Lock: clusterLock, Log: log,
 	}
 	// eventOffers owns "has this chat been told about this tournament yet?"
 	// for both the discovery-time announcement and the scheduled sweep that
@@ -251,7 +266,7 @@ func run() error {
 		Crests:             crests,
 		MembershipObserver: adminAlerter,
 		MenuMessages:       chats, Dedup: dedup, Predictions: predictionService, Chats: chats, Authorization: authorization,
-		Catalog: catalog, Subscriptions: subscriptions, Scoring: scoringRepo, Texts: texts,
+		Catalog: catalog, Subscriptions: subscriptions, Scoring: scoringRepo, Odds: oddsRepo, Texts: texts,
 		Client: telegramClient, Clock: clock, Log: log, BotUsername: *botUser.Username,
 		PendingApprovals: pendingApprovals, Outbox: outbox, RunTx: runTx, Metrics: metrics,
 		AdminActions: adminActions, Invitations: invitations, CrossSell: crossSellOffers, Targets: targetSubscriptions,
@@ -400,11 +415,12 @@ func run() error {
 			app.RunFixedDelay(ctx, delay, func(ctx context.Context) {
 				jobCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
 				defer cancel()
-				job(jobCtx)
-				metrics.RecordJobRun(name, time.Now())
+				metrics.ObserveJob(jobCtx, name, job)
 			})
 		}()
 	}
+	stateSampler := app.NewStateSampler(registry, pool)
+	runBackground("database-state", time.Minute, stateSampler.Sample)
 	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
 	if cfg.SchedulingEnabled {
 		runBackground("menu-cleanup", 10*time.Minute, menuCleanup.Dispatch)
@@ -457,7 +473,7 @@ func run() error {
 		Logos:          enrichmentRepo,
 		MiniAppHistory: scoringRepo,
 		MiniAppActive:  scoringRepo,
-		MiniApp: httpapi.MiniAppDeps{
+		MiniApp: httpapi.MiniAppDeps{BotSettings: chats,
 			Locales: chats, Donations: donations, BotToken: cfg.Telegram.Token, Stats: scoringRepo, Access: chats, Names: chats, Prefs: chats,
 			Logos:     enrichmentRepo,
 			Operators: cfg.TeamMatchOperatorChatIDs, Clock: clock, Log: log,
@@ -532,7 +548,7 @@ func databaseDSN(base, user, password string) (string, error) {
 // connection string, since it's shared with Migrate's stdlib/goose
 // connection and Postgres rejects pool_max_conns as an unrecognized
 // startup parameter.
-func connectDatabase(ctx context.Context, dsn string, maxConns int) (*pgxpool.Pool, error) {
+func connectDatabase(ctx context.Context, dsn string, maxConns int, tracers ...pgx.QueryTracer) (*pgxpool.Pool, error) {
 	poolConfig, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
@@ -545,6 +561,9 @@ func connectDatabase(ctx context.Context, dsn string, maxConns int) (*pgxpool.Po
 		maxConns = 1
 	case maxConns > 1000:
 		maxConns = 1000
+	}
+	if len(tracers) > 0 {
+		poolConfig.ConnConfig.Tracer = tracers[0]
 	}
 	poolConfig.MaxConns = int32(maxConns)
 	return pgxpool.NewWithConfig(ctx, poolConfig)
