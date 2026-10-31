@@ -8,10 +8,11 @@ import "time"
 // internal/app's config loader (PANDASCORE_TOKEN, PANDASCORE_BASE_URL, PANDASCORE_PAGE_SIZE,
 // PANDASCORE_EVENT_BATCH_SIZE, PANDASCORE_MAX_CONCURRENCY).
 type Config struct {
-	BaseURL        string
-	Token          string
-	PageSize       int
-	EventBatchSize int
+	MapScoresEnabled bool
+	BaseURL          string
+	Token            string
+	PageSize         int
+	EventBatchSize   int
 	// MaxConcurrency bounds how many event batches Matches fetches in
 	// parallel — each batch is an independent HTTP call, so bounded
 	// concurrency cuts wall-clock sync time for accounts tracking many

@@ -47,7 +47,11 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 		}
 	}
 	if publisher == nil {
-		_ = d.Outbox.Failed(ctx, message.ID, message.OccurredAt, "no publisher for "+message.Type)
+		if err := d.Outbox.Failed(ctx, message.ID, message.OccurredAt, "no publisher for "+message.Type); err != nil {
+			d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
+			d.Log.Error("failed to record outbox failure", "error", err)
+			return
+		}
 		d.Metrics.OutboxEvents.WithLabelValues("unsupported", message.Type).Inc()
 		d.Log.Error("no outbox publisher", "eventId", message.ID, "type", message.Type)
 		return
@@ -62,6 +66,7 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 		if errors.As(err, &discarded) {
 			if store, ok := d.Outbox.(common.OutboxDiscarder); ok {
 				if discardErr := store.Discard(ctx, message.ID, message.OccurredAt, discarded.Reason); discardErr != nil {
+					d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
 					d.Log.Error("could not discard outbox message", "error", discardErr)
 					return
 				}
@@ -73,6 +78,7 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 		var deferred *common.DeferredError
 		if errors.As(err, &deferred) {
 			if deferErr := d.Outbox.Defer(ctx, message.ID, message.OccurredAt, deferred.Until); deferErr != nil {
+				d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
 				d.Log.Error("could not defer outbox message", "eventId", message.ID, "error", deferErr)
 				return
 			}
@@ -81,7 +87,11 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 				"until", deferred.Until, "reason", deferred.Reason)
 			return
 		}
-		_ = d.Outbox.Failed(ctx, message.ID, message.OccurredAt, err.Error())
+		if saveErr := d.Outbox.Failed(ctx, message.ID, message.OccurredAt, err.Error()); saveErr != nil {
+			d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
+			d.Log.Error("failed to record outbox failure", "error", saveErr)
+			return
+		}
 		d.Metrics.OutboxEvents.WithLabelValues("failed", message.Type).Inc()
 		d.Log.Error("outbox publish failed", "eventId", message.ID, "type", message.Type, "error", err, "attempts", message.Attempts+1)
 		// message.Attempts is the value BEFORE this failure's increment
@@ -98,6 +108,7 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 		return
 	}
 	if err := d.Outbox.Published(ctx, message.ID, message.OccurredAt); err != nil {
+		d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
 		d.Log.Error("failed to mark outbox message published", "eventId", message.ID, "error", err)
 		return
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -111,21 +112,34 @@ func (r *RosterRepository) SavePlayerIdentity(ctx context.Context, id common.Pla
 // not on it any more, and a row nothing overwrote isn't the same as a row
 // that is true.
 func (r *RosterRepository) ReplaceRoster(ctx context.Context, teamID common.TeamID, members []competition.RosterMember) error {
-	ex := executor(ctx, r.pool)
-	if _, err := ex.Exec(ctx, `DELETE FROM team_roster WHERE team_id = $1`, teamID.Value); err != nil {
-		return err
-	}
-	for i, member := range members {
-		if _, err := ex.Exec(ctx,
-			`INSERT INTO team_roster(team_id, player_id, position, role, seen_at)
-			 VALUES ($1, $2, $3, $4, now())
-			 ON CONFLICT (team_id, player_id) DO UPDATE SET
-			   position = excluded.position, role = excluded.role, seen_at = now()`,
-			teamID.Value, member.Player.ID.Value, i+1, member.Role); err != nil {
+	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		ex := executor(ctx, r.pool)
+		if _, err := ex.Exec(ctx, `SELECT id FROM team WHERE id=$1 FOR UPDATE`, teamID.Value); err != nil {
 			return err
 		}
-	}
-	return nil
+		last := map[common.PlayerID]int{}
+		for i, member := range members {
+			last[member.Player.ID] = i
+		}
+		ids := make([]uuid.UUID, 0, len(last))
+		positions := make([]int32, 0, len(last))
+		roles := make([]string, 0, len(last))
+		for i, member := range members {
+			if last[member.Player.ID] != i {
+				continue
+			}
+			ids = append(ids, member.Player.ID.Value)
+			positions = append(positions, int32(i+1))
+			roles = append(roles, member.Role)
+		}
+		if _, err := ex.Exec(ctx, `DELETE FROM team_roster WHERE team_id=$1 AND NOT(player_id=ANY($2::uuid[]))`, teamID.Value, ids); err != nil {
+			return err
+		}
+		_, err := ex.Exec(ctx, `INSERT INTO team_roster(team_id,player_id,position,role,seen_at)
+ SELECT $1,id,position,role,now() FROM unnest($2::uuid[],$3::integer[],$4::text[]) AS p(id,position,role)
+ ON CONFLICT(team_id,player_id) DO UPDATE SET position=excluded.position,role=excluded.role,seen_at=excluded.seen_at`, teamID.Value, ids, positions, roles)
+		return err
+	})
 }
 
 func (r *RosterRepository) Roster(ctx context.Context, teamID common.TeamID) ([]competition.RosterMember, error) {

@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"time"
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
@@ -23,6 +26,7 @@ type TxRunner func(ctx context.Context, fn func(ctx context.Context) error) erro
 // replacement + outbox enqueue +
 // settlement mark all commit together via TxRunner).
 type ResultSettlementService struct {
+	Metrics     *Metrics
 	predictions prediction.Repository
 	scoringRepo scoring.Repository
 	settlements scoring.SettlementRepository
@@ -74,11 +78,26 @@ func NewResultSettlementService(predictions prediction.Repository, scoringRepo s
 // result hash already matches this score (so re-processing an unchanged
 // final score is a no-op, while a corrected score — a different hash —
 // re-triggers settlement). Returns how many polls were settled.
-func (s *ResultSettlementService) Settle(ctx context.Context, event competition.Event, match competition.Match) (int, error) {
+func (s *ResultSettlementService) Settle(ctx context.Context, event competition.Event, match competition.Match) (handled int, resultErr error) {
+	start := time.Now()
+	result := "success"
+	defer func() {
+		if resultErr != nil {
+			result = "error"
+		}
+		if s.Metrics != nil {
+			s.Metrics.RecordBusiness("settlement", result, time.Since(start), handled)
+		}
+	}()
 	if match.Score == nil || match.Status != competition.MatchFinished {
+		result = "skipped"
 		return 0, nil
 	}
 	hash := match.Score.String()
+	if len(match.Maps) > 0 {
+		raw, _ := json.Marshal(match.Maps)
+		hash += fmt.Sprintf(":%x", sha256.Sum256(raw))
+	}
 
 	polls, err := s.predictions.PollsForMatch(ctx, match.ID)
 	if err != nil {
@@ -167,7 +186,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	notification := common.MatchResultNotification{
 		ChatID: poll.ChatID.Value, TopicID: poll.TopicID, ReplyToMessageID: poll.TelegramMessageID,
 		EventID: event.ID.Value.String(), EventName: event.Name, Stage: stage, Format: match.Format.Label(),
-		FirstTeam: firstName, SecondTeam: secondName, Score: hash, Standings: standings,
+		FirstTeam: firstName, SecondTeam: secondName, Score: match.Score.String(), Standings: standings, MapScores: mapScoreLines(match.Maps),
 		Game: string(event.Game), FirstSide: teamBadge(match.FirstTeam), SecondSide: teamBadge(match.SecondTeam),
 	}
 	payload, err := json.Marshal(notification)
@@ -177,7 +196,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	if _, err := s.outbox.Enqueue(ctx, "MATCH_POLL", poll.ID.Value.String(), "telegram.match-result", string(payload)); err != nil {
 		return err
 	}
-	if err := s.enqueueRecaps(ctx, poll, match, event, hash, deltas); err != nil {
+	if err := s.enqueueRecaps(ctx, poll, match, event, match.Score.String(), deltas); err != nil {
 		return err
 	}
 	// Inside the same transaction as the awards that caused it: a
@@ -277,4 +296,12 @@ func displayNames(standings []scoring.UserStanding) map[common.UserID]string {
 		names[st.UserID] = st.DisplayName
 	}
 	return names
+}
+
+func mapScoreLines(maps []competition.MapScore) []string {
+	var out []string
+	for _, m := range maps {
+		out = append(out, fmt.Sprintf("%d. %s %d:%d", m.Position, m.Name, m.First, m.Second))
+	}
+	return out
 }

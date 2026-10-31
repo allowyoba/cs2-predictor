@@ -9,6 +9,7 @@ import (
 	"cs2predictor/internal/adapter/apifyhltv"
 	"cs2predictor/internal/adapter/grid"
 	"cs2predictor/internal/adapter/liquipedia"
+	"cs2predictor/internal/adapter/opendota"
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/adapter/valvevrs"
 	"cs2predictor/internal/app"
@@ -61,13 +62,17 @@ type enrichmentBuild struct {
 // a new provider is added.
 func buildEnrichment(
 	cfg app.EnrichmentConfig, repo *pg.EnrichmentRepository, state enrichment.SyncStateRepository,
-	catalog competition.Catalog, subscriptions subscription.Repository,
-	httpClient *http.Client, clock common.Clock, lock common.ClusterLock, log *slog.Logger,
+	catalog competition.Catalog, subscriptions subscription.Repository, followFeed subscription.FeedRepository,
+	httpClient *http.Client, clock common.Clock, lock common.ClusterLock, log *slog.Logger, observers ...*app.Metrics,
 ) enrichmentBuild {
+	var metrics *app.Metrics
+	if len(observers) > 0 {
+		metrics = observers[0]
+	}
 	b := enrichmentBuild{Intervals: map[enrichment.Source]time.Duration{}}
 
 	if cfg.ValveVRSEnabled {
-		sync := &app.RankingSync{
+		sync := &app.RankingSync{Metrics: metrics,
 			Source: enrichment.SourceValveVRS, Provider: valvevrs.NewProvider(valvevrs.DefaultConfig(), httpClient),
 			Teams: repo, Rankings: repo, Identity: repo, State: state, Snapshots: repo, TeamLogos: repo,
 			Lock: lock, Log: log,
@@ -83,13 +88,20 @@ func buildEnrichment(
 	if cfg.HLTVEnabled {
 		newSync := func(source enrichment.Source, providerConfig apifyhltv.Config, lockKey string) *app.RankingSync {
 			providerConfig.MaxTeams = cfg.ApifyMaxTeams
+			daily := providerConfig.RankingType == "valve"
+			providerConfig.Daily = daily
+			if daily {
+				providerConfig.MaxTeams = 200
+				providerConfig.MaxRunsPerPeriod = 1
+			}
 			// One gate per ranking mode, keyed the same way the provider
 			// records its run — a gate shared across both modes can't tell
 			// whose week is already done.
-			return &app.RankingSync{
+			return &app.RankingSync{Metrics: metrics,
 				Source: source, Provider: apifyhltv.NewProvider(providerConfig, httpClient, repo, clock),
+				Catalog: repo, Rosters: repo,
 				Teams: repo, Rankings: repo, Identity: repo, State: state, Snapshots: repo, TeamLogos: repo,
-				Gate:    &app.ApifyRankingGate{Runs: repo, Key: providerConfig.RankingType, Clock: clock},
+				Gate:    &app.ApifyRankingGate{Runs: repo, Key: providerConfig.RankingType, Clock: clock, Daily: daily, Catalog: catalog, Subscriptions: subscriptions, FollowFeed: followFeed},
 				LockKey: lockKey, Lock: lock, Log: log,
 			}
 		}
@@ -121,7 +133,7 @@ func buildEnrichment(
 			// The paid feed alone: how often its job is ticked says nothing
 			// about how fresh its data can be, because ApifyRankingGate lets
 			// at most one fetch per week through.
-			b.Intervals[enrichment.SourceValveVRS] = app.ApifyRankingPeriod
+			b.Intervals[enrichment.SourceValveVRS] = 24 * time.Hour
 		}
 	}
 	if cfg.HLTVEnabled {
@@ -156,5 +168,12 @@ func buildEnrichment(
 		b.Intervals[enrichment.SourceLiquipedia] = cfg.LiquipediaSyncInterval
 	}
 
+	if cfg.OpenDotaEnabled {
+		sync := &app.RankingSync{Metrics: metrics, Source: enrichment.SourceOpenDota, Provider: &opendota.Provider{BaseURL: "https://api.opendota.com/api", Client: httpClient, Clock: clock}, Teams: repo, Rankings: repo, Identity: repo, State: state, Snapshots: repo, TeamLogos: repo, Lock: lock, Log: log}
+		b.Jobs = append(b.Jobs, backgroundJob{"opendota-rankings", 24 * time.Hour, sync.Dispatch})
+		b.Sources = append(b.Sources, enrichment.SourceOpenDota)
+		b.TeamMatchSources = append(b.TeamMatchSources, enrichment.SourceOpenDota)
+		b.Intervals[enrichment.SourceOpenDota] = 24 * time.Hour
+	}
 	return b
 }

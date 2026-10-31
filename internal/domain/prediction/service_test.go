@@ -432,3 +432,41 @@ func TestDraftRetryRejectsChangedParticipants(t *testing.T) {
 		t.Fatal("an inconsistent poll was sent")
 	}
 }
+
+type businessObservation struct {
+	operation, result string
+	items             int
+}
+type businessRecorder struct{ observations []businessObservation }
+
+func (r *businessRecorder) RecordBusiness(op, result string, _ time.Duration, items int) {
+	r.observations = append(r.observations, businessObservation{op, result, items})
+}
+func TestVoteMetricsDistinguishIgnoredAndAccepted(t *testing.T) {
+	repo := newInMemoryRepo()
+	metrics := &businessRecorder{}
+	now := time.Now().UTC()
+	pollID := "poll"
+	id := common.NewPollID()
+	repo.polls[id] = Poll{ID: id, TelegramPollID: &pollID, Status: PollOpen, ClosesAt: now.Add(time.Hour), Options: []Option{{Index: 0}}}
+	svc := NewService(repo, nil, common.SystemUTCClock())
+	svc.Metrics = metrics
+	for _, tc := range []struct {
+		id      string
+		options []int
+		want    string
+	}{
+		{"unknown", []int{0}, "unknown_poll"}, {pollID, []int{99}, "invalid_option"}, {pollID, []int{0}, "accepted"}, {pollID, nil, "withdrawn"},
+	} {
+		if err := svc.RecordVote(context.Background(), tc.id, common.UserID{Value: 42}, tc.options, nil, "test"); err != nil {
+			t.Fatal(err)
+		}
+		got := metrics.observations[len(metrics.observations)-1]
+		if got.result != tc.want {
+			t.Fatalf("got %s want %s", got.result, tc.want)
+		}
+		if (tc.want == "unknown_poll" || tc.want == "invalid_option") && got.items != 0 {
+			t.Fatal("ignored vote counted")
+		}
+	}
+}

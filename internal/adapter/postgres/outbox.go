@@ -140,9 +140,15 @@ func (o *Outbox) Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time
 
 // Retire queued group messages without affecting personal notifications about that group.
 func (o *Outbox) discardInactiveChats(ctx context.Context) error {
+	if _, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event o SET discarded_at=now() FROM telegram_user u
+ WHERE u.dm_unavailable_since IS NOT NULL AND o.payload->>'chatId'=u.id::text AND o.event_type LIKE 'telegram.%'
+ AND o.published_at IS NULL AND o.discarded_at IS NULL`); err != nil {
+		return err
+	}
+
 	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event o SET discarded_at = now()
  FROM telegram_chat c WHERE c.active = false AND c.id < 0 AND o.payload->>'chatId' = c.id::text
- AND o.published_at IS NULL AND o.discarded_at IS NULL
+ AND o.published_at IS NULL AND o.discarded_at IS NULL AND o.event_type LIKE 'telegram.%'
  AND o.event_type IN ('telegram.match-result','telegram.event-finished','telegram.monthly-digest','telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed','telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone')`)
 	return err
 }

@@ -1,6 +1,9 @@
 package app
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 // configEnvVars lists every env var LoadConfig reads. Tests must not rely on
 // the ambient process environment being clean of these — a developer's own
@@ -17,6 +20,7 @@ var configEnvVars = []string{
 	"OUTBOX_DELAY_MS", "OUTBOX_BATCH_SIZE", "APP_SCHEDULING_ENABLED", "APP_JOB_TIMEOUT",
 	"WEBHOOK_RATE_LIMIT_RPS", "WEBHOOK_RATE_LIMIT_BURST", "APP_LOG_LEVEL",
 	"VALVE_VRS_ENABLED", "VALVE_VRS_SYNC_INTERVAL",
+	"ODDSPAPI_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED",
 	"RETENTION_SWEEP_INTERVAL", "RETENTION_PROCESSED_UPDATES_TTL",
 	"RETENTION_PUBLISHED_OUTBOX_TTL", "RETENTION_RESOLVED_REQUESTS_TTL",
 	"GRID_ENABLED", "GRID_API_KEY", "GRID_SYNC_INTERVAL",
@@ -257,4 +261,27 @@ func TestLoadConfig_DatabasePoolIsWiderThanTheJobCount(t *testing.T) {
 				cfg.DatabasePoolSize, scheduledJobs)
 		}
 	})
+}
+
+func TestOptionalOddsDotaAndMapsAcceptEmptyOrUnset(t *testing.T) {
+	vars := []string{"ODDSPAPI_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED"}
+	for _, unset := range []bool{false, true} {
+		withEnv(t, validEnv(), func() {
+			for _, key := range vars {
+				t.Setenv(key, "")
+				if unset {
+					if err := os.Unsetenv(key); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			cfg, err := LoadConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Enrichment.OddsPAPIKey != "" || cfg.Enrichment.OddsBookmaker != "unibet" || cfg.Enrichment.OpenDotaEnabled || cfg.PandaScore.MapScoresEnabled {
+				t.Fatal("unsafe defaults")
+			}
+		})
+	}
 }

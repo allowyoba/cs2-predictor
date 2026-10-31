@@ -27,6 +27,15 @@ func (h *UpdateHandler) miniAppStatusFor(ctx context.Context, userID common.User
 	if h.isRootTeamMatchOperator(userID) {
 		return chat.MiniAppGranted, true
 	}
+	store, _ := h.Chats.(common.BotSettings)
+	required, err := common.MiniAppApprovalRequired(ctx, store)
+	if err != nil {
+		loggerFrom(ctx, h.Log).Warn("mini app approval policy lookup failed", "error", err)
+		return "", false
+	}
+	if !required {
+		return chat.MiniAppGranted, false
+	}
 	repo, ok := h.miniAppAccessRepo()
 	if !ok {
 		return "", false
@@ -68,6 +77,14 @@ func (h *UpdateHandler) miniAppRow(ctx context.Context, userID common.UserID, lo
 // requestMiniAppAccess records the ask and tells the operators.
 func (h *UpdateHandler) requestMiniAppAccess(ctx context.Context, cb *CallbackQuery, target replyTarget,
 	userID common.UserID, locale common.LocaleCode) error {
+	store, _ := h.Chats.(common.BotSettings)
+	required, err := common.MiniAppApprovalRequired(ctx, store)
+	if err != nil {
+		return err
+	}
+	if !required {
+		return h.privateStatsMenu(ctx, target, userID, locale)
+	}
 	repo, ok := h.miniAppAccessRepo()
 	if !ok {
 		return h.toast(ctx, cb.ID, h.Texts.Get("miniapp.unavailable", locale))

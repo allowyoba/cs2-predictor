@@ -135,6 +135,7 @@ type StandingNotification struct {
 // MatchResultNotification is the payload for the "telegram.match-result"
 // outbox event type.
 type MatchResultNotification struct {
+	MapScores        []string               `json:"mapScores,omitempty"`
 	ChatID           int64                  `json:"chatId"`
 	TopicID          *int64                 `json:"topicId"`
 	ReplyToMessageID *int64                 `json:"replyToMessageId"`
@@ -167,10 +168,11 @@ type TeamBadge struct {
 // EventFinishedNotification is the payload for the "telegram.event-finished"
 // outbox event type.
 type EventFinishedNotification struct {
-	ChatID    int64                  `json:"chatId"`
-	TopicID   *int64                 `json:"topicId"`
-	EventName string                 `json:"eventName"`
-	Standings []StandingNotification `json:"standings"`
+	OddsStandings []StandingNotification `json:"oddsStandings,omitempty"`
+	ChatID        int64                  `json:"chatId"`
+	TopicID       *int64                 `json:"topicId"`
+	EventName     string                 `json:"eventName"`
+	Standings     []StandingNotification `json:"standings"`
 	// Awards are the nominations picked for this tournament — at most a
 	// few, chosen from a larger pool so two tournaments in a row rarely
 	// read the same (see scoring.PickEventAwards).

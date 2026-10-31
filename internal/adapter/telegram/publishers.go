@@ -286,6 +286,15 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 	if awards := renderEventAwards(p.texts, locale, n.Awards); awards != "" {
 		text += "\n\n" + awards
 	}
+	if len(n.OddsStandings) > 0 {
+		text += "\n\n" + p.texts.Get("odds.title", locale)
+		for _, st := range n.OddsStandings {
+			if st.Rank > 3 {
+				continue
+			}
+			text += fmt.Sprintf("\n%s %s — %d", medalFor(st.Rank), bold(escapeHTML(truncate(st.DisplayName, 28))), st.Points)
+		}
+	}
 	text += "\n\n" + p.texts.Get("event.congratulations", locale)
 
 	msgPayload := map[string]any{"chat_id": n.ChatID, "text": text, "parse_mode": "HTML"}
@@ -416,6 +425,11 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 
 	first, second := p.teamNames(ctx, n)
 	title := fmt.Sprintf("%s %s %s", bold(first.HTML()), code(escapeHTML(n.Score)), bold(second.HTML()))
+	if len(n.MapScores) > 0 {
+		for _, score := range n.MapScores {
+			title += "\n" + escapeHTML(score)
+		}
+	}
 	var contextParts []string
 	contextParts = append(contextParts, escapeHTML(n.EventName))
 	if n.Stage != nil && *n.Stage != "" {
@@ -901,6 +915,10 @@ func (p *miniAppAccessPublisher) Publish(ctx context.Context, message common.Out
 		result := "sent"
 		if err != nil {
 			result = "failed"
+			var discarded *common.DiscardedError
+			if errors.As(err, &discarded) {
+				result = "unreachable"
+			}
 		}
 		p.metrics.RecordDMDelivery(result)
 	}
@@ -1150,6 +1168,17 @@ func splitResultText(text string) []string {
 
 func checkChatDestination(ctx context.Context, chats chat.Repository, payload map[string]any) error {
 	id, _ := payload["chat_id"].(int64)
+	if store, ok := chats.(interface {
+		DMUnavailable(context.Context, common.UserID) (bool, error)
+	}); ok && id > 0 {
+		unavailable, err := store.DMUnavailable(ctx, common.UserID{Value: id})
+		if err != nil {
+			return err
+		}
+		if unavailable {
+			return &common.DiscardedError{Reason: "destination user is unreachable"}
+		}
+	}
 	if chats != nil && id < 0 {
 		settings, err := chats.Find(ctx, common.ChatID{Value: id})
 		if err != nil {
@@ -1164,6 +1193,14 @@ func checkChatDestination(ctx context.Context, chats chat.Repository, payload ma
 
 func retireChatDestination(ctx context.Context, chats chat.Repository, payload map[string]any, apiErr *APIError) error {
 	oldID, _ := payload["chat_id"].(int64)
+	if oldID > 0 && apiErr.IsUnreachableUser() {
+		if chats != nil {
+			if err := chats.SetDMReachable(ctx, common.UserID{Value: oldID}, false); err != nil {
+				return err
+			}
+		}
+		return &common.DiscardedError{Reason: "destination user is unreachable: " + apiErr.Error()}
+	}
 	if chats != nil && oldID < 0 && apiErr.isDescriptionContains("chat not found", "bot was kicked", "group chat was deleted", "bot is not a member") {
 		settings, findErr := chats.Find(ctx, common.ChatID{Value: oldID})
 		if findErr != nil {

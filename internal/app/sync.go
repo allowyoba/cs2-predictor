@@ -244,6 +244,13 @@ func (s *CompetitionSynchronization) ReconcileEventCompletions(ctx context.Conte
 		if err != nil {
 			return err
 		}
+		if s.FollowFeed != nil {
+			ids, err := s.FollowFeed.CandidateEventIDs(ctx)
+			if err != nil {
+				return err
+			}
+			eventIDs = append(eventIDs, ids...)
+		}
 		checked, failed := 0, 0
 		seen := map[string]bool{}
 		for _, id := range eventIDs {
@@ -395,12 +402,40 @@ func reconcileTeamOrder(previous *competition.Match, incoming competition.Match)
 		incoming.FirstTeam == nil || incoming.SecondTeam == nil {
 		return incoming
 	}
-	if previous.FirstTeam.ID != incoming.SecondTeam.ID || previous.SecondTeam.ID != incoming.FirstTeam.ID {
+	if !sameProviderTeam(previous.FirstTeam, incoming.SecondTeam) || !sameProviderTeam(previous.SecondTeam, incoming.FirstTeam) {
 		return incoming
 	}
 	incoming.FirstTeam, incoming.SecondTeam = incoming.SecondTeam, incoming.FirstTeam
+	incoming.Maps = append([]competition.MapScore(nil), incoming.Maps...)
+	for i := range incoming.Maps {
+		incoming.Maps[i].First, incoming.Maps[i].Second = incoming.Maps[i].Second, incoming.Maps[i].First
+	}
 	if incoming.Score != nil {
-		incoming.Score.First, incoming.Score.Second = incoming.Score.Second, incoming.Score.First
+		score := *incoming.Score
+		score.First, score.Second = score.Second, score.First
+		incoming.Score = &score
+	}
+	return incoming
+}
+
+// Provider IDs survive adoption of a ranking-only team's canonical UUID.
+func sameProviderTeam(a, b *competition.Team) bool {
+	return a != nil && b != nil && (a.ID == b.ID || (a.ExternalID != "" && a.ExternalID == b.ExternalID))
+}
+
+func reconcileMapScores(previous *competition.Match, incoming competition.Match) competition.Match {
+	if previous == nil || incoming.Maps != nil {
+		return incoming
+	}
+	sameScore := previous.Score == nil && incoming.Score == nil
+	if previous.Score != nil && incoming.Score != nil {
+		sameScore = *previous.Score == *incoming.Score
+	}
+	if sameScore && previous.Format == incoming.Format && sameProviderTeam(previous.FirstTeam, incoming.FirstTeam) && sameProviderTeam(previous.SecondTeam, incoming.SecondTeam) {
+		incoming.Maps = previous.Maps
+	} else {
+		// An unavailable feed cannot validate map scores after a result or opponent correction.
+		incoming.Maps = []competition.MapScore{}
 	}
 	return incoming
 }
@@ -412,10 +447,13 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 		return err
 	}
 	incoming = reconcileTeamOrder(previous, incoming)
-	if _, err := s.Catalog.SaveMatch(ctx, incoming); err != nil {
+	incoming = reconcileMapScores(previous, incoming)
+	saved, err := s.Catalog.SaveMatch(ctx, incoming)
+	if err != nil {
 		return err
 	}
 
+	incoming = saved
 	switch {
 	case incoming.ShouldCancelPrediction():
 		if _, err := s.Predictions.CancelForMatch(ctx, incoming.ID); err != nil {

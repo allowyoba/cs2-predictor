@@ -18,9 +18,9 @@
     try {
       tg.ready();
       tg.expand();
-      tg.setHeaderColor?.('#07090E');
-      tg.setBackgroundColor?.('#07090E');
-      tg.setBottomBarColor?.('#090C12');
+      tg.setHeaderColor?.('#131414');
+      tg.setBackgroundColor?.('#131414');
+      tg.setBottomBarColor?.('#181A18');
     } catch (_) {
       // An older Telegram client lacks these; the page still works.
     }

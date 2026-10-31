@@ -281,7 +281,15 @@ func (e Event) IsSubscribable(now time.Time) bool {
 	return true
 }
 
+type MapScore struct {
+	Position int    `json:"position"`
+	Name     string `json:"name"`
+	First    int    `json:"first"`
+	Second   int    `json:"second"`
+}
+
 type Match struct {
+	Maps            []MapScore
 	ID              common.MatchID
 	EventID         common.EventID
 	ExternalID      string
@@ -301,8 +309,7 @@ type Match struct {
 }
 
 // Stream is one broadcast of a match, as reported by the data provider
-// (PandaScore's streams_list). JSON tags are load-bearing: the whole slice
-// is persisted verbatim into esport_match.streams as jsonb.
+// (PandaScore's streams_list). JSON tags also define notification and SQL wire formats.
 type Stream struct {
 	// Language is the provider's own ISO 639-1 code ("ru", "en"), compared
 	// case-insensitively since providers are inconsistent about casing.

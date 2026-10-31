@@ -205,6 +205,7 @@ func leaderboardRows(standings []scoring.UserStanding, viewer common.UserID, eve
 		}
 		fmt.Fprintf(&b, "%s %s %s%s · %s%s", prefix, bold(escapeHTML(name)),
 			code(statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)), movement, code(strconv.Itoa(s.Points)), viewerMark)
+		fmt.Fprintf(&b, " · %d%%", s.AccuracyPercent())
 		// The main line above is already close to a comfortable width on a
 		// phone held in portrait orientation (rank/medal, a bold name up to
 		// 24 chars, a code-formatted accuracy breakdown, an optional
@@ -322,6 +323,9 @@ func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scori
 	// Match-by-match results only make sense scoped to one tournament — a
 	// month or a year can span many, so these two buttons only show on an
 	// event-scoped leaderboard.
+	if period.Kind == scoring.PeriodEvent && h.Odds != nil {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.button", settings.Locale), "stats:odds:"+period.EventID.Value.String())})
+	}
 	if period.Kind == scoring.PeriodEvent {
 		rows = append(rows, []InlineButton{
 			button(h.Texts.Get("evbets.mine_button", settings.Locale), eventBetsMineCallback(period.EventID)),
@@ -418,6 +422,7 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 	} else {
 		text = h.Texts.Get("stats.title", settings.Locale, escapeHTML(periodName)) + "\n\n" + body
 	}
+	text += "\n\n" + h.Texts.Get("stats.accuracy_note", settings.Locale)
 	return h.respond(ctx, target, text, h.leaderboardKeyboard(settings, period, backData, page, totalPages))
 }
 

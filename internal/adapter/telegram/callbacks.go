@@ -290,6 +290,8 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 			break
 		}
 		err = h.privateSettingsMenu(ctx, target, userID, next)
+	case data == "hub:miniapp_approval":
+		err = h.toggleMiniAppApproval(ctx, target, userID, locale)
 	case data == "hub:crest_source":
 		err = h.toggleCrestSource(ctx, target, userID, locale)
 	case data == "notify:menu":

@@ -1,0 +1,53 @@
+package prediction
+
+import (
+	"context"
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/platform/common"
+	"fmt"
+)
+
+const OddsStake = 1000
+
+// Prices are decimal odds in hundredths, frozen in the poll's team order.
+type OddsSnapshot struct {
+	FormatKind competition.SeriesKind `json:"formatKind"`
+	FormatSize int                    `json:"formatSize"`
+	FixtureID  string                 `json:"fixtureId"`
+	Bookmaker  string                 `json:"bookmaker"`
+	Prices     map[string]int         `json:"prices"`
+}
+
+func (o *OddsSnapshot) Complete(scores []competition.MatchScore) bool {
+	if o == nil || o.FixtureID == "" || o.Bookmaker == "" {
+		return false
+	}
+	for _, score := range scores {
+		if o.Prices[score.String()] <= 100 {
+			return false
+		}
+	}
+	return len(scores) > 0
+}
+
+func (o *OddsSnapshot) Label(score competition.MatchScore) string {
+	if o == nil {
+		return score.String()
+	}
+	price := o.Prices[score.String()]
+	return fmt.Sprintf("%s (%d.%02d)", score.String(), price/100, price%100)
+}
+
+type OddsPreparer interface {
+	PrepareOdds(context.Context, competition.Match, common.ChatID) (*OddsSnapshot, error)
+}
+
+type OddsProvider interface {
+	MatchOdds(context.Context, competition.Match, competition.GameCode) (*OddsSnapshot, error)
+}
+
+type OddsSettings interface {
+	OddsEnabled(context.Context, common.ChatID) (bool, error)
+	SetOddsEnabled(context.Context, common.ChatID, bool) error
+	FreezeOddsMode(context.Context, common.ChatID, common.EventID) (bool, error)
+}

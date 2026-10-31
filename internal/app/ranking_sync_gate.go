@@ -4,7 +4,9 @@ import (
 	"context"
 	"time"
 
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
+	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -41,13 +43,20 @@ type ApifyRankingGate struct {
 	Runs enrichment.ProviderRunRepository
 	// Key is the actor's ranking mode ("hltv"/"valve"), matching the Key
 	// the provider records its run under.
-	Key   string
-	Clock common.Clock
+	FollowFeed    subscription.FeedRepository
+	Daily         bool
+	Catalog       competition.Catalog
+	Subscriptions subscription.Repository
+	Key           string
+	Clock         common.Clock
 }
 
 func (g *ApifyRankingGate) ShouldRun(ctx context.Context, source enrichment.Source) (bool, error) {
 	now := g.Clock.Now().UTC()
 	weekStart := common.StartOfWeekUTC(now)
+	if g.Daily {
+		weekStart = now.Truncate(24 * time.Hour)
+	}
 	run, err := g.Runs.Run(ctx, source, g.Key)
 	if err != nil {
 		return false, err
@@ -55,5 +64,55 @@ func (g *ApifyRankingGate) ShouldRun(ctx context.Context, source enrichment.Sour
 	if run != nil && run.Status == enrichment.RunStatusCollected && !run.PeriodStart.Before(weekStart) {
 		return false, nil // this week's ranking is already in
 	}
-	return !now.Before(weekStart.Add(apifyEndOfDayHour * time.Hour)), nil
+	if !g.Daily {
+		return !now.Before(weekStart.Add(apifyEndOfDayHour * time.Hour)), nil
+	}
+	if run != nil && run.RunID != "" && run.Status != enrichment.RunStatusCollected {
+		return true, nil
+	}
+	return g.activeTournament(ctx, now)
+}
+
+func (g *ApifyRankingGate) eventIDs(ctx context.Context) ([]common.EventID, error) {
+	ids, err := g.Subscriptions.ActiveEventIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if g.FollowFeed != nil {
+		followed, err := g.FollowFeed.CandidateEventIDs(ctx)
+		if err != nil {
+			return nil, err
+		}
+		seen := map[common.EventID]bool{}
+		for _, id := range ids {
+			seen[id] = true
+		}
+		for _, id := range followed {
+			if !seen[id] {
+				ids = append(ids, id)
+				seen[id] = true
+			}
+		}
+	}
+	return ids, nil
+}
+
+func (g *ApifyRankingGate) activeTournament(ctx context.Context, now time.Time) (bool, error) {
+	ids, err := g.eventIDs(ctx)
+	if err != nil {
+		return false, err
+	}
+	events, err := g.Catalog.FindEvents(ctx, ids)
+	if err != nil {
+		return false, err
+	}
+	for _, event := range events {
+		if event.Game != competition.GameCS2 || !event.IsSubscribable(now) || (event.EndsAt != nil && !event.EndsAt.After(now)) {
+			continue
+		}
+		if event.Status == competition.EventRunning || (event.StartsAt != nil && !event.StartsAt.After(now.Add(24*time.Hour))) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
