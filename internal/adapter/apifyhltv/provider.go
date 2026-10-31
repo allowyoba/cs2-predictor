@@ -35,8 +35,9 @@ const (
 	// defaultActorID is paco_nassa/hltv-org-team-ranking in Apify's
 	// tilde-separated "owner~actor" id form, used directly in the API path.
 	defaultActorID = "paco_nassa~hltv-org-team-ranking"
-	// defaultMaxTeams limits the result size and paid fetch cost.
-	defaultMaxTeams = 200
+	// MaxSupportedTeams is the actor input schema limit (1..100).
+	MaxSupportedTeams = 100
+	defaultMaxTeams   = MaxSupportedTeams
 	// defaultMaxRunsPerPeriod caps how many runs a single weekly period can
 	// ever pay for. Above one only so a run that genuinely fails on Apify's
 	// side (FAILED/ABORTED) still gets a couple of chances that week
@@ -122,6 +123,7 @@ type Provider struct {
 // one process lifetime, which is enough for a test and not enough for
 // production. clock nil means the system UTC clock.
 func NewProvider(config Config, client *http.Client, runs enrichment.ProviderRunRepository, clock common.Clock) *Provider {
+	config.MaxTeams = min(max(config.MaxTeams, 1), MaxSupportedTeams)
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -136,12 +138,7 @@ func NewProvider(config Config, client *http.Client, runs enrichment.ProviderRun
 
 var _ enrichment.RankingProvider = (*Provider)(nil)
 
-// actorInput is paco_nassa/hltv-org-team-ranking's documented input shape.
-// MaxTeams deliberately has no `omitempty`: a caller that explicitly wants
-// 0 (say, to make the cap failure-obvious in a misconfiguration rather than
-// silently falling back to the actor's own default) must get exactly that
-// sent, not have the field vanish and the actor apply its own default
-// instead.
+// actorInput follows the actor schema; NewProvider bounds MaxTeams before use.
 type actorInput struct {
 	RankingType string `json:"rankingType"`
 	MaxTeams    int    `json:"maxTeams"`

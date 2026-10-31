@@ -122,7 +122,7 @@ type EnrichmentConfig struct {
 	LiquipediaAPIKey       string
 	LiquipediaSyncInterval time.Duration
 
-	// HLTV is weekly; the same actor fetches 200 VRS teams daily around active events.
+	// HLTV is weekly; the same actor fetches up to 100 VRS teams daily around active events.
 	HLTVEnabled  bool
 	HLTVAPIToken string
 	// ApifyRankingCheckInterval polls run status; the gate limits paid runs.
@@ -569,7 +569,7 @@ func LoadConfig() (Config, error) {
 	if cfg.Enrichment.ApifyRankingCheckInterval, err = envDuration("APIFY_RANKING_CHECK_INTERVAL", time.Hour); err != nil {
 		return Config{}, err
 	}
-	if cfg.Enrichment.ApifyMaxTeams, err = envInt("APIFY_MAX_TEAMS", 200); err != nil {
+	if cfg.Enrichment.ApifyMaxTeams, err = envInt("APIFY_MAX_TEAMS", 100); err != nil {
 		return Config{}, err
 	}
 

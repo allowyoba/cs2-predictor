@@ -91,7 +91,7 @@ func buildEnrichment(
 			daily := providerConfig.RankingType == "valve"
 			providerConfig.Daily = daily
 			if daily {
-				providerConfig.MaxTeams = 200
+				providerConfig.MaxTeams = apifyhltv.MaxSupportedTeams
 				providerConfig.MaxRunsPerPeriod = 1
 			}
 			// One gate per ranking mode, keyed the same way the provider
