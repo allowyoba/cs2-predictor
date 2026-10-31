@@ -6,6 +6,8 @@ without being asked again.
 ## Git workflow
 
 - Never run `git config`.
+- Branch names use Conventional Commit type prefixes (`feat/…`, `fix/…`,
+  `chore/…`, etc.). Never use the `codex/` prefix.
 - Never push to a remote branch unless it's the natural conclusion of a
   completed, tested feature — not as an intermediate step.
 - Always `git fetch` and check the remote branch state before assuming it's

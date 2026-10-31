@@ -62,6 +62,11 @@ func (f *fakeApify) serve() *httptest.Server {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/runs"):
 			var input actorInput
 			_ = json.NewDecoder(r.Body).Decode(&input)
+			if input.MaxTeams < 1 || input.MaxTeams > 100 {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"type":"invalid-input","message":"input.maxTeams must be between 1 and 100"}}`))
+				return
+			}
 			f.mu.Lock()
 			f.started = append(f.started, input)
 			f.mu.Unlock()
@@ -485,23 +490,19 @@ func TestFetchRankings_FallsBackToFetchTimeWhenScrapedAtIsMissing(t *testing.T) 
 	}
 }
 
-// APIFY_MAX_TEAMS=0 must be sent as a literal 0, not silently omitted
-// (which would let the actor fall back to its own default team count
-// instead of honoring an explicit operator choice).
-func TestFetchRankings_SendsMaxTeamsZeroExplicitly(t *testing.T) {
-	fake := newFakeApify(t)
-	server := fake.serve()
-	defer server.Close()
-
-	if _, err := newTestProvider(t, server, 0).FetchRankings(context.Background()); !errors.Is(err, enrichment.ErrFetchPending) {
-		t.Fatal(err)
-	}
-	body, err := json.Marshal(fake.started[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(body), `"maxTeams":0`) {
-		t.Fatalf("actor input = %s, want an explicit maxTeams:0", body)
+func TestFetchRankingsBoundsMaxTeamsToActorSchema(t *testing.T) {
+	for _, tc := range []struct{ configured, want int }{{-1, 1}, {0, 1}, {1, 1}, {30, 30}, {100, 100}, {200, 100}} {
+		t.Run(fmt.Sprint(tc.configured), func(t *testing.T) {
+			fake := newFakeApify(t)
+			server := fake.serve()
+			defer server.Close()
+			if _, err := newTestProvider(t, server, tc.configured).FetchRankings(context.Background()); !errors.Is(err, enrichment.ErrFetchPending) {
+				t.Fatal(err)
+			}
+			if len(fake.started) != 1 || fake.started[0].MaxTeams != tc.want {
+				t.Fatalf("actor input: %+v, want maxTeams=%d", fake.started, tc.want)
+			}
+		})
 	}
 }
 
@@ -672,7 +673,7 @@ func TestDailyVRSStartsNewDayWithoutRecollectingYesterdaysRun(t *testing.T) {
 	if _, err := p.FetchRankings(context.Background()); !errors.Is(err, enrichment.ErrFetchPending) {
 		t.Fatalf("start daily run: %v", err)
 	}
-	if len(fake.started) != 1 || fake.started[0].MaxTeams != 200 || fake.started[0].RankingType != "valve" {
+	if len(fake.started) != 1 || fake.started[0].MaxTeams != 100 || fake.started[0].RankingType != "valve" {
 		t.Fatalf("daily input: %+v", fake.started)
 	}
 	fake.runsByID[fake.nextRunID] = runInfo{ID: fake.nextRunID, Status: statusRunning}
