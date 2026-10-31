@@ -20,6 +20,9 @@ func NewDonationRepository(pool *pgxpool.Pool) *DonationRepository {
 func (r *DonationRepository) Create(ctx context.Context, i donation.Invoice) error {
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
+		if err := ensureUser(ctx, ex, i.UserID); err != nil {
+			return err
+		}
 		if _, err := ex.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, fmt.Sprintf("donation_invoice:%d", i.UserID.Value)); err != nil {
 			return err
 		}

@@ -72,11 +72,12 @@ type MiniAppLocales interface {
 // MiniAppDeps supplies the authenticated Mini App endpoints. Optional ports keep
 // their defaults; missing authentication dependencies disable personal endpoints.
 type MiniAppDeps struct {
-	Locales   MiniAppLocales
-	Donations MiniAppDonation
-	BotToken  string
-	Stats     MiniAppStats
-	Access    MiniAppAccessChecker
+	BotSettings common.BotSettings
+	Locales     MiniAppLocales
+	Donations   MiniAppDonation
+	BotToken    string
+	Stats       MiniAppStats
+	Access      MiniAppAccessChecker
 	// Logos serves the mirrored game logos the rail draws.
 	Logos MiniAppLogos
 	// Names resolves the display name the rest of the bot uses.
@@ -427,7 +428,12 @@ func chatRefs(ctx context.Context, active MiniAppActive, userID common.UserID) (
 // the app's own "may I be here" question, and the way to ask.
 func accessHandler(deps MiniAppDeps) http.Handler {
 	return withMiniAppAuthAllowingClosed(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
-		if r.Method == http.MethodPost {
+		required, err := common.MiniAppApprovalRequired(r.Context(), deps.BotSettings)
+		if err != nil {
+			miniAppError(w, deps.Log, "access policy lookup failed", err)
+			return
+		}
+		if r.Method == http.MethodPost && required {
 			if err := deps.Access.RequestMiniAppAccess(r.Context(), user.ID, deps.Clock.Now()); err != nil {
 				miniAppError(w, deps.Log, "could not record the request", err)
 				return
@@ -518,6 +524,13 @@ func miniAppStatus(ctx context.Context, deps MiniAppDeps, userID common.UserID) 
 		if operator == userID.Value {
 			return chat.MiniAppGranted, true, nil
 		}
+	}
+	required, err := common.MiniAppApprovalRequired(ctx, deps.BotSettings)
+	if err != nil {
+		return "", false, err
+	}
+	if !required {
+		return chat.MiniAppGranted, false, nil
 	}
 	access, err := deps.Access.MiniAppAccess(ctx, userID)
 	if err != nil {

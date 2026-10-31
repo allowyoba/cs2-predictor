@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
 )
 
@@ -121,4 +122,23 @@ func testutilCounterTotal(t *testing.T, vec *prometheus.CounterVec) float64 {
 		total += d.GetCounter().GetValue()
 	}
 	return total
+}
+
+func TestRouterCountsRateLimitAndUnknownRoutes(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	metrics := app.NewMetrics(reg)
+	router := NewRouter(RouterDeps{Registry: reg, Metrics: metrics, Log: slog.Default(), Webhook: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }), WebhookRateLimit: app.WebhookRateLimitConfig{RequestsPerSecond: 0.000001, Burst: 1}})
+	for range 2 {
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/telegram/webhook", nil))
+	}
+	if got := testutil.ToFloat64(metrics.HTTPRequests.WithLabelValues("telegram_webhook", "POST", "429")); got != 1 {
+		t.Fatalf("rate limit not counted: %v", got)
+	}
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("SECRET_METHOD", "/secret-token?apiKey=secret", nil))
+	if got := testutil.ToFloat64(metrics.HTTPRequests.WithLabelValues("unmatched", "OTHER", "404")); got != 1 {
+		t.Fatalf("unmatched not counted: %v", got)
+	}
+	if got := testutil.ToFloat64(metrics.HTTPInflight.WithLabelValues("unmatched")); got != 0 {
+		t.Fatalf("inflight leaked: %v", got)
+	}
 }

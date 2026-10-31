@@ -107,6 +107,10 @@ type Config struct {
 // grid.gg/open-access and liquipedia.net/api) — the adapters here are
 // unverified against the live APIs until one is configured.
 type EnrichmentConfig struct {
+	OddsPAPIKey     string
+	OddsBookmaker   string
+	OpenDotaEnabled bool
+
 	ValveVRSEnabled      bool
 	ValveVRSSyncInterval time.Duration
 
@@ -118,22 +122,10 @@ type EnrichmentConfig struct {
 	LiquipediaAPIKey       string
 	LiquipediaSyncInterval time.Duration
 
-	// HLTVEnabled fetches, via the same public Apify actor (see
-	// internal/adapter/apifyhltv), BOTH HLTV.org's own weekly world ranking
-	// AND Valve's official ranking as mirrored on hltv.org — a paired
-	// weekly fetch, gated behind an Apify API token like GRID/Liquipedia
-	// are behind their own keys, so it defaults to disabled rather than
-	// silently running unconfigured. The Valve/VRS half feeds the exact
-	// same VALVE_VRS ranking ValveVRSEnabled's free GitHub-based feed
-	// does — that feed keeps running independently as the fallback for
-	// whichever week this one didn't fire (see ApifyRankingGate).
+	// HLTV is weekly; the same actor fetches 200 VRS teams daily around active events.
 	HLTVEnabled  bool
 	HLTVAPIToken string
-	// ApifyRankingCheckInterval is how often the *gate* is checked, not
-	// how often a fetch happens — actual cadence is capped to
-	// once a week (Monday, end of day) by ApifyRankingGate regardless of
-	// how often this ticks; this only bounds how promptly that weekly
-	// window is noticed.
+	// ApifyRankingCheckInterval polls run status; the gate limits paid runs.
 	ApifyRankingCheckInterval time.Duration
 	// ApifyMaxTeams bounds both relevance and Apify's pay-per-result cost
 	// for both the HLTV and Valve/VRS fetches — see
@@ -175,11 +167,12 @@ type TelegramEnvConfig struct {
 }
 
 type PandaScoreEnvConfig struct {
-	Token          string
-	BaseURL        string
-	PageSize       int
-	EventBatchSize int
-	MaxConcurrency int
+	MapScoresEnabled bool
+	Token            string
+	BaseURL          string
+	PageSize         int
+	EventBatchSize   int
+	MaxConcurrency   int
 	// MatchWindowPast/MatchWindowFuture bound which matches are asked for
 	// at all — see pandascore.Config for why.
 	MatchWindowPast   time.Duration
@@ -343,12 +336,13 @@ func LoadConfig() (Config, error) {
 		return Config{}, err
 	}
 	cfg.PandaScore = PandaScoreEnvConfig{
-		Token:           os.Getenv("PANDASCORE_TOKEN"),
-		BaseURL:         envString("PANDASCORE_BASE_URL", "https://api.pandascore.co"),
-		PageSize:        pageSize,
-		EventBatchSize:  eventBatchSize,
-		MaxConcurrency:  maxConcurrency,
-		MatchWindowPast: matchWindowPast, MatchWindowFuture: matchWindowFuture,
+		MapScoresEnabled: envBool("PANDASCORE_MAP_SCORES_ENABLED", false),
+		Token:            os.Getenv("PANDASCORE_TOKEN"),
+		BaseURL:          envString("PANDASCORE_BASE_URL", "https://api.pandascore.co"),
+		PageSize:         pageSize,
+		EventBatchSize:   eventBatchSize,
+		MaxConcurrency:   maxConcurrency,
+		MatchWindowPast:  matchWindowPast, MatchWindowFuture: matchWindowFuture,
 	}
 	if strings.TrimSpace(cfg.PandaScore.Token) == "" {
 		return Config{}, fmt.Errorf("PANDASCORE_TOKEN is required")
@@ -557,6 +551,9 @@ func LoadConfig() (Config, error) {
 		return Config{}, err
 	}
 
+	cfg.Enrichment.OddsPAPIKey = strings.TrimSpace(os.Getenv("ODDSPAPI_KEY"))
+	cfg.Enrichment.OddsBookmaker = envString("ODDSPAPI_BOOKMAKER", "unibet")
+	cfg.Enrichment.OpenDotaEnabled = envBool("OPENDOTA_ENABLED", false)
 	cfg.Enrichment.HLTVEnabled = envBool("HLTV_ENABLED", false)
 	cfg.Enrichment.HLTVAPIToken = os.Getenv("APIFY_TOKEN")
 	if cfg.Enrichment.HLTVEnabled && strings.TrimSpace(cfg.Enrichment.HLTVAPIToken) == "" {
@@ -572,7 +569,7 @@ func LoadConfig() (Config, error) {
 	if cfg.Enrichment.ApifyRankingCheckInterval, err = envDuration("APIFY_RANKING_CHECK_INTERVAL", time.Hour); err != nil {
 		return Config{}, err
 	}
-	if cfg.Enrichment.ApifyMaxTeams, err = envInt("APIFY_MAX_TEAMS", 100); err != nil {
+	if cfg.Enrichment.ApifyMaxTeams, err = envInt("APIFY_MAX_TEAMS", 200); err != nil {
 		return Config{}, err
 	}
 

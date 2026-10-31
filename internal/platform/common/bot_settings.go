@@ -15,6 +15,7 @@ import "context"
 type BotSettingKey string
 
 const (
+	MiniAppApprovalRequiredKey BotSettingKey = "miniapp_approval_required"
 	// CrestSourceKey chooses which team crests the Mini App renders:
 	// "hltv" or, for anything else including unset, the match provider's.
 	// HLTV covers Counter-Strike only; every other game falls back to the
@@ -34,4 +35,13 @@ type BotSettings interface {
 	BotSetting(ctx context.Context, key BotSettingKey) (string, error)
 	// SetBotSetting records a value and who chose it.
 	SetBotSetting(ctx context.Context, key BotSettingKey, value string, by UserID) error
+}
+
+// MiniAppApprovalRequired defaults to off; read failures remain errors.
+func MiniAppApprovalRequired(ctx context.Context, store BotSettings) (bool, error) {
+	if store == nil {
+		return false, nil
+	}
+	value, err := store.BotSetting(ctx, MiniAppApprovalRequiredKey)
+	return value == "true", err
 }

@@ -30,6 +30,7 @@ type Option struct {
 }
 
 type Poll struct {
+	Odds              *OddsSnapshot
 	ID                common.PollID
 	ChatID            common.ChatID
 	MatchID           common.MatchID

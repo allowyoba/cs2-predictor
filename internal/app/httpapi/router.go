@@ -88,27 +88,27 @@ type RouterDeps struct {
 // and version endpoints, matched to what the image HEALTHCHECK, the
 // Compose healthchecks and the Caddy path allow-list in docker/ expect.
 func NewRouter(deps RouterDeps) http.Handler {
-	webhook := deps.Webhook
-	if deps.Metrics != nil && deps.Log != nil {
-		webhook = withObservability("telegram_webhook", webhook, deps.Metrics, deps.Log)
-	}
-	webhook = withRateLimit(webhook, deps.WebhookRateLimit)
-
-	mux := http.NewServeMux()
-	mux.Handle("POST /telegram/webhook", webhook)
-	mux.Handle("GET /healthz/live", livenessHandler())
-	mux.Handle("GET /healthz/ready", readinessHandler(deps.Gateway, deps.Pool, deps.EnrichmentState, deps.EnrichmentSources))
-	mux.Handle("GET /metrics", promhttp.HandlerFor(deps.Registry, promhttp.HandlerOpts{}))
-	mux.Handle("GET /version", versionHandler(deps.Version, deps.Commit, deps.BuildTime))
-	// The Mini App's own surface. Versioned in the path from its first
-	// endpoint: a Mini App is a shipped client that keeps running against
-	// whatever it was built for, so breaking changes need somewhere to go.
 	instrument := func(route string, handler http.Handler) http.Handler {
 		if deps.Metrics == nil || deps.Log == nil {
 			return handler
 		}
 		return withObservability(route, handler, deps.Metrics, deps.Log)
 	}
+	webhook := deps.Webhook
+	webhook = withRateLimit(webhook, deps.WebhookRateLimit)
+	if deps.Metrics != nil && deps.Log != nil {
+		webhook = withObservability("telegram_webhook", webhook, deps.Metrics, deps.Log)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("POST /telegram/webhook", webhook)
+	mux.Handle("GET /healthz/live", instrument("health_live", livenessHandler()))
+	mux.Handle("GET /healthz/ready", instrument("health_ready", readinessHandler(deps.Gateway, deps.Pool, deps.EnrichmentState, deps.EnrichmentSources)))
+	mux.Handle("GET /metrics", promhttp.HandlerFor(deps.Registry, promhttp.HandlerOpts{}))
+	mux.Handle("GET /version", instrument("version", versionHandler(deps.Version, deps.Commit, deps.BuildTime)))
+	// The Mini App's own surface. Versioned in the path from its first
+	// endpoint: a Mini App is a shipped client that keeps running against
+	// whatever it was built for, so breaking changes need somewhere to go.
 	miniappTeams := instrument("miniapp_teams", teamsHandler(deps.Teams, deps.Logos))
 	mux.Handle("GET /api/miniapp/v1/teams", miniappTeams)
 	mux.Handle("GET /api/miniapp/v1/games/{code}/logo", instrument("miniapp_game_logo", gameLogoHandler(deps.Logos)))
@@ -129,9 +129,16 @@ func NewRouter(deps RouterDeps) http.Handler {
 	// internal/miniapp for why it is embedded rather than deployed as
 	// files next to the reverse proxy.
 	if page, err := miniapp.Handler("/app/"); err == nil {
-		mux.Handle("GET /app/", page)
+		mux.Handle("GET /app/", instrument("miniapp_page", page))
 	} else if deps.Log != nil {
 		deps.Log.Error("mini app assets unavailable, its page will 404", "error", err)
 	}
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler, pattern := mux.Handler(r)
+		if pattern == "" {
+			instrument("unmatched", handler).ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }

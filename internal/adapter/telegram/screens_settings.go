@@ -47,6 +47,9 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 		[]InlineButton{button(topTierLabel, "settings:top_tier")},
 		[]InlineButton{button(autoSubscribeLabel, "settings:auto_subscribe")},
 	)
+	if h.Odds != nil {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.button", settings.Locale), "settings:odds")})
+	}
 	rows = append(rows, h.settingsSection(settings.Locale, "settings.section_messages",
 		[]InlineButton{button(h.Texts.Get("settings.notifications", settings.Locale), "settings:notify")},
 		[]InlineButton{button(h.Texts.Get("settings.result_size", settings.Locale, h.resultSizeLabel(settings)), "settings:result_size")},

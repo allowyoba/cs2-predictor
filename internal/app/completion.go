@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
@@ -19,6 +20,11 @@ import (
 // guarded per-chat by a content hash of the final standings so re-running
 // it after nothing has changed is a no-op.
 type EventCompletionService struct {
+	Metrics      *Metrics
+	PollAudience interface {
+		PolledChats(context.Context, common.EventID) ([]common.ChatID, error)
+	}
+	Odds          scoring.OddsLeaderboard
 	catalog       competition.Catalog
 	subscriptions subscription.Repository
 	chats         chat.Repository
@@ -89,6 +95,22 @@ func (s *EventCompletionService) Complete(ctx context.Context, event competition
 	if err != nil {
 		return err
 	}
+	if s.PollAudience != nil {
+		ids, err := s.PollAudience.PolledChats(ctx, event.ID)
+		if err != nil {
+			return err
+		}
+		seen := map[common.ChatID]bool{}
+		for _, id := range chatIDs {
+			seen[id] = true
+		}
+		for _, id := range ids {
+			if !seen[id] {
+				chatIDs = append(chatIDs, id)
+				seen[id] = true
+			}
+		}
+	}
 	// One chat's completion failing (a transient DB blip, or a chat whose
 	// data is in a bad state) must not stop every other subscribed chat's
 	// completion from running — same per-item resilience as
@@ -119,23 +141,26 @@ func (s *EventCompletionService) Complete(ctx context.Context, event competition
 // caller to wait for the first transaction to commit (or roll back) before
 // it re-reads the hash itself — by then it observes the first caller's
 // write and takes the idempotency no-op path below instead.
-func (s *EventCompletionService) completeForChat(ctx context.Context, event competition.Event, chatID common.ChatID) error {
+func (s *EventCompletionService) completeForChat(ctx context.Context, event competition.Event, chatID common.ChatID) (resultErr error) {
+	start := time.Now()
+	result := "success"
+	defer s.observeCompletion(start, &result, &resultErr)
 	return s.runTx(ctx, func(txCtx context.Context) error {
 		if err := s.scoringRepo.LockEventCompletion(txCtx, chatID, event.ID); err != nil {
 			return err
 		}
 
-		standings, err := s.scoringRepo.Leaderboard(txCtx, chatID, scoring.ForEvent(event.ID))
+		standings, oddsStandings, hash, err := s.completionBoards(txCtx, chatID, event.ID)
 		if err != nil {
 			return err
 		}
-		hash := completionHash(standings)
 
 		existing, ok, err := s.scoringRepo.EventCompletionHash(txCtx, chatID, event.ID)
 		if err != nil {
 			return err
 		}
 		if ok && existing == hash {
+			result = "unchanged"
 			return nil // idempotency guard: nothing changed since last completion pass (also the path a racer takes after waiting out the lock above)
 		}
 
@@ -174,6 +199,7 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 		notification := common.EventFinishedNotification{
 			ChatID: chatID.Value, TopicID: topicID, EventName: event.Name,
 			Standings: notificationStandings, Awards: awards,
+			OddsStandings: oddsNotifications(oddsStandings),
 		}
 		payload, err := json.Marshal(notification)
 		if err != nil {
@@ -330,4 +356,45 @@ func completionHash(standings []scoring.UserStanding) string {
 		parts[i] = fmt.Sprintf("%d:%d:%d", s.UserID.Value, s.Rank, s.Points)
 	}
 	return strings.Join(parts, "|")
+}
+
+func oddsNotifications(standings []scoring.UserStanding) []common.StandingNotification {
+	var out []common.StandingNotification
+	for _, st := range standings {
+		out = append(out, common.StandingNotification{UserID: st.UserID.Value, DisplayName: st.DisplayName, Rank: st.Rank, Points: st.Points, ExactPredictions: st.ExactPredictions, CorrectPredictions: st.ExactPredictions, Predictions: st.Predictions})
+	}
+	return out
+}
+
+func (s *EventCompletionService) completionBoards(ctx context.Context, chat common.ChatID, event common.EventID) ([]scoring.UserStanding, []scoring.UserStanding, string, error) {
+	standings, err := s.scoringRepo.Leaderboard(ctx, chat, scoring.ForEvent(event))
+	if err != nil {
+		return nil, nil, "", err
+	}
+	var odds []scoring.UserStanding
+	hash := completionHash(standings)
+	if s.Odds != nil {
+		odds, err = s.Odds.OddsLeaderboard(ctx, chat, event)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if len(odds) > 0 {
+			hash += ":" + completionHash(odds)
+		}
+	}
+	return standings, odds, hash, nil
+}
+
+func (s *EventCompletionService) observeCompletion(start time.Time, result *string, resultErr *error) {
+	count := 1
+	if *resultErr != nil {
+		*result = "error"
+		count = 0
+	}
+	if *result == "unchanged" {
+		count = 0
+	}
+	if s.Metrics != nil {
+		s.Metrics.RecordBusiness("completion", *result, time.Since(start), count)
+	}
 }

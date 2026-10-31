@@ -72,6 +72,13 @@ func simple(fn func(h *UpdateHandler, ctx context.Context, target replyTarget, s
 // callbackRoutes is checked in order, first match wins — exactly like the
 // switch it replaces. Built once at package init rather than per call.
 var callbackRoutes = []callbackRoute{
+	{match: exact("settings:odds"), guard: guardManager, handle: simple((*UpdateHandler).oddsSettings)},
+	{match: exact("settings:odds:toggle"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
+		return h.toggleOdds(ctx, cb, target, settings)
+	}},
+	{match: prefixed("stats:odds:"), handle: func(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.oddsBoard(ctx, target, settings, data)
+	}},
 	{match: exact("menu:main"), handle: routeMenuMain},
 	{match: exact("menu:stats"), handle: simple((*UpdateHandler).statsMenu)},
 	{match: exact("menu:events"), handle: simple((*UpdateHandler).eventMenu)},

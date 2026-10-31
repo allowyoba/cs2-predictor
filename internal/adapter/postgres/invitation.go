@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,9 +13,7 @@ import (
 )
 
 // InvitationRepository implements chat.ModeratorInvitationRepository
-// against moderator_invitation. Permissions are stored as a single
-// comma-joined column rather than a join table: an invitation is a small,
-// short-lived, single-row object, not something ever queried by permission.
+// against moderator_invitation and its permission set.
 type InvitationRepository struct {
 	pool *pgxpool.Pool
 }
@@ -25,45 +22,32 @@ func NewInvitationRepository(pool *pgxpool.Pool) *InvitationRepository {
 	return &InvitationRepository{pool: pool}
 }
 
-func encodePermissions(perms []chat.Permission) string {
-	parts := make([]string, len(perms))
-	for i, p := range perms {
-		parts[i] = string(p)
-	}
-	return strings.Join(parts, ",")
-}
-
-func decodePermissions(raw string) []chat.Permission {
-	if raw == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	perms := make([]string, len(parts))
-	copy(perms, parts)
-	return toPermissions(perms)
-}
-
 func (r *InvitationRepository) CreateInvitation(ctx context.Context, inv chat.ModeratorInvitation) error {
-	// created_by references telegram_user; the creator (a Telegram admin
-	// acting from a group they may never have DMed the bot from before)
-	// isn't guaranteed to have a row there yet.
-	if err := ensureUser(ctx, executor(ctx, r.pool), inv.CreatedBy); err != nil {
+
+	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		ex := executor(ctx, r.pool)
+		if err := ensureUser(ctx, ex, inv.CreatedBy); err != nil {
+			return err
+		}
+		if _, err := ex.Exec(ctx, `INSERT INTO moderator_invitation(token,chat_id,created_by,created_at,expires_at) VALUES($1,$2,$3,$4,$5)`, inv.Token, inv.ChatID.Value, inv.CreatedBy.Value, inv.CreatedAt, inv.ExpiresAt); err != nil {
+			return err
+		}
+		permissions := make([]string, len(inv.Permissions))
+		for i, p := range inv.Permissions {
+			permissions[i] = string(p)
+		}
+		_, err := ex.Exec(ctx, `INSERT INTO moderator_invitation_permission(token,permission) SELECT $1,unnest($2::text[]) ON CONFLICT DO NOTHING`, inv.Token, permissions)
 		return err
-	}
-	_, err := executor(ctx, r.pool).Exec(ctx,
-		`INSERT INTO moderator_invitation(token, chat_id, permissions, created_by, created_at, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		inv.Token, inv.ChatID.Value, encodePermissions(inv.Permissions), inv.CreatedBy.Value, inv.CreatedAt, inv.ExpiresAt)
-	return err
+	})
 }
 
 func (r *InvitationRepository) Invitation(ctx context.Context, token string) (*chat.ModeratorInvitation, error) {
 	var inv chat.ModeratorInvitation
 	var chatID, createdBy int64
-	var permissions string
+	var permissions []string
 	var usedBy *int64
 	row := executor(ctx, r.pool).QueryRow(ctx,
-		`SELECT token, chat_id, permissions, created_by, created_at, expires_at, used_at, used_by, revoked_at
+		`SELECT token, chat_id, ARRAY(SELECT permission FROM moderator_invitation_permission p WHERE p.token=moderator_invitation.token ORDER BY permission), created_by, created_at, expires_at, used_at, used_by, revoked_at
 		   FROM moderator_invitation WHERE token = $1`, token)
 	if err := row.Scan(&inv.Token, &chatID, &permissions, &createdBy, &inv.CreatedAt, &inv.ExpiresAt, &inv.UsedAt, &usedBy, &inv.RevokedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -73,7 +57,7 @@ func (r *InvitationRepository) Invitation(ctx context.Context, token string) (*c
 	}
 	inv.ChatID = common.ChatID{Value: chatID}
 	inv.CreatedBy = common.UserID{Value: createdBy}
-	inv.Permissions = decodePermissions(permissions)
+	inv.Permissions = toPermissions(permissions)
 	if usedBy != nil {
 		id := common.UserID{Value: *usedBy}
 		inv.UsedBy = &id

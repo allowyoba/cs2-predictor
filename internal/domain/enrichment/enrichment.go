@@ -30,7 +30,8 @@ const (
 	// happens to mirror both on its site, but they are separate rankings
 	// with separate update cadences and must never be merged into one
 	// cache row).
-	SourceHLTV Source = "HLTV"
+	SourceHLTV     Source = "HLTV"
+	SourceOpenDota Source = "OPENDOTA"
 )
 
 // RanksGame reports whether this source's team ranking applies to game at
@@ -46,6 +47,8 @@ const (
 // ranking to a Dota 2 team that merely shares its organisation's name.
 func RanksGame(source Source, game competition.GameCode) bool {
 	switch source {
+	case SourceOpenDota:
+		return game == competition.GameDota2
 	case SourceValveVRS, SourceHLTV:
 		return game == competition.GameCS2
 	default:
@@ -72,8 +75,9 @@ func RankedGames(source Source) []competition.GameCode {
 // resolved to our own common.TeamID: a reported name plus whatever
 // roster the provider published alongside it (roster may be empty).
 type TeamIdentity struct {
-	Name   string
-	Roster []string
+	ExternalID string
+	Name       string
+	Roster     []string
 	// LogoURL is the crest the ranking feed published alongside the name.
 	// HLTV's ranking carries one for every Counter-Strike team it lists,
 	// which makes it the best CS2 source there is: the same feed that

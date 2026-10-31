@@ -33,6 +33,9 @@ func (w *DeadLetterWatch) Check(ctx context.Context) {
 		w.Log.Error("dead letter check failed", "error", err)
 		return
 	}
+	if w.Metrics != nil {
+		w.Metrics.DeadLetters.Reset()
+	}
 	total := 0
 	for _, g := range groups {
 		total += g.Count

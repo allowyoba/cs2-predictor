@@ -459,6 +459,7 @@ func teamFrom(id *[16]byte, name, externalID, location, logo, hltvLogo, hltvLoca
 const matchSelect = `
 	SELECT m.id, m.event_id, m.external_id, m.status, m.series_kind, m.series_size,
 	       m.scheduled_at, m.actual_started_at, m.first_score, m.second_score,
+ (SELECT jsonb_agg(jsonb_build_object('position',s.position,'name',s.name,'first',s.first_score,'second',s.second_score) ORDER BY s.position) FROM match_map_score s WHERE s.match_id=m.id),
 	       -- Stored as rows (match_stream); assembled back into one value
 	       -- here so listing N matches still costs one round trip. The
 	       -- shape on the wire is a transport detail — what matters is that
@@ -482,18 +483,23 @@ func scanMatch(row interface {
 }) (*competition.Match, error) {
 	var m competition.Match
 	var firstScore, secondScore *int
-	var streamsRaw []byte
+	var streamsRaw, mapsRaw []byte
 	var stageName, stageExternalID *string
 	var t1ID, t2ID *[16]byte
 	var t1Name, t1ExternalID, t1Location, t1Logo, t1HLTVLogo, t1HLTVLocation *string
 	var t2Name, t2ExternalID, t2Location, t2Logo, t2HLTVLogo, t2HLTVLocation *string
 
 	if err := row.Scan(&m.ID.Value, &m.EventID.Value, &m.ExternalID, &m.Status, &m.Format.Kind, &m.Format.Size,
-		&m.ScheduledAt, &m.ActualStartedAt, &firstScore, &secondScore, &streamsRaw,
+		&m.ScheduledAt, &m.ActualStartedAt, &firstScore, &secondScore, &mapsRaw, &streamsRaw,
 		&stageName, &stageExternalID,
 		&t1ID, &t1Name, &t1ExternalID, &t1Location, &t1Logo, &t1HLTVLogo, &t1HLTVLocation,
 		&t2ID, &t2Name, &t2ExternalID, &t2Location, &t2Logo, &t2HLTVLogo, &t2HLTVLocation); err != nil {
 		return nil, err
+	}
+	if len(mapsRaw) > 0 {
+		if err := json.Unmarshal(mapsRaw, &m.Maps); err != nil {
+			return nil, err
+		}
 	}
 	if firstScore != nil && secondScore != nil {
 		m.Score = &competition.MatchScore{First: *firstScore, Second: *secondScore}
@@ -633,11 +639,21 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 		ex := executor(ctx, r.pool)
 
 		if m.FirstTeam != nil {
+			team, err := r.canonicalTeam(ctx, gameID, providerID, *m.FirstTeam)
+			if err != nil {
+				return err
+			}
+			m.FirstTeam = &team
 			if err := r.saveTeam(ctx, gameID, providerID, *m.FirstTeam); err != nil {
 				return err
 			}
 		}
 		if m.SecondTeam != nil {
+			team, err := r.canonicalTeam(ctx, gameID, providerID, *m.SecondTeam)
+			if err != nil {
+				return err
+			}
+			m.SecondTeam = &team
 			if err := r.saveTeam(ctx, gameID, providerID, *m.SecondTeam); err != nil {
 				return err
 			}
@@ -656,7 +672,7 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 			}
 			if _, err := ex.Exec(ctx,
 				`INSERT INTO event_stage(id, event_id, provider_id, external_id, name) VALUES ($1, $2, $3, $4, $5)
-				 ON CONFLICT (provider_id, external_id) DO UPDATE SET name = excluded.name`,
+				 ON CONFLICT (event_id,provider_id,external_id) DO UPDATE SET name=excluded.name WHERE event_stage.name IS DISTINCT FROM excluded.name`,
 				id, m.EventID.Value, providerID, externalID, *m.Stage); err != nil {
 				return err
 			}
@@ -664,17 +680,6 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 			copy(b[:], id[:])
 			stageUUID = &b
 		}
-
-		// No existing row (ErrNoRows) is the expected case for a brand-new
-		// match and starts version at 0 -> 1; any other error (a
-		// lost connection, a broken query) must fail the save rather than
-		// silently proceeding as if the match were new, which would let a
-		// concurrent update's version get overwritten unnoticed.
-		var version int64
-		if err := ex.QueryRow(ctx, `SELECT version FROM esport_match WHERE id = $1`, m.ID.Value).Scan(&version); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		version++
 
 		var firstScore, secondScore *int
 		if m.Score != nil {
@@ -684,48 +689,26 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 		if _, err := ex.Exec(ctx,
 			`INSERT INTO esport_match(id, event_id, stage_id, provider_id, external_id, status, series_kind, series_size,
 			    scheduled_at, actual_started_at, first_score, second_score, version, created_at, updated_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now(), now())
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,1, now(), now())
 			 ON CONFLICT (id) DO UPDATE SET event_id=excluded.event_id, stage_id=excluded.stage_id,
 			   provider_id=excluded.provider_id, external_id=excluded.external_id, status=excluded.status,
 			   series_kind=excluded.series_kind, series_size=excluded.series_size, scheduled_at=excluded.scheduled_at,
 			   actual_started_at=excluded.actual_started_at, first_score=excluded.first_score, second_score=excluded.second_score,
-			   version=excluded.version, updated_at=now()`,
+			   version=esport_match.version+1, updated_at=now()`,
 			m.ID.Value, m.EventID.Value, stageUUID, providerID, m.ExternalID, m.Status, m.Format.Kind, m.Format.Size,
-			m.ScheduledAt, m.ActualStartedAt, firstScore, secondScore, version); err != nil {
+			m.ScheduledAt, m.ActualStartedAt, firstScore, secondScore); err != nil {
 			return err
 		}
 
-		// Replace-the-set, like match_team just below: a provider that
-		// drops a broadcast means the broadcast is gone, not that it
-		// should linger because nothing overwrote it.
-		if _, err := ex.Exec(ctx, `DELETE FROM match_stream WHERE match_id = $1`, m.ID.Value); err != nil {
+		if err := r.saveMapScores(ctx, m); err != nil {
 			return err
-		}
-		for _, stream := range m.Streams {
-			if stream.URL == "" {
-				continue
-			}
-			if _, err := ex.Exec(ctx,
-				`INSERT INTO match_stream(match_id, url, language, main, official) VALUES ($1,$2,$3,$4,$5)
-				 ON CONFLICT (match_id, url) DO UPDATE SET
-				   language = excluded.language, main = excluded.main, official = excluded.official`,
-				m.ID.Value, stream.URL, stream.Language, stream.Main, stream.Official); err != nil {
-				return err
-			}
 		}
 
-		if _, err := ex.Exec(ctx, `DELETE FROM match_team WHERE match_id = $1`, m.ID.Value); err != nil {
+		if err := r.saveStreams(ctx, m); err != nil {
 			return err
 		}
-		if m.FirstTeam != nil {
-			if _, err := ex.Exec(ctx, `INSERT INTO match_team(match_id, position, team_id) VALUES ($1, 1, $2)`, m.ID.Value, m.FirstTeam.ID.Value); err != nil {
-				return err
-			}
-		}
-		if m.SecondTeam != nil {
-			if _, err := ex.Exec(ctx, `INSERT INTO match_team(match_id, position, team_id) VALUES ($1, 2, $2)`, m.ID.Value, m.SecondTeam.ID.Value); err != nil {
-				return err
-			}
+		if err := r.saveMatchTeams(ctx, m); err != nil {
+			return err
 		}
 		return nil
 	})
@@ -748,7 +731,9 @@ func (r *CompetitionRepository) saveTeam(ctx context.Context, gameID, providerID
 		   location = COALESCE(excluded.location, team.location),
 		   logo_url = COALESCE(excluded.logo_url, team.logo_url),
 		   search_key = excluded.search_key,
-		   updated_at = now()`,
+		   updated_at = now()
+ WHERE (team.name,team.location,team.logo_url,team.search_key) IS DISTINCT FROM
+ (excluded.name,COALESCE(excluded.location,team.location),COALESCE(excluded.logo_url,team.logo_url),excluded.search_key)`,
 		t.ID.Value, gameID, providerID, t.ExternalID, t.Name, t.Location, t.LogoURL,
 		competition.SearchKeyBlob(t.Name))
 	return err

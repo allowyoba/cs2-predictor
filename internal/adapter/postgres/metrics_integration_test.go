@@ -1,0 +1,122 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"context"
+	"cs2predictor/internal/app"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"testing"
+)
+
+func TestDatabaseStateMetrics(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	reg := prometheus.NewRegistry()
+	app.RegisterRuntimeMetrics(reg, pool)
+	sampler := app.NewStateSampler(reg, pool)
+	sampler.Sample(ctx)
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range families {
+		if f.GetName() == "bot_database_sampler_up" {
+			found = true
+			if f.Metric[0].GetGauge().GetValue() != 1 {
+				t.Fatal("snapshot query failed")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing sampler health")
+	}
+}
+
+func TestDatabaseTracerAndSamplerFailure(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	reg := prometheus.NewRegistry()
+	cfg := pool.Config()
+	cfg.ConnConfig.Tracer = app.NewDatabaseTracer(reg)
+	traced, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer traced.Close()
+	if _, err = traced.Exec(ctx, "SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = traced.Exec(ctx, "SELECT deliberately_missing_column"); err == nil {
+		t.Fatal("expected SQL error")
+	}
+	sampler := app.NewStateSampler(reg, traced)
+	sampler.Sample(ctx)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	sampler.Sample(canceled)
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	success, failed, stale := false, false, false
+	for _, f := range families {
+		if f.GetName() == "database_queries_total" {
+			for _, m := range f.Metric {
+				for _, l := range m.Label {
+					if l.GetName() == "result" && l.GetValue() == "success" {
+						success = true
+					}
+					if l.GetName() == "result" && l.GetValue() == "error" {
+						failed = true
+					}
+				}
+			}
+		}
+		if f.GetName() == "bot_database_sampler_up" {
+			stale = f.Metric[0].GetGauge().GetValue() == 0
+		}
+	}
+	if !success || !failed || !stale {
+		t.Fatalf("success=%v failure=%v sampler_failure=%v", success, failed, stale)
+	}
+}
+
+func TestDatabaseBacklogAgeExcludesDeferredMessages(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,next_attempt_at)
+ VALUES(gen_random_uuid(),'TEST','1','test','{}',now()-interval '1 minute',now()+interval '1 hour')`); err != nil {
+		t.Fatal(err)
+	}
+	reg := prometheus.NewRegistry()
+	sampler := app.NewStateSampler(reg, pool)
+	age := func() float64 {
+		sampler.Sample(ctx)
+		families, err := reg.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, family := range families {
+			if family.GetName() == "bot_database_state" {
+				for _, metric := range family.Metric {
+					for _, label := range metric.Label {
+						if label.GetName() == "state" && label.GetValue() == "outbox_oldest_due_age_seconds" {
+							return metric.GetGauge().GetValue()
+						}
+					}
+				}
+			}
+		}
+		t.Fatal("missing due age")
+		return -1
+	}
+	if got := age(); got != 0 {
+		t.Fatalf("deferred delivery triggered backlog age: %v", got)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE outbox_event SET next_attempt_at=now()-interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := age(); got < 60 {
+		t.Fatalf("due backlog disappeared: %v", got)
+	}
+}

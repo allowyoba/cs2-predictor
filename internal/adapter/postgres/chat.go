@@ -445,7 +445,7 @@ func (r *ChatRepository) SetDMReachable(ctx context.Context, userID common.UserI
 		return err
 	}
 	_, err := executor(ctx, r.pool).Exec(ctx,
-		`UPDATE telegram_user SET dm_reachable = $2, updated_at = now() WHERE id = $1`, userID.Value, reachable)
+		`UPDATE telegram_user SET dm_reachable = $2, dm_unavailable_since = CASE WHEN $2 THEN NULL ELSE now() END, updated_at = now() WHERE id = $1`, userID.Value, reachable)
 	return err
 }
 
@@ -687,4 +687,10 @@ func (r *ChatRepository) ListModerators(ctx context.Context, chatID common.ChatI
 		out = append(out, item)
 	}
 	return out, rows.Err()
+}
+
+func (r *ChatRepository) DMUnavailable(ctx context.Context, user common.UserID) (bool, error) {
+	var blocked bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM telegram_user WHERE id=$1 AND dm_unavailable_since IS NOT NULL)`, user.Value).Scan(&blocked)
+	return blocked, err
 }

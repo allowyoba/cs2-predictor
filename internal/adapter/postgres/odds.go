@@ -1,0 +1,116 @@
+package postgres
+
+import (
+	"context"
+	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/platform/common"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"time"
+)
+
+type OddsRepository struct{ pool *pgxpool.Pool }
+
+func NewOddsRepository(pool *pgxpool.Pool) *OddsRepository { return &OddsRepository{pool: pool} }
+
+func (r *OddsRepository) OddsEnabled(ctx context.Context, chat common.ChatID) (bool, error) {
+	var enabled bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT COALESCE((SELECT enabled FROM chat_odds_setting WHERE chat_id=$1),false)`, chat.Value).Scan(&enabled)
+	return enabled, err
+}
+func (r *OddsRepository) SetOddsEnabled(ctx context.Context, chat common.ChatID, enabled bool) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO chat_odds_setting(chat_id,enabled) VALUES($1,$2) ON CONFLICT(chat_id) DO UPDATE SET enabled=excluded.enabled`, chat.Value, enabled)
+	return err
+}
+func (r *OddsRepository) FreezeOddsMode(ctx context.Context, chat common.ChatID, event common.EventID) (bool, error) {
+	var enabled bool
+	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		ex := executor(ctx, r.pool)
+		if _, err := ex.Exec(ctx, `INSERT INTO event_odds_mode(chat_id,event_id,enabled)
+ SELECT $1,$2,COALESCE((SELECT enabled FROM chat_odds_setting WHERE chat_id=$1),false)
+ AND NOT EXISTS(SELECT 1 FROM match_poll p JOIN esport_match m ON m.id=p.match_id WHERE p.chat_id=$1 AND m.event_id=$2)
+ ON CONFLICT DO NOTHING`, chat.Value, event.Value); err != nil {
+			return err
+		}
+		return ex.QueryRow(ctx, `SELECT enabled FROM event_odds_mode WHERE chat_id=$1 AND event_id=$2`, chat.Value, event.Value).Scan(&enabled)
+	})
+	return enabled, err
+}
+func (r *OddsRepository) CachedResponse(ctx context.Context, key string, at time.Time) ([]byte, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT response FROM provider_http_cache WHERE cache_key=$1 AND expires_at>$2`, key, at)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var b []byte
+	if rows.Next() {
+		err = rows.Scan(&b)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return b, rows.Err()
+}
+func (r *OddsRepository) CacheResponse(ctx context.Context, key string, b []byte, expires time.Time) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO provider_http_cache VALUES($1,$2,$3) ON CONFLICT(cache_key) DO UPDATE SET response=excluded.response,expires_at=excluded.expires_at`, key, b, expires)
+	return err
+}
+func (r *OddsRepository) ReserveRequest(ctx context.Context, provider string, at time.Time, monthly, daily int) (bool, error) {
+	reserved := false
+	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		ex := executor(ctx, r.pool)
+		if _, err := ex.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, provider); err != nil {
+			return err
+		}
+		day := at.UTC().Format("2006-01-02")
+		var monthCount, dayCount int
+		if err := ex.QueryRow(ctx, `SELECT COALESCE(sum(attempts),0),COALESCE(sum(attempts) FILTER(WHERE day=$2::date),0) FROM provider_request_budget WHERE provider=$1 AND day>=date_trunc('month',$2::date)::date AND day<(date_trunc('month',$2::date)+interval '1 month')::date`, provider, day).Scan(&monthCount, &dayCount); err != nil {
+			return err
+		}
+		if monthCount >= monthly || dayCount >= daily {
+			return nil
+		}
+		_, err := ex.Exec(ctx, `INSERT INTO provider_request_budget VALUES($1,$2::date,1) ON CONFLICT(provider,day) DO UPDATE SET attempts=provider_request_budget.attempts+1`, provider, day)
+		reserved = err == nil
+		return err
+	})
+	return reserved, err
+}
+
+func (r *OddsRepository) OddsLeaderboard(ctx context.Context, chat common.ChatID, event common.EventID) ([]scoring.UserStanding, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT v.user_id,COALESCE(u.display_name,''),
+ sum(CASE WHEN a.kind='EXACT_SCORE' THEN r.price_cents::bigint*10 ELSE 0 END)-count(*)*1000,
+ count(*) FILTER(WHERE a.kind='EXACT_SCORE'),count(*)
+ FROM match_poll p JOIN esport_match m ON m.id=p.match_id
+ JOIN match_settlement ms ON ms.poll_id=p.id
+ JOIN prediction_vote v ON v.poll_id=p.id
+ JOIN poll_odds_snapshot os ON os.poll_id=p.id
+ JOIN poll_option_odds r ON r.poll_id=p.id AND r.option_index=v.option_index
+ LEFT JOIN score_award a ON a.poll_id=p.id AND a.user_id=v.user_id
+ LEFT JOIN telegram_user u ON u.id=v.user_id
+ WHERE p.chat_id=$1 AND m.event_id=$2 AND m.status='FINISHED' AND p.status<>'CANCELLED' AND os.format_kind=m.series_kind AND os.format_size=m.series_size
+ AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.first_team_id)
+ AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.second_team_id)
+ GROUP BY v.user_id,u.display_name ORDER BY 3 DESC,v.user_id`, chat.Value, event.Value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []scoring.UserStanding
+	for rows.Next() {
+		var st scoring.UserStanding
+		if err := rows.Scan(&st.UserID.Value, &st.DisplayName, &st.Points, &st.ExactPredictions, &st.Predictions); err != nil {
+			return nil, err
+		}
+		st.CorrectPredictions = st.ExactPredictions
+		st.Rank = 1
+		if len(out) > 0 {
+			prev := out[len(out)-1]
+			st.Rank = prev.Rank
+			if prev.Points != st.Points {
+				st.Rank++
+			}
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
+}

@@ -20,7 +20,7 @@ func newTestEnrichmentRepo() *pg.EnrichmentRepository {
 }
 
 func TestBuildEnrichment_NothingEnabledProducesNothing(t *testing.T) {
-	b := buildEnrichment(app.EnrichmentConfig{}, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
+	b := buildEnrichment(app.EnrichmentConfig{}, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
 	if len(b.Sources) != 0 || len(b.TeamMatchSources) != 0 || len(b.Jobs) != 0 {
 		t.Fatalf("expected an empty build, got %+v", b)
 	}
@@ -28,7 +28,7 @@ func TestBuildEnrichment_NothingEnabledProducesNothing(t *testing.T) {
 
 func TestBuildEnrichment_ValveVRSAloneRegistersOneJobAndSource(t *testing.T) {
 	cfg := app.EnrichmentConfig{ValveVRSEnabled: true, ValveVRSSyncInterval: 6}
-	b := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
+	b := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
 	if len(b.Jobs) != 1 {
 		t.Fatalf("expected 1 job, got %d", len(b.Jobs))
 	}
@@ -46,7 +46,7 @@ func TestBuildEnrichment_ValveVRSAloneRegistersOneJobAndSource(t *testing.T) {
 // job alone can now produce that data.
 func TestBuildEnrichment_HLTVAloneRegistersPairedJobsAndBothSources(t *testing.T) {
 	cfg := app.EnrichmentConfig{HLTVEnabled: true, HLTVAPIToken: "tok", ApifyMaxTeams: 100, ApifyRankingCheckInterval: 1}
-	b := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
+	b := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
 	if len(b.Jobs) != 2 {
 		t.Fatalf("expected 2 jobs (HLTV + Apify-VRS), got %d", len(b.Jobs))
 	}
@@ -61,7 +61,7 @@ func TestBuildEnrichment_BothValveVRSAndHLTVRegisterValveVRSSourceOnlyOnce(t *te
 		ValveVRSEnabled: true, ValveVRSSyncInterval: 6,
 		HLTVEnabled: true, HLTVAPIToken: "tok", ApifyMaxTeams: 100, ApifyRankingCheckInterval: 1,
 	}
-	b := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
+	b := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
 	count := 0
 	for _, s := range b.Sources {
 		if s == enrichment.SourceValveVRS {
@@ -81,7 +81,7 @@ func TestBuildEnrichment_GRIDAndLiquipediaRegisterIndependently(t *testing.T) {
 		GRIDEnabled: true, GRIDAPIKey: "key", GRIDSyncInterval: 3,
 		LiquipediaEnabled: true, LiquipediaAPIKey: "key", LiquipediaSyncInterval: 24,
 	}
-	b := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
+	b := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
 	if len(b.Jobs) != 2 {
 		t.Fatalf("expected 2 jobs, got %d", len(b.Jobs))
 	}
@@ -106,21 +106,21 @@ func TestBuildEnrichment_GatedSourcesReportTheWeeklyCadenceNotTheTick(t *testing
 		HLTVEnabled: true, HLTVAPIToken: "tok", ApifyMaxTeams: 100,
 		ApifyRankingCheckInterval: time.Hour,
 	}
-	b := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
+	b := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
 
 	if got := b.Intervals[enrichment.SourceHLTV]; got != app.ApifyRankingPeriod {
 		t.Fatalf("HLTV cadence = %s, want the gate's %s", got, app.ApifyRankingPeriod)
 	}
 	// The paid Valve feed is behind the same gate, so with the free one off
 	// it is weekly too.
-	if got := b.Intervals[enrichment.SourceValveVRS]; got != app.ApifyRankingPeriod {
+	if got := b.Intervals[enrichment.SourceValveVRS]; got != 24*time.Hour {
 		t.Fatalf("Apify-only VALVE_VRS cadence = %s, want the gate's %s", got, app.ApifyRankingPeriod)
 	}
 
 	// With the free feed also running, VALVE_VRS is as fresh as that one —
 	// the faster of the two is what its timestamp should be read against.
 	cfg.ValveVRSEnabled, cfg.ValveVRSSyncInterval = true, 15*time.Minute
-	withFree := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
+	withFree := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
 	if got := withFree.Intervals[enrichment.SourceValveVRS]; got != 15*time.Minute {
 		t.Fatalf("VALVE_VRS cadence with the free feed on = %s, want 15m", got)
 	}

@@ -74,6 +74,10 @@ services:
       APIFY_TOKEN: ${APIFY_TOKEN:-}
       APIFY_RANKING_CHECK_INTERVAL: ${APIFY_RANKING_CHECK_INTERVAL:-}
       APIFY_MAX_TEAMS: ${APIFY_MAX_TEAMS:-}
+      ODDSPAPI_KEY: ${ODDSPAPI_KEY:-}
+      ODDSPAPI_BOOKMAKER: ${ODDSPAPI_BOOKMAKER:-}
+      OPENDOTA_ENABLED: ${OPENDOTA_ENABLED:-}
+      PANDASCORE_MAP_SCORES_ENABLED: ${PANDASCORE_MAP_SCORES_ENABLED:-}
     healthcheck:
       # /healthz/ready, not /healthz/live: the deploy waits on this, and
       # what it needs to know is that migrations ran and the database and

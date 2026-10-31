@@ -5,10 +5,23 @@ import (
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/platform/common"
 	"errors"
+	"time"
 )
 
-func (s *CompetitionSynchronization) deliverFollowMatches(ctx context.Context, match competition.Match) error {
+func (s *CompetitionSynchronization) deliverFollowMatches(ctx context.Context, match competition.Match) (resultErr error) {
+	start := time.Now()
+	count := 0
+	result := "success"
+	defer func() {
+		if resultErr != nil {
+			result = "error"
+		}
+		if s.Metrics != nil {
+			s.Metrics.RecordBusiness("follow_delivery", result, time.Since(start), count)
+		}
+	}()
 	if s.FollowFeed == nil {
+		result = "disabled"
 		return nil
 	}
 	followers, err := s.FollowFeed.FollowersForMatch(ctx, match.ID)
@@ -44,6 +57,8 @@ func (s *CompetitionSynchronization) deliverFollowMatches(ctx context.Context, m
 		}
 		if _, err := s.Predictions.Create(ctx, match, sub.ChatID, topic); err != nil {
 			failures = append(failures, err)
+		} else {
+			count++
 		}
 	}
 	return errors.Join(failures...)

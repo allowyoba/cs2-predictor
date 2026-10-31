@@ -600,3 +600,39 @@ func (*fakeSyncChats) PrefersHLTVLogos(context.Context, common.UserID) (bool, er
 }
 
 func (*fakeSyncChats) SetPrefersHLTVLogos(context.Context, common.UserID, bool) error { return nil }
+
+func TestReconcileAdoptedTeamAndCorrectedMapScores(t *testing.T) {
+	a := &competition.Team{ID: common.NewTeamID(), ExternalID: "1"}
+	b := &competition.Team{ID: common.NewTeamID(), ExternalID: "2"}
+	previous := &competition.Match{FirstTeam: a, SecondTeam: b, Score: &competition.MatchScore{First: 2, Second: 1}, Maps: []competition.MapScore{{Position: 1, First: 13, Second: 7}}}
+	adoptedA := *a
+	adoptedA.ID = common.NewTeamID()
+	adoptedB := *b
+	adoptedB.ID = common.NewTeamID()
+	incoming := competition.Match{FirstTeam: &adoptedB, SecondTeam: &adoptedA, Score: &competition.MatchScore{First: 1, Second: 2}, Maps: []competition.MapScore{{Position: 1, First: 7, Second: 13}}}
+	got := reconcileTeamOrder(previous, incoming)
+	if got.FirstTeam.ExternalID != "1" || got.Score.First != 2 || got.Maps[0].First != 13 {
+		t.Fatalf("adopted teams not realigned: %+v", got)
+	}
+	if incoming.Score.First != 1 || incoming.Maps[0].First != 7 {
+		t.Fatal("mutated provider payload")
+	}
+	got.Maps = nil
+	got = reconcileMapScores(previous, got)
+	if len(got.Maps) != 1 {
+		t.Fatal("unchanged result lost cached maps")
+	}
+	got.Maps = nil
+	got.Score = &competition.MatchScore{First: 0, Second: 2}
+	got = reconcileMapScores(previous, got)
+	if got.Maps == nil || len(got.Maps) != 0 {
+		t.Fatal("corrected result retained stale maps")
+	}
+	got.Maps = nil
+	got.Score = previous.Score
+	got.SecondTeam = &competition.Team{ID: common.NewTeamID(), ExternalID: "3"}
+	got = reconcileMapScores(previous, got)
+	if got.Maps == nil || len(got.Maps) != 0 {
+		t.Fatal("new opponent retained stale maps")
+	}
+}
