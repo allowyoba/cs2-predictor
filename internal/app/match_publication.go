@@ -1,0 +1,170 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/prediction"
+	"cs2predictor/internal/domain/subscription"
+	"cs2predictor/internal/platform/common"
+)
+
+const eventEveDelivered = "EVENT_EVE_DELIVERED"
+
+// MatchPublication holds polls until the tournament's day-before announcement is delivered.
+type MatchPublication struct {
+	Eve         *EventEveScheduler
+	Predictions *prediction.Service
+}
+
+func (p *MatchPublication) Allowed(ctx context.Context, match competition.Match, chatID common.ChatID) (bool, error) {
+	settings, err := p.Eve.ChatSettings.Find(ctx, chatID)
+	if err != nil || settings == nil {
+		return false, err
+	}
+	if settings.PublishMatchesImmediately {
+		return true, nil
+	}
+	event, err := p.Eve.Catalog.FindEvent(ctx, match.EventID)
+	if err != nil || event == nil {
+		return false, err
+	}
+	if event.Status != competition.EventUpcoming {
+		return true, nil
+	}
+	delivered, err := p.Eve.Store.Claimed(ctx, chatID, eventEveDelivered, match.EventID.Value.String())
+	if err != nil || delivered {
+		return delivered, err
+	}
+	return p.insideWindow(ctx, match, *settings)
+}
+
+func (p *MatchPublication) insideWindow(ctx context.Context, match competition.Match, settings chat.Settings) (bool, error) {
+	matches, err := p.Eve.Catalog.FindUnstartedMatchesForEvents(ctx, []common.EventID{match.EventID})
+	if err != nil {
+		return false, err
+	}
+	first := match.ScheduledAt
+	for _, m := range matches {
+		if m.ScheduledAt != nil && (first == nil || m.ScheduledAt.Before(*first)) {
+			first = m.ScheduledAt
+		}
+	}
+	if first == nil || first.After(p.Eve.Clock.Now().Add(DefaultEventEveLead)) {
+		return false, nil
+	}
+	return p.afterNotice(ctx, settings, match.EventID, matches, *first)
+}
+
+func (p *MatchPublication) afterNotice(ctx context.Context, settings chat.Settings, eventID common.EventID, matches []competition.Match, first time.Time) (bool, error) {
+	chatID := settings.ChatID
+	wanted, err := (NotifyGate{Switches: p.Eve.Switches}).ChatWants(ctx, chatID, common.ChatNotifyEventEve)
+	if err != nil {
+		return false, err
+	}
+	subscribed, err := p.Eve.Subscriptions.Subscriptions(ctx, chatID)
+	if err != nil {
+		return false, err
+	}
+	followsEvent := slices.ContainsFunc(subscribed, func(sub subscription.EventSubscription) bool { return sub.EventID == eventID })
+	if !wanted || !followsEvent || p.Eve.lead() < 0 {
+		return true, nil
+	}
+	// Late subscriptions must still receive polls when the tomorrow notice no longer applies.
+	queued, err := p.Eve.Store.Claimed(ctx, chatID, eventEveReportType, eventID.Value.String())
+	if err != nil {
+		return false, err
+	}
+	if !queued && first.Sub(p.Eve.Clock.Now()) < EventEveMinLead {
+		return true, nil
+	}
+	upcoming := make([]competition.Match, 0, len(matches))
+	for _, m := range matches {
+		if m.ScheduledAt != nil && m.ScheduledAt.After(p.Eve.Clock.Now()) {
+			upcoming = append(upcoming, m)
+		}
+	}
+	if err := p.Eve.notifyIfDue(ctx, settings, eventID, upcoming, p.Eve.Clock.Now()); err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+// EventEveDelivery releases polls only after the message has reached Telegram.
+type EventEveDelivery struct {
+	Publisher   common.OutboxPublisher
+	Publication *MatchPublication
+}
+
+func (p *EventEveDelivery) Supports(kind string) bool { return p.Publisher.Supports(kind) }
+
+func (p *EventEveDelivery) Publish(ctx context.Context, message common.OutboxMessage) error {
+	var n common.EventEveNotification
+	if err := json.Unmarshal([]byte(message.Payload), &n); err != nil {
+		return err
+	}
+	if n.EventID == "" {
+		return p.Publisher.Publish(ctx, message)
+	}
+	parsed, err := uuid.Parse(n.EventID)
+	if err != nil {
+		return fmt.Errorf("event eve tournament ID: %w", err)
+	}
+	eventID := common.EventID{Value: parsed}
+	eve := p.Publication.Eve
+	chatID := common.ChatID{Value: n.ChatID}
+	delivered, err := eve.Store.Claimed(ctx, chatID, eventEveDelivered, n.EventID)
+	if err != nil {
+		return err
+	}
+	if !delivered {
+		if err := p.Publisher.Publish(ctx, message); err != nil {
+			return err
+		}
+		if _, err := eve.Store.Claim(ctx, chatID, eventEveDelivered, n.EventID); err != nil {
+			return err
+		}
+	}
+	return p.release(ctx, chatID, eventID)
+}
+
+func (p *EventEveDelivery) release(ctx context.Context, chatID common.ChatID, eventID common.EventID) error {
+	eve := p.Publication.Eve
+	settings, err := eve.ChatSettings.Find(ctx, chatID)
+	if err != nil || settings == nil || !settings.Active {
+		return err
+	}
+	subscribed, err := eve.Subscriptions.SubscribedChats(ctx, eventID)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(subscribed, chatID) {
+		return nil
+	}
+	matches, err := eve.Catalog.FindUnstartedMatchesForEvents(ctx, []common.EventID{eventID})
+	if err != nil {
+		return err
+	}
+	topic, err := eve.topic(ctx, *settings, eventID)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, match := range matches {
+		if !match.ParticipantsKnown() || match.ScheduledAt == nil || !match.ScheduledAt.After(eve.Clock.Now()) {
+			continue
+		}
+		if _, _, err := p.Publication.Predictions.Ensure(ctx, match, chatID, topic); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}

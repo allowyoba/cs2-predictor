@@ -216,8 +216,9 @@ type botCommandScope struct {
 }
 
 var (
-	scopeAllPrivateChats = botCommandScope{Type: "all_private_chats"}
-	scopeAllGroupChats   = botCommandScope{Type: "all_group_chats"}
+	scopeAllPrivateChats       = botCommandScope{Type: "all_private_chats"}
+	scopeAllGroupChats         = botCommandScope{Type: "all_group_chats"}
+	scopeAllChatAdministrators = botCommandScope{Type: "all_chat_administrators"}
 )
 
 // SetMyCommands registers the "/" command hints Telegram shows while typing,

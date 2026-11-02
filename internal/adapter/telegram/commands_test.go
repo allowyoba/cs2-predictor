@@ -41,18 +41,18 @@ func TestRegisterCommands_SetsBothScopesForEveryLanguage(t *testing.T) {
 		got = append(got, call{scopeType: scope["type"].(string), languageCode: lang, commands: commands})
 	}
 
-	// 2 scopes × 3 languages (default "", "ru", "en").
-	if len(got) != 6 {
-		t.Fatalf("expected 6 setMyCommands calls, got %d: %+v", len(got), got)
+	// 3 scopes × 3 languages (default "", "ru", "en").
+	if len(got) != 9 {
+		t.Fatalf("expected 9 setMyCommands calls, got %d: %+v", len(got), got)
 	}
 	for _, c := range got {
-		if c.scopeType != "all_group_chats" && c.scopeType != "all_private_chats" {
+		if c.scopeType != "all_group_chats" && c.scopeType != "all_private_chats" && c.scopeType != "all_chat_administrators" {
 			t.Fatalf("unexpected scope %q", c.scopeType)
 		}
 		if len(c.commands) == 0 {
 			t.Fatalf("call %+v carried no commands", c)
 		}
-		if c.scopeType == "all_group_chats" {
+		if c.scopeType == "all_chat_administrators" {
 			if !containsCommand(c.commands, "moderator") || !containsCommand(c.commands, "timezone") {
 				t.Fatalf("group scope missing a group-only command: %+v", c.commands)
 			}
@@ -60,11 +60,14 @@ func TestRegisterCommands_SetsBothScopesForEveryLanguage(t *testing.T) {
 				t.Fatalf("group scope should not carry the private-only /start command: %+v", c.commands)
 			}
 		}
+		if c.scopeType == "all_group_chats" && (containsCommand(c.commands, "moderator") || containsCommand(c.commands, "timezone")) {
+			t.Fatal("manager commands must not clutter member hints")
+		}
 		if c.scopeType == "all_private_chats" {
 			if !containsCommand(c.commands, "start") {
 				t.Fatalf("private scope missing /start: %+v", c.commands)
 			}
-			if containsCommand(c.commands, "moderator") || containsCommand(c.commands, "topic") {
+			if containsCommand(c.commands, "moderator") || containsCommand(c.commands, "topic") || containsCommand(c.commands, "provider_status") || containsCommand(c.commands, "team_matches") {
 				t.Fatalf("private scope should not carry group-only commands: %+v", c.commands)
 			}
 		}

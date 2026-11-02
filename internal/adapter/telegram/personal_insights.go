@@ -69,7 +69,7 @@ func (h *UpdateHandler) renderPersonalInsights(ctx context.Context, target reply
 		selected = filterByChat(selected, *chatID)
 	}
 	insights := scoring.BuildPersonalInsights(selected, h.Clock.Now())
-	keyboard := h.insightsKeyboard(ctx, userID, locale, perGame, perChat, game, chatID)
+	keyboard := h.insightsKeyboard(ctx, locale, perGame, perChat, game, chatID)
 	if !insights.HasData() {
 		return h.respond(ctx, target, h.Texts.Get("insights.empty", locale), keyboard)
 	}
@@ -79,14 +79,7 @@ func (h *UpdateHandler) renderPersonalInsights(ctx context.Context, target reply
 // insightsKeyboard renders the game picker above the back button, and only
 // when there is something to pick between: one game means one record, and
 // a filter with a single option is furniture.
-//
-// The Mini App's deeper analytics sit here too, as one more row: "My Form"
-// and "Analytics in the app" used to be two separate top-level entries in
-// the personal cabinet, which offered the same underlying question — how am
-// I doing — twice. Tapping through to the app from here, rather than from
-// the cabinet's root, keeps the app framed as "more detail on this", not
-// as an unrelated destination.
-func (h *UpdateHandler) insightsKeyboard(ctx context.Context, userID common.UserID, locale common.LocaleCode,
+func (h *UpdateHandler) insightsKeyboard(ctx context.Context, locale common.LocaleCode,
 	perGame []scoring.GameInsights, perChat []scoring.ChatInsights, selectedGame competition.GameCode, selectedChat *common.ChatID) *InlineKeyboard {
 	var rows [][]InlineButton
 	if len(perGame) > 1 {
@@ -112,9 +105,6 @@ func (h *UpdateHandler) insightsKeyboard(ctx context.Context, userID common.User
 				statsFilterLabel(selectedChat != nil && *selectedChat == chatID, h.chatShortLabel(ctx, chatID)),
 				insightsFilterCallback(selectedGame, &chatID)))
 		}
-		rows = append(rows, row)
-	}
-	if row := h.miniAppRow(ctx, userID, locale); row != nil {
 		rows = append(rows, row)
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:menu")})

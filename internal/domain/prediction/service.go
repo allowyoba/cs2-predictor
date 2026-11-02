@@ -11,11 +11,14 @@ import (
 )
 
 type Service struct {
-	Metrics common.BusinessObserver
-	Odds    OddsPreparer
-	repo    Repository
-	gateway Gateway
-	clock   common.Clock
+	// PublicationAllowed is optional; false defers creation until a later sync.
+	PublicationAllowed func(context.Context, competition.Match, common.ChatID) (bool, error)
+	DeliveryLock       common.ClusterLock
+	Metrics            common.BusinessObserver
+	Odds               OddsPreparer
+	repo               Repository
+	gateway            Gateway
+	clock              common.Clock
 }
 
 func NewService(repo Repository, gateway Gateway, clock common.Clock) *Service {
@@ -38,6 +41,17 @@ func (s *Service) Create(ctx context.Context, match competition.Match, chatID co
 
 // Ensure reports whether this call delivered a new poll.
 func (s *Service) Ensure(ctx context.Context, match competition.Match, chatID common.ChatID, topicID *int64) (resultPoll Poll, created bool, resultErr error) {
+	if s.DeliveryLock == nil {
+		return s.ensure(ctx, match, chatID, topicID)
+	}
+	_, err := s.DeliveryLock.Execute(ctx, "cs2predictor:poll:"+match.ID.Value.String()+":"+chatID.String(), func(ctx context.Context) error {
+		resultPoll, created, resultErr = s.ensure(ctx, match, chatID, topicID)
+		return resultErr
+	})
+	return resultPoll, created, err
+}
+
+func (s *Service) ensure(ctx context.Context, match competition.Match, chatID common.ChatID, topicID *int64) (resultPoll Poll, created bool, resultErr error) {
 	start := time.Now()
 	defer s.observeEnsure(start, &created, &resultErr)
 	if !match.ParticipantsKnown() {
@@ -48,6 +62,17 @@ func (s *Service) Ensure(ctx context.Context, match competition.Match, chatID co
 		return Poll{}, false, fmt.Errorf("match must be scheduled in the future")
 	}
 
+	if s.PublicationAllowed != nil {
+		allowed, err := s.PublicationAllowed(ctx, match, chatID)
+		if err != nil || !allowed {
+			return Poll{}, false, err
+		}
+	}
+
+	return s.ensureAllowed(ctx, match, chatID, topicID)
+}
+
+func (s *Service) ensureAllowed(ctx context.Context, match competition.Match, chatID common.ChatID, topicID *int64) (Poll, bool, error) {
 	if existing, err := s.repo.FindByMatchAndChat(ctx, match.ID, chatID); err != nil {
 		return Poll{}, false, err
 	} else if existing != nil {

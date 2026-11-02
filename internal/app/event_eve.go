@@ -26,8 +26,7 @@ const (
 	// but a contradiction.
 	EventEveMinLead = 6 * time.Hour
 	// eventEveMatchesShown bounds the opening matches listed by name. The
-	// message is a hook, not a schedule: the full list is one tap away
-	// behind the "upcoming matches" button the publisher attaches.
+	// notification stays short even when the opening day is busy.
 	eventEveMatchesShown = 3
 	eventEveReportType   = "EVENT_EVE"
 )
@@ -50,6 +49,7 @@ type EventEveScheduler struct {
 	Scoring       scoring.Repository
 	Store         ScheduledReportStore
 	Outbox        common.Outbox
+	RunTx         TxRunner
 	// Switches decides which chats asked to be told a day ahead.
 	Switches common.NotifySwitchboard
 	Lock     common.ClusterLock
@@ -170,12 +170,12 @@ func (s *EventEveScheduler) notifyIfDue(ctx context.Context, settings chat.Setti
 	if err != nil || !wanted {
 		return err
 	}
-	claimed, err := s.Store.Claim(ctx, settings.ChatID, eventEveReportType, periodKey)
-	if err != nil || !claimed {
-		return err
-	}
+	return s.enqueue(ctx, settings, *event, upcoming)
+}
 
-	notification, err := s.build(ctx, settings, *event, upcoming)
+func (s *EventEveScheduler) enqueue(ctx context.Context, settings chat.Settings, event competition.Event, upcoming []competition.Match) error {
+	periodKey := event.ID.Value.String()
+	notification, err := s.build(ctx, settings, event, upcoming)
 	if err != nil {
 		return err
 	}
@@ -183,8 +183,18 @@ func (s *EventEveScheduler) notifyIfDue(ctx context.Context, settings chat.Setti
 	if err != nil {
 		return err
 	}
-	_, err = s.Outbox.Enqueue(ctx, "EVENT", eventID.Value.String(), "telegram.event-eve", string(payload))
-	return err
+	enqueue := func(ctx context.Context) error {
+		claimed, err := s.Store.Claim(ctx, settings.ChatID, eventEveReportType, periodKey)
+		if err != nil || !claimed {
+			return err
+		}
+		_, err = s.Outbox.Enqueue(ctx, "EVENT", event.ID.Value.String(), "telegram.event-eve", string(payload))
+		return err
+	}
+	if s.RunTx != nil {
+		return s.RunTx(ctx, enqueue)
+	}
+	return enqueue(ctx)
 }
 
 func (s *EventEveScheduler) build(ctx context.Context, settings chat.Settings, event competition.Event,
@@ -214,7 +224,7 @@ func (s *EventEveScheduler) build(ctx context.Context, settings chat.Settings, e
 	}
 
 	notification := common.EventEveNotification{
-		ChatID: settings.ChatID.Value, EventName: event.Name,
+		ChatID: settings.ChatID.Value, EventID: event.ID.Value.String(), EventName: event.Name,
 		StartsAt: first.Format("02.01 15:04"), FirstDayMatches: firstDay, Matches: shown,
 	}
 	topicID, err := s.topic(ctx, settings, event.ID)

@@ -55,9 +55,10 @@ func (s *CompetitionSynchronization) deliverFollowMatches(ctx context.Context, m
 		if topic == nil {
 			topic = settings.DefaultTopicID
 		}
-		if _, err := s.Predictions.Create(ctx, match, sub.ChatID, topic); err != nil {
+		_, created, err := s.Predictions.Ensure(ctx, match, sub.ChatID, topic)
+		if err != nil {
 			failures = append(failures, err)
-		} else {
+		} else if created {
 			count++
 		}
 	}
