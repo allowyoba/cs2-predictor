@@ -104,20 +104,19 @@ func targetCallback(chatID int64, data string) *CallbackQuery {
 		Message: &Message{MessageID: 1, Chat: Chat{ID: chatID, Type: "group"}}, Data: &data}
 }
 
-// The menu entry: reachable from the events menu, exactly where the
-// tournament subscribe flow already lives.
-func TestTargets_MenuIsReachableFromEventsMenu(t *testing.T) {
+// Team/player follows are independent of tournament subscriptions.
+func TestTargets_MenuIsReachableFromGroupHome(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server)
 	settings := targetTestChat(t, handler, chats, common.ChatID{Value: -100})
 
-	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "menu:events")); err != nil {
+	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "menu:main")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
 	if !slices.Contains(cds, "menu:targets") {
-		t.Fatalf("no follow-a-team entry on the events menu: %v", cds)
+		t.Fatalf("no follow-a-team entry on the group home: %v", cds)
 	}
 
 	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "menu:targets")); err != nil {

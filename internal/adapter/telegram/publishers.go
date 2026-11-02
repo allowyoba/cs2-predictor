@@ -1071,14 +1071,8 @@ func (p *EventEvePublisher) Publish(ctx context.Context, message common.OutboxMe
 	if strings.TrimSpace(n.Champion) != "" {
 		lines = append(lines, "", p.texts.Get("event.eve_champion", locale, bold(escapeHTML(truncate(n.Champion, 28)))))
 	}
-	lines = append(lines, "", p.texts.Get("event.eve_call", locale))
-
-	keyboard := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(p.texts.Get("menu.upcoming", locale), "menu:upcoming")},
-	}}
 	msgPayload := map[string]any{
 		"chat_id": n.ChatID, "text": strings.Join(lines, "\n"), "parse_mode": "HTML",
-		"reply_markup": keyboard,
 	}
 	if n.TopicID != nil {
 		msgPayload["message_thread_id"] = *n.TopicID

@@ -70,11 +70,14 @@ func (h *UpdateHandler) subscribe(ctx context.Context, cb *CallbackQuery, target
 	}
 	sent := 0
 	for _, m := range matches {
-		if _, err := h.Predictions.Create(ctx, m, settings.ChatID, topic); err != nil {
+		_, created, err := h.Predictions.Ensure(ctx, m, settings.ChatID, topic)
+		if err != nil {
 			loggerFrom(ctx, h.Log).Warn("poll creation failed", "chatId", settings.ChatID.Value, "matchId", m.ID.Value, "error", err)
 			continue
 		}
-		sent++
+		if created {
+			sent++
+		}
 	}
 
 	text := h.Texts.Get("events.subscribed", settings.Locale, escapeHTML(event.Name))

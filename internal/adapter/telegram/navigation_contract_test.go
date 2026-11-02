@@ -72,6 +72,12 @@ func navigationScreens() []screenUnderTest {
 			},
 		},
 		{
+			name: "team and player follows", back: "menu:main",
+			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
+				return h.targetsMenu(context.Background(), target, s)
+			},
+		},
+		{
 			name: "add tournament", back: "menu:events",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.eventAddMenu(context.Background(), target, s)

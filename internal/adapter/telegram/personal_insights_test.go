@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -168,5 +169,46 @@ func TestPrivateStatsMenu_OffersInsights(t *testing.T) {
 	cds, _ := findKeyboardButtons(*calls)
 	if !slices.Contains(cds, "pstats:insights") {
 		t.Fatalf("expected an insights button on the personal stats menu, got %v", cds)
+	}
+}
+
+func TestMiniAppAnalyticsLivesInPersonalCabinet(t *testing.T) {
+	handler, _, calls := setupInsightsTest(t, nil)
+	handler.MiniAppURL = "https://example.com/app"
+	ctx := context.Background()
+	userID := common.UserID{Value: 42}
+	target := sendTarget(common.ChatID{Value: 42}, nil)
+	if err := handler.privateStatsMenu(ctx, target, userID, common.LocaleRU); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(lastKeyboardCall(t, *calls)["reply_markup"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kb InlineKeyboard
+	if err := json.Unmarshal(raw, &kb); err != nil {
+		t.Fatal(err)
+	}
+	appRow := -1
+	for i, row := range kb.InlineKeyboard {
+		for _, b := range row {
+			if b.WebApp != nil {
+				appRow = i
+			}
+		}
+	}
+	if appRow < 4 {
+		t.Fatalf("app analytics should be below personal result destinations: %s", raw)
+	}
+	*calls = nil
+	if err := handler.renderPersonalInsights(ctx, target, userID, common.LocaleRU, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(lastKeyboardCall(t, *calls)["reply_markup"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "web_app") {
+		t.Fatalf("form must not duplicate the app entry: %s", raw)
 	}
 }

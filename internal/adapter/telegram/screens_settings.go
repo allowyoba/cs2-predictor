@@ -46,6 +46,7 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 		[]InlineButton{button(h.Texts.Get("settings.games", settings.Locale), "settings:games")},
 		[]InlineButton{button(topTierLabel, "settings:top_tier")},
 		[]InlineButton{button(autoSubscribeLabel, "settings:auto_subscribe")},
+		h.switchRow(settings.Locale, "settings.defer_matches", "settings:defer_matches", !settings.PublishMatchesImmediately),
 	)
 	if h.Odds != nil {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.button", settings.Locale), "settings:odds")})
@@ -218,7 +219,7 @@ var adminActionKinds = []string{
 	// stream_announce is retired as a call site — the switch moved into
 	// the notifications screen — but rows written under it are still in
 	// the history, and a label they no longer have would read as a bug.
-	"stream_announce",
+	"stream_announce", "defer_matches",
 	"moderator_permissions_changed", "invitation_created", "invitation_revoked", "invitation_accepted",
 }
 

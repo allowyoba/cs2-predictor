@@ -15,9 +15,7 @@ import (
 
 const maxTargetSearchResults = 20
 
-// targetsMenu is the entry point reached from the events menu ("what this
-// chat follows" sits next to "what this chat is subscribed to"): follow a
-// new team, or see/undo what is already followed.
+// targetsMenu manages team and player subscriptions from the group home.
 func (h *UpdateHandler) targetsMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
 	// The lists come first and the typing second: picking from what is
 	// there asks less of the reader than knowing how a handle is
@@ -26,7 +24,7 @@ func (h *UpdateHandler) targetsMenu(ctx context.Context, target replyTarget, set
 		{button(h.Texts.Get("targets.follow_team", settings.Locale), "targets:browse:0")},
 		{button(h.Texts.Get("targets.follow_player", settings.Locale), "targets:pbrowse:0")},
 		{button(h.Texts.Get("targets.mine", settings.Locale), "targets:mine")},
-		{h.backButton(settings.Locale, "menu:events")},
+		{h.backButton(settings.Locale, "menu:main")},
 	}
 	text := bold(escapeHTML(h.Texts.Get("targets.title", settings.Locale))) + "\n\n" + h.Texts.Get("targets.explainer", settings.Locale)
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})

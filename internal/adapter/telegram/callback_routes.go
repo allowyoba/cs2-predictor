@@ -272,6 +272,7 @@ var callbackRoutes = []callbackRoute{
 		return h.setResultSize(ctx, cb, target, settings, strings.TrimPrefix(data, "settings:result_size:"))
 	}},
 	{match: exact("settings:locale"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsLocale},
+	{match: exact("settings:defer_matches"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsDeferMatches},
 	{match: exact("settings:top_tier"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsTopTier},
 	{match: exact("settings:auto_subscribe"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsAutoSubscribe},
 	{match: prefixed("settings:auto_subscribe:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsAutoSubscribeGame},
@@ -891,4 +892,13 @@ func routeSettingsGamesToggle(h *UpdateHandler, ctx context.Context, cb *Callbac
 		return false, err
 	}
 	return true, h.gamesView(ctx, target, settings)
+}
+
+func routeSettingsDeferMatches(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
+	settings.PublishMatchesImmediately = !settings.PublishMatchesImmediately
+	if _, err := h.Chats.Save(ctx, settings); err != nil {
+		return false, err
+	}
+	h.logAdminAction(ctx, settings.ChatID, &cb.From, "defer_matches", h.Texts.Get(ternary(settings.PublishMatchesImmediately, "settings.auto_subscribe_off", "settings.auto_subscribe_on"), settings.Locale))
+	return false, h.settingsView(ctx, target, settings, cb.Message.Chat.Type == "private")
 }
