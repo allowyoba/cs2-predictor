@@ -533,6 +533,7 @@ type EventEveMatchNotification struct {
 // defending champion when the chat has one — the social hook that makes a
 // prediction game worth showing up for.
 type EventEveNotification struct {
+	EventID   string `json:"eventId,omitempty"`
 	ChatID    int64  `json:"chatId"`
 	TopicID   *int64 `json:"topicId"`
 	EventName string `json:"eventName"`

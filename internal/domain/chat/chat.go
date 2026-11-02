@@ -31,6 +31,8 @@ type Settings struct {
 	// "all"/"все" prefix on a given search still overrides it for that one
 	// search.
 	DefaultTopTierOnly bool
+	// PublishMatchesImmediately bypasses the default day-before publication window.
+	PublishMatchesImmediately bool
 	// AutoSubscribeGames lists the games whose newly discovered S/A tier
 	// tournaments this chat joins immediately, instead of only being
 	// offered them via the proactive big-event-discovered notification —

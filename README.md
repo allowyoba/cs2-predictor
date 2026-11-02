@@ -125,6 +125,19 @@ Postgres.
 Builds with Docker and a handful of shell scripts. Getting it onto a server is Ansible's job — see
 [Deploying](#deploying).
 
+The group management home offers tournaments and team/player follows as separate destinations.
+The personal cabinet puts app analytics near the bottom; Mini App support is a separate expandable item at the bottom of Profile.
+Private command hints contain personal shortcuts; operator tools stay in the role-gated system panel.
+Group members see the public shortcuts; Telegram admins additionally see group management commands.
+`/settings` opens personal preferences, while `/stats` opens results by period.
+
+Match publication is deferred by default for existing and new groups. Turn off
+**Publish matches a day before the tournament** in group settings to restore immediate publication.
+With the day-before notice enabled, polls are released after successful delivery of that notice,
+including retry and quiet-hours delays. With notices disabled, polls open within 24 hours of the
+first match. Late subscriptions and running tournaments can receive polls immediately.
+Already published polls are preserved. `EVENT_EVE_LEAD` still controls the notice's own lead time.
+
 ## How it's organized
 
 Hexagonal-ish, wired by hand — no DI framework, `cmd/bot/main.go` just constructs everything.
@@ -212,7 +225,7 @@ check runs every minute (`DIGEST_CHECK_DELAY_MS=60000`).
 | Group | `Settings → Moderators` | Lists moderators; `/moderator add`/`remove` (reply to their message) appoints/removes, removal now asks to confirm |
 | DM | `/start`, `/menu` | Opens your personal cabinet — results, form, bets, settings |
 | DM | `/stats` | Opens your results across every group you've voted in — all-time/yearly/monthly/per-chat. Votes in different chats count separately; a tournament tracked by two of your chats counts once toward your combined numbers. |
-| DM | `🔥 Моя форма` | Streaks/form/accuracy/trend, with a link into the Mini App's deeper analytics |
+| DM | `🔥 Моя форма` | Streaks/form/accuracy/trend; Mini App analytics is a separate row near the bottom of the personal cabinet |
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |
 | Any | Unsubscribe | Needs the second confirmation described above, except the bulk "clean up finished tournaments" flow |
 

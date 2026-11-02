@@ -134,7 +134,7 @@ func TestAnnualDigestPublisher_SummarisesTheYearAndItsDecember(t *testing.T) {
 
 // The eve nudge exists to get people to look at tomorrow's schedule, so the
 // schedule itself has to be in it.
-func TestEventEvePublisher_ListsTheOpeningDayAndInvitesAction(t *testing.T) {
+func TestEventEvePublisher_ListsOpeningDayWithoutNavigation(t *testing.T) {
 	topic := int64(42)
 	calls := publishTo(t, func(c *Client, ch chat.Repository, tx *Texts) common.OutboxPublisher {
 		return NewEventEvePublisher(c, ch, tx)
@@ -160,8 +160,7 @@ func TestEventEvePublisher_ListsTheOpeningDayAndInvitesAction(t *testing.T) {
 	if calls[0]["message_thread_id"] != float64(topic) && calls[0]["message_thread_id"] != topic {
 		t.Fatalf("expected the nudge in the tournament's own topic, got %v", calls[0]["message_thread_id"])
 	}
-	markup, _ := json.Marshal(calls[0]["reply_markup"])
-	if !strings.Contains(string(markup), "menu:upcoming") {
-		t.Fatalf("expected the one-tap route into the schedule, got %s", markup)
+	if markup := calls[0]["reply_markup"]; markup != nil {
+		t.Fatalf("announcement must not offer navigation: %v", markup)
 	}
 }

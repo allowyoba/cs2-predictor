@@ -17,6 +17,21 @@ func groupCommands(locale common.LocaleCode) []BotCommand {
 		return []BotCommand{
 			{Command: "menu", Description: "Open the bot menu"},
 			{Command: "stats", Description: "This group's leaderboard"},
+			{Command: "help", Description: "Help and command reference"},
+		}
+	}
+	return []BotCommand{
+		{Command: "menu", Description: "Открыть меню бота"},
+		{Command: "stats", Description: "Таблица лидеров этой группы"},
+		{Command: "help", Description: "Справка по возможностям и командам"},
+	}
+}
+
+func groupAdminCommands(locale common.LocaleCode) []BotCommand {
+	if locale == common.LocaleEN {
+		return []BotCommand{
+			{Command: "menu", Description: "Open the bot menu"},
+			{Command: "stats", Description: "This group's leaderboard"},
 			{Command: "events", Description: "Add or search for a tournament"},
 			{Command: "timezone", Description: "Change the group's timezone"},
 			{Command: "topic", Description: "Bind this forum topic to predictions"},
@@ -40,29 +55,25 @@ func groupCommands(locale common.LocaleCode) []BotCommand {
 func privateCommands(locale common.LocaleCode) []BotCommand {
 	if locale == common.LocaleEN {
 		return []BotCommand{
-			{Command: "start", Description: "Open your personal dashboard"},
-			{Command: "menu", Description: "Personal statistics dashboard"},
-			{Command: "stats", Description: "Personal statistics dashboard"},
-			{Command: "bets", Description: "All your bets and their results"},
-			{Command: "events", Description: "Search tournaments for the open group panel"},
-			{Command: "timezone", Description: "Change the open group's timezone"},
-			{Command: "team_matches", Description: "Review pending team-identity matches"},
-			{Command: "team_match_admin", Description: "Manage team-match reviewers (root admins only)"},
-			{Command: "provider_status", Description: "Data-source health status (root admins only)"},
-			{Command: "help", Description: "Command reference"},
+			{Command: "start", Description: "Open the home screen"},
+			{Command: "menu", Description: "Open the home screen"},
+			{Command: "stats", Description: "Your results by period"},
+			{Command: "bets", Description: "Your predictions and results"},
+			{Command: "settings", Description: "Your preferences and notifications"},
+			{Command: "idea", Description: "Send feedback"},
+			{Command: "paysupport", Description: "Payment and refund support"},
+			{Command: "help", Description: "Help and command reference"},
 		}
 	}
 	return []BotCommand{
-		{Command: "start", Description: "Открыть личный кабинет статистики"},
-		{Command: "menu", Description: "Личный кабинет статистики"},
-		{Command: "stats", Description: "Личный кабинет статистики"},
-		{Command: "bets", Description: "Все ваши ставки и их результаты"},
-		{Command: "events", Description: "Поиск турниров для открытой панели группы"},
-		{Command: "timezone", Description: "Сменить часовой пояс открытой группы"},
-		{Command: "team_matches", Description: "Проверка сопоставлений команд с рейтингами"},
-		{Command: "team_match_admin", Description: "Управление операторами сопоставления (только для главных админов)"},
-		{Command: "provider_status", Description: "Статус источников данных (только для главных админов)"},
-		{Command: "help", Description: "Справка по командам"},
+		{Command: "start", Description: "Открыть главный экран"},
+		{Command: "menu", Description: "Открыть главный экран"},
+		{Command: "stats", Description: "Ваши результаты по периодам"},
+		{Command: "bets", Description: "Ваши прогнозы и результаты"},
+		{Command: "settings", Description: "Личные настройки и уведомления"},
+		{Command: "idea", Description: "Отправить предложение"},
+		{Command: "paysupport", Description: "Помощь с оплатой и возвратами"},
+		{Command: "help", Description: "Справка по возможностям и командам"},
 	}
 }
 
@@ -83,6 +94,7 @@ func RegisterCommands(ctx context.Context, client *Client) error {
 		commands func(common.LocaleCode) []BotCommand
 	}{
 		{scopeAllGroupChats, groupCommands},
+		{scopeAllChatAdministrators, groupAdminCommands},
 		{scopeAllPrivateChats, privateCommands},
 	}
 	languages := []struct {

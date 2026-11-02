@@ -40,7 +40,9 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 	case dmContext:
 		rows = [][]InlineButton{
 			{button(h.Texts.Get("menu.stats", locale), "menu:stats"), button(h.Texts.Get("menu.upcoming", locale), "menu:upcoming")},
-			{button(h.Texts.Get("menu.events", locale), "menu:events"), button(h.Texts.Get("menu.settings", locale), "menu:settings")},
+			{button(h.Texts.Get("menu.events", locale), "menu:events")},
+			{button(h.Texts.Get("targets.menu_entry", locale), "menu:targets")},
+			{button(h.Texts.Get("menu.settings", locale), "menu:settings")},
 			{button(h.Texts.Get("menu.help", locale), "menu:help")},
 			// The same destination every other screen reaches with the
 			// standard back button. It used to be labelled "🔄 Сменить
@@ -59,7 +61,7 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 			// BotUsername hasn't been resolved (shouldn't happen outside
 			// tests/a getMe outage) — fall back to the direct in-group
 			// entry points rather than hide admin actions entirely.
-			rows = append(rows, []InlineButton{button(h.Texts.Get("menu.events", locale), "menu:events"), button(h.Texts.Get("menu.settings", locale), "menu:settings")})
+			rows = append(rows, []InlineButton{button(h.Texts.Get("menu.events", locale), "menu:events"), button(h.Texts.Get("menu.settings", locale), "menu:settings")}, []InlineButton{button(h.Texts.Get("targets.menu_entry", locale), "menu:targets")})
 		}
 	}
 	text := h.Texts.Get("menu.title", locale)
@@ -109,7 +111,6 @@ func (h *UpdateHandler) emptySubscriptionsText(settings chat.Settings, dmContext
 func (h *UpdateHandler) eventMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
 	rows := [][]InlineButton{
 		{button(h.Texts.Get("events.add", settings.Locale), "events:add"), button(h.Texts.Get("events.mine", settings.Locale), "events:mine")},
-		{button(h.Texts.Get("targets.menu_entry", settings.Locale), "menu:targets")},
 		{h.backButton(settings.Locale, "menu:main")},
 	}
 	return h.respond(ctx, target, managedScreenContext(target, settings, bold(escapeHTML(h.Texts.Get("menu.events", settings.Locale)))), &InlineKeyboard{InlineKeyboard: rows})
