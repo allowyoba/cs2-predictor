@@ -119,6 +119,9 @@ func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget
 		{button(h.Texts.Get("private.bets", locale), "pstats:bets:0")},
 		{button(h.Texts.Get("private.achievements", locale), "pstats:achievements")},
 	}
+	if row := h.miniAppRow(ctx, userID, locale); row != nil {
+		rows = append(rows, row)
+	}
 	if !hubAccess {
 		// This screen is this person's actual root (no hub exists above
 		// it), so Settings and Help live here rather than nowhere.

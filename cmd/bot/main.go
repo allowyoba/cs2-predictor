@@ -310,8 +310,12 @@ func run() error {
 	eve := &app.EventEveScheduler{
 		Chats: chats, ChatSettings: chats, Subscriptions: subscriptions, Catalog: catalog,
 		Scoring: scoringRepo, Store: reportStore, Outbox: outbox, Switches: chats, Lock: clusterLock,
-		Clock: clock, Log: log, Lead: cfg.EventEveLead,
+		Clock: clock, Log: log, Lead: cfg.EventEveLead, RunTx: runTx,
 	}
+
+	publication := &app.MatchPublication{Eve: eve, Predictions: predictionService}
+	predictionService.PublicationAllowed = publication.Allowed
+	predictionService.DeliveryLock = clusterLock
 
 	reminders := &app.PollReminderScheduler{
 		Predictions: predictionsRepo, Catalog: catalog, Audience: chats, ChatTitles: chatTitle,
@@ -353,7 +357,7 @@ func run() error {
 			telegram.NewTeamMatchAskPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewTeamMatchOperatorPingPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewAdminAlertPublisher(telegramClient, chats, texts, metrics),
-			telegram.WithQuietHours(telegram.NewEventEvePublisher(telegramClient, chats, texts), chats, clock),
+			telegram.WithQuietHours(&app.EventEveDelivery{Publisher: telegram.NewEventEvePublisher(telegramClient, chats, texts), Publication: publication}, chats, clock),
 			telegram.WithQuietHours(telegram.NewMilestonePublisher(telegramClient, chats, texts), chats, clock),
 			telegram.NewSuggestionPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewMiniAppAccessPublisher(telegramClient, chats, texts, metrics),

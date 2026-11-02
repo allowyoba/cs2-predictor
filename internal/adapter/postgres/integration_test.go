@@ -4925,3 +4925,89 @@ func TestMenuLifetimeDoesNotExtendWithButtonActivity(t *testing.T) {
 		t.Fatalf("closed menu still tracked: %+v, %v", stale, err)
 	}
 }
+
+func TestChatRepository_MatchPublicationDefaultsAndRoundTrips(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	chats := pg.NewChatRepository(pool)
+	id := common.ChatID{Value: -988}
+	if _, err := pool.Exec(ctx, `INSERT INTO telegram_chat(id,title,locale,timezone,active,created_at,updated_at) VALUES ($1,'C','RU','Europe/Moscow',true,now(),now())`, id.Value); err != nil {
+		t.Fatal(err)
+	}
+	for _, immediate := range []bool{false, true, false} {
+		got, err := chats.Find(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !immediate && got.PublishMatchesImmediately && got.Title == "C" {
+			t.Fatal("delay must default to on")
+		}
+		got.PublishMatchesImmediately = immediate
+		got.Title = "Saved"
+		if _, err := chats.Save(ctx, *got); err != nil {
+			t.Fatal(err)
+		}
+		got, err = chats.Find(ctx, id)
+		if err != nil || got.PublishMatchesImmediately != immediate {
+			t.Fatalf("round trip: %+v %v", got, err)
+		}
+		active, err := chats.ListActive(ctx)
+		if err != nil || len(active) != 1 || active[0].PublishMatchesImmediately != immediate {
+			t.Fatalf("list: %+v %v", active, err)
+		}
+	}
+}
+
+func TestMatchPublicationMigrationPreservesOldNoticeDeliveryState(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	if err := pg.MigrateDownTo(ctx, sharedDSN, 75); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := pg.Migrate(ctx, sharedDSN); err != nil {
+			t.Error(err)
+		}
+	})
+	chatID := common.ChatID{Value: -998}
+	if _, err := pool.Exec(ctx, `INSERT INTO telegram_chat(id,title,locale,timezone,active,created_at,updated_at) VALUES ($1,'C','RU','Europe/Moscow',true,now(),now())`, chatID.Value); err != nil {
+		t.Fatal(err)
+	}
+	reports := pg.NewScheduledReportRepository(pool)
+	outbox := pg.NewOutbox(pool)
+	ids := []common.EventID{common.NewEventID(), common.NewEventID(), common.NewEventID()}
+	for i, id := range ids {
+		if _, err := reports.Claim(ctx, chatID, "EVENT_EVE", id.Value.String()); err != nil {
+			t.Fatal(err)
+		}
+		if i == 2 {
+			continue
+		} // Published payloads may already have expired from the outbox.
+		messageID, err := outbox.Enqueue(ctx, "EVENT", id.Value.String(), "telegram.event-eve", fmt.Sprintf(`{"chatId":%d}`, chatID.Value))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if _, err := pool.Exec(ctx, `UPDATE outbox_event SET published_at=now() WHERE id=$1`, messageID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := pg.Migrate(ctx, sharedDSN); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range ids {
+		delivered, err := reports.Claimed(ctx, chatID, "EVENT_EVE_DELIVERED", id.Value.String())
+		if err != nil || delivered != (i != 1) {
+			t.Fatalf("notice %d delivered=%v err=%v", i, delivered, err)
+		}
+		if i == 2 {
+			continue
+		}
+		var payloadID string
+		if err := pool.QueryRow(ctx, `SELECT payload->>'eventId' FROM outbox_event WHERE aggregate_id=$1`, id.Value.String()).Scan(&payloadID); err != nil {
+			t.Fatal(err)
+		}
+		if payloadID != id.Value.String() {
+			t.Fatalf("old notice missing tournament ID: %q", payloadID)
+		}
+	}
+}
