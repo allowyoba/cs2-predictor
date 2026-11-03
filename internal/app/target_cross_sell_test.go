@@ -399,3 +399,47 @@ func TestTargetCrossSellSkipsMatchesOnly(t *testing.T) {
 		t.Fatal("matches-only subscription offered a tournament")
 	}
 }
+
+type countingCrossSellCatalog struct {
+	crossSellSyncCatalog
+	reads int
+}
+
+func (c *countingCrossSellCatalog) FindMatches(ctx context.Context, id common.EventID) ([]competition.Match, error) {
+	c.reads++
+	return c.crossSellSyncCatalog.FindMatches(ctx, id)
+}
+func TestMatchBatchOffersEachTournamentOnceAfterSavingItsWholeField(t *testing.T) {
+	catalog := &countingCrossSellCatalog{crossSellSyncCatalog: crossSellSyncCatalog{newFakeSyncCatalog()}}
+	eventID := common.NewEventID()
+	catalog.events[eventID] = competition.Event{ID: eventID, Name: "Batch Cup"}
+	first, second, third, fourth := common.NewTeamID(), common.NewTeamID(), common.NewTeamID(), common.NewTeamID()
+	starts := crossSellNow.Add(time.Hour)
+	matches := []competition.Match{matchBetween(eventID, first, second), matchBetween(eventID, third, fourth)}
+	for i := range matches {
+		matches[i].ID = common.NewMatchID()
+		matches[i].Status = competition.MatchNotStarted
+		matches[i].ScheduledAt = &starts
+	}
+	targets := &fakeTargetsForCrossSell{subsByTarget: map[string][]subscription.TargetSubscription{
+		"TEAM:" + third.Value.String(): followedBy(common.ChatID{Value: -100}, third),
+	}}
+	outbox := &fakeOutboxForCrossSell{}
+	offers := &fakeCrossSellOffers{isNew: true}
+	service := &TargetCrossSellService{Catalog: catalog, Subs: &fakeSubsForCompletion{}, Targets: targets, Offers: offers, Outbox: outbox, Gate: NotifyGate{Switches: alwaysOnSwitchboard{}}, Clock: fixedClock{now: crossSellNow}}
+	syncer := &CompetitionSynchronization{Catalog: catalog, Clock: fixedClock{now: crossSellNow}, TargetCrossSell: service}
+	if failed, err := syncer.processMatches(context.Background(), matches); err != nil || failed != 0 {
+		t.Fatalf("failed=%d err=%v", failed, err)
+	}
+	if catalog.reads != 1 || len(outbox.payloads) != 1 {
+		t.Fatalf("reads=%d offers=%d", catalog.reads, len(outbox.payloads))
+	}
+	// A follower arriving between passes must still be discovered.
+	targets.subsByTarget["TEAM:"+first.Value.String()] = followedBy(common.ChatID{Value: -200}, first)
+	if failed, err := syncer.processMatches(context.Background(), matches); err != nil || failed != 0 {
+		t.Fatalf("second pass failed=%d err=%v", failed, err)
+	}
+	if catalog.reads != 2 || len(outbox.payloads) != 3 {
+		t.Fatalf("second pass reads=%d offers=%d", catalog.reads, len(outbox.payloads))
+	}
+}
