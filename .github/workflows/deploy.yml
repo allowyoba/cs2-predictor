@@ -21,7 +21,7 @@ jobs:
   deploy:
     name: Deploy to production
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     environment: production
     steps:
       - name: Check out trusted deployment automation
