@@ -470,3 +470,34 @@ func TestVoteMetricsDistinguishIgnoredAndAccepted(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureDeliveredPollSkipsPublication(t *testing.T) {
+	now := time.Now().UTC()
+	service := NewService(newInMemoryRepo(), &stubGateway{}, common.FixedClock(now))
+	match := testMatch(now.Add(time.Hour))
+	chat := common.ChatID{Value: -100}
+	if _, err := service.Create(context.Background(), match, chat, nil); err != nil {
+		t.Fatal(err)
+	}
+	service.PublicationAllowed = func(context.Context, competition.Match, common.ChatID) (bool, error) {
+		t.Fatal("delivered poll checked publication again")
+		return false, nil
+	}
+	if _, created, err := service.Ensure(context.Background(), match, chat, nil); err != nil || created {
+		t.Fatalf("created=%v err=%v", created, err)
+	}
+}
+
+func TestCloseDueFinalizesUnsentDraft(t *testing.T) {
+	now := time.Now().UTC()
+	repo := newInMemoryRepo()
+	poll := Poll{ID: common.NewPollID(), Status: PollOpen, ClosesAt: now.Add(-time.Hour)}
+	repo.polls[poll.ID] = poll
+	service := NewService(repo, &stubGateway{failAfter: 1, failErr: ErrPollMissingTelegramMessage}, common.FixedClock(now))
+	if count, err := service.CloseDue(context.Background(), now); err != nil || count != 1 {
+		t.Fatalf("closed=%d err=%v", count, err)
+	}
+	if repo.polls[poll.ID].Status != PollClosed {
+		t.Fatal("draft remained open")
+	}
+}

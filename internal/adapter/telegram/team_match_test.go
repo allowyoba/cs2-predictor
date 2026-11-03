@@ -29,7 +29,7 @@ func (f *fakeTeamMatchRepo) seed(req enrichment.TeamMatchRequest, candidates []e
 	f.byID[req.ID.String()] = &cp
 	f.candidates[req.ID.String()] = candidates
 }
-func (f *fakeTeamMatchRepo) FindPendingByExternalName(context.Context, enrichment.Source, string) (*enrichment.TeamMatchRequest, error) {
+func (f *fakeTeamMatchRepo) FindByExternalName(context.Context, enrichment.Source, string) (*enrichment.TeamMatchRequest, error) {
 	return nil, nil
 }
 func (f *fakeTeamMatchRepo) CreateRequest(_ context.Context, req enrichment.TeamMatchRequest, candidates []enrichment.TeamMatchCandidate) error {
