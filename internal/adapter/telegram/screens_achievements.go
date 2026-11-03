@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
@@ -19,10 +20,7 @@ import (
 
 // achievementsView renders the shelf.
 func (h *UpdateHandler) achievementsView(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	back, err := h.personalRootBack(ctx, userID)
-	if err != nil {
-		return err
-	}
+	back := "pstats:menu"
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, back)}}}
 	if h.Milestones == nil {
 		return h.respond(ctx, target, h.Texts.Get("achievements.empty", locale), kb)
@@ -38,6 +36,32 @@ func (h *UpdateHandler) achievementsView(ctx context.Context, target replyTarget
 	}
 
 	lines := []string{bold(h.Texts.Get("achievements.title", locale))}
+	if personal, ok := h.Scoring.(scoring.PersonalRepository); ok {
+		stats, err := personal.UserStats(ctx, userID, scoring.AllTime())
+		if err != nil {
+			return err
+		}
+		if stats != nil {
+			lines = append(lines, "", h.Texts.Get("achievements.correct_total", locale, stats.CorrectPredictions))
+			if medals := medalSummary(*stats); medals != "" {
+				lines = append(lines, "", h.Texts.Get("achievements.medals", locale), medals)
+			}
+			for _, goal := range []struct {
+				roundKey, firstKey string
+				count, first       int
+			}{
+				{"achievements.round.correct", "achievements.first.correct", stats.CorrectPredictions, 1000},
+				{"achievements.round.gold", "achievements.first.gold", stats.GoldMedals, 10},
+			} {
+				reached := scoring.RoundMilestone(0, goal.count, goal.first)
+				if reached > 0 {
+					lines = append(lines, h.Texts.Get(goal.roundKey, locale, reached))
+				} else {
+					lines = append(lines, h.Texts.Get(goal.firstKey, locale, goal.first-goal.count))
+				}
+			}
+		}
+	}
 	lines = append(lines, "", h.Texts.Get("achievements.exact_total", locale, total))
 	if next, ok := scoring.NextMilestone(total); ok {
 		lines = append(lines, h.Texts.Get("achievements.next", locale, next, next-total))
@@ -54,30 +78,28 @@ func (h *UpdateHandler) achievementsView(ctx context.Context, target replyTarget
 	return h.respond(ctx, target, strings.Join(lines, "\n"), kb)
 }
 
-// milestoneLadder draws the whole ladder rather than only what has been
-// earned: the rungs still ahead are what give the earned ones their scale,
-// and an empty shelf that shows nothing at all says neither what this is nor
-// how to get one.
+// milestoneLadder shows earned exact-score badges and the next goal.
 func milestoneLadder(texts *Texts, locale common.LocaleCode, total int, reached []scoring.MilestoneRecord) string {
-	earnedAt := map[int]string{}
+	earnedAt := map[int]time.Time{}
 	for _, record := range reached {
 		// The first time a milestone was reached anywhere is the one worth
 		// dating: passing the same number again in a second chat is the same
 		// achievement, not a new one.
 		key := record.Milestone
-		if existing, seen := earnedAt[key]; !seen || record.ReachedAt.Format("2006-01-02") < existing {
-			earnedAt[key] = record.ReachedAt.Format("02.01.2006")
+		if existing, seen := earnedAt[key]; !seen || record.ReachedAt.Before(existing) {
+			earnedAt[key] = record.ReachedAt
 		}
 	}
 	var rungs []string
+	next, _ := scoring.NextMilestone(total)
 	for _, milestone := range scoring.ExactMilestones {
 		switch {
-		case earnedAt[milestone] != "":
-			rungs = append(rungs, "🏅 "+texts.Get("achievements.reached", locale, milestone, earnedAt[milestone]))
+		case !earnedAt[milestone].IsZero():
+			rungs = append(rungs, "🏅 "+texts.Get("achievements.reached", locale, milestone, earnedAt[milestone].Format("02.01.2006")))
 		case total >= milestone:
 			// Reached before the shelf existed: earned, just never dated.
 			rungs = append(rungs, "🏅 "+fmt.Sprint(milestone))
-		default:
+		case milestone == next:
 			rungs = append(rungs, "▫️ "+fmt.Sprint(milestone))
 		}
 	}

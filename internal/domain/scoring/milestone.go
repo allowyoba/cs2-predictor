@@ -7,20 +7,7 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// Milestones on exact-score predictions: the round numbers worth stopping to
-// mark, and the figures that say what it took to get there.
-//
-// Counting exact scores rather than correct winners on purpose. Picking the
-// winner of a best-of-three is close to a coin flip; calling 2:1 isn't, and
-// a hundred of those is a real thing to have done. A milestone on the easy
-// number would be a participation trophy.
-
-// ExactMilestones are the counts a chat is told about, smallest first.
-//
-// Roughly logarithmic rather than every hundred: the gap between milestones
-// has to grow with the count, or somebody active ends up triggering one every
-// other week and the message stops meaning anything. Ten is the first because
-// it is the point where it stops being luck.
+// ExactMilestones are the exact-score achievements, smallest first.
 var ExactMilestones = []int{10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000}
 
 // CrossedMilestone reports the milestone passed by going from before to

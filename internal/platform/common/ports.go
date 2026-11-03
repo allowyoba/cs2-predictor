@@ -593,6 +593,7 @@ type UnsubscribeConfirmationNotification struct {
 // mean — and a renderer doing arithmetic is a renderer that can disagree
 // with the screen that shows the same achievement elsewhere.
 type MilestoneNotification struct {
+	Kind        string `json:"kind,omitempty"`
 	ChatID      int64  `json:"chatId"`
 	UserID      int64  `json:"userId"`
 	DisplayName string `json:"displayName"`

@@ -3880,11 +3880,26 @@ func TestScoringRepository_LeaderboardCountsMedals(t *testing.T) {
 		if err := scoringRepo.ReplaceAwards(ctx, saved.ID, awards); err != nil {
 			t.Fatal(err)
 		}
+		if external != "ongoing" {
+			event.Status = competition.EventFinished
+			if _, err := catalog.SaveEvent(ctx, event); err != nil {
+				t.Fatal(err)
+			}
+			board, err := scoringRepo.Leaderboard(ctx, chatID, scoring.ForEvent(event.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := scoringRepo.AwardMedals(ctx, chatID, event.ID, board, playedAt); err != nil {
+				t.Fatal(err)
+			}
+		}
+
 	}
 	// First tournament: Alex gold, Bob silver, Carl bronze.
 	// Second tournament: Bob gold, Carl silver, Alex bronze.
 	seedEvent("first", 3, 2, 1)
 	seedEvent("second", 1, 3, 2)
+	seedEvent("ongoing", 3, 2, 1)
 
 	standings, err := scoringRepo.Leaderboard(ctx, chatID, scoring.AllTime())
 	if err != nil {
@@ -3903,6 +3918,27 @@ func TestScoringRepository_LeaderboardCountsMedals(t *testing.T) {
 	if got := byUser[carl]; got.GoldMedals != 0 || got.SilverMedals != 1 || got.BronzeMedals != 1 {
 		t.Fatalf("carl medals = gold=%d silver=%d bronze=%d, want gold=0 silver=1 bronze=1: %+v", got.GoldMedals, got.SilverMedals, got.BronzeMedals, standings)
 	}
+	personal, err := scoringRepo.UserStats(ctx, alex, scoring.AllTime())
+	if err != nil || personal.GoldMedals != 1 || personal.BronzeMedals != 1 {
+		t.Fatalf("personal medals %+v %v", personal, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE event_medal SET awarded_at=$1`, playedAt.AddDate(0, 1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	monthly, err := scoringRepo.Leaderboard(ctx, chatID, scoring.ForMonth(playedAt.Year(), playedAt.Month()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range monthly {
+		if row.GoldMedals+row.SilverMedals+row.BronzeMedals != 0 {
+			t.Fatalf("future medal in current month %+v", row)
+		}
+	}
+	personal, err = scoringRepo.UserStats(ctx, alex, scoring.ForMonth(playedAt.Year(), playedAt.Month()))
+	if err != nil || personal.GoldMedals+personal.SilverMedals+personal.BronzeMedals != 0 {
+		t.Fatalf("personal medal period %+v %v", personal, err)
+	}
+
 }
 
 // Crests come from two places and are kept in two columns: the match

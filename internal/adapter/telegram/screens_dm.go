@@ -32,7 +32,7 @@ func (h *UpdateHandler) managedChatsMenu(ctx context.Context, target replyTarget
 	}
 	rows := make([][]InlineButton, 0, len(chats)+1)
 	for _, c := range chats {
-		rows = append(rows, []InlineButton{button(truncate(c.Title, 40), cbManageOpen(c.ChatID))})
+		rows = append(rows, []InlineButton{button("👥 "+truncate(c.Title, 40), cbManageOpen(c.ChatID))})
 	}
 	rows = append(rows, back)
 	return h.respond(ctx, target, h.Texts.Get("dm.managed_chats_title", locale), &InlineKeyboard{InlineKeyboard: rows})
@@ -158,7 +158,7 @@ func (h *UpdateHandler) privateResultsMenu(ctx context.Context, target replyTarg
 	latest := available[0]
 	latestMonthLabel := fmt.Sprintf("%s %d", shortMonthName(latest.Month, locale), latest.Year)
 	rows := [][]InlineButton{
-		{button(latestMonthLabel, fmt.Sprintf("pstats:month:%04d-%02d", latest.Year, latest.Month)), button(strconv.Itoa(latest.Year), fmt.Sprintf("pstats:year:%d", latest.Year))},
+		{button("📅 "+latestMonthLabel, fmt.Sprintf("pstats:month:%04d-%02d", latest.Year, latest.Month)), button("📆 "+strconv.Itoa(latest.Year), fmt.Sprintf("pstats:year:%d", latest.Year))},
 		{button(h.Texts.Get("stats.all_time", locale), "pstats:all"), button(h.Texts.Get("stats.other_period", locale), "pstats:years")},
 		{button(h.Texts.Get("private.chats", locale), "pstats:chats:0")},
 		{back},
@@ -222,7 +222,7 @@ func (h *UpdateHandler) privateYearMenu(ctx context.Context, target replyTarget,
 		}
 		seen[period.Year] = true
 		rows = append(rows, []InlineButton{
-			button(strconv.Itoa(period.Year), fmt.Sprintf("pstats:year:%d", period.Year)),
+			button("📆 "+strconv.Itoa(period.Year), fmt.Sprintf("pstats:year:%d", period.Year)),
 			button(h.Texts.Get("stats.months_button", locale), fmt.Sprintf("pstats:months:%d", period.Year)),
 		})
 	}
@@ -298,6 +298,10 @@ func (h *UpdateHandler) renderPrivateStats(ctx context.Context, target replyTarg
 		text += "\n\n" + h.Texts.Get("private.accuracy", locale, percent) + "\n" + accuracyBar(percent)
 		text += "\n\n" + h.Texts.Get("private.points", locale, stats.Points)
 		text += "\n" + h.Texts.Get("private.activity", locale, stats.Predictions, stats.Tournaments)
+		text += "\n" + h.Texts.Get("private.correct", locale, stats.CorrectPredictions, stats.ExactPredictions)
+		if medals := medalSummary(*stats); medals != "" {
+			text += "\n\n" + h.Texts.Get("achievements.medals", locale) + "\n" + medals
+		}
 	}
 	rows := [][]InlineButton{{h.backButton(locale, "pstats:results")}}
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
@@ -330,7 +334,7 @@ func (h *UpdateHandler) privateChatsMenu(ctx context.Context, target replyTarget
 	var rows [][]InlineButton
 	for _, chatStats := range chats[start:end] {
 		label := truncate(chatStats.ChatTitle, 40)
-		rows = append(rows, []InlineButton{button(label, fmt.Sprintf("pstats:chat:%d:%d", chatStats.ChatID.Value, page))})
+		rows = append(rows, []InlineButton{button("👥 "+label, fmt.Sprintf("pstats:chat:%d:%d", chatStats.ChatID.Value, page))})
 	}
 	totalPages := maxPage + 1
 	if nav := paginationRow(page, totalPages, fmt.Sprintf("%d / %d", page+1, totalPages), func(p int) string {

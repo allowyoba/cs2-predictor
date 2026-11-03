@@ -23,22 +23,11 @@ type RankingSyncGate interface {
 // exact publish time.
 const apifyEndOfDayHour = 23 // UTC
 
-// ApifyRankingPeriod is how often a source behind this gate can actually
-// produce a new ranking, whatever interval its job is ticked at.
-//
-// It is exported because it is the only honest answer to "how fresh should
-// this be?" for these sources, and the status screen needs that answer. The
-// tick interval isn't it: this gate lets at most one fetch per calendar
-// week through, so judging a weekly source against an hourly tick paints it
-// red for six days out of every seven — which is exactly what it did.
+// ApifyRankingPeriod is the weekly HLTV refresh period, independent of job ticks.
 const ApifyRankingPeriod = 7 * 24 * time.Hour
 
-// ApifyRankingGate opens after Monday's end-of-day cutoff and stays open until this
-// week's paid result has been collected. A failed tick can retry later in the week.
-//
-// Use ProviderRun to track completion, rather than SyncState: the paid Valve feed
-// shares its Source with the free sync, whose success doesn't mean the paid job ran.
-// The provider prevents duplicate paid runs while work is pending or already complete.
+// ApifyRankingGate schedules weekly HLTV and daily/weekly Valve runs.
+// ProviderRun keeps paid work independent of the free feed sharing its Source.
 type ApifyRankingGate struct {
 	Runs enrichment.ProviderRunRepository
 	// Key is the actor's ranking mode ("hltv"/"valve"), matching the Key
@@ -53,24 +42,25 @@ type ApifyRankingGate struct {
 
 func (g *ApifyRankingGate) ShouldRun(ctx context.Context, source enrichment.Source) (bool, error) {
 	now := g.Clock.Now().UTC()
-	weekStart := common.StartOfWeekUTC(now)
-	if g.Daily {
-		weekStart = now.Truncate(24 * time.Hour)
-	}
+	period := common.StartOfWeekUTC(now)
 	run, err := g.Runs.Run(ctx, source, g.Key)
 	if err != nil {
 		return false, err
 	}
-	if run != nil && run.Status == enrichment.RunStatusCollected && !run.PeriodStart.Before(weekStart) {
-		return false, nil // this week's ranking is already in
+	if g.Daily {
+		// Always finish an already paid run, including after a tournament ends.
+		if run != nil && run.RunID != "" && run.Status != enrichment.RunStatusCollected {
+			return true, nil
+		}
+		period, err = g.PeriodStart(ctx, now)
+		if err != nil {
+			return false, err
+		}
 	}
-	if !g.Daily {
-		return !now.Before(weekStart.Add(apifyEndOfDayHour * time.Hour)), nil
+	if run != nil && run.Status == enrichment.RunStatusCollected && !run.PeriodStart.Before(period) {
+		return false, nil
 	}
-	if run != nil && run.RunID != "" && run.Status != enrichment.RunStatusCollected {
-		return true, nil
-	}
-	return g.activeTournament(ctx, now)
+	return g.Daily || !now.Before(period.Add(apifyEndOfDayHour*time.Hour)), nil
 }
 
 func (g *ApifyRankingGate) eventIDs(ctx context.Context) ([]common.EventID, error) {
@@ -115,4 +105,20 @@ func (g *ApifyRankingGate) activeTournament(ctx context.Context, now time.Time) 
 		}
 	}
 	return false, nil
+}
+
+// PeriodStart also sets the provider's adoption window and paid-run budget.
+func (g *ApifyRankingGate) PeriodStart(ctx context.Context, now time.Time) (time.Time, error) {
+	period := common.StartOfWeekUTC(now.UTC())
+	if !g.Daily {
+		return period, nil
+	}
+	active, err := g.activeTournament(ctx, now.UTC())
+	if err != nil {
+		return time.Time{}, err
+	}
+	if active {
+		period = now.UTC().Truncate(24 * time.Hour)
+	}
+	return period, nil
 }

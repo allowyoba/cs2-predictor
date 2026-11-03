@@ -28,7 +28,9 @@ const (
 	AwardIronman = "ironman"
 	// AwardVolume is the most predictions made — the filler that keeps a
 	// quiet tournament from producing an empty section.
-	AwardVolume = "volume"
+	AwardVolume    = "volume"
+	AwardPrecision = "precision"
+	AwardReliable  = "reliable"
 )
 
 // Minimum samples. A nomination handed out on one lucky pick isn't an
@@ -207,6 +209,21 @@ func collectCrowdAwards(specials EventSpecials, add awardCollector) {
 // collectStandingAwards covers the nominations a plain tournament
 // leaderboard already answers.
 func collectStandingAwards(standings []UserStanding, add awardCollector) {
+	if row := best(standings,
+		func(r UserStanding) bool {
+			return r.Predictions >= 10 && r.ExactPredictions >= 5 && r.ExactPredictions*100 >= r.Predictions*40
+		},
+		func(a, b UserStanding) bool {
+			return a.ExactPredictions*b.Predictions > b.ExactPredictions*a.Predictions
+		}); row != nil {
+		add(8, row.ExactPredictions*2+1, EventAward{Kind: AwardPrecision, UserID: row.UserID, DisplayName: row.DisplayName, Value: row.ExactPredictions, Detail: row.Predictions})
+	}
+	if row := best(standings,
+		func(r UserStanding) bool { return r.CorrectPredictions >= 10 && r.AccuracyPercent() >= 70 },
+		func(a, b UserStanding) bool { return a.CorrectPredictions > b.CorrectPredictions }); row != nil {
+		add(9, row.CorrectPredictions, EventAward{Kind: AwardReliable, UserID: row.UserID, DisplayName: row.DisplayName, Value: row.CorrectPredictions, Detail: row.Predictions})
+	}
+
 	if row := best(standings,
 		func(r UserStanding) bool { return r.ExactPredictions >= MinExactScores },
 		func(c, cur UserStanding) bool { return c.ExactPredictions > cur.ExactPredictions }); row != nil {

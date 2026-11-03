@@ -4,22 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"sort"
 
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
 
-// MilestoneService notices when somebody's exact-score count passes a round
-// number and hands the chat a congratulation with the story behind it.
-//
-// Driven off the awards a settlement just made rather than polled: the only
-// moment the count can change is the moment an award is written, and asking
-// the question anywhere else would be asking it constantly for an answer
-// that almost never moves.
-//
-// Everything here is best effort. A missed congratulation is a missed
-// pleasantry; a settlement that failed because of one would be a scoreboard
-// that did not update.
+// MilestoneService records chat achievements inside the scoring transaction.
 type MilestoneService struct {
 	Milestones scoring.MilestoneRepository
 	Outbox     common.Outbox
@@ -28,17 +19,27 @@ type MilestoneService struct {
 	Log        *slog.Logger
 }
 
-// Record takes the awards from one settled poll and congratulates whoever
-// crossed a milestone with them.
-//
-// The count is read after the awards are stored, and the "before" is derived
-// by subtracting the exact scores just added — rather than reading the count
-// twice — so this can't be thrown off by another settlement landing in
-// between.
+// Record checks the users whose correct totals changed.
 func (s *MilestoneService) Record(ctx context.Context, chatID common.ChatID, names map[common.UserID]string,
-	awards []scoring.Award) {
+	awards []scoring.Award) error {
 	if s == nil || s.Milestones == nil {
-		return
+		return nil
+	}
+	correct := map[common.UserID]bool{}
+	for _, award := range awards {
+		if award.Kind == scoring.AwardExactScore || award.Kind == scoring.AwardOutcome {
+			correct[award.UserID] = true
+		}
+	}
+	users := make([]common.UserID, 0, len(correct))
+	for userID := range correct {
+		users = append(users, userID)
+	}
+	sort.Slice(users, func(i, j int) bool { return users[i].Value < users[j].Value })
+	for _, userID := range users {
+		if err := s.RecordRound(ctx, chatID, userID, names[userID], scoring.MilestoneCorrect); err != nil {
+			return err
+		}
 	}
 	gained := map[common.UserID]int{}
 	for _, award := range awards {
@@ -51,6 +52,7 @@ func (s *MilestoneService) Record(ctx context.Context, chatID common.ChatID, nam
 			s.Log.Warn("milestone check failed", "chatId", chatID.Value, "userId", userID.Value, "error", err)
 		}
 	}
+	return nil
 }
 
 func (s *MilestoneService) recordOne(ctx context.Context, chatID common.ChatID, userID common.UserID,
@@ -98,5 +100,29 @@ func (s *MilestoneService) recordOne(ctx context.Context, chatID common.ChatID, 
 	}
 	aggregateID := chatID.String() + ":" + userID.String()
 	_, err = s.Outbox.Enqueue(ctx, "MILESTONE", aggregateID, "telegram.milestone", string(payload))
+	return err
+}
+
+func (s *MilestoneService) RecordRound(ctx context.Context, chatID common.ChatID, userID common.UserID, name, kind string) error {
+	if s == nil {
+		return nil
+	}
+	repo, ok := s.Milestones.(scoring.RoundMilestoneRepository)
+	if !ok {
+		return nil
+	}
+	milestone, err := repo.AdvanceMilestone(ctx, chatID, userID, kind, s.Clock.Now())
+	if err != nil || milestone == 0 {
+		return err
+	}
+	wanted, err := s.Gate.ChatWants(ctx, chatID, common.ChatNotifyMilestones)
+	if err != nil || !wanted {
+		return err
+	}
+	payload, err := json.Marshal(common.MilestoneNotification{ChatID: chatID.Value, UserID: userID.Value, DisplayName: name, Kind: kind, Milestone: milestone})
+	if err != nil {
+		return err
+	}
+	_, err = s.Outbox.Enqueue(ctx, "MILESTONE", chatID.String()+":"+userID.String(), "telegram.milestone", string(payload))
 	return err
 }

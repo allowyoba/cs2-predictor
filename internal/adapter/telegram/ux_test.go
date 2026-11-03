@@ -78,6 +78,10 @@ func TestSettings_TimezoneIsChangeableFromWhereItIsShown(t *testing.T) {
 	if _, err := handler.routeCallback(context.Background(), cb("menu:settings"), settings, "menu:settings"); err != nil {
 		t.Fatal(err)
 	}
+	*calls = nil
+	if _, err := handler.routeCallback(context.Background(), cb("settings:section:messages"), settings, "settings:section:messages"); err != nil {
+		t.Fatal(err)
+	}
 	cds, _ := findKeyboardButtons(*calls)
 	if !slices.Contains(cds, "settings:timezone") {
 		t.Fatalf("settings has no timezone button, got %v", cds)
