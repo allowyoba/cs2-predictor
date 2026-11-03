@@ -216,3 +216,29 @@ func TestMembershipAlertPublisherLocalizesAndEscapesChatTitle(t *testing.T) {
 		server.Close()
 	}
 }
+
+func TestHostPressureRendersMeasuredCPUSteal(t *testing.T) {
+	for _, steal := range []float64{0, 1, 89} {
+		t.Run(fmt.Sprint(steal), func(t *testing.T) {
+			server, calls := newRecordingServer(t)
+			defer server.Close()
+			h, chats := newTestHandler(t, server)
+			n := common.AdminAlertNotification{ChatID: 7, Kind: common.AdminAlertHostPressure, Provider: "load", Detail: "6.50 / 4.00", CPUStealPercent: steal}
+			raw, err := json.Marshal(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			publisher := NewAdminAlertPublisher(h.Client, chats, h.Texts, nil)
+			if err := publisher.Publish(context.Background(), common.OutboxMessage{Payload: string(raw)}); err != nil {
+				t.Fatal(err)
+			}
+			text := (*calls)[0]["text"].(string)
+			if strings.Contains(text, "CPU steal") != (steal >= 10) {
+				t.Fatalf("text=%s", text)
+			}
+			if steal >= 10 && !strings.Contains(text, "89.0%") {
+				t.Fatalf("missing measured percentage: %s", text)
+			}
+		})
+	}
+}
