@@ -144,6 +144,7 @@ func (s *CompetitionSynchronization) discoverOneEvent(ctx context.Context, event
 // the union of every actively-subscribed event — fan-out to chats happens
 // only after persistence, never a second external call per chat.
 func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
+	ctx = withPublicationReads(ctx)
 	s.guarded(ctx, "synchronize-matches", func(ctx context.Context) error {
 		eventIDs, err := s.Subscriptions.ActiveEventIDs(ctx)
 		if err != nil {
@@ -196,13 +197,9 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		// processing failure must not stop every match ordered after it in
 		// this batch from being processed too.
 		loaded, err := s.Gateway.Matches(ctx, activeEvents)
-		failed := 0
-		for _, m := range loaded {
-			if procErr := s.processMatch(ctx, m); procErr != nil {
-				s.Log.Error("match processing failed for one match, continuing with the rest", "matchId", m.ID.Value, "error", procErr)
-				failed++
-				continue
-			}
+		failed, processErr := s.processMatches(ctx, loaded)
+		if processErr != nil {
+			return processErr
 		}
 		// One combined operator ping for however many team-match requests
 		// this whole run created, not one per request — see
@@ -225,6 +222,33 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		s.Log.Info("global match snapshot synchronized", "events", len(activeEvents), "matches", len(loaded), "failed", failed)
 		return nil
 	})
+}
+
+type completionBatchKey struct{}
+
+func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches []competition.Match) (int, error) {
+	completions := map[common.EventID]competition.Event{}
+	ctx = context.WithValue(ctx, completionBatchKey{}, completions)
+	failed := 0
+	for _, m := range matches {
+		if err := ctx.Err(); err != nil {
+			return failed, err
+		}
+		if err := s.processMatch(ctx, m); err != nil {
+			s.Log.Error("match processing failed for one match, continuing with the rest", "matchId", m.ID.Value, "error", err)
+			failed++
+		}
+	}
+	for _, event := range completions {
+		if err := ctx.Err(); err != nil {
+			return failed, err
+		}
+		if err := s.EventCompletion.Complete(ctx, event); err != nil {
+			s.Log.Error("event completion failed after match synchronization", "eventId", event.ID.Value, "error", err)
+			failed++
+		}
+	}
+	return failed, nil
 }
 
 // ReconcileEventCompletions is the self-healing sweep for the "the
@@ -479,7 +503,9 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 			// Complete checks whether every match is terminal and is a no-op until then. Don't
 			// gate it on event.Status: discovery can miss a tournament's transition to FINISHED
 			// after it leaves the provider's listings.
-			if err := s.EventCompletion.Complete(ctx, *event); err != nil {
+			if batch, ok := ctx.Value(completionBatchKey{}).(map[common.EventID]competition.Event); ok {
+				batch[event.ID] = *event
+			} else if err := s.EventCompletion.Complete(ctx, *event); err != nil {
 				return err
 			}
 		}

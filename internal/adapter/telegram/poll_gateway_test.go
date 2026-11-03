@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -879,7 +880,7 @@ func TestStop_PropagatesOtherErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`))
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: not enough rights to manage polls"}`))
 	}))
 	defer server.Close()
 	client := NewClient(Config{BaseURL: server.URL, Token: "test-token"}, server.Client())
@@ -1010,5 +1011,30 @@ func TestSend_NeverShowsACounterStrikeRankingInAnotherGamesPoll(t *testing.T) {
 	// doesn't blank the description.
 	if !strings.Contains(sent.description, "🏆 Major") {
 		t.Fatalf("expected the tournament line to survive, got %q", sent.description)
+	}
+}
+
+func TestStopFinalizesPermanentlyUnavailablePoll(t *testing.T) {
+	for _, tc := range []struct {
+		name, description string
+		code              int
+	}{
+		{"removed", "Forbidden: bot was kicked from the group chat", 403},
+		{"deleted chat", "Bad Request: chat not found", 400},
+		{"deleted message", "Bad Request: message to edit not found", 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.code)
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": tc.code, "description": tc.description})
+			}))
+			defer server.Close()
+			gateway := NewPollGateway(NewClient(Config{BaseURL: server.URL, Token: "test-token"}, server.Client()), &dataCatalog{}, newFakeChats(), nil, slog.Default(), PollEnrichmentSources{})
+			messageID := int64(42)
+			if err := gateway.stop(context.Background(), prediction.Poll{ChatID: common.ChatID{Value: -1}, TelegramMessageID: &messageID}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

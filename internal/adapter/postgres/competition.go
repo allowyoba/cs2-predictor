@@ -589,7 +589,7 @@ func (r *CompetitionRepository) EventsWithLiveMatches(ctx context.Context, event
 		values[i] = id.Value
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT DISTINCT event_id FROM match WHERE event_id = ANY($1) AND status = $2`,
+		`SELECT DISTINCT event_id FROM esport_match WHERE event_id = ANY($1) AND status = $2`,
 		values, competition.MatchRunning)
 	if err != nil {
 		return nil, err
@@ -694,7 +694,13 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 			   provider_id=excluded.provider_id, external_id=excluded.external_id, status=excluded.status,
 			   series_kind=excluded.series_kind, series_size=excluded.series_size, scheduled_at=excluded.scheduled_at,
 			   actual_started_at=excluded.actual_started_at, first_score=excluded.first_score, second_score=excluded.second_score,
-			   version=esport_match.version+1, updated_at=now()`,
+			   version=esport_match.version+1, updated_at=now()
+ WHERE (esport_match.event_id,esport_match.stage_id,esport_match.provider_id,esport_match.external_id,
+        esport_match.status,esport_match.series_kind,esport_match.series_size,esport_match.scheduled_at,
+        esport_match.actual_started_at,esport_match.first_score,esport_match.second_score) IS DISTINCT FROM
+       (excluded.event_id,excluded.stage_id,excluded.provider_id,excluded.external_id,
+        excluded.status,excluded.series_kind,excluded.series_size,excluded.scheduled_at,
+        excluded.actual_started_at,excluded.first_score,excluded.second_score)`,
 			m.ID.Value, m.EventID.Value, stageUUID, providerID, m.ExternalID, m.Status, m.Format.Kind, m.Format.Size,
 			m.ScheduledAt, m.ActualStartedAt, firstScore, secondScore); err != nil {
 			return err

@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -267,5 +268,122 @@ func TestRosterReplacementRollsBackIfOnePlayerIsInvalid(t *testing.T) {
 	members, err := repo.Roster(ctx, m.FirstTeam.ID)
 	if err != nil || len(members) != 1 || members[0].Player.ID != player.ID {
 		t.Fatalf("failed replacement lost original roster: %+v %v", members, err)
+	}
+}
+
+func TestMatchSynchronizationSkipsUnchangedRowAndFindsLiveEvents(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	catalog := pg.NewCompetitionRepository(pool)
+	var before, after string
+	if err := pool.QueryRow(ctx, `SELECT ctid::text FROM esport_match WHERE id=$1`, m.ID.Value).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT ctid::text FROM esport_match WHERE id=$1`, m.ID.Value).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if before != after {
+		t.Fatal("unchanged match row rewritten")
+	}
+	m.Status = competition.MatchRunning
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	events, err := catalog.EventsWithLiveMatches(ctx, []common.EventID{m.EventID})
+	if err != nil || len(events) != 1 || events[0] != m.EventID {
+		t.Fatalf("events=%v err=%v", events, err)
+	}
+}
+
+func TestRankingRosterIdentityIsRevalidatedAgainstMatchProvider(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	repo := pg.NewEnrichmentRepository(pool)
+	players := pg.NewRosterRepository(pool)
+	members := []competition.RosterMember{}
+	for i, name := range []string{"one", "two", "three", "four", "five"} {
+		player, err := players.SavePlayer(ctx, competition.GameCS2, "PANDASCORE", name, competition.Player{Nickname: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, competition.RosterMember{Player: player, Position: i + 1})
+	}
+	if err := players.ReplaceRoster(ctx, m.FirstTeam.ID, members); err != nil {
+		t.Fatal(err)
+	}
+	source := enrichment.SourceValveVRS
+	if err := repo.SaveIdentity(ctx, m.FirstTeam.ID, source, "am", "AM", enrichment.ConfidenceRoster); err != nil {
+		t.Fatal(err)
+	}
+	rank := enrichment.TeamRanking{TeamID: m.FirstTeam.ID, Source: source, PublishedAt: time.Now(), Roster: []string{"one", "two", "three", "four", "five"}}
+	if err := repo.SaveRanking(ctx, rank); err != nil {
+		t.Fatal(err)
+	}
+	aliases, err := repo.AllAliases(ctx)
+	if err != nil || len(aliases[m.FirstTeam.ID]) != 0 {
+		t.Fatalf("self-confirming aliases=%v err=%v", aliases, err)
+	}
+	valid := enrichment.TeamIdentity{Name: "AM", Roster: rank.Roster}
+	if id, err := repo.FindVerifiedTeam(ctx, source, "am", valid, time.Now()); err != nil || id == nil || *id != m.FirstTeam.ID {
+		t.Fatalf("valid identity=%v err=%v", id, err)
+	}
+	invalid := enrichment.TeamIdentity{Name: "AM", Roster: []string{"other1", "other2", "other3", "other4", "other5"}}
+	if id, err := repo.FindVerifiedTeam(ctx, source, "am", invalid, rank.PublishedAt.Add(-time.Hour)); err != nil || id == nil {
+		t.Fatalf("old snapshot invalidated current identity: %v %v", id, err)
+	}
+	if id, err := repo.FindVerifiedTeam(ctx, source, "am", invalid, time.Now()); err != nil || id != nil {
+		t.Fatalf("invalid identity=%v err=%v", id, err)
+	}
+	if ranking, err := repo.FindRanking(ctx, m.FirstTeam.ID, source); err != nil || ranking != nil {
+		t.Fatalf("stale ranking=%v err=%v", ranking, err)
+	}
+	if aliases, err := repo.Aliases(ctx, m.FirstTeam.ID); err != nil || len(aliases) != 0 {
+		t.Fatalf("stale alias=%v err=%v", aliases, err)
+	}
+	if err := repo.SaveIdentity(ctx, m.FirstTeam.ID, source, "am", "AM", enrichment.ConfidenceManual); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := repo.FindVerifiedTeam(ctx, source, "am", invalid, time.Now()); err != nil || id == nil {
+		t.Fatalf("manual identity=%v err=%v", id, err)
+	}
+}
+
+func TestTeamMatchRequestConflictPreservesResolvedDecision(t *testing.T) {
+	pool, ctx, _ := normalizationFixture(t)
+	repo := pg.NewEnrichmentRepository(pool)
+	req := enrichment.TeamMatchRequest{ID: common.NewRequestID(), ExternalName: "AM", Source: enrichment.SourceValveVRS, Status: enrichment.TeamMatchRejected, CreatedAt: time.Now()}
+	if err := repo.CreateRequest(ctx, req, nil); err != nil {
+		t.Fatal(err)
+	}
+	duplicate := req
+	duplicate.ID = common.NewRequestID()
+	duplicate.Status = enrichment.TeamMatchPending
+	if err := repo.CreateRequest(ctx, duplicate, nil); !errors.Is(err, enrichment.ErrTeamMatchRequestExists) {
+		t.Fatalf("conflict=%v", err)
+	}
+	existing, err := repo.FindByExternalName(ctx, req.Source, req.ExternalName)
+	if err != nil || existing == nil || existing.ID != req.ID || existing.Status != req.Status {
+		t.Fatalf("existing=%v err=%v", existing, err)
+	}
+}
+
+func TestRankingImportDoesNotReplaceMatchProviderRoster(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	rosters := pg.NewRosterRepository(pool)
+	player, err := rosters.SavePlayer(ctx, competition.GameCS2, "PANDASCORE", "independent", competition.Player{Nickname: "Independent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rosters.ReplaceRoster(ctx, m.FirstTeam.ID, []competition.RosterMember{{Player: player, Position: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	ranking := enrichment.TeamRanking{TeamID: m.FirstTeam.ID, Source: enrichment.SourceValveVRS, PublishedAt: time.Now(), Roster: []string{"Unrelated"}}
+	if err := rosters.ImportRankingRoster(ctx, ranking.Source, ranking); err != nil {
+		t.Fatal(err)
+	}
+	members, err := rosters.Roster(ctx, m.FirstTeam.ID)
+	if err != nil || len(members) != 1 || members[0].Player.ID != player.ID {
+		t.Fatalf("roster=%v err=%v", members, err)
 	}
 }

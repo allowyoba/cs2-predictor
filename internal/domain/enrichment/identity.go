@@ -50,18 +50,31 @@ func MatchTeam(candidates []TeamCandidate, external TeamIdentity) (teamID common
 		return common.TeamID{}, "", false
 	}
 
+	var matched common.TeamID
+	found := false
 	for _, c := range candidates {
 		if NormalizeTeamName(c.Name) == normExternal {
-			return c.TeamID, ConfidenceExactName, true
+			if found && matched != c.TeamID {
+				return common.TeamID{}, "", false
+			}
+			matched, found = c.TeamID, true
 		}
 	}
-
+	if found {
+		return matched, ConfidenceExactName, true
+	}
 	for _, c := range candidates {
 		for _, alias := range c.Aliases {
 			if NormalizeTeamName(alias) == normExternal {
-				return c.TeamID, ConfidenceAlias, true
+				if found && matched != c.TeamID {
+					return common.TeamID{}, "", false
+				}
+				matched, found = c.TeamID, true
 			}
 		}
+	}
+	if found {
+		return matched, ConfidenceAlias, true
 	}
 
 	if len(external.Roster) == 0 {
@@ -77,9 +90,12 @@ func MatchTeam(candidates []TeamCandidate, external TeamIdentity) (teamID common
 	ambiguous := false
 	for _, c := range candidates {
 		overlap := 0
+		seen := map[string]bool{}
 		for _, p := range c.Roster {
-			if externalPlayers[normalizePlayerName(p)] {
+			name := normalizePlayerName(p)
+			if name != "" && !seen[name] && externalPlayers[name] {
 				overlap++
+				seen[name] = true
 			}
 		}
 		if overlap < minRosterOverlap {

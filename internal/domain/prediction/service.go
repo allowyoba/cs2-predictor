@@ -41,6 +41,20 @@ func (s *Service) Create(ctx context.Context, match competition.Match, chatID co
 
 // Ensure reports whether this call delivered a new poll.
 func (s *Service) Ensure(ctx context.Context, match competition.Match, chatID common.ChatID, topicID *int64) (resultPoll Poll, created bool, resultErr error) {
+	start := time.Now()
+	defer s.observeEnsure(start, &created, &resultErr)
+	if !match.ParticipantsKnown() {
+		return Poll{}, false, fmt.Errorf("both participants must be known")
+	}
+	if match.ScheduledAt == nil || !match.ScheduledAt.After(s.clock.Now()) {
+		return Poll{}, false, fmt.Errorf("match must be scheduled in the future")
+	}
+	// Delivered polls need neither a delivery lock nor publication checks.
+	if existing, err := s.repo.FindByMatchAndChat(ctx, match.ID, chatID); err != nil {
+		return Poll{}, false, err
+	} else if existing != nil && (existing.TelegramPollID != nil || existing.Status != PollOpen) {
+		return *existing, false, nil
+	}
 	if s.DeliveryLock == nil {
 		return s.ensure(ctx, match, chatID, topicID)
 	}
@@ -52,8 +66,6 @@ func (s *Service) Ensure(ctx context.Context, match competition.Match, chatID co
 }
 
 func (s *Service) ensure(ctx context.Context, match competition.Match, chatID common.ChatID, topicID *int64) (resultPoll Poll, created bool, resultErr error) {
-	start := time.Now()
-	defer s.observeEnsure(start, &created, &resultErr)
 	if !match.ParticipantsKnown() {
 		return Poll{}, false, fmt.Errorf("both participants must be known")
 	}
@@ -252,7 +264,7 @@ func (s *Service) CloseDue(ctx context.Context, at time.Time) (handled int, resu
 // close only marks the poll CLOSED in the repository if the gateway call
 // succeeded.
 func (s *Service) close(ctx context.Context, poll Poll) error {
-	if err := s.gateway.Close(ctx, poll); err != nil {
+	if err := s.gateway.Close(ctx, poll); err != nil && !errors.Is(err, ErrPollMissingTelegramMessage) {
 		return err
 	}
 	poll.Status = PollClosed
@@ -294,7 +306,7 @@ func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, sta
 		} else {
 			gatewayErr = s.gateway.Close(ctx, poll)
 		}
-		if gatewayErr != nil {
+		if gatewayErr != nil && !errors.Is(gatewayErr, ErrPollMissingTelegramMessage) {
 			errs = append(errs, fmt.Errorf("poll %s: %w", poll.ID.Value, gatewayErr))
 			continue
 		}
