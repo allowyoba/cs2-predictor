@@ -125,11 +125,15 @@ func (a *AdminAlerter) WebhookRecovered(ctx context.Context) {
 // because the cause is different in kind: a provider being down is
 // somebody else's outage, a disk filling up is ours, and only one of them
 // is fixed by waiting.
-func (a *AdminAlerter) HostPressure(ctx context.Context, resource, value, limit string) {
+func (a *AdminAlerter) HostPressure(ctx context.Context, resource, value, limit string, steal ...float64) {
+	var stealPercent float64
+	if resource == "load" && len(steal) > 0 && steal[0] >= 0.10 && steal[0] <= 1 {
+		stealPercent = steal[0] * 100
+	}
 	a.fanOut(ctx, "HOST", resource+":pressure", func(chatID int64) common.AdminAlertNotification {
 		return common.AdminAlertNotification{
 			ChatID: chatID, Kind: common.AdminAlertHostPressure,
-			Provider: resource, Detail: value + " / " + limit,
+			Provider: resource, Detail: value + " / " + limit, CPUStealPercent: stealPercent,
 		}
 	})
 }

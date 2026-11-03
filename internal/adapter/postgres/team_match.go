@@ -66,8 +66,8 @@ const teamMatchRequestSelect = `
 		SELECT r.id, r.external_name, r.source, r.status, COALESCE(r.resolved_team_id,b.team_id) AS best_team_id, COALESCE(b.score,0) AS best_score, r.crowd_asks_sent, r.created_at, r.resolved_at
  FROM team_match_request r LEFT JOIN LATERAL (SELECT team_id,score FROM team_match_candidate c WHERE c.request_id=r.id ORDER BY score DESC,team_id LIMIT 1) b ON true`
 
-func (r *EnrichmentRepository) FindPendingByExternalName(ctx context.Context, source enrichment.Source, externalName string) (*enrichment.TeamMatchRequest, error) {
-	row := executor(ctx, r.pool).QueryRow(ctx, teamMatchRequestSelect+` WHERE r.source = $1 AND r.external_name = $2 AND r.status = 'pending'`,
+func (r *EnrichmentRepository) FindByExternalName(ctx context.Context, source enrichment.Source, externalName string) (*enrichment.TeamMatchRequest, error) {
+	row := executor(ctx, r.pool).QueryRow(ctx, teamMatchRequestSelect+` WHERE r.source = $1 AND r.external_name = $2`,
 		string(source), externalName)
 	req, err := scanTeamMatchRequest(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -94,7 +94,10 @@ func scanTeamMatchRequest(row pgx.Row) (*enrichment.TeamMatchRequest, error) {
 func (r *EnrichmentRepository) CreateRequest(ctx context.Context, req enrichment.TeamMatchRequest, candidates []enrichment.TeamMatchCandidate) error {
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
-		if _, err := ex.Exec(ctx, `INSERT INTO team_match_request(id,external_name,source,status,crowd_asks_sent,created_at) VALUES($1,$2,$3,$4,$5,$6)`, req.ID.Value, req.ExternalName, string(req.Source), string(req.Status), req.CrowdAsksSent, req.CreatedAt); err != nil {
+		if err := ex.QueryRow(ctx, `INSERT INTO team_match_request(id,external_name,source,status,crowd_asks_sent,created_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(source,external_name) DO NOTHING RETURNING id`, req.ID.Value, req.ExternalName, string(req.Source), string(req.Status), req.CrowdAsksSent, req.CreatedAt).Scan(&req.ID.Value); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return enrichment.ErrTeamMatchRequestExists
+			}
 			return err
 		}
 		for _, c := range candidates {

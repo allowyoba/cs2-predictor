@@ -251,7 +251,9 @@ func (r *EnrichmentRepository) Aliases(ctx context.Context, teamID common.TeamID
 }
 
 func (r *EnrichmentRepository) AllAliases(ctx context.Context) (map[common.TeamID][]string, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT team_id, alias FROM team_alias`)
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT a.team_id, a.alias FROM team_alias a
+ WHERE NOT EXISTS(SELECT 1 FROM team_external_identity i WHERE i.team_id=a.team_id
+ AND i.confidence='roster' AND lower(trim(i.external_name))=a.normalized_alias)`)
 	if err != nil {
 		return nil, err
 	}

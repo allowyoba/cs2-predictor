@@ -7,8 +7,10 @@ import (
 	"cs2predictor/internal/platform/common"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"strings"
+	"time"
 )
 
 func (r *EnrichmentRepository) ImportRankedTeam(ctx context.Context, source enrichment.Source, identity enrichment.TeamIdentity) (common.TeamID, error) {
@@ -83,8 +85,13 @@ func (r *RosterRepository) ImportRankingRoster(ctx context.Context, source enric
 	}
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
-		if _, err := ex.Exec(ctx, `SELECT id FROM team WHERE id=$1 FOR UPDATE`, ranking.TeamID.Value); err != nil {
+		var provider string
+		if err := ex.QueryRow(ctx, `SELECT p.code FROM team t JOIN data_provider p ON p.id=t.provider_id WHERE t.id=$1 FOR UPDATE OF t`, ranking.TeamID.Value).Scan(&provider); err != nil {
 			return err
+		}
+		// Match-provider rosters must stay independent of the ranking being verified.
+		if provider != "RANKING_CATALOG" {
+			return nil
 		}
 		var fresh bool
 		if err := ex.QueryRow(ctx, `INSERT INTO ranking_roster_state(team_id,published_at) VALUES($1,$2)
@@ -125,4 +132,91 @@ func (r *RosterRepository) ImportRankingRoster(ctx context.Context, source enric
 
 func (r *EnrichmentRepository) ImportRankingRoster(ctx context.Context, source enrichment.Source, ranking enrichment.TeamRanking) error {
 	return NewRosterRepository(r.pool).ImportRankingRoster(ctx, source, ranking)
+}
+
+func (r *EnrichmentRepository) CandidateRosters(ctx context.Context, ids []common.TeamID) (map[common.TeamID][]string, error) {
+	keys := make([]uuid.UUID, len(ids))
+	for i, id := range ids {
+		keys[i] = id.Value
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT r.team_id,p.nickname FROM team_roster r
+ JOIN player p ON p.id=r.player_id
+ WHERE r.team_id=ANY($1) AND EXISTS(SELECT 1 FROM player_identity i WHERE i.player_id=p.id AND i.source='PANDASCORE')`, keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[common.TeamID][]string{}
+	for rows.Next() {
+		var id common.TeamID
+		var nickname string
+		if err := rows.Scan(&id.Value, &nickname); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], nickname)
+	}
+	return out, rows.Err()
+}
+
+func (r *EnrichmentRepository) FindVerifiedTeam(ctx context.Context, source enrichment.Source, externalID string, identity enrichment.TeamIdentity, publishedAt time.Time) (*common.TeamID, error) {
+	var id common.TeamID
+	var confidence string
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT team_id,confidence FROM team_external_identity WHERE provider=$1 AND external_id=$2`, string(source), externalID).Scan(&id.Value, &confidence)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if confidence != string(enrichment.ConfidenceRoster) {
+		return &id, nil
+	}
+	valid := true
+	err = RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		ex := executor(ctx, r.pool)
+		if err := ex.QueryRow(ctx, `SELECT team_id,confidence FROM team_external_identity WHERE provider=$1 AND external_id=$2 FOR UPDATE`, string(source), externalID).Scan(&id.Value, &confidence); err != nil {
+			return err
+		}
+		if confidence != string(enrichment.ConfidenceRoster) {
+			return nil
+		}
+		var newer bool
+		if err := ex.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM team_ranking WHERE team_id=$1 AND source=$2 AND published_at>$3)`, id.Value, string(source), publishedAt).Scan(&newer); err != nil {
+			return err
+		}
+		if newer {
+			return nil
+		}
+		rosters, err := r.CandidateRosters(ctx, []common.TeamID{id})
+		if err != nil {
+			return err
+		}
+		// Missing rosters provide no evidence that an established mapping changed.
+		if len(rosters[id]) < 3 || len(identity.Roster) < 3 {
+			return nil
+		}
+		_, _, valid = enrichment.MatchTeam([]enrichment.TeamCandidate{{TeamID: id, Roster: rosters[id]}}, identity)
+		if valid {
+			return nil
+		}
+		return r.revokeRosterIdentity(ctx, id, source, externalID, identity.Name)
+	})
+	if err != nil || !valid {
+		return nil, err
+	}
+	return &id, nil
+}
+
+func (r *EnrichmentRepository) revokeRosterIdentity(ctx context.Context, id common.TeamID, source enrichment.Source, externalID, externalName string) error {
+	ex := executor(ctx, r.pool)
+	if _, err := ex.Exec(ctx, `DELETE FROM team_external_identity WHERE provider=$1 AND external_id=$2`, string(source), externalID); err != nil {
+		return err
+	}
+	if _, err := ex.Exec(ctx, `DELETE FROM team_alias a WHERE team_id=$1 AND normalized_alias=$2
+ AND NOT EXISTS(SELECT 1 FROM team_external_identity i WHERE i.team_id=a.team_id AND lower(trim(i.external_name))=a.normalized_alias)`, id.Value, enrichment.NormalizeTeamName(externalName)); err != nil {
+		return err
+	}
+	_, err := ex.Exec(ctx, `DELETE FROM team_ranking WHERE team_id=$1 AND source=$2
+ AND NOT EXISTS(SELECT 1 FROM team_external_identity WHERE team_id=$1 AND provider=$2)`, id.Value, string(source))
+	return err
 }

@@ -81,11 +81,21 @@ func (m *HostMonitor) Check(ctx context.Context) {
 	}
 	m.evaluate(ctx, "memory", usage.MemoryUsed, m.Limits.Memory)
 	m.evaluate(ctx, "disk", usage.DiskUsed, m.Limits.Disk)
-	m.evaluate(ctx, "load", usage.LoadPerCPU, m.Limits.Load)
+	var steal []float64
+	if Breached(usage.LoadPerCPU, m.Limits.Load) && !m.breached["load"] {
+		value, err := sampleCPUSteal(ctx)
+		if err != nil {
+			m.Log.Warn("CPU steal sample unavailable", "error", err)
+		} else {
+			steal = []float64{value}
+			m.Log.Info("CPU steal sampled during host pressure", "fraction", value)
+		}
+	}
+	m.evaluate(ctx, "load", usage.LoadPerCPU, m.Limits.Load, steal...)
 }
 
 // evaluate alerts on the way past a limit and again on the way back.
-func (m *HostMonitor) evaluate(ctx context.Context, resource string, value, limit float64) {
+func (m *HostMonitor) evaluate(ctx context.Context, resource string, value, limit float64, steal ...float64) {
 	if limit <= 0 {
 		return
 	}
@@ -100,7 +110,7 @@ func (m *HostMonitor) evaluate(ctx context.Context, resource string, value, limi
 	if over {
 		m.Log.Error("host resource is running out", "resource", resource, "value", value, "limit", limit)
 		if m.Alerter != nil {
-			m.Alerter.HostPressure(ctx, resource, DescribeUsage(resource, value), DescribeUsage(resource, limit))
+			m.Alerter.HostPressure(ctx, resource, DescribeUsage(resource, value), DescribeUsage(resource, limit), steal...)
 		}
 		return
 	}

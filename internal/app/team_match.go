@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -74,16 +75,11 @@ type TeamMatchService struct {
 // a Source the team was auto-accepted on, or isn't plausibly ranked by at
 // all.
 func (s *TeamMatchService) EnsureRequests(ctx context.Context, game competition.GameCode, team competition.Team) []common.RequestID {
-	// Every ranking feed wired here — Valve's VRS and HLTV — ranks
-	// Counter-Strike teams and nothing else. Asking them about a Dota 2
-	// team can only produce a wrong answer: at best no candidate, at worst
-	// a plausible-looking name collision that then gets crowd-reviewed by
-	// people who have no way to tell it is nonsense.
-	if game != competition.GameCS2 {
-		return nil
-	}
 	var pending []common.RequestID
 	for _, source := range s.Sources {
+		if !enrichment.RanksGame(source, game) {
+			continue
+		}
 		id, err := s.ensureRequest(ctx, team, source)
 		if err != nil {
 			s.Log.Error("team match ensure-request failed", "team", team.Name, "source", source, "error", err)
@@ -111,24 +107,16 @@ func (s *TeamMatchService) ensureRequest(ctx context.Context, team competition.T
 	if bestScore < enrichment.FuzzyRequestThreshold {
 		return nil, nil // not a plausible match — most likely just unranked
 	}
-	if bestScore >= enrichment.FuzzyAutoAcceptThreshold {
-		return nil, s.autoAccept(ctx, team.ID, source, best)
-	}
-
-	existing, err := s.Requests.FindPendingByExternalName(ctx, source, best.Identity.Name)
+	existing, err := s.Requests.FindByExternalName(ctx, source, best.Identity.Name)
 	if err != nil {
 		return nil, err
 	}
 	if existing != nil {
-		// A second local team fuzzy-matching the same external name as an
-		// already-pending request must not be silently dropped — offer it
-		// as a competing candidate instead, so an operator (or the crowd)
-		// can tell the two apart rather than one vanishing
-		// without a trace.
-		if err := s.addCompetingCandidate(ctx, existing.ID, team, bestScore); err != nil {
-			return nil, err
-		}
-		return &existing.ID, nil
+		return s.useExistingRequest(ctx, existing, team, bestScore)
+	}
+
+	if bestScore >= enrichment.FuzzyAutoAcceptThreshold {
+		return nil, s.autoAccept(ctx, team.ID, source, best)
 	}
 
 	req := enrichment.TeamMatchRequest{
@@ -137,10 +125,27 @@ func (s *TeamMatchService) ensureRequest(ctx context.Context, team competition.T
 	}
 	candidate := enrichment.TeamMatchCandidate{TeamID: team.ID, TeamName: team.Name, Score: bestScore, Kind: enrichment.CandidateKindFuzzy}
 	if err := s.Requests.CreateRequest(ctx, req, []enrichment.TeamMatchCandidate{candidate}); err != nil {
-		return nil, err
+		if !errors.Is(err, enrichment.ErrTeamMatchRequestExists) {
+			return nil, err
+		}
+		existing, findErr := s.Requests.FindByExternalName(ctx, source, best.Identity.Name)
+		if findErr != nil {
+			return nil, findErr
+		}
+		return s.useExistingRequest(ctx, existing, team, bestScore)
 	}
 	s.notifyOperators(req)
 	return &req.ID, nil
+}
+
+func (s *TeamMatchService) useExistingRequest(ctx context.Context, existing *enrichment.TeamMatchRequest, team competition.Team, score int) (*common.RequestID, error) {
+	if existing == nil || existing.Status != enrichment.TeamMatchPending {
+		return nil, nil
+	}
+	if err := s.addCompetingCandidate(ctx, existing.ID, team, score); err != nil {
+		return nil, err
+	}
+	return &existing.ID, nil
 }
 
 // addCompetingCandidate offers team as an additional candidate on an
@@ -172,7 +177,17 @@ func (s *TeamMatchService) addCompetingCandidate(ctx context.Context, requestID 
 // this way shows up with its rank starting with the very poll that
 // triggered the match, rather than waiting for the next scheduled sync.
 func (s *TeamMatchService) autoAccept(ctx context.Context, teamID common.TeamID, source enrichment.Source, best enrichment.RankedTeam) error {
-	externalID := enrichment.NormalizeTeamName(best.Identity.Name)
+	externalID := best.Identity.ExternalID
+	if externalID == "" {
+		externalID = enrichment.NormalizeTeamName(best.Identity.Name)
+	}
+	owner, err := s.Identity.FindTeamByExternalID(ctx, source, externalID)
+	if err != nil {
+		return err
+	}
+	if owner != nil && *owner != teamID {
+		return nil
+	}
 	if err := s.Identity.SaveIdentity(ctx, teamID, source, externalID, best.Identity.Name, enrichment.ConfidenceFuzzyName); err != nil {
 		return err
 	}
@@ -188,12 +203,16 @@ func (s *TeamMatchService) autoAccept(ctx context.Context, teamID common.TeamID,
 func bestSnapshotMatch(name string, snapshot []enrichment.RankedTeam) (enrichment.RankedTeam, int) {
 	var best enrichment.RankedTeam
 	bestScore := -1
+	ambiguous := false
 	for _, rt := range snapshot {
-		if score := enrichment.FuzzyNameScore(name, rt.Identity.Name); score > bestScore {
-			best, bestScore = rt, score
+		score := enrichment.FuzzyNameScore(name, rt.Identity.Name)
+		if score > bestScore {
+			best, bestScore, ambiguous = rt, score, false
+		} else if score == bestScore {
+			ambiguous = true
 		}
 	}
-	if bestScore < 0 {
+	if bestScore < 0 || ambiguous {
 		return enrichment.RankedTeam{}, 0
 	}
 	return best, bestScore

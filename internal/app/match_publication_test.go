@@ -148,3 +148,36 @@ func mustPublicationPayload(t *testing.T, n common.EventEveNotification) string 
 	}
 	return string(payload)
 }
+
+type countingPublicationCatalog struct {
+	*eveCatalog
+	reads int
+}
+
+func (c *countingPublicationCatalog) FindUnstartedMatchesForEvents(ctx context.Context, ids []common.EventID) ([]competition.Match, error) {
+	c.reads++
+	return c.eveCatalog.FindUnstartedMatchesForEvents(ctx, ids)
+}
+func TestPublicationSharesMatchesWithinOnePass(t *testing.T) {
+	now := time.Now().UTC()
+	f := newEveFixture(t, now, 48*time.Hour)
+	catalog := &countingPublicationCatalog{eveCatalog: f.scheduler.Catalog.(*eveCatalog)}
+	f.scheduler.Catalog = catalog
+	p := &MatchPublication{Eve: f.scheduler}
+	ctx := withPublicationReads(context.Background())
+	match := catalog.matches[f.eventID][0]
+	for range 5 {
+		if allowed, err := p.Allowed(ctx, match, f.chatID); err != nil || allowed {
+			t.Fatalf("allowed=%v err=%v", allowed, err)
+		}
+	}
+	if catalog.reads != 1 {
+		t.Fatalf("match reads=%d", catalog.reads)
+	}
+	if _, err := p.Allowed(withPublicationReads(context.Background()), match, f.chatID); err != nil {
+		t.Fatal(err)
+	}
+	if catalog.reads != 2 {
+		t.Fatal("next pass reused a stale snapshot")
+	}
+}

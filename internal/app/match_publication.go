@@ -25,15 +25,73 @@ type MatchPublication struct {
 	Predictions *prediction.Service
 }
 
+// Publication reads are shared only within one sequential synchronization pass.
+type publicationReadsKey struct{}
+type publicationReads struct {
+	events   map[common.EventID]*competition.Event
+	matches  map[common.EventID][]competition.Match
+	settings map[common.ChatID]*chat.Settings
+}
+
+func withPublicationReads(ctx context.Context) context.Context {
+	return context.WithValue(ctx, publicationReadsKey{}, &publicationReads{
+		events:   map[common.EventID]*competition.Event{},
+		matches:  map[common.EventID][]competition.Match{},
+		settings: map[common.ChatID]*chat.Settings{},
+	})
+}
+
+func (p *MatchPublication) settings(ctx context.Context, id common.ChatID) (*chat.Settings, error) {
+	reads, _ := ctx.Value(publicationReadsKey{}).(*publicationReads)
+	if reads != nil {
+		if settings, ok := reads.settings[id]; ok {
+			return settings, nil
+		}
+	}
+	settings, err := p.Eve.ChatSettings.Find(ctx, id)
+	if err == nil && reads != nil {
+		reads.settings[id] = settings
+	}
+	return settings, err
+}
+
+func (p *MatchPublication) event(ctx context.Context, id common.EventID) (*competition.Event, error) {
+	reads, _ := ctx.Value(publicationReadsKey{}).(*publicationReads)
+	if reads != nil {
+		if event, ok := reads.events[id]; ok {
+			return event, nil
+		}
+	}
+	event, err := p.Eve.Catalog.FindEvent(ctx, id)
+	if err == nil && reads != nil {
+		reads.events[id] = event
+	}
+	return event, err
+}
+
+func (p *MatchPublication) matches(ctx context.Context, id common.EventID) ([]competition.Match, error) {
+	reads, _ := ctx.Value(publicationReadsKey{}).(*publicationReads)
+	if reads != nil {
+		if matches, ok := reads.matches[id]; ok {
+			return matches, nil
+		}
+	}
+	matches, err := p.Eve.Catalog.FindUnstartedMatchesForEvents(ctx, []common.EventID{id})
+	if err == nil && reads != nil {
+		reads.matches[id] = matches
+	}
+	return matches, err
+}
+
 func (p *MatchPublication) Allowed(ctx context.Context, match competition.Match, chatID common.ChatID) (bool, error) {
-	settings, err := p.Eve.ChatSettings.Find(ctx, chatID)
+	settings, err := p.settings(ctx, chatID)
 	if err != nil || settings == nil {
 		return false, err
 	}
 	if settings.PublishMatchesImmediately {
 		return true, nil
 	}
-	event, err := p.Eve.Catalog.FindEvent(ctx, match.EventID)
+	event, err := p.event(ctx, match.EventID)
 	if err != nil || event == nil {
 		return false, err
 	}
@@ -48,7 +106,7 @@ func (p *MatchPublication) Allowed(ctx context.Context, match competition.Match,
 }
 
 func (p *MatchPublication) insideWindow(ctx context.Context, match competition.Match, settings chat.Settings) (bool, error) {
-	matches, err := p.Eve.Catalog.FindUnstartedMatchesForEvents(ctx, []common.EventID{match.EventID})
+	matches, err := p.matches(ctx, match.EventID)
 	if err != nil {
 		return false, err
 	}
@@ -137,6 +195,7 @@ func (p *EventEveDelivery) Publish(ctx context.Context, message common.OutboxMes
 }
 
 func (p *EventEveDelivery) release(ctx context.Context, chatID common.ChatID, eventID common.EventID) error {
+	ctx = withPublicationReads(ctx)
 	eve := p.Publication.Eve
 	settings, err := eve.ChatSettings.Find(ctx, chatID)
 	if err != nil || settings == nil || !settings.Active {
