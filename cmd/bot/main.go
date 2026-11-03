@@ -218,6 +218,7 @@ func run() error {
 		WithPersonalRecaps(chats).WithSwitches(chats)
 	settlement.Metrics = metrics
 	completion.Metrics = metrics
+	completion.Milestones = &app.MilestoneService{Milestones: milestoneRepo, Outbox: outbox, Gate: app.NotifyGate{Switches: chats}, Clock: clock, Log: log}
 	completion.Odds = oddsRepo
 	completion.PollAudience = predictionsRepo
 	rosterRepo := pg.NewRosterRepository(pool)

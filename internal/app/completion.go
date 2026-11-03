@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 // guarded per-chat by a content hash of the final standings so re-running
 // it after nothing has changed is a no-op.
 type EventCompletionService struct {
+	Milestones   *MilestoneService
 	Metrics      *Metrics
 	PollAudience interface {
 		PolledChats(context.Context, common.EventID) ([]common.ChatID, error)
@@ -176,15 +178,13 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 			return err
 		}
 
-		var topicID *int64
-		if t, err := s.chats.EventTopic(txCtx, chatID, event.ID); err != nil {
+		if err := s.recordGoldMilestones(txCtx, chatID, standings); err != nil {
 			return err
-		} else if t != nil {
-			topicID = t
-		} else if settings, err := s.chats.Find(txCtx, chatID); err != nil {
+		}
+
+		topicID, err := s.completionTopic(txCtx, chatID, event.ID)
+		if err != nil {
 			return err
-		} else if settings != nil {
-			topicID = settings.DefaultTopicID
 		}
 
 		notificationStandings := make([]common.StandingNotification, len(standings))
@@ -397,4 +397,32 @@ func (s *EventCompletionService) observeCompletion(start time.Time, result *stri
 	if s.Metrics != nil {
 		s.Metrics.RecordBusiness("completion", *result, time.Since(start), count)
 	}
+}
+
+func (s *EventCompletionService) recordGoldMilestones(ctx context.Context, chatID common.ChatID, standings []scoring.UserStanding) error {
+	if s.Milestones == nil {
+		return nil
+	}
+	winners := append([]scoring.UserStanding(nil), standings...)
+	sort.Slice(winners, func(i, j int) bool { return winners[i].UserID.Value < winners[j].UserID.Value })
+	for _, standing := range winners {
+		if standing.Rank == 1 {
+			if err := s.Milestones.RecordRound(ctx, chatID, standing.UserID, standing.DisplayName, scoring.MilestoneGold); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *EventCompletionService) completionTopic(ctx context.Context, chatID common.ChatID, eventID common.EventID) (*int64, error) {
+	topic, err := s.chats.EventTopic(ctx, chatID, eventID)
+	if err != nil || topic != nil {
+		return topic, err
+	}
+	settings, err := s.chats.Find(ctx, chatID)
+	if err != nil || settings == nil {
+		return nil, err
+	}
+	return settings.DefaultTopicID, nil
 }

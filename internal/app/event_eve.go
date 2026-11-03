@@ -269,6 +269,13 @@ func (s *EventEveScheduler) previousChampion(ctx context.Context, chatID common.
 		if id == upcomingEventID {
 			continue
 		}
+		event, err := s.Catalog.FindEvent(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		if event == nil || event.Status != competition.EventFinished {
+			continue
+		}
 		standings, err := s.Scoring.Leaderboard(ctx, chatID, scoring.ForEvent(id))
 		if err != nil {
 			return "", err

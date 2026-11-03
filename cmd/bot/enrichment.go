@@ -97,11 +97,16 @@ func buildEnrichment(
 			// One gate per ranking mode, keyed the same way the provider
 			// records its run — a gate shared across both modes can't tell
 			// whose week is already done.
+			gate := &app.ApifyRankingGate{Runs: repo, Key: providerConfig.RankingType, Clock: clock, Daily: daily, Catalog: catalog, Subscriptions: subscriptions, FollowFeed: followFeed}
+			provider := apifyhltv.NewProvider(providerConfig, httpClient, repo, clock)
+			if daily {
+				provider.PeriodStart = gate.PeriodStart
+			}
 			return &app.RankingSync{Metrics: metrics,
-				Source: source, Provider: apifyhltv.NewProvider(providerConfig, httpClient, repo, clock),
+				Source: source, Provider: provider,
 				Catalog: repo, Rosters: repo,
 				Teams: repo, Rankings: repo, Identity: repo, State: state, Snapshots: repo, TeamLogos: repo,
-				Gate:    &app.ApifyRankingGate{Runs: repo, Key: providerConfig.RankingType, Clock: clock, Daily: daily, Catalog: catalog, Subscriptions: subscriptions, FollowFeed: followFeed},
+				Gate:    gate,
 				LockKey: lockKey, Lock: lock, Log: log,
 			}
 		}

@@ -322,7 +322,7 @@ func TestPrivateStatsNavigation_AggregatesUserAndKeepsYearView(t *testing.T) {
 		t.Fatalf("expected one private menu send, got %d", len(*calls))
 	}
 	labels := buttonLabels(t, (*calls)[0])
-	if !containsAll(labels, "сен 2026", "2026", ru(t, "stats.all_time"), ru(t, "private.chats"), ru(t, "stats.other_period")) {
+	if !containsAll(labels, "📅 сен 2026", "📆 2026", ru(t, "stats.all_time"), ru(t, "private.chats"), ru(t, "stats.other_period")) {
 		t.Fatalf("unexpected private stats buttons: %v", labels)
 	}
 
@@ -343,7 +343,7 @@ func TestPrivateStatsNavigation_AggregatesUserAndKeepsYearView(t *testing.T) {
 		t.Fatalf("expected year picker edit, calls=%+v", *calls)
 	}
 	labels = buttonLabels(t, edit)
-	if !containsAll(labels, "2026", "2025", ru(t, "stats.months_button")) {
+	if !containsAll(labels, "📆 2026", "📆 2025", ru(t, "stats.months_button")) {
 		t.Fatalf("year picker must expose yearly stats and month drill-down, got %v", labels)
 	}
 
@@ -409,7 +409,7 @@ func TestPrivateStatsChats_ShowsEveryParticipatingChat(t *testing.T) {
 		t.Fatalf("expected chats menu edit, calls=%+v", *calls)
 	}
 	labels := buttonLabels(t, edit)
-	if !containsAll(labels, "Office CS2", "Friends") {
+	if !containsAll(labels, "👥 Office CS2", "👥 Friends") {
 		t.Fatalf("participating chats are missing from private stats: %v", labels)
 	}
 }
@@ -430,7 +430,7 @@ func TestStatsCommand_OpensPeriodPickerInsteadOfOnlyAllTime(t *testing.T) {
 		t.Fatalf("expected one stats menu reply, got %d", len(*calls))
 	}
 	labels := buttonLabels(t, (*calls)[0])
-	if !containsAll(labels, "сен 2026", "2026", ru(t, "stats.all_time"), ru(t, "stats.event"), ru(t, "stats.other_period")) {
+	if !containsAll(labels, "📅 сен 2026", "📆 2026", ru(t, "stats.all_time"), ru(t, "stats.event"), ru(t, "stats.other_period")) {
 		t.Fatalf("/stats must expose all period choices, got %v", labels)
 	}
 }
@@ -451,7 +451,7 @@ func TestStatsYearMenu_OffersWholeYearAndOnlyAvailableMonths(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels := buttonLabels(t, (*calls)[0])
-	if !containsAll(labels, "2026", "2025", ru(t, "stats.months_button")) {
+	if !containsAll(labels, "📆 2026", "📆 2025", ru(t, "stats.months_button")) {
 		t.Fatalf("year menu must keep direct whole-year buttons: %v", labels)
 	}
 
@@ -460,12 +460,12 @@ func TestStatsYearMenu_OffersWholeYearAndOnlyAvailableMonths(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels = buttonLabels(t, (*calls)[0])
-	if !containsAll(labels, "сен", "июл") {
+	if !containsAll(labels, "📅 сен", "📅 июл") {
 		t.Fatalf("expected only months with data, got %v", labels)
 	}
 	for _, unwanted := range []string{"янв", "фев", "мар", "апр", "май", "июн", "авг", "окт", "ноя", "дек"} {
 		for _, got := range labels {
-			if got == unwanted {
+			if got == "📅 "+unwanted {
 				t.Fatalf("month without statistics %q must not be shown: %v", unwanted, labels)
 			}
 		}
@@ -500,7 +500,7 @@ func TestRenderLeaderboard_KeepsRowsFocusedOnRankNameAndPoints(t *testing.T) {
 	}
 }
 
-func TestRenderLeaderboard_FormatsMedalsAndAppliesPeriodName(t *testing.T) {
+func TestRenderLeaderboard_FormatsPositionsAndAppliesPeriodName(t *testing.T) {
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
 	handler, chats := newTestHandler(t, srv)
@@ -520,8 +520,8 @@ func TestRenderLeaderboard_FormatsMedalsAndAppliesPeriodName(t *testing.T) {
 		t.Fatalf("expected one sendMessage, got %d", len(*calls))
 	}
 	text, _ := (*calls)[0]["text"].(string)
-	if !strings.Contains(text, "🥇") || !strings.Contains(text, "Alex") || !strings.Contains(text, "🥈") || !strings.Contains(text, "Bob") {
-		t.Fatalf("expected medal-decorated standings, got %q", text)
+	if !strings.Contains(text, "1. <b>Alex") || !strings.Contains(text, "Alex") || !strings.Contains(text, "2. <b>Bob") || !strings.Contains(text, "Bob") {
+		t.Fatalf("expected ranked standings, got %q", text)
 	}
 	for _, noisy := range []string{"🗳", "🎯", "голосования", "эффективность"} {
 		if strings.Contains(text, noisy) {
@@ -592,7 +592,7 @@ func TestSettingsLocaleCallback_DeniedForPlainMember(t *testing.T) {
 // naming a chat the caller has nothing to do with — Telegram doesn't bind
 // callback_data to the button tapped) with no check whatsoever.
 func TestMenuSettingsAndModeratorsCallback_DeniedForPlainMember(t *testing.T) {
-	for _, data := range []string{"menu:settings", "settings:moderators"} {
+	for _, data := range []string{"menu:settings", "settings:moderators", "settings:root", "settings:section:messages"} {
 		t.Run(data, func(t *testing.T) {
 			srv, calls := newRecordingServer(t)
 			defer srv.Close()

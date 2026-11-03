@@ -117,3 +117,33 @@ func TestAchievements_EmptyShelfExplainsItself(t *testing.T) {
 		t.Fatalf("nothing is earned yet: %q", body)
 	}
 }
+
+func TestMilestoneLadderUsesEarliestDateAcrossChats(t *testing.T) {
+	texts, err := LoadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := milestoneLadder(texts, common.LocaleRU, 10, []scoring.MilestoneRecord{
+		{Milestone: 10, ReachedAt: time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)},
+		{Milestone: 10, ReachedAt: time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC)},
+	})
+	if !strings.Contains(body, "30.10.2026") || strings.Contains(body, "02.11.2026") {
+		t.Fatalf("wrong first date: %s", body)
+	}
+}
+
+func TestRoundMilestoneMessagesHaveDistinctKindsAndEscapeNames(t *testing.T) {
+	texts, err := LoadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{scoring.MilestoneCorrect, scoring.MilestoneGold} {
+		body := milestoneText(texts, common.LocaleRU, common.MilestoneNotification{Kind: kind, DisplayName: "<Alex>", Milestone: 1000})
+		if !strings.Contains(body, "&lt;Alex&gt;") || strings.Contains(body, "milestone.headline") {
+			t.Fatalf("invalid message %s", body)
+		}
+		if kind == scoring.MilestoneGold && !strings.Contains(body, "первых мест") {
+			t.Fatalf("wrong kind %s", body)
+		}
+	}
+}

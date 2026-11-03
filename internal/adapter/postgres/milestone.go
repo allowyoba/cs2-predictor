@@ -115,3 +115,40 @@ func (r *MilestoneRepository) UserMilestones(ctx context.Context, userID common.
 	}
 	return out, rows.Err()
 }
+
+// AdvanceMilestone serializes concurrent settlements before reading their totals.
+func (r *MilestoneRepository) AdvanceMilestone(ctx context.Context, chatID common.ChatID, userID common.UserID, kind string, at time.Time) (int, error) {
+	ex := executor(ctx, r.pool)
+	var before int
+	err := ex.QueryRow(ctx, `
+		INSERT INTO achievement_progress(chat_id, user_id, kind, updated_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (chat_id, user_id, kind)
+		DO UPDATE SET updated_at = excluded.updated_at
+		RETURNING high_water`, chatID.Value, userID.Value, kind, at).Scan(&before)
+	if err != nil {
+		return 0, err
+	}
+	var after int
+	first := 1000
+	switch kind {
+	case scoring.MilestoneCorrect:
+		err = ex.QueryRow(ctx, `
+			SELECT COUNT(*) FROM score_award a
+			JOIN match_poll p ON p.id = a.poll_id
+			WHERE p.chat_id = $1 AND a.user_id = $2
+			  AND a.kind IN ('EXACT_SCORE', 'OUTCOME')`, chatID.Value, userID.Value).Scan(&after)
+	case scoring.MilestoneGold:
+		first = 10
+		err = ex.QueryRow(ctx, `
+			SELECT COUNT(*) FROM event_medal
+			WHERE chat_id = $1 AND user_id = $2 AND place = 1`, chatID.Value, userID.Value).Scan(&after)
+	}
+	if err != nil {
+		return 0, err
+	}
+	_, err = ex.Exec(ctx, `
+		UPDATE achievement_progress SET high_water = GREATEST(high_water, $4)
+		WHERE chat_id = $1 AND user_id = $2 AND kind = $3`, chatID.Value, userID.Value, kind, after)
+	return scoring.RoundMilestone(before, after, first), err
+}

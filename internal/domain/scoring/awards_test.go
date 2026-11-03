@@ -200,3 +200,23 @@ func TestPickEventAwards_PoolIsLargerThanWhatIsShown(t *testing.T) {
 		t.Fatalf("expected the pool to hold more than it shows, got %v", kinds(all))
 	}
 }
+
+func TestExpandedAwardsRequireMeaningfulSamples(t *testing.T) {
+	for _, tc := range []struct {
+		predictions, correct, exact int
+		want                        bool
+	}{
+		{9, 9, 5, false}, {20, 10, 5, false}, {20, 16, 9, true},
+	} {
+		awards := PickEventAwards([]UserStanding{{UserID: common.UserID{Value: 77}, DisplayName: "Alex", Predictions: tc.predictions, CorrectPredictions: tc.correct, ExactPredictions: tc.exact}}, EventSpecials{}, 20)
+		found := false
+		for _, award := range awards {
+			if award.Kind == AwardPrecision || award.Kind == AwardReliable {
+				found = true
+			}
+		}
+		if found != tc.want {
+			t.Fatalf("%+v got %+v", tc, awards)
+		}
+	}
+}
