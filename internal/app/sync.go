@@ -225,10 +225,13 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 }
 
 type completionBatchKey struct{}
+type crossSellBatchKey struct{}
 
 func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches []competition.Match) (int, error) {
 	completions := map[common.EventID]competition.Event{}
+	offers := map[common.EventID]struct{}{}
 	ctx = context.WithValue(ctx, completionBatchKey{}, completions)
+	ctx = context.WithValue(ctx, crossSellBatchKey{}, offers)
 	failed := 0
 	for _, m := range matches {
 		if err := ctx.Err(); err != nil {
@@ -238,6 +241,12 @@ func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches
 			s.Log.Error("match processing failed for one match, continuing with the rest", "matchId", m.ID.Value, "error", err)
 			failed++
 		}
+	}
+	for eventID := range offers {
+		if err := ctx.Err(); err != nil {
+			return failed, err
+		}
+		s.offerTargetCrossSellForEvent(ctx, eventID)
 	}
 	for _, event := range completions {
 		if err := ctx.Err(); err != nil {
@@ -528,20 +537,24 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 	return nil
 }
 
-// offerTargetCrossSell runs right when a match's two teams first become
-// known — the earliest moment a team can be said to be "playing in this
-// tournament" — so a chat following one of them can be offered the
-// tournament before, not after, the action. Best effort: a cross-sell
-// prompt failing to enqueue must not block poll creation for the match
-// itself.
+// Queue each tournament once, after all matches in the batch are saved.
+// Repeating on the next pass also covers newly subscribed followers.
 func (s *CompetitionSynchronization) offerTargetCrossSell(ctx context.Context, incoming competition.Match) {
 	if s.TargetCrossSell == nil {
 		return
 	}
-	event, err := s.Catalog.FindEvent(ctx, incoming.EventID)
+	if offers, _ := ctx.Value(crossSellBatchKey{}).(map[common.EventID]struct{}); offers != nil {
+		offers[incoming.EventID] = struct{}{}
+		return
+	}
+	s.offerTargetCrossSellForEvent(ctx, incoming.EventID)
+}
+
+func (s *CompetitionSynchronization) offerTargetCrossSellForEvent(ctx context.Context, eventID common.EventID) {
+	event, err := s.Catalog.FindEvent(ctx, eventID)
 	if err != nil || event == nil {
 		if err != nil && s.Log != nil {
-			s.Log.Error("target cross-sell lookup failed", "eventId", incoming.EventID.Value, "error", err)
+			s.Log.Error("target cross-sell lookup failed", "eventId", eventID.Value, "error", err)
 		}
 		return
 	}
