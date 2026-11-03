@@ -112,10 +112,12 @@ func DefaultValveConfig(token string) Config {
 // Provider implements enrichment.RankingProvider as the multi-tick run
 // lifecycle described in the package comment.
 type Provider struct {
-	config Config
-	client *http.Client
-	runs   enrichment.ProviderRunRepository
-	clock  common.Clock
+	// PeriodStart shares the adaptive cadence with the application gate.
+	PeriodStart func(context.Context, time.Time) (time.Time, error)
+	config      Config
+	client      *http.Client
+	runs        enrichment.ProviderRunRepository
+	clock       common.Clock
 }
 
 // NewProvider wires the provider. runs persists the in-flight run across
@@ -227,6 +229,14 @@ func (p *Provider) FetchRankings(ctx context.Context) ([]enrichment.RankedTeam, 
 	period := common.StartOfWeekUTC(now)
 	if p.config.Daily {
 		period = now.Truncate(24 * time.Hour)
+	}
+
+	if p.PeriodStart != nil {
+		resolved, err := p.PeriodStart(ctx, now)
+		if err != nil {
+			return nil, err
+		}
+		period = resolved
 	}
 
 	state, err := p.runs.Run(ctx, p.config.Source, p.config.RankingType)
@@ -365,7 +375,7 @@ func (p *Provider) adoptFinishedRun(ctx context.Context, period time.Time) ([]en
 // tick", not "something went wrong".
 func (p *Provider) startRun(ctx context.Context, state *enrichment.ProviderRun, period, now time.Time) error {
 	attempts := 0
-	if state != nil && !state.PeriodStart.Before(period) {
+	if state != nil && (!state.PeriodStart.Before(period) || (p.PeriodStart != nil && !state.StartedAt.Before(period))) {
 		attempts = state.Attempts
 	}
 	if attempts >= p.maxRunsPerPeriod() {
@@ -406,6 +416,10 @@ func (p *Provider) maxRunsPerPeriod() int {
 // Kept rather than cleared because it is what tells the weekly gate the
 // period is done — see enrichment.RunStatusCollected.
 func (p *Provider) markCollected(ctx context.Context, run runInfo, period time.Time, attempts int) error {
+	if p.PeriodStart != nil && p.config.Daily && run.FinishedAt != nil {
+		period = run.FinishedAt.UTC().Truncate(24 * time.Hour)
+	}
+
 	return p.runs.SaveRun(ctx, enrichment.ProviderRun{
 		Provider: p.config.Source, Key: p.config.RankingType, RunID: run.ID,
 		Status: enrichment.RunStatusCollected, Attempts: attempts,

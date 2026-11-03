@@ -684,3 +684,36 @@ func TestDailyVRSStartsNewDayWithoutRecollectingYesterdaysRun(t *testing.T) {
 		t.Fatal("started duplicate run")
 	}
 }
+
+func TestAdaptivePeriodKeepsWeeklyRunBudgetAndCollectionDate(t *testing.T) {
+	fake := newFakeApify(t)
+	server := fake.serve()
+	defer server.Close()
+	provider := newTestProvider(t, server, 30)
+	provider.config.Daily = true
+	provider.config.MaxRunsPerPeriod = 1
+	now := testNow.Add(48 * time.Hour)
+	provider.clock = common.FixedClock(now)
+	week := common.StartOfWeekUTC(now)
+	provider.PeriodStart = func(context.Context, time.Time) (time.Time, error) { return week, nil }
+	state := enrichment.ProviderRun{Provider: enrichment.SourceHLTV, Key: "hltv", Status: enrichment.RunStatusAbandoned, Attempts: 1, PeriodStart: week, StartedAt: now.Add(-24 * time.Hour)}
+	if err := provider.runs.SaveRun(context.Background(), state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.FetchRankings(context.Background()); err == nil || fake.startedRuns() != 0 {
+		t.Fatalf("weekly budget: %v starts %d", err, fake.startedRuns())
+	}
+	finished := now.Add(-time.Hour)
+	if err := provider.markCollected(context.Background(), runInfo{ID: "collected", FinishedAt: &finished}, week, 1); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := provider.runs.Run(context.Background(), enrichment.SourceHLTV, "hltv")
+	if err != nil || !saved.PeriodStart.Equal(finished.Truncate(24*time.Hour)) {
+		t.Fatalf("collection date: %+v %v", saved, err)
+	}
+	// Switching to active tournaments must reuse today's already collected ranking.
+	provider.PeriodStart = func(context.Context, time.Time) (time.Time, error) { return now.Truncate(24 * time.Hour), nil }
+	if _, err := provider.FetchRankings(context.Background()); !errors.Is(err, enrichment.ErrFetchPending) || fake.startedRuns() != 0 {
+		t.Fatalf("daily transition: %v starts %d", err, fake.startedRuns())
+	}
+}

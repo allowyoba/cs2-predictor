@@ -126,6 +126,7 @@ func TestI18n_EveryEventAwardHasALabel(t *testing.T) {
 	kinds := []string{
 		scoring.AwardUnderdog, scoring.AwardLoneVoice, scoring.AwardStreak, scoring.AwardExact,
 		scoring.AwardFlawless, scoring.AwardSniper, scoring.AwardIronman, scoring.AwardVolume,
+		scoring.AwardPrecision, scoring.AwardReliable,
 	}
 	for _, kind := range kinds {
 		for _, key := range []string{"award." + kind, "award.value." + kind} {

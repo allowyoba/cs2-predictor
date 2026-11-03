@@ -156,6 +156,9 @@ func TestDailyVRSWindowAndCollectedDay(t *testing.T) {
 			start := now.Add(tc.offset)
 			id := common.NewEventID()
 			runs := newFakeRunStore()
+			if err := runs.SaveRun(context.Background(), enrichment.ProviderRun{Provider: enrichment.SourceValveVRS, Key: "valve", Status: enrichment.RunStatusCollected, PeriodStart: common.StartOfWeekUTC(now)}); err != nil {
+				t.Fatal(err)
+			}
 			gate := &ApifyRankingGate{Runs: runs, Key: "valve", Daily: true, Clock: common.FixedClock(now), Subscriptions: &fakeRosterSubs{active: []common.EventID{id}}, Catalog: &fakeRosterCatalog{events: []competition.Event{{ID: id, Game: tc.game, Status: tc.status, StartsAt: &start}}}}
 			got, err := gate.ShouldRun(context.Background(), enrichment.SourceValveVRS)
 			if err != nil || got != tc.want {
@@ -178,5 +181,19 @@ func TestDailyVRSIncludesFollowOnlyTournaments(t *testing.T) {
 	allowed, err := gate.ShouldRun(context.Background(), enrichment.SourceValveVRS)
 	if err != nil || !allowed {
 		t.Fatalf("follow-only tournament skipped: %v %v", allowed, err)
+	}
+}
+
+func TestIdleVRSRefreshesWeekly(t *testing.T) {
+	runs := newFakeRunStore()
+	gate := &ApifyRankingGate{Runs: runs, Key: "valve", Daily: true, Clock: common.FixedClock(wednesdayMidday), Subscriptions: &fakeRosterSubs{}, Catalog: &fakeRosterCatalog{}}
+	for _, offset := range []time.Duration{-7 * 24 * time.Hour, 0} {
+		if err := runs.SaveRun(context.Background(), enrichment.ProviderRun{Provider: enrichment.SourceValveVRS, Key: "valve", Status: enrichment.RunStatusCollected, PeriodStart: common.StartOfWeekUTC(wednesdayMidday).Add(offset)}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := gate.ShouldRun(context.Background(), enrichment.SourceValveVRS)
+		if err != nil || got != (offset < 0) {
+			t.Fatalf("offset %v: %v %v", offset, got, err)
+		}
 	}
 }

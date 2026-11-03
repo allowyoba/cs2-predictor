@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"strconv"
 	"strings"
 	"time"
@@ -1008,6 +1009,8 @@ var awardIcons = map[string]string{
 	scoring.AwardSniper:    "🔭",
 	scoring.AwardIronman:   "🧱",
 	scoring.AwardVolume:    "⚙️",
+	scoring.AwardPrecision: "💎",
+	scoring.AwardReliable:  "🧭",
 }
 
 // renderEventAwards renders the nominations block, or "" when a tournament
@@ -1071,6 +1074,9 @@ func (p *EventEvePublisher) Publish(ctx context.Context, message common.OutboxMe
 	if strings.TrimSpace(n.Champion) != "" {
 		lines = append(lines, "", p.texts.Get("event.eve_champion", locale, bold(escapeHTML(truncate(n.Champion, 28)))))
 	}
+	variant := fnv.New32a()
+	_, _ = variant.Write([]byte(n.EventID))
+	lines = append(lines, "", p.texts.Get(fmt.Sprintf("event.eve_call.%d", variant.Sum32()%8), locale))
 	msgPayload := map[string]any{
 		"chat_id": n.ChatID, "text": strings.Join(lines, "\n"), "parse_mode": "HTML",
 	}
@@ -1119,7 +1125,11 @@ func (p *MilestonePublisher) Publish(ctx context.Context, message common.OutboxM
 // rather than printing a zero: a first milestone has no previous stretch to
 // compare against, and a chat with no recorded start has no span.
 func milestoneText(texts *Texts, locale common.LocaleCode, n common.MilestoneNotification) string {
-	lines := []string{texts.Get("milestone.headline", locale, escapeHTML(n.DisplayName), n.Milestone)}
+	key := "milestone.headline"
+	if n.Kind == scoring.MilestoneCorrect || n.Kind == scoring.MilestoneGold {
+		key += "." + n.Kind
+	}
+	lines := []string{texts.Get(key, locale, escapeHTML(n.DisplayName), n.Milestone)}
 
 	var facts []string
 	if n.Predictions > 0 {

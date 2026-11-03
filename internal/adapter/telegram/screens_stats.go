@@ -49,7 +49,7 @@ func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, setti
 	latest := available[0]
 	latestMonthLabel := fmt.Sprintf("%s %d", shortMonthName(latest.Month, settings.Locale), latest.Year)
 	rows := [][]InlineButton{
-		{button(latestMonthLabel, fmt.Sprintf("stats:month:%04d-%02d:menu", latest.Year, latest.Month)), button(strconv.Itoa(latest.Year), fmt.Sprintf("stats:year:%d:menu", latest.Year))},
+		{button("📅 "+latestMonthLabel, fmt.Sprintf("stats:month:%04d-%02d:menu", latest.Year, latest.Month)), button("📆 "+strconv.Itoa(latest.Year), fmt.Sprintf("stats:year:%d:menu", latest.Year))},
 		{button(h.Texts.Get("stats.all_time", settings.Locale), "stats:all"), button(h.Texts.Get("stats.event", settings.Locale), "stats:events")},
 		{button(h.Texts.Get("stats.other_period", settings.Locale), "stats:years")},
 		{button(h.Texts.Get("stats.teams", settings.Locale), "stats:teams")},
@@ -81,7 +81,7 @@ func (h *UpdateHandler) yearMenu(ctx context.Context, target replyTarget, settin
 		seen[period.Year] = true
 		y := period.Year
 		rows = append(rows, []InlineButton{
-			button(strconv.Itoa(y), fmt.Sprintf("stats:year:%d:years", y)),
+			button("📆 "+strconv.Itoa(y), fmt.Sprintf("stats:year:%d:years", y)),
 			button(h.Texts.Get("stats.months_button", settings.Locale), fmt.Sprintf("stats:months:%d", y)),
 		})
 	}
@@ -112,7 +112,7 @@ func (h *UpdateHandler) monthMenu(ctx context.Context, target replyTarget, setti
 			continue
 		}
 		label := shortMonthName(period.Month, settings.Locale)
-		row = append(row, button(label, fmt.Sprintf("stats:month:%04d-%02d:months:%d", year, period.Month, year)))
+		row = append(row, button("📅 "+label, fmt.Sprintf("stats:month:%04d-%02d:months:%d", year, period.Month, year)))
 		if len(row) == 3 {
 			rows = append(rows, row)
 			row = nil
@@ -192,7 +192,7 @@ func leaderboardRows(standings []scoring.UserStanding, viewer common.UserID, eve
 			b.WriteString("\n")
 		}
 		prefix := medalFor(s.Rank)
-		if s.Rank > 3 {
+		if !eventScoped || s.Rank > 3 {
 			prefix = fmt.Sprintf("%d.", s.Rank)
 		}
 		movement := standingMovement(s)

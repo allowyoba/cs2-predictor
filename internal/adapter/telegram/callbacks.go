@@ -70,6 +70,7 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 //
 // The route table lives in callback_routes.go.
 func (h *UpdateHandler) routeCallback(ctx context.Context, cb *CallbackQuery, settings chat.Settings, data string) (answered bool, err error) {
+	ctx = context.WithValue(ctx, settingsCategoryKey{}, settingsCategoryForCallback(data))
 	target := editTargetFromCallback(cb, settings.ChatID)
 	if data == "noop" {
 		return false, nil
