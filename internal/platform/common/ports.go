@@ -332,7 +332,8 @@ type AdminAlertNotification struct {
 	// Count carries the "how many" of a kind that is about a quantity:
 	// undelivered updates for the webhook kinds, dead letters for
 	// AdminAlertDeadLetters.
-	Count int `json:"count,omitempty"`
+	Count           int     `json:"count,omitempty"`
+	CPUStealPercent float64 `json:"cpuStealPercent,omitempty"`
 }
 
 // SuggestionNotification is the payload for the "telegram.suggestion"

@@ -2748,7 +2748,7 @@ func TestEnrichmentRepository_TeamMatchRequestLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if existing, err := repo.FindPendingByExternalName(ctx, enrichment.SourceValveVRS, "Avangar"); err != nil {
+	if existing, err := repo.FindByExternalName(ctx, enrichment.SourceValveVRS, "Avangar"); err != nil {
 		t.Fatal(err)
 	} else if existing == nil || existing.ID.String() != req.ID.String() {
 		t.Fatalf("expected to find the just-created pending request, got %+v", existing)

@@ -2,11 +2,14 @@ package enrichment
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"cs2predictor/internal/platform/common"
 )
+
+var ErrTeamMatchRequestExists = errors.New("team match request already exists")
 
 // Fuzzy matching is the last step after exact names, aliases and rosters. Scores above
 // FuzzyAutoAcceptThreshold can be accepted automatically; those above
@@ -235,18 +238,13 @@ func CrowdAdjustedScore(current int, answer TeamMatchAnswer) int {
 // TeamMatchRepository persists the review queue: requests, their
 // candidates, and the crowd's responses to them.
 type TeamMatchRepository interface {
-	// FindPendingByExternalName looks up an existing, still-open request
-	// for (source, externalName) — the idempotency check that stops the
-	// same unmatched team from spawning a duplicate request every time it
-	// shows up in another new poll.
-	FindPendingByExternalName(ctx context.Context, source Source, externalName string) (*TeamMatchRequest, error)
-	// CreateRequest records a new request plus its initial candidates in
-	// one call — never called for a (source, externalName) that already
-	// has a request; see the (source, external_name) UNIQUE constraint.
+	// FindByExternalName includes resolved requests so operator decisions persist.
+	FindByExternalName(ctx context.Context, source Source, externalName string) (*TeamMatchRequest, error)
+	// CreateRequest atomically inserts a request and candidates, returning ErrTeamMatchRequestExists on conflict.
 	CreateRequest(ctx context.Context, req TeamMatchRequest, candidates []TeamMatchCandidate) error
 	// AddCandidate appends one more competing team to an already-existing
 	// request — used when a second local team also fuzzy-matches the same
-	// external name FindPendingByExternalName already found a request for,
+	// external name FindByExternalName already found a request for,
 	// so that team isn't silently dropped from consideration. A no-op if
 	// (requestID, candidate.TeamID) already exists (ON CONFLICT DO NOTHING
 	// in the postgres implementation) — callers are expected to also

@@ -812,7 +812,7 @@ func NewAdminAlertPublisher(client *Client, chats chat.Repository, texts *Texts,
 			case common.AdminAlertWebhookRecovered:
 				text = texts.Get("admin.alert_webhook_recovered", locale)
 			case common.AdminAlertHostPressure:
-				text = texts.Get("admin.alert_host_pressure", locale, escapeHTML(n.Provider), escapeHTML(n.Detail))
+				text = hostPressureText(texts, locale, n)
 			case common.AdminAlertHostRecovered:
 				text = texts.Get("admin.alert_host_recovered", locale, escapeHTML(n.Provider), escapeHTML(n.Detail))
 			case common.AdminAlertDeadLetters:
@@ -1222,4 +1222,12 @@ func (p *MatchResultPublisher) limitStandings(ctx context.Context, n *common.Mat
 		n.Standings = n.Standings[:limit]
 	}
 	return nil
+}
+
+func hostPressureText(texts *Texts, locale common.LocaleCode, n common.AdminAlertNotification) string {
+	text := texts.Get("admin.alert_host_pressure", locale, escapeHTML(n.Provider), escapeHTML(n.Detail))
+	if n.Provider == "load" && n.CPUStealPercent >= 10 && n.CPUStealPercent <= 100 {
+		text += "\n" + texts.Get("admin.alert_cpu_steal", locale, strconv.FormatFloat(n.CPUStealPercent, 'f', 1, 64))
+	}
+	return text
 }

@@ -670,7 +670,7 @@ func (g *PollGateway) stop(ctx context.Context, poll prediction.Poll) error {
 	// Expected, not a failure, for a poll sent with close_date: Telegram's
 	// own timer can beat this scheduled call to closing it.
 	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.IsPollAlreadyClosed() {
+	if errors.As(err, &apiErr) && (apiErr.IsPollAlreadyClosed() || apiErr.IsBotRemovedFromChat() || apiErr.IsEditUnavailable()) {
 		return nil
 	}
 	return err

@@ -636,3 +636,41 @@ func TestReconcileAdoptedTeamAndCorrectedMapScores(t *testing.T) {
 		t.Fatal("new opponent retained stale maps")
 	}
 }
+
+type countingCompletionCatalog struct {
+	*fakeSyncCatalog
+	completionReads int
+}
+
+func (c *countingCompletionCatalog) FindMatches(context.Context, common.EventID) ([]competition.Match, error) {
+	c.completionReads++
+	return nil, nil
+}
+func TestMatchBatchChecksCompletionOncePerTournament(t *testing.T) {
+	catalog := &countingCompletionCatalog{fakeSyncCatalog: newFakeSyncCatalog()}
+	event := competition.Event{ID: common.NewEventID()}
+	catalog.events[event.ID] = event
+	matches := []competition.Match{}
+	for range 5 {
+		matches = append(matches, competition.Match{ID: common.NewMatchID(), EventID: event.ID, Status: competition.MatchFinished})
+	}
+	syncer := &CompetitionSynchronization{Catalog: catalog, Settlement: &ResultSettlementService{}, EventCompletion: &EventCompletionService{catalog: catalog}, Log: slog.Default()}
+	if failed, err := syncer.processMatches(context.Background(), matches); err != nil || failed != 0 {
+		t.Fatalf("failed=%d err=%v", failed, err)
+	}
+	if catalog.completionReads != 1 {
+		t.Fatalf("completion reads=%d", catalog.completionReads)
+	}
+}
+func TestMatchBatchStopsAfterCancellation(t *testing.T) {
+	catalog := newFakeSyncCatalog()
+	syncer := &CompetitionSynchronization{Catalog: catalog}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := syncer.processMatches(ctx, []competition.Match{{ID: common.NewMatchID()}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error=%v", err)
+	}
+	if len(catalog.matches) != 0 {
+		t.Fatal("canceled batch saved a match")
+	}
+}

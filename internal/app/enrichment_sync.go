@@ -129,7 +129,7 @@ func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam,
 
 	matched, unmatched, failed := 0, 0, 0
 	for _, rt := range ranked {
-		teamID, ok := s.resolveTeam(ctx, candidates, rt.Identity)
+		teamID, ok := s.resolveTeam(ctx, candidates, rt)
 		if !ok && s.Catalog != nil {
 			var err error
 			teamID, err = s.Catalog.ImportRankedTeam(ctx, s.Source, rt.Identity)
@@ -207,7 +207,7 @@ func (s *RankingSync) backfillAppearance(ctx context.Context, ranked []enrichmen
 		return
 	}
 	for _, rt := range ranked {
-		teamID, ok := s.resolveTeam(ctx, candidates, rt.Identity)
+		teamID, ok := s.resolveTeam(ctx, candidates, rt)
 		if !ok && s.Catalog != nil {
 			var err error
 			teamID, err = s.Catalog.ImportRankedTeam(ctx, s.Source, rt.Identity)
@@ -300,11 +300,7 @@ func (s *RankingSync) recordFailure(ctx context.Context, err error) {
 	recordSyncFailure(ctx, s.State, s.Source, s.Log, "ranking", err)
 }
 
-// buildCandidates loads every local team plus its known aliases (one batch
-// query, not one per team) and, where we already have a cached ranking for
-// it from this same Source, that ranking's roster — giving MatchTeam's
-// roster-overlap step something to compare against even on a team that has
-// never matched by name/alias before.
+// buildCandidates loads game-scoped names, aliases and independent match-provider rosters.
 func (s *RankingSync) buildCandidates(ctx context.Context) ([]enrichment.TeamCandidate, error) {
 	// Only the games this feed ranks: see enrichment.RanksGame
 	// for what goes wrong when a ranking is matched against a team from a
@@ -321,15 +317,22 @@ func (s *RankingSync) buildCandidates(ctx context.Context) ([]enrichment.TeamCan
 	for i, t := range teams {
 		teamIDs[i] = t.ID
 	}
-	rankings, err := s.Rankings.FindRankings(ctx, teamIDs, s.Source)
+	var rankings map[common.TeamID]enrichment.TeamRanking
+	var localRosters map[common.TeamID][]string
+	if verifier, ok := s.Identity.(enrichment.RankingIdentityVerifier); ok {
+		localRosters, err = verifier.CandidateRosters(ctx, teamIDs)
+	} else {
+		rankings, err = s.Rankings.FindRankings(ctx, teamIDs, s.Source)
+	}
 	if err != nil {
 		return nil, err
 	}
-
 	candidates := make([]enrichment.TeamCandidate, len(teams))
 	for i, t := range teams {
 		candidates[i] = enrichment.TeamCandidate{TeamID: t.ID, Name: t.Name, Aliases: aliases[t.ID]}
-		if ranking, ok := rankings[t.ID]; ok {
+		if localRosters != nil {
+			candidates[i].Roster = localRosters[t.ID]
+		} else if ranking, ok := rankings[t.ID]; ok {
 			candidates[i].Roster = ranking.Roster
 		}
 	}
@@ -341,14 +344,23 @@ func (s *RankingSync) buildCandidates(ctx context.Context) ([]enrichment.TeamCan
 // normalized team name is used as the stable "external ID" for it),
 // falling back to MatchTeam's name/alias/roster pipeline and persisting a
 // new mapping when that succeeds.
-func (s *RankingSync) resolveTeam(ctx context.Context, candidates []enrichment.TeamCandidate, identity enrichment.TeamIdentity) (common.TeamID, bool) {
+func (s *RankingSync) resolveTeam(ctx context.Context, candidates []enrichment.TeamCandidate, ranked enrichment.RankedTeam) (common.TeamID, bool) {
+	identity := ranked.Identity
 	externalID := identity.ExternalID
 	if externalID == "" {
 		externalID = enrichment.NormalizeTeamName(identity.Name)
 	}
-	if id, err := s.Identity.FindTeamByExternalID(ctx, s.Source, externalID); err != nil {
-		s.Log.Warn("ranking identity lookup failed, falling back to name/alias/roster matching", "source", s.Source, "team", identity.Name, "error", err)
-	} else if id != nil {
+	var id *common.TeamID
+	var err error
+	if verifier, ok := s.Identity.(enrichment.RankingIdentityVerifier); ok {
+		id, err = verifier.FindVerifiedTeam(ctx, s.Source, externalID, identity, ranked.PublishedAt)
+	} else {
+		id, err = s.Identity.FindTeamByExternalID(ctx, s.Source, externalID)
+	}
+	if err != nil {
+		s.Log.Warn("ranking identity lookup failed", "source", s.Source, "team", identity.Name, "error", err)
+	}
+	if id != nil {
 		return *id, true
 	}
 

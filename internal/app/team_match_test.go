@@ -110,9 +110,9 @@ func newFakeTeamMatchRepo() *fakeTeamMatchRepo {
 		responded: map[string]bool{},
 	}
 }
-func (f *fakeTeamMatchRepo) FindPendingByExternalName(_ context.Context, source enrichment.Source, externalName string) (*enrichment.TeamMatchRequest, error) {
+func (f *fakeTeamMatchRepo) FindByExternalName(_ context.Context, source enrichment.Source, externalName string) (*enrichment.TeamMatchRequest, error) {
 	for _, r := range f.byID {
-		if r.Source == source && r.ExternalName == externalName && r.Status == enrichment.TeamMatchPending {
+		if r.Source == source && r.ExternalName == externalName {
 			return r, nil
 		}
 	}
@@ -611,5 +611,29 @@ func TestFlushOperatorPings_SendsOneMessageForEveryRequestSinceLastFlush(t *test
 	svc.FlushOperatorPings(context.Background())
 	if len(outbox.enqueued) != before {
 		t.Fatal("expected an empty flush to enqueue nothing")
+	}
+}
+
+func TestEnsureRequestPreservesResolvedDecision(t *testing.T) {
+	for _, status := range []enrichment.TeamMatchStatus{enrichment.TeamMatchConfirmed, enrichment.TeamMatchRejected} {
+		t.Run(string(status), func(t *testing.T) {
+			snapshot := []enrichment.RankedTeam{{Identity: enrichment.TeamIdentity{Name: "Avangar"}, Source: enrichment.SourceValveVRS}}
+			svc, requests, rankings, identity := newTestTeamMatchService(snapshot)
+			req := enrichment.TeamMatchRequest{ID: common.NewRequestID(), ExternalName: "Avangar", Source: enrichment.SourceValveVRS, Status: status}
+			requests.byID[req.ID] = &req
+			if id := ensureRequestSingle(t, svc, competition.Team{ID: common.NewTeamID(), Name: "Avangarr"}); id != nil {
+				t.Fatal("resolved request reopened")
+			}
+			if len(requests.byID) != 1 || len(rankings.saved) != 0 || len(identity.saved) != 0 {
+				t.Fatal("resolved mapping changed")
+			}
+		})
+	}
+}
+
+func TestBestSnapshotMatchRejectsTiedNames(t *testing.T) {
+	snapshot := []enrichment.RankedTeam{{Identity: enrichment.TeamIdentity{Name: "BAKS"}}, {Identity: enrichment.TeamIdentity{Name: "BAKS Esports"}}}
+	if _, score := bestSnapshotMatch("BAKS Gaming", snapshot); score != 0 {
+		t.Fatalf("ambiguous score=%d", score)
 	}
 }

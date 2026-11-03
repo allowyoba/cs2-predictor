@@ -131,3 +131,26 @@ func TestNormalizeTeamName_CollapsesWhitespaceAndCase(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchTeamRejectsAmbiguousNamesAndAliases(t *testing.T) {
+	for _, aliases := range []bool{false, true} {
+		candidates := []TeamCandidate{{TeamID: common.NewTeamID(), Name: "A"}, {TeamID: common.NewTeamID(), Name: "B"}}
+		for i := range candidates {
+			if aliases {
+				candidates[i].Aliases = []string{"AM"}
+			} else {
+				candidates[i].Name = "AM"
+			}
+		}
+		if _, _, ok := MatchTeam(candidates, TeamIdentity{Name: "AM"}); ok {
+			t.Fatal("ambiguous name matched")
+		}
+	}
+}
+
+func TestMatchTeamCountsDistinctNonemptyPlayers(t *testing.T) {
+	candidates := []TeamCandidate{{TeamID: common.NewTeamID(), Name: "A", Roster: []string{"", "p1", "P1", " p1 "}}}
+	if _, _, ok := MatchTeam(candidates, TeamIdentity{Name: "B", Roster: []string{"", "p1", "p2"}}); ok {
+		t.Fatal("duplicate player counted as a roster")
+	}
+}
