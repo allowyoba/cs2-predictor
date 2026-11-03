@@ -71,8 +71,10 @@ func TestMilestoneService_CongratulatesOnCrossing(t *testing.T) {
 	outbox := &fakeOutboxForCrossSell{}
 	names := map[common.UserID]string{milestoneVoter: "Serj"}
 
-	newMilestoneService(store, outbox, alwaysOnSwitchboard{}).
-		Record(context.Background(), common.ChatID{Value: -1}, names, []scoring.Award{exactAward()})
+	if err := newMilestoneService(store, outbox, alwaysOnSwitchboard{}).
+		Record(context.Background(), common.ChatID{Value: -1}, names, []scoring.Award{exactAward()}); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(outbox.enqueued) != 1 || outbox.enqueued[0] != "telegram.milestone" {
 		t.Fatalf("expected one milestone notification, got %v", outbox.enqueued)
@@ -97,8 +99,12 @@ func TestMilestoneService_NeverCongratulatesTheSameMilestoneTwice(t *testing.T) 
 	service := newMilestoneService(store, outbox, alwaysOnSwitchboard{})
 	names := map[common.UserID]string{milestoneVoter: "Serj"}
 
-	service.Record(context.Background(), common.ChatID{Value: -1}, names, []scoring.Award{exactAward()})
-	service.Record(context.Background(), common.ChatID{Value: -1}, names, []scoring.Award{exactAward()})
+	if err := service.Record(context.Background(), common.ChatID{Value: -1}, names, []scoring.Award{exactAward()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Record(context.Background(), common.ChatID{Value: -1}, names, []scoring.Award{exactAward()}); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(outbox.enqueued) != 1 {
 		t.Fatalf("expected exactly one congratulation across two settlements, got %v", outbox.enqueued)
@@ -110,8 +116,10 @@ func TestMilestoneService_SaysNothingBetweenMilestones(t *testing.T) {
 	store := newFakeMilestones(57)
 	outbox := &fakeOutboxForCrossSell{}
 
-	newMilestoneService(store, outbox, alwaysOnSwitchboard{}).
-		Record(context.Background(), common.ChatID{Value: -1}, nil, []scoring.Award{exactAward()})
+	if err := newMilestoneService(store, outbox, alwaysOnSwitchboard{}).
+		Record(context.Background(), common.ChatID{Value: -1}, nil, []scoring.Award{exactAward()}); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(outbox.enqueued) != 0 || len(store.claims) != 0 {
 		t.Fatalf("expected silence between milestones, got %v / %v", outbox.enqueued, store.claims)
@@ -123,9 +131,11 @@ func TestMilestoneService_IgnoresAwardsThatAreNotExact(t *testing.T) {
 	store := newFakeMilestones(100)
 	outbox := &fakeOutboxForCrossSell{}
 
-	newMilestoneService(store, outbox, alwaysOnSwitchboard{}).
+	if err := newMilestoneService(store, outbox, alwaysOnSwitchboard{}).
 		Record(context.Background(), common.ChatID{Value: -1}, nil,
-			[]scoring.Award{{UserID: milestoneVoter, Kind: scoring.AwardOutcome, Points: 1}})
+			[]scoring.Award{{UserID: milestoneVoter, Kind: scoring.AwardOutcome, Points: 1}}); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(outbox.enqueued) != 0 {
 		t.Fatalf("a correct-winner award is not a milestone, got %v", outbox.enqueued)
@@ -138,8 +148,10 @@ func TestMilestoneService_ClaimsTheMilestoneEvenWithTheChatSilenced(t *testing.T
 	store := newFakeMilestones(100)
 	outbox := &fakeOutboxForCrossSell{}
 
-	newMilestoneService(store, outbox, offSwitchboard{}).
-		Record(context.Background(), common.ChatID{Value: -1}, nil, []scoring.Award{exactAward()})
+	if err := newMilestoneService(store, outbox, offSwitchboard{}).
+		Record(context.Background(), common.ChatID{Value: -1}, nil, []scoring.Award{exactAward()}); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(outbox.enqueued) != 0 {
 		t.Fatalf("a silenced chat gets no message, got %v", outbox.enqueued)
@@ -156,9 +168,11 @@ func TestMilestoneService_HandlesSeveralExactScoresInOneSettlement(t *testing.T)
 	store := newFakeMilestones(101)
 	outbox := &fakeOutboxForCrossSell{}
 
-	newMilestoneService(store, outbox, alwaysOnSwitchboard{}).
+	if err := newMilestoneService(store, outbox, alwaysOnSwitchboard{}).
 		Record(context.Background(), common.ChatID{Value: -1}, nil,
-			[]scoring.Award{exactAward(), exactAward()})
+			[]scoring.Award{exactAward(), exactAward()}); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(store.claims) != 1 || store.claims[0] != 100 {
 		t.Fatalf("expected the 100 boundary crossed, got %v", store.claims)
@@ -169,5 +183,40 @@ func TestMilestoneService_HandlesSeveralExactScoresInOneSettlement(t *testing.T)
 // settlement path calls it unconditionally.
 func TestMilestoneService_NilIsHarmless(t *testing.T) {
 	var service *MilestoneService
-	service.Record(context.Background(), common.ChatID{Value: -1}, nil, []scoring.Award{exactAward()})
+	if err := service.Record(context.Background(), common.ChatID{Value: -1}, nil, []scoring.Award{exactAward()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type fakeRoundMilestones struct {
+	*fakeMilestones
+	calls int
+}
+
+func (f *fakeRoundMilestones) AdvanceMilestone(context.Context, common.ChatID, common.UserID, string, time.Time) (int, error) {
+	f.calls++
+	if f.calls == 1 {
+		return 1000, nil
+	}
+	return 0, nil
+}
+
+func TestRoundMilestoneIncludesOutcomesWithoutDoubleCounting(t *testing.T) {
+	store := &fakeRoundMilestones{fakeMilestones: newFakeMilestones(0)}
+	outbox := &fakeOutboxForCrossSell{}
+	service := &MilestoneService{Milestones: store, Outbox: outbox, Gate: NotifyGate{Switches: alwaysOnSwitchboard{}}, Clock: fixedClock{now: milestoneNow}, Log: slog.Default()}
+	awards := []scoring.Award{{UserID: milestoneVoter, Kind: scoring.AwardOutcome}, exactAward()}
+	if err := service.Record(context.Background(), common.ChatID{Value: -1}, map[common.UserID]string{milestoneVoter: "Alex"}, awards); err != nil {
+		t.Fatal(err)
+	}
+	if store.calls != 1 || len(outbox.payloads) != 1 {
+		t.Fatalf("calls %d notifications %d", store.calls, len(outbox.payloads))
+	}
+	var n common.MilestoneNotification
+	if err := json.Unmarshal([]byte(outbox.payloads[0]), &n); err != nil {
+		t.Fatal(err)
+	}
+	if n.Kind != scoring.MilestoneCorrect || n.Milestone != 1000 {
+		t.Fatalf("notification %+v", n)
+	}
 }

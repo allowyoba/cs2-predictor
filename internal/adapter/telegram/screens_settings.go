@@ -24,79 +24,60 @@ func (h *UpdateHandler) localeName(of, in common.LocaleCode) string {
 }
 
 func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, settings chat.Settings, dmContext bool) error {
-	text := bold(escapeHTML(h.Texts.Get("menu.settings", settings.Locale)))
-	languageLabel := h.Texts.Get("settings.language_label", settings.Locale, h.localeName(settings.Locale, settings.Locale))
-	timezoneLabel := h.Texts.Get("settings.timezone_label", settings.Locale, settings.Timezone)
-	tournamentMode := h.Texts.Get("settings.tournaments_all", settings.Locale)
+	locale := settings.Locale
+	category, _ := ctx.Value(settingsCategoryKey{}).(string)
+	mode := h.Texts.Get("settings.tournaments_all", locale)
 	if settings.DefaultTopTierOnly {
-		tournamentMode = h.Texts.Get("settings.tournaments_top", settings.Locale)
+		mode = h.Texts.Get("settings.tournaments_top", locale)
 	}
-	topTierLabel := h.Texts.Get("settings.tournaments_label", settings.Locale, tournamentMode)
-	autoSubscribeLabel := h.Texts.Get("settings.auto_subscribe_label", settings.Locale, h.autoSubscribeState(settings))
-	streamLanguageLabel := h.Texts.Get("settings.stream_language_label", settings.Locale, h.localeName(settings.StreamLocale(), settings.Locale))
-	// Grouped rather than listed. Eleven settings in one undifferentiated
-	// column is a wall you read top to bottom every time you want one of
-	// them; under four headings — what the chat follows, what the bot says,
-	// how it looks, who may change it — you go straight to the group your
-	// question belongs to. The headings are disabled buttons, the same
-	// device the tournament list already uses for its per-game sections.
-	//
-	// It costs four rows and buys the reason people can find anything on it.
-	rows := h.settingsSection(settings.Locale, "settings.section_tournaments",
-		[]InlineButton{button(h.Texts.Get("settings.games", settings.Locale), "settings:games")},
-		[]InlineButton{button(topTierLabel, "settings:top_tier")},
-		[]InlineButton{button(autoSubscribeLabel, "settings:auto_subscribe")},
-		h.switchRow(settings.Locale, "settings.defer_matches", "settings:defer_matches", !settings.PublishMatchesImmediately),
-	)
+	tournaments := [][]InlineButton{
+		{button(h.Texts.Get("settings.games", locale), "settings:games")},
+		{button(h.Texts.Get("settings.tournaments_label", locale, mode), "settings:top_tier")},
+		{button(h.Texts.Get("settings.auto_subscribe_label", locale, h.autoSubscribeState(settings)), "settings:auto_subscribe")},
+		h.switchRow(locale, "settings.defer_matches", "settings:defer_matches", !settings.PublishMatchesImmediately),
+	}
 	if h.Odds != nil {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.button", settings.Locale), "settings:odds")})
+		tournaments = append(tournaments, []InlineButton{button(h.Texts.Get("odds.button", locale), "settings:odds")})
 	}
-	rows = append(rows, h.settingsSection(settings.Locale, "settings.section_messages",
-		[]InlineButton{button(h.Texts.Get("settings.notifications", settings.Locale), "settings:notify")},
-		[]InlineButton{button(h.Texts.Get("settings.result_size", settings.Locale, h.resultSizeLabel(settings)), "settings:result_size")},
-		[]InlineButton{button(h.quietHoursLabel(settings), "settings:quiet")},
-		[]InlineButton{button(timezoneLabel, "settings:timezone")},
-		[]InlineButton{button(streamLanguageLabel, "settings:stream_language")},
-	)...)
-
-	// The flag source is offered only where it can do anything: HLTV
-	// publishes a country for the Counter-Strike teams it ranks and for
-	// nothing else, so a chat that doesn't follow CS2 would be choosing
-	// between the provider's answer and the provider's answer.
-	appearance := [][]InlineButton{{button(languageLabel, "settings:locale")}}
+	appearance := [][]InlineButton{{button(h.Texts.Get("settings.language_label", locale, h.localeName(locale, locale)), "settings:locale")}}
 	if settings.GameEnabled(competition.GameCS2) {
 		appearance = append(appearance, []InlineButton{button(h.flagSourceLabel(settings), "settings:flags")})
 	}
-	rows = append(rows, h.settingsSection(settings.Locale, "settings.section_appearance", appearance...)...)
-
-	// Two to a row: both are short, neither carries state, and they are the
-	// pair people open together when something needs explaining.
-	rows = append(rows, h.settingsSection(settings.Locale, "settings.section_access",
-		[]InlineButton{
-			button(h.Texts.Get("settings.moderators", settings.Locale), "settings:moderators"),
-			button(h.Texts.Get("settings.history", settings.Locale), "settings:history"),
-		},
-	)...)
-	kb := InlineKeyboard{InlineKeyboard: rows}
-	// Copying settings between chats only makes sense from the DM panel,
-	// where "the chats you manage" is the frame the user is already in; in
-	// a group it would silently reach into chats nobody in this room can
-	// see.
-	if dmContext {
-		kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{button(h.Texts.Get("settings.apply_all", settings.Locale), "bulk:menu")})
+	sections := []struct {
+		category, titleKey string
+		rows               [][]InlineButton
+	}{
+		{"tournaments", "settings.section_tournaments", tournaments},
+		{"messages", "settings.section_messages", [][]InlineButton{
+			{button(h.Texts.Get("settings.notifications", locale), "settings:notify")},
+			{button(h.Texts.Get("settings.result_size", locale, h.resultSizeLabel(settings)), "settings:result_size")},
+			{button(h.quietHoursLabel(settings), "settings:quiet")},
+			{button(h.Texts.Get("settings.timezone_label", locale, settings.Timezone), "settings:timezone")},
+			{button(h.Texts.Get("settings.stream_language_label", locale, h.localeName(settings.StreamLocale(), locale)), "settings:stream_language")},
+		}},
+		{"appearance", "settings.section_appearance", appearance},
+		{"access", "settings.section_access", [][]InlineButton{{button(h.Texts.Get("settings.moderators", locale), "settings:moderators"), button(h.Texts.Get("settings.history", locale), "settings:history")}}},
 	}
-	kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{h.backButton(settings.Locale, "menu:main")})
-	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
-}
-
-// settingsSection prefixes a group of rows with its heading — a disabled
-// button, since Telegram has no other way to label a run of keys.
-func (h *UpdateHandler) settingsSection(locale common.LocaleCode, titleKey string, rows ...[]InlineButton) [][]InlineButton {
-	if len(rows) == 0 {
-		return nil
+	text := bold(escapeHTML(h.Texts.Get("menu.settings", locale)))
+	var rows [][]InlineButton
+	for _, section := range sections {
+		if category == "" {
+			rows = append(rows, []InlineButton{button(h.Texts.Get(section.titleKey, locale), "settings:section:"+section.category)})
+		}
+		if category == section.category {
+			text += " · " + escapeHTML(h.Texts.Get(section.titleKey, locale))
+			rows = section.rows
+		}
 	}
-	heading := []InlineButton{button("— "+h.Texts.Get(titleKey, locale)+" —", "noop")}
-	return append([][]InlineButton{heading}, rows...)
+	if dmContext && category == "" {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("settings.apply_all", locale), "bulk:menu")})
+	}
+	back := "menu:main"
+	if category != "" {
+		back = "settings:root"
+	}
+	rows = append(rows, []InlineButton{h.backButton(locale, back)})
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
 // gameLabelKey maps a GameCode to its i18n key — the only place that
@@ -312,4 +293,30 @@ func (h *UpdateHandler) setResultSize(ctx context.Context, cb *CallbackQuery, ta
 		return false, err
 	}
 	return true, h.resultSizeView(ctx, target, saved)
+}
+
+type settingsCategoryKey struct{}
+
+// Callback names identify the section even for keyboards sent before the split.
+func settingsCategoryForCallback(data string) string {
+	for _, category := range []struct {
+		name    string
+		actions []string
+	}{
+		{"tournaments", []string{"games", "top_tier", "auto_subscribe", "defer_matches", "odds"}},
+		{"messages", []string{"notify", "result_size", "quiet", "timezone", "tz", "stream_language"}},
+		{"appearance", []string{"locale", "flags"}},
+		{"access", []string{"moderators", "history"}},
+	} {
+		if data == "settings:section:"+category.name {
+			return category.name
+		}
+		for _, action := range category.actions {
+			prefix := "settings:" + action
+			if data == prefix || strings.HasPrefix(data, prefix+":") {
+				return category.name
+			}
+		}
+	}
+	return ""
 }

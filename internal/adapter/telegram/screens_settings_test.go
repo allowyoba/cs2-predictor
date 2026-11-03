@@ -35,6 +35,12 @@ func TestSettings_OffersEverySettingExactlyOnce(t *testing.T) {
 		sendTarget(settings.ChatID, nil), settings, false); err != nil {
 		t.Fatal(err)
 	}
+	for _, category := range []string{"tournaments", "messages", "appearance", "access"} {
+		ctx := context.WithValue(context.Background(), settingsCategoryKey{}, category)
+		if err := handler.settingsView(ctx, sendTarget(settings.ChatID, nil), settings, false); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cds, _ := findKeyboardButtons(*calls)
 
 	for _, route := range settingsRoutes {
@@ -69,14 +75,11 @@ func TestSettings_GroupsTheSettingsUnderHeadings(t *testing.T) {
 	labels := allButtonLabels(*calls)
 	var headings []string
 	for cd, label := range labels {
-		if cd == "noop" {
+		if strings.HasPrefix(cd, "settings:section:") {
 			headings = append(headings, label)
 		}
 	}
-	// allButtonLabels keys by callback data, so every heading collapses onto
-	// "noop" — enough to prove they are rendered, and the text of the last
-	// one tells us they carry the section form.
-	if len(headings) == 0 {
+	if len(headings) != 4 {
 		t.Fatalf("no section headings on the settings screen: %v", labels)
 	}
 	for _, key := range []string{
@@ -112,6 +115,12 @@ func TestSettings_HidesTheFlagSourceWithoutCounterStrike(t *testing.T) {
 		sendTarget(settings.ChatID, nil), settings, false); err != nil {
 		t.Fatal(err)
 	}
+	for _, category := range []string{"tournaments", "messages", "appearance", "access"} {
+		ctx := context.WithValue(context.Background(), settingsCategoryKey{}, category)
+		if err := handler.settingsView(ctx, sendTarget(settings.ChatID, nil), settings, false); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cds, _ := findKeyboardButtons(*calls)
 	if slices.Contains(cds, "settings:flags") {
 		t.Fatalf("a Dota-only chat must not be offered the HLTV flag source: %v", cds)
@@ -142,4 +151,27 @@ func renderKeyboard(markup map[string]any) string {
 		}
 	}
 	return b.String()
+}
+
+func TestSettingsCategoryBackStaysInItsBranch(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	handler, chats := newTestHandler(t, server)
+	settings := targetTestChat(t, handler, chats, common.ChatID{Value: -100})
+	ctx := context.WithValue(context.Background(), settingsCategoryKey{}, "messages")
+	if err := handler.timezoneView(ctx, sendTarget(settings.ChatID, nil), settings); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := findKeyboardButtons(*calls)
+	if !slices.Contains(data, "settings:section:messages") || slices.Contains(data, "menu:settings") {
+		t.Fatalf("wrong picker parent %v", data)
+	}
+	*calls = nil
+	if err := handler.settingsView(ctx, sendTarget(settings.ChatID, nil), settings, false); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = findKeyboardButtons(*calls)
+	if !slices.Contains(data, "settings:root") || slices.Contains(data, "settings:games") {
+		t.Fatalf("wrong section %v", data)
+	}
 }

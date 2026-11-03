@@ -261,10 +261,15 @@ func TestEventEve_CarriesThePreviousChampionWhenThereIsOne(t *testing.T) {
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
 	f := newEveFixture(t, now, 10*time.Hour)
 	previous := common.EventID{Value: uuid.New()}
+	running := common.NewEventID()
+	catalog := f.scheduler.Catalog.(*eveCatalog)
+	catalog.events[previous] = competition.Event{ID: previous, Status: competition.EventFinished}
+	catalog.events[running] = competition.Event{ID: running, Status: competition.EventRunning}
 	f.scheduler.Scoring = &eveScoring{
-		eventIDs: []common.EventID{previous},
+		eventIDs: []common.EventID{running, previous},
 		standings: map[common.EventID][]scoring.UserStanding{
 			previous: {{DisplayName: "sh1ro", Rank: 1, Points: 42}},
+			running:  {{DisplayName: "Not yet a champion", Rank: 1, Points: 100}},
 		},
 	}
 

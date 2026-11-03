@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -216,11 +217,7 @@ const scoringAggregateSelect = `
 	       COUNT(DISTINCT v.poll_id) AS prediction_count,
 	       COUNT(DISTINCT m.event_id) AS tournament_count`
 
-// leaderboardWinsQuery adds tournament medal counts to the overall totals. Reuse the
-// same scoped votes so both aggregates agree on the chat and period.
-//
-// Rank event totals with DENSE_RANK: ties share a place and the next distinct total
-// advances by one. Bucket ranks 1, 2 and 3 into gold, silver and bronze.
+// Scope votes once, then aggregate without ranking every tournament again.
 const leaderboardWinsQuery = `
 	WITH scoped AS (
 		SELECT v.poll_id, v.user_id, m.event_id, a.points, a.kind
@@ -231,33 +228,15 @@ const leaderboardWinsQuery = `
 		 WHERE p.chat_id = $1 AND m.status = 'FINISHED'`
 
 const leaderboardWinsSelect = `
-	),
-	event_points AS (
-		SELECT event_id, user_id, COALESCE(SUM(points), 0) AS points
-		  FROM scoped GROUP BY event_id, user_id
-	),
-	medals AS (
-		SELECT user_id,
-		       COUNT(*) FILTER (WHERE rnk = 1) AS gold_count,
-		       COUNT(*) FILTER (WHERE rnk = 2) AS silver_count,
-		       COUNT(*) FILTER (WHERE rnk = 3) AS bronze_count
-		  FROM (
-			SELECT user_id, DENSE_RANK() OVER (PARTITION BY event_id ORDER BY points DESC) AS rnk
-			  FROM event_points
-		) ranked WHERE rnk <= 3 GROUP BY user_id
 	)
-	SELECT u.id, COALESCE(NULLIF(u.nickname, ''), u.display_name) AS display_name,
+	SELECT u.id, COALESCE(NULLIF(u.nickname, ''), u.display_name),
 	       COALESCE(SUM(scoped.points), 0) AS points,
 	       COUNT(scoped.poll_id) FILTER (WHERE scoped.kind = 'EXACT_SCORE') AS exact_count,
 	       COUNT(scoped.poll_id) FILTER (WHERE scoped.kind IS NOT NULL) AS correct_count,
 	       COUNT(DISTINCT scoped.poll_id) AS prediction_count,
-	       COUNT(DISTINCT scoped.event_id) AS tournament_count,
-	       COALESCE(medals.gold_count, 0) AS gold_count,
-	       COALESCE(medals.silver_count, 0) AS silver_count,
-	       COALESCE(medals.bronze_count, 0) AS bronze_count
+	       COUNT(DISTINCT scoped.event_id) AS tournament_count
 	  FROM scoped
-	  JOIN telegram_user u ON u.id = scoped.user_id
-	  LEFT JOIN medals ON medals.user_id = scoped.user_id`
+	  JOIN telegram_user u ON u.id = scoped.user_id`
 
 func (r *ScoringRepository) Leaderboard(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod) ([]scoring.UserStanding, error) {
 	zone, err := r.chatTimezone(ctx, chatID)
@@ -274,7 +253,7 @@ func (r *ScoringRepository) Leaderboard(ctx context.Context, chatID common.ChatI
 	// participants (and in the same relative order DenseRank would produce)
 	// rather than an arbitrary DB-order-dependent subset.
 	rows, err := executor(ctx, r.pool).Query(ctx, leaderboardWinsQuery+clause+leaderboardWinsSelect+`
-		 GROUP BY u.id, u.display_name, medals.gold_count, medals.silver_count, medals.bronze_count
+		 GROUP BY u.id, u.display_name
 		 ORDER BY points DESC, exact_count DESC, prediction_count DESC, u.id ASC
 		 LIMIT `+limitPlaceholder, args...)
 	if err != nil {
@@ -287,7 +266,7 @@ func (r *ScoringRepository) Leaderboard(ctx context.Context, chatID common.ChatI
 		var s scoring.UserStanding
 		var userVal int64
 		if err := rows.Scan(&userVal, &s.DisplayName, &s.Points, &s.ExactPredictions, &s.CorrectPredictions,
-			&s.Predictions, &s.Tournaments, &s.GoldMedals, &s.SilverMedals, &s.BronzeMedals); err != nil {
+			&s.Predictions, &s.Tournaments); err != nil {
 			return nil, err
 		}
 		s.UserID = common.UserID{Value: userVal}
@@ -295,6 +274,14 @@ func (r *ScoringRepository) Leaderboard(ctx context.Context, chatID common.ChatI
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	medals, err := r.periodMedals(ctx, "em.chat_id", args[:len(args)-1], clause)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		mc := medals[out[i].UserID]
+		out[i].GoldMedals, out[i].SilverMedals, out[i].BronzeMedals = mc.Gold, mc.Silver, mc.Bronze
 	}
 	return scoring.DenseRank(out), nil
 }
@@ -408,6 +395,12 @@ func (r *ScoringRepository) UserStats(ctx context.Context, userID common.UserID,
 		return nil, err
 	}
 	s.UserID = common.UserID{Value: userVal}
+	medals, err := r.periodMedals(ctx, "em.user_id", args, clause)
+	if err != nil {
+		return nil, err
+	}
+	mc := medals[s.UserID]
+	s.GoldMedals, s.SilverMedals, s.BronzeMedals = mc.Gold, mc.Silver, mc.Bronze
 	return &s, nil
 }
 
@@ -635,9 +628,28 @@ func (r *ScoringRepository) UserBetsForEvent(ctx context.Context, userID common.
 }
 
 func (r *ScoringRepository) MedalCounts(ctx context.Context, chatID common.ChatID) (map[common.UserID]scoring.MedalCount, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT user_id, COUNT(*) FILTER (WHERE place = 1) gold, COUNT(*) FILTER (WHERE place = 2) silver,
-		        COUNT(*) FILTER (WHERE place = 3) bronze FROM event_medal WHERE chat_id = $1 GROUP BY user_id`, chatID.Value)
+	return r.periodMedals(ctx, "em.chat_id", []any{chatID.Value}, "")
+}
+
+// Medal dates follow the award, while game/team filters use the event's matches.
+func (r *ScoringRepository) periodMedals(ctx context.Context, scope string, args []any, clause string) (map[common.UserID]scoring.MedalCount, error) {
+	filter := ""
+	if clause != "" {
+		clause = strings.ReplaceAll(clause, "COALESCE(m.actual_started_at, m.scheduled_at)", "em.awarded_at")
+		filter = ` AND EXISTS (
+			SELECT 1 FROM esport_match m
+			JOIN match_poll p ON p.match_id = m.id
+			WHERE m.event_id = em.event_id AND p.chat_id = em.chat_id` + clause + `)`
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT em.user_id,
+		       COUNT(*) FILTER (WHERE em.place = 1),
+		       COUNT(*) FILTER (WHERE em.place = 2),
+		       COUNT(*) FILTER (WHERE em.place = 3)
+		FROM event_medal em
+		JOIN telegram_chat c ON c.id = em.chat_id
+		WHERE `+scope+` = $1`+filter+` GROUP BY em.user_id`, args...)
+
 	if err != nil {
 		return nil, err
 	}

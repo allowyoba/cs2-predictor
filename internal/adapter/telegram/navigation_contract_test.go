@@ -108,6 +108,17 @@ func navigationScreens() []screenUnderTest {
 			},
 		},
 		{
+			name: "achievements, hub access", back: "pstats:menu", private: true,
+			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
+				userID := common.UserID{Value: 7}
+				if err := h.Chats.RecordManaged(context.Background(), s.ChatID, userID); err != nil {
+					t.Fatal(err)
+				}
+				h.Milestones = &fakeMilestoneStore{}
+				return h.achievementsView(context.Background(), target, userID, s.Locale)
+			},
+		},
+		{
 			name: "ideas", back: "pstats:settings", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.suggestionMenu(context.Background(), target, s.Locale)

@@ -202,7 +202,9 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	// Inside the same transaction as the awards that caused it: a
 	// congratulation for a settlement that rolled back would be a
 	// congratulation for predictions nobody has.
-	s.milestones.Record(ctx, poll.ChatID, names, awards)
+	if err := s.milestones.Record(ctx, poll.ChatID, names, awards); err != nil {
+		return err
+	}
 	return s.settlements.MarkSettled(ctx, poll.ID, hash, s.clock.Now())
 }
 
