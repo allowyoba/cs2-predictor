@@ -1,0 +1,151 @@
+package telegram
+
+import (
+	"context"
+	"encoding/xml"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/platform/common"
+)
+
+type richKey struct{}
+
+func richContext(ctx context.Context, blocks []any) context.Context {
+	return context.WithValue(ctx, richKey{}, map[string]any{"blocks": blocks})
+}
+func richParagraph(text string) any {
+	return map[string]any{"type": "paragraph", "text": richHTML(text)}
+}
+func richDetails(title string, blocks []any) any {
+	return map[string]any{"type": "details", "summary": stripHTML(title), "blocks": blocks}
+}
+func richTable(headers []string, rows [][]string) any {
+	cells := make([][]map[string]any, 0, len(rows)+1)
+	for i, row := range append([][]string{headers}, rows...) {
+		line := make([]map[string]any, 0, len(row))
+		for j, text := range row {
+			align := "right"
+			if j == 1 {
+				align = "left"
+			}
+			cell := map[string]any{"text": text, "align": align, "valign": "middle"}
+			if i == 0 {
+				cell["is_header"] = true
+			}
+			line = append(line, cell)
+		}
+		cells = append(cells, line)
+	}
+	return map[string]any{"type": "table", "cells": cells, "is_striped": true, "is_compact": true}
+}
+func standingHeaders(texts *Texts, locale common.LocaleCode) []string {
+	return []string{"#", texts.Get("rich.participant", locale), texts.Get("rich.points", locale), "🎯 / ✅ / ❌"}
+}
+func notificationTable(texts *Texts, locale common.LocaleCode, standings []common.StandingNotification) any {
+	rows := make([][]string, 0, len(standings))
+	for _, s := range standings {
+		points := strconv.Itoa(s.Points)
+		if s.PointsDelta != 0 {
+			points += fmt.Sprintf(" (%+d)", s.PointsDelta)
+		}
+		rows = append(rows, []string{strings.TrimSpace(strconv.Itoa(s.Rank) + " " + movementIndicator(s.Rank, s.PreviousRank, texts, locale)), s.DisplayName, points, statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)})
+	}
+	return richTable(standingHeaders(texts, locale), rows)
+}
+func leaderboardTable(texts *Texts, locale common.LocaleCode, standings []scoring.UserStanding, viewer ...common.UserID) any {
+	rows := make([][]string, 0, len(standings))
+	for _, s := range standings {
+		name := s.DisplayName
+		if len(viewer) > 0 && s.UserID == viewer[0] {
+			name += " · 👤"
+		}
+		if medals := medalSummary(s); medals != "" {
+			name += " · " + medals
+		}
+		rows = append(rows, []string{strings.TrimSpace(strconv.Itoa(s.Rank) + " " + standingMovement(s)), name, strconv.Itoa(s.Points), statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions) + fmt.Sprintf(" · %d%%", s.AccuracyPercent())})
+	}
+	return richTable(standingHeaders(texts, locale), rows)
+}
+func digestTable(texts *Texts, locale common.LocaleCode, standings []common.DigestStanding) any {
+	rows := make([][]string, 0, len(standings))
+	for _, s := range standings {
+		rows = append(rows, []string{strconv.Itoa(s.Rank), s.DisplayName, strconv.Itoa(s.Points), strconv.Itoa(s.Accuracy) + "%"})
+	}
+	return richTable([]string{"#", texts.Get("rich.participant", locale), texts.Get("rich.points", locale), texts.Get("rich.accuracy", locale)}, rows)
+}
+func prepareRich(ctx context.Context, method string, payload any) (string, any) {
+	rich := ctx.Value(richKey{})
+	if rich == nil {
+		return method, payload
+	}
+	if method != "sendMessage" && method != "editMessageText" {
+		return method, payload
+	}
+	original, ok := payload.(map[string]any)
+	if !ok {
+		return method, payload
+	}
+	m := make(map[string]any, len(original))
+	for k, v := range original {
+		if k != "text" && k != "parse_mode" && k != "link_preview_options" {
+			m[k] = v
+		}
+	}
+	m["rich_message"] = rich
+	if method == "sendMessage" {
+		method = "sendRichMessage"
+	}
+	return method, m
+}
+
+// Convert our small HTML vocabulary without discarding crests or emphasis.
+func richHTML(text string) any {
+	decoder := xml.NewDecoder(strings.NewReader("<root>" + text + "</root>"))
+	decoder.Strict = false
+	_, err := decoder.Token()
+	if err != nil {
+		return stripHTML(text)
+	}
+	return richHTMLChildren(decoder)
+}
+func richHTMLChildren(decoder *xml.Decoder) []any {
+	var parts []any
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return parts
+		}
+		switch value := token.(type) {
+		case xml.CharData:
+			parts = append(parts, string(value))
+		case xml.EndElement:
+			return parts
+		case xml.StartElement:
+			child := richHTMLChildren(decoder)
+			kinds := map[string]string{"b": "bold", "strong": "bold", "i": "italic", "em": "italic", "code": "code", "s": "strikethrough"}
+			if kind := kinds[value.Name.Local]; kind != "" {
+				parts = append(parts, map[string]any{"type": kind, "text": child})
+			} else if value.Name.Local == "tg-emoji" {
+				for _, a := range value.Attr {
+					if a.Name.Local == "emoji-id" {
+						parts = append(parts, map[string]any{"type": "custom_emoji", "custom_emoji_id": a.Value, "alternative_text": richPlain(child)})
+					}
+				}
+			} else {
+				parts = append(parts, child...)
+			}
+		}
+	}
+}
+func richPlain(parts []any) string {
+	var b strings.Builder
+	for _, p := range parts {
+		if s, ok := p.(string); ok {
+			b.WriteString(s)
+		}
+	}
+	return b.String()
+}

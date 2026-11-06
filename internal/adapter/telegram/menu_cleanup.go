@@ -12,7 +12,7 @@ import (
 )
 
 func (h *UpdateHandler) trackMenu(ctx context.Context, chatID common.ChatID, raw json.RawMessage, keyboard *InlineKeyboard) {
-	if h.MenuMessages == nil || chatID.Value >= 0 || keyboard == nil {
+	if surfaceFrom(ctx) != nil || h.MenuMessages == nil || chatID.Value >= 0 || keyboard == nil {
 		return
 	}
 	var message Message
@@ -29,7 +29,7 @@ func (h *UpdateHandler) trackMenu(ctx context.Context, chatID common.ChatID, raw
 }
 
 func (h *UpdateHandler) touchMenu(ctx context.Context, chatID common.ChatID, messageID int64) {
-	if h.MenuMessages == nil || chatID.Value >= 0 {
+	if surfaceFrom(ctx) != nil || h.MenuMessages == nil || chatID.Value >= 0 {
 		return
 	}
 	if err := h.MenuMessages.TouchMenu(ctx, chatID, messageID, h.Clock.Now()); err != nil {

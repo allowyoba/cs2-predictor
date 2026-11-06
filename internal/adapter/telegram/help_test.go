@@ -66,7 +66,7 @@ func TestMenuHelpCallback_RendersAndBacksToMainMenu(t *testing.T) {
 	if edited == nil {
 		t.Fatal("expected an editMessageText call for menu:help")
 	}
-	text, _ := edited["text"].(string)
+	text := recordedText(edited)
 	if !strings.Contains(text, ru(t, "help.group")) {
 		t.Fatalf("expected the group help text, got %q", text)
 	}

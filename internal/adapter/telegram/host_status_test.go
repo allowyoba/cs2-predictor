@@ -16,7 +16,7 @@ func findEditMessageText(t *testing.T, calls []map[string]any) string {
 	t.Helper()
 	for _, c := range calls {
 		if c["__method"] == "editMessageText" {
-			text, _ := c["text"].(string)
+			text := recordedText(c)
 			return text
 		}
 	}

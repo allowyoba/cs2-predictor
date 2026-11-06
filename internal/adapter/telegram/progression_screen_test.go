@@ -107,7 +107,7 @@ func TestSendProgressionChart_RepliesWithEmptyTextWhenNoData(t *testing.T) {
 	if err := handler.sendProgressionChart(context.Background(), target, settings, scoring.AllTime(), common.UserID{Value: 1}); err != nil {
 		t.Fatal(err)
 	}
-	text, _ := (*calls)[0]["text"].(string)
+	text := recordedText((*calls)[0])
 	if text != ru(t, "chart.empty") {
 		t.Fatalf("expected the empty-chart message, got %q", text)
 	}
@@ -180,7 +180,7 @@ func TestSendRankChart_RepliesWithEmptyTextWhenNoData(t *testing.T) {
 	if err := handler.sendRankChart(context.Background(), target, settings, scoring.AllTime(), common.UserID{Value: 1}); err != nil {
 		t.Fatal(err)
 	}
-	text, _ := (*calls)[0]["text"].(string)
+	text := recordedText((*calls)[0])
 	if text != ru(t, "chart.empty") {
 		t.Fatalf("expected the empty-chart message, got %q", text)
 	}

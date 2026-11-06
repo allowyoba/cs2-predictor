@@ -37,7 +37,7 @@ func TestMenu_PointsAFreshChatAtPickingItsGames(t *testing.T) {
 	hint := texts.Get("menu.setup_games", common.LocaleRU)
 
 	fresh := render(t, nil, true)
-	text, _ := fresh["text"].(string)
+	text := recordedText(fresh)
 	if !strings.Contains(text, hint) {
 		t.Fatalf("expected the menu to name the missing step, got %q", text)
 	}
@@ -49,7 +49,7 @@ func TestMenu_PointsAFreshChatAtPickingItsGames(t *testing.T) {
 	// Once a game is on, the hint has done its job and must get out of the
 	// way — a permanent banner is just noise on every later visit.
 	configured := render(t, []competition.GameCode{competition.GameCS2}, true)
-	if text, _ := configured["text"].(string); strings.Contains(text, hint) {
+	if text := recordedText(configured); strings.Contains(text, hint) {
 		t.Fatalf("expected no setup hint once a game is enabled, got %q", text)
 	}
 }
@@ -74,7 +74,7 @@ func TestSubscribedEvents_EmptyStateOffersTheNextStep(t *testing.T) {
 	}
 
 	withGames := render(t, []competition.GameCode{competition.GameCS2}, true)
-	text, _ := withGames["text"].(string)
+	text := recordedText(withGames)
 	if !strings.Contains(text, texts.Get("events.empty", common.LocaleRU)) {
 		t.Fatalf("expected the DM panel's empty state, got %q", text)
 	}
@@ -86,7 +86,7 @@ func TestSubscribedEvents_EmptyStateOffersTheNextStep(t *testing.T) {
 	// No games picked: searching can't help yet, so the screen says the
 	// real reason instead of "nothing found".
 	noGames := render(t, nil, true)
-	if text, _ := noGames["text"].(string); !strings.Contains(text, texts.Get("events.empty_no_games", common.LocaleRU)) {
+	if text := recordedText(noGames); !strings.Contains(text, texts.Get("events.empty_no_games", common.LocaleRU)) {
 		t.Fatalf("expected the no-games explanation, got %q", text)
 	}
 
@@ -94,7 +94,7 @@ func TestSubscribedEvents_EmptyStateOffersTheNextStep(t *testing.T) {
 	// text points at who can do it rather than offering a button that
 	// would be refused.
 	inGroup := render(t, []competition.GameCode{competition.GameCS2}, false)
-	if text, _ := inGroup["text"].(string); !strings.Contains(text, texts.Get("events.empty_group", common.LocaleRU)) {
+	if text := recordedText(inGroup); !strings.Contains(text, texts.Get("events.empty_group", common.LocaleRU)) {
 		t.Fatalf("expected the group wording, got %q", text)
 	}
 	groupMarkup, _ := json.Marshal(inGroup["reply_markup"])

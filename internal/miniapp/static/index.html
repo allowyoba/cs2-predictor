@@ -15,7 +15,7 @@
         <div class="brand-mark" aria-hidden="true"><span>P</span></div>
         <div class="brand-copy"><strong>Predictor</strong><small data-i18n="ui.analyst_hub">ANALYST HUB</small></div>
       </div>
-      <div class="header-actions">
+      <div class="header-actions"><button class="icon-button" id="appBack" aria-label="Назад" data-i18n-aria-label="ui.back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
         <button class="profile-pill" data-go="profile" aria-label="Открыть профиль" data-i18n-aria-label="ui.open_profile"><span id="profilePill">—</span></button>
       </div>
     </header>
@@ -35,7 +35,8 @@
       </div>
     </div>
 
-    <p class="access-notice" id="accessNotice" role="status" hidden></p>
+    <div class="access-notice" id="accessNotice" role="status" hidden></div>
+    <p class="app-status" id="appStatus" role="status" aria-live="polite" aria-atomic="true" hidden></p>
 
     <main>
       <!--
@@ -83,6 +84,7 @@
           <div class="match-list" id="recentMatches"></div>
         </section>
 
+        <button class="wide-link" data-go="achievements" data-i18n="ui.awards">Награды</button>
         <button class="wide-link" data-go="analytics" data-i18n="ui.breakdown_by_games_and_teams">Разбор по играм и командам <span>→</span></button>
       </section>
 
@@ -236,6 +238,7 @@
       </section>
 
       <section class="screen" data-screen="results" aria-labelledby="results-title">
+        <button class="wide-link" data-go="history" data-i18n="ui.full_history">Вся история</button>
         <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.period">ПЕРИОД</div><h1 id="results-title" data-i18n="ui.results_2">Результаты</h1></div></div>
 
         <!--
@@ -318,18 +321,26 @@
         в боте это два разных меню, и перенести меню, потеряв разделение,
         — самый быстрый способ дать заглушить чат вместо себя.
       -->
+      <section class="screen" data-screen="menu" aria-labelledby="menu-title">
+        <h1 id="menu-title" data-i18n="ui.menu_title">Меню и управление</h1>
+        <p class="help-copy" data-i18n="ui.menu_intro">Личные результаты и настройки, турниры и управление вашими группами.</p>
+        <button class="text-action" id="menuHome" data-i18n="ui.menu_home">В начало меню</button>
+        <p id="menuStatus" class="inline-status" role="status" aria-live="polite" hidden></p>
+        <div id="menuSurface" class="section-block"></div>
+      </section>
       <section class="screen" data-screen="settings" aria-labelledby="settings-title">
-        <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.settings_2">НАСТРОЙКИ</div><h1 id="settings-title" data-i18n="ui.what_arrives_and_where">Что и куда приходит</h1></div></div>
+        <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.settings_2">НАСТРОЙКИ</div><h1 id="settings-title" data-i18n="ui.what_arrives_and_where">Настройки</h1></div></div>
 
         <section class="section-block">
           <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.just_you">ТОЛЬКО ВЫ</div><h2 data-i18n="ui.personal">Личные</h2></div></div>
+          <button class="wide-link" data-go="menu" data-i18n="ui.menu_open">Все функции и управление</button>
           <div class="settings-group" id="personalSettings"></div>
         </section>
 
         <section class="section-block" id="chatSettingsBlock" hidden>
           <div class="section-title-row"><div><div class="eyebrow" id="chatSettingsHeading" data-i18n="ui.chats_you_manage">ЧАТЫ, КОТОРЫМИ ВЫ УПРАВЛЯЕТЕ</div><h2 data-i18n="ui.chat_settings">Настройки чата</h2></div></div>
           <div class="settings-group" id="chatSettings"></div>
-          <p class="legal-note" data-i18n="ui.moderator_assignment_and_the_change_log_stay_in_the_bot_assignment_needs">Назначение модераторов и журнал изменений остались в боте: первое делается ответом на сообщение участника, второе — запись, а не настройка.</p>
+          <p class="legal-note" data-i18n="ui.moderator_assignment_and_the_change_log_stay_in_the_bot_assignment_needs">Турниры, подписки, модераторы и журнал изменений доступны в разделе «Меню и управление».</p>
         </section>
       </section>
 
@@ -352,8 +363,10 @@
           <div class="team-table" id="profileTeams"></div>
         </section>
 
+        <button class="wide-link" data-go="achievements" data-i18n="ui.awards">Награды</button>
         <button class="wide-link" data-go="analytics" data-i18n="ui.breakdown_by_games_and_teams">Разбор по играм и командам <span>→</span></button>
         <button class="wide-link" data-go="help" data-i18n="ui.help">Справка <span>→</span></button>
+        <button class="wide-link" data-go="menu" data-i18n="ui.menu_open">Все функции и управление</button>
         <button class="wide-link" data-go="settings" data-i18n="ui.settings_3">Настройки <span>→</span></button>
         <section class="section-block"><div class="eyebrow" data-i18n="ui.sources">ИСТОЧНИКИ</div><article class="style-card"><div class="style-orb">i</div><div><h2 data-i18n="ui.where_the_figures_come_from">Откуда цифры</h2><p data-i18n="ui.all_metrics_come_from_your_settled_predictions_in_chats_using_the_bot_no">Все показатели считаются из ваших завершённых прогнозов в чатах, где работает бот. Ничего не моделируется и не достраивается: если данных не хватает, показатель не выводится.</p></div></article></section>
         <details class="section-block">
@@ -371,8 +384,9 @@
 
       <section class="screen" data-screen="help" aria-labelledby="help-title">
         <h1 id="help-title" data-i18n="ui.help">Справка</h1>
-        <p class="help-copy" data-i18n="ui.predictions_are_available_in_bot_polls_until_the_match_starts_statistics">Прогнозы доступны в опросах бота до начала матча. Статистика обновляется после завершения матча. Настройки турниров и подписок находятся в меню бота.</p>
-        <p class="help-copy" data-i18n="ui.questions_and_suggestions_idea_in_a_private_chat_with_the_bot">Вопросы и предложения: /idea в личном чате с ботом.</p>
+        <p class="help-copy" data-i18n="ui.predictions_are_available_in_bot_polls_until_the_match_starts_statistics">Прогнозы принимаются в опросах до начала матча. После завершения обновляются результаты. Турниры, подписки и управление группами доступны на вкладке «Меню».</p>
+        <p class="help-copy" data-i18n="ui.questions_and_suggestions_idea_in_a_private_chat_with_the_bot">Вопросы и предложения можно отправить прямо из меню приложения.</p>
+        <button class="wide-link" id="feedbackOpen" data-i18n="ui.feedback_open">Вопрос или предложение</button>
 
       </section>
     </main>
@@ -381,14 +395,13 @@
       <button data-target="dashboard" class="active" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v9H5v-9Z"/><path d="M9 20v-6h6v6"/></svg><span data-i18n="ui.overview">Обзор</span></button>
       <button data-target="analytics"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19V3"/></svg><span data-i18n="ui.analytics_2">Аналитика</span></button>
       <button data-target="results"><svg viewBox="0 0 24 24"><path d="M8 3h8M8 21h8M9 3v3.6a3 3 0 0 0 1.2 2.4L12 10.5 13.8 9a3 3 0 0 0 1.2-2.4V3M9 21v-3.6a3 3 0 0 1 1.2-2.4L12 13.5l1.8 1.5a3 3 0 0 1 1.2 2.4V21"/></svg><span data-i18n="ui.results_2">Результаты</span></button>
-      <button data-target="history"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h11"/></svg><span data-i18n="ui.history_2">История</span></button>
-      <button data-target="achievements"><svg viewBox="0 0 24 24"><path d="M8 3h8v6a4 4 0 0 1-8 0V3Z"/><path d="M8 5H4v2a4 4 0 0 0 4 4M16 5h4v2a4 4 0 0 1-4 4M12 13v5M8 21h8"/></svg><span data-i18n="ui.awards">Награды</span></button>
+      <button data-target="menu"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span data-i18n="ui.menu_short">Меню</span></button>
       <button data-target="profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.3-4 4-6 8-6s6.7 2 8 6"/></svg><span data-i18n="ui.profile">Профиль</span></button>
     </nav>
   </div>
 
   <div class="sheet-backdrop" id="sheetBackdrop" hidden>
-    <section class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Фильтр по результату" data-i18n-aria-label="ui.outcome_filter">
+    <section class="bottom-sheet" id="historyFilterDialog" tabindex="-1" role="dialog" aria-modal="true" aria-label="Фильтр по результату" data-i18n-aria-label="ui.outcome_filter">
       <div class="sheet-grabber"></div><div class="sheet-head"><div><div class="eyebrow" data-i18n="ui.history_3">ИСТОРИЯ</div><h2 data-i18n="ui.outcome">Результат</h2></div><button class="icon-button small" id="closeSheet" aria-label="Закрыть" data-i18n-aria-label="ui.close">×</button></div>
       <!--
         Дисциплина и чат живут в общей панели наверху; здесь только то,

@@ -46,6 +46,9 @@ func TestRegisterCommands_SetsBothScopesForEveryLanguage(t *testing.T) {
 		t.Fatalf("expected 9 setMyCommands calls, got %d: %+v", len(got), got)
 	}
 	for _, c := range got {
+		if containsCommand(c.commands, "events") || containsCommand(c.commands, "timezone") || containsCommand(c.commands, "topics") {
+			t.Fatalf("obsolete shortcuts in hints: %+v", c)
+		}
 		if c.scopeType != "all_group_chats" && c.scopeType != "all_private_chats" && c.scopeType != "all_chat_administrators" {
 			t.Fatalf("unexpected scope %q", c.scopeType)
 		}
@@ -53,7 +56,7 @@ func TestRegisterCommands_SetsBothScopesForEveryLanguage(t *testing.T) {
 			t.Fatalf("call %+v carried no commands", c)
 		}
 		if c.scopeType == "all_chat_administrators" {
-			if !containsCommand(c.commands, "moderator") || !containsCommand(c.commands, "timezone") {
+			if !containsCommand(c.commands, "moderator") || !containsCommand(c.commands, "topic") {
 				t.Fatalf("group scope missing a group-only command: %+v", c.commands)
 			}
 			if containsCommand(c.commands, "start") {

@@ -16,9 +16,7 @@ import (
 
 // Keep personal and managed-chat settings separate so a person can't accidentally
 // change a whole chat while adjusting their own preferences.
-//
-// Moderator assignment stays in the bot because it needs a reply to a person's message.
-// Link to that flow and the change log rather than duplicate them here.
+// The shared menu surface supplies moderator assignment and the change log.
 
 // MiniAppSettings is everything these endpoints read and write.
 type MiniAppSettings interface {
@@ -65,13 +63,15 @@ type personalSettingsDTO struct {
 
 // chatSettingsDTO is what a manager sets for one chat.
 type chatSettingsDTO struct {
-	ID             int64  `json:"id"`
-	Title          string `json:"title"`
-	Locale         string `json:"locale"`
-	Timezone       string `json:"timezone"`
-	StreamLanguage string `json:"stream_language"`
-	TopTierOnly    bool   `json:"top_tier_only"`
-	PreferHLTVFlag bool   `json:"prefer_hltv_flags"`
+	DefaultTopicID            *int64 `json:"default_topic_id"`
+	ID                        int64  `json:"id"`
+	Title                     string `json:"title"`
+	Locale                    string `json:"locale"`
+	Timezone                  string `json:"timezone"`
+	StreamLanguage            string `json:"stream_language"`
+	PublishMatchesImmediately bool   `json:"publish_matches_immediately"`
+	TopTierOnly               bool   `json:"top_tier_only"`
+	PreferHLTVFlag            bool   `json:"prefer_hltv_flags"`
 	// QuietFrom/QuietTo are minutes since local midnight, -1 when the chat
 	// has no quiet window at all.
 	QuietFrom             int `json:"quiet_from"`
@@ -142,11 +142,13 @@ func readSettings(ctx context.Context, store MiniAppSettings, switches common.No
 func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, settings chat.Settings) chatSettingsDTO {
 	view := chatSettingsDTO{
 		ID: settings.ChatID.Value, Title: settings.Title,
-		Locale: string(settings.Locale), Timezone: settings.Timezone,
-		StreamLanguage: string(settings.StreamLocale()),
-		TopTierOnly:    settings.DefaultTopTierOnly,
-		PreferHLTVFlag: settings.PreferHLTVFlags,
-		QuietFrom:      -1, QuietTo: -1,
+		DefaultTopicID: settings.DefaultTopicID,
+		Locale:         string(settings.Locale), Timezone: settings.Timezone,
+		StreamLanguage:            string(settings.StreamLocale()),
+		TopTierOnly:               settings.DefaultTopTierOnly,
+		PublishMatchesImmediately: settings.PublishMatchesImmediately,
+		PreferHLTVFlag:            settings.PreferHLTVFlags,
+		QuietFrom:                 -1, QuietTo: -1,
 		CanManage:             true,
 		ResultLeaderboardSize: settings.ResultLeaderboardSize,
 	}
@@ -295,15 +297,17 @@ func applyPersonalIdentity(ctx context.Context, store MiniAppSettings, userID co
 
 // chatPatch is the writable half of a chat's settings.
 type chatPatch struct {
-	Locale                *string `json:"locale"`
-	Timezone              *string `json:"timezone"`
-	StreamLanguage        *string `json:"stream_language"`
-	TopTierOnly           *bool   `json:"top_tier_only"`
-	PreferHLTVFlag        *bool   `json:"prefer_hltv_flags"`
-	QuietFrom             *int    `json:"quiet_from"`
-	QuietTo               *int    `json:"quiet_to"`
-	ResultLeaderboardSize *int    `json:"result_leaderboard_size"`
-	Game                  *struct {
+	DefaultTopicID            *int64  `json:"default_topic_id"`
+	Locale                    *string `json:"locale"`
+	Timezone                  *string `json:"timezone"`
+	StreamLanguage            *string `json:"stream_language"`
+	PublishMatchesImmediately *bool   `json:"publish_matches_immediately"`
+	TopTierOnly               *bool   `json:"top_tier_only"`
+	PreferHLTVFlag            *bool   `json:"prefer_hltv_flags"`
+	QuietFrom                 *int    `json:"quiet_from"`
+	QuietTo                   *int    `json:"quiet_to"`
+	ResultLeaderboardSize     *int    `json:"result_leaderboard_size"`
+	Game                      *struct {
 		Game          string `json:"game"`
 		Enabled       *bool  `json:"enabled"`
 		AutoSubscribe *bool  `json:"auto_subscribe"`
@@ -402,6 +406,16 @@ func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.
 	}
 
 	changed := false
+	if patch.DefaultTopicID != nil {
+		if *patch.DefaultTopicID < 0 {
+			return errInvalidSetting
+		}
+		settings.DefaultTopicID = nil
+		if *patch.DefaultTopicID > 0 {
+			settings.DefaultTopicID = patch.DefaultTopicID
+		}
+		changed = true
+	}
 	if patch.ResultLeaderboardSize != nil {
 		size := *patch.ResultLeaderboardSize
 		if size != 5 && size != 10 && size != 15 && size != -1 {
@@ -428,6 +442,9 @@ func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.
 			return errInvalidSetting
 		}
 		settings.Timezone, changed = *patch.Timezone, true
+	}
+	if patch.PublishMatchesImmediately != nil {
+		settings.PublishMatchesImmediately, changed = *patch.PublishMatchesImmediately, true
 	}
 	if patch.TopTierOnly != nil {
 		settings.DefaultTopTierOnly, changed = *patch.TopTierOnly, true

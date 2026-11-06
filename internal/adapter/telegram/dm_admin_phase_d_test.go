@@ -76,15 +76,11 @@ func TestMatchResultPublisher_UsesDeepLinkButtonWhenBotUsernameSet(t *testing.T)
 		t.Fatal(err)
 	}
 
-	_, urls := findKeyboardButtons(*calls)
-	wantPrefix := "https://t.me/cs2predictor_bot?start=pstats_" + int64Base36(-1) + ":"
-	if !containsPrefix(urls, wantPrefix) {
-		t.Fatalf("expected a personal-stats deep-link button with prefix %q, got urls %v", wantPrefix, urls)
+	cds, urls := findKeyboardButtons(*calls)
+	if len(urls) != 0 || !containsPrefix(cds, "stats:notif:mine:") {
+		t.Fatalf("personal result must use a group-private callback: cds=%v urls=%v", cds, urls)
 	}
-	cds, _ := findKeyboardButtons(*calls)
-	if containsPrefix(cds, "stats:mine:") {
-		t.Fatalf("expected no in-group stats:mine callback button when BotUsername is set, got %v", cds)
-	}
+
 }
 
 func TestMatchResultPublisher_FallsBackToCallbackButtonWhenBotUsernameEmpty(t *testing.T) {
@@ -152,7 +148,7 @@ func TestMatchResultPublisher_RendersPredictionBreakdown(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	text, _ := (*calls)[0]["text"].(string)
+	text := recordedText((*calls)[0])
 	if !strings.Contains(text, "(2-3-3)") {
 		t.Fatalf("expected the prediction breakdown (2-3-3) in the message, got %q", text)
 	}
@@ -185,7 +181,7 @@ func TestEventFinishedPublisher_RendersPredictionBreakdown(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	text, _ := (*calls)[0]["text"].(string)
+	text := recordedText((*calls)[0])
 	if !strings.Contains(text, "(4-2-4)") {
 		t.Fatalf("expected the prediction breakdown (4-2-4) in the message, got %q", text)
 	}

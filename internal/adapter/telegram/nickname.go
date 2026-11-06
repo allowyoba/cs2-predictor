@@ -49,14 +49,10 @@ func (h *UpdateHandler) renameMenu(ctx context.Context, target replyTarget, user
 // tournament name".
 func (h *UpdateHandler) requestNickname(ctx context.Context, chatID common.ChatID, locale common.LocaleCode) error {
 	_, err := h.Client.Call(ctx, "sendMessage", map[string]any{
-		"chat_id":    chatID.Value,
-		"text":       h.Texts.Get("dm.rename_prompt", locale),
-		"parse_mode": "HTML",
-		"reply_markup": map[string]any{
-			"force_reply":             true,
-			"selective":               true,
-			"input_field_placeholder": h.Texts.Get("dm.rename_placeholder", locale),
-		},
+		"chat_id":      chatID.Value,
+		"text":         h.Texts.Get("dm.rename_prompt", locale),
+		"parse_mode":   "HTML",
+		"reply_markup": h.promptKeyboard(ctx, locale, "pstats:settings"),
 	})
 	return err
 }

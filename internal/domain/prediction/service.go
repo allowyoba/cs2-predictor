@@ -293,13 +293,23 @@ func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, sta
 		}
 		s.observe("poll_close_match", result, start, handled)
 	}()
-	polls, err := s.repo.OpenPollsForMatch(ctx, matchID)
+	var polls []Poll
+	var err error
+	if status == PollCancelled {
+		// A match can be cancelled after voting has already closed.
+		polls, err = s.repo.PollsForMatch(ctx, matchID)
+	} else {
+		polls, err = s.repo.OpenPollsForMatch(ctx, matchID)
+	}
 	if err != nil {
 		return 0, err
 	}
 	count := 0
 	var errs []error
 	for _, poll := range polls {
+		if poll.Status == PollCancelled {
+			continue
+		}
 		var gatewayErr error
 		if status == PollCancelled {
 			gatewayErr = s.gateway.Cancel(ctx, poll)

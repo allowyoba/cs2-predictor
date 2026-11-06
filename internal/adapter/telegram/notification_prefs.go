@@ -108,6 +108,12 @@ func chatNotifyLabelKey(kind common.ChatNotificationKind) string {
 		return "notify.chat.event_finished"
 	case common.ChatNotifyDigests:
 		return "notify.chat.digests"
+	case common.ChatHidePollResults:
+		return "notify.chat.hide_poll_results"
+	case common.ChatPollMedia:
+		return "notify.chat.poll_media"
+	case common.ChatPinPolls:
+		return "notify.chat.pin_polls"
 	case common.ChatNotifyMilestones:
 		return "notify.chat.milestones"
 	case common.ChatNotifyTargetCrossSell:

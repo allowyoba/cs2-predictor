@@ -3,6 +3,7 @@ package telegram
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -204,6 +205,7 @@ func (c *Client) WebhookInfo(ctx context.Context) (common.WebhookInfo, error) {
 // next to it (≤256 chars).
 type BotCommand struct {
 	Command     string `json:"command"`
+	IsEphemeral bool   `json:"is_ephemeral,omitempty"`
 	Description string `json:"description"`
 }
 
@@ -277,6 +279,11 @@ type apiEnvelope struct {
 // generic APIError without the underlying error text (see APIError's doc)
 // and is NOT retried, for the same reason.
 func (c *Client) Call(ctx context.Context, method string, payload any) (json.RawMessage, error) {
+	method, payload = prepareRich(ctx, method, payload)
+	method, payload, raw, handled, err := presentCall(ctx, method, payload)
+	if handled || err != nil {
+		return raw, err
+	}
 	// Pace before sending rather than only reacting to a 429 afterwards:
 	// crossing Telegram's ceilings costs a round trip and a sleep, and the
 	// bot crosses them exactly when it's busiest.
@@ -374,6 +381,12 @@ func (c *Client) doCall(ctx context.Context, method string, payload any) (json.R
 // is the same tap again, not a hidden multi-second wait inside the request
 // that handled it.
 func (c *Client) SendPhoto(ctx context.Context, chatID int64, filename string, imgData []byte, caption string, topicID *int64) error {
+	if p := surfaceFrom(ctx); p != nil && p.chatID == chatID && p.menu != nil {
+		raw, err := json.Marshal(map[string]any{"image": "data:image/png;base64," + base64.StdEncoding.EncodeToString(imgData), "text": caption})
+		p.menu.Messages = append(p.menu.Messages, raw)
+		return err
+	}
+
 	if err := c.limiter.wait(ctx, chatID); err != nil {
 		return err
 	}
@@ -381,7 +394,7 @@ func (c *Client) SendPhoto(ctx context.Context, chatID int64, filename string, i
 		return &APIError{Method: "sendPhoto", Message: "telegram token is not configured"}
 	}
 
-	body, contentType, err := buildSendPhotoForm(chatID, filename, imgData, caption, topicID)
+	body, contentType, err := buildSendPhotoForm(chatID, filename, imgData, caption, topicID, photoSurfaceFields(ctx, chatID))
 	if err != nil {
 		return err
 	}
@@ -391,7 +404,7 @@ func (c *Client) SendPhoto(ctx context.Context, chatID int64, filename string, i
 // buildSendPhotoForm encodes sendPhoto's multipart/form-data body: every
 // scalar field Telegram accepts alongside the upload itself, plus the image
 // bytes as the "photo" file part.
-func buildSendPhotoForm(chatID int64, filename string, imgData []byte, caption string, topicID *int64) (*bytes.Buffer, string, error) {
+func buildSendPhotoForm(chatID int64, filename string, imgData []byte, caption string, topicID *int64, extra ...map[string]any) (*bytes.Buffer, string, error) {
 	encodeErr := &APIError{Method: "sendPhoto", Message: "encode sendPhoto form failed"}
 
 	var body bytes.Buffer
@@ -410,6 +423,17 @@ func buildSendPhotoForm(chatID int64, filename string, imgData []byte, caption s
 	if topicID != nil {
 		if err := w.WriteField("message_thread_id", strconv.FormatInt(*topicID, 10)); err != nil {
 			return nil, "", encodeErr
+		}
+	}
+	for _, fields := range extra {
+		for key, value := range fields {
+			encoded, err := json.Marshal(value)
+			if err != nil {
+				return nil, "", encodeErr
+			}
+			if err := w.WriteField(key, string(encoded)); err != nil {
+				return nil, "", encodeErr
+			}
 		}
 	}
 	part, err := w.CreateFormFile("photo", filename)
@@ -467,9 +491,11 @@ func (c *Client) postSendPhoto(ctx context.Context, body *bytes.Buffer, contentT
 }
 
 type InlineButton struct {
-	Text         string  `json:"text"`
-	CallbackData *string `json:"callback_data,omitempty"`
-	URL          *string `json:"url,omitempty"`
+	Text         string    `json:"text"`
+	CallbackData *string   `json:"callback_data,omitempty"`
+	URL          *string   `json:"url,omitempty"`
+	Style        string    `json:"style,omitempty"`
+	Disabled     *struct{} `json:"disabled,omitempty"`
 	// WebApp opens a Telegram Mini App inside the client instead of
 	// leaving for a browser. Telegram only accepts it on buttons in a
 	// private chat, and only over HTTPS.
@@ -483,6 +509,7 @@ type WebAppInfo struct {
 
 type InlineKeyboard struct {
 	InlineKeyboard [][]InlineButton `json:"inline_keyboard"`
+	ForceReply     bool             `json:"force_reply,omitempty"`
 }
 
 // webAppButton opens the Mini App. Private chats only: Telegram refuses a
@@ -494,7 +521,19 @@ func webAppButton(text, url string) InlineButton {
 
 func button(text, callbackData string) InlineButton {
 	cd := callbackData
-	return InlineButton{Text: text, CallbackData: &cd}
+	b := InlineButton{Text: text, CallbackData: &cd}
+	switch {
+	case callbackData == "noop":
+		b.CallbackData = nil
+		b.Disabled = &struct{}{}
+	case strings.HasPrefix(callbackData, "unsubok:"), strings.HasPrefix(callbackData, "moderators:remove:"):
+		b.Style = "danger"
+	case strings.HasPrefix(callbackData, "subscribe:"), strings.HasPrefix(callbackData, "moderators:permapply:"):
+		b.Style = "success"
+	case callbackData == "pstats:results", callbackData == "hub:personal":
+		b.Style = "primary"
+	}
+	return b
 }
 
 // urlButton opens url in the user's browser/Telegram client instead of

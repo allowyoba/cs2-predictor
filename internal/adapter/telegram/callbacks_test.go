@@ -367,7 +367,7 @@ func TestPrivateStatsNavigation_AggregatesUserAndKeepsYearView(t *testing.T) {
 	if edit == nil {
 		t.Fatalf("expected yearly stats edit, calls=%+v", *calls)
 	}
-	body, _ := edit["text"].(string)
+	body := recordedText(edit)
 	for _, want := range []string{
 		ru(t, "private.stats_title", ru(t, "stats.period_year", 2026)),
 		ru(t, "private.points", 17),
@@ -488,7 +488,7 @@ func TestRenderLeaderboard_KeepsRowsFocusedOnRankNameAndPoints(t *testing.T) {
 		if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, period, "menu:stats", common.UserID{}); err != nil {
 			t.Fatal(err)
 		}
-		body, _ := (*calls)[0]["text"].(string)
+		body := recordedText((*calls)[0])
 		if !strings.Contains(body, "Alex") || !strings.Contains(body, "<code>9</code>") {
 			t.Fatalf("period %+v must show rank/name/points, got %q", period, body)
 		}
@@ -519,7 +519,7 @@ func TestRenderLeaderboard_FormatsPositionsAndAppliesPeriodName(t *testing.T) {
 	if len(*calls) != 1 {
 		t.Fatalf("expected one sendMessage, got %d", len(*calls))
 	}
-	text, _ := (*calls)[0]["text"].(string)
+	text := recordedText((*calls)[0])
 	if !strings.Contains(text, "1. <b>Alex") || !strings.Contains(text, "Alex") || !strings.Contains(text, "2. <b>Bob") || !strings.Contains(text, "Bob") {
 		t.Fatalf("expected ranked standings, got %q", text)
 	}
@@ -528,8 +528,8 @@ func TestRenderLeaderboard_FormatsPositionsAndAppliesPeriodName(t *testing.T) {
 			t.Fatalf("leaderboard should leave secondary metrics for detail screens, got %q", text)
 		}
 	}
-	if (*calls)[0]["parse_mode"] != "HTML" {
-		t.Fatalf("expected parse_mode HTML, got %v", (*calls)[0]["parse_mode"])
+	if (*calls)[0]["__method"] != "sendRichMessage" || (*calls)[0]["rich_message"] == nil {
+		t.Fatalf("expected a rich leaderboard, got %v", (*calls)[0])
 	}
 }
 
@@ -619,7 +619,7 @@ func findSendMessageText(t *testing.T, calls []map[string]any) string {
 	t.Helper()
 	for _, c := range calls {
 		if c["__method"] == "sendMessage" {
-			text, _ := c["text"].(string)
+			text := recordedText(c)
 			return text
 		}
 	}
@@ -720,13 +720,13 @@ func TestEventsSearchCallback_MentionsClickerSoSelectiveActuallyScopes(t *testin
 	if call["__method"] != "sendMessage" {
 		t.Fatalf("expected sendMessage, got %+v", call)
 	}
-	text, _ := call["text"].(string)
+	text := recordedText(call)
 	wantMention := `<a href="tg://user?id=424242">Sasha</a>`
 	if !strings.Contains(text, wantMention) {
 		t.Fatalf("text = %q, want it to contain the mention %q", text, wantMention)
 	}
 	markup, _ := call["reply_markup"].(map[string]any)
-	if markup["selective"] != true || markup["force_reply"] != true {
+	if markup["inline_keyboard"] == nil || markup["force_reply"] != true {
 		t.Fatalf("reply_markup = %+v, want force_reply/selective both true", markup)
 	}
 }
@@ -846,7 +846,7 @@ func TestStatsPageCallback_RejectsMalformedPayloads(t *testing.T) {
 			// nothing panicked and no leaderboard was rendered.
 			for _, c := range *calls {
 				if c["__method"] == "editMessageText" || c["__method"] == "sendMessage" {
-					if text, _ := c["text"].(string); strings.Contains(text, "Alex") {
+					if text := recordedText(c); strings.Contains(text, "Alex") {
 						t.Fatalf("expected malformed payload %q to be rejected, got a rendered leaderboard", data)
 					}
 				}

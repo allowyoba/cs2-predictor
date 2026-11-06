@@ -91,7 +91,7 @@ func TestSuggestionMenu_StatesTheLimitsUpFront(t *testing.T) {
 	if err := h.suggestionMenu(context.Background(), sendTarget(common.ChatID{Value: 5}, nil), common.LocaleRU); err != nil {
 		t.Fatal(err)
 	}
-	text, _ := (*calls)[0]["text"].(string)
+	text := recordedText((*calls)[0])
 	if !strings.Contains(text, "1000") || !strings.Contains(text, "5") {
 		t.Fatalf("expected the size and count limits to be visible, got %q", text)
 	}
@@ -100,7 +100,7 @@ func TestSuggestionMenu_StatesTheLimitsUpFront(t *testing.T) {
 	if err := h.requestSuggestion(context.Background(), common.ChatID{Value: 5}, common.LocaleRU); err != nil {
 		t.Fatal(err)
 	}
-	prompt, _ := (*calls)[0]["text"].(string)
+	prompt := recordedText((*calls)[0])
 	if !strings.Contains(prompt, "1000") {
 		t.Fatalf("expected the prompt itself to name the size limit, got %q", prompt)
 	}
@@ -127,7 +127,7 @@ func TestSuggestionReply_AcceptedIdeaIsConfirmedAndForwarded(t *testing.T) {
 	if outbox.count != 1 {
 		t.Fatalf("expected it to be passed to the administrators, got %d", outbox.count)
 	}
-	text, _ := (*calls)[len(*calls)-1]["text"].(string)
+	text := recordedText((*calls)[len(*calls)-1])
 	if !strings.Contains(text, ru(t, "idea.accepted")) {
 		t.Fatalf("expected a confirmation, got %q", text)
 	}
@@ -149,7 +149,7 @@ func TestSuggestionReply_RefusesAnOverlongMessageWithTheLimit(t *testing.T) {
 	if len(repo.suggestions) != 0 || outbox.count != 0 {
 		t.Fatal("an over-long message must not be stored or forwarded")
 	}
-	text, _ := (*calls)[len(*calls)-1]["text"].(string)
+	text := recordedText((*calls)[len(*calls)-1])
 	if !strings.Contains(text, "1000") {
 		t.Fatalf("expected the refusal to name the limit, got %q", text)
 	}
