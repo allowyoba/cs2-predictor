@@ -3,7 +3,9 @@ package telegram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/platform/common"
@@ -26,6 +28,10 @@ func escapeHTML(s string) string {
 // bold/italic/code wrap already-escaped text in Telegram's HTML tags — kept
 // as tiny named helpers rather than inline fmt.Sprintf calls so renderers
 // read as "bold(x)" instead of a wall of "<b>%s</b>".
+func nativeTime(at time.Time, fallback string) string {
+	return fmt.Sprintf(`<tg-time unix="%d" format="dt">%s</tg-time>`, at.Unix(), escapeHTML(fallback))
+}
+
 func bold(s string) string   { return "<b>" + s + "</b>" }
 func italic(s string) string { return "<i>" + s + "</i>" }
 func code(s string) string   { return "<code>" + s + "</code>" }
@@ -210,6 +216,12 @@ func (h *UpdateHandler) alert(ctx context.Context, callbackID, text string) erro
 // label comes from the bundle like every other button label, so it stays
 // in one place and tests can assert on the key rather than the rendered
 // text.
+func (h *UpdateHandler) promptKeyboard(ctx context.Context, locale common.LocaleCode, back string) *InlineKeyboard {
+	keyboard := &InlineKeyboard{ForceReply: true, InlineKeyboard: [][]InlineButton{{h.backButton(locale, back)}}}
+	h.scopeKeyboard(ctx, keyboard)
+	return keyboard
+}
+
 func (h *UpdateHandler) backButton(locale common.LocaleCode, data string) InlineButton {
 	return button(h.Texts.Get("nav.back", locale), data)
 }

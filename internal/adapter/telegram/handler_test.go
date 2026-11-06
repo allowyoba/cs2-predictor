@@ -510,7 +510,7 @@ func TestHandleMessage_PrivateChatRepliesAndDoesNotPersistChat(t *testing.T) {
 		t.Fatalf("expected exactly one sendMessage call, got %d", len(*calls))
 	}
 	// Locale is hardcoded to RU for the private statistics UI.
-	if text, _ := (*calls)[0]["text"].(string); !strings.Contains(text, ru(t, "private.cabinet_choose")) {
+	if text := recordedText((*calls)[0]); !strings.Contains(text, ru(t, "private.cabinet_choose")) {
 		t.Fatalf("unexpected private stats reply = %q", text)
 	}
 }
@@ -549,7 +549,7 @@ func TestHandleMessage_EventsCommandRequiresTwoCharacters(t *testing.T) {
 		t.Fatalf("expected exactly one reply, got %d", len(*calls))
 	}
 	// New chats default to RU; too-short a query reuses the search hint text.
-	body, _ := (*calls)[0]["text"].(string)
+	body := recordedText((*calls)[0])
 	if !strings.Contains(body, ru(t, "events.search_hint")) {
 		t.Fatalf("reply text = %q", body)
 	}
@@ -570,7 +570,7 @@ func TestHandleMessage_ModeratorAddRequiresReply(t *testing.T) {
 	if err := handler.handleMessage(context.Background(), msg); err != nil {
 		t.Fatal(err)
 	}
-	body, _ := (*calls)[len(*calls)-1]["text"].(string)
+	body := recordedText((*calls)[len(*calls)-1])
 	if !strings.Contains(body, ru(t, "error.generic")) {
 		t.Fatalf("expected the generic error reply for a missing reply-target, got %q", body)
 	}
@@ -595,7 +595,7 @@ func TestHandleCallback_UnknownDataRepliesExpiredAndAnswers(t *testing.T) {
 	if len(*calls) != 1 || (*calls)[0]["__method"] != "answerCallbackQuery" {
 		t.Fatalf("expected exactly one answerCallbackQuery call, got %+v", *calls)
 	}
-	if text, _ := (*calls)[0]["text"].(string); !strings.Contains(text, "expired") {
+	if text := recordedText((*calls)[0]); !strings.Contains(text, "expired") {
 		t.Fatalf("expected the expired-callback toast text, got %q", text)
 	}
 }

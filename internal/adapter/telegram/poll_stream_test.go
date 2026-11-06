@@ -70,7 +70,7 @@ func streamMessages(calls *[]map[string]any) []string {
 	var texts []string
 	for _, c := range *calls {
 		if c["__method"] == "sendMessage" {
-			text, _ := c["text"].(string)
+			text := recordedText(c)
 			texts = append(texts, text)
 		}
 	}

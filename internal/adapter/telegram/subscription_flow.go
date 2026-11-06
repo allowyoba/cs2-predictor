@@ -423,6 +423,11 @@ func (h *UpdateHandler) setEventTopic(ctx context.Context, cb *CallbackQuery, se
 	if err != nil {
 		return false, newValidationError("invalid event id")
 	}
+	if p := surfaceFrom(ctx); p != nil && p.menu != nil {
+		raw, err := json.Marshal(map[string]any{"text": h.Texts.Get("settings.topic_prompt", settings.Locale), "topic_binding": true, "topic_event_id": idStr, "chat_context": settings.ChatID.Value})
+		p.menu.Messages = append(p.menu.Messages, raw)
+		return false, err
+	}
 	if cb.Message == nil || cb.Message.MessageThreadID == nil {
 		return false, newValidationError("use inside a topic")
 	}

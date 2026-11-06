@@ -132,7 +132,7 @@ func TestQuietHoursView_ShowsThePresetsAndTheWayOut(t *testing.T) {
 	if err := h.quietHoursView(context.Background(), sendTarget(settings.ChatID, nil), settings); err != nil {
 		t.Fatal(err)
 	}
-	text, _ := (*calls)[0]["text"].(string)
+	text := recordedText((*calls)[0])
 	if !strings.Contains(text, "Europe/Moscow") {
 		t.Fatalf("expected the chat's zone to be named, got %q", text)
 	}

@@ -348,16 +348,13 @@ func (h *UpdateHandler) filterUnsubscribedEvents(ctx context.Context, chatID com
 // Mention the tapping user: selective only scopes ForceReply when the message mentions
 // or replies to that person. mentionHTML also works without an @username.
 func (h *UpdateHandler) requestEventSearch(ctx context.Context, cb *CallbackQuery, settings chat.Settings) error {
+	ctx = promptPresentation(ctx, cb)
 	text := h.Texts.Get("events.search_prompt", settings.Locale) + "\n" + mentionHTML(cb.From)
 	payload := map[string]any{
-		"chat_id":    cb.Message.Chat.ID,
-		"text":       text,
-		"parse_mode": "HTML",
-		"reply_markup": map[string]any{
-			"force_reply":             true,
-			"selective":               true,
-			"input_field_placeholder": "FISSURE",
-		},
+		"chat_id":      cb.Message.Chat.ID,
+		"text":         text,
+		"parse_mode":   "HTML",
+		"reply_markup": h.promptKeyboard(ctx, settings.Locale, "menu:events"),
 	}
 	if cb.Message != nil && cb.Message.MessageThreadID != nil {
 		payload["message_thread_id"] = *cb.Message.MessageThreadID
@@ -456,7 +453,8 @@ func (h *UpdateHandler) eventDetails(ctx context.Context, target replyTarget, se
 	rows := [][]InlineButton{{button(h.Texts.Get("menu.stats", settings.Locale), cbStatsEvent(eventID))}}
 	if dmContext {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("events.unsubscribe", settings.Locale), cbUnsubscribe(eventID))})
-	} else if target.topicID != nil {
+	}
+	if target.topicID != nil || surfaceFrom(ctx) != nil && surfaceFrom(ctx).menu != nil {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("events.topic", settings.Locale), cbEventTopic(eventID))})
 	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "events:mine")})
@@ -711,7 +709,7 @@ func (h *UpdateHandler) upcomingMatchLines(item upcomingMatch, settings chat.Set
 	// places a team is named, and they should look like the same product.
 	first := h.Crests.name(item.match.FirstTeam, formatTeamCompact(item.match.FirstTeam), item.preferHLTVFlags)
 	second := h.Crests.name(item.match.SecondTeam, formatTeamCompact(item.match.SecondTeam), item.preferHLTVFlags)
-	match := matchStatusIcon(item.match.Status) + " " + code(item.when.Format("15:04")) + " " + bold(first.HTML()) + " — " + bold(second.HTML())
+	match := matchStatusIcon(item.match.Status) + " " + nativeTime(item.when, item.when.Format("15:04")) + " " + bold(first.HTML()) + " — " + bold(second.HTML())
 	meta := item.match.Format.Label()
 	if item.match.Stage != nil {
 		if stage := strings.TrimSpace(*item.match.Stage); stage != "" {

@@ -37,6 +37,10 @@ const (
 	ChatNotifyNewEvents ChatNotificationKind = "new_events"
 	// ChatNotifyStreams is the broadcast link a closing poll can post.
 	ChatNotifyStreams ChatNotificationKind = "streams"
+	// ChatPinPolls keeps polls pinned until the match result or cancellation.
+	ChatPinPolls        ChatNotificationKind = "pin_polls"
+	ChatHidePollResults ChatNotificationKind = "hide_poll_results"
+	ChatPollMedia       ChatNotificationKind = "poll_media"
 	// ChatNotifyMilestones is the congratulation when somebody in the room
 	// passes a round number of exactly-right predictions.
 	ChatNotifyMilestones ChatNotificationKind = "milestones"
@@ -55,6 +59,9 @@ var ChatNotificationKinds = []ChatNotificationKind{
 	ChatNotifyEventFinished,
 	ChatNotifyDigests,
 	ChatNotifyStreams,
+	ChatPinPolls,
+	ChatHidePollResults,
+	ChatPollMedia,
 	ChatNotifyMilestones,
 	ChatNotifyTargetCrossSell,
 }

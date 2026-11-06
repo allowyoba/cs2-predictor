@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -167,7 +168,11 @@ func (p *MonthlyDigestPublisher) Publish(ctx context.Context, message common.Out
 	if n.TopicID != nil {
 		payload["message_thread_id"] = *n.TopicID
 	}
-	return sendToChat(ctx, p.client, p.chats, payload)
+	blocks := []any{richParagraph(parts[0]), digestTable(p.texts, locale, n.MonthStandings)}
+	if len(n.YearStandings) > 0 {
+		blocks = append(blocks, richDetails(p.texts.Get("digest.year_progress", locale, n.Year), []any{digestTable(p.texts, locale, n.YearStandings)}))
+	}
+	return sendToChat(richContext(ctx, blocks), p.client, p.chats, payload)
 }
 
 type AnnualDigestPublisher struct {
@@ -212,7 +217,14 @@ func (p *AnnualDigestPublisher) Publish(ctx context.Context, message common.Outb
 	if n.TopicID != nil {
 		payload["message_thread_id"] = *n.TopicID
 	}
-	return sendToChat(ctx, p.client, p.chats, payload)
+	blocks := []any{richParagraph(parts[0]), digestTable(p.texts, locale, n.YearStandings), richParagraph(p.texts.Get("digest.year_summary", locale, n.Participants, n.Predictions))}
+	if len(n.DecemberStandings) > 0 {
+		blocks = append(blocks, richDetails(p.texts.Get("digest.december_top", locale), []any{digestTable(p.texts, locale, n.DecemberStandings)}))
+	}
+	if highlights := annualHighlightsText(p.texts, locale, n.Year, n.Highlights); highlights != "" {
+		blocks = append(blocks, richDetails(p.texts.Get("rich.awards", locale), []any{richParagraph(highlights)}))
+	}
+	return sendToChat(richContext(ctx, blocks), p.client, p.chats, payload)
 }
 
 func medalFor(rank int) string {
@@ -303,7 +315,18 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 		msgPayload["message_thread_id"] = *n.TopicID
 	}
 
-	return sendToChat(ctx, p.client, p.chats, msgPayload)
+	blocks := []any{richParagraph(p.texts.Get("event.finished", locale, escapeHTML(n.EventName))), notificationTable(p.texts, locale, n.Standings)}
+	if awards := renderEventAwards(p.texts, locale, n.Awards); awards != "" {
+		blocks = append(blocks, richDetails(p.texts.Get("rich.awards", locale), []any{richParagraph(awards)}))
+	}
+	if len(n.OddsStandings) > 0 {
+		rows := make([][]string, 0, len(n.OddsStandings))
+		for _, s := range n.OddsStandings {
+			rows = append(rows, []string{strconv.Itoa(s.Rank), s.DisplayName, strconv.Itoa(s.Points)})
+		}
+		blocks = append(blocks, richDetails(p.texts.Get("odds.title", locale), []any{richTable([]string{"#", p.texts.Get("rich.participant", locale), p.texts.Get("rich.points", locale)}, rows)}))
+	}
+	return sendToChat(richContext(ctx, blocks), p.client, p.chats, msgPayload)
 }
 
 // TargetCrossSellPublisher publishes the
@@ -426,11 +449,6 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 
 	first, second := p.teamNames(ctx, n)
 	title := fmt.Sprintf("%s %s %s", bold(first.HTML()), code(escapeHTML(n.Score)), bold(second.HTML()))
-	if len(n.MapScores) > 0 {
-		for _, score := range n.MapScores {
-			title += "\n" + escapeHTML(score)
-		}
-	}
 	var contextParts []string
 	contextParts = append(contextParts, escapeHTML(n.EventName))
 	if n.Stage != nil && *n.Stage != "" {
@@ -449,15 +467,9 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 	if n.ReplyToMessageID != nil {
 		msgPayload["reply_parameters"] = map[string]any{"message_id": *n.ReplyToMessageID, "allow_sending_without_reply": true}
 	}
-	// "My rank" is personal, not group, information — it hands off to a DM
-	// (matching every other personal-stats view) instead of posting it into
-	// the group, unless the bot's own username is unresolved, in which case
-	// the old in-group callback button is the only way to still offer it.
+	// Personal results open a private overlay without changing the public post.
 	myStatsButton := button(p.texts.Get("stats.mine", locale), "stats:notif:mine:"+n.EventID)
-	if p.botUsername != "" {
-		token := strconv.FormatInt(n.ChatID, 36) + ":" + strings.ReplaceAll(n.EventID, "-", "")
-		myStatsButton = urlButton(p.texts.Get("stats.mine", locale), fmt.Sprintf("https://t.me/%s?start=pstats_%s", p.botUsername, token))
-	}
+
 	msgPayload["reply_markup"] = InlineKeyboard{InlineKeyboard: [][]InlineButton{{
 		// stats:notif:* rather than the menu's own stats:event:/stats:mine:
 		// prefixes: this button lives on a match-result notification, which
@@ -468,18 +480,19 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 		myStatsButton,
 	}}}
 
-	chunks := splitResultText(text)
-	for i, chunk := range chunks {
-		msgPayload["text"] = chunk
-		if i < len(chunks)-1 {
-			delete(msgPayload, "reply_markup")
-		} else {
-			msgPayload["reply_markup"] = InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(p.texts.Get("stats.all", locale), "stats:notif:event:"+n.EventID), myStatsButton}}}
+	blocks := []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine), notificationTable(p.texts, locale, n.Standings)}
+	if len(n.MapScores) > 0 {
+		details := make([]any, 0, len(n.MapScores))
+		for _, score := range n.MapScores {
+			details = append(details, richParagraph(escapeHTML(score)))
 		}
-		if err := sendToChat(ctx, p.client, p.chats, msgPayload); err != nil {
-			return err
-		}
+		blocks = append(blocks, richDetails(p.texts.Get("rich.maps", locale), details))
 	}
+	if err := sendToChat(richContext(ctx, blocks), p.client, p.chats, msgPayload); err != nil {
+		return err
+	}
+
+	unpinPoll(ctx, p.client, n.ChatID, n.ReplyToMessageID)
 	return nil
 }
 
@@ -1150,26 +1163,6 @@ func milestoneText(texts *Texts, locale common.LocaleCode, n common.MilestoneNot
 	return strings.Join(lines, "\n")
 }
 
-// Split between complete HTML rows, leaving room for Telegram's text limit.
-func splitResultText(text string) []string {
-	var chunks []string
-	chunk := ""
-	for _, line := range strings.Split(text, "\n") {
-		if len(chunk)+len(line)+1 > 3500 && chunk != "" {
-			chunks = append(chunks, chunk)
-			chunk = ""
-		}
-		if chunk != "" {
-			chunk += "\n"
-		}
-		chunk += line
-	}
-	if chunk != "" {
-		chunks = append(chunks, chunk)
-	}
-	return chunks
-}
-
 func checkChatDestination(ctx context.Context, chats chat.Repository, payload map[string]any) error {
 	id, _ := payload["chat_id"].(int64)
 	if store, ok := chats.(interface {
@@ -1240,4 +1233,16 @@ func hostPressureText(texts *Texts, locale common.LocaleCode, n common.AdminAler
 		text += "\n" + texts.Get("admin.alert_cpu_steal", locale, strconv.FormatFloat(n.CPUStealPercent, 'f', 1, 64))
 	}
 	return text
+}
+
+// Always address the poll itself: disabling auto-pin must not leave old pins behind.
+func unpinPoll(ctx context.Context, client *Client, chatID int64, messageID *int64) {
+	if messageID == nil {
+		return
+	}
+	if _, err := client.Call(ctx, "unpinChatMessage", map[string]any{
+		"chat_id": chatID, "message_id": *messageID,
+	}); err != nil {
+		slog.Warn("could not unpin poll", "chatId", chatID, "messageId", *messageID, "error", err)
+	}
 }
