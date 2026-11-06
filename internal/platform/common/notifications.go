@@ -39,6 +39,9 @@ const (
 	// ChatNotifyStreams is the broadcast link a closing poll can post.
 	ChatNotifyStreams ChatNotificationKind = "streams"
 	// ChatPinPolls keeps polls pinned until the match result or cancellation.
+	ChatVisualCards     ChatNotificationKind = "visual_cards"
+	ChatWidgets         ChatNotificationKind = "widgets"
+	ChatWidgetMotion    ChatNotificationKind = "widget_motion"
 	ChatPinPolls        ChatNotificationKind = "pin_polls"
 	ChatHidePollResults ChatNotificationKind = "hide_poll_results"
 	ChatPollMedia       ChatNotificationKind = "poll_media"
@@ -62,6 +65,9 @@ var ChatNotificationKinds = []ChatNotificationKind{
 	ChatPlayerYear,
 	ChatNotifyStreams,
 	ChatPinPolls,
+	ChatVisualCards,
+	ChatWidgets,
+	ChatWidgetMotion,
 	ChatHidePollResults,
 	ChatPollMedia,
 	ChatNotifyMilestones,

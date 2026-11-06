@@ -1,6 +1,12 @@
 // UI messages for every supported locale. Keep keys and placeholders in sync.
 window.PredictorMessages = {
   "RU": {
+ "ui.widget_settings":"Карточки и анимации",
+ "ui.visual_cards":"Карточки сообщений",
+ "ui.play_card_animation":"Воспроизвести анимацию",
+ "ui.widget_hint":"Экспериментально, выключено по умолчанию. Обычные сообщения используются при недоступности API. Анимации требуют включённых карточек или медиа опросов. Повтор видео зависит от клиента Telegram.",
+ "ui.widgets":"Интерактивные карточки (экспериментально)",
+ "ui.widget_motion":"Анимации карточек",
  "ui.preset_minimal":"Минимум","ui.preset_basic":"Основное","ui.preset_all":"Все события","ui.preset_custom":"Свои настройки",
  "ui.year_stage_closing":"Подводим итоги",
  "ui.year_stage_disabled":"Годовой опрос отключён администратором",
@@ -400,6 +406,12 @@ window.PredictorMessages = {
     "ui.menu_failed": "Не удалось обновить меню. Откройте его заново, чтобы увидеть актуальное состояние."
   },
   "EN": {
+ "ui.widget_settings":"Cards and animations",
+ "ui.visual_cards":"Message image cards",
+ "ui.play_card_animation":"Play animation",
+ "ui.widget_hint":"Experimental and off by default. Unsupported API falls back to normal messages. Animations require cards or poll media. Media playback depends on the Telegram client.",
+ "ui.widgets":"Interactive cards (experimental)",
+ "ui.widget_motion":"Card animations",
  "ui.preset_minimal":"Minimal","ui.preset_basic":"Essential","ui.preset_all":"All events","ui.preset_custom":"Custom settings",
  "ui.year_stage_closing":"Counting the results",
  "ui.year_stage_disabled":"Annual vote disabled by an administrator",

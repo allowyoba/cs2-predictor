@@ -1,15 +1,19 @@
 package telegram
 
+import "encoding/json"
+
 // Update DTOs — the subset of Telegram's webhook update JSON this bot uses.
 
 type Update struct {
-	Poll             *ElectionPoll      `json:"poll"`
-	PreCheckoutQuery *PreCheckoutQuery  `json:"pre_checkout_query"`
-	UpdateID         int64              `json:"update_id"`
-	Message          *Message           `json:"message"`
-	CallbackQuery    *CallbackQuery     `json:"callback_query"`
-	PollAnswer       *PollAnswer        `json:"poll_answer"`
-	MyChatMember     *ChatMemberUpdated `json:"my_chat_member"`
+	WidgetQuery       *WidgetQuery       `json:"widget_query"`
+	SharedWidgetQuery *WidgetQuery       `json:"shared_widget_query"`
+	Poll              *ElectionPoll      `json:"poll"`
+	PreCheckoutQuery  *PreCheckoutQuery  `json:"pre_checkout_query"`
+	UpdateID          int64              `json:"update_id"`
+	Message           *Message           `json:"message"`
+	CallbackQuery     *CallbackQuery     `json:"callback_query"`
+	PollAnswer        *PollAnswer        `json:"poll_answer"`
+	MyChatMember      *ChatMemberUpdated `json:"my_chat_member"`
 }
 
 // ChatMemberUpdated describes the bot's own membership transition.
@@ -26,6 +30,9 @@ type ChatMember struct {
 }
 
 type Message struct {
+	Photo              json.RawMessage    `json:"photo"`
+	Animation          json.RawMessage    `json:"animation"`
+	Widget             json.RawMessage    `json:"widget"`
 	EphemeralMessageID *int64             `json:"ephemeral_message_id"`
 	ReceiverUser       *User              `json:"receiver_user"`
 	SuccessfulPayment  *SuccessfulPayment `json:"successful_payment"`

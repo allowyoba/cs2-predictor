@@ -1,0 +1,81 @@
+package matchcard
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/png"
+	"strings"
+	"testing"
+)
+
+func TestScenesRenderStaticAndAnimatedWithStableEndpoints(t *testing.T) {
+	old := 3
+	for _, kind := range []string{"match", "result", "ranking", "finalists", "award"} {
+		t.Run(kind, func(t *testing.T) {
+			scene := Scene{Kind: kind, Header: "Турнир · CS2", First: strings.Repeat("Длинное имя ", 8), Second: "BetBoom Team", Score: "2 : 1", Winner: 1, Year: 2026, Footer: "Игрок года", Detail: "Пример", Entries: []Entry{{Name: "Алексей", Rank: 1, Previous: &old, Points: 127, Predictions: 10, Correct: 6}}}
+			r := NewRenderer()
+			still, err := r.Render(context.Background(), scene, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			config, err := png.DecodeConfig(bytes.NewReader(still.Data))
+			if err != nil || config.Width != 1000 {
+				t.Fatalf("PNG %v %v", config, err)
+			}
+			motion, err := r.Render(context.Background(), scene, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			animation, err := gif.DecodeAll(bytes.NewReader(motion.Data))
+			if err != nil || len(animation.Image) != 24 || animation.LoopCount != -1 {
+				t.Fatalf("animation %v %v", animation, err)
+			}
+			if animation.Image[0].Bounds() != animation.Image[23].Bounds() || animation.Delay[23] != 300 {
+				t.Fatal("unstable animation dimensions or final hold")
+			}
+		})
+	}
+}
+func TestShimmerIsConfinedToNonTransparentLogo(t *testing.T) {
+	mark := image.NewRGBA(image.Rect(0, 0, 40, 40))
+	mark.Set(20, 20, color.RGBA{R: 255, A: 255})
+	scene := Scene{Kind: "match", First: "A", Second: "B", FirstLogo: Logo{Image: mark}}
+	base, mask, err := paintScene(scene, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := shine(base, mask, .4)
+	for y := 0; y < base.Bounds().Dy(); y++ {
+		for x := 0; x < base.Bounds().Dx(); x++ {
+			if mask.AlphaAt(x, y).A == 0 && frame.RGBAAt(x, y) != base.RGBAAt(x, y) {
+				t.Fatalf("changed outside logo at %d,%d", x, y)
+			}
+		}
+	}
+	// The corner of the logo rectangle must keep the card background.
+	if base.RGBAAt(180, 94) != background {
+		t.Fatal("logo acquired an opaque backing")
+	}
+}
+func TestRendererCancellationAndYearCacheIsolation(t *testing.T) {
+	r := NewRenderer()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := r.Render(ctx, Scene{Kind: "award"}, true); err == nil {
+		t.Fatal("cancelled render continued")
+	}
+	a, err := r.Render(context.Background(), Scene{Kind: "award", Year: 2025}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := r.Render(context.Background(), Scene{Kind: "award", Year: 2026}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(a.Data, b.Data) {
+		t.Fatal("cached year leaked into another award")
+	}
+}

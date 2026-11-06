@@ -9,13 +9,18 @@ import (
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/election"
+	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
+	"cs2predictor/internal/platform/matchcard"
+	"cs2predictor/internal/platform/widget"
 )
 
 type ElectionGateway struct {
-	Client *Client
-	Chats  chat.Repository
-	Texts  *Texts
+	Cards   *CardManager
+	Widgets *WidgetManager
+	Client  *Client
+	Chats   chat.Repository
+	Texts   *Texts
 }
 type ElectionPoll struct {
 	ID       string           `json:"id"`
@@ -39,7 +44,7 @@ func (g *ElectionGateway) OpenElection(ctx context.Context, settings chat.Settin
 	var lines []string
 	for i, c := range b.Candidates {
 		options[i] = map[string]any{"text": fmt.Sprintf("%c · %s", 'A'+i, truncate(c.Name, 90))}
-		lines = append(lines, g.Texts.Get("election.candidate", settings.Locale, fmt.Sprintf("%c · %s", 'A'+i, escapeHTML(truncate(c.Name, 60))), c.Points, c.Correct*100/c.Predictions, c.Exact, c.Podiums))
+		lines = append(lines, g.Texts.Get("election.candidate", settings.Locale, fmt.Sprintf("%c · %s", 'A'+i, escapeHTML(truncate(c.Name, 60))), c.Points, candidateAccuracy(c), c.Exact, c.Podiums))
 	}
 	duration := 72
 	if b.Round == 2 {
@@ -49,7 +54,10 @@ func (g *ElectionGateway) OpenElection(ctx context.Context, settings chat.Settin
 	if b.TopicID != nil {
 		payload["message_thread_id"] = *b.TopicID
 	}
-	raw, err := g.Client.Call(ctx, "sendPoll", payload)
+	if err := g.electionMedia(ctx, b, payload); err != nil {
+		return "", 0, err
+	}
+	raw, err := callPoll(ctx, g.Client, payload)
 	if err != nil {
 		return "", 0, err
 	}
@@ -65,6 +73,16 @@ func (g *ElectionGateway) OpenElection(ctx context.Context, settings chat.Settin
 	}
 	if _, err := g.Client.Call(ctx, "pinChatMessage", map[string]any{"chat_id": b.ChatID, "message_id": msg.MessageID, "disable_notification": true}); err != nil {
 		slog.WarnContext(ctx, "pin annual election failed", "chatId", b.ChatID, "error", err)
+	}
+	if g.Widgets != nil {
+		view := electionWidgetView(b, settings.Locale, g.Texts)
+		for i := range view.Panels[0].Rows {
+			view.Panels[0].Rows[i].Link = common.TelegramMessageURL(b.ChatID, &msg.MessageID, b.TopicID)
+		}
+		_, _, widgetErr := g.Widgets.send(ctx, settings.ChatID, view, map[string]any{"chat_id": b.ChatID, "message_thread_id": b.TopicID, "text": g.Texts.Get("election.question", settings.Locale, b.Year)})
+		if widgetErr != nil {
+			slog.WarnContext(ctx, "election widget unavailable", "error", widgetErr)
+		}
 	}
 	return msg.Poll.ID, msg.MessageID, nil
 }
@@ -119,9 +137,53 @@ func (g *ElectionGateway) Publish(ctx context.Context, msg common.OutboxMessage)
 	if b.TopicID != nil {
 		payload["message_thread_id"] = *b.TopicID
 	}
+	ctx = withWidget(ctx, g.Widgets, settings.ChatID, electionWidgetView(b, locale, g.Texts))
+	if b.WinnerID != nil {
+		ctx = withCard(ctx, g.Cards, settings.ChatID, electionCard(b, locale))
+	}
 	if err := sendToChat(ctx, g.Client, g.Chats, payload); err != nil {
 		return err
 	}
 	g.UnpinElection(ctx, b)
+	return nil
+}
+
+func electionWidgetView(b election.Ballot, locale common.LocaleCode, texts *Texts) widget.View {
+	rows := []widget.Row{}
+	for i, c := range b.Candidates {
+		rows = append(rows, widget.Row{UserID: c.UserID, Name: c.Name, Rank: i + 1, Points: c.Points, Note: fmt.Sprintf("%.1f/100", c.Score), Correct: c.Correct, Predictions: c.Predictions, Exact: c.Exact, Medals: c.Podiums})
+	}
+	return widget.View{Kind: "election", Title: texts.Get("election.question", locale, b.Year), Locale: string(locale), Period: scoring.ForYear(b.Year), Panels: []widget.Panel{{Title: texts.Get("rich.participant", locale), Rows: rows}}}
+}
+
+func candidateAccuracy(c election.Candidate) int {
+	if c.Predictions <= 0 {
+		return 0
+	}
+	return c.Correct * 100 / c.Predictions
+}
+func (g *ElectionGateway) electionMedia(ctx context.Context, b election.Ballot, payload map[string]any) error {
+	if g.Cards == nil || g.Cards.Switches == nil {
+		return nil
+	}
+	on, err := g.Cards.Switches.NotifyEnabled(ctx, common.ScopeChat, b.ChatID, string(common.ChatPollMedia))
+	if err != nil || !on {
+		return err
+	}
+	motion, err := g.Cards.Switches.NotifyEnabled(ctx, common.ScopeChat, b.ChatID, string(common.ChatWidgetMotion))
+	if err != nil {
+		return err
+	}
+	locale := resolveLocale(ctx, g.Chats, common.ChatID{Value: b.ChatID})
+	media, err := matchcard.DefaultRenderer.Render(ctx, electionCard(b, locale), motion)
+	if err != nil {
+		return nil
+	}
+	kind := "photo"
+	if media.MIME == "image/gif" {
+		kind = "animation"
+	}
+	payload["media"] = map[string]any{"type": kind, "media": "attach://election_card"}
+	payload["election_card"] = inputFile{Name: media.Filename, Data: media.Data}
 	return nil
 }
