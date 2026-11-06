@@ -320,7 +320,7 @@ func teamExtremes(scoped []scoring.UserPrediction) (best, worst []teamDTO) {
 		out := make([]teamDTO, 0, len(teams))
 		for _, team := range teams {
 			out = append(out, teamDTO{
-				Team: team.TeamName, Accuracy: team.AccuracyPercent(), Predictions: team.Predictions,
+				Team: team.TeamName, Game: string(team.Game), Accuracy: team.AccuracyPercent(), Predictions: team.Predictions,
 			})
 		}
 		return out
@@ -346,7 +346,7 @@ func teamSpread(scoped []scoring.UserPrediction) []teamDTO {
 	out := make([]teamDTO, 0, len(ranked))
 	for _, team := range ranked {
 		out = append(out, teamDTO{
-			Team: team.TeamName, Accuracy: team.AccuracyPercent(), Predictions: team.Predictions,
+			Team: team.TeamName, Game: string(team.Game), Accuracy: team.AccuracyPercent(), Predictions: team.Predictions,
 		})
 	}
 	return out
