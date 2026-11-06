@@ -114,7 +114,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 	// whatever it was built for, so breaking changes need somewhere to go.
 	miniappTeams := instrument("miniapp_teams", teamsHandler(deps.Teams, deps.Logos))
 	mux.Handle("GET /api/miniapp/v1/teams", miniappTeams)
-	mux.Handle("GET /api/miniapp/v1/matches/{id}/card", matchCardHandler(deps.MatchCards))
+	mux.Handle("GET /api/miniapp/v1/matches/{id}/card", matchCardHandler(deps.MatchCards, deps.Logos))
 	mux.Handle("GET /api/miniapp/v1/me/year-election", electionViewHandler(deps.MiniApp, deps.MiniAppActive))
 	mux.Handle("GET /api/miniapp/v1/me/year-awards", yearAwardsHandler(deps.MiniApp))
 	mux.Handle("POST /api/miniapp/v1/me/menu", menuHandler(deps.MiniApp, deps.Menu))

@@ -263,10 +263,14 @@ func run() error {
 	}
 
 	donations := &donation.Service{Store: pg.NewDonationRepository(pool), Gateway: telegramClient, Clock: clock}
+	cards := &telegram.CardManager{Client: telegramClient, Switches: chats, Logos: enrichmentRepo, Log: log}
+	widgets := &telegram.WidgetManager{Client: telegramClient, Store: pg.NewWidgetRepository(pool), Chats: chats, Switches: chats, Authorization: authorization, Scoring: scoringRepo, Clock: clock, Log: log}
 	electionRepo := pg.NewElectionRepository(pool)
-	electionGateway := &telegram.ElectionGateway{Client: telegramClient, Chats: chats, Texts: texts}
+	electionGateway := &telegram.ElectionGateway{Cards: cards, Widgets: widgets, Client: telegramClient, Chats: chats, Texts: texts}
 	elections := &app.ElectionService{Chats: chats, Active: chats, Scoring: scoringRepo, Store: electionRepo, Switches: chats, Gateway: electionGateway, Clock: clock, Lock: clusterLock, Outbox: outbox, RunTx: runTx, Log: log}
 	updateHandler := &telegram.UpdateHandler{
+		Cards:              cards,
+		Widgets:            widgets,
 		Elections:          electionRepo,
 		Donations:          donations,
 		Crests:             crests,
@@ -341,6 +345,8 @@ func run() error {
 
 	resultPublisher := telegram.NewMatchResultPublisher(telegramClient, chats, texts, *botUser.Username)
 	resultPublisher.Crests = crests
+	resultPublisher.Widgets = widgets
+	resultPublisher.Cards = cards
 
 	dispatcher := &app.OutboxDispatcher{
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,

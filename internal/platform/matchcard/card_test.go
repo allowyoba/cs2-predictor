@@ -16,7 +16,7 @@ func TestRenderProducesBoundedPNGWithUnicodeNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Width != 1000 || config.Height != 440 || len(data) > 1<<20 {
+	if config.Width != 1000 || config.Height != 500 || len(data) > 1<<20 {
 		t.Fatalf("unexpected card: %dx%d, %d bytes", config.Width, config.Height, len(data))
 	}
 }

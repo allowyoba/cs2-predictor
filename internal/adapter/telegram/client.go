@@ -279,6 +279,9 @@ type apiEnvelope struct {
 // generic APIError without the underlying error text (see APIError's doc)
 // and is NOT retried, for the same reason.
 func (c *Client) Call(ctx context.Context, method string, payload any) (json.RawMessage, error) {
+	if raw, handled, err := prepareMediaPresentation(ctx, method, payload); handled || err != nil {
+		return raw, err
+	}
 	method, payload = prepareRich(ctx, method, payload)
 	method, payload, raw, handled, err := presentCall(ctx, method, payload)
 	if handled || err != nil {
@@ -329,7 +332,7 @@ func (c *Client) doCall(ctx context.Context, method string, payload any) (json.R
 		return nil, &APIError{Method: method, Message: "telegram token is not configured"}
 	}
 
-	body, err := json.Marshal(payload)
+	body, contentType, err := encodeCallPayload(payload)
 	if err != nil {
 		return nil, &APIError{Method: method, Message: fmt.Sprintf("encode %s payload failed", method)}
 	}
@@ -338,11 +341,11 @@ func (c *Client) doCall(ctx context.Context, method string, payload any) (json.R
 	defer cancel()
 
 	url := fmt.Sprintf("%s/bot%s/%s", c.config.BaseURL, c.config.Token, method)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
 	if err != nil {
 		return nil, &APIError{Method: method, Message: fmt.Sprintf("build %s request failed", method)}
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

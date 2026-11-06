@@ -181,6 +181,9 @@ func (r *ChatRepository) MigrateChatID(ctx context.Context, oldID, newID common.
 			_, err := ex.Exec(ctx, `DELETE FROM telegram_chat WHERE id = $1`, oldID.Value)
 			return err
 		}
+		if _, err := ex.Exec(ctx, `UPDATE message_widget SET target_chat_id=$2 WHERE source_chat_id=$1 AND target_chat_id=$1`, oldID.Value, newID.Value); err != nil {
+			return err
+		}
 		_, err := ex.Exec(ctx, `UPDATE telegram_chat SET id = $2 WHERE id = $1`, oldID.Value, newID.Value)
 		return err
 	})

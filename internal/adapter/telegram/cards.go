@@ -1,0 +1,238 @@
+package telegram
+
+import (
+	"context"
+	"cs2predictor/internal/domain/election"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"log/slog"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"cs2predictor/internal/domain/enrichment"
+	"cs2predictor/internal/platform/common"
+	"cs2predictor/internal/platform/matchcard"
+	"github.com/google/uuid"
+)
+
+type CardLogos interface {
+	FindLogo(context.Context, common.TeamID, enrichment.Source) (*enrichment.TeamLogo, error)
+}
+type CardManager struct {
+	Client   *Client
+	Switches common.NotifySwitchboard
+	Logos    CardLogos
+	Log      *slog.Logger
+}
+type cardIntentKey struct{}
+type cardIntent struct {
+	manager *CardManager
+	source  common.ChatID
+	scene   matchcard.Scene
+}
+
+func withCard(ctx context.Context, m *CardManager, source common.ChatID, scene matchcard.Scene) context.Context {
+	if m == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, cardIntentKey{}, &cardIntent{m, source, scene})
+}
+func prepareCard(ctx context.Context, method string, payload any) (json.RawMessage, bool, error) {
+	intent, _ := ctx.Value(cardIntentKey{}).(*cardIntent)
+	if intent == nil || (method != "sendMessage" && method != "editMessageText") {
+		return nil, false, nil
+	}
+	fields, ok := payload.(map[string]any)
+	if !ok {
+		return nil, false, nil
+	}
+	if surface := surfaceFrom(ctx); surface != nil {
+		if surface.menu == nil {
+			return nil, false, nil
+		}
+		return intent.manager.menu(ctx, intent.source, intent.scene, fields, surface)
+	}
+	return intent.manager.send(ctx, intent.source, intent.scene, fields)
+}
+func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matchcard.Scene, payload map[string]any) (json.RawMessage, bool, error) {
+	if m == nil || m.Switches == nil {
+		return nil, false, nil
+	}
+	on, err := m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatVisualCards))
+	if err != nil || !on {
+		return nil, err != nil, err
+	}
+	caption := plainCardText(stringValue(payload["text"]))
+	// Preserve the complete text rather than silently cutting off standings.
+	if utf8.RuneCountInString(caption) > 1000 {
+		return nil, false, nil
+	}
+	motion, err := m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatWidgetMotion))
+	if err != nil {
+		return nil, true, err
+	}
+	renderCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	media, err := matchcard.DefaultRenderer.Render(renderCtx, scene, motion)
+	if err != nil && motion {
+		media, err = matchcard.DefaultRenderer.Render(ctx, scene, false)
+	}
+	if err != nil {
+		m.Log.WarnContext(ctx, "card render unavailable, using text", "error", err)
+		return nil, false, nil
+	}
+	return m.sendMedia(ctx, media, caption, payload)
+}
+func (m *CardManager) sendMedia(ctx context.Context, media matchcard.Media, caption string, payload map[string]any) (json.RawMessage, bool, error) {
+	method, field := "sendPhoto", "photo"
+	if media.MIME == "image/gif" {
+		method, field = "sendAnimation", "animation"
+	}
+	fields := map[string]any{"chat_id": payload["chat_id"], field: inputFile{Name: media.Filename, Data: media.Data}, "caption": caption}
+	for _, key := range []string{"message_thread_id", "reply_parameters", "reply_markup", "disable_notification", "protect_content"} {
+		if value, ok := payload[key]; ok && value != nil {
+			fields[key] = value
+		}
+	}
+	raw, err := m.Client.Call(context.WithValue(ctx, cardIntentKey{}, (*cardIntent)(nil)), method, fields)
+	if err != nil {
+		var api *APIError
+		if errors.As(err, &api) && mediaRefused(api) {
+			return nil, false, nil
+		}
+	}
+	return raw, true, err
+}
+func stringValue(value any) string { s, _ := value.(string); return s }
+func (m *CardManager) logo(ctx context.Context, id string) matchcard.Logo {
+	if m == nil || m.Logos == nil {
+		return matchcard.Logo{}
+	}
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return matchcard.Logo{}
+	}
+	for _, source := range []enrichment.Source{"PANDASCORE", enrichment.SourceHLTV} {
+		cached, err := m.Logos.FindLogo(ctx, common.TeamID{Value: parsed}, source)
+		if err != nil || cached == nil {
+			continue
+		}
+		logo := matchcard.DecodeLogo(cached.Bytes, cached.IsLight)
+		if logo.Image != nil {
+			return logo
+		}
+	}
+	return matchcard.Logo{}
+}
+func matchResultCard(ctx context.Context, m *CardManager, n common.MatchResultNotification, locale common.LocaleCode) matchcard.Scene {
+	s := matchcard.Scene{Kind: "result", Header: n.EventName + " · " + n.Game, First: n.FirstTeam, Second: n.SecondTeam, Score: n.Score, Detail: n.Format, English: locale.Language() == "en", Footer: "Матч завершён"}
+	if s.English {
+		s.Footer = "Match finished"
+	}
+	if m != nil {
+		s.FirstLogo = m.logo(ctx, n.FirstSide.TeamID)
+		s.SecondLogo = m.logo(ctx, n.SecondSide.TeamID)
+		s.LogoVersion = s.FirstLogo.Key + ":" + s.SecondLogo.Key
+	}
+	sides := strings.FieldsFunc(n.Score, func(r rune) bool { return r == ':' || r == '-' })
+	if len(sides) == 2 {
+		a, e1 := strconv.Atoi(strings.TrimSpace(sides[0]))
+		b, e2 := strconv.Atoi(strings.TrimSpace(sides[1]))
+		if e1 == nil && e2 == nil {
+			if a > b {
+				s.Winner = 1
+			} else if b > a {
+				s.Winner = 2
+			}
+		}
+	}
+
+	return s
+}
+
+func electionCard(b election.Ballot, locale common.LocaleCode) matchcard.Scene {
+	english := locale.Language() == "en"
+	s := matchcard.Scene{Kind: "finalists", Year: b.Year, English: english, Header: fmt.Sprintf("Игрок года · %d", b.Year), Footer: "Финалисты чата", Detail: "Очки · точность · точные счета"}
+	if english {
+		s.Header = fmt.Sprintf("Player of the year · %d", b.Year)
+		s.Footer = "Chat finalists"
+		s.Detail = "Points · accuracy · exact scores"
+	}
+	for _, c := range b.Candidates {
+		s.Entries = append(s.Entries, matchcard.Entry{Name: c.Name, Points: c.Points, Correct: c.Correct, Predictions: c.Predictions, Exact: c.Exact})
+	}
+	if b.WinnerID != nil {
+		for _, c := range b.Candidates {
+			if c.UserID == *b.WinnerID {
+				s.Kind = "award"
+				s.First = c.Name
+				break
+			}
+		}
+		if s.Kind == "award" {
+			s.Header = "Достижение получено"
+			s.Footer = "Игрок года"
+			s.Detail = "Выбор участников чата"
+			if english {
+				s.Header = "Achievement unlocked"
+				s.Footer = "Player of the year"
+				s.Detail = "Chosen by the chat"
+			}
+		}
+	}
+	return s
+}
+
+func prepareMediaPresentation(ctx context.Context, method string, payload any) (json.RawMessage, bool, error) {
+	if raw, handled, err := prepareCard(ctx, method, payload); handled || err != nil {
+		return raw, handled, err
+	}
+	return prepareWidget(ctx, method, payload)
+}
+
+func (m *CardManager) menu(ctx context.Context, source common.ChatID, scene matchcard.Scene, payload map[string]any, surface *presentation) (json.RawMessage, bool, error) {
+	if m.Switches == nil {
+		return nil, false, nil
+	}
+	on, err := m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatVisualCards))
+	if err != nil || !on {
+		return nil, err != nil, err
+	}
+	media, err := matchcard.DefaultRenderer.Render(ctx, scene, false)
+	if err != nil {
+		return nil, false, nil
+	}
+	fields := make(map[string]any, len(payload)+3)
+	for key, value := range payload {
+		fields[key] = value
+	}
+	fields["image"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(media.Data)
+	fields["chat_context"] = source.Value
+	motion, err := m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatWidgetMotion))
+	if err != nil {
+		return nil, true, err
+	}
+	if motion {
+		if animation, err := matchcard.DefaultRenderer.Render(ctx, scene, true); err == nil {
+			fields["animation"] = "data:image/gif;base64," + base64.StdEncoding.EncodeToString(animation.Data)
+		}
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return nil, true, err
+	}
+	surface.menu.Messages = append(surface.menu.Messages, raw)
+	return json.RawMessage(`{"message_id":-1}`), true, nil
+}
+
+var cardTags = regexp.MustCompile(`<[^>]*>`)
+
+func plainCardText(text string) string {
+	return strings.TrimSpace(html.UnescapeString(cardTags.ReplaceAllString(text, "")))
+}
