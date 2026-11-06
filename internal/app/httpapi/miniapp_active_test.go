@@ -37,8 +37,10 @@ func TestMiniappActive_ShowsWhatIsStillRunningWithItsBroadcast(t *testing.T) {
 	now := time.Now()
 	soon := now.Add(2 * time.Hour)
 	started := now.Add(-30 * time.Minute)
+	message, topic := int64(42), int64(17)
 	active := &stubActive{active: []scoring.ActivePrediction{
 		{
+			ChatID: common.ChatID{Value: -1001234567890}, PollMessageID: &message, PollTopicID: &topic,
 			ChatTitle: "Прогнозы", Game: competition.GameCS2, EventName: "IEM",
 			ScheduledAt: &soon, ClosesAt: soon, FirstTeamName: "G2", SecondTeamName: "NAVI",
 			PredictedScore: competition.MatchScore{First: 2, Second: 0},
@@ -68,6 +70,9 @@ func TestMiniappActive_ShowsWhatIsStillRunningWithItsBroadcast(t *testing.T) {
 	}
 	if body.Entries[0].Stream != "https://twitch.tv/esl_csgo" {
 		t.Fatalf("expected the broadcast on the upcoming match, got %+v", body.Entries[0])
+	}
+	if body.Entries[0].PollURL != "https://t.me/c/1234567890/17/42" || body.Entries[1].PollURL != "" {
+		t.Fatalf("poll URLs: %+v", body.Entries)
 	}
 	if body.Entries[0].Live {
 		t.Fatal("a match two hours away is not under way")

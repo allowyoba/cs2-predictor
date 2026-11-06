@@ -3987,6 +3987,14 @@ func TestCompetitionRepository_TeamCrestsFromBothSources(t *testing.T) {
 	for _, team := range teams {
 		byName[team.Name] = team
 	}
+	named, err := catalog.NamedTeamsForGame(ctx, competition.GameCS2, []string{"vitality"})
+	if err != nil || len(named) != 1 || named[0].Name != "Vitality" {
+		t.Fatalf("named team lookup: %+v %v", named, err)
+	}
+	wrongGame, err := catalog.NamedTeamsForGame(ctx, competition.GameDota2, []string{"vitality"})
+	if err != nil || len(wrongGame) != 0 {
+		t.Fatalf("named lookup leaked another game: %+v %v", wrongGame, err)
+	}
 	vit, five := byName["Vitality"], byName["Qualifier Five"]
 	if vit.LogoURL != "https://cdn-api.pandascore.co/vitality.png" || vit.HLTVLogoURL != "https://img-cdn.hltv.org/vitality.png" {
 		t.Fatalf("expected both crests side by side, got %+v", vit)
@@ -4222,6 +4230,9 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 	}
 	var withStream, withoutStream int
 	for _, row := range rows {
+		if row.PollMessageID == nil || *row.PollMessageID <= 0 {
+			t.Fatalf("published poll message missing: %+v", row)
+		}
 		if row.PredictedScore.String() == "" {
 			t.Fatalf("a prediction without its call is not worth showing: %+v", row)
 		}

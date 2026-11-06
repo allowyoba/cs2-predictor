@@ -263,7 +263,11 @@ func run() error {
 	}
 
 	donations := &donation.Service{Store: pg.NewDonationRepository(pool), Gateway: telegramClient, Clock: clock}
+	electionRepo := pg.NewElectionRepository(pool)
+	electionGateway := &telegram.ElectionGateway{Client: telegramClient, Chats: chats, Texts: texts}
+	elections := &app.ElectionService{Chats: chats, Active: chats, Scoring: scoringRepo, Store: electionRepo, Switches: chats, Gateway: electionGateway, Clock: clock, Lock: clusterLock, Outbox: outbox, RunTx: runTx, Log: log}
 	updateHandler := &telegram.UpdateHandler{
+		Elections:          electionRepo,
 		Donations:          donations,
 		Crests:             crests,
 		MembershipObserver: adminAlerter,
@@ -351,6 +355,7 @@ func run() error {
 			telegram.NewEventRecapPublisher(telegramClient, chats, texts, metrics),
 			telegram.WithQuietHours(telegram.NewMonthlyDigestPublisher(telegramClient, chats, texts), chats, clock),
 			telegram.WithQuietHours(telegram.NewAnnualDigestPublisher(telegramClient, chats, texts), chats, clock),
+			telegram.WithQuietHours(electionGateway, chats, clock),
 			telegram.WithQuietHours(telegram.NewBigEventPublisher(telegramClient, chats, texts), chats, clock),
 			telegram.WithQuietHours(telegram.NewTargetCrossSellPublisher(telegramClient, chats, texts), chats, clock),
 			telegram.NewUnsubscribeConfirmationPublisher(telegramClient, chats, texts, metrics),
@@ -443,6 +448,7 @@ func run() error {
 		runBackground("roster-sync", cfg.WatchdogInterval, rosters.Dispatch)
 		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
+		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)
 		if cfg.EventEveLead >= 0 {
 			runBackground("event-eve", cfg.DigestCheckDelay, eve.Dispatch)
 		}
@@ -479,7 +485,7 @@ func run() error {
 		Logos:          enrichmentRepo,
 		MiniAppHistory: scoringRepo,
 		MiniAppActive:  scoringRepo,
-		MiniApp: httpapi.MiniAppDeps{BotSettings: chats,
+		MiniApp: httpapi.MiniAppDeps{BotSettings: chats, Elections: electionRepo, YearRanking: scoringRepo,
 			Locales: chats, Donations: donations, BotToken: cfg.Telegram.Token, Stats: scoringRepo, Access: chats, Names: chats, Prefs: chats,
 			Logos:     enrichmentRepo,
 			Operators: cfg.TeamMatchOperatorChatIDs, Clock: clock, Log: log,

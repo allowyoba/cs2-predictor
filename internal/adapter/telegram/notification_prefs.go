@@ -106,6 +106,8 @@ func chatNotifyLabelKey(kind common.ChatNotificationKind) string {
 		return "notify.chat.event_eve"
 	case common.ChatNotifyEventFinished:
 		return "notify.chat.event_finished"
+	case common.ChatPlayerYear:
+		return "notify.chat.player_of_year"
 	case common.ChatNotifyDigests:
 		return "notify.chat.digests"
 	case common.ChatHidePollResults:
@@ -133,9 +135,12 @@ func (h *UpdateHandler) chatNotificationsMenu(ctx context.Context, target replyT
 		return err
 	}
 
-	rows := make([][]InlineButton, 0, len(common.ChatNotificationKinds)+1)
+	rows := [][]InlineButton{{button(h.Texts.Get(presetLabel(common.NotificationPresetName(prefs)), locale), "settings:presets")}}
 	for _, kind := range common.ChatNotificationKinds {
-		rows = append(rows, h.switchRow(locale, chatNotifyLabelKey(kind), "settings:notify:"+string(kind), prefs[string(kind)]))
+		rows = append(rows, h.switchRow(locale, chatNotifyLabelKey(kind), "settings:notify:"+string(kind), common.ChatNotificationEnabled(prefs, kind)))
+	}
+	if h.Elections != nil {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("election.preview", locale, h.Clock.Now().Year()), "settings:year:")})
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, "menu:settings")})
 
@@ -152,7 +157,8 @@ func (h *UpdateHandler) toggleChatNotification(ctx context.Context, target reply
 	if err != nil {
 		return err
 	}
-	on, err := repo.NotifyEnabled(ctx, common.ScopeChat, chatID.Value, raw)
+	prefs, err := repo.NotifySettings(ctx, common.ScopeChat, chatID.Value)
+	on := common.ChatNotificationEnabled(prefs, kind)
 	if err != nil {
 		return err
 	}

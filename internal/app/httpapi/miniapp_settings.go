@@ -63,6 +63,7 @@ type personalSettingsDTO struct {
 
 // chatSettingsDTO is what a manager sets for one chat.
 type chatSettingsDTO struct {
+	NotifyPreset              string `json:"notify_preset"`
 	DefaultTopicID            *int64 `json:"default_topic_id"`
 	ID                        int64  `json:"id"`
 	Title                     string `json:"title"`
@@ -165,6 +166,11 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 		})
 	}
 	view.Notify = readSwitches(ctx, switches, common.ScopeChat, settings.ChatID.Value, chatNotifyKinds())
+	prefs := map[string]bool{}
+	for _, entry := range view.Notify {
+		prefs[entry.Kind] = entry.On
+	}
+	view.NotifyPreset = common.NotificationPresetName(prefs)
 	return view
 }
 
@@ -195,7 +201,11 @@ func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope 
 		}
 	}
 	for _, kind := range kinds {
-		out = append(out, switchDTO{Kind: kind, On: stored[kind]})
+		on := stored[kind]
+		if scope == common.ScopeChat {
+			on = common.ChatNotificationEnabled(stored, common.ChatNotificationKind(kind))
+		}
+		out = append(out, switchDTO{Kind: kind, On: on})
 	}
 	return out
 }

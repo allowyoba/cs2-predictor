@@ -172,6 +172,7 @@ var callbackRoutes = []callbackRoute{
 		return false, h.helpView(ctx, target, settings.Locale, "menu:main", cb.Message.Chat.Type == "private")
 	}},
 	{match: prefixed("stats:p:"), handle: routeStatsPage},
+	{match: prefixed("stats:f:"), handle: routeStatsPage},
 	{match: prefixed("stats:all"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		_, game := splitGame(data)
 		return false, h.renderLeaderboard(ctx, target, settings, scoring.AllTime().ForGame(game), "menu:stats", common.UserID{Value: cb.From.ID})
@@ -291,6 +292,18 @@ var callbackRoutes = []callbackRoute{
 		return h.setQuietHours(ctx, cb, target, settings, strings.TrimPrefix(data, "settings:quiet:"))
 	}},
 	{match: exact("settings:flags"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsFlags},
+	{match: prefixed("settings:year:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.electionView(ctx, target, settings, strings.TrimPrefix(data, "settings:year:"))
+	}},
+	{match: exact("settings:presets"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.notificationPresets(ctx, target, settings, "", false)
+	}},
+	{match: prefixed("settings:preset:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.notificationPresets(ctx, target, settings, strings.TrimPrefix(data, "settings:preset:"), false)
+	}},
+	{match: prefixed("settings:presetapply:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.notificationPresets(ctx, target, settings, strings.TrimPrefix(data, "settings:presetapply:"), true)
+	}},
 	{match: exact("settings:notify"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsNotify},
 	{match: prefixed("settings:notify:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsNotifyToggle},
 	{match: exact("settings:stream_language"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsStreamLanguage},
@@ -355,6 +368,10 @@ func routeEventsView(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, t
 // nested switch) so each kind's parsing stays independently readable and
 // under the complexity budget the rest of this file holds to.
 func routeStatsPage(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	ctx = context.WithValue(ctx, statsSampleKey{}, hasSample(data))
+	ctx = context.WithValue(ctx, statsFiltersKey{}, strings.HasPrefix(data, "stats:f:"))
+	data, order := splitOrder(data)
+	ctx = context.WithValue(ctx, statsOrderKey{}, order)
 	// The game filter rides as an optional trailing token on every stats
 	// callback, so it is taken off here once rather than threaded through
 	// each period's own fixed-length parsing.
