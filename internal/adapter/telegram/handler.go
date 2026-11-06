@@ -289,6 +289,9 @@ func (h *UpdateHandler) inTx(ctx context.Context, fn func(ctx context.Context) e
 // just did, so the bot may. Best-effort: it only informs who the
 // confirmation fan-out counts on.
 func (h *UpdateHandler) markDMReachable(ctx context.Context, userID common.UserID) {
+	if p := surfaceFrom(ctx); p != nil && p.menu != nil {
+		return
+	}
 	if err := h.Chats.SetDMReachable(ctx, userID, true); err != nil {
 		loggerFrom(ctx, h.Log).Warn("dm reachability record failed", "userId", userID.Value, "error", err)
 	}
@@ -480,6 +483,9 @@ func chatMemberPresent(member ChatMember) bool {
 
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
 func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
+	if msg.EphemeralMessageID != nil && msg.From != nil && msg.Chat.Type != "private" {
+		ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: msg.Chat.ID, userID: msg.From.ID, ephemeralID: msg.EphemeralMessageID})
+	}
 	if msg.Chat.Type == "private" {
 		return h.handlePrivateMessage(ctx, msg)
 	}

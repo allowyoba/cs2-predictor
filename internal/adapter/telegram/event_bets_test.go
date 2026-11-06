@@ -50,7 +50,7 @@ func TestRenderEventBets_ShowsOwnMatchesScopedToTheTournament(t *testing.T) {
 	if personal.betsChatID == nil || *personal.betsChatID != settings.ChatID {
 		t.Fatalf("expected UserBetsForEvent to be scoped to the chat, got %+v", personal.betsChatID)
 	}
-	body, _ := (*calls)[0]["text"].(string)
+	body := recordedText((*calls)[0])
 	if !strings.Contains(body, "Spirit") || !strings.Contains(body, "NAVI") {
 		t.Fatalf("expected the match to be rendered, got %q", body)
 	}
@@ -79,7 +79,7 @@ func TestRenderEventBets_ShowsAnotherParticipantsMatchesWithTheirName(t *testing
 	if err := handler.renderEventBets(context.Background(), target, settings, eventID, subject, "Другой участник", viewer, "stats:evpick:x:0"); err != nil {
 		t.Fatal(err)
 	}
-	body, _ := (*calls)[0]["text"].(string)
+	body := recordedText((*calls)[0])
 	if !strings.Contains(body, "Другой участник") {
 		t.Fatalf("expected the subject's name in the title, got %q", body)
 	}

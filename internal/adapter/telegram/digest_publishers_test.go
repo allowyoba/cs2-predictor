@@ -80,7 +80,7 @@ func TestMonthlyDigestPublisher_ShowsTheMonthAndYearBoardsWithTheirButtons(t *te
 	if len(calls) != 1 {
 		t.Fatalf("expected one message, got %d", len(calls))
 	}
-	text, _ := calls[0]["text"].(string)
+	text := recordedText(calls[0])
 	if !strings.Contains(text, "Мартовский") || !strings.Contains(text, "Годовой") {
 		t.Fatalf("expected both boards in the digest, got %q", text)
 	}
@@ -104,7 +104,7 @@ func TestMonthlyDigestPublisher_OmitsTheYearBoardWhenThereIsNone(t *testing.T) {
 		MonthStandings: []common.DigestStanding{digestRow("Мартовский", 30)},
 	})
 
-	text, _ := calls[0]["text"].(string)
+	text := recordedText(calls[0])
 	texts, err := LoadTexts()
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestAnnualDigestPublisher_SummarisesTheYearAndItsDecember(t *testing.T) {
 		Participants:      7, Predictions: 210,
 	})
 
-	text, _ := calls[0]["text"].(string)
+	text := recordedText(calls[0])
 	for _, want := range []string{"Декабрьский", "Годовой", "7", "210"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("expected %q in the annual digest, got %q", want, text)
@@ -151,7 +151,7 @@ func TestEventEvePublisher_ListsOpeningDayWithoutNavigation(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("expected one message, got %d", len(calls))
 	}
-	text, _ := calls[0]["text"].(string)
+	text := recordedText(calls[0])
 	for _, want := range []string{"IEM Katowice", "G2", "Vitality", "13:00", "Прошлый чемпион"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("expected %q in the eve nudge, got %q", want, text)

@@ -179,6 +179,7 @@ func run() error {
 		pollEnrichment.H2H = enrichmentRepo
 	}
 	pollGateway := telegram.NewPollGateway(telegramClient, catalog, chats, texts, log, pollEnrichment)
+	pollGateway.MediaBaseURL = cfg.MiniAppURL
 	pollGateway.StreamRecorder = predictionsRepo
 	// Team crests as custom emoji; stays empty, and names keep their
 	// flags, unless CREST_EMOJI_OWNER_ID is set.
@@ -483,7 +484,8 @@ func run() error {
 			Logos:     enrichmentRepo,
 			Operators: cfg.TeamMatchOperatorChatIDs, Clock: clock, Log: log,
 		},
-		MiniAppFacts:    scoringRepo,
+		MiniAppFacts: scoringRepo,
+		Menu:         updateHandler, MatchCards: catalog,
 		MiniAppSettings: chats, Switches: chats, MiniAppAuthz: authorization,
 		Version: version, Commit: commit, BuildTime: buildTime,
 		EnrichmentState: enrichmentRepo, EnrichmentSources: enrichmentSources,

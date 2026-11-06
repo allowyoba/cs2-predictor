@@ -125,7 +125,7 @@ func TestBigEventPublisher_SendsBadgedAnnouncementWithSubscribeButton(t *testing
 	if call["message_thread_id"] != float64(42) {
 		t.Fatalf("message_thread_id = %v, want 42", call["message_thread_id"])
 	}
-	text, _ := call["text"].(string)
+	text := recordedText(call)
 	if !strings.Contains(text, "🌟") {
 		t.Fatalf("expected the S-tier badge in text, got %q", text)
 	}
@@ -176,7 +176,7 @@ func TestBigEventPublisher_AutoSubscribedRendersUnsubscribeNotSubscribe(t *testi
 	}
 
 	call := (*calls)[0]
-	text, _ := call["text"].(string)
+	text := recordedText(call)
 	if !strings.Contains(text, "автоматически") {
 		t.Fatalf("expected the auto-subscribed text, got %q", text)
 	}

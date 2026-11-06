@@ -47,7 +47,7 @@ func TestGames_EnablingAnnouncesItInTheChat(t *testing.T) {
 	}
 	var announced bool
 	for _, c := range *calls {
-		text, _ := c["text"].(string)
+		text := recordedText(c)
 		if c["__method"] == "sendMessage" && strings.Contains(text, ru(t, "game.dota2")) &&
 			strings.Contains(text, strings.SplitN(ru(t, "games.enabled_announcement"), "{0}", 2)[0]) {
 			announced = true
@@ -137,7 +137,7 @@ func TestGames_DisablingWaitsForASecondManager(t *testing.T) {
 	}
 	var announced bool
 	for _, c := range *calls {
-		if text, _ := c["text"].(string); c["__method"] == "sendMessage" &&
+		if text := recordedText(c); c["__method"] == "sendMessage" &&
 			strings.Contains(text, strings.SplitN(ru(t, "games.disabled_announcement"), "{0}", 2)[0]) {
 			announced = true
 		}
@@ -239,10 +239,10 @@ func TestGames_RejectingADisableRequestUsesGameWording(t *testing.T) {
 	gameName := ru(t, "game.dota2")
 	var named bool
 	for _, c := range *calls {
-		if text, _ := c["text"].(string); strings.Contains(text, gameName) {
+		if text := recordedText(c); strings.Contains(text, gameName) {
 			named = true
 		}
-		if text, _ := c["text"].(string); strings.Contains(text, "<b></b>") {
+		if text := recordedText(c); strings.Contains(text, "<b></b>") {
 			t.Fatalf("the rejection left an empty name where the subject belongs: %q", text)
 		}
 	}

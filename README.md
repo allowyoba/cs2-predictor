@@ -128,8 +128,39 @@ Builds with Docker and a handful of shell scripts. Getting it onto a server is A
 The group management home offers tournaments and team/player follows as separate destinations.
 The personal cabinet puts app analytics near the bottom; Mini App support is a separate expandable item at the bottom of Profile.
 Private command hints contain personal shortcuts; operator tools stay in the role-gated system panel.
-Group members see the public shortcuts; Telegram admins additionally see group management commands.
+Group members see `/menu`, `/stats`, and `/help`; Telegram admins additionally see `/topic` and `/moderator`.
+Other group management actions are available through the menu; startup replaces scoped hints and removes legacy default hints.
 `/settings` opens personal preferences, while `/stats` opens results by period.
+
+Group notification settings offer **Pin polls until the match result**, off by default.
+The bot needs administrator permission to pin messages. New polls are pinned silently,
+stay pinned when voting closes, and are individually unpinned after result delivery or cancellation.
+Pin/unpin failures are logged without blocking polls or results. Disabling the option stops new pins;
+existing poll pins are still removed on results or cancellation. Enabling it applies to new polls.
+**Hide results until voting closes** and **Match card in polls** are separate opt-ins, both off by default.
+Cards use locally rendered tournament/team names and the public HTTPS origin from `MINIAPP_URL`.
+No additional configuration or migration is required when these options are unused.
+
+Telegram menus use ephemeral commands for `/menu` and `/help` in groups. The personal result button
+opens a private overlay; ephemeral screens and charts stay visible only to their recipient.
+Public result posts remain durable. Navigation from older public menus stays compatible.
+Leaderboards, match/tournament results and digests use native rich tables and expandable details.
+Dates use Telegram's native time entities with readable fallback text; prompts include a Back button.
+
+The Mini App's **Menu** tab runs the same personal, group-management and operator actions as the bot,
+with Telegram launch authentication and the existing permission guards. It renders screens in the app,
+without sending those screens to the user's DM or marking that DM reachable. Operator tools stay gated.
+Search replies retain their selected group across tabs. Moderator assignment, subscriptions, audit history,
+and tournament topic bindings are accessible here; topic bindings accept a topic ID (zero clears it).
+Personal name/timezone, quiet hours, publication timing and all chat notification switches are also
+editable directly in the native settings screen.
+The Mini App uses five main tabs, with history under Results and recent matches.
+Settings share the same controls, palette and spacing as analytics, and are grouped by task.
+Unsaved field drafts and expanded sections survive unrelated setting updates; writes are serialized.
+Forms validate timezone, topic IDs and quiet-hour pairs before sending, with inline errors and save feedback.
+Menu failures keep disabled actions disabled and retain the current view; tables scroll within their card.
+Back navigation, keyboard focus and the history filter dialog work without relying on Telegram's chrome.
+When access approval is enabled, users can request it inside the app; a denied decision cannot be re-requested.
 
 Match publication is deferred by default for existing and new groups. Turn off
 **Publish matches a day before the tournament** in group settings to restore immediate publication.

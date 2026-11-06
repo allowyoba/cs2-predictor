@@ -51,7 +51,7 @@ func TestUserTimezone_DefaultsToTheProductDefaultAndThenToTheirChoice(t *testing
 	}
 	// The picker re-renders with the choice marked, so the screen shows
 	// state as well as options.
-	last, _ := (*calls)[len(*calls)-1]["text"].(string)
+	last := recordedText((*calls)[len(*calls)-1])
 	if !strings.Contains(last, berlin) {
 		t.Fatalf("expected the picker to show the new zone, got %q", last)
 	}
@@ -86,7 +86,7 @@ func TestPrivateBets_RenderDatesInTheReadersOwnZone(t *testing.T) {
 	if err := h.userTimezoneView(context.Background(), sendTarget(common.ChatID{Value: 7}, nil), userID, common.LocaleRU); err != nil {
 		t.Fatal(err)
 	}
-	text, _ := (*calls)[len(*calls)-1]["text"].(string)
+	text := recordedText((*calls)[len(*calls)-1])
 	if !strings.Contains(text, "UTC") {
 		t.Fatalf("expected the reader's own zone on the screen, got %q", text)
 	}

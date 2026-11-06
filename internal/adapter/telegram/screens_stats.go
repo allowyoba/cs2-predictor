@@ -423,7 +423,12 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 		text = h.Texts.Get("stats.title", settings.Locale, escapeHTML(periodName)) + "\n\n" + body
 	}
 	text += "\n\n" + h.Texts.Get("stats.accuracy_note", settings.Locale)
-	return h.respond(ctx, target, text, h.leaderboardKeyboard(settings, period, backData, page, totalPages))
+	blocks := []any{richParagraph(settings.Title + " · " + periodName), leaderboardTable(h.Texts, settings.Locale, visible, viewer)}
+	if viewerIndex >= 0 && !viewerVisible {
+		blocks = append(blocks, richDetails(h.Texts.Get("stats.mine", settings.Locale), []any{richParagraph(h.Texts.Get("stats.you", settings.Locale, standings[viewerIndex].Rank, standings[viewerIndex].Points, "", "")), leaderboardTable(h.Texts, settings.Locale, standings[viewerIndex:viewerIndex+1])}))
+	}
+	blocks = append(blocks, richDetails(h.Texts.Get("menu.rules", settings.Locale), []any{richParagraph(h.Texts.Get("stats.accuracy_note", settings.Locale))}))
+	return h.respond(richContext(ctx, blocks), target, text, h.leaderboardKeyboard(settings, period, backData, page, totalPages))
 }
 
 func (h *UpdateHandler) periodName(ctx context.Context, settings chat.Settings, period scoring.StatsPeriod) (string, error) {

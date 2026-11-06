@@ -501,3 +501,29 @@ func TestCloseDueFinalizesUnsentDraft(t *testing.T) {
 		t.Fatal("draft remained open")
 	}
 }
+
+func TestCancelForMatch_CancelsClosedPollOnce(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	repo := newInMemoryRepo()
+	gateway := &stubGateway{}
+	svc := NewService(repo, gateway, common.FixedClock(now))
+	match := testMatch(now.Add(time.Hour))
+	poll, err := svc.Create(ctx, match, common.ChatID{Value: -1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CloseForRunningMatch(ctx, match.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.CancelForMatch(ctx, match.ID); err != nil || n != 1 {
+		t.Fatalf("cancel closed: count=%d err=%v", n, err)
+	}
+	if n, err := svc.CancelForMatch(ctx, match.ID); err != nil || n != 0 {
+		t.Fatalf("repeat cancel: count=%d err=%v", n, err)
+	}
+	got, _ := repo.FindPoll(ctx, poll.ID)
+	if got.Status != PollCancelled || gateway.cancelled != 1 {
+		t.Fatalf("status=%s cancellations=%d", got.Status, gateway.cancelled)
+	}
+}

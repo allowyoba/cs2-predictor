@@ -44,7 +44,7 @@ func TestOnboarding_GreetsAGroupTheMomentItIsAdded(t *testing.T) {
 	if len(*calls) == 0 {
 		t.Fatal("expected the bot to introduce itself")
 	}
-	text, _ := (*calls)[0]["text"].(string)
+	text := recordedText((*calls)[0])
 	if !strings.Contains(text, strings.SplitN(ru(t, "onboarding.welcome"), "<", 2)[0]) && !strings.Contains(text, "Привет") {
 		t.Fatalf("expected the welcome text, got %q", text)
 	}
@@ -105,7 +105,7 @@ func TestOnboarding_PointsAtATournamentAfterTheFirstGame(t *testing.T) {
 
 	var nudged bool
 	for _, c := range *calls {
-		if text, _ := c["text"].(string); strings.Contains(text, ru(t, "onboarding.pick_tournament")) {
+		if text := recordedText(c); strings.Contains(text, ru(t, "onboarding.pick_tournament")) {
 			nudged = true
 		}
 	}
@@ -139,7 +139,7 @@ func TestOnboarding_StaysQuietForAChatThatAlreadyFollowsATournament(t *testing.T
 	}
 
 	for _, c := range *calls {
-		if text, _ := c["text"].(string); strings.Contains(text, ru(t, "onboarding.pick_tournament")) {
+		if text := recordedText(c); strings.Contains(text, ru(t, "onboarding.pick_tournament")) {
 			t.Fatal("a chat past its first game must not be nudged again")
 		}
 	}

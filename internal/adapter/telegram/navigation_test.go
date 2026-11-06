@@ -92,7 +92,7 @@ func TestSettingsToggle_AnswersOnceViaToastNotTwice(t *testing.T) {
 		switch c["__method"] {
 		case "answerCallbackQuery":
 			answerCalls++
-			if text, _ := c["text"].(string); text == "" {
+			if text := recordedText(c); text == "" {
 				t.Fatalf("expected the toggle's answerCallbackQuery to carry a confirmation text, got empty")
 			}
 		case "editMessageText":

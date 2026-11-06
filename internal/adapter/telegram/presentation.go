@@ -1,0 +1,157 @@
+package telegram
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"cs2predictor/internal/platform/common"
+)
+
+type presentationKey struct{}
+type presentation struct {
+	chatID      int64
+	userID      int64
+	callbackID  string
+	ephemeralID *int64
+	menu        *common.MenuView
+	managedChat *common.ChatID
+}
+
+// Each request owns its surface; concurrent Telegram updates keep the live client.
+func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale common.LocaleCode, action common.MenuAction) (common.MenuView, error) {
+	view := common.MenuView{Messages: []json.RawMessage{}}
+	ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: userID.Value, userID: userID.Value, menu: &view})
+	user := User{ID: userID.Value, FirstName: userID.String()}
+	language := locale.Language()
+	user.LanguageCode = &language
+	if action.ChatID != nil {
+		id := common.ChatID{Value: *action.ChatID}
+		if err := h.requireManager(ctx, id, userID); err != nil {
+			return view, err
+		}
+		surfaceFrom(ctx).managedChat = &id
+		ctx = withCallbackScope(ctx, chatScope(id))
+	}
+	target := sendTarget(common.ChatID(userID), nil)
+	var err error
+	switch {
+	case action.TopicID != nil:
+		err = h.menuTopic(ctx, userID, action)
+	case action.Callback != "":
+		cb := CallbackQuery{ID: "miniapp", From: user, Message: &Message{MessageID: -1, Chat: Chat{ID: userID.Value, Type: "private"}}, Data: &action.Callback}
+		err = h.handlePrivateCallback(ctx, &cb)
+	case action.Text != "":
+		msg := Message{MessageID: -1, Chat: Chat{ID: userID.Value, Type: "private"}, From: &user, Text: &action.Text}
+		if action.Prompt != "" {
+			prompt := stripHTML(action.Prompt)
+			msg.ReplyToMessage = &Message{Text: &prompt}
+		}
+		err = h.handlePrivateMessage(ctx, &msg)
+	default:
+		err = h.startLanding(ctx, target, userID, locale)
+	}
+	return view, err
+}
+
+func surfaceFrom(ctx context.Context) *presentation {
+	p, _ := ctx.Value(presentationKey{}).(*presentation)
+	return p
+}
+
+// presentCall captures only the current person's UI, never another recipient's message.
+func presentCall(ctx context.Context, method string, payload any) (string, any, json.RawMessage, bool, error) {
+	p := surfaceFrom(ctx)
+	if p == nil {
+		return method, payload, nil, false, nil
+	}
+	m, ok := payload.(map[string]any)
+	if !ok {
+		return method, payload, nil, false, nil
+	}
+	if p.menu != nil && method == "answerCallbackQuery" {
+		raw, err := json.Marshal(m)
+		p.menu.Messages = append(p.menu.Messages, raw)
+		return method, payload, json.RawMessage(`true`), true, err
+	}
+	if chatIDFromPayload(payload) != p.chatID {
+		return method, payload, nil, false, nil
+	}
+	if method != "sendMessage" && method != "editMessageText" && method != "sendRichMessage" && method != "deleteMessage" && method != "editMessageReplyMarkup" {
+		return method, payload, nil, false, nil
+	}
+	copyPayload := make(map[string]any, len(m)+2)
+	for k, v := range m {
+		copyPayload[k] = v
+	}
+	if p.menu != nil {
+		if scope := callbackScopeFrom(ctx); scope.chatID != nil {
+			copyPayload["chat_context"] = scope.chatID.Value
+		}
+		raw, err := json.Marshal(copyPayload)
+		if method != "deleteMessage" {
+			p.menu.Messages = append(p.menu.Messages, raw)
+		}
+		return method, payload, json.RawMessage(`{"message_id":-1}`), true, err
+	}
+	return ephemeralCall(p, method, copyPayload)
+}
+
+func ephemeralCall(p *presentation, method string, payload map[string]any) (string, any, json.RawMessage, bool, error) {
+	delete(payload, "message_id")
+	if method == "deleteMessage" {
+		if p.ephemeralID == nil {
+			return method, payload, json.RawMessage(`true`), true, nil
+		}
+		method = "deleteEphemeralMessage"
+	}
+	if p.ephemeralID != nil && (strings.HasPrefix(method, "edit") || method == "deleteEphemeralMessage") {
+		switch method {
+		case "editMessageReplyMarkup":
+			method = "editEphemeralMessageReplyMarkup"
+		case "editMessageText":
+			method = "editEphemeralMessageText"
+		}
+		payload["receiver_user_id"], payload["ephemeral_message_id"] = p.userID, *p.ephemeralID
+		return method, payload, nil, false, nil
+	}
+	if strings.HasPrefix(method, "edit") {
+		method = "sendMessage"
+		if _, ok := payload["rich_message"]; ok {
+			method = "sendRichMessage"
+		}
+	}
+	params := map[string]any{"receiver_user_id": p.userID}
+	if p.callbackID != "" {
+		params["callback_query_id"] = p.callbackID
+		params["replace_callback_query_message"] = p.ephemeralID == nil
+	}
+	payload["ephemeral_message_parameters"] = params
+	if p.ephemeralID != nil {
+		payload["reply_parameters"] = map[string]any{"ephemeral_message_id": *p.ephemeralID}
+	}
+	return method, payload, nil, false, nil
+}
+
+func photoSurfaceFields(ctx context.Context, chatID int64) map[string]any {
+	p := surfaceFrom(ctx)
+	if p == nil || p.menu != nil || p.chatID != chatID {
+		return nil
+	}
+	fields := map[string]any{"ephemeral_message_parameters": map[string]any{"receiver_user_id": p.userID}}
+	params := fields["ephemeral_message_parameters"].(map[string]any)
+	if p.callbackID != "" {
+		params["callback_query_id"] = p.callbackID
+	}
+	if p.ephemeralID != nil {
+		fields["reply_parameters"] = map[string]any{"ephemeral_message_id": *p.ephemeralID}
+	}
+	return fields
+}
+
+func promptPresentation(ctx context.Context, cb *CallbackQuery) context.Context {
+	if surfaceFrom(ctx) != nil || cb == nil || cb.Message == nil || cb.Message.Chat.Type == "private" {
+		return ctx
+	}
+	return context.WithValue(ctx, presentationKey{}, &presentation{chatID: cb.Message.Chat.ID, userID: cb.From.ID, callbackID: cb.ID, ephemeralID: cb.Message.EphemeralMessageID})
+}
