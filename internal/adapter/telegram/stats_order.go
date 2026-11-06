@@ -103,7 +103,7 @@ func sortedLeaderboardTable(texts *Texts, locale common.LocaleCode, rows []scori
 		case scoring.OrderPredictions:
 			metric = strconv.Itoa(s.Predictions)
 		}
-		cells = append(cells, []string{strconv.Itoa(s.Rank), name, metric, strconv.Itoa(s.Points), statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)})
+		cells = append(cells, []string{strconv.Itoa(s.Rank), name, metric, strconv.Itoa(s.Points), tableBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)})
 	}
 	return richTable([]string{texts.Get("stats.position", locale), texts.Get("rich.participant", locale), texts.Get(orderLabel(order), locale), texts.Get("rich.points", locale), "🎯 / ✅ / ❌"}, cells)
 }

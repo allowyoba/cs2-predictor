@@ -39,7 +39,7 @@ func TestModernPollOptionsAreOptIn(t *testing.T) {
 				t.Fatalf("media: %v", payload)
 			}
 			if on {
-				if got := media.(map[string]any)["media"]; got != "https://example.org/api/miniapp/v1/matches/"+matchID.Value.String()+"/card" {
+				if got := media.(map[string]any)["media"]; got != "https://example.org/api/miniapp/v1/matches/"+matchID.Value.String()+"/card?tz=Europe%2FMoscow&v=3" {
 					t.Fatalf("media URL %v", got)
 				}
 			}

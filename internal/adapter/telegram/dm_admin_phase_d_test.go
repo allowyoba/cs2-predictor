@@ -149,8 +149,8 @@ func TestMatchResultPublisher_RendersPredictionBreakdown(t *testing.T) {
 	}
 
 	text := recordedText((*calls)[0])
-	if !strings.Contains(text, "(2-3-3)") {
-		t.Fatalf("expected the prediction breakdown (2-3-3) in the message, got %q", text)
+	if !strings.Contains(text, "2 / 3 / 3") {
+		t.Fatalf("expected the prediction breakdown 2 / 3 / 3 in the message, got %q", text)
 	}
 }
 
@@ -182,8 +182,8 @@ func TestEventFinishedPublisher_RendersPredictionBreakdown(t *testing.T) {
 	}
 
 	text := recordedText((*calls)[0])
-	if !strings.Contains(text, "(4-2-4)") {
-		t.Fatalf("expected the prediction breakdown (4-2-4) in the message, got %q", text)
+	if !strings.Contains(text, "4 / 2 / 4") {
+		t.Fatalf("expected the prediction breakdown 4 / 2 / 4 in the message, got %q", text)
 	}
 }
 

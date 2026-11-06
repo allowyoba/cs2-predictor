@@ -74,7 +74,25 @@
   ansible.builtin.command:
     argv:
       - curl
-      - --fail
+      - --silent
+      - --show-error
+      - -X
+      - POST
+      - "https://api.telegram.org/bot{{ register_webhook_env.TELEGRAM_BOT_TOKEN }}/setWebhook"
+      - -d
+      - "url=https://{{ register_webhook_env.CADDY_DOMAIN }}/telegram/webhook"
+      - -d
+      - "secret_token={{ register_webhook_env.TELEGRAM_WEBHOOK_SECRET }}"
+      - -d
+      - 'allowed_updates=["message","callback_query","widget_query","shared_widget_query","poll","poll_answer","my_chat_member","pre_checkout_query"]'
+  register: register_webhook_result
+  changed_when: true
+  no_log: true
+
+- name: Retry without experimental update types on older Bot API
+  ansible.builtin.command:
+    argv:
+      - curl
       - --silent
       - --show-error
       - -X
@@ -86,12 +104,18 @@
       - "secret_token={{ register_webhook_env.TELEGRAM_WEBHOOK_SECRET }}"
       - -d
       - 'allowed_updates=["message","callback_query","poll","poll_answer","my_chat_member","pre_checkout_query"]'
-  register: register_webhook_result
+  when:
+    - not ((register_webhook_result.stdout | from_json).ok | default(false))
+    - (register_webhook_result.stdout | from_json).error_code | default(0) == 400
+    - "'update' in ((register_webhook_result.stdout | from_json).description | default('') | lower)"
+  register: register_webhook_legacy_result
   changed_when: true
   no_log: true
 
 - name: Assert Telegram accepted the registration
   no_log: true
   ansible.builtin.assert:
-    that: (register_webhook_result.stdout | from_json).ok | default(false)
+    that: >-
+      (register_webhook_result.stdout | from_json).ok | default(false)
+      or ((register_webhook_legacy_result.stdout | default('{}') | from_json).ok | default(false))
     fail_msg: "Telegram did not accept setWebhook (response withheld: may echo the bot token)."

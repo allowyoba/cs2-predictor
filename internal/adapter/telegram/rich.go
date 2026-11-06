@@ -51,7 +51,7 @@ func notificationTable(texts *Texts, locale common.LocaleCode, standings []commo
 		if s.PointsDelta != 0 {
 			points += fmt.Sprintf(" (%+d)", s.PointsDelta)
 		}
-		rows = append(rows, []string{strings.TrimSpace(strconv.Itoa(s.Rank) + " " + movementIndicator(s.Rank, s.PreviousRank, texts, locale)), s.DisplayName, points, statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)})
+		rows = append(rows, []string{strings.TrimSpace(strconv.Itoa(s.Rank) + " " + movementIndicator(s.Rank, s.PreviousRank, texts, locale)), s.DisplayName, points, tableBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)})
 	}
 	return richTable(standingHeaders(texts, locale), rows)
 }
@@ -65,7 +65,7 @@ func leaderboardTable(texts *Texts, locale common.LocaleCode, standings []scorin
 		if medals := medalSummary(s); medals != "" {
 			name += " · " + medals
 		}
-		rows = append(rows, []string{strings.TrimSpace(strconv.Itoa(s.Rank) + " " + standingMovement(s)), name, strconv.Itoa(s.Points), statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions) + fmt.Sprintf(" · %d%%", s.AccuracyPercent())})
+		rows = append(rows, []string{strings.TrimSpace(strconv.Itoa(s.Rank) + " " + standingMovement(s)), name, strconv.Itoa(s.Points), tableBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions) + fmt.Sprintf(" · %d%%", s.AccuracyPercent())})
 	}
 	return richTable(standingHeaders(texts, locale), rows)
 }
@@ -148,4 +148,8 @@ func richPlain(parts []any) string {
 		}
 	}
 	return b.String()
+}
+
+func tableBreakdown(exact, correct, total int) string {
+	return fmt.Sprintf("%d / %d / %d", exact, correct-exact, total-correct)
 }

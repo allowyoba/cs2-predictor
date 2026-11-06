@@ -1,0 +1,27 @@
+<!doctype html><style>
+body{margin:0;padding:12px 12px max(14px,env(safe-area-inset-bottom));color:var(--tg-theme-text-color);font:14px system-ui}h3{font-size:16px;margin:0 0 8px}button{padding:7px;margin:2px;border-radius:8px;font-size:12px}.tools{display:flex;flex-wrap:wrap;gap:2px}.row{position:relative;padding:9px 0;border-bottom:1px solid var(--tg-theme-hint-color);min-height:64px}.meta{font-size:12px;color:var(--tg-theme-hint-color);margin-top:4px}.bar{height:3px;background:var(--tg-theme-button-color);margin-top:5px;transform-origin:left}.move{animation:arrive .65s ease-out}.fill{animation:fill .6s ease-out}.flash{animation:flash .7s ease-out}@keyframes arrive{from{transform:translateY(var(--dy));opacity:1}to{transform:translateY(0);opacity:1}}@keyframes fill{from{transform:scaleX(0)}to{transform:scaleX(1)}}@keyframes flash{from{opacity:.3}to{opacity:1}}@media(prefers-reduced-motion:reduce){.move,.fill,.flash{animation:none}}
+</style><h3 id="head"></h3><div class="tools" id="panels"></div><div class="tools" id="sort"></div><div id="rows"></div><div class="tools" id="nav"></div><div class="meta" id="status"></div><script>
+const W=window.TelegramWidget,$=id=>document.getElementById(id),RU=navigator.language.startsWith('ru');
+const T=RU?['Очки','Точность','Медали','Прогнозы','Назад','Далее','Мои результаты','Повторить','Откройте исходное сообщение','Не удалось загрузить. Попробуйте ещё раз.','Показать движение','Открыть','Без анимации','Обновить','Нет результатов']:['Points','Accuracy','Medals','Predictions','Back','Next','My results','Retry','Open the original message','Could not load. Please retry.','Replay movement','Open','No motion','Refresh','No results'];
+let s={},busy=false,played=false,motion=true;
+try{motion=localStorage.getItem('motion')!=='off'}catch(e){}
+function node(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
+function btn(root,text,fn){const b=node('button',text);b.onclick=fn;b.disabled=busy;root.append(b)}
+function query(offset,sort,panel){if(busy||!W)return;busy=true;$('status').textContent='…';draw(false);const data=s.k+'|'+offset+'|'+sort+'|'+panel;
+W.request(data).then(answer=>{busy=false;if(!answer.result){draw(false);$('status').textContent=T[8];return}let next;try{next=JSON.parse(answer.result)}catch(e){draw(false);$('status').textContent=T[9];return}if(next.e){draw(false);$('status').textContent=next.e;return}s=next;draw(s.c!=='result')},()=>{busy=false;draw(false);$('status').textContent=T[9]})}
+function draw(animate){$('head').textContent=s.h||T[8];for(const id of ['panels','sort','rows','nav'])$(id).replaceChildren();if(!s.k)return;
+(s.t||[]).forEach((title,i)=>btn($('panels'),(s.i===i?'✓ ':'')+title,()=>query(0,s.s,i)));
+if((s.c==='leaderboard'||s.c==='result')&&s.i===0){['p','a','m','n'].forEach((order,i)=>btn($('sort'),(s.s===order?'✓ ':'')+T[i],()=>query(0,order,s.i)))}
+(s.r||[]).forEach(r=>{const row=node('div');row.className='row';const rank=r[7]&&r[7]!==r[1]?r[7]+' → '+r[1]:r[1];const title=node('strong',(rank?rank+'. ':'')+r[0]);row.append(title);
+const meta=node('div');meta.className='meta';meta.textContent=r[2]+' ⭐ · '+r[3]+'/'+r[4]+' ✓ · '+r[5]+' 🎯 · '+r[6]+' 🏅';if(r[2]||r[4]||r[6])row.append(meta);
+if(r[9]){const note=node('div',r[9]);note.className='meta';row.append(note)}
+const delta=r[7]?r[7]-r[1]:0;if(delta){row.append(node('span',(delta>0?' ↑':' ↓')+Math.abs(delta)))}
+if(animate&&s.a&&motion&&delta){row.style.setProperty('--dy',Math.max(-130,Math.min(130,delta*64))+'px');row.className+=' move'}
+if(r[4]){const bar=node('div');bar.className='bar';bar.style.width=Math.round(r[3]/r[4]*100)+'%';row.append(bar)}
+if(/^https:\/\//.test(r[8]))btn(row,T[11],()=>/^https:\/\/t\.me\//.test(r[8])?W.openTelegramLink(r[8]):W.openLink(r[8]));$('rows').append(row)});
+if(s.c==='personal')btn($('nav'),T[4],()=>query(0,'p',0));if(!s.r?.length)$('rows').append(node('p',T[14]));if(s.p>0)btn($('nav'),T[4],()=>query(Math.max(0,s.p-3),s.s,s.i));if(s.p+3<s.n)btn($('nav'),T[5],()=>query(s.p+3,s.s,s.i));
+btn($('nav'),T[13],()=>query(s.p,s.s,s.i));btn($('nav'),T[6],()=>query(0,'mine',s.i));if(s.a&&s.c==='result')btn($('nav'),T[10],()=>draw(true));if(s.a)btn($('nav'),T[12]+(motion?'':' ✓'),()=>{motion=!motion;try{localStorage.setItem('motion',motion?'on':'off')}catch(e){}draw(false)});
+$('status').textContent=(s.n?s.p+1:0)+'–'+Math.min(s.p+3,s.n)+' / '+s.n}
+function initial(){try{s=JSON.parse(W.chatData||'{}')}catch(e){s={}}let seen=false;try{seen=localStorage.getItem('played')==='1'}catch(e){}draw(!seen);if(!seen)try{localStorage.setItem('played','1')}catch(e){}if(W.ready)W.ready()}
+if(W){W.onEvent('chatDataChanged',initial);initial()}else $('head').textContent=T[8];
+</script>

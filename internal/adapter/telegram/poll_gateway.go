@@ -298,7 +298,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	if err := g.pollOptions(ctx, poll, payload); err != nil {
 		return prediction.SentPoll{}, err
 	}
-	result, err := g.client.Call(ctx, "sendPoll", payload)
+	result, err := callPoll(ctx, g.client, payload)
 	if err != nil {
 		var apiErr *APIError
 		if !errors.As(err, &apiErr) || poll.TopicID == nil || !apiErr.IsTopicUnavailable() {
@@ -309,7 +309,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		}
 		usedTopic = nil
 		delete(payload, "message_thread_id")
-		result, err = g.client.Call(ctx, "sendPoll", payload)
+		result, err = callPoll(ctx, g.client, payload)
 		if err != nil {
 			return prediction.SentPoll{}, err
 		}

@@ -19,6 +19,7 @@ import (
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
+	"cs2predictor/internal/platform/widget"
 )
 
 var (
@@ -371,9 +372,11 @@ func (p *TargetCrossSellPublisher) Publish(ctx context.Context, message common.O
 // MatchResultPublisher publishes the "telegram.match-result" outbox event
 // type.
 type MatchResultPublisher struct {
-	client *Client
-	chats  chat.Repository
-	texts  *Texts
+	Cards   *CardManager
+	Widgets *WidgetManager
+	client  *Client
+	chats   chat.Repository
+	texts   *Texts
 	// botUsername mirrors UpdateHandler.BotUsername — resolved once at
 	// startup via getMe, used to hand the personal "my rank" view off to a
 	// DM instead of posting it in the group. Empty falls back to the old
@@ -488,6 +491,24 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 		}
 		blocks = append(blocks, richDetails(p.texts.Get("rich.maps", locale), details))
 	}
+	rowsForWidget := []widget.Row{}
+	for _, row := range n.Standings {
+		rowsForWidget = append(rowsForWidget, widget.Row{UserID: row.UserID, Name: row.DisplayName, Rank: row.Rank, PreviousRank: row.PreviousRank, Points: row.Points, Correct: row.CorrectPredictions, Predictions: row.Predictions, Exact: row.ExactPredictions, Note: fmt.Sprintf("%+d", row.PointsDelta)})
+	}
+	panels := []widget.Panel{{Title: p.texts.Get("rich.participant", locale), Rows: rowsForWidget}}
+	if len(n.MapScores) > 0 {
+		maps := []widget.Row{}
+		for _, score := range n.MapScores {
+			maps = append(maps, widget.Row{Name: score})
+		}
+		panels = append(panels, widget.Panel{Title: p.texts.Get("rich.maps", locale), Rows: maps})
+	}
+	periodForWidget := scoring.AllTime()
+	if id, parseErr := uuid.Parse(n.EventID); parseErr == nil {
+		periodForWidget = scoring.ForEvent(common.EventID{Value: id})
+	}
+	ctx = withWidget(ctx, p.Widgets, common.ChatID{Value: n.ChatID}, widget.View{Kind: "result", Title: stripHTML(title), Locale: string(locale), Period: periodForWidget, Panels: panels})
+	ctx = withCard(ctx, p.Cards, common.ChatID{Value: n.ChatID}, matchResultCard(ctx, p.Cards, n, locale))
 	if err := sendToChat(richContext(ctx, blocks), p.client, p.chats, msgPayload); err != nil {
 		return err
 	}

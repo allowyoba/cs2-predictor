@@ -11,6 +11,7 @@ import (
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
+	"cs2predictor/internal/platform/widget"
 )
 
 // The leaderboard screens: period pickers, the standings themselves, and
@@ -403,6 +404,7 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 		}
 		standings = filtered
 	}
+	widgetStandings := append([]scoring.UserStanding(nil), standings...)
 	standings = scoring.OrderStandings(standings, order)
 	page := 0
 	if len(pageOpt) > 0 && pageOpt[0] > 0 {
@@ -478,6 +480,7 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 		viewerPage = viewerIndex / leaderboardPageSize
 	}
 	filtersOpen, _ := ctx.Value(statsFiltersKey{}).(bool)
+	ctx = withWidget(ctx, h.Widgets, settings.ChatID, widget.View{MinPredictions: map[bool]int{true: 20, false: 0}[minSample], Kind: "leaderboard", Title: settings.Title + " · " + periodName, Locale: string(settings.Locale), Period: period, Order: map[scoring.StandingOrder]string{scoring.OrderPoints: "p", scoring.OrderAccuracy: "a", scoring.OrderMedals: "m", scoring.OrderPredictions: "n"}[order], Panels: []widget.Panel{{Title: h.Texts.Get("rich.participant", settings.Locale), Rows: standingWidgetRows(widgetStandings)}}})
 	return h.respond(richContext(ctx, blocks), target, text, h.leaderboardKeyboard(settings, period, backData, page, totalPages, order, minSample, filtersOpen, viewerPage))
 }
 
