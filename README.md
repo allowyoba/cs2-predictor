@@ -1,5 +1,7 @@
 # CS2 Predictor
 
+Telegram: [@cybersport_predictor_bot](https://t.me/cybersport_predictor_bot).
+
 *[Читать по-русски](README.ru.md)*
 
 A Telegram bot that runs **non-anonymous** match-outcome prediction polls for CS2 and Dota 2 in group chats — everyone in the
@@ -377,3 +379,33 @@ tour; that one's the reference manual.
 `GET /api/miniapp/v1/teams?game=<cs2|dota2>&logos=<provider|hltv>` returns the game's teams with their crests,
 collected by the match sync (PandaScore, every game) and the weekly ranking fetch (HLTV, Counter-Strike). Carries
 no personal data, so it's cacheable and needs no `initData` handshake. Image URLs point to the bot’s local cache — see [team logos](docs/miniapp/TEAM_LOGOS.md).
+
+### Player of the Year
+
+Each chat's `player_of_year` switch is **enabled by default**; an explicit off
+choice is preserved. Managers can change it in the bot's notification settings
+or Mini App and preview the current/previous year's candidates and rules.
+Disabling stops new first-round votes; an ongoing election, including its runoff,
+still finishes.
+
+The previous calendar year's ranking uses the chat timezone and requires 50
+settled predictions across 3 tournaments. Its percentile score combines points
+(35%), correct-outcome rate (30%), exact-score rate (20%) and podiums per
+participated tournament (15%). Both prediction rates use a 20-prediction prior at
+the chat-wide average. Equal scores use points, exact predictions, then a stable
+SHA-256 lottery keyed by chat/year/user; repeated previews cannot change the draw.
+
+Finalists are frozen January 2–7, starting at 12:00 on January 2 in the chat's
+local time. Fewer than three eligible players means no poll. Three finalists
+enter an anonymous, single-choice native Telegram poll with hidden results and
+shuffled options, silently pinned where the bot has permission. The poll runs
+72 hours. A tie starts a 24-hour runoff; no votes or a second tie means no award.
+The unique winner receives a permanent “Player of the Year · YYYY” badge for
+that chat, visible in the bot and Mini App. The result and award commit atomically
+with their outbox notification. Closing updates are stored in Telegram update
+order, so older deliveries cannot overwrite the final tally.
+
+**Rollout:** after deploying this feature, run the existing **Register webhook**
+workflow once. It adds `poll` to `allowed_updates` without dropping pending
+updates. This is required for authoritative results from automatically closed
+anonymous polls. No new environment variables are required.

@@ -11,6 +11,7 @@ import (
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/election"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
@@ -72,6 +73,8 @@ type MiniAppLocales interface {
 // MiniAppDeps supplies the authenticated Mini App endpoints. Optional ports keep
 // their defaults; missing authentication dependencies disable personal endpoints.
 type MiniAppDeps struct {
+	YearRanking scoring.Repository
+	Elections   election.Store
 	BotSettings common.BotSettings
 	Locales     MiniAppLocales
 	Donations   MiniAppDonation

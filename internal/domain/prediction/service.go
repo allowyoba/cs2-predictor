@@ -377,3 +377,15 @@ func (s *Service) observeEnsure(start time.Time, created *bool, resultErr *error
 	}
 	s.observe("poll_ensure", result, start, count)
 }
+
+// PublishedPoll returns the message backing a match in this chat, if sent.
+func (s *Service) PublishedPoll(ctx context.Context, matchID common.MatchID, chatID common.ChatID) (*Poll, error) {
+	poll, err := s.repo.FindByMatchAndChat(ctx, matchID, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if poll == nil || poll.TelegramMessageID == nil || poll.Status == PollCancelled {
+		return nil, nil
+	}
+	return poll, nil
+}

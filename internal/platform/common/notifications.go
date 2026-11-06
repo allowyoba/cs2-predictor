@@ -26,6 +26,7 @@ type ChatNotificationKind string
 const (
 	// ChatNotifyDigests covers the monthly and annual leaderboard posts.
 	ChatNotifyDigests ChatNotificationKind = "digests"
+	ChatPlayerYear    ChatNotificationKind = "player_of_year"
 	// ChatNotifyEventFinished is the tournament's closing recap with its
 	// final standings and nominations.
 	ChatNotifyEventFinished ChatNotificationKind = "event_finished"
@@ -58,6 +59,7 @@ var ChatNotificationKinds = []ChatNotificationKind{
 	ChatNotifyEventEve,
 	ChatNotifyEventFinished,
 	ChatNotifyDigests,
+	ChatPlayerYear,
 	ChatNotifyStreams,
 	ChatPinPolls,
 	ChatHidePollResults,
@@ -137,4 +139,12 @@ func OperatorAlertEnabled(prefs map[string]bool, kind AdminAlertKind) bool {
 		return on
 	}
 	return kind == AdminAlertChatMembership
+}
+
+// ChatNotificationEnabled applies defaults without overwriting an explicit choice.
+func ChatNotificationEnabled(prefs map[string]bool, kind ChatNotificationKind) bool {
+	if on, exists := prefs[string(kind)]; exists {
+		return on
+	}
+	return kind == ChatPlayerYear
 }

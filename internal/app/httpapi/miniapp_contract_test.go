@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cs2predictor/internal/domain/election"
 	"encoding/json"
 	"os"
 	"regexp"
@@ -99,7 +100,7 @@ func sampleActive() activeEntryDTO {
 	starts := time.Now()
 	return activeEntryDTO{
 		Game: "CS2", Event: "IEM", Chat: "Прогнозы", First: "G2", Second: "NAVI",
-		Predicted: "2:0", StartsAt: &starts, ClosesAt: starts, Stream: "https://example.invalid", Live: true,
+		Predicted: "2:0", StartsAt: &starts, ClosesAt: starts, Stream: "https://example.invalid", Live: true, PollURL: "https://t.me/c/123/42",
 	}
 }
 
@@ -159,6 +160,11 @@ func sampleSegments() segmentsDTO {
 func TestMiniappContract_ThePageOnlyReadsFieldsTheAPIEmits(t *testing.T) {
 	script := appScript(t)
 	emitted := jsonKeys(t, sampleDashboard())
+	deadline := time.Now()
+	winner := int64(42)
+	for key := range jsonKeys(t, electionViewDTO{Year: 2026, Chat: "Chat", Stage: "voting", Candidates: []election.Candidate{{UserID: 42, Name: "Member", Score: 90}}, PredictionsNeeded: 10, TournamentsNeeded: 1, Eligible: true, Deadline: &deadline, PollURL: "https://t.me/c/1/1", WinnerID: &winner, Counts: []int{2}}) {
+		emitted[key] = true
+	}
 	for key := range jsonKeys(t, sampleHistory()) {
 		emitted[key] = true
 	}

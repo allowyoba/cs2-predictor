@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -120,7 +121,13 @@ func teamsHandler(catalog TeamCatalog, logos MiniAppLogos) http.Handler {
 			limit = min(parsed, miniappTeamsLimit)
 		}
 
-		teams, err := catalog.TeamsForGame(r.Context(), game, limit)
+		names, err := requestedTeamNames(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		teams, err := lookupTeams(r.Context(), catalog, game, limit, names)
 		if err != nil {
 			http.Error(w, "team lookup failed", http.StatusInternalServerError)
 			return
@@ -168,4 +175,31 @@ func parseGame(raw string) (competition.GameCode, bool) {
 		}
 	}
 	return "", false
+}
+
+func lookupTeams(ctx context.Context, catalog TeamCatalog, game competition.GameCode, limit int, names []string) ([]competition.Team, error) {
+	if len(names) == 0 {
+		return catalog.TeamsForGame(ctx, game, limit)
+	}
+	named, ok := catalog.(interface {
+		NamedTeamsForGame(context.Context, competition.GameCode, []string) ([]competition.Team, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("named team lookup unavailable")
+	}
+	return named.NamedTeamsForGame(ctx, game, names)
+}
+
+func requestedTeamNames(r *http.Request) ([]string, error) {
+	names := r.URL.Query()["name"]
+	if len(names) > miniappTeamsLimit {
+		return nil, fmt.Errorf("too many team names")
+	}
+	for i, name := range names {
+		names[i] = strings.ToLower(strings.TrimSpace(name))
+		if len(name) > 300 || names[i] == "" {
+			return nil, fmt.Errorf("invalid team name")
+		}
+	}
+	return names, nil
 }

@@ -24,6 +24,7 @@ func (r *ScoringRepository) ActivePredictions(ctx context.Context, userID common
 		SELECT c.id, c.title, COALESCE(c.stream_language, ''), c.locale,
 		       g.code, e.name,
 		       m.scheduled_at, p.closes_at,
+ CASE WHEN p.status <> 'CANCELLED' THEN p.telegram_message_id END, p.topic_id, (p.status='OPEN' AND p.closes_at>now()),
 		       COALESCE(t1.name, ''), COALESCE(t2.name, ''),
 		       po.first_score, po.second_score,
 		       (SELECT jsonb_agg(jsonb_build_object('url', ms.url, 'language', ms.language,
@@ -66,6 +67,7 @@ func (r *ScoringRepository) ActivePredictions(ctx context.Context, userID common
 		var streamsRaw []byte
 		if err := rows.Scan(&row.ChatID.Value, &row.ChatTitle, &streamLanguage, &locale,
 			&row.Game, &row.EventName, &row.ScheduledAt, &row.ClosesAt,
+			&row.PollMessageID, &row.PollTopicID, &row.VotingOpen,
 			&row.FirstTeamName, &row.SecondTeamName,
 			&predictedFirst, &predictedSecond, &streamsRaw); err != nil {
 			return nil, err

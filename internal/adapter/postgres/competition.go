@@ -241,6 +241,14 @@ func (r *CompetitionRepository) FindEvent(ctx context.Context, id common.EventID
 // space. A team that has never appeared in a match still sorts in, just
 // last — it is in the catalogue for a reason.
 func (r *CompetitionRepository) TeamsForGame(ctx context.Context, game competition.GameCode, limit int) ([]competition.Team, error) {
+	return r.teamsForGame(ctx, game, limit, nil)
+}
+
+func (r *CompetitionRepository) NamedTeamsForGame(ctx context.Context, game competition.GameCode, names []string) ([]competition.Team, error) {
+	return r.teamsForGame(ctx, game, min(len(names), 100), names)
+}
+
+func (r *CompetitionRepository) teamsForGame(ctx context.Context, game competition.GameCode, limit int, names []string) ([]competition.Team, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT t.id, t.name, t.external_id, COALESCE(t.location, ''),
 		       COALESCE(t.logo_url, ''), COALESCE(t.hltv_logo_url, ''), COALESCE(t.hltv_location, '')
@@ -252,9 +260,9 @@ func (r *CompetitionRepository) TeamsForGame(ctx context.Context, game competiti
 		        JOIN esport_match m ON m.id = mt.match_id
 		       WHERE mt.team_id = t.id
 		  ) seen ON true
-		 WHERE g.code = $1
+		 WHERE g.code = $1 AND (COALESCE(cardinality($3::text[]),0)=0 OR lower(t.name)=ANY($3::text[]))
 		 ORDER BY seen.last_seen DESC NULLS LAST, t.name ASC
-		 LIMIT $2`, string(game), limit)
+		 LIMIT $2`, string(game), limit, names)
 	if err != nil {
 		return nil, err
 	}

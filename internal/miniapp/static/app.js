@@ -127,16 +127,20 @@
    */
   async function loadLogos(game) {
     if (!game || logos.has(game)) return;
+    const source = logoSource;
     logos.set(game, new Map());
     try {
-      const body = await fetchJSON(`/api/miniapp/v1/teams?game=${encodeURIComponent(game)}&logos=${logoSource}`);
+      const body = await fetchJSON(`/api/miniapp/v1/teams?game=${encodeURIComponent(game)}&logos=${source}`);
+      if (source !== logoSource) return;
       const byName = logos.get(game);
       for (const team of body.teams || []) {
         if (!team.name || !team.logo) continue;
         byName.set(team.name.toLowerCase(), team.logo);
-        if (team.chip) chips.set(team.name.toLowerCase(), team.chip);
+        if (team.chip) chips.set(game + ':' + team.name.toLowerCase(), team.chip);
       }
+      refreshTeamMarks(game);
     } catch (error) {
+      if (source === logoSource && !logos.get(game)?.size) logos.delete(game);
       console.warn('team crests unavailable, falling back to initials', error);
     }
   }
@@ -150,11 +154,52 @@
     const key = teamName.toLowerCase();
     const own = logos.get(game)?.get(key);
     if (own) return own;
+    if (game) return '';
     for (const byName of logos.values()) {
       const found = byName.get(key);
       if (found) return found;
     }
     return '';
+  }
+
+  const namedLogoRequests = new Set();
+  const pendingLogoNames = new Map();
+  let logoFlushTimer;
+  function refreshTeamMarks(game) {
+    for (const mark of document.querySelectorAll('[data-crest-game]')) {
+      if (mark.dataset.crestGame === game && logoFor(game, mark.dataset.crestName)) {
+        mark.replaceWith(teamMark(game, mark.dataset.crestName));
+      }
+    }
+  }
+  function queueTeamLogo(game, name) {
+    const key = logoSource + ':' + game + ':' + name.toLowerCase();
+    if (namedLogoRequests.has(key)) return;
+    namedLogoRequests.add(key);
+    if (!pendingLogoNames.has(game)) pendingLogoNames.set(game, []);
+    pendingLogoNames.get(game).push({name, key});
+    if (!logoFlushTimer) logoFlushTimer = setTimeout(flushTeamLogos, 0);
+  }
+  async function flushTeamLogos() {
+    logoFlushTimer = null;
+    const batches = [...pendingLogoNames]; pendingLogoNames.clear();
+    for (const [game, entries] of batches) {
+      for (let i = 0; i < entries.length; i += 100) {
+        const batch = entries.slice(i, i + 100); const source = logoSource;
+        const query = new URLSearchParams({game, logos: source});
+        for (const entry of batch) query.append('name', entry.name);
+        try {
+          const body = await fetchJSON('/api/miniapp/v1/teams?' + query);
+          if (source !== logoSource) continue;
+          if (!logos.has(game)) logos.set(game, new Map());
+          for (const team of body.teams || []) {
+            if (team.name && team.logo) logos.get(game).set(team.name.toLowerCase(), team.logo);
+            if (team.chip) chips.set(game + ':' + team.name.toLowerCase(), team.chip);
+          }
+          refreshTeamMarks(game);
+        } catch (_) { for (const entry of batch) namedLogoRequests.delete(entry.key); }
+      }
+    }
   }
 
   /** initialsOf is the fallback mark: the first letters of a team's words. */
@@ -181,6 +226,7 @@
    */
   function teamMark(game, name) {
     const wrap = el('span', 'team-logo');
+    wrap.dataset.crestGame = game; wrap.dataset.crestName = name;
     const initials = el('b', null, initialsOf(name));
     const url = logoFor(game, name);
     if (url) {
@@ -196,7 +242,7 @@
         img.remove();
         settle(false);
       });
-      const chip = chips.get(name?.toLowerCase?.() || '');
+      const chip = chips.get(game + ':' + (name?.toLowerCase?.() || ''));
       if (chip) wrap.classList.add('chip-' + chip);
       wrap.append(img);
       // Set last: a cached image can fire load before the handler exists.
@@ -205,7 +251,18 @@
       if (img.complete && img.naturalWidth > 0) settle(true);
     }
     wrap.append(initials);
+    if (!url && game && name) queueTeamLogo(game, name);
     return wrap;
+  }
+
+  function scoreDetails(entry) {
+    const details = el('details', 'score-details');
+    details.append(el('summary', null, t('ui.score_details')));
+    details.append(el('p', null, t('ui.score_explanation', entry.predicted || '—', entry.actual || '—', entry.points ?? 0)));
+    const reasonKey = {exact:'ui.score_reason_exact',correct:'ui.score_reason_correct',wrong:'ui.score_reason_wrong'}[resultOf(entry)];
+    details.append(el('p', 'field-hint', t(reasonKey)));
+    if (entry.chats > 1) details.append(el('p', 'field-hint', t('ui.score_multiple', entry.chats)));
+    return details;
   }
 
   function matchRow(entry) {
@@ -224,6 +281,7 @@
     result.append(el('strong', null, entry.actual),
       el('span', null, RESULT_TEXT[resultOf(entry)]));
     row.append(main, result);
+    const details = scoreDetails(entry); main.append(details);
     return row;
   }
 
@@ -294,6 +352,7 @@
     // Applied before any crest is fetched: asking for the wrong source and
     // correcting it afterwards would be two requests and a visible flicker.
     if (data.user?.logo_source === 'hltv' || data.user?.logo_source === 'provider') {
+      if (logoSource !== data.user.logo_source) {logos.clear(); chips.clear(); namedLogoRequests.clear();}
       logoSource = data.user.logo_source;
     }
     const summary = data.summary || {};
@@ -321,6 +380,7 @@
       : t('ui.not_enough_data'));
     renderGameRail(data.games || []);
     renderAnalytics(data);
+    loadYearAwards();
     renderAchievements(data);
     renderProfile(data);
   }
@@ -1058,7 +1118,10 @@
       root.replaceChildren(emptyLine(t('ui.no_predictions_waiting_for_a_result_answer_a_poll_to_add_one')));
       return;
     }
-    root.replaceChildren(...entries.map(activeRow));
+    const groups = [entries.filter((e) => e.voting_open && !e.live), entries.filter((e) => !e.voting_open && !e.live), entries.filter((e) => e.live)];
+    const nodes = [];
+    groups.forEach((items, i) => { if (items.length) nodes.push(el('h3', 'date-label', t(['ui.voting_open','ui.starting_soon','ui.match_live'][i])), ...items.map(activeRow)); });
+    root.replaceChildren(...nodes);
   }
 
   function activeRow(entry) {
@@ -1076,6 +1139,18 @@
 
     const side = el('div', 'match-result pending');
     side.append(el('strong', null, entry.predicted), el('span', null, t('ui.your_prediction')));
+    if (entry.poll_url) {
+      const poll = el('a', 'stream-link', t(entry.voting_open ? 'ui.vote' : 'ui.open_poll'));
+      poll.href = entry.poll_url;
+      poll.target = '_blank';
+      poll.rel = 'noopener noreferrer';
+      poll.addEventListener('click', (event) => {
+        if (window.Telegram?.WebApp?.openTelegramLink) {
+          event.preventDefault(); window.Telegram.WebApp.openTelegramLink(entry.poll_url);
+        }
+      });
+      side.append(poll);
+    }
     // The broadcast, when there is one: the single most useful thing to
     // offer somebody looking at a match they have money on.
     if (entry.stream) {
@@ -1217,14 +1292,64 @@
     };
   }
 
+  async function renderYearElection() {
+    const root = document.querySelector('#yearElection'); if (!root) return;
+    if (!annualChats.length) {root.replaceChildren(emptyLine(t('ui.year_no_chats')));return;}
+    if (!annualChats.some((chat)=>String(chat.id)===String(annualChat))) annualChat=annualChats[0].id;
+    const controls=el('div','year-controls');
+    const group=el('select'); group.setAttribute('aria-label', t('ui.chat'));
+    for (const chat of annualChats) {const option=el('option',null,chat.title);option.value=chat.id;option.selected=String(chat.id)===String(annualChat);group.append(option);}
+    const year=el('select');year.setAttribute('aria-label',t('ui.year_label'));
+    for (const value of [new Date().getFullYear(),new Date().getFullYear()-1]) {const option=el('option',null,String(value));option.value=value;option.selected=value===annualYear;year.append(option);}
+    group.addEventListener('change',()=>{annualChat=group.value;void renderYearElection();});
+    year.addEventListener('change',()=>{annualYear=Number(year.value);void renderYearElection();});controls.append(group,year);
+    const body=el('div');body.append(emptyLine(t('ui.loading_menu')));root.replaceChildren(controls,body);
+    const revision=++annualRevision;
+    try {
+      const data=await fetchJSON('/api/miniapp/v1/me/year-election?chat='+encodeURIComponent(annualChat)+'&year='+annualYear,{signed:true});
+      if (revision!==annualRevision) return;
+      const stageKeys={qualifying:'ui.year_stage_qualifying',prepared:'ui.year_stage_prepared',voting:'ui.year_stage_voting',runoff:'ui.year_stage_runoff',winner:'ui.year_stage_winner',no_winner:'ui.year_stage_no_winner',insufficient:'ui.year_stage_insufficient',closing:'ui.year_stage_closing',disabled:'ui.year_stage_disabled'};
+      body.replaceChildren(el('h3',null,t(stageKeys[data.stage] || stageKeys.qualifying)),el('p','field-hint',t('ui.year_rules')));
+      if (data.stage==='qualifying') body.append(el('p',null,data.eligible?t('ui.year_eligible'):t('ui.year_remaining',data.predictions_needed,data.tournaments_needed)));
+      for (let i=0;i<(data.candidates||[]).length;i++) {const candidate=data.candidates[i];const winner=candidate.user_id===data.winner_id;body.append(el('p',winner?'year-winner':'', (winner?'🏆 ':'')+candidate.name+' · '+Math.round(candidate.score)+'/100'+(data.counts?.[i]!==undefined?' · '+t('ui.year_votes',data.counts[i]):'')));}
+      if (data.deadline&&!['winner','no_winner','insufficient'].includes(data.stage)) body.append(el('p','field-hint',t('ui.year_deadline',new Date(data.deadline).toLocaleString(i18n.tag))));
+      if (data.poll_url) {const link=el('a','wide-link',t(['voting','runoff'].includes(data.stage)?'ui.vote':'ui.view_results'));link.href=data.poll_url;link.target='_blank';link.rel='noopener noreferrer';body.append(link);}
+    } catch (error) {if(revision===annualRevision)body.replaceChildren(failedLine(describeFailure(error,t('ui.player_of_year')),renderYearElection));}
+  }
+
+  let annualChats = [];
+ let annualYear = new Date().getFullYear();
+ let annualChat = null;
+ let annualRevision = 0;
+  let yearAwards = [];
+  let yearAwardsLoaded = false;
+  let yearAwardsBusy = false;
+  let yearAwardsError = false;
+  async function loadYearAwards() {
+    if (yearAwardsLoaded || yearAwardsBusy) return;
+    yearAwardsBusy = true;
+    try {
+      yearAwards = await fetchJSON('/api/miniapp/v1/me/year-awards', {signed: true});
+      yearAwardsLoaded = true;
+      yearAwardsError = false;
+    } catch (_) {
+      yearAwardsError = true;
+    } finally {
+      yearAwardsBusy = false;
+      if (dashboard) renderAchievements(dashboard);
+    }
+  }
+
   function achievementsFor(data) {
     const inputs = achievementInputs(data);
-    return ACHIEVEMENTS.map((item) => ({
+    return yearAwards.map((award) => ({
+      title: t('ui.year_award', award.year), rule: award.chat_title + ' · ' + t('ui.year_votes', award.votes || 0), goal: 1, value: 1, url: award.poll_url,
+    })).concat(ACHIEVEMENTS.map((item) => ({
       title: item.title,
       rule: item.rule,
       goal: item.goal,
       value: Math.max(0, item.of(inputs) || 0),
-    }));
+    })));
   }
 
   /**
@@ -1268,7 +1393,7 @@
       summaryTile(percentText(Math.round((earned / items.length) * 100)), t('ui.in_the_catalogue')),
     );
 
-    list.replaceChildren(...items.map((item) => {
+    const cards = items.map((item) => {
       const done = item.value >= item.goal;
       const card = el('article', 'achievement-card' + (done ? ' earned' : ''));
       card.append(el('div', 'achievement-medal', done ? '✓' : `${Math.min(item.value, item.goal)}`));
@@ -1282,9 +1407,15 @@
       fill.style.width = `${Math.min(100, Math.round((item.value / item.goal) * 100))}%`;
       bar.append(fill);
       body.append(head, el('p', null, item.rule), bar);
+      if (item.url) {const link=el('a','stream-link',t('ui.view_results'));link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';body.append(link);}
       card.append(body);
-      return card;
-    }));
+      return {card, done, item};
+    });
+    const earnedCards = cards.filter((c) => c.done);
+    const goals = cards.filter((c) => !c.done).sort((a,b) => b.item.value/b.item.goal - a.item.value/a.item.goal);
+    list.replaceChildren(el('h3', 'date-label', t('ui.earned')), ...earnedCards.map((c) => c.card),
+      el('h3', 'date-label', t('ui.next_goals')), ...goals.map((c) => c.card));
+    if (yearAwardsError) list.prepend(failedLine(t('ui.year_awards_failed'), loadYearAwards));
   }
 
   function summaryTile(value, label) {
@@ -1571,7 +1702,7 @@
     const foot = el('div', 'history-foot');
     const where = entry.chats > 1 ? t('ui.and_more', entry.chat, entry.chats - 1) : entry.chat || '';
     foot.append(el('span', null, entry.event || ''), el('span', null, where));
-    card.append(status, matchup, foot);
+    card.append(status, matchup, foot, scoreDetails(entry));
     return card;
   }
 
@@ -1676,6 +1807,7 @@
   }
 
   function renderChatRail(chats) {
+ annualChats=chats.filter((chat)=>Number(chat.id)<0); renderYearElection();
     const rail = document.querySelector('#chatRail');
     const row = document.querySelector('#chatRailRow');
     if (!rail || !row) return;
@@ -2157,6 +2289,7 @@
     get pin_polls() { return t('ui.pin_polls'); },
     get hide_poll_results() { return t('ui.hide_poll_results'); },
     get poll_media() { return t('ui.poll_media'); },
+ get player_of_year() { return t('ui.player_of_year'); },
     get milestones() { return t('ui.milestones'); },
     get target_cross_sell() { return t('ui.cross_sell'); },
   };
@@ -2276,12 +2409,22 @@
       const control = switchRow(entry, (on) => patch({ notify: { kind: entry.kind, on } }));
       (pollKinds.has(entry.kind) ? pollControls : notifications).push(control);
     }
+    const presetKeys={minimal:'ui.preset_minimal',basic:'ui.preset_basic',all:'ui.preset_all',custom:'ui.preset_custom'};
+    const presets = el('button', 'wide-link', t('ui.notification_presets')+' · '+t(presetKeys[chat.notify_preset] || presetKeys.custom));
+    presets.addEventListener('click', () => { void loadMenu({chat_id:Number(chat.id), callback:'settings:presets'}); showScreen('menu', {deeper:true}); });
+    const yearPreview = el('div');
+    const yearButton = el('button', 'wide-link', t('ui.year_preview'));
+    yearButton.addEventListener('click', () => {
+      void loadMenu({chat_id: Number(chat.id), callback: 'settings:year:'});
+      showScreen('menu', {deeper: true});
+    });
+    yearPreview.append(yearButton, el('p', 'field-hint', t('ui.year_hint')));
     const advanced = [topic];
     if (hasCS2(chat)) advanced.unshift(choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'), () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }), t('ui.other_games_always_use_the_match_provider')));
     card.append(
       settingsSection(t('ui.poll_settings'), [topTier, publication, leaderboard, ...pollControls, el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
       settingsSection(t('ui.game_settings'), gameControls, chat.id + ':games', false),
-      settingsSection(t('ui.notification_settings'), notifications, chat.id + ':notify', false),
+      settingsSection(t('ui.notification_settings'), [presets, ...notifications, yearPreview], chat.id + ':notify', false),
       settingsSection(t('ui.language_time'), [language, stream, zone, quietSetting(chat, patch)], chat.id + ':time', false),
       settingsSection(t('ui.advanced_settings'), advanced, chat.id + ':advanced', false),
     );

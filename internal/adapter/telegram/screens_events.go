@@ -11,6 +11,7 @@ import (
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
+	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 )
@@ -552,6 +553,18 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 		return err
 	}
 	upcoming := h.nearestUpcoming(settings, matches, events, game == "", loc)
+	if h.Predictions != nil {
+		for i := range upcoming {
+			poll, err := h.Predictions.PublishedPoll(ctx, upcoming[i].match.ID, settings.ChatID)
+			if err != nil {
+				return err
+			}
+			if poll != nil {
+				upcoming[i].votingOpen = poll.Status == prediction.PollOpen && h.Clock.Now().Before(poll.ClosesAt)
+				upcoming[i].pollURL = common.TelegramMessageURL(poll.ChatID.Value, poll.TelegramMessageID, poll.TopicID)
+			}
+		}
+	}
 
 	body, rows := h.upcomingBody(target, settings, upcoming, len(events), loc)
 	title := h.Texts.Get("upcoming.title", settings.Locale)
@@ -647,7 +660,9 @@ func (h *UpdateHandler) upcomingBody(target replyTarget, settings chat.Settings,
 const upcomingMatchLimit = 10
 
 type upcomingMatch struct {
-	eventName string
+	pollURL    string
+	votingOpen bool
+	eventName  string
 	// when is already in the chat's timezone: every heading and time on
 	// this screen is local, and converting once keeps day boundaries and
 	// clock times from disagreeing.
@@ -662,6 +677,30 @@ type upcomingMatch struct {
 // renderUpcomingGroups groups the next ten chronological matches by event
 // identity, preserving the order of each event's earliest match.
 func (h *UpdateHandler) renderUpcomingGroups(upcoming []upcomingMatch, settings chat.Settings, now time.Time) string {
+	groups := [][]upcomingMatch{{}, {}, {}}
+	for _, item := range upcoming {
+		index := 1
+		if item.votingOpen {
+			index = 0
+		} else if item.match.Status == competition.MatchRunning {
+			index = 2
+		}
+		groups[index] = append(groups[index], item)
+	}
+	if len(groups[0]) == 0 && len(groups[2]) == 0 {
+		return h.renderUpcomingEvents(upcoming, settings, now)
+	}
+	var blocks []string
+	for i, items := range groups {
+		if len(items) == 0 {
+			continue
+		}
+		key := []string{"upcoming.voting", "upcoming.soon", "upcoming.live"}[i]
+		blocks = append(blocks, bold(h.Texts.Get(key, settings.Locale))+"\n\n"+h.renderUpcomingEvents(items, settings, now))
+	}
+	return strings.Join(blocks, "\n\n")
+}
+func (h *UpdateHandler) renderUpcomingEvents(upcoming []upcomingMatch, settings chat.Settings, now time.Time) string {
 	locale := settings.Locale
 	var eventOrder []common.EventID
 	byEvent := make(map[common.EventID][]upcomingMatch)
@@ -717,6 +756,9 @@ func (h *UpdateHandler) upcomingMatchLines(item upcomingMatch, settings chat.Set
 		}
 	}
 	lines := match + "\n  " + escapeHTML(meta)
+	if item.pollURL != "" {
+		lines += "\n  <a href=\"" + escapeHTML(item.pollURL) + "\">" + h.Texts.Get(ternary(item.votingOpen, "upcoming.vote", "upcoming.poll"), locale) + "</a>"
+	}
 	preferred := settings.StreamLocale()
 	if stream, ok := item.match.StreamFor(preferred); ok {
 		lines += "\n  " + streamLine(h.Texts, locale, preferred, stream)

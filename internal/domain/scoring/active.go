@@ -17,10 +17,13 @@ import (
 
 // ActivePrediction is one vote on a match still to come.
 type ActivePrediction struct {
-	ChatID    common.ChatID
-	ChatTitle string
-	Game      competition.GameCode
-	EventName string
+	PollMessageID *int64
+	VotingOpen    bool
+	PollTopicID   *int64
+	ChatID        common.ChatID
+	ChatTitle     string
+	Game          competition.GameCode
+	EventName     string
 	// ScheduledAt is nil for a match whose time the provider hasn't
 	// published yet — a real state, not a missing value, and one the
 	// screen says out loud rather than guessing at.
