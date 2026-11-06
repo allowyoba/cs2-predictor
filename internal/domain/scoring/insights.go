@@ -97,6 +97,7 @@ func SplitByChat(predictions []UserPrediction, now time.Time) []ChatInsights {
 
 // TeamAccuracy is how well someone reads one particular team.
 type TeamAccuracy struct {
+	Game        competition.GameCode
 	TeamID      common.TeamID
 	TeamName    string
 	Correct     int
@@ -267,7 +268,7 @@ func TeamAccuracyOf(ordered []UserPrediction) []TeamAccuracy {
 		}
 		entry, ok := totals[p.TeamID]
 		if !ok {
-			entry = &TeamAccuracy{TeamID: p.TeamID, TeamName: p.TeamName}
+			entry = &TeamAccuracy{TeamID: p.TeamID, TeamName: p.TeamName, Game: p.Game}
 			totals[p.TeamID] = entry
 		}
 		entry.Predictions++
