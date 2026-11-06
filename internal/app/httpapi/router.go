@@ -115,6 +115,8 @@ func NewRouter(deps RouterDeps) http.Handler {
 	miniappTeams := instrument("miniapp_teams", teamsHandler(deps.Teams, deps.Logos))
 	mux.Handle("GET /api/miniapp/v1/teams", miniappTeams)
 	mux.Handle("GET /api/miniapp/v1/matches/{id}/card", matchCardHandler(deps.MatchCards))
+	mux.Handle("GET /api/miniapp/v1/me/year-election", electionViewHandler(deps.MiniApp, deps.MiniAppActive))
+	mux.Handle("GET /api/miniapp/v1/me/year-awards", yearAwardsHandler(deps.MiniApp))
 	mux.Handle("POST /api/miniapp/v1/me/menu", menuHandler(deps.MiniApp, deps.Menu))
 	mux.Handle("GET /api/miniapp/v1/games/{code}/logo", instrument("miniapp_game_logo", gameLogoHandler(deps.Logos)))
 	mux.Handle("GET /api/miniapp/v1/teams/{id}/logo", instrument("miniapp_logo", logoHandler(deps.Logos)))

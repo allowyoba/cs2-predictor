@@ -36,6 +36,15 @@ func (h *UpdateHandler) achievementsView(ctx context.Context, target replyTarget
 	}
 
 	lines := []string{bold(h.Texts.Get("achievements.title", locale))}
+	if h.Elections != nil {
+		awards, err := h.Elections.Awards(ctx, userID.Value)
+		if err != nil {
+			return err
+		}
+		for _, award := range awards {
+			lines = append(lines, h.Texts.Get("election.award", locale, award.Year, escapeHTML(award.ChatTitle)))
+		}
+	}
 	if personal, ok := h.Scoring.(scoring.PersonalRepository); ok {
 		stats, err := personal.UserStats(ctx, userID, scoring.AllTime())
 		if err != nil {

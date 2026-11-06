@@ -112,7 +112,7 @@ func TestPrivateStatsMenu_OffersNotifications(t *testing.T) {
 
 // The chat's own switchboard: the same rule as the DM one, for the room
 // rather than for a person.
-func TestChatNotifications_DefaultToOffAndToggleIndependently(t *testing.T) {
+func TestChatNotifications_DefaultsAndToggleIndependently(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server)
@@ -133,8 +133,12 @@ func TestChatNotifications_DefaultToOffAndToggleIndependently(t *testing.T) {
 	}
 	for _, kind := range common.ChatNotificationKinds {
 		label := allButtonLabels(*calls)["settings:notify:"+string(kind)]
-		if !strings.HasPrefix(label, "❌ ") {
-			t.Fatalf("%s switch reads as on before anybody asked: %q", kind, label)
+		prefix := "❌ "
+		if kind == common.ChatPlayerYear {
+			prefix = "✅ "
+		}
+		if !strings.HasPrefix(label, prefix) {
+			t.Fatalf("%s unexpected default: %q", kind, label)
 		}
 	}
 
@@ -157,7 +161,7 @@ func TestChatNotifications_DefaultToOffAndToggleIndependently(t *testing.T) {
 	afterToggle := allButtonLabels([]map[string]any{(*calls)[len(*calls)-1]})
 	for _, kind := range common.ChatNotificationKinds {
 		label := afterToggle["settings:notify:"+string(kind)]
-		if kind == common.ChatNotifyDigests {
+		if kind == common.ChatNotifyDigests || kind == common.ChatPlayerYear {
 			if !strings.HasPrefix(label, "✅ ") {
 				t.Fatalf("digests switch does not read as on: %q", label)
 			}
@@ -288,5 +292,29 @@ func TestMembershipAlertTogglePersistsExplicitOptOut(t *testing.T) {
 		if on, exists := prefs[string(common.AdminAlertChatMembership)]; !exists || on != expected {
 			t.Fatalf("wrong saved preference: %v", prefs)
 		}
+	}
+}
+
+func TestPlayerYearCanBeDisabledFromDefault(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	ctx := context.Background()
+	id := common.ChatID{Value: -4242}
+	if _, err := chats.Save(ctx, chat.Settings{ChatID: id, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.toggleChatNotification(ctx, replyTarget{chatID: common.ChatID{Value: 42}}, id, common.LocaleRU, string(common.ChatPlayerYear)); err != nil {
+		t.Fatal(err)
+	}
+	prefs, err := chats.NotifySettings(ctx, common.ScopeChat, id.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if on, exists := prefs[string(common.ChatPlayerYear)]; !exists || on {
+		t.Fatalf("explicit off not stored: %+v", prefs)
+	}
+	if label := allButtonLabels(*calls)["settings:notify:player_of_year"]; !strings.HasPrefix(label, "❌ ") {
+		t.Fatalf("toggle UI: %s", label)
 	}
 }

@@ -352,3 +352,33 @@ func TestGameLogoSourcesAreOfficialAndComplete(t *testing.T) {
 		}
 	}
 }
+
+func (s *stubTeams) NamedTeamsForGame(_ context.Context, game competition.GameCode, names []string) ([]competition.Team, error) {
+	s.game = game
+	var out []competition.Team
+	for _, team := range s.teams {
+		for _, name := range names {
+			if strings.EqualFold(name, team.Name) {
+				out = append(out, team)
+			}
+		}
+	}
+	return out, s.err
+}
+func TestTeamLogoLookupForNamesBeyondRecentCatalogue(t *testing.T) {
+	catalog := &stubTeams{teams: []competition.Team{{ID: common.NewTeamID(), Name: "NAVI"}, {ID: common.NewTeamID(), Name: "Spirit"}}}
+	handler := teamsHandler(catalog, nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/teams?game=cs2&limit=1&name=navi&name=Spirit", nil))
+	body := decodeTeams(t, w.Body.Bytes())
+	if w.Code != 200 || len(body.Teams) != 2 {
+		t.Fatalf("named lookup %d %+v", w.Code, body)
+	}
+	for _, url := range []string{"/teams?game=cs2&name=", "/teams?game=cs2&" + strings.Repeat("name=NAVI&", 101)} {
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, url, nil))
+		if w.Code != 400 {
+			t.Fatalf("invalid names accepted: %d", w.Code)
+		}
+	}
+}

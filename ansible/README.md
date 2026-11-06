@@ -69,7 +69,7 @@ changes. Normal deploy does not call Telegram's `setWebhook`.
 The current list is:
 
 ```json
-["message", "callback_query", "poll_answer", "my_chat_member", "pre_checkout_query"]
+["message", "callback_query", "poll", "poll_answer", "my_chat_member", "pre_checkout_query"]
 ```
 
 `pre_checkout_query` is needed for Stars checkout; `message` includes successful-payment

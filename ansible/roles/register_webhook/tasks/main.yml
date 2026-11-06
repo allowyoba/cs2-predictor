@@ -85,7 +85,7 @@
       - -d
       - "secret_token={{ register_webhook_env.TELEGRAM_WEBHOOK_SECRET }}"
       - -d
-      - 'allowed_updates=["message","callback_query","poll_answer","my_chat_member","pre_checkout_query"]'
+      - 'allowed_updates=["message","callback_query","poll","poll_answer","my_chat_member","pre_checkout_query"]'
   register: register_webhook_result
   changed_when: true
   no_log: true

@@ -1,5 +1,7 @@
 # CS2 Predictor
 
+Бот в Telegram: [@cybersport_predictor_bot](https://t.me/cybersport_predictor_bot).
+
 *[Read in English](README.md)*
 
 Telegram-бот для неанонимных прогнозов по матчам CS2 и Dota 2 в групповых чатах — неанонимных в том смысле, что весь чат видит,
