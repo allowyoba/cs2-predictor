@@ -1,8 +1,12 @@
 package httpapi
 
 import (
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/election"
+	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/platform/common"
 	"encoding/json"
+	"github.com/google/uuid"
 	"os"
 	"regexp"
 	"sort"
@@ -253,4 +257,20 @@ func uniqueStrings(values []string) []string {
 		out = append(out, value)
 	}
 	return out
+}
+
+func TestAnalyticsTeamsKeepGameForLogoLookup(t *testing.T) {
+	rows := []scoring.UserPrediction{}
+	for i := 0; i < scoring.InsightsTeamMinPredictions; i++ {
+		rows = append(rows, scoring.UserPrediction{TeamID: common.TeamID{Value: uuid.MustParse("11111111-1111-1111-1111-111111111111")}, TeamName: "Spirit", Game: competition.GameDota2, Correct: true})
+	}
+	teams := teamSpread(rows)
+	if len(teams) != 1 || teams[0].Game != "DOTA2" {
+		t.Fatalf("logo game lost: %+v", teams)
+	}
+	best, worst := teamExtremes(rows)
+	all := append(best, worst...)
+	if len(all) != 1 || all[0].Game != "DOTA2" {
+		t.Fatalf("ranking logo game lost: %+v", all)
+	}
 }

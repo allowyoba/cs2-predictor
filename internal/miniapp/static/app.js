@@ -450,7 +450,7 @@
     }
     root.replaceChildren(...teams.map((team, index) => {
       const row = el('div', 'team-row' + (team.accuracy < 50 ? ' low' : ''));
-      row.append(el('span', 'rank-num', String(index + 1).padStart(2, '0')), teamMark(currentGame, team.team));
+      row.append(el('span', 'rank-num', String(index + 1).padStart(2, '0')), teamMark(team.game ? team.game.toLowerCase() : currentGame, team.team));
       const copy = el('div', 'team-copy');
       copy.append(el('strong', null, team.team), el('small', null, t('ui.predictions', team.predictions)));
       row.append(copy, el('em', null, percentText(team.accuracy)));
