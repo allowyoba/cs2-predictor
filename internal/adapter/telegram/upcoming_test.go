@@ -9,6 +9,7 @@ import (
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 )
@@ -220,4 +221,38 @@ func TestUpcoming_EmptyStateDependsOnWhetherTheChatFollowsAnything(t *testing.T)
 			t.Fatalf("empty schedule = %q, want %q", got, want)
 		}
 	})
+}
+
+func TestUpcomingPollLinksStayInSelectedChat(t *testing.T) {
+	for _, status := range []prediction.PollStatus{prediction.PollOpen, prediction.PollClosed, prediction.PollCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			server, calls := newRecordingServer(t)
+			defer server.Close()
+			h, _ := newTestHandler(t, server)
+			id := common.ChatID{Value: -1001234567890}
+			event := common.NewEventID()
+			match := common.NewMatchID()
+			when := h.Clock.Now().Add(time.Hour)
+			format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+			h.Subscriptions = &dataSubs{subs: []subscription.EventSubscription{{EventID: event}}}
+			h.Catalog = &dataCatalog{events: map[common.EventID]competition.Event{event: {ID: event, Name: "Cup"}}, unstartedMatches: map[common.EventID][]competition.Match{event: {{ID: match, EventID: event, ScheduledAt: &when, Format: format, FirstTeam: &competition.Team{Name: "A"}}}}}
+			repo := newInMemoryPredictions()
+			message, topic := int64(42), int64(17)
+			_, _ = repo.SavePoll(context.Background(), prediction.Poll{ID: common.NewPollID(), MatchID: match, ChatID: id, TopicID: &topic, TelegramMessageID: &message, Status: status})
+			other := int64(99)
+			_, _ = repo.SavePoll(context.Background(), prediction.Poll{ID: common.NewPollID(), MatchID: match, ChatID: common.ChatID{Value: -1009999999999}, TelegramMessageID: &other, Status: prediction.PollOpen})
+			h.Predictions = prediction.NewService(repo, nil, h.Clock)
+			if err := h.upcoming(context.Background(), sendTarget(id, nil), chat.Settings{ChatID: id, Locale: common.LocaleRU, Timezone: "UTC"}); err != nil {
+				t.Fatal(err)
+			}
+			text := lastText(*calls)
+			want := status != prediction.PollCancelled
+			if strings.Contains(text, "https://t.me/c/1234567890/17/42") != want {
+				t.Fatalf("poll link: %s", text)
+			}
+			if strings.Contains(text, "9999999999") {
+				t.Fatal("cross-chat poll link")
+			}
+		})
+	}
 }

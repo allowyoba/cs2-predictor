@@ -3,6 +3,7 @@ package telegram
 // Update DTOs — the subset of Telegram's webhook update JSON this bot uses.
 
 type Update struct {
+	Poll             *ElectionPoll      `json:"poll"`
 	PreCheckoutQuery *PreCheckoutQuery  `json:"pre_checkout_query"`
 	UpdateID         int64              `json:"update_id"`
 	Message          *Message           `json:"message"`

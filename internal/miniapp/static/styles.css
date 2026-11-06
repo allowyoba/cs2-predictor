@@ -361,3 +361,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .menu-table-block > .field-hint { margin-top: 8px; }
 .menu-table th:nth-child(2), .menu-table td:nth-child(2) { min-width: 170px; max-width: 240px; overflow-wrap: anywhere; }
 .menu-table th:last-child { min-width: 120px; }
+
+.brand-mark{width:44px;height:44px;object-fit:contain;border-radius:50%;flex-shrink:0}.score-details{margin-top:8px;font-size:.85rem;color:var(--muted)}.score-details summary{cursor:pointer;color:var(--accent);padding:6px 0}.score-details p{margin:6px 0;line-height:1.5}.achievement-group>.date-label{grid-column:1/-1}
+
+.year-controls{display:flex;gap:10px;margin:12px 0}.year-controls select{min-width:0;flex:1;background:var(--surface,#1d2020);color:var(--text,#eee);border:1px solid var(--border,#363b3b);border-radius:10px;padding:10px}.year-winner{color:var(--accent);font-weight:700}#yearElection{padding:12px;border:1px solid var(--border,#363b3b);border-radius:14px}#yearElection p{line-height:1.5}.brand-copy small{letter-spacing:.08em}

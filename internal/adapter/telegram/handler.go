@@ -15,6 +15,7 @@ import (
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/donation"
+	"cs2predictor/internal/domain/election"
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
@@ -124,6 +125,7 @@ type UpdateHandler struct {
 	// leaves the screen saying there is nothing yet, which is also what it
 	// says before anybody has earned one.
 	Milestones scoring.MilestoneRepository
+	Elections  election.Store
 	// InboundLimiter caps how often a single Telegram user may trigger the
 	// bot to do any work at all — a lightweight defense against one account
 	// flooding the bot with commands or callback taps. Nil disables
@@ -402,6 +404,11 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 }
 
 func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
+	if update.Poll != nil && h.Elections != nil {
+		if err := h.Elections.Observe(ctx, update.Poll.ID, update.UpdateID, update.Poll.IsClosed, update.Poll.Counts()); err != nil {
+			return err
+		}
+	}
 	if update.PreCheckoutQuery != nil {
 		return h.preCheckout(ctx, update.PreCheckoutQuery)
 	}
