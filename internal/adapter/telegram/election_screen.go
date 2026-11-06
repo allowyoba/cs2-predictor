@@ -47,6 +47,13 @@ func (h *UpdateHandler) electionView(ctx context.Context, target replyTarget, se
 	}
 	lines = append(lines, h.electionCandidateLines(settings, candidates, ballot)...)
 	rows := [][]InlineButton{{button(strconv.Itoa(now.Year()-1), "settings:year:"+strconv.Itoa(now.Year()-1)), button(strconv.Itoa(now.Year()), "settings:year:"+strconv.Itoa(now.Year()))}, {h.backButton(settings.Locale, "settings:notify")}}
+	view := electionWidgetView(election.Ballot{Year: year, Candidates: candidates}, settings.Locale, h.Texts)
+	ctx = withWidget(ctx, h.Widgets, settings.ChatID, view)
+	sceneBallot := election.Ballot{Year: year, Candidates: candidates}
+	if ballot != nil {
+		sceneBallot = *ballot
+	}
+	ctx = withCard(ctx, h.Cards, settings.ChatID, electionCard(sceneBallot, settings.Locale))
 	return h.respond(ctx, target, managedScreenContext(target, settings, strings.Join(lines, "\n")), &InlineKeyboard{InlineKeyboard: rows})
 }
 

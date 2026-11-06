@@ -12,8 +12,10 @@ import (
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/domain/prediction"
+	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
+	"cs2predictor/internal/platform/widget"
 )
 
 // The tournament screens: the main menu, browsing the catalog, what this
@@ -576,6 +578,7 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 	text := title + "\n\n" + body
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, back)})
 	kb := InlineKeyboard{InlineKeyboard: rows}
+	ctx = withWidget(ctx, h.Widgets, settings.ChatID, upcomingWidgetView(upcoming, settings, title))
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }
 
@@ -803,4 +806,29 @@ func formatTeamCompact(team *competition.Team) string {
 		return "TBD"
 	}
 	return team.Name
+}
+
+func upcomingWidgetView(upcoming []upcomingMatch, settings chat.Settings, title string) widget.View {
+	rowsForWidget := []widget.Row{}
+	for _, item := range upcoming {
+		first, second := "TBD", "TBD"
+		if item.match.FirstTeam != nil {
+			first = item.match.FirstTeam.Name
+		}
+		if item.match.SecondTeam != nil {
+			second = item.match.SecondTeam.Name
+		}
+		rowsForWidget = append(rowsForWidget, widget.Row{Name: first + " — " + second, Note: item.when.Format("02.01 15:04") + " · " + item.match.Format.Label(), Link: upcomingWidgetLink(item, settings)})
+	}
+	return widget.View{Kind: "upcoming", Title: stripHTML(title), Locale: string(settings.Locale), Period: scoring.AllTime(), Panels: []widget.Panel{{Title: stripHTML(title), Rows: rowsForWidget}}}
+}
+
+func upcomingWidgetLink(item upcomingMatch, settings chat.Settings) string {
+	if item.pollURL != "" {
+		return item.pollURL
+	}
+	if stream, ok := item.match.StreamFor(settings.StreamLocale()); ok {
+		return stream.URL
+	}
+	return ""
 }

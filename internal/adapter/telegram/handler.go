@@ -67,6 +67,8 @@ type AdminMetrics interface {
 // UpdateHandler dispatches Telegram updates: commands, callback queries,
 // and poll answers.
 type UpdateHandler struct {
+	Cards              *CardManager
+	Widgets            *WidgetManager
 	MembershipObserver interface {
 		ChatMembershipChanged(context.Context, int64, string, bool)
 	}
@@ -404,10 +406,15 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 }
 
 func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
-	if update.Poll != nil && h.Elections != nil {
-		if err := h.Elections.Observe(ctx, update.Poll.ID, update.UpdateID, update.Poll.IsClosed, update.Poll.Counts()); err != nil {
-			return err
-		}
+	if update.WidgetQuery != nil {
+		return h.widgetQuery(ctx, update.WidgetQuery)
+	}
+	if update.SharedWidgetQuery != nil {
+		_, err := h.Client.Call(ctx, "answerWidgetQuery", map[string]any{"widget_query_id": update.SharedWidgetQuery.ID})
+		return err
+	}
+	if err := h.observePollUpdate(ctx, update); err != nil {
+		return err
 	}
 	if update.PreCheckoutQuery != nil {
 		return h.preCheckout(ctx, update.PreCheckoutQuery)
@@ -996,4 +1003,11 @@ func (h *UpdateHandler) sendText(ctx context.Context, chatID common.ChatID, text
 
 func (h *UpdateHandler) sendTextWithKeyboard(ctx context.Context, chatID common.ChatID, text string, keyboard InlineKeyboard, topicID *int64) error {
 	return h.send(ctx, chatID, text, &keyboard, topicID)
+}
+
+func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) error {
+	if update.Poll == nil || h.Elections == nil {
+		return nil
+	}
+	return h.Elections.Observe(ctx, update.Poll.ID, update.UpdateID, update.Poll.IsClosed, update.Poll.Counts())
 }

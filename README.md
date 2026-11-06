@@ -59,6 +59,7 @@ infrastructure)</summary>
 - **Tournament subscriptions**: cleanup of finished tournaments is one button + one confirmation; active ones
   always sort above finished. Search happens in-chat with tier badges (🌟 S, ⭐ A, 🔹 other); `/events top` restricts
   to S/A, `/events all` searches everything. New S/A tournaments are offered to unsubscribed chats that enabled new-tournament notifications.
+- **Optional message cards and animations** — transparent team emblems, native result media, annual finalist cards and the gold Player of the Year statuette; settings in the bot and Mini App. All new presentation options default to off. See [message cards](docs/message-cards.md).
 - **Polls** support BO1/BO2/BO3/BO5 plus arbitrary formats, close on schedule or the moment a match goes live
   (whichever first), follow reschedules, and void outright on cancellation/forfeit. Fully idempotent against
   duplicate webhook deliveries and duplicate results.

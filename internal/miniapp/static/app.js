@@ -2190,7 +2190,14 @@
     const card = el('article', 'settings-card menu-card');
     if (message.rich_message?.blocks) for (const block of message.rich_message.blocks) card.append(richMenuBlock(block));
     else if (message.text) card.append(safeMenuText(message.text));
-    if (message.image) { const image = el('img', 'menu-chart'); image.src = message.image; image.alt = t('ui.menu_chart'); card.append(image); }
+    if (message.image) {
+      const image = el('img', 'menu-chart'); image.src = message.image; image.alt = t('ui.menu_chart'); card.append(image);
+      if (message.animation) {
+        const play = el('button', 'wide-link', t('ui.play_card_animation'));
+        play.addEventListener('click', () => { image.src = message.image; requestAnimationFrame(() => { image.src = message.animation; }); });
+        card.append(play);
+      }
+    }
     for (const buttons of message.reply_markup?.inline_keyboard || []) {
       const row = el('div', 'menu-actions');
       for (const item of buttons) {
@@ -2289,6 +2296,9 @@
     get pin_polls() { return t('ui.pin_polls'); },
     get hide_poll_results() { return t('ui.hide_poll_results'); },
     get poll_media() { return t('ui.poll_media'); },
+ get widgets() { return t('ui.widgets'); },
+ get visual_cards() { return t('ui.visual_cards'); },
+ get widget_motion() { return t('ui.widget_motion'); },
  get player_of_year() { return t('ui.player_of_year'); },
     get milestones() { return t('ui.milestones'); },
     get target_cross_sell() { return t('ui.cross_sell'); },
@@ -2404,10 +2414,12 @@
       if (game.enabled) gameControls.push(switchRow({ kind: game.game + ':auto', on: game.auto_subscribe }, (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
     }
     const pollKinds = new Set(['pin_polls', 'hide_poll_results', 'poll_media']);
+    const widgetKinds = new Set(['visual_cards','widgets','widget_motion']);
+    const widgetControls = [];
     const notifications = [], pollControls = [];
     for (const entry of chat.notify) {
       const control = switchRow(entry, (on) => patch({ notify: { kind: entry.kind, on } }));
-      (pollKinds.has(entry.kind) ? pollControls : notifications).push(control);
+      (widgetKinds.has(entry.kind) ? widgetControls : pollKinds.has(entry.kind) ? pollControls : notifications).push(control);
     }
     const presetKeys={minimal:'ui.preset_minimal',basic:'ui.preset_basic',all:'ui.preset_all',custom:'ui.preset_custom'};
     const presets = el('button', 'wide-link', t('ui.notification_presets')+' · '+t(presetKeys[chat.notify_preset] || presetKeys.custom));
@@ -2423,6 +2435,7 @@
     if (hasCS2(chat)) advanced.unshift(choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'), () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }), t('ui.other_games_always_use_the_match_provider')));
     card.append(
       settingsSection(t('ui.poll_settings'), [topTier, publication, leaderboard, ...pollControls, el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
+      settingsSection(t('ui.widget_settings'), [...widgetControls,el('p','field-hint',t('ui.widget_hint'))],chat.id+':widgets',false),
       settingsSection(t('ui.game_settings'), gameControls, chat.id + ':games', false),
       settingsSection(t('ui.notification_settings'), [presets, ...notifications, yearPreview], chat.id + ':notify', false),
       settingsSection(t('ui.language_time'), [language, stream, zone, quietSetting(chat, patch)], chat.id + ':time', false),

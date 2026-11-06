@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -102,6 +103,9 @@ func sendTarget(chatID common.ChatID, topicID *int64) replyTarget {
 func editTargetFromCallback(cb *CallbackQuery, fallbackChatID common.ChatID) replyTarget {
 	if cb == nil || cb.Message == nil {
 		return sendTarget(fallbackChatID, nil)
+	}
+	if messageHasCard(cb.Message) {
+		return sendTarget(common.ChatID{Value: cb.Message.Chat.ID}, cb.Message.MessageThreadID)
 	}
 	id := cb.Message.MessageID
 	return replyTarget{chatID: common.ChatID{Value: cb.Message.Chat.ID}, messageID: &id, topicID: cb.Message.MessageThreadID}
@@ -239,4 +243,13 @@ func (h *UpdateHandler) refuse(ctx context.Context, target replyTarget, locale c
 	}
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, backData)}}}
 	return h.respond(ctx, target, h.Texts.Get("error.forbidden", locale), kb)
+}
+
+func messageHasCard(m *Message) bool {
+	for _, field := range []json.RawMessage{m.Widget, m.Photo, m.Animation} {
+		if len(field) > 0 && string(field) != "null" && string(field) != "[]" {
+			return true
+		}
+	}
+	return false
 }

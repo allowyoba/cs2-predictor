@@ -1,63 +1,97 @@
 package matchcard
 
 import (
-	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/draw"
-	"image/png"
 	"strings"
 	"sync"
 
-	"codeberg.org/go-fonts/dejavu/dejavusansbold"
+	"codeberg.org/go-fonts/dejavu/dejavusanscondensedbold"
+	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
 
-var cardFont = sync.OnceValues(func() (*opentype.Font, error) { return opentype.Parse(dejavusansbold.TTF) })
+var cardFont = sync.OnceValues(func() (*opentype.Font, error) { return opentype.Parse(dejavusanscondensedbold.TTF) })
 
-// Render uses local assets only; publishing a poll never waits for a logo provider.
+type Logo struct {
+	Key     string
+	Image   image.Image
+	IsLight *bool
+}
+type painter struct {
+	image *image.RGBA
+	face  *opentype.Font
+}
+
 func Render(event, first, second, format string) ([]byte, error) {
-	img := image.NewRGBA(image.Rect(0, 0, 1000, 440))
-	draw.Draw(img, img.Bounds(), &image.Uniform{C: color.RGBA{R: 18, G: 25, B: 43, A: 255}}, image.Point{}, draw.Src)
-	parsed, err := cardFont()
+	return RenderWithLogos(event, first, second, format, Logo{}, Logo{})
+}
+
+// RenderWithLogos renders the common poster without a match-specific time.
+func RenderWithLogos(event, first, second, format string, firstLogo, secondLogo Logo) ([]byte, error) {
+	media, err := encodeScene(context.Background(), Scene{Kind: "match", Header: event, First: first, Second: second, Detail: format, FirstLogo: firstLogo, SecondLogo: secondLogo}, false)
+	return media.Data, err
+}
+func newFace(parsed *opentype.Font, size float64) (font.Face, error) {
+	return opentype.NewFace(parsed, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull})
+}
+func (p painter) text(value string, x, y, width int, size float64) error {
+	return p.ink(value, x, y, width, size, foreground)
+}
+func (p painter) ink(value string, x, y, width int, size float64, ink color.Color) error {
+	face, err := newFace(p.face, size)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	line := func(text string, y int, size float64) error {
-		face, err := opentype.NewFace(parsed, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull})
-		if err != nil {
-			return err
-		}
-		defer func() { _ = face.Close() }()
-		text = strings.Join(strings.Fields(text), " ")
-		if runes := []rune(text); len(runes) > 200 {
-			text = string(runes[:199]) + "…"
-		}
-		for font.MeasureString(face, text).Ceil() > 900 {
-			r := []rune(text)
-			if len(r) < 2 {
-				break
-			}
-			text = string(r[:len(r)-2]) + "…"
-		}
-		d := font.Drawer{Dst: img, Src: image.NewUniform(color.RGBA{R: 232, G: 239, B: 255, A: 255}), Face: face, Dot: fixed.P(50, y)}
-		d.DrawString(text)
-		return nil
+	defer func() { _ = face.Close() }()
+	value = fitLine(face, strings.Join(strings.Fields(value), " "), width)
+	x -= font.MeasureString(face, value).Ceil() / 2
+	d := font.Drawer{Dst: p.image, Src: image.NewUniform(ink), Face: face, Dot: fixed.P(x, y)}
+	d.DrawString(value)
+	return nil
+}
+func renderLogo(dst draw.Image, rect image.Rectangle, logo Logo) {
+	bounds := logo.Image.Bounds()
+	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
+		return
 	}
-	for _, l := range []struct {
-		text string
-		y    int
-		size float64
-	}{{event, 65, 25}, {first, 170, 43}, {"VS · " + format, 240, 24}, {second, 325, 43}} {
-		if err := line(l.text, l.y, l.size); err != nil {
-			return nil, err
+	rect = rect.Inset(8)
+	scale := min(float64(rect.Dx())/float64(bounds.Dx()), float64(rect.Dy())/float64(bounds.Dy()))
+	width, height := int(float64(bounds.Dx())*scale), int(float64(bounds.Dy())*scale)
+	center := rect.Min.Add(image.Pt((rect.Dx()-width)/2, (rect.Dy()-height)/2))
+	xdraw.CatmullRom.Scale(dst, image.Rectangle{Min: center, Max: center.Add(image.Pt(width, height))}, logo.Image, bounds, draw.Over, nil)
+}
+func fitLine(face font.Face, text string, width int) string {
+	runes := []rune(text)
+	if len(runes) > 200 {
+		runes = append(runes[:199], '…')
+	}
+	text = string(runes)
+	for font.MeasureString(face, text).Ceil() > width {
+		r := []rune(text)
+		if len(r) < 2 {
+			break
 		}
+		text = string(r[:len(r)-2]) + "…"
 	}
-	var data bytes.Buffer
-	if err := png.Encode(&data, img); err != nil {
-		return nil, err
+	return text
+}
+func nameLines(face font.Face, name string, width int) []string {
+	words := strings.Fields(name)
+	if len(words) == 0 {
+		return []string{"TBD"}
 	}
-	return data.Bytes(), nil
+	first := ""
+	for i, word := range words {
+		candidate := strings.TrimSpace(first + " " + word)
+		if first != "" && font.MeasureString(face, candidate).Ceil() > width {
+			return []string{first, fitLine(face, strings.Join(words[i:], " "), width)}
+		}
+		first = candidate
+	}
+	return []string{fitLine(face, first, width)}
 }

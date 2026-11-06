@@ -20,7 +20,10 @@ class WebhookTest(unittest.TestCase):
         curl = self.bin / "curl"
         curl.write_text('''#!/bin/sh
 printf '%s\\n' "$*" >> "$MOCK_CURL_LOG"
-cat "$MOCK_CURL_REPLY"
+case "$*" in
+  *widget_query*) cat "$MOCK_CURL_REPLY" ;;
+  *) cat "${MOCK_CURL_LEGACY_REPLY:-$MOCK_CURL_REPLY}" ;;
+esac
 ''')
         curl.chmod(0o755)
         # getent is stubbed so the tests never depend on real DNS:
@@ -85,6 +88,24 @@ esac
         self.assertNotIn("test-token-123", result.stdout)
         self.assertNotIn("Unauthorized", result.stdout)
 
+
+    def test_experimental_updates_fall_back_on_confirmed_old_api(self):
+        (self.app / ".env").write_text(
+            "TELEGRAM_BOT_TOKEN=test-token-123\n"
+            "TELEGRAM_WEBHOOK_SECRET=abcdefghijklmnop\n"
+            "CADDY_DOMAIN=bot.example.com\n")
+        self.reply.write_text('{"ok":false,"error_code":400,"description":"Bad Request: unsupported update type"}')
+        legacy = self.root / "legacy.json"
+        legacy.write_text('{"ok":true,"result":true}')
+        self.env["MOCK_CURL_LEGACY_REPLY"] = str(legacy)
+        result = self.run_webhook(self.app)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        calls = self.log.read_text().splitlines()
+        self.assertEqual(len(calls), 2)
+        self.assertIn("widget_query", calls[0])
+        self.assertNotIn("widget_query", calls[1])
+        self.assertNotIn("drop_pending_updates", "".join(calls))
+        self.assertNotIn("test-token-123", result.stdout)
 
     def test_ipv6_only_domain_is_refused_with_an_explanation(self):
         # Telegram delivers webhooks over IPv4 only, so an AAAA-only

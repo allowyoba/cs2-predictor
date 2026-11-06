@@ -25,3 +25,16 @@ func TestNotificationPresetsPreservePollOptions(t *testing.T) {
 		t.Fatal("unknown preset accepted")
 	}
 }
+
+func TestPresetsNeverEnablePresentationExperiments(t *testing.T) {
+	for _, name := range []string{"minimal", "basic", "all"} {
+		for _, kind := range []ChatNotificationKind{ChatVisualCards, ChatWidgets, ChatWidgetMotion, ChatPollMedia} {
+			if _, exists := NotificationPreset(name)[string(kind)]; exists {
+				t.Fatalf("preset %s overwrites %s", name, kind)
+			}
+			if ChatNotificationEnabled(nil, kind) {
+				t.Fatalf("%s defaults on", kind)
+			}
+		}
+	}
+}
