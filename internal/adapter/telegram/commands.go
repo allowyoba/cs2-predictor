@@ -15,40 +15,34 @@ import (
 func groupCommands(locale common.LocaleCode) []BotCommand {
 	if locale == common.LocaleEN {
 		return []BotCommand{
-			{Command: "menu", Description: "Open the bot menu"},
+			{IsEphemeral: true, Command: "menu", Description: "Open the bot menu"},
 			{Command: "stats", Description: "This group's leaderboard"},
-			{Command: "help", Description: "Help and command reference"},
+			{IsEphemeral: true, Command: "help", Description: "Help and command reference"},
 		}
 	}
 	return []BotCommand{
-		{Command: "menu", Description: "Открыть меню бота"},
+		{IsEphemeral: true, Command: "menu", Description: "Открыть меню бота"},
 		{Command: "stats", Description: "Таблица лидеров этой группы"},
-		{Command: "help", Description: "Справка по возможностям и командам"},
+		{IsEphemeral: true, Command: "help", Description: "Справка по возможностям и командам"},
 	}
 }
 
 func groupAdminCommands(locale common.LocaleCode) []BotCommand {
 	if locale == common.LocaleEN {
 		return []BotCommand{
-			{Command: "menu", Description: "Open the bot menu"},
+			{IsEphemeral: true, Command: "menu", Description: "Open the bot menu"},
 			{Command: "stats", Description: "This group's leaderboard"},
-			{Command: "events", Description: "Add or search for a tournament"},
-			{Command: "timezone", Description: "Change the group's timezone"},
 			{Command: "topic", Description: "Bind this forum topic to predictions"},
-			{Command: "topics", Description: "Manage tournament topic bindings"},
 			{Command: "moderator", Description: "Appoint/remove a moderator (reply to them)"},
-			{Command: "help", Description: "Command reference"},
+			{IsEphemeral: true, Command: "help", Description: "Command reference"},
 		}
 	}
 	return []BotCommand{
-		{Command: "menu", Description: "Открыть меню бота"},
+		{IsEphemeral: true, Command: "menu", Description: "Открыть меню бота"},
 		{Command: "stats", Description: "Таблица лидеров этой группы"},
-		{Command: "events", Description: "Добавить или найти турнир"},
-		{Command: "timezone", Description: "Сменить часовой пояс группы"},
 		{Command: "topic", Description: "Привязать эту тему форума к прогнозам"},
-		{Command: "topics", Description: "Управление привязками тем турниров"},
 		{Command: "moderator", Description: "Назначить/снять модератора (ответом на сообщение)"},
-		{Command: "help", Description: "Справка по командам"},
+		{IsEphemeral: true, Command: "help", Description: "Справка по командам"},
 	}
 }
 
@@ -104,6 +98,13 @@ func RegisterCommands(ctx context.Context, client *Client) error {
 		{"", common.LocaleRU},
 		{"ru", common.LocaleRU},
 		{"en", common.LocaleEN},
+	}
+	for _, lang := range languages {
+		if _, err := client.Call(ctx, "deleteMyCommands", map[string]any{
+			"scope": botCommandScope{Type: "default"}, "language_code": lang.code,
+		}); err != nil {
+			return err
+		}
 	}
 	for _, s := range scopes {
 		for _, lang := range languages {

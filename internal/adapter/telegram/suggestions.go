@@ -40,14 +40,10 @@ func (h *UpdateHandler) requestSuggestion(ctx context.Context, chatID common.Cha
 		maxRunes = h.Feedback.Policy.MaxRunes
 	}
 	_, err := h.Client.Call(ctx, "sendMessage", map[string]any{
-		"chat_id":    chatID.Value,
-		"text":       h.Texts.Get("idea.prompt", locale, maxRunes),
-		"parse_mode": "HTML",
-		"reply_markup": map[string]any{
-			"force_reply":             true,
-			"selective":               true,
-			"input_field_placeholder": h.Texts.Get("idea.placeholder", locale),
-		},
+		"chat_id":      chatID.Value,
+		"text":         h.Texts.Get("idea.prompt", locale, maxRunes),
+		"parse_mode":   "HTML",
+		"reply_markup": h.promptKeyboard(ctx, locale, "idea:menu"),
 	})
 	return err
 }

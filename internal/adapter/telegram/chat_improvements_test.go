@@ -104,9 +104,9 @@ func TestMatchResultsRespectChatLimitAndSplitAllRows(t *testing.T) {
 			}
 			count := 0
 			for _, call := range *calls {
-				text, _ := call["text"].(string)
+				text := recordedText(call)
 				count += strings.Count(text, "participant")
-				if len(text) > 3500 {
+				if call["__method"] != "sendRichMessage" && len(text) > 3500 {
 					t.Fatalf("oversized chunk: %d", len(text))
 				}
 			}
@@ -120,8 +120,8 @@ func TestMatchResultsRespectChatLimitAndSplitAllRows(t *testing.T) {
 			if count != want {
 				t.Fatalf("got %d rows, want %d", count, want)
 			}
-			if size == -1 && len(*calls) < 2 {
-				t.Fatal("full standings should span messages")
+			if (*calls)[0]["__method"] != "sendRichMessage" {
+				t.Fatal("standings need a native rich table")
 			}
 			if _, ok := (*calls)[len(*calls)-1]["reply_markup"]; !ok {
 				t.Fatal("last chunk needs full-table navigation")

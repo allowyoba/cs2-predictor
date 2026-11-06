@@ -103,7 +103,7 @@
       if (signed && response.headers.get('Content-Language')) i18n.setLocale(response.headers.get('Content-Language'));
       if (response.status === 401) throw new UnauthenticatedError();
       if (response.status === 403) throw new ForbiddenError(await response.json().catch(() => ({})));
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) throw new RequestError(response.status);
       return await response.json();
     } finally {
       clearTimeout(timer);
@@ -111,6 +111,7 @@
   }
 
   /** The two refusals the API can return, told apart so the screen can. */
+  class RequestError extends Error { constructor(status) { super('request failed'); this.status = status; } }
   class UnauthenticatedError extends Error {}
   class ForbiddenError extends Error {
     constructor(body) {
@@ -429,13 +430,16 @@
   };
 
   async function loadSegments() {
+    const revision = (loadVersions.get('segments') || 0) + 1; loadVersions.set('segments', revision);
     try {
       const body = await fetchJSON(`/api/miniapp/v1/me/segments${scopeQuery()}`, { signed: true });
+      if (revision !== loadVersions.get('segments')) return;
       renderHeatmap(body);
       renderMistakes(body);
       renderOpponents(body);
       renderFingerprint(body);
     } catch (error) {
+      if (revision !== loadVersions.get('segments')) return;
       if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
       // These four are extra readings of a record the rest of the app
       // already shows, so losing them isn't worth an error banner over
@@ -1031,13 +1035,16 @@
   // day, so it sits above the finished ones rather than behind a tab.
 
   async function loadActive() {
+    const revision = (loadVersions.get('active') || 0) + 1; loadVersions.set('active', revision);
     const root = document.querySelector('#activeList');
     if (!root) return;
     try {
       const body = await fetchJSON(`/api/miniapp/v1/me/active${scopeQuery()}`, { signed: true });
+      if (revision !== loadVersions.get('active')) return;
       renderActive(body.entries || []);
       setText('#activeCount', body.count ? `${body.count}` : '');
     } catch (error) {
+      if (revision !== loadVersions.get('active')) return;
       if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
       console.warn('active predictions unavailable', error);
       root.replaceChildren(failedLine(describeFailure(error, t('ui.active_predictions')), loadActive));
@@ -1096,13 +1103,16 @@
   // --- chats -------------------------------------------------------------
 
   async function loadChats() {
+    const revision = (loadVersions.get('chats') || 0) + 1; loadVersions.set('chats', revision);
     const root = document.querySelector('#chatStandings');
     if (!root) return;
     try {
       const body = await fetchJSON(`/api/miniapp/v1/me/chats${scopeQuery()}`, { signed: true });
+      if (revision !== loadVersions.get('chats')) return;
       renderChats(body.chats || []);
       renderMedals(body.medals || []);
     } catch (error) {
+      if (revision !== loadVersions.get('chats')) return;
       if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
       root.replaceChildren(failedLine(describeFailure(error, t('ui.chat_statistics')), loadChats));
     }
@@ -1300,8 +1310,8 @@
     const kpis = document.querySelector('#profileKpis');
     if (kpis) {
       kpis.replaceChildren(
-        kpiTile(t('ui.total'), String(summary.predictions || 0), t('ui.predictions_4')),
-        kpiTile(t('ui.accuracy'), summary.predictions ? percentText(summary.accuracy) : '—', 'all-time'),
+        kpiTile(t('ui.predictions_5'), String(summary.predictions || 0), t('ui.all_time_2')),
+        kpiTile(t('ui.accuracy'), summary.predictions ? percentText(summary.accuracy) : '—', t('ui.all_time_2')),
         kpiTile(t('ui.points'), String(summary.points || 0), t('ui.all_time_2')),
         kpiTile(t('ui.best_streak'), String(form.best_streak || 0), t('ui.correct_in_a_row')),
       );
@@ -1368,11 +1378,13 @@
   /** describeFailure turns an error into something worth reading. */
   function describeFailure(error, subject) {
     if (error instanceof ForbiddenError) {
-      return t('ui.app_access_hasn_t_been_granted_yet_request_it_in_the_bot');
+      return error.access?.status !== undefined ? t('ui.access_required') : t('ui.permission_changed');
     }
     if (error instanceof UnauthenticatedError) {
       return t('ui.open_the_app_from_the_bot_outside_telegram_it_can_t_verify_who_you_are');
     }
+    if (error instanceof RequestError && error.status === 400) return t('ui.validation_failed');
+    if (error instanceof RequestError && error.status === 429) return t('ui.rate_limited');
     return t('ui.couldn_t_load_check_your_connection_and_try_again', subject);
   }
 
@@ -1397,14 +1409,19 @@
   // window, neither of which fits in a Telegram message.
 
   /** resultsPeriod is the key the API round-trips ("all", "year:2026", …). */
+  const loadVersions = new Map();
+
   let resultsPeriod = 'all';
 
   async function loadResults() {
+    const revision = (loadVersions.get('results') || 0) + 1; loadVersions.set('results', revision);
     const root = document.querySelector('#resultsChats');
     try {
       const data = await fetchJSON(`/api/miniapp/v1/me/results${scopeQuery({ period: resultsPeriod })}`, { signed: true });
+      if (revision !== loadVersions.get('results')) return;
       renderResults(data);
     } catch (error) {
+      if (revision !== loadVersions.get('results')) return;
       setText('#resultsAccuracy', '—');
       setText('#resultsSub', '');
       setText('#resultsDelta', '—');
@@ -1483,11 +1500,13 @@
   }
 
   async function loadHistory() {
+    const revision = (loadVersions.get('history') || 0) + 1; loadVersions.set('history', revision);
     const feed = document.querySelector('#historyFeed');
     if (!feed) return;
     feed.replaceChildren(emptyLine(t('ui.loading')));
     try {
       const body = await fetchJSON(`/api/miniapp/v1/me/history${scopeQuery({ result: historyResult })}`, { signed: true });
+      if (revision !== loadVersions.get('history')) return;
       renderHistory(body.entries || []);
       // The dashboard's "latest" strip is this same feed under the same
       // filter, so it is filled here rather than fetched a second time.
@@ -1499,6 +1518,7 @@
         renderForm(recentEntries);
       }
     } catch (error) {
+      if (revision !== loadVersions.get('history')) return;
       if (error instanceof ForbiddenError) showAccessNotice('forbidden');
       else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
       feed.replaceChildren(failedLine(describeFailure(error, t('ui.history')), loadHistory));
@@ -1597,17 +1617,7 @@
     renderChatRail(chats);
     const wrap = document.querySelector('#filterBar');
     if (!wrap) return;
-    const useful = games.length > 1 || chats.length > 1;
-    // Shown once, and then left alone. Every reload of the dashboard used
-    // to hide the bar and show it again, and changing a filter reloads the
-    // dashboard — so using the filter made the bar blink and the whole
-    // page jump under the finger that was still on it.
-    if (useful) {
-      wrap.hidden = false;
-      wrap.dataset.settled = 'true';
-    } else if (wrap.dataset.settled !== 'true') {
-      wrap.hidden = true;
-    }
+    updateContextFilters();
   }
 
   /**
@@ -1682,7 +1692,7 @@
     rail.replaceChildren(...options.map((entry) => {
       const active = entry.id === scope.chat;
       const chip = el('button', 'chat-chip' + (active ? ' active' : ''));
-      chip.setAttribute('aria-pressed', String(active));
+      chip.setAttribute('aria-pressed', String(active)); chip.dataset.chatId = entry.id === null ? '' : String(entry.id);
       chip.append(el('span', null, entry.label));
       if (entry.count) chip.append(el('small', null, String(entry.count)));
       chip.addEventListener('click', () => setChat(entry.id));
@@ -1708,24 +1718,49 @@
     return Boolean(scope.game) || scope.chat !== null;
   }
 
-  /** showAccessNotice replaces the screen with why it is empty. */
+  let accessLookup;
+  async function readAccess(method = 'GET') {
+    if (accessLookup) return accessLookup;
+    const notice = document.querySelector('#accessNotice');
+    accessLookup = (async () => {
+      try {
+        const body = await fetchJSON('/api/miniapp/v1/me/access', { signed: true, method });
+        if (body.status === 'GRANTED' || body.operator) { await loadDashboard(); return; }
+        notice.replaceChildren(el('p', null, t(body.status === 'PENDING' ? 'ui.access_pending' : body.status === 'DENIED' ? 'ui.access_denied' : 'ui.access_required')));
+        const actions = el('div', 'form-actions');
+        if (body.status !== 'PENDING' && body.status !== 'DENIED') {
+          const request = el('button', 'menu-action', t('ui.access_request'));
+          request.addEventListener('click', () => { void readAccess('POST'); }); actions.append(request);
+        }
+        const check = el('button', 'text-action', t('ui.access_check'));
+        check.addEventListener('click', () => { void readAccess(); }); actions.append(check); notice.append(actions);
+      } catch (error) {
+        notice.replaceChildren(failedLine(describeFailure(error, t('ui.menu_title')), () => readAccess()));
+      }
+    })();
+    try { await accessLookup; } finally { accessLookup = null; }
+  }
+
   function showAccessNotice(kind) {
     const notice = document.querySelector('#accessNotice');
-    const shell = document.querySelector('#app');
-    if (!notice || !shell) return;
-    const messages = {
-      get forbidden() { return t('ui.app_access_hasn_t_been_granted_yet_request_it_in_the_bot_s_personal_menu'); },
-      get unauthenticated() { return t('ui.open_the_app_from_the_bot_outside_telegram_it_can_t_verify_who_you_are'); },
-      get failed() { return t('ui.couldn_t_load_data_try_reopening_the_app'); },
-    };
-    notice.textContent = messages[kind] || messages.failed;
-    notice.hidden = false;
-    shell.dataset.state = kind;
+    const shell = document.querySelector('#app'); if (!notice || !shell) return;
+    const denied = kind === 'forbidden' || kind === 'unauthenticated';
+    document.querySelector('main').hidden = denied;
+    document.querySelector('.bottom-nav').hidden = denied;
+    shell.dataset.state = kind; notice.hidden = false;
+    if (kind === 'forbidden') {
+      notice.replaceChildren(el('p', null, t('ui.access_required'))); void readAccess();
+    } else if (kind === 'unauthenticated') {
+      notice.replaceChildren(el('p', null, t('ui.open_the_app_from_the_bot_outside_telegram_it_can_t_verify_who_you_are')));
+    } else notice.replaceChildren(failedLine(t('ui.load_failed'), loadDashboard));
+    updateContextFilters();
   }
 
   async function loadDashboard() {
+    const revision = (loadVersions.get('dashboard') || 0) + 1; loadVersions.set('dashboard', revision);
     try {
       const data = await fetchJSON(`/api/miniapp/v1/me/dashboard${scopeQuery()}`, { signed: true });
+      if (revision !== loadVersions.get('dashboard')) return;
       i18n.setLocale(data.user.locale);
       applyDashboard(data);
       renderFilterBar((data.games || []).filter((g) => g.predictions > 0), data.chats || []);
@@ -1737,7 +1772,10 @@
       void loadResults();
       const notice = document.querySelector('#accessNotice');
       if (notice) notice.hidden = true;
+      document.querySelector('main').hidden = false; document.querySelector('.bottom-nav').hidden = false;
+      document.querySelector('#app').dataset.state = 'ready'; updateContextFilters();
     } catch (error) {
+      if (revision !== loadVersions.get('dashboard')) return;
       if (error instanceof ForbiddenError) showAccessNotice('forbidden');
       else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
       else {
@@ -1757,6 +1795,7 @@
   async function setGame(game) {
     if (scope.game === game) return;
     scope.game = game;
+    for (const chip of document.querySelectorAll('#gameRail .game-chip')) { const active = chip.dataset.game === game; chip.classList.toggle('active', active); chip.setAttribute('aria-pressed', String(active)); }
     currentGame = game || currentGame;
     document.documentElement.dataset.game = game || 'all';
     haptic();
@@ -1766,15 +1805,337 @@
   async function setChat(chatID) {
     if (scope.chat === chatID) return;
     scope.chat = chatID;
+    for (const chip of document.querySelectorAll('#chatRail .chat-chip')) { const active = chip.dataset.chatId === (chatID === null ? '' : String(chatID)); chip.classList.toggle('active', active); chip.setAttribute('aria-pressed', String(active)); }
     haptic();
     await refresh();
   }
 
   /** refresh reloads every screen under the current filter. */
   async function refresh() {
-    await loadDashboard();
+    const key = scopeQuery(); const filters = document.querySelector('#filterBar'); filters?.setAttribute('aria-busy', 'true');
+    try { await loadDashboard(); } finally { if (scopeQuery() === key) filters?.removeAttribute('aria-busy'); }
   }
 
+
+
+  let statusTimer;
+  function announce(key, error = false) {
+    const notice = document.querySelector('#appStatus');
+    if (!notice) return;
+    clearTimeout(statusTimer);
+    notice.textContent = t(key);
+    notice.hidden = false;
+    notice.classList.toggle('is-error', error);
+    statusTimer = setTimeout(() => { notice.hidden = true; }, error ? 8000 : 4000);
+  }
+
+  function fieldError(form, message) {
+    let notice = form.querySelector('.settings-error');
+    if (!notice) { notice = el('p', 'settings-error'); notice.setAttribute('role', 'alert'); form.append(notice); }
+    notice.textContent = message;
+  }
+
+  function configureInput(field, key, value) {
+    field.id = 'setting-' + key;
+    field.dataset.settingKey = key;
+    field.defaultValue = String(value ?? '');
+    field.value = field.defaultValue;
+    field.autocomplete = 'off';
+  }
+
+  function bindSettingForm(form, fields, submit, save, validate = () => '') {
+    const update = () => {
+      submit.disabled = fields.every((field) => field.value === field.defaultValue);
+      form.classList.toggle('is-dirty', !submit.disabled);
+      for (const field of fields) { field.setCustomValidity(''); field.removeAttribute('aria-invalid'); }
+      form.querySelector('.settings-error')?.remove();
+    };
+    fields.forEach((field) => field.addEventListener('input', update));
+    update();
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (form.getAttribute('aria-busy') === 'true' || submit.disabled) return;
+      const problem = validate();
+      if (problem) { fieldError(form, problem); fields[0].setAttribute('aria-invalid', 'true'); fields[0].focus(); return; }
+      if (!form.reportValidity()) return;
+      const controls = [...form.querySelectorAll('input, button')];
+      const disabled = controls.map((control) => control.disabled);
+      controls.forEach((control) => { control.disabled = true; });
+      form.setAttribute('aria-busy', 'true');
+      submit.textContent = t('ui.saving');
+      try {
+        await save();
+        fields.forEach((field) => { field.defaultValue = field.value; });
+        announce('ui.saved');
+      } catch (error) {
+        fieldError(form, saveFailureText(error));
+      } finally {
+        form.removeAttribute('aria-busy'); submit.textContent = t('ui.save');
+        controls.forEach((control, i) => { control.disabled = disabled[i]; });
+        submit.disabled = fields.every((field) => field.value === field.defaultValue);
+        form.classList.toggle('is-dirty', !submit.disabled);
+        if (document.activeElement === document.body && activeScreen() === 'settings') {
+          const key = fields[0].dataset.settingKey; [...document.querySelectorAll('[data-setting-key]')].find((field) => field.dataset.settingKey === key)?.focus({ preventScroll: true });
+        }
+      }
+    });
+  }
+
+  function validZone(zone) {
+    if (!zone.trim()) return true;
+    try { new Intl.DateTimeFormat(i18n.tag, { timeZone: zone.trim() }).format(); return true; }
+    catch (_) { return false; }
+  }
+
+  function editableSetting(label, value, save, type = 'text', options = {}) {
+    const row = el('form', 'setting-row setting-form');
+    const field = el('input'); field.type = type;
+    configureInput(field, options.key || label, value);
+    const caption = el('label', null, label); caption.htmlFor = field.id;
+    field.required = !!options.required;
+    if (options.maxLength) field.maxLength = options.maxLength;
+    if (type === 'number') { field.min = '0'; field.step = '1'; field.inputMode = 'numeric'; }
+    const submit = el('button', 'menu-action', t('ui.save')); submit.type = 'submit';
+    submit.dataset.settingsControl = 'save:' + (options.key || label);
+    row.append(caption, field, submit);
+    if (options.hint) {
+      const hint = el('p', 'field-hint', options.hint); hint.id = field.id + '-hint';
+      field.setAttribute('aria-describedby', hint.id); row.append(hint);
+    }
+    bindSettingForm(row, [field], submit, () => save(field.value.trim()), options.validate ? () => options.validate(field.value) : undefined);
+    return row;
+  }
+
+  function quietSetting(chat, patch) {
+    const row = el('form', 'setting-row setting-form quiet-setting');
+    row.setAttribute('aria-label', t('ui.quiet_hours'));
+    row.append(el('strong', 'field-group-label', t('ui.quiet_hours')));
+    const fields = ['from', 'to'].map((bound, index) => {
+      const field = el('input'); field.type = 'time';
+      const minute = index ? chat.quiet_to : chat.quiet_from;
+      const value = minute >= 0 ? String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0') : '';
+      configureInput(field, 'chat-' + chat.id + '-quiet-' + bound, value);
+      const wrap = el('div', 'field-control');
+      const label = el('label', null, t(index ? 'ui.quiet_end' : 'ui.quiet_start')); label.htmlFor = field.id;
+      wrap.append(label, field); row.append(wrap); return field;
+    });
+    const hint = el('p', 'field-hint', t('ui.quiet_hint')); row.append(hint);
+    const actions = el('div', 'form-actions');
+    const submit = el('button', 'menu-action', t('ui.save')); submit.type = 'submit';
+    const clear = el('button', 'menu-action', t('ui.clear')); clear.type = 'button';
+    submit.dataset.settingsControl = 'quiet-save:' + chat.id; clear.dataset.settingsControl = 'quiet-clear:' + chat.id;
+    clear.disabled = chat.quiet_from < 0 && chat.quiet_to < 0;
+    clear.addEventListener('click', () => { fields.forEach((field) => { field.value = ''; field.dispatchEvent(new Event('input')); }); row.requestSubmit(); });
+    actions.append(submit, clear); row.append(actions);
+    const minute = (field) => field.value ? field.value.split(':').reduce((h, m) => Number(h) * 60 + Number(m)) : -1;
+    bindSettingForm(row, fields, submit, () => patch({ quiet_from: minute(fields[0]), quiet_to: minute(fields[1]) }), () => {
+      if (Boolean(fields[0].value) !== Boolean(fields[1].value)) return t('ui.quiet_pair');
+      if (fields[0].value && fields[0].value === fields[1].value) return t('ui.quiet_different');
+      return '';
+    });
+    return row;
+  }
+
+  function settingsSection(title, controls, key, open = true) {
+    const section = el('details', 'settings-section'); section.open = open; section.dataset.settingsSection = key;
+    section.append(el('summary', null, title));
+    const body = el('div', 'settings-section-body'); body.append(...controls); section.append(body);
+    return section;
+  }
+
+  const settingDrafts = new Map();
+
+  function rememberSettingsUI() {
+    const fields = [...document.querySelectorAll('[data-setting-key]')];
+    for (const field of fields) {
+      if (field.value !== field.defaultValue) settingDrafts.set(field.dataset.settingKey, field.value);
+      else settingDrafts.delete(field.dataset.settingKey);
+    }
+    return {
+      drafts: [...settingDrafts].map(([key, value]) => ({ key, value })),
+      expanded: new Map([...document.querySelectorAll('[data-settings-section]')].map((section) => [section.dataset.settingsSection, section.open])),
+      focus: document.activeElement?.dataset.settingKey,
+      control: document.activeElement?.dataset.settingsControl,
+      selection: [document.activeElement?.selectionStart, document.activeElement?.selectionEnd],
+    };
+  }
+
+  function restoreSettingsUI(state) {
+    const fields = [...document.querySelectorAll('[data-setting-key]')];
+    for (const draft of state.drafts) {
+      const field = fields.find((entry) => entry.dataset.settingKey === draft.key);
+      if (!field) continue;
+      const saved = field.value === draft.value.trim() || field.type === 'number' && field.value !== '' && Number(field.value) === Number(draft.value);
+      if (saved) settingDrafts.delete(draft.key);
+      else if (field.value !== draft.value) { field.value = draft.value; field.dispatchEvent(new Event('input')); }
+    }
+    for (const section of document.querySelectorAll('[data-settings-section]')) {
+      if (state.expanded.has(section.dataset.settingsSection)) section.open = state.expanded.get(section.dataset.settingsSection);
+    }
+    for (const owner of [document.querySelector('#personalSettings'), ...document.querySelectorAll('#chatSettings .settings-card')]) {
+      if (!owner) continue;
+      for (const button of owner.querySelectorAll('button, select')) {
+        if (!button.dataset.settingsControl) button.dataset.settingsControl = (owner.dataset.owner || 'personal') + ':' + (button.id || button.getAttribute('aria-label') || button.querySelector('strong')?.textContent || button.textContent);
+      }
+    }
+    const focused = fields.find((field) => field.dataset.settingKey === state.focus) || [...document.querySelectorAll('[data-settings-control]')].find((entry) => entry.dataset.settingsControl === state.control);
+    if (focused && !focused.closest('.screen')?.hidden && focused.closest('.screen')?.classList.contains('is-active')) {
+      focused.focus({ preventScroll: true });
+      if (state.focus && state.selection[0] != null && focused.type === 'text') focused.setSelectionRange(...state.selection);
+    }
+  }
+
+  function safeMenuText(html) {
+    const root = el('div', 'menu-copy');
+    const parsed = new DOMParser().parseFromString(html || '', 'text/html');
+    const walk = (node, parent) => {
+      if (node.nodeType === 3) { parent.append(document.createTextNode(node.textContent)); return; }
+      if (node.nodeType !== 1) return;
+      if (node.tagName === 'TG-TIME') {
+        const at = Number(node.getAttribute('unix')); const time = el('time', null, Number.isFinite(at) ? new Date(at * 1000).toLocaleString(i18n.tag) : node.textContent); parent.append(time); return;
+      }
+      const allowed = { B: 'strong', STRONG: 'strong', I: 'em', EM: 'em', CODE: 'code', PRE: 'pre', BLOCKQUOTE: 'blockquote', A: 'a' };
+      const tag = allowed[node.tagName]; const child = tag ? el(tag) : parent;
+      if (tag === 'a') {
+        const href = node.getAttribute('href') || '';
+        if (/^(https?:\/\/|tg:\/\/)/i.test(href)) { child.href = href; child.rel = 'noopener noreferrer'; child.target = '_blank'; }
+      }
+      if (child !== parent) parent.append(child);
+      for (const part of node.childNodes) walk(part, child);
+    };
+    for (const node of parsed.body.childNodes) walk(node, root);
+    return root;
+  }
+
+  function richMenuText(value) {
+    if (typeof value === 'string') return value;
+    if (value?.type === 'custom_emoji') return value.alternative_text || '';
+    if (Array.isArray(value)) return value.map(richMenuText).join('');
+    return value ? richMenuText(value.text) : '';
+  }
+
+  function richMenuBlock(block) {
+    if (block.type === 'table') {
+      const wrapper = el('div', 'menu-table-scroll'); wrapper.tabIndex = 0; wrapper.setAttribute('role', 'region'); wrapper.setAttribute('aria-label', t('ui.menu_table_hint'));
+      const table = el('table', 'menu-table');
+      table.append(el('caption', 'sr-only', richMenuText(block.caption) || t('ui.results')));
+      const head = el('thead'), body = el('tbody');
+      for (const cells of block.cells || []) {
+        const row = el('tr'); const header = cells.every((cell) => cell.is_header);
+        for (const cell of cells) {
+          const cellNode = el(cell.is_header ? 'th' : 'td', null, richMenuText(cell.text));
+          if (cell.is_header) cellNode.scope = header ? 'col' : 'row';
+          if (['left', 'center', 'right'].includes(cell.align)) cellNode.style.textAlign = cell.align;
+          if (Number.isInteger(cell.colspan) && cell.colspan > 1 && cell.colspan <= 20) cellNode.colSpan = cell.colspan;
+          if (Number.isInteger(cell.rowspan) && cell.rowspan > 1 && cell.rowspan <= 100) cellNode.rowSpan = cell.rowspan;
+          row.append(cellNode);
+        }
+        (header ? head : body).append(row);
+      }
+      table.append(head, body); wrapper.append(table);
+      const blockNode = el('div', 'menu-table-block'); const hint = el('p', 'field-hint', t('ui.menu_table_hint')); hint.hidden = true; hint.dataset.tableHint = 'true'; blockNode.append(wrapper, hint); return blockNode;
+    }
+    if (block.type === 'details') {
+      const details = el('details', 'menu-details'); details.open = !!block.is_open; details.append(el('summary', null, richMenuText(block.summary)));
+      for (const child of block.blocks || []) details.append(richMenuBlock(child)); return details;
+    }
+    return el('p', 'menu-copy', richMenuText(block.text));
+  }
+
+  function updateTableHints() {
+    for (const wrapper of document.querySelectorAll('.menu-table-scroll')) {
+      const hint = wrapper.nextElementSibling; if (hint?.dataset.tableHint) hint.hidden = wrapper.scrollWidth <= wrapper.clientWidth;
+    }
+  }
+
+  function openMenuLink(href) {
+    if (!/^https:\/\//i.test(href)) return;
+    if (/^https:\/\/t\.me\//i.test(href) && tg?.openTelegramLink) tg.openTelegramLink(href);
+    else window.open(href, '_blank', 'noopener,noreferrer');
+  }
+
+  function menuMessage(message) {
+    const card = el('article', 'settings-card menu-card');
+    if (message.rich_message?.blocks) for (const block of message.rich_message.blocks) card.append(richMenuBlock(block));
+    else if (message.text) card.append(safeMenuText(message.text));
+    if (message.image) { const image = el('img', 'menu-chart'); image.src = message.image; image.alt = t('ui.menu_chart'); card.append(image); }
+    for (const buttons of message.reply_markup?.inline_keyboard || []) {
+      const row = el('div', 'menu-actions');
+      for (const item of buttons) {
+        const button = el('button', 'menu-action', item.text); button.disabled = !!item.disabled;
+        if (item.callback_data) button.dataset.menuAction = item.callback_data;
+        if (['danger', 'success', 'primary'].includes(item.style)) button.dataset.style = item.style;
+        if (item.callback_data) button.addEventListener('click', () => { void loadMenu({ callback: item.callback_data }); });
+        else if (item.url || item.web_app?.url) button.addEventListener('click', () => openMenuLink(item.url || item.web_app.url));
+        else button.disabled = true;
+        row.append(button);
+      }
+      card.append(row);
+    }
+    if (message.topic_binding || message.reply_markup?.force_reply) {
+      const form = el('form', 'menu-input-form'); const input = el('input'); input.required = true;
+      const topic = !!message.topic_binding;
+      const label = el('label', null, t(topic ? 'ui.prediction_topic' : 'ui.form_response'));
+      input.id = topic ? 'menu-topic-input' : 'menu-reply-input'; label.htmlFor = input.id;
+      if (topic) { input.type = 'number'; input.min = '0'; input.step = '1'; input.inputMode = 'numeric'; }
+      else input.maxLength = 4000;
+      const send = el('button', 'menu-action', t(topic ? 'ui.save' : 'ui.menu_send')); send.type = 'submit';
+      form.append(label, input, send);
+      form.addEventListener('submit', (event) => {
+        event.preventDefault(); if (!form.reportValidity()) return;
+        if (topic && !Number.isSafeInteger(Number(input.value))) { input.setCustomValidity(t('ui.topic_invalid')); input.reportValidity(); return; }
+        void loadMenu(topic
+          ? { chat_id: message.chat_context, event_id: message.topic_event_id, topic_id: Number(input.value) }
+          : { text: input.value, prompt: message.text || '', chat_id: message.chat_context });
+      });
+      input.addEventListener('input', () => input.setCustomValidity(''));
+      card.append(form);
+    }
+    return card;
+  }
+
+  let menuBusy = false;
+  async function loadMenu(action = {}) {
+    const root = document.querySelector('#menuSurface'); if (!root || menuBusy) return;
+    const notice = document.querySelector('#menuStatus');
+    menuBusy = true; root.setAttribute('aria-busy', 'true');
+    notice.classList.remove('is-error'); notice.textContent = t('ui.loading_menu'); notice.hidden = false;
+    const focusedControl = document.activeElement; const focusAction = focusedControl?.dataset.menuAction;
+    const controls = [document.querySelector('#menuHome'), ...root.querySelectorAll('button, input')].filter(Boolean);
+    const disabled = controls.map((control) => control.disabled);
+    controls.forEach((control) => { control.disabled = true; });
+    const previousHeading = root.querySelector('.menu-copy')?.textContent;
+    try {
+      const view = await fetchJSON('/api/miniapp/v1/me/menu', { signed: true, method: 'POST', body: action });
+      const cards = [], messages = [];
+      for (const message of view.messages || []) {
+        if (message.callback_query_id) { if (message.text) messages.push(message.text); continue; }
+        const card = menuMessage(message); if (card.childNodes.length) cards.push(card);
+      }
+      if (cards.length) { root.replaceChildren(...cards); requestAnimationFrame(updateTableHints); }
+      else if (!root.childNodes.length) root.replaceChildren(emptyLine(t('ui.menu_empty')));
+      notice.textContent = messages.join('\n'); notice.hidden = !messages.length;
+      if (cards.length && activeScreen() === 'menu') {
+        const input = root.querySelector('input');
+        if (previousHeading !== root.querySelector('.menu-copy')?.textContent) {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+          const focus = input || root; focus.tabIndex = focus === root ? -1 : focus.tabIndex; focus.focus({ preventScroll: true });
+        }
+      }
+    } catch (error) {
+      const message = error instanceof RequestError && error.status < 500 || error instanceof ForbiddenError || error instanceof UnauthenticatedError ? describeFailure(error, t('ui.menu_title')) : t('ui.menu_failed');
+      notice.classList.add('is-error'); notice.replaceChildren(document.createTextNode(message));
+      const retry = el('button', 'text-action', t('ui.menu_home'));
+      retry.addEventListener('click', () => { void loadMenu(); }); notice.append(retry); notice.hidden = false;
+    } finally {
+      menuBusy = false; root.removeAttribute('aria-busy');
+      controls.forEach((control, i) => { if (control.isConnected) control.disabled = disabled[i]; });
+      if (document.activeElement === document.body && activeScreen() === 'menu') {
+        const focus = focusedControl?.isConnected ? focusedControl : [...root.querySelectorAll('[data-menu-action]')].find((button) => button.dataset.menuAction === focusAction);
+        if (focus && !focus.disabled) focus.focus({ preventScroll: true });
+      }
+    }
+  }
 
   // --- settings ---------------------------------------------------------
   //
@@ -1793,6 +2154,11 @@
     get event_finished() { return t('ui.tournament_recap'); },
     get digests() { return t('ui.monthly_and_yearly_recaps'); },
     get streams() { return t('ui.stream_link'); },
+    get pin_polls() { return t('ui.pin_polls'); },
+    get hide_poll_results() { return t('ui.hide_poll_results'); },
+    get poll_media() { return t('ui.poll_media'); },
+    get milestones() { return t('ui.milestones'); },
+    get target_cross_sell() { return t('ui.cross_sell'); },
   };
 
   const GAME_TOGGLE_LABELS = { CS2: 'CS2', DOTA2: 'Dota 2' };
@@ -1800,12 +2166,15 @@
   let settings = null;
 
   async function loadSettings() {
+    const revision = (loadVersions.get('settings') || 0) + 1; loadVersions.set('settings', revision);
     const root = document.querySelector('#personalSettings');
     if (!root) return;
     try {
-      settings = await fetchJSON('/api/miniapp/v1/me/settings', { signed: true });
-      renderSettings(settings);
+      const latest = await fetchJSON('/api/miniapp/v1/me/settings', { signed: true });
+      if (revision !== loadVersions.get('settings')) return;
+      settings = latest; renderSettings(settings);
     } catch (error) {
+      if (revision !== loadVersions.get('settings')) return;
       if (error instanceof ForbiddenError) showAccessNotice('forbidden');
       else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
       root.replaceChildren(failedLine(describeFailure(error, t('ui.settings')), loadSettings));
@@ -1813,109 +2182,109 @@
   }
 
   function renderSettings(data) {
-    const personal = document.querySelector('#personalSettings');
-    if (personal) {
-      personal.replaceChildren(
-        choiceRow(t('ui.language'), data.personal.locale === 'EN' ? 'English' : t('ui.russian'),
-          () => patchPersonal({ locale: data.personal.locale === 'EN' ? 'RU' : 'EN' })),
-        // The operator chooses one logo source for the whole installation.
-        // Show it here as read-only so teams look the same for everyone.
-        choiceRow(t('ui.team_logos_cs2'), logoSource === 'hltv' ? 'HLTV' : t('ui.provider'), null,
-          t('ui.bot_wide_setting_changed_by_an_operator')),
-        choiceRow(t('ui.timezone'), data.personal.timezone || t('ui.same_as_the_chat'), null,
-          t('ui.change_in_the_bot_timezone_area_city')),
-        choiceRow(t('ui.leaderboard_name'), data.personal.nickname || t('ui.from_telegram'), null,
-          t('ui.change_in_the_bot_settings_my_leaderboard_name')),
-        ...data.personal.notify.map((entry) => switchRow(entry, (on) =>
-          patchPersonal({ notify: { kind: entry.kind, on } }))),
-      );
-    }
+    const remembered = rememberSettingsUI();
+    try {
+      const personal = document.querySelector('#personalSettings');
+      if (personal) {
+        personal.replaceChildren(
+          choiceRow(t('ui.language'), data.personal.locale === 'EN' ? 'English' : t('ui.russian'),
+            () => patchPersonal({ locale: data.personal.locale === 'EN' ? 'RU' : 'EN' }), undefined, 'personal-locale'),
+          // The operator chooses one logo source for the whole installation.
+          // Show it here as read-only so teams look the same for everyone.
+          choiceRow(t('ui.team_logos_cs2'), logoSource === 'hltv' ? 'HLTV' : t('ui.provider'), null,
+            t('ui.bot_wide_setting_changed_by_an_operator')),
+          editableSetting(t('ui.timezone'), data.personal.timezone, (timezone) => patchPersonal({ timezone }), 'text', { key: 'personal-timezone', hint: t('ui.zone_hint'), validate: (value) => validZone(value) ? '' : t('ui.zone_invalid') }),
+          editableSetting(t('ui.leaderboard_name'), data.personal.nickname, (nickname) => patchPersonal({ nickname }), 'text', { key: 'personal-nickname', hint: t('ui.nickname_hint'), maxLength: 40 }),
+          settingsSection(t('ui.notification_settings'), data.personal.notify.map((entry) => switchRow(entry, (on) => patchPersonal({ notify: { kind: entry.kind, on } }))), 'personal-notify'),
+        );
+      }
 
-    const block = document.querySelector('#chatSettingsBlock');
-    const chats = document.querySelector('#chatSettings');
-    const heading = document.querySelector('#chatSettingsHeading');
-    if (!block || !chats) return;
-    // Nothing to manage isn't an empty section: it is a section that does
-    // not belong on this person's screen at all.
-    if (!data.chats.length) {
-      block.hidden = true;
-      return;
-    }
-    block.hidden = false;
+      const block = document.querySelector('#chatSettingsBlock');
+      const chats = document.querySelector('#chatSettings');
+      const heading = document.querySelector('#chatSettingsHeading');
+      if (!block || !chats) return;
+      // Nothing to manage isn't an empty section: it is a section that does
+      // not belong on this person's screen at all.
+      if (!data.chats.length) {
+        block.hidden = true;
+        return;
+      }
+      block.hidden = false;
 
-    // The bar at the top narrows this screen too. Somebody who has picked
-    // one chat is looking at that chat everywhere else in the app, and a
-    // settings list that keeps showing all four is the one place where a
-    // tap lands somewhere other than where they are looking.
-    const shown = scope.chat === null ? data.chats : data.chats.filter((c) => c.id === scope.chat);
-    if (heading) {
-      heading.textContent = scope.chat === null
-        ? t('ui.chats_you_manage')
-        : t('ui.selected_chat');
-    }
+      // The bar at the top narrows this screen too. Somebody who has picked
+      // one chat is looking at that chat everywhere else in the app, and a
+      // settings list that keeps showing all four is the one place where a
+      // tap lands somewhere other than where they are looking.
+      const shown = scope.chat === null ? data.chats : data.chats.filter((c) => c.id === scope.chat);
+      if (heading) {
+        heading.textContent = scope.chat === null
+          ? t('ui.chats_you_manage')
+          : t('ui.selected_chat');
+      }
 
-    // Picked a chat they play in but don't manage: say so, rather than
-    // showing an empty block that reads as a loading failure.
-    if (shown.length === 0) {
-      chats.replaceChildren(emptyLine(t('ui.you_can_t_manage_settings_in_this_chat_clear_the_filter_above_to_see_the')));
-      return;
-    }
-    chats.replaceChildren(...shown.map(chatSettingsCard));
+      // Picked a chat they play in but don't manage: say so, rather than
+      // showing an empty block that reads as a loading failure.
+      if (shown.length === 0) {
+        chats.replaceChildren(emptyLine(t('ui.you_can_t_manage_settings_in_this_chat_clear_the_filter_above_to_see_the')));
+        return;
+      }
+      chats.replaceChildren(...shown.map(chatSettingsCard));
+      } finally { restoreSettingsUI(remembered); updateContextFilters(); }
   }
 
   function chatSettingsCard(chat) {
     const card = el('article', 'settings-card');
-    card.append(el('h3', null, chat.title || t('ui.untitled')));
-
+    card.dataset.owner = 'chat-' + chat.id;
+    card.append(el('h3', null, chat.title || t('ui.untitled')), el('p', 'field-hint', t('ui.settings_scope_hint')));
+    const manage = el('button', 'wide-link', t('ui.menu_group'));
+    manage.addEventListener('click', () => { void loadMenu({ callback: 'manage:open:' + Number(chat.id).toString(36) }); showScreen('menu', { deeper: true }); });
+    card.append(manage);
     const patch = (body) => patchChat(chat.id, body);
-    card.append(
-      choiceRow(t('ui.language'), chat.locale === 'EN' ? 'English' : t('ui.russian'),
-        () => patch({ locale: chat.locale === 'EN' ? 'RU' : 'EN' })),
-      choiceRow(t('ui.stream_language'), chat.stream_language === 'EN' ? 'English' : t('ui.russian'),
-        () => patch({ stream_language: chat.stream_language === 'EN' ? 'RU' : 'EN' })),
-      ...(hasCS2(chat) ? [choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'),
-        () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }),
-        t('ui.other_games_always_use_the_match_provider'))] : []),
-      choiceRow(t('ui.default_tournaments'), chat.top_tier_only ? t('ui.top_tier_only') : t('ui.all'),
-        () => patch({ top_tier_only: !chat.top_tier_only })),
-      choiceRow(t('ui.quiet_hours'), quietText(chat), null, t('ui.change_in_the_bot_settings_quiet_hours')),
-      choiceRow(t('ui.timezone'), chat.timezone, null, t('ui.change_in_the_bot_settings_timezone')),
-    );
-
+    const language = choiceRow(t('ui.language'), chat.locale === 'EN' ? 'English' : t('ui.russian'), () => patch({ locale: chat.locale === 'EN' ? 'RU' : 'EN' }));
+    const stream = choiceRow(t('ui.stream_language'), chat.stream_language === 'EN' ? 'English' : t('ui.russian'), () => patch({ stream_language: chat.stream_language === 'EN' ? 'RU' : 'EN' }));
+    const zone = editableSetting(t('ui.timezone'), chat.timezone, (timezone) => patch({ timezone }), 'text', {
+      key: 'chat-' + chat.id + '-timezone', required: true, hint: t('ui.chat_zone_hint'), validate: (value) => validZone(value) ? '' : t('ui.zone_invalid'),
+    });
+    const topic = editableSetting(t('ui.prediction_topic'), chat.default_topic_id, (value) => patch({ default_topic_id: value === '' ? 0 : Number(value) }), 'number', {
+      key: 'chat-' + chat.id + '-topic', hint: t('ui.topic_hint'), validate: (value) => (value === '' || Number.isSafeInteger(Number(value)) && Number(value) >= 0) ? '' : t('ui.topic_invalid'),
+    });
+    const topTier = choiceRow(t('ui.default_tournaments'), chat.top_tier_only ? t('ui.top_tier_only') : t('ui.all'), () => patch({ top_tier_only: !chat.top_tier_only }));
+    const publication = switchRow({ kind: 'publication', on: chat.publish_matches_immediately }, (on) => patch({ publish_matches_immediately: on }), t('ui.publication_immediate'));
     const leaderboard = el('div', 'setting-row');
     const leaderboardLabel = el('label', null, t('ui.participants_in_match_results'));
-    const leaderboardSelect = el('select');
-    leaderboardSelect.id = 'leaderboard-size-' + chat.id;
-    leaderboardLabel.htmlFor = leaderboardSelect.id;
+    const leaderboardSelect = el('select'); leaderboardSelect.id = 'leaderboard-size-' + chat.id; leaderboardLabel.htmlFor = leaderboardSelect.id;
     for (const size of [5, 10, 15, -1]) {
       const option = el('option', null, size === -1 ? t('ui.all_multiple_messages_in_large_chats') : String(size));
-      option.value = String(size);
-      option.selected = size === (chat.result_leaderboard_size || 5);
-      leaderboardSelect.append(option);
+      option.value = String(size); option.selected = size === (chat.result_leaderboard_size || 5); leaderboardSelect.append(option);
     }
     leaderboardSelect.addEventListener('change', async () => {
       leaderboardSelect.disabled = true;
-      try { await patch({ result_leaderboard_size: Number(leaderboardSelect.value) }); }
-      catch (_) { leaderboardSelect.value = String(chat.result_leaderboard_size || 5); settingsSaveError(card); }
+      try { await patch({ result_leaderboard_size: Number(leaderboardSelect.value) }); announce('ui.saved'); }
+      catch (error) { leaderboardSelect.value = String(chat.result_leaderboard_size || 5); settingsSaveError(card, error); }
       finally { leaderboardSelect.disabled = false; }
     });
     leaderboard.append(leaderboardLabel, leaderboardSelect);
-    card.append(leaderboard);
-
+    const gameControls = [];
     for (const game of chat.games) {
       const label = GAME_TOGGLE_LABELS[game.game] || game.game;
-      card.append(switchRow({ kind: game.game, on: game.enabled }, (on) =>
-        patch({ game: { game: game.game, enabled: on } }), label));
-      // Auto-subscribing to a game the chat doesn't follow is a setting
-      // with nothing to act on, so it only appears once the game is on.
-      if (game.enabled) {
-        card.append(switchRow({ kind: game.game + ':auto', on: game.auto_subscribe }, (on) =>
-          patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
-      }
+      gameControls.push(switchRow({ kind: game.game, on: game.enabled }, (on) => patch({ game: { game: game.game, enabled: on } }), label));
+      if (game.enabled) gameControls.push(switchRow({ kind: game.game + ':auto', on: game.auto_subscribe }, (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
     }
+    const pollKinds = new Set(['pin_polls', 'hide_poll_results', 'poll_media']);
+    const notifications = [], pollControls = [];
     for (const entry of chat.notify) {
-      card.append(switchRow(entry, (on) => patch({ notify: { kind: entry.kind, on } })));
+      const control = switchRow(entry, (on) => patch({ notify: { kind: entry.kind, on } }));
+      (pollKinds.has(entry.kind) ? pollControls : notifications).push(control);
     }
+    const advanced = [topic];
+    if (hasCS2(chat)) advanced.unshift(choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'), () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }), t('ui.other_games_always_use_the_match_provider')));
+    card.append(
+      settingsSection(t('ui.poll_settings'), [topTier, publication, leaderboard, ...pollControls, el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
+      settingsSection(t('ui.game_settings'), gameControls, chat.id + ':games', false),
+      settingsSection(t('ui.notification_settings'), notifications, chat.id + ':notify', false),
+      settingsSection(t('ui.language_time'), [language, stream, zone, quietSetting(chat, patch)], chat.id + ':time', false),
+      settingsSection(t('ui.advanced_settings'), advanced, chat.id + ':advanced', false),
+    );
     return card;
   }
 
@@ -1933,8 +2302,9 @@
 
   /** choiceRow is a setting with a value. Without onTap it is read-only and
    * says where it is changed instead of looking broken. */
-  function choiceRow(label, value, onTap, hint) {
+  function choiceRow(label, value, onTap, hint, controlKey) {
     const row = el(onTap ? 'button' : 'div', 'setting-row' + (onTap ? '' : ' is-static'));
+    if (controlKey) row.dataset.settingsControl = controlKey;
     const copy = el('div');
     copy.append(el('strong', null, label));
     if (hint) copy.append(el('small', null, hint));
@@ -1944,9 +2314,9 @@
         if (row.disabled) return;
         row.disabled = true;
         haptic();
-        try { await onTap(); }
-        catch (_) { settingsSaveError(row.parentElement); }
-        finally { row.disabled = false; }
+        try { await onTap(); announce('ui.saved'); }
+        catch (error) { settingsSaveError(row.parentElement, error); }
+        finally { row.disabled = false; restoreSettingControl(row.dataset.settingsControl); }
       });
     }
     return row;
@@ -1957,105 +2327,133 @@
    * than a slow one. */
   function switchRow(entry, write, labelOverride) {
     const row = el('button', 'setting-row setting-toggle' + (entry.on ? ' is-on' : ''));
-    row.setAttribute('aria-pressed', String(entry.on));
+    row.setAttribute('role', 'switch');
+    row.setAttribute('aria-checked', String(Boolean(entry.on)));
     row.append(el('strong', null, labelOverride || NOTIFY_LABELS[entry.kind] || entry.kind));
-    row.append(el('i', 'setting-switch'));
+    const knob = el('i', 'setting-switch'); knob.setAttribute('aria-hidden', 'true'); row.append(knob);
     row.addEventListener('click', async () => {
       if (row.disabled) return;
       row.disabled = true;
       const next = !row.classList.contains('is-on');
       row.classList.toggle('is-on', next);
-      row.setAttribute('aria-pressed', String(next));
+      row.setAttribute('aria-checked', String(next));
       haptic();
       try {
         await write(next);
-      } catch (_) {
+        announce('ui.saved');
+      } catch (error) {
         row.classList.toggle('is-on', !next);
-        row.setAttribute('aria-pressed', String(!next));
-        settingsSaveError(row.parentElement);
-      } finally { row.disabled = false; }
+        row.setAttribute('aria-checked', String(!next));
+        settingsSaveError(row.parentElement, error);
+      } finally { row.disabled = false; restoreSettingControl(row.dataset.settingsControl); }
     });
     return row;
   }
 
-  function settingsSaveError(container) {
+  function restoreSettingControl(key) {
+    if (!key || document.activeElement !== document.body || activeScreen() !== 'settings') return;
+    [...document.querySelectorAll('[data-settings-control]')].find((control) => control.dataset.settingsControl === key)?.focus({ preventScroll: true });
+  }
+
+  function saveFailureText(error) {
+    if (error instanceof RequestError && error.status === 400) return t('ui.validation_failed');
+    if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return describeFailure(error, t('ui.settings'));
+    return t('ui.couldn_t_save_the_setting_try_again');
+  }
+
+  function settingsSaveError(container, error) {
     if (!container) return;
     let notice = container.querySelector('.settings-error');
     if (!notice) { notice = el('p', 'settings-error'); notice.setAttribute('role', 'alert'); container.append(notice); }
-    notice.textContent = t('ui.couldn_t_save_the_setting_try_again');
+    notice.textContent = saveFailureText(error);
+    announce('ui.couldn_t_save_the_setting_try_again', true);
   }
 
-  async function patchPersonal(body) {
-    settings = await fetchJSON('/api/miniapp/v1/me/settings', { signed: true, method: 'PATCH', body });
-    i18n.setLocale(settings.personal.locale);
-    renderSettings(settings);
-    if (body.locale) await refresh();
+  let settingsWrite = Promise.resolve();
+  function queueSettingsWrite(write) {
+    const next = settingsWrite.catch(() => {}).then(write); settingsWrite = next; return next;
   }
 
-  async function patchChat(chatID, body) {
-    const updated = await fetchJSON(`/api/miniapp/v1/chats/${chatID}/settings`, { signed: true, method: 'PATCH', body });
-    settings.chats = settings.chats.map((c) => (c.id === chatID ? updated : c));
-    renderSettings(settings);
+  function patchPersonal(body) {
+    return queueSettingsWrite(async () => {
+      loadVersions.set('settings', (loadVersions.get('settings') || 0) + 1);
+      settings = await fetchJSON('/api/miniapp/v1/me/settings', { signed: true, method: 'PATCH', body });
+      i18n.setLocale(settings.personal.locale); renderSettings(settings);
+      if (body.locale) await refresh();
+    });
+  }
+
+  function patchChat(chatID, body) {
+    return queueSettingsWrite(async () => {
+      loadVersions.set('settings', (loadVersions.get('settings') || 0) + 1);
+      const updated = await fetchJSON(`/api/miniapp/v1/chats/${chatID}/settings`, { signed: true, method: 'PATCH', body });
+      settings.chats = settings.chats.map((c) => (c.id === chatID ? updated : c)); renderSettings(settings);
+    });
   }
 
   // --- navigation -----------------------------------------------------
 
   const screens = [...document.querySelectorAll('.screen')];
   const navButtons = [...document.querySelectorAll('.bottom-nav button')];
-
-  /**
-   * screenStack tracks the path through nested screens so Back returns to the
-   * previous screen. Switching tabs starts a new path.
-   */
   const screenStack = [];
+  const screenScroll = new Map();
+  const parentTab = { history: 'results', achievements: 'profile', settings: 'profile', help: 'profile' };
+
+  function activeScreen() { return screens.find((screen) => screen.classList.contains('is-active'))?.dataset.screen || 'dashboard'; }
+
+  function goBack() {
+    const current = activeScreen();
+    showScreen(screenStack.pop() || parentTab[current] || 'dashboard', { back: true });
+  }
+
+  function updateContextFilters() {
+    const wrap = document.querySelector('#filterBar'); if (!wrap) return;
+    const current = activeScreen();
+    const hasChat = !document.querySelector('#chatRailRow')?.hidden;
+    const hasGame = !document.querySelector('#gameRailRow')?.hidden;
+    const scoped = ['dashboard', 'analytics', 'results', 'history', 'achievements', 'profile'].includes(current);
+    wrap.hidden = document.querySelector('main').hidden || !(scoped && (hasChat || hasGame) || current === 'settings' && hasChat && settings?.chats.length);
+  }
 
   function showScreen(name, { deeper = false, back = false } = {}) {
-    const current = screens.find((screen) => screen.classList.contains('is-active'))?.dataset.screen;
-    if (deeper && current && current !== name) screenStack.push(current);
-    else if (!deeper) screenStack.length = 0;
+    if (!screens.some((screen) => screen.dataset.screen === name)) name = 'dashboard';
+    const current = activeScreen();
+    screenScroll.set(current, window.scrollY);
+    if (deeper && current !== name) screenStack.push(current);
+    else if (!deeper && !back) screenStack.length = 0;
+    document.documentElement.dataset.screen = name;
     for (const screen of screens) {
       const active = screen.dataset.screen === name;
       screen.classList.toggle('is-active', active);
       screen.classList.remove('is-entering', 'from-back');
       if (!active) continue;
-      // Re-triggered by hand: a CSS animation doesn't replay because an
-      // element went from display:none to block, so without this a screen
-      // animates the first time it is opened and snaps in for ever after.
-      // Reading offsetWidth forces the reflow that makes the restart take.
       void screen.offsetWidth;
       screen.classList.add('is-entering');
-      // Direction carries meaning: going deeper comes in from the right,
-      // coming back from the left, the way the screens are stacked in
-      // somebody's head. A tab is neither — it is a fresh start — and
-      // takes the forward motion without claiming to be one.
       if (back) screen.classList.add('from-back');
     }
+    const selectedTab = parentTab[name] || name;
     for (const button of navButtons) {
-      const active = button.dataset.target === name;
+      const active = button.dataset.target === selectedTab;
       button.classList.toggle('active', active);
-      if (active) button.setAttribute('aria-current', 'page');
-      else button.removeAttribute('aria-current');
+      if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
     }
-    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
-    haptic();
+    updateContextFilters(); requestAnimationFrame(updateTableHints);
+    window.scrollTo({ top: deeper ? 0 : screenScroll.get(name) || 0, behavior: 'auto' });
+    if (current !== name) {
+      const heading = screens.find((screen) => screen.dataset.screen === name)?.querySelector('h1');
+      if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+      haptic();
+    }
     syncBackButton(name);
+    if (name === 'menu' && !document.querySelector('#menuSurface').childNodes.length) void loadMenu();
   }
 
-  /**
-   * Telegram's own back button, rather than a second one drawn in the
-   * page: on the home screen it is hidden, everywhere else it returns
-   * there, which is what a Mini App user expects it to do.
-   */
   function syncBackButton(name) {
-    const back = tg?.BackButton;
-    if (!back) return;
-    try {
-      if (name === 'dashboard' && screenStack.length === 0) back.hide();
-      else back.show();
-    } catch (_) {
-      /* older clients have no BackButton */
-    }
+    const inline = document.querySelector('#appBack');
+    if (inline) inline.hidden = screenStack.length === 0 && !parentTab[name];
+    const back = tg?.BackButton; if (!back) return;
+    try { if (name === 'dashboard' && screenStack.length === 0) back.hide(); else back.show(); }
+    catch (_) { /* The in-app button remains available. */ }
   }
 
   // --- filters and sheet ----------------------------------------------
@@ -2070,31 +2468,36 @@
   }
 
   function initSheet() {
-    const backdrop = document.querySelector('#sheetBackdrop');
-    if (!backdrop) return;
+    const backdrop = document.querySelector('#sheetBackdrop'); if (!backdrop) return;
+    const dialog = document.querySelector('#historyFilterDialog');
+    const trigger = document.querySelector('#filterButton');
+    const shell = document.querySelector('#app');
+    trigger?.setAttribute('aria-controls', 'historyFilterDialog'); trigger?.setAttribute('aria-expanded', 'false');
+    let previousFocus;
     const open = () => {
-      backdrop.hidden = false;
-      document.body.style.overflow = 'hidden';
-      haptic('impact');
+      previousFocus = document.activeElement;
+      const select = document.querySelector('#filterResult'); if (select) select.value = historyResult;
+      backdrop.hidden = false; shell.inert = true; document.body.style.overflow = 'hidden';
+      trigger?.setAttribute('aria-expanded', 'true'); select?.focus(); haptic('impact');
     };
     const close = () => {
-      backdrop.hidden = true;
-      document.body.style.overflow = '';
+      backdrop.hidden = true; shell.inert = false; document.body.style.overflow = '';
+      trigger?.setAttribute('aria-expanded', 'false'); previousFocus?.focus({ preventScroll: true });
     };
-    document.querySelector('#filterButton')?.addEventListener('click', open);
+    trigger?.addEventListener('click', open);
     document.querySelector('#closeSheet')?.addEventListener('click', close);
     document.querySelector('#applyFilters')?.addEventListener('click', () => {
-      historyResult = document.querySelector('#filterResult')?.value || '';
-      void loadHistory();
-      close();
+      historyResult = document.querySelector('#filterResult')?.value || ''; void loadHistory(); close();
     });
-    backdrop.addEventListener('click', (event) => {
-      if (event.target === backdrop) close();
-    });
-    // Escape closes it too: the sheet is a dialog, and a dialog that can
-    // only be dismissed by tapping exactly the right pixel is a trap.
+    backdrop.addEventListener('click', (event) => { if (event.target === backdrop) close(); });
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !backdrop.hidden) close();
+      if (backdrop.hidden) return;
+      if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+      if (event.key !== 'Tab') return;
+      const focusable = [...dialog.querySelectorAll('button, select, input, a[href]')].filter((control) => !control.disabled);
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
     });
   }
 
@@ -2106,6 +2509,10 @@
 
   function init() {
     initTelegram();
+    window.addEventListener('resize', updateTableHints);
+    document.querySelector('#appBack').addEventListener('click', goBack);
+    document.querySelector('#feedbackOpen').addEventListener('click', () => { void loadMenu({ callback: 'idea:menu' }); showScreen('menu', { deeper: true }); });
+    document.querySelector('#menuHome').addEventListener('click', () => { void loadMenu(); });
     syncTheme();
     try {
       tg?.onEvent?.('themeChanged', syncTheme);
@@ -2114,7 +2521,7 @@
     }
     try {
       // One step back, to wherever this screen was opened from.
-      tg?.BackButton?.onClick?.(() => showScreen(screenStack.pop() || 'dashboard', { back: true }));
+      tg?.BackButton?.onClick?.(goBack);
     } catch (_) {
       /* older clients have no BackButton */
     }
@@ -2159,7 +2566,7 @@
     void loadDashboard();
     const screen = params.get('screen');
     if (screen) showScreen(screen);
-    else syncBackButton('dashboard');
+    else showScreen('dashboard');
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

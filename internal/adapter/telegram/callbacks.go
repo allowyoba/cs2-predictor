@@ -46,6 +46,9 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 	if scope.userID != nil && *scope.userID != actor {
 		return h.alert(ctx, cb.ID, h.Texts.Get("menu.not_yours", settings.Locale))
 	}
+	if cb.Message.EphemeralMessageID != nil || strings.HasPrefix(data, "stats:notif:") {
+		ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: cb.Message.Chat.ID, userID: cb.From.ID, callbackID: cb.ID, ephemeralID: cb.Message.EphemeralMessageID})
+	}
 	ctx = withCallbackScope(ctx, scope)
 	h.touchMenu(ctx, settings.ChatID, cb.Message.MessageID)
 
@@ -495,7 +498,21 @@ func (h *UpdateHandler) targetManagedChat(ctx context.Context, userID common.Use
 // — no session set, or the session's chat has since vanished — so
 // callers don't need to distinguish them.
 func (h *UpdateHandler) currentManagedChat(ctx context.Context, userID common.UserID) (chat.Settings, bool, error) {
-	chatID, err := h.Chats.DMSession(ctx, userID)
+	var chatID *common.ChatID
+	var err error
+	if p := surfaceFrom(ctx); p != nil && p.menu != nil && p.managedChat != nil {
+		chatID = p.managedChat
+	} else {
+		chatID, err = h.Chats.DMSession(ctx, userID)
+	}
+	if err != nil {
+		return chat.Settings{}, false, err
+	}
+	if chatID != nil {
+		if err := h.requireManager(ctx, *chatID, userID); err != nil {
+			return chat.Settings{}, false, err
+		}
+	}
 	if err != nil {
 		return chat.Settings{}, false, err
 	}

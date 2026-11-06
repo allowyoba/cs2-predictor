@@ -186,7 +186,7 @@ func TestNavigation_EveryScreenEndsWithOneBackButtonOneLevelUp(t *testing.T) {
 				t.Fatalf("the back button must sit alone on the last row, got %d buttons there", len(last))
 			}
 			btn, _ := last[0].(map[string]any)
-			label, _ := btn["text"].(string)
+			label := recordedText(btn)
 			if !strings.Contains(label, ru(t, "nav.back")) {
 				t.Fatalf("the last row is %q, not the back button", label)
 			}

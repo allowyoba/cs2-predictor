@@ -126,7 +126,7 @@ func publishResult(t *testing.T, crests *CrestEmojis, n common.MatchResultNotifi
 		t.Fatal(err)
 	}
 	for _, call := range *calls {
-		if text, ok := call["text"].(string); ok {
+		if text := recordedText(call); text != "" {
 			return text
 		}
 	}

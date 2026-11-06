@@ -8,6 +8,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"cs2predictor/internal/app"
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/miniapp"
 	"cs2predictor/internal/platform/common"
@@ -61,7 +62,9 @@ type RouterDeps struct {
 	// Teams backs the Mini App's team/crest endpoint. Nil leaves the route
 	// registered but answering 503, which is a clearer signal to a client
 	// than a 404 on a path that does exist in other deployments.
-	Teams TeamCatalog
+	MatchCards competition.Catalog
+	Menu       common.MenuSurface
+	Teams      TeamCatalog
 	// Logos serves the mirrored crests; nil leaves the app drawing
 	// initials, which is its fallback for a team with no picture anyway.
 	Logos MiniAppLogos
@@ -111,6 +114,8 @@ func NewRouter(deps RouterDeps) http.Handler {
 	// whatever it was built for, so breaking changes need somewhere to go.
 	miniappTeams := instrument("miniapp_teams", teamsHandler(deps.Teams, deps.Logos))
 	mux.Handle("GET /api/miniapp/v1/teams", miniappTeams)
+	mux.Handle("GET /api/miniapp/v1/matches/{id}/card", matchCardHandler(deps.MatchCards))
+	mux.Handle("POST /api/miniapp/v1/me/menu", menuHandler(deps.MiniApp, deps.Menu))
 	mux.Handle("GET /api/miniapp/v1/games/{code}/logo", instrument("miniapp_game_logo", gameLogoHandler(deps.Logos)))
 	mux.Handle("GET /api/miniapp/v1/teams/{id}/logo", instrument("miniapp_logo", logoHandler(deps.Logos)))
 	mux.Handle("GET /api/miniapp/v1/me/dashboard", instrument("miniapp_dashboard", dashboardHandler(deps.MiniApp, deps.MiniAppActive)))

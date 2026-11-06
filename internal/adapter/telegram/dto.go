@@ -25,13 +25,15 @@ type ChatMember struct {
 }
 
 type Message struct {
-	SuccessfulPayment *SuccessfulPayment `json:"successful_payment"`
-	MessageID         int64              `json:"message_id"`
-	Chat              Chat               `json:"chat"`
-	From              *User              `json:"from"`
-	Text              *string            `json:"text"`
-	MessageThreadID   *int64             `json:"message_thread_id"`
-	ReplyToMessage    *Message           `json:"reply_to_message"`
+	EphemeralMessageID *int64             `json:"ephemeral_message_id"`
+	ReceiverUser       *User              `json:"receiver_user"`
+	SuccessfulPayment  *SuccessfulPayment `json:"successful_payment"`
+	MessageID          int64              `json:"message_id"`
+	Chat               Chat               `json:"chat"`
+	From               *User              `json:"from"`
+	Text               *string            `json:"text"`
+	MessageThreadID    *int64             `json:"message_thread_id"`
+	ReplyToMessage     *Message           `json:"reply_to_message"`
 	// MigrateToChatID is set on the service message Telegram sends to a
 	// basic group the moment it's upgraded to a supergroup — the group's
 	// permanent new id. See handleMessage's handling of it: without this,

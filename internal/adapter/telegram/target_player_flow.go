@@ -18,16 +18,13 @@ import (
 // requestPlayerSearch prompts for a nickname, the same ForceReply pattern the
 // team and tournament searches use.
 func (h *UpdateHandler) requestPlayerSearch(ctx context.Context, cb *CallbackQuery, settings chat.Settings) error {
+	ctx = promptPresentation(ctx, cb)
 	text := h.Texts.Get("targets.search_player_prompt", settings.Locale) + "\n" + mentionHTML(cb.From)
 	payload := map[string]any{
-		"chat_id":    cb.Message.Chat.ID,
-		"text":       text,
-		"parse_mode": "HTML",
-		"reply_markup": map[string]any{
-			"force_reply":             true,
-			"selective":               true,
-			"input_field_placeholder": "s1mple",
-		},
+		"chat_id":      cb.Message.Chat.ID,
+		"text":         text,
+		"parse_mode":   "HTML",
+		"reply_markup": h.promptKeyboard(ctx, settings.Locale, "menu:targets"),
 	}
 	if cb.Message != nil && cb.Message.MessageThreadID != nil {
 		payload["message_thread_id"] = *cb.Message.MessageThreadID

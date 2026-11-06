@@ -146,7 +146,7 @@ func TestLogAdminAction_StorageFailureDoesNotFailTheChange(t *testing.T) {
 // lastText returns the text of the last message the bot sent or edited.
 func lastText(calls []map[string]any) string {
 	for i := len(calls) - 1; i >= 0; i-- {
-		if text, ok := calls[i]["text"].(string); ok {
+		if text := recordedText(calls[i]); text != "" {
 			return text
 		}
 	}

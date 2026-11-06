@@ -378,7 +378,7 @@ func TestPrivateCallback_ManagedStatsEditsDMAndNeverSendsToGroup(t *testing.T) {
 		}
 		if method == "editMessageText" && int64(chatID) == userID.Value {
 			sawDMEdit = true
-			text, _ := call["text"].(string)
+			text := recordedText(call)
 			if !strings.Contains(text, "Managed Chat") || !strings.Contains(text, "TestUser") {
 				t.Fatalf("expected managed group context and leaderboard in DM panel, got %q", text)
 			}
@@ -451,11 +451,15 @@ func TestGroupCallback_MatchResultNotificationButtonNeverEditsTheNotification(t 
 	}
 	var sawNewMessage bool
 	for _, call := range *calls {
-		if call["__method"] != "sendMessage" {
+		if call["__method"] != "sendRichMessage" {
 			continue
 		}
 		chatID, _ := call["chat_id"].(float64)
 		if int64(chatID) == groupChatID.Value {
+			params, ok := call["ephemeral_message_parameters"].(map[string]any)
+			if !ok || params["receiver_user_id"] != float64(7) {
+				t.Fatalf("must be personal: %v", call)
+			}
 			sawNewMessage = true
 		}
 	}

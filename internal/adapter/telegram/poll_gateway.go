@@ -46,7 +46,8 @@ type PollGateway struct {
 	StreamRecorder PollStreamRecorder
 	// Crests is optional: with it a team's name carries its crest as a
 	// custom emoji, without it the country flag as before.
-	Crests *CrestEmojis
+	Crests       *CrestEmojis
+	MediaBaseURL string
 }
 
 func NewPollGateway(client *Client, catalog competition.Catalog, chats chat.Repository, texts *Texts, log *slog.Logger, enrichmentSources PollEnrichmentSources) *PollGateway {
@@ -196,7 +197,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	if match.ScheduledAt != nil {
 		local := match.ScheduledAt.In(loc)
 		dateWhen = local.Format("02.01")
-		timeWhen = local.Format("15:04 MST")
+		timeWhen = nativeTime(local, local.Format("15:04 MST"))
 	}
 	firstName := g.Crests.name(match.FirstTeam, formatTeamCompact(match.FirstTeam), preferHLTV)
 	secondName := g.Crests.name(match.SecondTeam, formatTeamCompact(match.SecondTeam), preferHLTV)
@@ -294,6 +295,9 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		payload["message_thread_id"] = *poll.TopicID
 	}
 
+	if err := g.pollOptions(ctx, poll, payload); err != nil {
+		return prediction.SentPoll{}, err
+	}
 	result, err := g.client.Call(ctx, "sendPoll", payload)
 	if err != nil {
 		var apiErr *APIError
@@ -319,6 +323,18 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	}
 	if err := json.Unmarshal(result, &sent); err != nil {
 		return prediction.SentPoll{}, err
+	}
+	if switches, ok := g.chats.(common.NotifySwitchboard); ok {
+		on, err := switches.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatPinPolls))
+		if err != nil {
+			g.log.Warn("could not read poll pin setting", "chatId", poll.ChatID.Value, "error", err)
+		} else if on {
+			if _, err := g.client.Call(ctx, "pinChatMessage", map[string]any{
+				"chat_id": poll.ChatID.Value, "message_id": sent.MessageID, "disable_notification": true,
+			}); err != nil {
+				g.log.Warn("could not pin poll", "chatId", poll.ChatID.Value, "messageId", sent.MessageID, "error", err)
+			}
+		}
 	}
 	return prediction.SentPoll{PollID: sent.Poll.ID, MessageID: sent.MessageID, TopicID: usedTopic}, nil
 }
@@ -656,7 +672,11 @@ func (g *PollGateway) announceStream(ctx context.Context, poll prediction.Poll) 
 	return g.StreamRecorder.MarkPollStreamAnnounced(ctx, poll.ID, stream.URL)
 }
 func (g *PollGateway) Cancel(ctx context.Context, poll prediction.Poll) error {
-	return g.stop(ctx, poll)
+	if err := g.stop(ctx, poll); err != nil {
+		return err
+	}
+	unpinPoll(ctx, g.client, poll.ChatID.Value, poll.TelegramMessageID)
+	return nil
 }
 
 func (g *PollGateway) stop(ctx context.Context, poll prediction.Poll) error {

@@ -438,7 +438,7 @@ func TestTeamMatchCard_PickOnAlreadyResolvedRequestShowsAlertAndDoesNotOverwrite
 	found := false
 	for _, c := range *calls {
 		if c["__method"] == "answerCallbackQuery" {
-			if txt, _ := c["text"].(string); strings.Contains(txt, ru(t, "teammatch.ask_expired")) {
+			if txt := recordedText(c); strings.Contains(txt, ru(t, "teammatch.ask_expired")) {
 				found = true
 			}
 		}
