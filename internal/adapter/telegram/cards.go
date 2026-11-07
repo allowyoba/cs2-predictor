@@ -87,14 +87,14 @@ func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matc
 		m.Log.WarnContext(ctx, "card render unavailable, using text", "error", err)
 		return nil, false, nil
 	}
-	return m.sendMedia(ctx, media, caption, payload)
+	return m.sendMedia(ctx, media, stringValue(payload["text"]), payload)
 }
 func (m *CardManager) sendMedia(ctx context.Context, media matchcard.Media, caption string, payload map[string]any) (json.RawMessage, bool, error) {
 	method, field := "sendPhoto", "photo"
 	if media.MIME == "image/gif" {
 		method, field = "sendAnimation", "animation"
 	}
-	fields := map[string]any{"chat_id": payload["chat_id"], field: inputFile{Name: media.Filename, Data: media.Data}, "caption": caption}
+	fields := map[string]any{"chat_id": payload["chat_id"], field: inputFile{Name: media.Filename, Data: media.Data}, "caption": caption, "parse_mode": "HTML"}
 	for _, key := range []string{"message_thread_id", "reply_parameters", "reply_markup", "disable_notification", "protect_content"} {
 		if value, ok := payload[key]; ok && value != nil {
 			fields[key] = value
@@ -131,10 +131,7 @@ func (m *CardManager) logo(ctx context.Context, id string) matchcard.Logo {
 	return matchcard.Logo{}
 }
 func matchResultCard(ctx context.Context, m *CardManager, n common.MatchResultNotification, locale common.LocaleCode) matchcard.Scene {
-	s := matchcard.Scene{Kind: "result", Header: n.EventName + " · " + n.Game, First: n.FirstTeam, Second: n.SecondTeam, Score: n.Score, Detail: n.Format, English: locale.Language() == "en", Footer: "Матч завершён"}
-	if s.English {
-		s.Footer = "Match finished"
-	}
+	s := matchcard.Scene{Kind: "result", Header: n.EventName + " · " + n.Game, First: n.FirstTeam, Second: n.SecondTeam, Score: n.Score, English: locale.Language() == "en"}
 	if m != nil {
 		s.FirstLogo = m.logo(ctx, n.FirstSide.TeamID)
 		s.SecondLogo = m.logo(ctx, n.SecondSide.TeamID)
