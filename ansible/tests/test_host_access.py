@@ -181,6 +181,7 @@ esac
                               "LIQUIPEDIA_API_KEY=\n"
                               "LIQUIPEDIA_SYNC_INTERVAL=\n"
                               "HLTV_ENABLED=\n"
+                              "OPENROUTER_API_KEY=\n"
                               "APIFY_TOKEN=\n"
                               "APIFY_RANKING_CHECK_INTERVAL=\n"
                               "APIFY_MAX_TEAMS=\n"

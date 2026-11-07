@@ -1621,15 +1621,15 @@
     }
   }
 
-  /** resultsChatRow draws one chat's own record for the selected period —
-   * the same bar-and-percentage row the discipline breakdown uses, so a
-   * magnitude reads the same way everywhere in the app. */
   function aiComparisonText(comparison) {
     if (!comparison) return '';
     const difference = comparison.common ? `${comparison.delta >= 0 ? '+' : ''}${comparison.delta}` : '—';
     return t('ui.ai_comparison', difference, comparison.common);
   }
 
+  /** resultsChatRow draws one chat's own record for the selected period —
+   * the same bar-and-percentage row the discipline breakdown uses, so a
+   * magnitude reads the same way everywhere in the app. */
   function resultsChatRow(chat) {
     const row = el('div', 'segment-row' + (chat.accuracy < 50 ? ' is-warning' : ''));
     const copy = el('div', 'segment-copy');
