@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -128,6 +129,19 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 			t.Fatal(err)
 		}
 		matches[i] = m
+	}
+	if _, err := pool.Exec(ctx, `UPDATE esport_match SET finished_at=$1 WHERE event_id=$2`, start.Add(time.Hour), event.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	contextJSON, err := ai.Context(ctx, matches[0], start.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contextData struct {
+		History []json.RawMessage `json:"recent_matches"`
+	}
+	if err := json.Unmarshal(contextJSON, &contextData); err != nil || len(contextData.History) != 4 {
+		t.Fatalf("historical context: %s %v", contextJSON, err)
 	}
 	c, err := stats.AIComparisons(ctx, chatID, scoring.AllTime())
 	if err != nil {
