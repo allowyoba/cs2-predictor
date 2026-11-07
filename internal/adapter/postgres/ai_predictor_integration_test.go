@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,8 +67,8 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		savedPolls = append(savedPolls, p)
 	}
 	gif, err := messages.PollMessage(ctx, savedPolls[0].ID, common.PollMessageGIF, now)
-	if err != nil || gif == nil || gif.ReplyID == 0 {
-		t.Fatalf("default GIF reply: %+v %v", gif, err)
+	if err != nil || gif != nil {
+		t.Fatalf("separate GIF must not be queued: %+v %v", gif, err)
 	}
 	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(common.ChatPollMP4), true); err != nil {
 		t.Fatal(err)
@@ -90,9 +92,27 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	}
 	for attempt := range 4 {
 		ok, err := ai.BeginAttempt(ctx, matches[3].ID, now.Add(time.Duration(attempt)*3*time.Minute))
-		if err != nil || ok != (attempt < 3) {
-			t.Fatalf("bounded retry %d: %v %v", attempt, ok, err)
+		if err != nil || ok != (attempt == 0) {
+			t.Fatalf("single attempt %d: %v %v", attempt, ok, err)
 		}
+	}
+
+	var claims atomic.Int32
+	var claimers sync.WaitGroup
+	for range 8 {
+		claimers.Go(func() {
+			ok, err := pg.NewAIPredictionRepository(pool).BeginAttempt(ctx, matches[0].ID, now)
+			if err != nil {
+				t.Error(err)
+			}
+			if ok {
+				claims.Add(1)
+			}
+		})
+	}
+	claimers.Wait()
+	if claims.Load() != 1 {
+		t.Fatalf("concurrent AI claims: %d", claims.Load())
 	}
 	late := aipredictor.Input{Profile: aipredictor.Profile, ObservedAt: now, Match: matches[2], Event: event, Allowed: format.PossibleScores(), Context: []byte(`{}`)}
 	if err := ai.Save(ctx, late, aipredictor.Answer{First: 2, Reason: "late", Facts: []string{}, Missing: []string{}}, start.Add(time.Second)); err != nil {
@@ -216,10 +236,30 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	var contextData struct {
-		History []json.RawMessage `json:"recent_matches"`
+		History   []json.RawMessage `json:"recent_matches"`
+		AIHistory []struct {
+			Matches []json.RawMessage `json:"matches"`
+		} `json:"previous_ai_assessments"`
 	}
 	if err := json.Unmarshal(contextJSON, &contextData); err != nil || len(contextData.History) != 4 {
 		t.Fatalf("historical context: %s %v", contextJSON, err)
+	}
+	if len(contextData.AIHistory) != 2 || len(contextData.AIHistory[0].Matches) != 2 || len(contextData.AIHistory[1].Matches) != 2 {
+		t.Fatalf("settled assessments must exclude the current and human-only matches: %s", contextJSON)
+	}
+
+	for _, raw := range contextData.AIHistory[0].Matches {
+		var previous struct {
+			ID        string                 `json:"match_id"`
+			Predicted competition.MatchScore `json:"predicted_score"`
+			Actual    competition.MatchScore `json:"actual_score"`
+		}
+		if err := json.Unmarshal(raw, &previous); err != nil {
+			t.Fatal(err)
+		}
+		if previous.ID == matches[1].ID.Value.String() && (previous.Predicted.First != 2 || previous.Predicted.Second != 1 || previous.Actual.First != 0 || previous.Actual.Second != 2) {
+			t.Fatalf("assessment scores lost original team order: %s", raw)
+		}
 	}
 	c, err := stats.AIComparisons(ctx, chatID, scoring.AllTime())
 	if err != nil {
@@ -270,4 +310,51 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if err != nil || c.Users[user] != nil {
 		t.Fatalf("disabled comparison %+v %v", c, err)
 	}
+	t.Run("assessment window and limit", func(t *testing.T) {
+		for i := range 7 {
+			played := now.Add(-time.Duration(i+1) * 24 * time.Hour)
+			if i == 6 {
+				played = now.Add(-100 * 24 * time.Hour)
+			}
+			historyMatch := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: common.NewMatchID().Value.String(), Format: format, Status: competition.MatchNotStarted, ScheduledAt: &played, FirstTeam: first, SecondTeam: second}
+			if _, err := catalog.SaveMatch(ctx, historyMatch); err != nil {
+				t.Fatal(err)
+			}
+			before := played.Add(-10 * time.Minute)
+			input := aipredictor.Input{Profile: aipredictor.Profile, ObservedAt: before, Match: historyMatch, Event: event, Allowed: format.PossibleScores(), Context: []byte(`{}`)}
+			if err := ai.Save(ctx, input, aipredictor.Answer{First: 2, Second: 1, Reason: "prior", Facts: []string{}, Missing: []string{}}, before); err != nil {
+				t.Fatal(err)
+			}
+			historyMatch.Status = competition.MatchFinished
+			historyMatch.Score = &competition.MatchScore{First: 0, Second: 2}
+			if _, err := catalog.SaveMatch(ctx, historyMatch); err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw, err := ai.Context(ctx, matches[0], start.Add(2*time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &contextData); err != nil {
+			t.Fatal(err)
+		}
+		for _, team := range contextData.AIHistory {
+			if len(team.Matches) != 5 {
+				t.Fatalf("history must be capped at five: %s", raw)
+			}
+		}
+		raw, err = ai.Context(ctx, matches[0], start.Add(191*24*time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &contextData); err != nil {
+			t.Fatal(err)
+		}
+		for _, team := range contextData.AIHistory {
+			if len(team.Matches) != 0 {
+				t.Fatalf("expired history leaked: %s", raw)
+			}
+		}
+	})
+
 }

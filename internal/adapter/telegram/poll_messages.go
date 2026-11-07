@@ -15,12 +15,11 @@ import (
 )
 
 type PollMessagePublisher struct {
-	Client       *Client
-	Chats        chat.Repository
-	Store        common.PollMessageStore
-	Texts        *Texts
-	Clock        common.Clock
-	MediaBaseURL string
+	Client *Client
+	Chats  chat.Repository
+	Store  common.PollMessageStore
+	Texts  *Texts
+	Clock  common.Clock
 }
 
 var pollMessageKinds = map[string]string{"telegram.ai-forecast": common.PollMessageAI, "telegram.poll-gif": common.PollMessageGIF, "telegram.poll-stream": common.PollMessageStream}
@@ -40,6 +39,9 @@ func (p *PollMessagePublisher) Publish(ctx context.Context, message common.Outbo
 	if kind == "" {
 		return fmt.Errorf("unsupported poll message type")
 	}
+	if kind == common.PollMessageGIF {
+		return &common.DiscardedError{Reason: "GIF is embedded in the poll"}
+	}
 	state, err := p.Store.PollMessage(ctx, common.PollID{Value: id}, kind, p.Clock.Now())
 	if err != nil {
 		return err
@@ -50,10 +52,7 @@ func (p *PollMessagePublisher) Publish(ctx context.Context, message common.Outbo
 	if state.MessageID != nil {
 		return nil
 	}
-	method, payload, err := p.payload(*state, kind)
-	if err != nil {
-		return err
-	}
+	method, payload := p.payload(*state, kind)
 	raw, err := p.Client.Call(ctx, method, payload)
 	if err != nil {
 		return p.sendError(ctx, payload, err)
@@ -69,7 +68,7 @@ func (p *PollMessagePublisher) Publish(ctx context.Context, message common.Outbo
 	}
 	return p.Store.MarkPollMessageDelivered(ctx, *state, kind, sent.MessageID)
 }
-func (p *PollMessagePublisher) payload(state common.PollMessage, kind string) (string, map[string]any, error) {
+func (p *PollMessagePublisher) payload(state common.PollMessage, kind string) (string, map[string]any) {
 	payload := map[string]any{"chat_id": state.ChatID.Value}
 	if kind == common.PollMessageAI {
 		payload["reply_parameters"] = map[string]any{"message_id": state.ReplyID, "allow_sending_without_reply": false}
@@ -78,14 +77,6 @@ func (p *PollMessagePublisher) payload(state common.PollMessage, kind string) (s
 		payload["message_thread_id"] = *state.TopicID
 	}
 	switch kind {
-	case common.PollMessageGIF:
-		animation, err := pollCardURL(p.MediaBaseURL, state.MatchID, state.Timezone, state.Locale, true)
-		if err != nil {
-			return "", nil, &common.DiscardedError{Reason: "poll GIF URL unavailable"}
-		}
-		payload["animation"] = animation
-		payload["disable_notification"] = true
-		return "sendAnimation", payload, nil
 	case common.PollMessageStream:
 		line := streamLine(p.Texts, state.Locale, state.StreamLocale, competition.Stream{URL: state.StreamURL, Language: state.StreamLanguage})
 		payload["text"] = p.Texts.Get("poll.stream_appeared", state.Locale, line)
@@ -95,7 +86,7 @@ func (p *PollMessagePublisher) payload(state common.PollMessage, kind string) (s
 		payload["text"] = p.analysis(state)
 		payload["parse_mode"] = "HTML"
 	}
-	return "sendMessage", payload, nil
+	return "sendMessage", payload
 }
 
 func (p *PollMessagePublisher) sendError(ctx context.Context, payload map[string]any, err error) error {
@@ -145,7 +136,7 @@ func pollCardURL(baseURL string, id common.MatchID, zone string, locale common.L
 		return "", fmt.Errorf("invalid public media URL")
 	}
 	base.Path = "/api/miniapp/v1/matches/" + id.Value.String() + "/card"
-	params := url.Values{"v": {"4"}, "tz": {chat.ZoneOrDefault(zone).String()}}
+	params := url.Values{"v": {"5"}, "tz": {chat.ZoneOrDefault(zone).String()}}
 	if locale.Language() == "en" {
 		params.Set("lang", "en")
 	}

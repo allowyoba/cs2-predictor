@@ -22,8 +22,8 @@ window.PredictorMessages = {
  "ui.notify_hint_matches":"Ссылки на трансляции после закрытия опроса, не раньше начала матча.",
  "ui.notify_hint_tournaments":"Новые турниры, напоминания о старте, итоги и предложения подписки.",
  "ui.notify_hint_standings":"Дайджесты, достижения прогнозистов и опрос об игроке года.",
- "ui.notify_hint_appearance":"Визуальные карточки и их анимация. GIF отправляется стандартной анимацией Telegram.",
- "ui.notify_hint_experimental":"Интерактивные сообщения и MP4 внутри опроса требуют поддержки клиента. По умолчанию выключены. GIF публикуется отдельным сообщением.",
+ "ui.notify_hint_appearance":"Визуальные карточки и их анимация. GIF прикрепляется к опросу при включённых медиа.",
+ "ui.notify_hint_experimental":"Интерактивные сообщения и MP4 внутри опроса требуют поддержки клиента. По умолчанию выключены. GIF прикрепляется к самому опросу.",
  "ui.poll_mp4":"MP4 внутри опроса (экспериментально)",
 
  "ui.widget_settings":"Карточки и анимации",
@@ -455,8 +455,8 @@ window.PredictorMessages = {
  "ui.notify_hint_matches":"Broadcast links after voting closes, no earlier than kickoff.",
  "ui.notify_hint_tournaments":"Discovery, start reminders, final recaps and subscription suggestions.",
  "ui.notify_hint_standings":"Digests, prediction milestones and the player of the year election.",
- "ui.notify_hint_appearance":"Visual cards and motion. GIF uses the standard Telegram animation message.",
- "ui.notify_hint_experimental":"Interactive messages and in-poll MP4 require client support and default to off. GIF is delivered as a separate message.",
+ "ui.notify_hint_appearance":"Visual cards and motion. GIF is attached to polls when poll media is enabled.",
+ "ui.notify_hint_experimental":"Interactive messages and in-poll MP4 require client support and default to off. GIF is attached to the poll itself.",
  "ui.poll_mp4":"In-poll MP4 (experimental)",
 
  "ui.widget_settings":"Cards and animations",

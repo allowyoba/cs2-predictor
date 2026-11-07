@@ -12,7 +12,7 @@ import (
 )
 
 const Model = "nvidia/nemotron-3.5-super-vl:free"
-const Profile = "prematch-v2"
+const Profile = "prematch-v3"
 
 type Candidate struct{ MatchID common.MatchID }
 type Input struct {

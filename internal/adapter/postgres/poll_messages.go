@@ -29,11 +29,6 @@ func (r *PollMessageRepository) PollSaved(ctx context.Context, p prediction.Poll
 			return err
 		}
 		return r.enqueue(ctx, p, common.PollMessageStream, "telegram.poll-stream", `p.stream_url IS NULL AND EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='streams' AND n.enabled)`)
-	case prediction.PollOpen:
-		return r.enqueue(ctx, p, common.PollMessageGIF, "telegram.poll-gif", `p.closes_at>now() AND
- EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='poll_media' AND n.enabled) AND
- EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='widget_motion' AND n.enabled) AND
- NOT EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='poll_mp4' AND n.enabled)`)
 	default:
 		return nil
 	}
@@ -58,6 +53,10 @@ func (r *PollMessageRepository) enqueue(ctx context.Context, p prediction.Poll, 
 	return err
 }
 func (r *PollMessageRepository) PollMessage(ctx context.Context, id common.PollID, kind string, at time.Time) (*common.PollMessage, error) {
+	if kind == common.PollMessageGIF {
+		return nil, nil
+	}
+
 	var m common.PollMessage
 	m.PollID = id
 	var status prediction.PollStatus
@@ -86,12 +85,6 @@ func (r *PollMessageRepository) PollMessage(ctx context.Context, id common.PollI
 	prefs, err := switches.NotifySettings(ctx, common.ScopeChat, m.ChatID.Value)
 	if err != nil {
 		return nil, err
-	}
-	if kind == common.PollMessageGIF {
-		if !prefs[string(common.ChatPollMedia)] || !prefs[string(common.ChatWidgetMotion)] || prefs[string(common.ChatPollMP4)] {
-			return nil, nil
-		}
-		return &m, nil
 	}
 	if kind == common.PollMessageStream {
 		return pollStreamMessage(m, status, prefs, streamsRaw, streamLanguage, at)
