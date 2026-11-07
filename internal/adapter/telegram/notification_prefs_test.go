@@ -125,6 +125,11 @@ func TestChatNotifications_DefaultsAndToggleIndependently(t *testing.T) {
 	if err := handler.chatNotificationsMenu(ctx, replyTarget{chatID: common.ChatID{Value: 42}}, chatID, common.LocaleRU); err != nil {
 		t.Fatal(err)
 	}
+	for _, category := range common.ChatPreferenceCategories {
+		if err := handler.chatPreferenceCategoryMenu(ctx, replyTarget{chatID: common.ChatID{Value: 42}}, chatID, common.LocaleRU, category); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cds, _ := findKeyboardButtons(*calls)
 	for _, kind := range common.ChatNotificationKinds {
 		if !slices.Contains(cds, "settings:notify:"+string(kind)) {
@@ -160,6 +165,9 @@ func TestChatNotifications_DefaultsAndToggleIndependently(t *testing.T) {
 	// button, not just true in the database.
 	afterToggle := allButtonLabels([]map[string]any{(*calls)[len(*calls)-1]})
 	for _, kind := range common.ChatNotificationKinds {
+		if common.PreferenceCategory(common.ScopeChat, string(kind)) != "standings" {
+			continue
+		}
 		label := afterToggle["settings:notify:"+string(kind)]
 		if kind == common.ChatNotifyDigests || kind == common.ChatPlayerYear {
 			if !strings.HasPrefix(label, "✅ ") {
@@ -230,6 +238,7 @@ func TestChatNotifications_OpenAndToggleFromTheGroupSettingsMenu(t *testing.T) {
 	}
 
 	tap("settings:notify")
+	tap("settings:notifycat:standings")
 	cds, _ := findKeyboardButtons(*calls)
 	if !slices.Contains(cds, "settings:notify:"+string(common.ChatNotifyDigests)) {
 		t.Fatalf("the notifications screen did not render its switches: %v", cds)

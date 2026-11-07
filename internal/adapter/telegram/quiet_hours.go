@@ -107,7 +107,7 @@ func (h *UpdateHandler) quietHoursView(ctx context.Context, target replyTarget, 
 	}
 	rows = append(rows,
 		[]InlineButton{button(offLabel, cbQuietPreset(-1))},
-		[]InlineButton{h.backButton(settings.Locale, "menu:settings")},
+		[]InlineButton{h.backButton(settings.Locale, "settings:notify")},
 	)
 	text := bold(h.Texts.Get("settings.quiet_title", settings.Locale)) + "\n\n" +
 		h.Texts.Get("settings.quiet_hint", settings.Locale, code(escapeHTML(settings.Timezone)))

@@ -389,3 +389,17 @@ func (s *Service) PublishedPoll(ctx context.Context, matchID common.MatchID, cha
 	}
 	return poll, nil
 }
+
+// ObserveClosed records Telegram's own closure before the periodic sweep.
+func (s *Service) ObserveClosed(ctx context.Context, telegramPollID string) error {
+	poll, err := s.repo.FindByTelegramPollID(ctx, telegramPollID)
+	if err != nil {
+		return err
+	}
+	if poll == nil || poll.Status != PollOpen {
+		return nil
+	}
+	poll.Status = PollClosed
+	_, err = s.repo.SavePoll(ctx, *poll)
+	return err
+}

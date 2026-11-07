@@ -26,16 +26,17 @@ type MiniAppActive interface {
 }
 
 type activeEntryDTO struct {
-	VotingOpen bool       `json:"voting_open"`
-	PollURL    string     `json:"poll_url,omitempty"`
-	Game       string     `json:"game"`
-	Event      string     `json:"event"`
-	Chat       string     `json:"chat"`
-	First      string     `json:"first_team"`
-	Second     string     `json:"second_team"`
-	Predicted  string     `json:"predicted"`
-	StartsAt   *time.Time `json:"starts_at,omitempty"`
-	ClosesAt   time.Time  `json:"closes_at"`
+	AI         *common.AIForecast `json:"ai,omitempty"`
+	VotingOpen bool               `json:"voting_open"`
+	PollURL    string             `json:"poll_url,omitempty"`
+	Game       string             `json:"game"`
+	Event      string             `json:"event"`
+	Chat       string             `json:"chat"`
+	First      string             `json:"first_team"`
+	Second     string             `json:"second_team"`
+	Predicted  string             `json:"predicted"`
+	StartsAt   *time.Time         `json:"starts_at,omitempty"`
+	ClosesAt   time.Time          `json:"closes_at"`
 	// Stream is the broadcast to watch it on, absent when none is
 	// published — which is most matches until shortly before they start.
 	Stream string `json:"stream,omitempty"`
@@ -96,20 +97,20 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 			miniAppError(w, deps.Log, "active predictions unavailable", err)
 			return
 		}
-		now := deps.Clock.Now()
 		body := activeDTO{Entries: make([]activeEntryDTO, 0, len(rows))}
+		forecasts := activeForecasts(r.Context(), active, rows, deps)
 		for _, row := range rows {
 			if !selected.keepsActive(row) {
 				continue
 			}
 			body.Entries = append(body.Entries, activeEntryDTO{
-				Game: string(row.Game), Event: row.EventName, Chat: row.ChatTitle,
+				AI: forecasts[row.PollID], Game: string(row.Game), Event: row.EventName, Chat: row.ChatTitle,
 				First: row.FirstTeamName, Second: row.SecondTeamName,
 				Predicted: row.PredictedScore.String(), StartsAt: row.ScheduledAt,
 				ClosesAt: row.ClosesAt, Stream: row.StreamURL,
 				VotingOpen: row.VotingOpen,
 				PollURL:    common.TelegramMessageURL(row.ChatID.Value, row.PollMessageID, row.PollTopicID),
-				Live:       row.ScheduledAt != nil && !row.ScheduledAt.After(now),
+				Live:       row.Live,
 			})
 		}
 		body.Count = len(body.Entries)
@@ -190,4 +191,22 @@ func chatsHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		body.Count = len(body.Chats)
 		writeJSON(w, body)
 	})
+}
+
+func activeForecasts(ctx context.Context, active MiniAppActive, rows []scoring.ActivePrediction, deps MiniAppDeps) map[common.PollID]*common.AIForecast {
+	reader, ok := active.(interface {
+		AIForecasts(context.Context, []common.PollID) (map[common.PollID]*common.AIForecast, error)
+	})
+	if !ok {
+		return nil
+	}
+	ids := make([]common.PollID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.PollID)
+	}
+	found, err := reader.AIForecasts(ctx, ids)
+	if err != nil && deps.Log != nil {
+		deps.Log.Warn("active AI forecasts unavailable", "error", err)
+	}
+	return found
 }

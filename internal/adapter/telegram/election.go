@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/election"
@@ -71,6 +72,7 @@ func (g *ElectionGateway) OpenElection(ctx context.Context, settings chat.Settin
 	if msg.MessageID == 0 || msg.Poll.ID == "" {
 		return "", 0, fmt.Errorf("missing election poll identifiers")
 	}
+	g.sendElectionGIF(ctx, b, settings.Locale, msg.MessageID)
 	if _, err := g.Client.Call(ctx, "pinChatMessage", map[string]any{"chat_id": b.ChatID, "message_id": msg.MessageID, "disable_notification": true}); err != nil {
 		slog.WarnContext(ctx, "pin annual election failed", "chatId", b.ChatID, "error", err)
 	}
@@ -174,6 +176,13 @@ func (g *ElectionGateway) electionMedia(ctx context.Context, b election.Ballot, 
 	if err != nil {
 		return err
 	}
+	nativeMP4, err := g.Cards.Switches.NotifyEnabled(ctx, common.ScopeChat, b.ChatID, string(common.ChatPollMP4))
+	if err != nil {
+		return err
+	}
+	if motion && !nativeMP4 {
+		return nil
+	}
 	locale := resolveLocale(ctx, g.Chats, common.ChatID{Value: b.ChatID})
 	media, err := matchcard.DefaultRenderer.Render(ctx, electionCard(b, locale), motion)
 	if err != nil {
@@ -186,4 +195,28 @@ func (g *ElectionGateway) electionMedia(ctx context.Context, b election.Ballot, 
 	payload["media"] = map[string]any{"type": kind, "media": "attach://election_card"}
 	payload["election_card"] = inputFile{Name: media.Filename, Data: media.Data}
 	return nil
+}
+
+func (g *ElectionGateway) sendElectionGIF(ctx context.Context, b election.Ballot, locale common.LocaleCode, messageID int64) {
+	if g.Cards == nil || g.Cards.Switches == nil {
+		return
+	}
+	prefs, err := g.Cards.Switches.NotifySettings(ctx, common.ScopeChat, b.ChatID)
+	if err != nil || !prefs[string(common.ChatPollMedia)] || !prefs[string(common.ChatWidgetMotion)] || prefs[string(common.ChatPollMP4)] {
+		return
+	}
+	mediaCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	media, err := matchcard.DefaultRenderer.Render(mediaCtx, electionCard(b, locale), true)
+	if err != nil {
+		slog.WarnContext(ctx, "annual poll GIF unavailable", "error", err)
+		return
+	}
+	payload := map[string]any{"chat_id": b.ChatID, "animation": inputFile{Name: media.Filename, Data: media.Data}, "reply_parameters": map[string]any{"message_id": messageID, "allow_sending_without_reply": false}}
+	if b.TopicID != nil {
+		payload["message_thread_id"] = *b.TopicID
+	}
+	if _, err := g.Client.Call(ctx, "sendAnimation", payload); err != nil {
+		slog.WarnContext(ctx, "annual poll GIF send failed", "error", err)
+	}
 }

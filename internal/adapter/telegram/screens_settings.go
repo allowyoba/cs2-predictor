@@ -43,15 +43,17 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 	if settings.GameEnabled(competition.GameCS2) {
 		appearance = append(appearance, []InlineButton{button(h.flagSourceLabel(settings), "settings:flags")})
 	}
+	appearance = append(appearance, []InlineButton{button(h.Texts.Get("notify.section.appearance", locale), "settings:notifycat:appearance")}, []InlineButton{button(h.Texts.Get("notify.section.experimental", locale), "settings:notifycat:experimental")})
 	sections := []struct {
 		category, titleKey string
 		rows               [][]InlineButton
 	}{
 		{"tournaments", "settings.section_tournaments", tournaments},
 		{"messages", "settings.section_messages", [][]InlineButton{
+			{button(h.Texts.Get("notify.section.polls", locale), "settings:notifycat:polls")},
+			{button(h.Texts.Get("notify.section.ai", locale), "settings:notifycat:ai")},
 			{button(h.Texts.Get("settings.notifications", locale), "settings:notify")},
 			{button(h.Texts.Get("settings.result_size", locale, h.resultSizeLabel(settings)), "settings:result_size")},
-			{button(h.quietHoursLabel(settings), "settings:quiet")},
 			{button(h.Texts.Get("settings.timezone_label", locale, settings.Timezone), "settings:timezone")},
 			{button(h.Texts.Get("settings.stream_language_label", locale, h.localeName(settings.StreamLocale(), locale)), "settings:stream_language")},
 		}},

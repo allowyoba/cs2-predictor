@@ -101,3 +101,8 @@ type DataProvider interface {
 	UpcomingEvents(ctx context.Context) ([]Event, error)
 	Matches(ctx context.Context, events []Event) ([]Match, error)
 }
+
+// AvailableEventsCatalog excludes active subscriptions before pagination.
+type AvailableEventsCatalog interface {
+	SearchAvailableEvents(context.Context, common.ChatID, string, int, bool, []GameCode) ([]Event, error)
+}

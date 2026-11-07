@@ -17,6 +17,8 @@ import (
 
 // ActivePrediction is one vote on a match still to come.
 type ActivePrediction struct {
+	Live          bool
+	PollID        common.PollID
 	PollMessageID *int64
 	VotingOpen    bool
 	PollTopicID   *int64

@@ -47,7 +47,7 @@ func TestMiniappActive_ShowsWhatIsStillRunningWithItsBroadcast(t *testing.T) {
 			StreamURL:      "https://twitch.tv/esl_csgo",
 		},
 		{
-			ChatTitle: "Прогнозы", Game: competition.GameDota2, EventName: "TI",
+			Live: true, ChatTitle: "Прогнозы", Game: competition.GameDota2, EventName: "TI",
 			ScheduledAt: &started, ClosesAt: started, FirstTeamName: "Spirit", SecondTeamName: "Tundra",
 			PredictedScore: competition.MatchScore{First: 2, Second: 1},
 		},

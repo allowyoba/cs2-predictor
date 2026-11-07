@@ -91,7 +91,9 @@ func run() error {
 	subscriptions := pg.NewSubscriptionRepository(pool)
 	targetSubscriptions := pg.NewTargetSubscriptionRepository(pool)
 	crossSellOffers := pg.NewTargetCrossSellRepository(pool)
+	pollMessages := pg.NewPollMessageRepository(pool)
 	predictionsRepo := pg.NewPredictionRepository(pool)
+	predictionsRepo.OnSaved = pollMessages.PollSaved
 	scoringRepo := pg.NewScoringRepository(pool)
 	settlementRepo := pg.NewSettlementRepository(pool)
 	reportStore := pg.NewScheduledReportRepository(pool)
@@ -172,7 +174,7 @@ func run() error {
 	membership := telegram.NewMembershipAdapter(telegramClient)
 	authorization := chat.NewAuthorizationService(chats, membership)
 	var pollEnrichment telegram.PollEnrichmentSources
-	if cfg.Enrichment.ValveVRSEnabled {
+	if cfg.Enrichment.ValveVRSEnabled || cfg.Enrichment.HLTVEnabled || cfg.Enrichment.OpenDotaEnabled {
 		pollEnrichment.Rankings = enrichmentRepo
 	}
 	if cfg.Enrichment.GRIDEnabled {
@@ -182,6 +184,7 @@ func run() error {
 	pollGateway := telegram.NewPollGateway(telegramClient, catalog, chats, texts, log, pollEnrichment)
 	pollGateway.MediaBaseURL = cfg.MiniAppURL
 	pollGateway.StreamRecorder = predictionsRepo
+	pollGateway.StreamsQueued = true
 	// Team crests as custom emoji; stays empty, and names keep their
 	// flags, unless CREST_EMOJI_OWNER_ID is set.
 	crests := telegram.NewCrestEmojis()
@@ -352,6 +355,7 @@ func run() error {
 	dispatcher := &app.OutboxDispatcher{
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
 		Publishers: []common.OutboxPublisher{
+			&telegram.PollMessagePublisher{Client: telegramClient, Chats: chats, Store: pollMessages, Texts: texts, Clock: clock, MediaBaseURL: cfg.MiniAppURL},
 			telegram.WithQuietHours(resultPublisher, chats, clock),
 			// Quiet hours apply to the proactive, non-urgent messages a
 			// chat receives; see telegram/quiet_hours.go for what is

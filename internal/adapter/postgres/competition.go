@@ -104,6 +104,12 @@ func escapeLikePattern(s string) string {
 }
 
 func (r *CompetitionRepository) SearchEvents(ctx context.Context, query string, limit int, topTierOnly bool, games []competition.GameCode) ([]competition.Event, error) {
+	return r.searchEvents(ctx, query, limit, topTierOnly, games, nil)
+}
+func (r *CompetitionRepository) SearchAvailableEvents(ctx context.Context, chatID common.ChatID, query string, limit int, topTierOnly bool, games []competition.GameCode) ([]competition.Event, error) {
+	return r.searchEvents(ctx, query, limit, topTierOnly, games, &chatID)
+}
+func (r *CompetitionRepository) searchEvents(ctx context.Context, query string, limit int, topTierOnly bool, games []competition.GameCode, excludedChat *common.ChatID) ([]competition.Event, error) {
 	if limit < 1 {
 		limit = 1
 	} else if limit > 1000 {
@@ -130,8 +136,13 @@ func (r *CompetitionRepository) SearchEvents(ctx context.Context, query string, 
 	if topTierOnly {
 		sql += ` AND tier IN ('s', 'a')`
 	}
+	args := []any{escapeLikePattern(query), limit, codes}
+	if excludedChat != nil {
+		sql += ` AND NOT EXISTS(SELECT 1 FROM event_subscription s WHERE s.event_id=tournament_event.id AND s.chat_id=$4 AND s.active)`
+		args = append(args, excludedChat.Value)
+	}
 	sql += ` ORDER BY CASE status WHEN 'RUNNING' THEN 0 ELSE 1 END, starts_at ASC NULLS LAST, name ASC LIMIT $2`
-	rows, err := executor(ctx, r.pool).Query(ctx, sql, escapeLikePattern(query), limit, codes)
+	rows, err := executor(ctx, r.pool).Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
