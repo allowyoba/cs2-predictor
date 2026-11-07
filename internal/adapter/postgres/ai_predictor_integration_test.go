@@ -27,7 +27,7 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	polls.OnSaved = messages.PollSaved
 	ai := pg.NewAIPredictionRepository(pool)
 	stats := pg.NewScoringRepository(pool)
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	start := now.Add(10 * time.Minute)
 	chatID := common.ChatID{Value: -901}
 	user := common.UserID{Value: 901}
