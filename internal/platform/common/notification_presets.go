@@ -7,7 +7,7 @@ func NotificationPreset(name string) map[string]bool {
 	out := map[string]bool{}
 	for _, kind := range ChatNotificationKinds {
 		switch kind {
-		case ChatPinPolls, ChatHidePollResults, ChatPollMedia, ChatVisualCards, ChatWidgets, ChatWidgetMotion:
+		case ChatAIParticipant, ChatPinPolls, ChatHidePollResults, ChatPollMedia, ChatVisualCards, ChatWidgets, ChatWidgetMotion:
 			continue
 		}
 		out[string(kind)] = name == "all" || kind == ChatPlayerYear

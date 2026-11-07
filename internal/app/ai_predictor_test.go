@@ -1,0 +1,85 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"testing"
+	"time"
+
+	"cs2predictor/internal/domain/aipredictor"
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/platform/common"
+)
+
+type aiTestCatalog struct {
+	competition.Catalog
+	match *competition.Match
+}
+
+func (c aiTestCatalog) FindMatch(context.Context, common.MatchID) (*competition.Match, error) {
+	return c.match, nil
+}
+func (c aiTestCatalog) FindEvent(context.Context, common.EventID) (*competition.Event, error) {
+	return &competition.Event{Game: competition.GameCS2}, nil
+}
+
+type aiTestStore struct {
+	aipredictor.Store
+	attempts, saved int
+	allow           bool
+}
+
+func (s *aiTestStore) Context(context.Context, competition.Match, time.Time) (json.RawMessage, error) {
+	return []byte(`{}`), nil
+}
+func (s *aiTestStore) BeginAttempt(context.Context, common.MatchID, time.Time) (bool, error) {
+	s.attempts++
+	return s.allow, nil
+}
+func (s *aiTestStore) Save(context.Context, aipredictor.Input, aipredictor.Answer, time.Time) error {
+	s.saved++
+	return nil
+}
+
+type aiTestProvider struct {
+	calls  int
+	answer aipredictor.Answer
+}
+
+func (p *aiTestProvider) Predict(_ context.Context, in aipredictor.Input) (aipredictor.Answer, error) {
+	p.calls++
+	return p.answer, nil
+}
+func TestAIPredictorRejectsLateAndInvalidRequests(t *testing.T) {
+	now := time.Now().UTC()
+	start := now.Add(10 * time.Minute)
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	base := competition.Match{ID: common.NewMatchID(), Status: competition.MatchNotStarted, ScheduledAt: &start, Format: format, FirstTeam: &competition.Team{ID: common.NewTeamID()}, SecondTeam: &competition.Team{ID: common.NewTeamID()}}
+	for _, tc := range []struct {
+		name                 string
+		status               competition.MatchStatus
+		at                   time.Time
+		allowed              bool
+		score                int
+		wantCalls, wantSaved int
+	}{
+		{"valid", competition.MatchNotStarted, now, true, 2, 1, 1},
+		{"already started", competition.MatchRunning, now, true, 2, 0, 0},
+		{"deadline", competition.MatchNotStarted, start, true, 2, 0, 0},
+		{"retry exhausted", competition.MatchNotStarted, now, false, 2, 0, 0},
+		{"invalid score", competition.MatchNotStarted, now, true, 9, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			match := base
+			match.Status = tc.status
+			store := &aiTestStore{allow: tc.allowed}
+			provider := &aiTestProvider{answer: aipredictor.Answer{First: tc.score, Second: 1, Reason: "form", Facts: []string{}, Missing: []string{}}}
+			service := AIPredictor{Store: store, Catalog: aiTestCatalog{match: &match}, Provider: provider, Clock: common.FixedClock(tc.at), Log: slog.Default()}
+			_ = service.predict(context.Background(), match.ID)
+			if provider.calls != tc.wantCalls || store.saved != tc.wantSaved {
+				t.Fatalf("calls=%d saved=%d", provider.calls, store.saved)
+			}
+		})
+	}
+}

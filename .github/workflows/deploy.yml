@@ -103,6 +103,7 @@ jobs:
           LIQUIPEDIA_API_KEY: ${{ secrets.LIQUIPEDIA_API_KEY }}
           LIQUIPEDIA_SYNC_INTERVAL: ${{ vars.LIQUIPEDIA_SYNC_INTERVAL }}
           HLTV_ENABLED: ${{ vars.HLTV_ENABLED }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           APIFY_RANKING_CHECK_INTERVAL: ${{ vars.APIFY_RANKING_CHECK_INTERVAL }}
           APIFY_MAX_TEAMS: ${{ vars.APIFY_MAX_TEAMS }}

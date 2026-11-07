@@ -166,16 +166,12 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 			previousRank = &r
 		}
 		standings = append(standings, common.StandingNotification{
-			UserID: st.UserID.Value, DisplayName: st.DisplayName, Rank: st.Rank,
+			AI: st.AI, UserID: st.UserID.Value, DisplayName: st.DisplayName, Rank: st.Rank,
 			PreviousRank: previousRank, Points: st.Points, PointsDelta: deltas[st.UserID],
 			ExactPredictions: st.ExactPredictions, CorrectPredictions: st.CorrectPredictions, Predictions: st.Predictions,
 		})
 	}
 
-	var stage *string
-	if match.Stage != nil {
-		stage = match.Stage
-	}
 	var firstName, secondName string
 	if match.FirstTeam != nil {
 		firstName = match.FirstTeam.Name
@@ -185,9 +181,12 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	}
 	notification := common.MatchResultNotification{
 		ChatID: poll.ChatID.Value, TopicID: poll.TopicID, ReplyToMessageID: poll.TelegramMessageID,
-		EventID: event.ID.Value.String(), EventName: event.Name, Stage: stage, Format: match.Format.Label(),
+		EventID: event.ID.Value.String(), EventName: event.Name, Stage: match.Stage, Format: match.Format.Label(),
 		FirstTeam: firstName, SecondTeam: secondName, Score: match.Score.String(), Standings: standings, MapScores: mapScoreLines(match.Maps),
 		Game: string(event.Game), FirstSide: teamBadge(match.FirstTeam), SecondSide: teamBadge(match.SecondTeam),
+	}
+	if err := s.enrichAIResult(ctx, poll, event.ID, &notification); err != nil {
+		return err
 	}
 	payload, err := json.Marshal(notification)
 	if err != nil {

@@ -105,6 +105,7 @@ type StatsMonth struct {
 }
 
 type UserStanding struct {
+	AI                 *common.AIComparison `json:"ai,omitempty"`
 	UserID             common.UserID
 	DisplayName        string
 	Points             int

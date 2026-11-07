@@ -112,6 +112,8 @@ func chatNotifyLabelKey(kind common.ChatNotificationKind) string {
 		return "notify.chat.digests"
 	case common.ChatHidePollResults:
 		return "notify.chat.hide_poll_results"
+	case common.ChatAIParticipant:
+		return "notify.chat.ai_participant"
 	case common.ChatPollMedia:
 		return "notify.chat.poll_media"
 	case common.ChatVisualCards:
@@ -150,7 +152,7 @@ func (h *UpdateHandler) chatNotificationsMenu(ctx context.Context, target replyT
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, "menu:settings")})
 
-	text := bold(h.Texts.Get("notify.chat.title", locale)) + "\n\n" + h.Texts.Get("notify.chat.explainer", locale) + "\n\n" + h.Texts.Get("notify.chat.widgets_hint", locale)
+	text := bold(h.Texts.Get("notify.chat.title", locale)) + "\n\n" + h.Texts.Get("notify.chat.explainer", locale) + "\n\n" + h.Texts.Get("ai.hint", locale) + "\n\n" + h.Texts.Get("notify.chat.widgets_hint", locale)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 
