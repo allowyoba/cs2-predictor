@@ -20,6 +20,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"cs2predictor/internal/adapter/oddspapi"
+	"cs2predictor/internal/adapter/openrouter"
 	"cs2predictor/internal/adapter/pandascore"
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/adapter/telegram"
@@ -455,6 +456,14 @@ func run() error {
 		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
 		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)
+		if cfg.OpenRouterAPIKey != "" {
+			ai := &app.AIPredictor{
+				Store: pg.NewAIPredictionRepository(pool), Catalog: catalog,
+				Provider: &openrouter.Client{HTTP: &http.Client{Transport: httpClient.Transport, Timeout: 45 * time.Second}, Key: cfg.OpenRouterAPIKey},
+				Lock:     clusterLock, Clock: clock, Log: log,
+			}
+			runBackground("ai-predictions", time.Minute, ai.Dispatch)
+		}
 		if cfg.EventEveLead >= 0 {
 			runBackground("event-eve", cfg.DigestCheckDelay, eve.Dispatch)
 		}

@@ -1,0 +1,58 @@
+// Package aipredictor manages an immutable virtual participant's forecasts.
+package aipredictor
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/platform/common"
+)
+
+const Model = "nvidia/nemotron-3.5-super-vl:free"
+const Profile = "prematch-v1"
+
+type Candidate struct{ MatchID common.MatchID }
+type Input struct {
+	Profile       string                   `json:"profile"`
+	ObservedAt    time.Time                `json:"observed_at"`
+	Match         competition.Match        `json:"match"`
+	Event         competition.Event        `json:"event"`
+	Allowed       []competition.MatchScore `json:"allowed_scores"`
+	ExactPoints   int                      `json:"exact_points"`
+	OutcomePoints int                      `json:"outcome_points"`
+	Context       json.RawMessage          `json:"context"`
+	Missing       []string                 `json:"missing"`
+}
+type Answer struct {
+	First   int      `json:"first"`
+	Second  int      `json:"second"`
+	Reason  string   `json:"reason"`
+	Facts   []string `json:"facts"`
+	Missing []string `json:"missing"`
+}
+
+func (a Answer) Validate(in Input) error {
+	if a.Facts == nil || a.Missing == nil || len(a.Reason) == 0 || len(a.Reason) > 1600 || len(a.Facts) > 20 || len(a.Missing) > 20 {
+		return fmt.Errorf("invalid forecast explanation")
+	}
+	for _, score := range in.Allowed {
+		if score.First == a.First && score.Second == a.Second {
+			return nil
+		}
+	}
+	return fmt.Errorf("forecast score outside allowed choices")
+}
+
+type Provider interface {
+	Predict(context.Context, Input) (Answer, error)
+}
+type Store interface {
+	Candidates(context.Context, time.Time) ([]Candidate, error)
+	Context(context.Context, competition.Match, time.Time) (json.RawMessage, error)
+	BeginAttempt(context.Context, common.MatchID, time.Time) (bool, error)
+	Save(context.Context, Input, Answer, time.Time) error
+	Enroll(context.Context, time.Time) error
+}

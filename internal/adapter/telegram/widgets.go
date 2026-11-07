@@ -242,7 +242,7 @@ func (m *WidgetManager) personal(ctx context.Context, s widget.Session, userID i
 	return widgetState(s, 0, "p", 0)
 }
 func standingWidgetRow(s scoring.UserStanding) widget.Row {
-	return widget.Row{UserID: s.UserID.Value, Name: s.DisplayName, Rank: s.Rank, PreviousRank: s.PreviousRank, Points: s.Points, Correct: s.CorrectPredictions, Predictions: s.Predictions, Exact: s.ExactPredictions, Medals: s.GoldMedals + s.SilverMedals + s.BronzeMedals}
+	return widget.Row{Note: aiWidgetNote(s.AI), UserID: s.UserID.Value, Name: s.DisplayName, Rank: s.Rank, PreviousRank: s.PreviousRank, Points: s.Points, Correct: s.CorrectPredictions, Predictions: s.Predictions, Exact: s.ExactPredictions, Medals: s.GoldMedals + s.SilverMedals + s.BronzeMedals}
 }
 func standingWidgetRows(rows []scoring.UserStanding) []widget.Row {
 	out := make([]widget.Row, 0, len(rows))
@@ -397,6 +397,28 @@ func (m *WidgetManager) refreshLeaderboard(ctx context.Context, s *widget.Sessio
 	if len(s.View.Panels) == 0 {
 		return fmt.Errorf("invalid widget panels")
 	}
-	s.View.Panels[0].Rows = standingWidgetRows(filtered)
+	s.View.Panels = standingWidgetPanels(s.View.Panels[0].Title, filtered)
 	return nil
+}
+
+func aiWidgetNote(c *common.AIComparison) string {
+	if c == nil {
+		return ""
+	}
+	return "🤖± " + aiDifference(c)
+}
+func aiWidgetPanel(summary *common.AIComparison) []widget.Panel {
+	if summary == nil {
+		return nil
+	}
+	return []widget.Panel{{Title: "🤖 AI", Rows: []widget.Row{{Name: "🤖 AI", Points: summary.Points, Exact: summary.Exact, Correct: summary.Correct, Predictions: summary.Predictions}}}}
+}
+func standingWidgetPanels(title string, rows []scoring.UserStanding) []widget.Panel {
+	panels := []widget.Panel{{Title: title, Rows: standingWidgetRows(rows)}}
+	for _, row := range rows {
+		if row.AI != nil {
+			return append(panels, aiWidgetPanel(row.AI)...)
+		}
+	}
+	return panels
 }

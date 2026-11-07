@@ -1,0 +1,162 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"cs2predictor/internal/domain/aipredictor"
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/enrichment"
+	"cs2predictor/internal/platform/common"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type AIPredictionRepository struct{ pool *pgxpool.Pool }
+
+func NewAIPredictionRepository(pool *pgxpool.Pool) *AIPredictionRepository {
+	return &AIPredictionRepository{pool: pool}
+}
+
+const aiOptedIn = `EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='ai_participant' AND n.enabled)`
+
+func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) ([]aipredictor.Candidate, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT m.id,m.scheduled_at FROM esport_match m JOIN match_poll p ON p.match_id=m.id
+ JOIN telegram_chat c ON c.id=p.chat_id
+ LEFT JOIN ai_prediction f ON f.match_id=m.id
+ LEFT JOIN ai_prediction_attempt a ON a.match_id=m.id
+ WHERE c.active AND m.status='NOT_STARTED' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL
+ AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '15 minutes'
+ AND p.closes_at>$1 AND f.match_id IS NULL AND COALESCE(a.attempts,0)<3
+ AND (a.attempted_at IS NULL OR a.attempted_at<$1::timestamptz-interval '2 minutes') AND `+aiOptedIn+`
+ ORDER BY m.scheduled_at LIMIT 8`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []aipredictor.Candidate
+	for rows.Next() {
+		var c aipredictor.Candidate
+		var scheduled time.Time
+		if err := rows.Scan(&c.MatchID.Value, &scheduled); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+func (r *AIPredictionRepository) BeginAttempt(ctx context.Context, id common.MatchID, now time.Time) (bool, error) {
+	reserved, err := NewOddsRepository(r.pool).ReserveRequest(ctx, "openrouter-ai", now, 900, 60)
+	if err != nil || !reserved {
+		return false, err
+	}
+	tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_attempt(match_id,attempted_at) VALUES($1,$2)
+ ON CONFLICT(match_id) DO UPDATE SET attempts=ai_prediction_attempt.attempts+1,attempted_at=EXCLUDED.attempted_at
+ WHERE ai_prediction_attempt.attempts<3 AND ai_prediction_attempt.attempted_at<$2::timestamptz-interval '2 minutes'`, id.Value, now)
+	return tag.RowsAffected() == 1, err
+}
+func (r *AIPredictionRepository) Save(ctx context.Context, in aipredictor.Input, a aipredictor.Answer, now time.Time) error {
+	if err := a.Validate(in); err != nil {
+		return err
+	}
+	snapshot, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	answer, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	_, err = executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction(match_id,profile,model,first_team_id,second_team_id,first_score,second_score,series_kind,series_size,context,answer,requested_at,predicted_at)
+ SELECT m.id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13 FROM esport_match m
+ JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
+ WHERE m.id=$1 AND m.status='NOT_STARTED' AND m.scheduled_at>$13 AND (m.actual_started_at IS NULL OR m.actual_started_at>$13)
+ AND t1.team_id=$4 AND t2.team_id=$5 AND m.series_kind=$8 AND m.series_size=$9
+ AND m.scheduled_at=$14 AND $13>= $12
+ ON CONFLICT(match_id) DO NOTHING`, in.Match.ID.Value, in.Profile, aipredictor.Model, in.Match.FirstTeam.ID.Value, in.Match.SecondTeam.ID.Value, a.First, a.Second, string(in.Match.Format.Kind), in.Match.Format.Size, snapshot, answer, in.ObservedAt, now, in.Match.ScheduledAt)
+	return err
+}
+func (r *AIPredictionRepository) Enroll(ctx context.Context, now time.Time) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_poll_entry(poll_id,match_id,enrolled_at)
+ SELECT p.id,m.id,$1 FROM match_poll p JOIN esport_match m ON m.id=p.match_id JOIN ai_prediction f ON f.match_id=m.id
+ JOIN telegram_chat c ON c.id=p.chat_id
+ WHERE c.active AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL AND m.status='NOT_STARTED'
+ AND p.closes_at>$1 AND m.scheduled_at>$1 AND f.predicted_at<p.closes_at
+ AND m.series_kind=f.series_kind AND m.series_size=f.series_size
+ AND `+aiOptedIn+` AND EXISTS(SELECT 1 FROM poll_option o WHERE o.poll_id=p.id AND
+ ((p.first_team_id=f.first_team_id AND p.second_team_id=f.second_team_id AND o.first_score=f.first_score AND o.second_score=f.second_score)
+ OR (p.first_team_id=f.second_team_id AND p.second_team_id=f.first_team_id AND o.first_score=f.second_score AND o.second_score=f.first_score)))
+ ON CONFLICT(poll_id) DO NOTHING`, now)
+	return err
+}
+func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Match, now time.Time) (json.RawMessage, error) {
+	// Public match history is bounded independently for each side and H2H.
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT h.id,h.played_at,h.event_name,h.first_name,h.second_name,h.first_score,h.second_score,h.series_kind,h.series_size,h.map_scores,h.first_team_id,h.second_team_id FROM (
+ SELECT hist.* FROM (VALUES ($1::uuid,NULL::uuid),($2::uuid,NULL::uuid),($1::uuid,$2::uuid)) sides(team_id,opponent_id)
+ CROSS JOIN LATERAL (SELECT mm.id,COALESCE(mm.actual_started_at,mm.scheduled_at) played_at,e.name event_name,
+ a.name first_name,b.name second_name,mm.first_score,mm.second_score,mm.series_kind,mm.series_size,ma.team_id first_team_id,mb.team_id second_team_id,
+ (SELECT COALESCE(jsonb_agg(to_jsonb(ms)-'match_id'),'[]'::jsonb) FROM match_map_score ms WHERE ms.match_id=mm.id) map_scores
+ FROM esport_match mm JOIN match_team ma ON ma.match_id=mm.id AND ma.position=1 JOIN match_team mb ON mb.match_id=mm.id AND mb.position=2
+ JOIN team a ON a.id=ma.team_id JOIN team b ON b.id=mb.team_id JOIN tournament_event e ON e.id=mm.event_id
+ WHERE mm.status='FINISHED' AND mm.first_score IS NOT NULL AND COALESCE(mm.actual_started_at,mm.scheduled_at) IS NOT NULL AND mm.finished_at<$3 AND mm.updated_at<=$3
+ AND (ma.team_id=sides.team_id OR mb.team_id=sides.team_id)
+ AND (sides.opponent_id IS NULL OR ma.team_id=sides.opponent_id OR mb.team_id=sides.opponent_id)
+ ORDER BY mm.finished_at DESC LIMIT 15) hist
+ ) h ORDER BY h.played_at DESC`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now)
+	if err != nil {
+		return nil, err
+	}
+	history := []map[string]any{}
+	for rows.Next() {
+		var id string
+		var played time.Time
+		var event, first, second, kind, firstID, secondID string
+		var maps json.RawMessage
+		var fs, ss, size int
+		if err := rows.Scan(&id, &played, &event, &first, &second, &fs, &ss, &kind, &size, &maps, &firstID, &secondID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		history = append(history, map[string]any{"match_id": id, "first_team_id": firstID, "second_team_id": secondID, "maps": maps, "played_at": played, "event": event, "first": first, "second": second, "score": competition.MatchScore{First: fs, Second: ss}, "format": competition.SeriesFormat{Kind: competition.SeriesKind(kind), Size: size}})
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	event, err := NewCompetitionRepository(r.pool).FindEvent(ctx, m.EventID)
+	if err != nil {
+		return nil, err
+	}
+	rankings := []enrichment.TeamRanking{}
+	cache := NewEnrichmentRepository(r.pool)
+	for _, source := range []enrichment.Source{enrichment.SourceValveVRS, enrichment.SourceHLTV, enrichment.SourceOpenDota} {
+		if event == nil || !enrichment.RanksGame(source, event.Game) {
+			continue
+		}
+		found, err := cache.FindRankings(ctx, []common.TeamID{m.FirstTeam.ID, m.SecondTeam.ID}, source)
+		if err != nil {
+			return nil, err
+		}
+		for _, ranking := range found {
+			if !ranking.PublishedAt.After(now) {
+				rankings = append(rankings, ranking)
+			}
+		}
+	}
+	facts, err := NewCompetitionRepository(r.pool).MatchFacts(ctx, &m)
+	if err != nil {
+		return nil, err
+	}
+	var supplemental json.RawMessage
+	err = executor(ctx, r.pool).QueryRow(ctx, `SELECT jsonb_build_object(
+ 'cached_form',COALESCE((SELECT jsonb_agg(to_jsonb(f)) FROM team_form f WHERE f.team_id IN ($1,$2) AND f.fetched_at<=$3),'[]'::jsonb),
+ 'cached_h2h',COALESCE((SELECT jsonb_agg(to_jsonb(h)) FROM head_to_head h WHERE h.team_a_id IN ($1,$2) AND h.team_b_id IN ($1,$2) AND h.fetched_at<=$3),'[]'::jsonb),
+ 'odds_snapshots',COALESCE((SELECT jsonb_agg(o) FROM (SELECT DISTINCT s.bookmaker,s.fixture_id,p.first_team_id,p.second_team_id,p.created_at observed_at,
+ (SELECT jsonb_agg(jsonb_build_object('first',po.first_score,'second',po.second_score,'decimal_odds',r.price_cents/100.0)) FROM poll_option_odds r JOIN poll_option po USING(poll_id,option_index) WHERE r.poll_id=p.id) prices
+ FROM poll_odds_snapshot s JOIN match_poll p ON p.id=s.poll_id WHERE p.match_id=$4 AND p.created_at<=$3 LIMIT 3) o),'[]'::jsonb))`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now, m.ID.Value).Scan(&supplemental)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"cached_context": supplemental, "observed_at": now, "sources": []string{"local PandaScore match history", "cached published rankings"}, "recent_matches": history, "rankings": rankings, "event_record": facts, "history_limit_per_team": 15, "missing_when_empty": []string{"rankings", "history", "bookmaker odds"}})
+}

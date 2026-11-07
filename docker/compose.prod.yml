@@ -39,6 +39,7 @@ services:
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?required}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?required}
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:?required}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       PANDASCORE_TOKEN: ${PANDASCORE_TOKEN:?required}
       # Optional: the same comma-separated Telegram id list
       # ansible/roles/notify_admins already DMs on a failed deploy — reused

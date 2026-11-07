@@ -145,6 +145,7 @@
           LIQUIPEDIA_API_KEY={{ lookup('env', 'LIQUIPEDIA_API_KEY') | default('') }}
           LIQUIPEDIA_SYNC_INTERVAL={{ lookup('env', 'LIQUIPEDIA_SYNC_INTERVAL') | default('') }}
           HLTV_ENABLED={{ lookup('env', 'HLTV_ENABLED') | default('') }}
+          OPENROUTER_API_KEY={{ lookup('env', 'OPENROUTER_API_KEY') | default('') }}
           APIFY_TOKEN={{ lookup('env', 'APIFY_TOKEN') | default('') }}
           APIFY_RANKING_CHECK_INTERVAL={{ lookup('env', 'APIFY_RANKING_CHECK_INTERVAL') | default('') }}
           APIFY_MAX_TEAMS={{ lookup('env', 'APIFY_MAX_TEAMS') | default('') }}

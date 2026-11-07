@@ -138,7 +138,7 @@ func sampleSettings() settingsDTO {
 func sampleResults() resultsDTO {
 	var body resultsDTO
 	body.Period.Key, body.Period.Label = "month:2026-03", "Март 2026"
-	body.Summary = summaryDTO{Predictions: 5, Correct: 4, Exact: 1, Accuracy: 80, Points: 12, Tournaments: 1}
+	body.Summary = summaryDTO{AI: &common.AIComparison{Delta: 4, Common: 10, Points: 8, Exact: 2, Correct: 4, Predictions: 10}, Predictions: 5, Correct: 4, Exact: 1, Accuracy: 80, Points: 12, Tournaments: 1}
 	previous := summaryDTO{Predictions: 4, Correct: 2, Exact: 0, Accuracy: 50, Points: 4, Tournaments: 1}
 	body.Previous = &previous
 	delta := 30
