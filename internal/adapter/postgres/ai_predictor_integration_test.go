@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,8 +67,8 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		savedPolls = append(savedPolls, p)
 	}
 	gif, err := messages.PollMessage(ctx, savedPolls[0].ID, common.PollMessageGIF, now)
-	if err != nil || gif == nil || gif.ReplyID == 0 {
-		t.Fatalf("default GIF reply: %+v %v", gif, err)
+	if err != nil || gif != nil {
+		t.Fatalf("separate GIF must not be queued: %+v %v", gif, err)
 	}
 	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(common.ChatPollMP4), true); err != nil {
 		t.Fatal(err)
@@ -90,9 +92,27 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	}
 	for attempt := range 4 {
 		ok, err := ai.BeginAttempt(ctx, matches[3].ID, now.Add(time.Duration(attempt)*3*time.Minute))
-		if err != nil || ok != (attempt < 3) {
-			t.Fatalf("bounded retry %d: %v %v", attempt, ok, err)
+		if err != nil || ok != (attempt == 0) {
+			t.Fatalf("single attempt %d: %v %v", attempt, ok, err)
 		}
+	}
+
+	var claims atomic.Int32
+	var claimers sync.WaitGroup
+	for range 8 {
+		claimers.Go(func() {
+			ok, err := pg.NewAIPredictionRepository(pool).BeginAttempt(ctx, matches[0].ID, now)
+			if err != nil {
+				t.Error(err)
+			}
+			if ok {
+				claims.Add(1)
+			}
+		})
+	}
+	claimers.Wait()
+	if claims.Load() != 1 {
+		t.Fatalf("concurrent AI claims: %d", claims.Load())
 	}
 	late := aipredictor.Input{Profile: aipredictor.Profile, ObservedAt: now, Match: matches[2], Event: event, Allowed: format.PossibleScores(), Context: []byte(`{}`)}
 	if err := ai.Save(ctx, late, aipredictor.Answer{First: 2, Reason: "late", Facts: []string{}, Missing: []string{}}, start.Add(time.Second)); err != nil {

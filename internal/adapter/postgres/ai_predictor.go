@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"cs2predictor/internal/domain/aipredictor"
@@ -27,8 +28,8 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
  LEFT JOIN ai_prediction_attempt a ON a.match_id=m.id
  WHERE c.active AND m.status='NOT_STARTED' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL
  AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '15 minutes'
- AND p.closes_at>$1 AND f.match_id IS NULL AND COALESCE(a.attempts,0)<3
- AND (a.attempted_at IS NULL OR a.attempted_at<$1::timestamptz-interval '2 minutes') AND `+aiOptedIn+`
+ AND p.closes_at>$1 AND f.match_id IS NULL AND a.match_id IS NULL
+ AND `+aiOptedIn+`
  ORDER BY m.scheduled_at LIMIT 8`, now)
 	if err != nil {
 		return nil, err
@@ -46,15 +47,31 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
 	return out, rows.Err()
 }
 func (r *AIPredictionRepository) BeginAttempt(ctx context.Context, id common.MatchID, now time.Time) (bool, error) {
-	reserved, err := NewOddsRepository(r.pool).ReserveRequest(ctx, "openrouter-ai", now, 900, 60)
-	if err != nil || !reserved {
-		return false, err
+	var claimed bool
+	quotaUnavailable := errors.New("AI quota unavailable")
+	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_attempt(match_id,attempted_at)
+ SELECT $1,$2 WHERE NOT EXISTS(SELECT 1 FROM ai_prediction WHERE match_id=$1)
+ ON CONFLICT(match_id) DO NOTHING`, id.Value, now)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		reserved, err := NewOddsRepository(r.pool).ReserveRequest(ctx, "openrouter-ai", now, 900, 60)
+		if err != nil {
+			return err
+		}
+		if !reserved {
+			return quotaUnavailable
+		}
+		claimed = true
+		return nil
+	})
+	if errors.Is(err, quotaUnavailable) {
+		return false, nil
 	}
-	tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_attempt(match_id,attempted_at) VALUES($1,$2)
- ON CONFLICT(match_id) DO UPDATE SET attempts=ai_prediction_attempt.attempts+1,attempted_at=EXCLUDED.attempted_at
- WHERE ai_prediction_attempt.attempts<3 AND ai_prediction_attempt.attempted_at<$2::timestamptz-interval '2 minutes'`, id.Value, now)
-	return tag.RowsAffected() == 1, err
+	return claimed && err == nil, err
 }
+
 func (r *AIPredictionRepository) Save(ctx context.Context, in aipredictor.Input, a aipredictor.Answer, now time.Time) error {
 	if err := a.Validate(in); err != nil {
 		return err

@@ -32,6 +32,7 @@ import (
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
+	"cs2predictor/internal/platform/matchcard"
 )
 
 // version/commit/buildTime are set via -ldflags at build time (see
@@ -97,6 +98,7 @@ func run() error {
 	scoringRepo := pg.NewScoringRepository(pool)
 	settlementRepo := pg.NewSettlementRepository(pool)
 	reportStore := pg.NewScheduledReportRepository(pool)
+	matchcard.DefaultRenderer.Store = pg.NewRenderedCards(pool)
 	outbox := pg.NewOutbox(pool)
 	clusterLock := pg.NewClusterLock(pool)
 	dedup := pg.NewUpdateDeduplicator(pool)
@@ -355,7 +357,7 @@ func run() error {
 	dispatcher := &app.OutboxDispatcher{
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
 		Publishers: []common.OutboxPublisher{
-			&telegram.PollMessagePublisher{Client: telegramClient, Chats: chats, Store: pollMessages, Texts: texts, Clock: clock, MediaBaseURL: cfg.MiniAppURL},
+			&telegram.PollMessagePublisher{Client: telegramClient, Chats: chats, Store: pollMessages, Texts: texts, Clock: clock},
 			telegram.WithQuietHours(resultPublisher, chats, clock),
 			// Quiet hours apply to the proactive, non-urgent messages a
 			// chat receives; see telegram/quiet_hours.go for what is
