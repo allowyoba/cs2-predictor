@@ -16,6 +16,7 @@ import (
 )
 
 func TestCardsAreOptInAndPreserveMultipartContext(t *testing.T) {
+	const caption = `<tg-emoji emoji-id="5001">🇫🇷</tg-emoji> <b>A &amp; B</b>`
 	var methods []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
@@ -25,7 +26,7 @@ func TestCardsAreOptInAndPreserveMultipartContext(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if r.FormValue("caption") != "A & B" || r.FormValue("message_thread_id") != "7" || !strings.Contains(r.FormValue("reply_markup"), "callback_data") || !strings.Contains(r.FormValue("reply_parameters"), "13") {
+			if r.FormValue("caption") != caption || r.FormValue("parse_mode") != "HTML" || r.FormValue("message_thread_id") != "7" || !strings.Contains(r.FormValue("reply_markup"), "callback_data") || !strings.Contains(r.FormValue("reply_parameters"), "13") {
 				t.Errorf("lost fields: %v", r.MultipartForm.Value)
 			}
 			field := "photo"
@@ -50,7 +51,7 @@ func TestCardsAreOptInAndPreserveMultipartContext(t *testing.T) {
 	m := &CardManager{Client: h.Client, Switches: chats, Log: slog.Default()}
 	source := common.ChatID{Value: -1}
 	ctx := withCard(context.Background(), m, source, matchcard.Scene{Kind: "result", First: "A", Second: "B", Score: "2 : 1"})
-	payload := map[string]any{"chat_id": int64(-1), "text": "<b>A &amp; B</b>", "message_thread_id": 7, "reply_parameters": map[string]any{"message_id": 13}, "reply_markup": InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("Open", "open")}}}}
+	payload := map[string]any{"chat_id": int64(-1), "text": caption, "message_thread_id": 7, "reply_parameters": map[string]any{"message_id": 13}, "reply_markup": InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("Open", "open")}}}}
 	for i := 0; i < 3; i++ {
 		if i > 0 {
 			_ = chats.SetNotifyEnabled(ctx, common.ScopeChat, -1, string(common.ChatVisualCards), true)

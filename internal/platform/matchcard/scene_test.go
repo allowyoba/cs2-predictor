@@ -33,7 +33,10 @@ func TestScenesRenderStaticAndAnimatedWithStableEndpoints(t *testing.T) {
 			if err != nil || len(animation.Image) != 24 || animation.LoopCount != -1 {
 				t.Fatalf("animation %v %v", animation, err)
 			}
-			if animation.Image[0].Bounds() != animation.Image[23].Bounds() || animation.Delay[23] != 300 {
+			if animation.Config.Width != 1000 {
+				t.Fatalf("GIF downscaled to %d", animation.Config.Width)
+			}
+			if animation.Config.Width != config.Width || animation.Config.Height != config.Height || animation.Delay[23] != 300 {
 				t.Fatal("unstable animation dimensions or final hold")
 			}
 		})
@@ -77,5 +80,43 @@ func TestRendererCancellationAndYearCacheIsolation(t *testing.T) {
 	}
 	if bytes.Equal(a.Data, b.Data) {
 		t.Fatal("cached year leaked into another award")
+	}
+}
+
+func TestResultCardOmitsFooterAndGIFKeepsExactTextColors(t *testing.T) {
+	scene := Scene{Kind: "result", Header: "Event", First: "A", Second: "B", Score: "2 : 1", Footer: "Матч завершён", Detail: "BO3"}
+	base, _, err := paintScene(scene, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base.Bounds().Dy() != 360 {
+		t.Fatalf("result still has footer space: %v", base.Bounds())
+	}
+	media, err := NewRenderer().Render(context.Background(), scene, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	animation, err := gif.DecodeAll(bytes.NewReader(media.Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := false
+	for y := 0; y < base.Bounds().Dy(); y++ {
+		for x := 0; x < base.Bounds().Dx(); x++ {
+			if base.RGBAAt(x, y) == foreground {
+				checked = true
+				if color.RGBAModel.Convert(animation.Image[0].At(x, y)) != foreground {
+					t.Fatalf("text color altered at %d,%d", x, y)
+				}
+			}
+		}
+	}
+	if !checked {
+		t.Fatal("test did not cover foreground text")
+	}
+	for _, frame := range animation.Image {
+		if !frame.Bounds().In(base.Bounds()) {
+			t.Fatalf("delta frame out of bounds: %v", frame.Bounds())
+		}
 	}
 }
