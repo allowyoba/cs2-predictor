@@ -34,7 +34,10 @@ func TestFreeOnlyStrictForecast(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				if r.URL.Path == "/models" {
-					_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"id": aipredictor.Model, "pricing": map[string]string{"prompt": tc.price, "completion": "0"}}}})
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{
+						map[string]any{"id": "other/model", "pricing": map[string]any{"prompt": 7, "overrides": []any{map[string]any{"context_length": 123}}}},
+						map[string]any{"id": aipredictor.Model, "pricing": map[string]any{"prompt": tc.price, "completion": "0", "overrides": []any{}}},
+					}})
 					return
 				}
 				called++

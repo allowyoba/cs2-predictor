@@ -53,15 +53,25 @@ func (c *Client) verifyFree(ctx context.Context) error {
 	}
 	var catalog struct {
 		Data []struct {
-			ID      string            `json:"id"`
-			Pricing map[string]string `json:"pricing"`
+			ID      string          `json:"id"`
+			Pricing json.RawMessage `json:"pricing"`
 		} `json:"data"`
 	}
 	if err := c.request(ctx, http.MethodGet, "/models", nil, &catalog); err != nil {
 		return err
 	}
 	for _, m := range catalog.Data {
-		if m.ID == aipredictor.Model && m.Pricing["prompt"] == "0" && m.Pricing["completion"] == "0" {
+		if m.ID != aipredictor.Model {
+			continue
+		}
+		var pricing struct {
+			Prompt     string `json:"prompt"`
+			Completion string `json:"completion"`
+		}
+		if err := json.Unmarshal(m.Pricing, &pricing); err != nil {
+			return fmt.Errorf("free model pricing is invalid")
+		}
+		if pricing.Prompt == "0" && pricing.Completion == "0" {
 			c.checkedAt = time.Now()
 			return nil
 		}
