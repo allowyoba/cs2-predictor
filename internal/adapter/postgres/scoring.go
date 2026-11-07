@@ -283,6 +283,17 @@ func (r *ScoringRepository) Leaderboard(ctx context.Context, chatID common.ChatI
 		mc := medals[out[i].UserID]
 		out[i].GoldMedals, out[i].SilverMedals, out[i].BronzeMedals = mc.Gold, mc.Silver, mc.Bronze
 	}
+	comparisons, err := r.AIComparisons(ctx, chatID, period)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].AI = comparisons.Users[out[i].UserID]
+		if out[i].AI == nil && comparisons.Summary.Predictions > 0 {
+			copy := comparisons.Summary
+			out[i].AI = &copy
+		}
+	}
 	return scoring.DenseRank(out), nil
 }
 
@@ -401,6 +412,10 @@ func (r *ScoringRepository) UserStats(ctx context.Context, userID common.UserID,
 	}
 	mc := medals[s.UserID]
 	s.GoldMedals, s.SilverMedals, s.BronzeMedals = mc.Gold, mc.Silver, mc.Bronze
+	s.AI, err = r.UserAIComparison(ctx, userID, period)
+	if err != nil {
+		return nil, err
+	}
 	return &s, nil
 }
 

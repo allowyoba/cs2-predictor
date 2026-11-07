@@ -474,13 +474,14 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 		blocks = append(blocks, richDetails(h.Texts.Get("stats.you", settings.Locale, standings[viewerIndex].Rank, standings[viewerIndex].Points, "", statsBreakdown(standings[viewerIndex].ExactPredictions, standings[viewerIndex].CorrectPredictions, standings[viewerIndex].Predictions)), []any{sortedLeaderboardTable(h.Texts, settings.Locale, standings[viewerIndex:viewerIndex+1], viewer, order)}))
 	}
 	blocks = append(blocks, sortedLeaderboardTable(h.Texts, settings.Locale, visible, viewer, order))
+	blocks = append(blocks, aiLeaderboardHint(h.Texts, settings.Locale, visible)...)
 	blocks = append(blocks, richDetails(h.Texts.Get("menu.rules", settings.Locale), []any{richParagraph(h.Texts.Get("stats.accuracy_note", settings.Locale))}))
 	viewerPage := -1
 	if viewerIndex >= 0 {
 		viewerPage = viewerIndex / leaderboardPageSize
 	}
 	filtersOpen, _ := ctx.Value(statsFiltersKey{}).(bool)
-	ctx = withWidget(ctx, h.Widgets, settings.ChatID, widget.View{MinPredictions: map[bool]int{true: 20, false: 0}[minSample], Kind: "leaderboard", Title: settings.Title + " · " + periodName, Locale: string(settings.Locale), Period: period, Order: map[scoring.StandingOrder]string{scoring.OrderPoints: "p", scoring.OrderAccuracy: "a", scoring.OrderMedals: "m", scoring.OrderPredictions: "n"}[order], Panels: []widget.Panel{{Title: h.Texts.Get("rich.participant", settings.Locale), Rows: standingWidgetRows(widgetStandings)}}})
+	ctx = withWidget(ctx, h.Widgets, settings.ChatID, widget.View{MinPredictions: map[bool]int{true: 20, false: 0}[minSample], Kind: "leaderboard", Title: settings.Title + " · " + periodName, Locale: string(settings.Locale), Period: period, Order: map[scoring.StandingOrder]string{scoring.OrderPoints: "p", scoring.OrderAccuracy: "a", scoring.OrderMedals: "m", scoring.OrderPredictions: "n"}[order], Panels: standingWidgetPanels(h.Texts.Get("rich.participant", settings.Locale), widgetStandings)})
 	return h.respond(richContext(ctx, blocks), target, text, h.leaderboardKeyboard(settings, period, backData, page, totalPages, order, minSample, filtersOpen, viewerPage))
 }
 
@@ -513,4 +514,13 @@ func sortedPeriodShortcuts(period scoring.StatsPeriod, back string, order scorin
 		year = sampleCallback(leaderboardPageData(scoring.ForYear(period.Year).ForGame(period.Game), 0, "menu:stats", order), sample)
 	}
 	return month, year, sampleCallback(leaderboardPageData(scoring.AllTime().ForGame(period.Game), 0, "menu:stats", order), sample)
+}
+
+func aiLeaderboardHint(texts *Texts, locale common.LocaleCode, rows []scoring.UserStanding) []any {
+	for _, row := range rows {
+		if row.AI != nil {
+			return []any{richParagraph(texts.Get("ai.hint", locale))}
+		}
+	}
+	return nil
 }

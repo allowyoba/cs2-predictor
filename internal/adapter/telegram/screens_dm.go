@@ -299,6 +299,7 @@ func (h *UpdateHandler) renderPrivateStats(ctx context.Context, target replyTarg
 		text += "\n\n" + h.Texts.Get("private.points", locale, stats.Points)
 		text += "\n" + h.Texts.Get("private.activity", locale, stats.Predictions, stats.Tournaments)
 		text += "\n" + h.Texts.Get("private.correct", locale, stats.CorrectPredictions, stats.ExactPredictions)
+		text += personalAILine(h.Texts, locale, stats.AI)
 		if medals := medalSummary(*stats); medals != "" {
 			text += "\n\n" + h.Texts.Get("achievements.medals", locale) + "\n" + medals
 		}
@@ -408,4 +409,11 @@ func (h *UpdateHandler) tryRedirectToDMAdmin(ctx context.Context, settings chat.
 	}
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{urlButton(h.Texts.Get("menu.manage_in_dm", settings.Locale), link)}}}
 	return true, h.sendTextWithKeyboard(ctx, settings.ChatID, h.Texts.Get(bodyKey, settings.Locale), kb, topicID)
+}
+
+func personalAILine(texts *Texts, locale common.LocaleCode, c *common.AIComparison) string {
+	if c == nil {
+		return ""
+	}
+	return "\n\n" + texts.Get("ai.column", locale) + " · " + aiDifference(c) + "\n" + texts.Get("ai.hint", locale)
 }

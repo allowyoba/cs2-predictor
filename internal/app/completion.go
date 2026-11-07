@@ -190,7 +190,7 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 		notificationStandings := make([]common.StandingNotification, len(standings))
 		for i, st := range standings {
 			notificationStandings[i] = common.StandingNotification{
-				UserID: st.UserID.Value, DisplayName: st.DisplayName, Rank: st.Rank,
+				AI: st.AI, UserID: st.UserID.Value, DisplayName: st.DisplayName, Rank: st.Rank,
 				PreviousRank: nil, Points: st.Points, PointsDelta: 0,
 				ExactPredictions: st.ExactPredictions, CorrectPredictions: st.CorrectPredictions, Predictions: st.Predictions,
 			}
