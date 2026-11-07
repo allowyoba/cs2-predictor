@@ -130,9 +130,7 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		}
 		matches[i] = m
 	}
-	if _, err := pool.Exec(ctx, `UPDATE esport_match SET finished_at=$1 WHERE event_id=$2`, start.Add(time.Hour), event.ID.Value); err != nil {
-		t.Fatal(err)
-	}
+	// SaveMatch leaves finished_at empty, including for historical results.
 	contextJSON, err := ai.Context(ctx, matches[0], start.Add(2*time.Hour))
 	if err != nil {
 		t.Fatal(err)

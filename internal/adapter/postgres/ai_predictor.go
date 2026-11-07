@@ -98,10 +98,10 @@ func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Matc
  (SELECT COALESCE(jsonb_agg(to_jsonb(ms)-'match_id'),'[]'::jsonb) FROM match_map_score ms WHERE ms.match_id=mm.id) map_scores
  FROM esport_match mm JOIN match_team ma ON ma.match_id=mm.id AND ma.position=1 JOIN match_team mb ON mb.match_id=mm.id AND mb.position=2
  JOIN team a ON a.id=ma.team_id JOIN team b ON b.id=mb.team_id JOIN tournament_event e ON e.id=mm.event_id
- WHERE mm.status='FINISHED' AND mm.first_score IS NOT NULL AND COALESCE(mm.actual_started_at,mm.scheduled_at) IS NOT NULL AND mm.finished_at<$3 AND mm.updated_at<=$3
+ WHERE mm.status='FINISHED' AND mm.first_score IS NOT NULL AND COALESCE(mm.actual_started_at,mm.scheduled_at)<$3 AND mm.updated_at<=$3
  AND (ma.team_id=sides.team_id OR mb.team_id=sides.team_id)
  AND (sides.opponent_id IS NULL OR ma.team_id=sides.opponent_id OR mb.team_id=sides.opponent_id)
- ORDER BY mm.finished_at DESC LIMIT 15) hist
+ ORDER BY COALESCE(mm.actual_started_at,mm.scheduled_at) DESC LIMIT 15) hist
  ) h ORDER BY h.played_at DESC`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now)
 	if err != nil {
 		return nil, err
