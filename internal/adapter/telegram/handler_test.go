@@ -680,3 +680,38 @@ func (f *fakeChats) FilterDMReachable(_ context.Context, userIDs []common.UserID
 func (f *fakeChats) PrefersHLTVLogos(context.Context, common.UserID) (bool, error) { return false, nil }
 
 func (f *fakeChats) SetPrefersHLTVLogos(context.Context, common.UserID, bool) error { return nil }
+
+func TestWebhookAcknowledgesExpiredEphemeralCommandAndProcessesNextUpdate(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	handler, _ := newTestHandler(t, server)
+	webhook := NewWebhookHandler(Config{WebhookSecret: "secret"}, handler)
+	ephemeralID := int64(192959924)
+	text := "/menu"
+	update := Update{UpdateID: 1, Message: &Message{MessageID: 0, Date: handler.Clock.Now().Add(-16 * time.Second).Unix(), EphemeralMessageID: &ephemeralID, Chat: Chat{ID: -100, Type: "supergroup"}, From: &User{ID: 7}, Text: &text}}
+	send := func(update Update) {
+		t.Helper()
+		body, err := json.Marshal(update)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/telegram/webhook", bytes.NewReader(body))
+		req.Header.Set("X-Telegram-Bot-Api-Secret-Token", "secret")
+		rec := httptest.NewRecorder()
+		webhook.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("webhook returned %d", rec.Code)
+		}
+	}
+	send(update)
+	send(update)
+	if len(*calls) != 0 {
+		t.Fatalf("expired command retried Telegram replies: %+v", *calls)
+	}
+	update.UpdateID = 2
+	update.Message.Date = handler.Clock.Now().Unix()
+	send(update)
+	if len(*calls) == 0 {
+		t.Fatal("fresh ephemeral command was dropped")
+	}
+}

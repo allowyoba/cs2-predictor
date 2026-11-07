@@ -72,10 +72,8 @@ func publicMatchScene(r *http.Request, match *competition.Match, event *competit
 	if match.Score != nil && (match.Status == competition.MatchFinished || match.Status == competition.MatchForfeit) {
 		scene.Kind = "result"
 		scene.Score = fmt.Sprintf("%d : %d", match.Score.First, match.Score.Second)
-		scene.Footer = "Матч завершён"
-		if scene.English {
-			scene.Footer = "Match finished"
-		}
+		scene.Footer = ""
+		scene.Detail = ""
 		if match.Score.First > match.Score.Second {
 			scene.Winner = 1
 		} else if match.Score.Second > match.Score.First {

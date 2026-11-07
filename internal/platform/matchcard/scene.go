@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/color/palette"
 	"image/draw"
 	"image/gif"
 	"image/png"
@@ -19,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/soniakeys/quant"
+	"github.com/soniakeys/quant/median"
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -124,13 +125,25 @@ func encodeScene(ctx context.Context, s Scene, motion bool) (Media, error) {
 		err = png.Encode(&data, first)
 		return Media{data.Bytes(), "image/png", "card.png"}, err
 	}
-	anim := &gif.GIF{LoopCount: -1}
+	quantized := median.Quantizer(240).Palette(paletteSample(first, mask))
+	colors := quantized.ColorPalette()
+	indexes := make(map[color.RGBA]uint8)
+	for _, ink := range []color.RGBA{background, foreground, muted, green, gold} {
+		index := len(colors)
+		if index < 0 || index > 255 {
+			return Media{}, fmt.Errorf("GIF palette exceeds 256 colors")
+		}
+		indexes[ink] = uint8(index)
+		colors = append(colors, ink)
+	}
+	anim := &gif.GIF{LoopCount: -1, Config: image.Config{ColorModel: colors, Width: first.Bounds().Dx(), Height: first.Bounds().Dy()}}
+	var previous *image.Paletted
 	for i := 0; i < 24; i++ {
 		if err := ctx.Err(); err != nil {
 			return Media{}, err
 		}
 		progress := float64(i) / 23
-		frame := first
+		var frame *image.RGBA
 		if s.Kind == "ranking" {
 			frame, _, err = paintScene(s, progress)
 			if err != nil {
@@ -139,11 +152,17 @@ func encodeScene(ctx context.Context, s Scene, motion bool) (Media, error) {
 		} else {
 			frame = shine(first, mask, progress)
 		}
-		small := image.NewRGBA(image.Rect(0, 0, 640, frame.Bounds().Dy()*640/1000))
-		xdraw.ApproxBiLinear.Scale(small, small.Bounds(), frame, frame.Bounds(), draw.Src, nil)
-		pal := image.NewPaletted(small.Bounds(), palette.Plan9)
-		draw.FloydSteinberg.Draw(pal, pal.Bounds(), small, image.Point{})
-		anim.Image = append(anim.Image, pal)
+		pal, err := palettedFrame(frame, quantized, colors, indexes)
+		if err != nil {
+			return Media{}, err
+		}
+		encoded := pal
+		if previous != nil {
+			encoded = pal.SubImage(changedBounds(previous, pal)).(*image.Paletted)
+		}
+		anim.Image = append(anim.Image, encoded)
+		anim.Disposal = append(anim.Disposal, gif.DisposalNone)
+		previous = pal
 		anim.Delay = append(anim.Delay, 6)
 	}
 	anim.Delay[len(anim.Delay)-1] = 300
@@ -157,8 +176,11 @@ func encodeScene(ctx context.Context, s Scene, motion bool) (Media, error) {
 }
 func paintScene(s Scene, progress float64) (*image.RGBA, *image.Alpha, error) {
 	height := 600
-	if s.Kind == "match" || s.Kind == "result" {
+	if s.Kind == "match" {
 		height = 500
+	}
+	if s.Kind == "result" {
+		height = 360
 	}
 	if s.Kind == "award" {
 		height = 800
@@ -219,6 +241,9 @@ func paintMatch(p painter, mask *image.Alpha, s Scene) error {
 	}
 	if err := p.ink(center, 500, 183, 180, size, foreground); err != nil {
 		return err
+	}
+	if s.Kind == "result" {
+		return nil
 	}
 	p.rule(360)
 	if err := p.text(s.Footer, 500, 424, 888, 48); err != nil {
@@ -381,4 +406,63 @@ func shine(base *image.RGBA, mask *image.Alpha, progress float64) *image.RGBA {
 		}
 	}
 	return im
+}
+
+func changedBounds(previous, current *image.Paletted) image.Rectangle {
+	changed := image.Rectangle{}
+	for y := current.Rect.Min.Y; y < current.Rect.Max.Y; y++ {
+		for x := current.Rect.Min.X; x < current.Rect.Max.X; x++ {
+			if previous.ColorIndexAt(x, y) != current.ColorIndexAt(x, y) {
+				changed = changed.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	if changed.Empty() {
+		return image.Rect(0, 0, 1, 1)
+	}
+	return changed
+}
+
+func palettedFrame(frame *image.RGBA, quantized quant.Palette, colors color.Palette, indexes map[color.RGBA]uint8) (*image.Paletted, error) {
+	pal := image.NewPaletted(frame.Bounds(), colors)
+	for y := frame.Bounds().Min.Y; y < frame.Bounds().Max.Y; y++ {
+		for x := frame.Bounds().Min.X; x < frame.Bounds().Max.X; x++ {
+			pixel := frame.RGBAAt(x, y)
+			index, ok := indexes[pixel]
+			if !ok {
+				nearest := quantized.IndexNear(pixel)
+				if nearest < 0 || nearest > 255 {
+					return nil, fmt.Errorf("invalid GIF palette index")
+				}
+				index = uint8(nearest)
+				indexes[pixel] = index
+			}
+			pal.SetColorIndex(x, y, index)
+		}
+	}
+	return pal, nil
+}
+
+func paletteSample(base *image.RGBA, mask *image.Alpha) *image.RGBA {
+	bounds := base.Bounds()
+	const levels = 6
+	sample := image.NewRGBA(image.Rect(0, 0, bounds.Dx()*levels, bounds.Dy()))
+	for level := 0; level < levels; level++ {
+		offset := level * bounds.Dx()
+		draw.Draw(sample, bounds.Add(image.Pt(offset, 0)), base, image.Point{}, draw.Src)
+		strength := float64(level) * .05
+		for y := 0; y < bounds.Dy(); y++ {
+			for x := 0; x < bounds.Dx(); x++ {
+				if mask.AlphaAt(x, y).A == 0 {
+					continue
+				}
+				c := base.RGBAAt(x, y)
+				c.R += uint8(float64(255-c.R) * strength)
+				c.G += uint8(float64(255-c.G) * strength)
+				c.B += uint8(float64(255-c.B) * strength)
+				sample.SetRGBA(x+offset, y, c)
+			}
+		}
+	}
+	return sample
 }
