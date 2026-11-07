@@ -1,6 +1,31 @@
 // UI messages for every supported locale. Keep keys and placeholders in sync.
 window.PredictorMessages = {
   "RU": {
+"ui.quiet_scope_hint":"Тихие часы откладывают объявления, дайджесты и итоги. Прогноз ИИ публикуется после закрытия опроса, трансляция — не раньше начала матча.",
+
+"ui.ai_forecast":"🤖 Прогноз ИИ · {0}",
+"ui.ai_confidence":"Точный счёт · оценка модели {0}%",
+
+ "ui.notify_section_polls":"Опросы",
+ "ui.notify_section_ai":"ИИ-участник",
+ "ui.notify_section_matches":"События матчей",
+ "ui.notify_section_tournaments":"Турниры и подписки",
+ "ui.notify_section_standings":"Рейтинги и награды",
+ "ui.notify_section_appearance":"Карточки и анимации",
+ "ui.notify_section_experimental":"Экспериментальные функции",
+ "ui.notify_section_operations":"Работа провайдеров и сервера",
+ "ui.notify_section_delivery":"Доставка сообщений",
+ "ui.notify_section_membership":"Состав чатов",
+ "ui.notify_section_releases":"Обновления бота",
+ "ui.notify_hint_polls":"Закрепление, видимость результатов и карточка матча.",
+ "ui.notify_hint_ai":"Прогноз создаётся в последние 15 минут перед матчем. После закрытия опроса бот отвечает выбранным счётом и разбором. ± ИИ считается накопительно на общих завершённых матчах.",
+ "ui.notify_hint_matches":"Ссылки на трансляции после закрытия опроса, не раньше начала матча.",
+ "ui.notify_hint_tournaments":"Новые турниры, напоминания о старте, итоги и предложения подписки.",
+ "ui.notify_hint_standings":"Дайджесты, достижения прогнозистов и опрос об игроке года.",
+ "ui.notify_hint_appearance":"Визуальные карточки и их анимация. GIF отправляется стандартной анимацией Telegram.",
+ "ui.notify_hint_experimental":"Интерактивные сообщения и MP4 внутри опроса требуют поддержки клиента. По умолчанию выключены. Для GIF используется отдельный ответ к опросу.",
+ "ui.poll_mp4":"MP4 внутри опроса (экспериментально)",
+
  "ui.widget_settings":"Карточки и анимации",
  "ui.visual_cards":"Карточки сообщений",
  "ui.play_card_animation":"Воспроизвести анимацию",
@@ -409,6 +434,31 @@ window.PredictorMessages = {
     "ui.menu_failed": "Не удалось обновить меню. Откройте его заново, чтобы увидеть актуальное состояние."
   },
   "EN": {
+"ui.quiet_scope_hint":"Quiet hours defer announcements, digests and recaps. AI forecasts follow poll closure; broadcasts wait until kickoff.",
+
+"ui.ai_forecast":"🤖 AI forecast · {0}",
+"ui.ai_confidence":"Exact score · model estimate {0}%",
+
+ "ui.notify_section_polls":"Polls",
+ "ui.notify_section_ai":"AI participant",
+ "ui.notify_section_matches":"Match updates",
+ "ui.notify_section_tournaments":"Tournaments and subscriptions",
+ "ui.notify_section_standings":"Rankings and awards",
+ "ui.notify_section_appearance":"Cards and animations",
+ "ui.notify_section_experimental":"Experimental features",
+ "ui.notify_section_operations":"Providers and server",
+ "ui.notify_section_delivery":"Message delivery",
+ "ui.notify_section_membership":"Chat membership",
+ "ui.notify_section_releases":"Bot releases",
+ "ui.notify_hint_polls":"Pinning, result visibility and match media.",
+ "ui.notify_hint_ai":"Forecasts are generated during the last 15 minutes before kickoff. A reply with the score and analysis follows poll closure. ± AI compares cumulative points on shared settled matches.",
+ "ui.notify_hint_matches":"Broadcast links after voting closes, no earlier than kickoff.",
+ "ui.notify_hint_tournaments":"Discovery, start reminders, final recaps and subscription suggestions.",
+ "ui.notify_hint_standings":"Digests, prediction milestones and the player of the year election.",
+ "ui.notify_hint_appearance":"Visual cards and motion. GIF uses the standard Telegram animation message.",
+ "ui.notify_hint_experimental":"Interactive messages and in-poll MP4 require client support and default to off. GIF is delivered as a separate poll reply.",
+ "ui.poll_mp4":"In-poll MP4 (experimental)",
+
  "ui.widget_settings":"Cards and animations",
  "ui.visual_cards":"Message image cards",
  "ui.play_card_animation":"Play animation",

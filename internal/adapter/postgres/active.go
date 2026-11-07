@@ -21,12 +21,13 @@ func (r *ScoringRepository) ActivePredictions(ctx context.Context, userID common
 		return nil, nil
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT c.id, c.title, COALESCE(c.stream_language, ''), c.locale,
+		SELECT p.id,c.id, c.title, COALESCE(c.stream_language, ''), c.locale,
 		       g.code, e.name,
 		       m.scheduled_at, p.closes_at,
- CASE WHEN p.status <> 'CANCELLED' THEN p.telegram_message_id END, p.topic_id, (p.status='OPEN' AND p.closes_at>now()),
+ CASE WHEN p.status <> 'CANCELLED' THEN p.telegram_message_id END, p.topic_id,(m.status='RUNNING'), (p.status='OPEN' AND p.closes_at>now()),
 		       COALESCE(t1.name, ''), COALESCE(t2.name, ''),
-		       po.first_score, po.second_score,
+		       CASE WHEN p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id THEN po.second_score ELSE po.first_score END,
+ CASE WHEN p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id THEN po.first_score ELSE po.second_score END,
 		       (SELECT jsonb_agg(jsonb_build_object('url', ms.url, 'language', ms.language,
 		                                            'main', ms.main, 'official', ms.official)
 		                         ORDER BY ms.official DESC, ms.main DESC, ms.url)
@@ -65,9 +66,9 @@ func (r *ScoringRepository) ActivePredictions(ctx context.Context, userID common
 		var streamLanguage, locale string
 		var predictedFirst, predictedSecond int
 		var streamsRaw []byte
-		if err := rows.Scan(&row.ChatID.Value, &row.ChatTitle, &streamLanguage, &locale,
+		if err := rows.Scan(&row.PollID.Value, &row.ChatID.Value, &row.ChatTitle, &streamLanguage, &locale,
 			&row.Game, &row.EventName, &row.ScheduledAt, &row.ClosesAt,
-			&row.PollMessageID, &row.PollTopicID, &row.VotingOpen,
+			&row.PollMessageID, &row.PollTopicID, &row.Live, &row.VotingOpen,
 			&row.FirstTeamName, &row.SecondTeamName,
 			&predictedFirst, &predictedSecond, &streamsRaw); err != nil {
 			return nil, err

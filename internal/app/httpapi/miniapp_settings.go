@@ -44,8 +44,9 @@ type MiniAppAuthorizer interface {
 // fields so a new switch on the server appears in the app without the page
 // having to be taught about it.
 type switchDTO struct {
-	Kind string `json:"kind"`
-	On   bool   `json:"on"`
+	Category string `json:"category,omitempty"`
+	Kind     string `json:"kind"`
+	On       bool   `json:"on"`
 }
 
 // personalSettingsDTO is what somebody sets for themselves.
@@ -205,7 +206,7 @@ func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope 
 		if scope == common.ScopeChat {
 			on = common.ChatNotificationEnabled(stored, common.ChatNotificationKind(kind))
 		}
-		out = append(out, switchDTO{Kind: kind, On: on})
+		out = append(out, switchDTO{Category: common.PreferenceCategory(scope, kind), Kind: kind, On: on})
 	}
 	return out
 }

@@ -19,7 +19,9 @@ import (
 // only inserts them the first time a poll is saved (if none exist yet for
 // that poll id), never updates them on subsequent saves.
 type PredictionRepository struct {
-	pool *pgxpool.Pool
+	// OnSaved runs inside the poll transaction.
+	OnSaved func(context.Context, prediction.Poll) error
+	pool    *pgxpool.Pool
 }
 
 func NewPredictionRepository(pool *pgxpool.Pool) *PredictionRepository {
@@ -230,7 +232,15 @@ func (r *PredictionRepository) MarkPollStreamAnnounced(ctx context.Context, poll
 }
 
 func (r *PredictionRepository) SavePoll(ctx context.Context, p prediction.Poll) (prediction.Poll, error) {
-	err := RunInTx(ctx, r.pool, func(ctx context.Context) error { return r.savePoll(ctx, p) })
+	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		if err := r.savePoll(ctx, p); err != nil {
+			return err
+		}
+		if r.OnSaved != nil {
+			return r.OnSaved(ctx, p)
+		}
+		return nil
+	})
 	return p, err
 }
 func (r *PredictionRepository) savePoll(ctx context.Context, p prediction.Poll) error {
@@ -251,7 +261,7 @@ func (r *PredictionRepository) savePoll(ctx context.Context, p prediction.Poll) 
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now(), now())
 		 ON CONFLICT (id) DO UPDATE SET topic_id=excluded.topic_id, telegram_poll_id=excluded.telegram_poll_id,
 		   telegram_message_id=excluded.telegram_message_id, status=excluded.status, closes_at=excluded.closes_at,
-		   stream_url=excluded.stream_url, updated_at=now()`,
+		   stream_url=COALESCE(excluded.stream_url,match_poll.stream_url), updated_at=now()`,
 		p.ID.Value, p.ChatID.Value, p.MatchID.Value, p.TopicID, p.TelegramPollID, p.TelegramMessageID, p.Status, p.ClosesAt,
 		firstTeamVal, secondTeamVal, nullIfEmpty(p.StreamURL))
 	if err != nil {

@@ -123,14 +123,14 @@ func sampleSettings() settingsDTO {
 	return settingsDTO{
 		Personal: personalSettingsDTO{
 			Locale: "RU", Timezone: "Europe/Moscow", Nickname: "Аня",
-			Notify: []switchDTO{{Kind: "recaps", On: true}},
+			Notify: []switchDTO{{Category: "matches", Kind: "recaps", On: true}},
 		},
 		Chats: []chatSettingsDTO{{
 			ID: -100, Title: "Прогнозы", Locale: "RU", Timezone: "Europe/Moscow",
 			StreamLanguage: "RU", TopTierOnly: true, PreferHLTVFlag: true,
 			QuietFrom: 60, QuietTo: 480, CanManage: true,
 			Games:  []gameToggleDTO{{Game: "CS2", Enabled: true, AutoSubscribe: true}},
-			Notify: []switchDTO{{Kind: "digests", On: true}},
+			Notify: []switchDTO{{Category: "matches", Kind: "digests", On: true}},
 		}},
 	}
 }
