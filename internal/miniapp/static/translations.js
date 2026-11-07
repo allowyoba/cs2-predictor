@@ -23,7 +23,7 @@ window.PredictorMessages = {
  "ui.notify_hint_tournaments":"Новые турниры, напоминания о старте, итоги и предложения подписки.",
  "ui.notify_hint_standings":"Дайджесты, достижения прогнозистов и опрос об игроке года.",
  "ui.notify_hint_appearance":"Визуальные карточки и их анимация. GIF отправляется стандартной анимацией Telegram.",
- "ui.notify_hint_experimental":"Интерактивные сообщения и MP4 внутри опроса требуют поддержки клиента. По умолчанию выключены. Для GIF используется отдельный ответ к опросу.",
+ "ui.notify_hint_experimental":"Интерактивные сообщения и MP4 внутри опроса требуют поддержки клиента. По умолчанию выключены. GIF публикуется отдельным сообщением.",
  "ui.poll_mp4":"MP4 внутри опроса (экспериментально)",
 
  "ui.widget_settings":"Карточки и анимации",
@@ -456,7 +456,7 @@ window.PredictorMessages = {
  "ui.notify_hint_tournaments":"Discovery, start reminders, final recaps and subscription suggestions.",
  "ui.notify_hint_standings":"Digests, prediction milestones and the player of the year election.",
  "ui.notify_hint_appearance":"Visual cards and motion. GIF uses the standard Telegram animation message.",
- "ui.notify_hint_experimental":"Interactive messages and in-poll MP4 require client support and default to off. GIF is delivered as a separate poll reply.",
+ "ui.notify_hint_experimental":"Interactive messages and in-poll MP4 require client support and default to off. GIF is delivered as a separate message.",
  "ui.poll_mp4":"In-poll MP4 (experimental)",
 
  "ui.widget_settings":"Cards and animations",

@@ -72,7 +72,7 @@ func (g *ElectionGateway) OpenElection(ctx context.Context, settings chat.Settin
 	if msg.MessageID == 0 || msg.Poll.ID == "" {
 		return "", 0, fmt.Errorf("missing election poll identifiers")
 	}
-	g.sendElectionGIF(ctx, b, settings.Locale, msg.MessageID)
+	g.sendElectionGIF(ctx, b, settings.Locale)
 	if _, err := g.Client.Call(ctx, "pinChatMessage", map[string]any{"chat_id": b.ChatID, "message_id": msg.MessageID, "disable_notification": true}); err != nil {
 		slog.WarnContext(ctx, "pin annual election failed", "chatId", b.ChatID, "error", err)
 	}
@@ -197,7 +197,7 @@ func (g *ElectionGateway) electionMedia(ctx context.Context, b election.Ballot, 
 	return nil
 }
 
-func (g *ElectionGateway) sendElectionGIF(ctx context.Context, b election.Ballot, locale common.LocaleCode, messageID int64) {
+func (g *ElectionGateway) sendElectionGIF(ctx context.Context, b election.Ballot, locale common.LocaleCode) {
 	if g.Cards == nil || g.Cards.Switches == nil {
 		return
 	}
@@ -212,7 +212,7 @@ func (g *ElectionGateway) sendElectionGIF(ctx context.Context, b election.Ballot
 		slog.WarnContext(ctx, "annual poll GIF unavailable", "error", err)
 		return
 	}
-	payload := map[string]any{"chat_id": b.ChatID, "animation": inputFile{Name: media.Filename, Data: media.Data}, "reply_parameters": map[string]any{"message_id": messageID, "allow_sending_without_reply": false}}
+	payload := map[string]any{"chat_id": b.ChatID, "animation": inputFile{Name: media.Filename, Data: media.Data}}
 	if b.TopicID != nil {
 		payload["message_thread_id"] = *b.TopicID
 	}
