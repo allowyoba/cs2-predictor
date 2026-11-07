@@ -1594,6 +1594,12 @@
     setText('#resultsPredictions', hasData ? summary.predictions : '—');
     setText('#resultsAccuracySample', hasData ? t('ui.exact_scores', summary.exact) : t('ui.exact_scores_2'));
     setText('#resultsTournaments', hasData ? summary.tournaments : '—');
+    const aiRoot = document.querySelector('#resultsAI');
+    if (aiRoot) {
+      aiRoot.hidden = !summary.ai;
+      aiRoot.textContent = aiComparisonText(summary.ai);
+      aiRoot.title = t('ui.ai_hint');
+    }
 
     const deltaEl = document.querySelector('#resultsDelta');
     if (deltaEl) {
@@ -1615,6 +1621,12 @@
     }
   }
 
+  function aiComparisonText(comparison) {
+    if (!comparison) return '';
+    const difference = comparison.common ? `${comparison.delta >= 0 ? '+' : ''}${comparison.delta}` : '—';
+    return t('ui.ai_comparison', difference, comparison.common);
+  }
+
   /** resultsChatRow draws one chat's own record for the selected period —
    * the same bar-and-percentage row the discipline breakdown uses, so a
    * magnitude reads the same way everywhere in the app. */
@@ -1622,6 +1634,11 @@
     const row = el('div', 'segment-row' + (chat.accuracy < 50 ? ' is-warning' : ''));
     const copy = el('div', 'segment-copy');
     copy.append(el('strong', null, chat.title), el('small', null, t('ui.predictions_points_2', chat.predictions, chat.points)));
+    if (chat.ai) {
+      const comparison = el('small', null, aiComparisonText(chat.ai));
+      comparison.title = t('ui.ai_hint');
+      copy.append(comparison);
+    }
     const meter = el('div', 'segment-meter');
     const fill = el('i');
     fill.style.width = `${Math.max(0, Math.min(100, chat.accuracy))}%`;
@@ -2295,6 +2312,7 @@
     get streams() { return t('ui.stream_link'); },
     get pin_polls() { return t('ui.pin_polls'); },
     get hide_poll_results() { return t('ui.hide_poll_results'); },
+    get ai_participant() { return t('ui.ai_participant'); },
     get poll_media() { return t('ui.poll_media'); },
  get widgets() { return t('ui.widgets'); },
  get visual_cards() { return t('ui.visual_cards'); },
@@ -2413,7 +2431,7 @@
       gameControls.push(switchRow({ kind: game.game, on: game.enabled }, (on) => patch({ game: { game: game.game, enabled: on } }), label));
       if (game.enabled) gameControls.push(switchRow({ kind: game.game + ':auto', on: game.auto_subscribe }, (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
     }
-    const pollKinds = new Set(['pin_polls', 'hide_poll_results', 'poll_media']);
+    const pollKinds = new Set(['pin_polls', 'hide_poll_results', 'poll_media', 'ai_participant']);
     const widgetKinds = new Set(['visual_cards','widgets','widget_motion']);
     const widgetControls = [];
     const notifications = [], pollControls = [];
@@ -2434,7 +2452,7 @@
     const advanced = [topic];
     if (hasCS2(chat)) advanced.unshift(choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'), () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }), t('ui.other_games_always_use_the_match_provider')));
     card.append(
-      settingsSection(t('ui.poll_settings'), [topTier, publication, leaderboard, ...pollControls, el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
+      settingsSection(t('ui.poll_settings'), [topTier, publication, leaderboard, ...pollControls, el('p', 'field-hint', t('ui.ai_hint')), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
       settingsSection(t('ui.widget_settings'), [...widgetControls,el('p','field-hint',t('ui.widget_hint'))],chat.id+':widgets',false),
       settingsSection(t('ui.game_settings'), gameControls, chat.id + ':games', false),
       settingsSection(t('ui.notification_settings'), [presets, ...notifications, yearPreview], chat.id + ':notify', false),

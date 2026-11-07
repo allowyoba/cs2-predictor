@@ -10,7 +10,7 @@ import (
 // .env, or a Makefile that exports it, can otherwise leak real secrets into
 // "is this required var enforced as missing" assertions.
 var configEnvVars = []string{
-	"PORT", "DATABASE_URL", "DATABASE_USER", "DATABASE_PASSWORD", "DATABASE_POOL_SIZE",
+	"OPENROUTER_API_KEY", "PORT", "DATABASE_URL", "DATABASE_USER", "DATABASE_PASSWORD", "DATABASE_POOL_SIZE",
 	"TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_BASE_URL",
 	"PANDASCORE_TOKEN", "PANDASCORE_BASE_URL", "PANDASCORE_PAGE_SIZE", "PANDASCORE_EVENT_BATCH_SIZE", "PANDASCORE_MAX_CONCURRENCY",
 	"COMPETITION_PROVIDERS_ORDER", "COMPETITION_PROVIDERS_HEALTH_STARTUP_GRACE", "COMPETITION_PROVIDERS_HEALTH_MAX_STALENESS",
@@ -282,6 +282,23 @@ func TestOptionalOddsDotaAndMapsAcceptEmptyOrUnset(t *testing.T) {
 			if cfg.Enrichment.OddsPAPIKey != "" || cfg.Enrichment.OddsBookmaker != "unibet" || cfg.Enrichment.OpenDotaEnabled || cfg.PandaScore.MapScoresEnabled {
 				t.Fatal("unsafe defaults")
 			}
+		})
+	}
+}
+
+func TestOptionalOpenRouterKey(t *testing.T) {
+	for _, value := range []string{"", "  ", "test-key"} {
+		t.Run(value, func(t *testing.T) {
+			withEnv(t, validEnv(), func() {
+				t.Setenv("OPENROUTER_API_KEY", value)
+				cfg, err := LoadConfig()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if value != "test-key" && cfg.OpenRouterAPIKey != "" {
+					t.Fatal("empty key did not default off")
+				}
+			})
 		})
 	}
 }

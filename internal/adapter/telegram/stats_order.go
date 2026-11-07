@@ -89,7 +89,9 @@ func sortedLeaderboardTable(texts *Texts, locale common.LocaleCode, rows []scori
 		return leaderboardTable(texts, locale, rows, viewer)
 	}
 	cells := make([][]string, 0, len(rows))
+	comparisons := make([]*common.AIComparison, 0, len(rows))
 	for _, s := range rows {
+		comparisons = append(comparisons, s.AI)
 		name := s.DisplayName
 		if s.UserID == viewer {
 			name += " · 👤"
@@ -105,5 +107,5 @@ func sortedLeaderboardTable(texts *Texts, locale common.LocaleCode, rows []scori
 		}
 		cells = append(cells, []string{strconv.Itoa(s.Rank), name, metric, strconv.Itoa(s.Points), tableBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)})
 	}
-	return richTable([]string{texts.Get("stats.position", locale), texts.Get("rich.participant", locale), texts.Get(orderLabel(order), locale), texts.Get("rich.points", locale), "🎯 / ✅ / ❌"}, cells)
+	return aiStandingTable(texts, locale, []string{texts.Get("stats.position", locale), texts.Get("rich.participant", locale), texts.Get(orderLabel(order), locale), texts.Get("rich.points", locale), "🎯 / ✅ / ❌"}, cells, comparisons)
 }

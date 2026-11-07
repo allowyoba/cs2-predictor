@@ -13,7 +13,8 @@ import (
 // Config is the full application configuration, loaded from environment
 // variables documented in the project README / .env.example.
 type Config struct {
-	Port string
+	OpenRouterAPIKey string
+	Port             string
 
 	DatabaseURL      string
 	DatabaseUser     string
@@ -551,6 +552,7 @@ func LoadConfig() (Config, error) {
 		return Config{}, err
 	}
 
+	cfg.OpenRouterAPIKey = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
 	cfg.Enrichment.OddsPAPIKey = strings.TrimSpace(os.Getenv("ODDSPAPI_KEY"))
 	cfg.Enrichment.OddsBookmaker = envString("ODDSPAPI_BOOKMAKER", "unibet")
 	cfg.Enrichment.OpenDotaEnabled = envBool("OPENDOTA_ENABLED", false)

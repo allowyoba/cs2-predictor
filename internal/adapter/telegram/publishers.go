@@ -483,7 +483,8 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 		myStatsButton,
 	}}}
 
-	blocks := []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine), notificationTable(p.texts, locale, n.Standings)}
+	blocks := []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine), notificationTable(p.texts, locale, n.Standings, n.AIBenchmark)}
+	blocks = p.addAIForecast(locale, n.AI, blocks, msgPayload, text)
 	if len(n.MapScores) > 0 {
 		details := make([]any, 0, len(n.MapScores))
 		for _, score := range n.MapScores {
@@ -493,9 +494,10 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 	}
 	rowsForWidget := []widget.Row{}
 	for _, row := range n.Standings {
-		rowsForWidget = append(rowsForWidget, widget.Row{UserID: row.UserID, Name: row.DisplayName, Rank: row.Rank, PreviousRank: row.PreviousRank, Points: row.Points, Correct: row.CorrectPredictions, Predictions: row.Predictions, Exact: row.ExactPredictions, Note: fmt.Sprintf("%+d", row.PointsDelta)})
+		rowsForWidget = append(rowsForWidget, widget.Row{UserID: row.UserID, Name: row.DisplayName, Rank: row.Rank, PreviousRank: row.PreviousRank, Points: row.Points, Correct: row.CorrectPredictions, Predictions: row.Predictions, Exact: row.ExactPredictions, Note: fmt.Sprintf("%+d", row.PointsDelta) + " " + aiWidgetNote(row.AI)})
 	}
 	panels := []widget.Panel{{Title: p.texts.Get("rich.participant", locale), Rows: rowsForWidget}}
+	panels = append(panels, aiWidgetPanel(n.AIBenchmark)...)
 	if len(n.MapScores) > 0 {
 		maps := []widget.Row{}
 		for _, score := range n.MapScores {
@@ -1266,4 +1268,14 @@ func unpinPoll(ctx context.Context, client *Client, chatID int64, messageID *int
 	}); err != nil {
 		slog.Warn("could not unpin poll", "chatId", chatID, "messageId", *messageID, "error", err)
 	}
+}
+
+func (p *MatchResultPublisher) addAIForecast(locale common.LocaleCode, forecast *common.AIForecast, blocks []any, payload map[string]any, text string) []any {
+	if forecast == nil {
+		return blocks
+	}
+	explanation := p.texts.Get("ai.forecast", locale, escapeHTML(forecast.Score), escapeHTML(forecast.Reason))
+	separator := "\n\n" + p.texts.Get("result.leaderboard", locale)
+	payload["text"] = strings.Replace(text, separator, "\n\n"+explanation+separator, 1)
+	return append(blocks, richDetails(p.texts.Get("ai.name", locale), []any{richParagraph(explanation), richParagraph(escapeHTML(forecast.Model)), richParagraph(p.texts.Get("ai.result_hint", locale))}))
 }

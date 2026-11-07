@@ -96,12 +96,13 @@ type MiniAppDeps struct {
 
 // summaryDTO is the headline block: what somebody has done overall.
 type summaryDTO struct {
-	Predictions int `json:"predictions"`
-	Correct     int `json:"correct"`
-	Exact       int `json:"exact"`
-	Accuracy    int `json:"accuracy"`
-	Points      int `json:"points"`
-	Tournaments int `json:"tournaments"`
+	AI          *common.AIComparison `json:"ai,omitempty"`
+	Predictions int                  `json:"predictions"`
+	Correct     int                  `json:"correct"`
+	Exact       int                  `json:"exact"`
+	Accuracy    int                  `json:"accuracy"`
+	Points      int                  `json:"points"`
+	Tournaments int                  `json:"tournaments"`
 }
 
 // formDTO is the recent-results strip and the streaks around it.

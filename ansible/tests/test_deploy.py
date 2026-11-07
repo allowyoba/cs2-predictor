@@ -83,6 +83,7 @@ esac
             "LIQUIPEDIA_API_KEY": "",
             "LIQUIPEDIA_SYNC_INTERVAL": "",
             "HLTV_ENABLED": "",
+            "OPENROUTER_API_KEY": "",
             "APIFY_TOKEN": "",
             "APIFY_RANKING_CHECK_INTERVAL": "",
             "APIFY_MAX_TEAMS": "",
@@ -161,12 +162,19 @@ esac
         self.assertEqual((self.app / ".env").stat().st_mode & 0o777, 0o600)
 
     def test_env_file_is_created_from_scratch_on_a_first_install(self):
-        for key in ("ODDSPAPI_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED"):
+        for key in ("OPENROUTER_API_KEY", "ODDSPAPI_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED"):
             self.env.pop(key, None)
         (self.app / ".env").unlink()
         result = self.run_deploy()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual((self.app / ".env").read_text(), self.new_env_file)
+
+    def test_openrouter_secret_is_written_without_logging_it(self):
+        self.env["OPENROUTER_API_KEY"] = "test-private-openrouter-key"
+        result = self.run_deploy()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("OPENROUTER_API_KEY=test-private-openrouter-key\n", (self.app / ".env").read_text())
+        self.assertNotIn("test-private-openrouter-key", result.stdout)
 
     def test_missing_env_value_fails_before_anything_changes(self):
         # Any single one missing is enough — not just all of them.

@@ -28,7 +28,7 @@ func TestNotificationPresetsPreservePollOptions(t *testing.T) {
 
 func TestPresetsNeverEnablePresentationExperiments(t *testing.T) {
 	for _, name := range []string{"minimal", "basic", "all"} {
-		for _, kind := range []ChatNotificationKind{ChatVisualCards, ChatWidgets, ChatWidgetMotion, ChatPollMedia} {
+		for _, kind := range []ChatNotificationKind{ChatAIParticipant, ChatVisualCards, ChatWidgets, ChatWidgetMotion, ChatPollMedia} {
 			if _, exists := NotificationPreset(name)[string(kind)]; exists {
 				t.Fatalf("preset %s overwrites %s", name, kind)
 			}

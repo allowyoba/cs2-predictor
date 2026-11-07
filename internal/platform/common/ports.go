@@ -117,12 +117,13 @@ type OutboxPublisher interface {
 // StandingNotification is a single leaderboard row as sent in both
 // match-result and event-finished outbox payloads.
 type StandingNotification struct {
-	UserID       int64  `json:"userId"`
-	DisplayName  string `json:"displayName"`
-	Rank         int    `json:"rank"`
-	PreviousRank *int   `json:"previousRank"`
-	Points       int    `json:"points"`
-	PointsDelta  int    `json:"pointsDelta"`
+	AI           *AIComparison `json:"ai,omitempty"`
+	UserID       int64         `json:"userId"`
+	DisplayName  string        `json:"displayName"`
+	Rank         int           `json:"rank"`
+	PreviousRank *int          `json:"previousRank"`
+	Points       int           `json:"points"`
+	PointsDelta  int           `json:"pointsDelta"`
 	// ExactPredictions/CorrectPredictions/Predictions mirror
 	// scoring.UserStanding's own fields — carried through the outbox so a
 	// published leaderboard can render the same "(exact-outcome-wrong)"
@@ -135,6 +136,8 @@ type StandingNotification struct {
 // MatchResultNotification is the payload for the "telegram.match-result"
 // outbox event type.
 type MatchResultNotification struct {
+	AIBenchmark      *AIComparison          `json:"aiBenchmark,omitempty"`
+	AI               *AIForecast            `json:"ai,omitempty"`
 	MapScores        []string               `json:"mapScores,omitempty"`
 	ChatID           int64                  `json:"chatId"`
 	TopicID          *int64                 `json:"topicId"`

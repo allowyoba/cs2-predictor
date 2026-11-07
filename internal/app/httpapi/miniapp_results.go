@@ -34,11 +34,12 @@ type periodOptionDTO struct {
 // UserChatStanding narrowed to a period rather than all-time, which is why
 // it isn't the same type the achievements screen uses.
 type resultsChatDTO struct {
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	Predictions int    `json:"predictions"`
-	Accuracy    int    `json:"accuracy"`
-	Points      int    `json:"points"`
+	AI          *common.AIComparison `json:"ai,omitempty"`
+	ID          int64                `json:"id"`
+	Title       string               `json:"title"`
+	Predictions int                  `json:"predictions"`
+	Accuracy    int                  `json:"accuracy"`
+	Points      int                  `json:"points"`
 }
 
 type resultsDTO struct {
@@ -90,7 +91,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 			body.Summary = summaryDTO{
 				Predictions: stats.Predictions, Correct: stats.CorrectPredictions,
 				Exact: stats.ExactPredictions, Accuracy: stats.AccuracyPercent(),
-				Points: stats.Points, Tournaments: stats.Tournaments,
+				AI: stats.AI, Points: stats.Points, Tournaments: stats.Tournaments,
 			}
 		}
 		if previous, ok := previousPeriod(period); ok {
@@ -137,7 +138,7 @@ func resultsChatBreakdown(ctx context.Context, deps MiniAppDeps, userID common.U
 			continue
 		}
 		out = append(out, resultsChatDTO{
-			ID: c.ChatID.Value, Title: c.ChatTitle,
+			AI: stats.AI, ID: c.ChatID.Value, Title: c.ChatTitle,
 			Predictions: stats.Predictions, Accuracy: stats.AccuracyPercent(), Points: stats.Points,
 		})
 	}
