@@ -53,9 +53,16 @@ func TestPollMessagesReplyAndRememberDelivery(t *testing.T) {
 				t.Fatalf("duplicate send: %v marks=%d", *calls, store.marks)
 			}
 			call := (*calls)[0]
-			reply := call["reply_parameters"].(map[string]any)
-			if reply["message_id"] != float64(37) || reply["allow_sending_without_reply"] != false || call["message_thread_id"] != float64(9) {
-				t.Fatalf("reply context lost: %v", call)
+			if call["message_thread_id"] != float64(9) {
+				t.Fatalf("topic context lost: %v", call)
+			}
+			if eventType == "telegram.ai-forecast" {
+				reply := call["reply_parameters"].(map[string]any)
+				if reply["message_id"] != float64(37) || reply["allow_sending_without_reply"] != false {
+					t.Fatalf("AI reply context lost: %v", call)
+				}
+			} else if call["reply_parameters"] != nil {
+				t.Fatalf("only AI may reply to poll: %v", call)
 			}
 			switch eventType {
 			case "telegram.poll-gif":

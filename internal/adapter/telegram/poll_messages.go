@@ -70,7 +70,10 @@ func (p *PollMessagePublisher) Publish(ctx context.Context, message common.Outbo
 	return p.Store.MarkPollMessageDelivered(ctx, *state, kind, sent.MessageID)
 }
 func (p *PollMessagePublisher) payload(state common.PollMessage, kind string) (string, map[string]any, error) {
-	payload := map[string]any{"chat_id": state.ChatID.Value, "reply_parameters": map[string]any{"message_id": state.ReplyID, "allow_sending_without_reply": false}}
+	payload := map[string]any{"chat_id": state.ChatID.Value}
+	if kind == common.PollMessageAI {
+		payload["reply_parameters"] = map[string]any{"message_id": state.ReplyID, "allow_sending_without_reply": false}
+	}
 	if state.TopicID != nil {
 		payload["message_thread_id"] = *state.TopicID
 	}
