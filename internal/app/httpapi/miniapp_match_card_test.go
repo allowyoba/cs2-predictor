@@ -20,7 +20,7 @@ func TestPublicMatchCardUsesFinalStatusAndChatTimezone(t *testing.T) {
 	}
 	match.Status = competition.MatchFinished
 	final := publicMatchScene(req, match, event, matchcard.Logo{}, matchcard.Logo{})
-	if final.Kind != "result" || final.Winner != 1 || final.Footer != "Match finished" {
+	if final.Kind != "result" || final.Winner != 1 || final.Footer != "" || final.Detail != "" {
 		t.Fatalf("final result %+v", final)
 	}
 	match.Score.Second = 1

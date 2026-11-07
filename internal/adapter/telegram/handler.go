@@ -393,6 +393,7 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 	}
 
 	if err := h.dispatch(ctx, update); err != nil {
+		log.Error("telegram update processing failed", "error", err)
 		// Release the claim so Telegram can retry an unexpected handler failure. Expected
 		// validation and access errors already become a reply plus nil.
 		//
@@ -498,6 +499,11 @@ func chatMemberPresent(member ChatMember) bool {
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
 func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 	if msg.EphemeralMessageID != nil && msg.From != nil && msg.Chat.Type != "private" {
+		// Telegram only accepts replies to incoming ephemeral messages for 15 seconds.
+		if msg.Date > 0 && !h.Clock.Now().Before(time.Unix(msg.Date, 0).Add(15*time.Second)) {
+			loggerFrom(ctx, h.Log).Info("expired ephemeral command acknowledged")
+			return nil
+		}
 		ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: msg.Chat.ID, userID: msg.From.ID, ephemeralID: msg.EphemeralMessageID})
 	}
 	if msg.Chat.Type == "private" {
