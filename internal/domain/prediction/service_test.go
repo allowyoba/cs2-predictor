@@ -527,3 +527,23 @@ func TestCancelForMatch_CancelsClosedPollOnce(t *testing.T) {
 		t.Fatalf("status=%s cancellations=%d", got.Status, gateway.cancelled)
 	}
 }
+
+func TestObserveClosedTracksTelegramWithoutCallingGateway(t *testing.T) {
+	repo := newInMemoryRepo()
+	id := common.NewPollID()
+	telegramID := "closed-by-telegram"
+	repo.polls[id] = Poll{ID: id, TelegramPollID: &telegramID, Status: PollOpen}
+	service := NewService(repo, nil, common.SystemUTCClock())
+	if err := service.ObserveClosed(context.Background(), telegramID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ObserveClosed(context.Background(), telegramID); err != nil {
+		t.Fatal(err)
+	}
+	if repo.polls[id].Status != PollClosed {
+		t.Fatal("Telegram closure was not persisted")
+	}
+	if err := service.ObserveClosed(context.Background(), "unknown"); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -44,6 +44,7 @@ type PollGateway struct {
 
 	// StreamRecorder is optional; see PollStreamRecorder.
 	StreamRecorder PollStreamRecorder
+	StreamsQueued  bool
 	// Crests is optional: with it a team's name carries its crest as a
 	// custom emoji, without it the country flag as before.
 	Crests       *CrestEmojis
@@ -193,11 +194,10 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	if match.Stage != nil {
 		stage = escapeHTML(*match.Stage)
 	}
-	var dateWhen, timeWhen string
+	var timeWhen string
 	if match.ScheduledAt != nil {
 		local := match.ScheduledAt.In(loc)
-		dateWhen = local.Format("02.01")
-		timeWhen = nativeTime(local, local.Format("15:04 MST"))
+		timeWhen = nativeTime(local, local.Format("02.01 15:04 MST"))
 	}
 	firstName := g.Crests.name(match.FirstTeam, formatTeamCompact(match.FirstTeam), preferHLTV)
 	secondName := g.Crests.name(match.SecondTeam, formatTeamCompact(match.SecondTeam), preferHLTV)
@@ -233,7 +233,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	}
 	formLine := formatForm(homeForm, awayForm)
 	h2hLine := formatH2H(h2h)
-	description := composePollDescription(g.texts, locale, eventName, stage, match.Format.Label(), dateWhen, timeWhen,
+	description := composePollDescription(g.texts, locale, eventName, stage, match.Format.Label(), "", timeWhen,
 		vrsLine, vrsUpdated, hltvLine, hltvUpdated, formLine, h2hLine)
 
 	if event.Game == competition.GameDota2 && g.enrichment.Rankings != nil && match.ParticipantsKnown() {
@@ -612,6 +612,9 @@ func (g *PollGateway) Close(ctx context.Context, poll prediction.Poll) error {
 	// dead weight until now. Failing to announce must never fail the
 	// closure itself: the poll is closed, settlement depends on it, and a
 	// missing link is a cosmetic loss.
+	if g.StreamsQueued {
+		return nil
+	}
 	if err := g.announceStream(ctx, poll); err != nil {
 		g.log.Warn("could not announce the match broadcast", "pollId", poll.ID.Value, "error", err)
 	}

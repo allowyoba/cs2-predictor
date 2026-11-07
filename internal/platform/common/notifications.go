@@ -45,6 +45,7 @@ const (
 	ChatPinPolls        ChatNotificationKind = "pin_polls"
 	ChatHidePollResults ChatNotificationKind = "hide_poll_results"
 	ChatPollMedia       ChatNotificationKind = "poll_media"
+	ChatPollMP4         ChatNotificationKind = "poll_mp4"
 	ChatAIParticipant   ChatNotificationKind = "ai_participant"
 	// ChatNotifyMilestones is the congratulation when somebody in the room
 	// passes a round number of exactly-right predictions.
@@ -71,6 +72,7 @@ var ChatNotificationKinds = []ChatNotificationKind{
 	ChatWidgetMotion,
 	ChatHidePollResults,
 	ChatPollMedia,
+	ChatPollMP4,
 	ChatAIParticipant,
 	ChatNotifyMilestones,
 	ChatNotifyTargetCrossSell,

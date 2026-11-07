@@ -54,7 +54,7 @@ func navigationScreens() []screenUnderTest {
 			},
 		},
 		{
-			name: "quiet hours", back: "menu:settings",
+			name: "quiet hours", back: "settings:notify",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.quietHoursView(context.Background(), target, s)
 			},

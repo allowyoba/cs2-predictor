@@ -16,7 +16,9 @@ import (
 // rendered is unreachable, and nothing else in the bot links to it.
 var settingsRoutes = []string{
 	"settings:games", "settings:top_tier", "settings:auto_subscribe",
-	"settings:notify", "settings:quiet", "settings:timezone", "settings:stream_language",
+	"settings:notify", "settings:timezone", "settings:stream_language",
+	"settings:notifycat:polls", "settings:notifycat:ai",
+	"settings:notifycat:appearance", "settings:notifycat:experimental",
 	"settings:locale", "settings:flags",
 	"settings:moderators", "settings:history",
 }

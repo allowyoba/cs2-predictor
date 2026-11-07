@@ -1124,6 +1124,17 @@
     root.replaceChildren(...nodes);
   }
 
+  function aiForecastDetails(forecast) {
+    const details = el('details', 'menu-details');
+    details.append(el('summary', null, t('ui.ai_forecast', forecast.score)));
+    const reason = i18n.locale === 'EN' && forecast.reason_en ? forecast.reason_en : forecast.reason;
+    details.append(el('p', null, reason));
+    if (forecast.confidence !== undefined && forecast.confidence !== null) {
+      details.append(el('p', 'field-hint', t('ui.ai_confidence', forecast.confidence)));
+    }
+    return details;
+  }
+
   function activeRow(entry) {
     const row = el('article', 'match-row active-row');
     const main = el('div', 'match-main');
@@ -1136,6 +1147,7 @@
     meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
       el('span', null, entry.live ? t('ui.live_now') : startsAtText(entry.starts_at)));
     main.append(teams, meta);
+    if (entry.ai) main.append(aiForecastDetails(entry.ai));
 
     const side = el('div', 'match-result pending');
     side.append(el('strong', null, entry.predicted), el('span', null, t('ui.your_prediction')));
@@ -2313,6 +2325,7 @@
     get pin_polls() { return t('ui.pin_polls'); },
     get hide_poll_results() { return t('ui.hide_poll_results'); },
     get ai_participant() { return t('ui.ai_participant'); },
+    get poll_mp4() { return t('ui.poll_mp4'); },
     get poll_media() { return t('ui.poll_media'); },
  get widgets() { return t('ui.widgets'); },
  get visual_cards() { return t('ui.visual_cards'); },
@@ -2356,7 +2369,7 @@
             t('ui.bot_wide_setting_changed_by_an_operator')),
           editableSetting(t('ui.timezone'), data.personal.timezone, (timezone) => patchPersonal({ timezone }), 'text', { key: 'personal-timezone', hint: t('ui.zone_hint'), validate: (value) => validZone(value) ? '' : t('ui.zone_invalid') }),
           editableSetting(t('ui.leaderboard_name'), data.personal.nickname, (nickname) => patchPersonal({ nickname }), 'text', { key: 'personal-nickname', hint: t('ui.nickname_hint'), maxLength: 40 }),
-          settingsSection(t('ui.notification_settings'), data.personal.notify.map((entry) => switchRow(entry, (on) => patchPersonal({ notify: { kind: entry.kind, on } }))), 'personal-notify'),
+          ...preferenceSections(data.personal.notify, (entry, on) => patchPersonal({ notify: { kind: entry.kind, on } }), 'personal'),
         );
       }
 
@@ -2391,6 +2404,44 @@
       }
       chats.replaceChildren(...shown.map(chatSettingsCard));
       } finally { restoreSettingsUI(remembered); updateContextFilters(); }
+  }
+
+  const PREFERENCE_LABELS = {
+    polls: 'ui.notify_section_polls',
+    ai: 'ui.notify_section_ai',
+    matches: 'ui.notify_section_matches',
+    tournaments: 'ui.notify_section_tournaments',
+    standings: 'ui.notify_section_standings',
+    appearance: 'ui.notify_section_appearance',
+    experimental: 'ui.notify_section_experimental',
+    operations: 'ui.notify_section_operations',
+    delivery: 'ui.notify_section_delivery',
+    membership: 'ui.notify_section_membership',
+    releases: 'ui.notify_section_releases',
+  };
+  const PREFERENCE_HINTS = {
+    polls: 'ui.notify_hint_polls',
+    ai: 'ui.notify_hint_ai',
+    matches: 'ui.notify_hint_matches',
+    tournaments: 'ui.notify_hint_tournaments',
+    standings: 'ui.notify_hint_standings',
+    appearance: 'ui.notify_hint_appearance',
+    experimental: 'ui.notify_hint_experimental',
+  };
+
+  function groupPreferences(entries, onChange) {
+    const groups = new Map();
+    for (const entry of entries || []) {
+      const category = entry.category || 'matches';
+      if (!groups.has(category)) groups.set(category, []);
+      groups.get(category).push(switchRow(entry, (on) => onChange(entry, on)));
+    }
+    return groups;
+  }
+
+  function preferenceSections(entries, onChange, prefix) {
+    return [...groupPreferences(entries, onChange)].map(([category, controls]) =>
+      settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'), controls, prefix + ':' + category, false));
   }
 
   function chatSettingsCard(chat) {
@@ -2431,14 +2482,9 @@
       gameControls.push(switchRow({ kind: game.game, on: game.enabled }, (on) => patch({ game: { game: game.game, enabled: on } }), label));
       if (game.enabled) gameControls.push(switchRow({ kind: game.game + ':auto', on: game.auto_subscribe }, (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
     }
-    const pollKinds = new Set(['pin_polls', 'hide_poll_results', 'poll_media', 'ai_participant']);
-    const widgetKinds = new Set(['visual_cards','widgets','widget_motion']);
-    const widgetControls = [];
-    const notifications = [], pollControls = [];
-    for (const entry of chat.notify) {
-      const control = switchRow(entry, (on) => patch({ notify: { kind: entry.kind, on } }));
-      (widgetKinds.has(entry.kind) ? widgetControls : pollKinds.has(entry.kind) ? pollControls : notifications).push(control);
-    }
+    const grouped = groupPreferences(chat.notify, (entry, on) => patch({ notify: { kind: entry.kind, on } }));
+    const categorySection = (category, extra = []) => settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'),
+      [...(grouped.get(category) || []), ...extra, el('p', 'field-hint', t(PREFERENCE_HINTS[category]))], chat.id + ':' + category, false);
     const presetKeys={minimal:'ui.preset_minimal',basic:'ui.preset_basic',all:'ui.preset_all',custom:'ui.preset_custom'};
     const presets = el('button', 'wide-link', t('ui.notification_presets')+' · '+t(presetKeys[chat.notify_preset] || presetKeys.custom));
     presets.addEventListener('click', () => { void loadMenu({chat_id:Number(chat.id), callback:'settings:presets'}); showScreen('menu', {deeper:true}); });
@@ -2452,11 +2498,15 @@
     const advanced = [topic];
     if (hasCS2(chat)) advanced.unshift(choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'), () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }), t('ui.other_games_always_use_the_match_provider')));
     card.append(
-      settingsSection(t('ui.poll_settings'), [topTier, publication, leaderboard, ...pollControls, el('p', 'field-hint', t('ui.ai_hint')), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
-      settingsSection(t('ui.widget_settings'), [...widgetControls,el('p','field-hint',t('ui.widget_hint'))],chat.id+':widgets',false),
-      settingsSection(t('ui.game_settings'), gameControls, chat.id + ':games', false),
-      settingsSection(t('ui.notification_settings'), [presets, ...notifications, yearPreview], chat.id + ':notify', false),
-      settingsSection(t('ui.language_time'), [language, stream, zone, quietSetting(chat, patch)], chat.id + ':time', false),
+      settingsSection(t('ui.game_settings'), [topTier, ...gameControls], chat.id + ':games', false),
+      settingsSection(t('ui.poll_settings'), [publication, leaderboard, ...(grouped.get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
+      categorySection('ai'),
+      settingsSection(t('ui.notification_settings'), [presets,
+        categorySection('matches'), categorySection('tournaments'), categorySection('standings', [yearPreview]),
+        settingsSection(t('ui.quiet_hours'), [quietSetting(chat, patch), el('p', 'field-hint', t('ui.quiet_scope_hint'))], chat.id + ':notify:quiet', false)], chat.id + ':notify', false),
+      categorySection('appearance'),
+      categorySection('experimental'),
+      settingsSection(t('ui.language_time'), [language, stream, zone], chat.id + ':time', false),
       settingsSection(t('ui.advanced_settings'), advanced, chat.id + ':advanced', false),
     );
     return card;

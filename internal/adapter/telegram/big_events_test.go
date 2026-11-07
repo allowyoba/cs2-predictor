@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -222,7 +223,7 @@ func TestSearchEvents_ChatDefaultAppliesUnlessExplicitlyOverridden(t *testing.T)
 			handler, chats := newTestHandler(t, server)
 			handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 			chatID := common.ChatID{Value: -100}
-			_, _ = chats.Save(context.Background(), chat.Settings{
+			_, _ = chats.Save(context.Background(), chat.Settings{EnabledGames: []competition.GameCode{competition.GameCS2},
 				ChatID: chatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true, DefaultTopTierOnly: tc.chatDefault,
 			})
 
@@ -254,15 +255,26 @@ type searchCatalog struct {
 	fakeCatalog
 	results        []competition.Event
 	gotTopTierOnly bool
+	gotGames       []competition.GameCode
 }
 
 func (c *searchCatalog) FindTeam(context.Context, common.TeamID) (*competition.Team, error) {
 	return nil, nil
 }
 
-func (c *searchCatalog) SearchEvents(_ context.Context, _ string, _ int, topTierOnly bool, _ []competition.GameCode) ([]competition.Event, error) {
+func (c *searchCatalog) SearchEvents(_ context.Context, _ string, _ int, topTierOnly bool, games []competition.GameCode) ([]competition.Event, error) {
 	c.gotTopTierOnly = topTierOnly
-	return c.results, nil
+	c.gotGames = games
+	found := []competition.Event{}
+	for _, event := range c.results {
+		if event.Game == "" {
+			event.Game = competition.GameCS2
+		}
+		if slices.Contains(games, event.Game) {
+			found = append(found, event)
+		}
+	}
+	return found, nil
 }
 
 // TestSearchEvents_TopFilterAndBadging is an end-to-end test of the
@@ -272,7 +284,8 @@ func (c *searchCatalog) SearchEvents(_ context.Context, _ string, _ int, topTier
 func TestSearchEvents_TopFilterAndBadging(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
-	handler, _ := newTestHandler(t, server)
+	handler, chats := newTestHandler(t, server)
+	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: common.ChatID{Value: -100}, EnabledGames: []competition.GameCode{competition.GameCS2}, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
 	catalog := &searchCatalog{results: []competition.Event{

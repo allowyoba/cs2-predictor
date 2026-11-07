@@ -2,13 +2,12 @@ package postgres
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 func (r *ScoringRepository) AIComparisons(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod) (*common.AIStandings, error) {
@@ -82,22 +81,49 @@ func (r *ScoringRepository) AIComparisons(ctx context.Context, chatID common.Cha
 	}
 	return &common.AIStandings{Summary: summary, Users: comparisons}, nil
 }
-func (r *ScoringRepository) AIForecast(ctx context.Context, pollID common.PollID) (*common.AIForecast, error) {
-	var f common.AIForecast
-	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT f.model,
+func (r *ScoringRepository) AIForecast(ctx context.Context, id common.PollID) (*common.AIForecast, error) {
+	found, err := r.AIForecasts(ctx, []common.PollID{id})
+	if err != nil {
+		return nil, err
+	}
+	return found[id], nil
+}
+func (r *ScoringRepository) AIForecasts(ctx context.Context, ids []common.PollID) (map[common.PollID]*common.AIForecast, error) {
+	found := map[common.PollID]*common.AIForecast{}
+	if len(ids) == 0 {
+		return found, nil
+	}
+	values := make([]uuid.UUID, len(ids))
+	for i, id := range ids {
+		values[i] = id.Value
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT p.id,f.model,
  CASE WHEN t1.team_id=f.first_team_id THEN f.first_score::text||':'||f.second_score::text ELSE f.second_score::text||':'||f.first_score::text END,
- f.answer->>'reason' FROM ai_poll_entry x JOIN ai_prediction f ON f.match_id=x.match_id JOIN match_poll p ON p.id=x.poll_id
+ f.answer FROM ai_poll_entry x JOIN ai_prediction f ON f.match_id=x.match_id JOIN match_poll p ON p.id=x.poll_id
  JOIN esport_match m ON m.id=x.match_id
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- WHERE p.id=$1 AND p.status<>'CANCELLED' AND m.status NOT IN ('CANCELLED','FORFEIT')
+ WHERE p.id=ANY($1) AND p.status<>'CANCELLED' AND m.status NOT IN ('CANCELLED','FORFEIT')
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
  AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at)
- AND (p.status<>'OPEN' OR p.closes_at<=now()) AND `+aiOptedIn, pollID.Value).Scan(&f.Model, &f.Score, &f.Reason)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+ AND (p.status<>'OPEN' OR p.closes_at<=now()) AND `+aiOptedIn, values)
+	if err != nil {
+		return nil, err
 	}
-	return &f, err
+	defer rows.Close()
+	for rows.Next() {
+		var id common.PollID
+		var f common.AIForecast
+		var answer json.RawMessage
+		if err := rows.Scan(&id.Value, &f.Model, &f.Score, &answer); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(answer, &f); err != nil {
+			return nil, err
+		}
+		found[id] = &f
+	}
+	return found, rows.Err()
 }
 
 func (r *ScoringRepository) UserAIComparison(ctx context.Context, user common.UserID, period scoring.StatsPeriod) (*common.AIComparison, error) {

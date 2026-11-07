@@ -3,7 +3,9 @@
 package postgres_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -21,9 +23,11 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	catalog := pg.NewCompetitionRepository(pool)
 	chats := pg.NewChatRepository(pool)
 	polls := pg.NewPredictionRepository(pool)
+	messages := pg.NewPollMessageRepository(pool)
+	polls.OnSaved = messages.PollSaved
 	ai := pg.NewAIPredictionRepository(pool)
 	stats := pg.NewScoringRepository(pool)
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	start := now.Add(10 * time.Minute)
 	chatID := common.ChatID{Value: -901}
 	user := common.UserID{Value: 901}
@@ -37,10 +41,15 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
 	first := &competition.Team{ID: common.NewTeamID(), Name: "A", ExternalID: "ai-a"}
 	second := &competition.Team{ID: common.NewTeamID(), Name: "B", ExternalID: "ai-b"}
+	for _, kind := range []common.ChatNotificationKind{common.ChatPollMedia, common.ChatWidgetMotion, common.ChatNotifyStreams} {
+		if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(kind), true); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var matches []competition.Match
 	var savedPolls []prediction.Poll
 	for i := range 4 {
-		m := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: common.NewMatchID().Value.String(), Format: format, Status: competition.MatchNotStarted, ScheduledAt: &start, FirstTeam: first, SecondTeam: second}
+		m := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: common.NewMatchID().Value.String(), Format: format, Status: competition.MatchNotStarted, ScheduledAt: &start, FirstTeam: first, SecondTeam: second, Streams: []competition.Stream{{URL: "https://twitch.tv/test", Language: "en", Official: true}}}
 		if _, err := catalog.SaveMatch(ctx, m); err != nil {
 			t.Fatal(err)
 		}
@@ -54,6 +63,19 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		}
 		matches = append(matches, m)
 		savedPolls = append(savedPolls, p)
+	}
+	gif, err := messages.PollMessage(ctx, savedPolls[0].ID, common.PollMessageGIF, now)
+	if err != nil || gif == nil || gif.ReplyID == 0 {
+		t.Fatalf("default GIF reply: %+v %v", gif, err)
+	}
+	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(common.ChatPollMP4), true); err != nil {
+		t.Fatal(err)
+	}
+	if gif, err := messages.PollMessage(ctx, savedPolls[0].ID, common.PollMessageGIF, now); err != nil || gif != nil {
+		t.Fatalf("MP4 opt-in did not suppress GIF: %+v %v", gif, err)
+	}
+	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(common.ChatPollMP4), false); err != nil {
+		t.Fatal(err)
 	}
 	candidates, err := ai.Candidates(ctx, now)
 	if err != nil || len(candidates) != 0 {
@@ -100,6 +122,25 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if f, err := stats.AIForecast(ctx, savedPolls[0].ID); err != nil || f != nil {
 		t.Fatalf("open forecast leaked: %+v %v", f, err)
 	}
+	closed := savedPolls[0]
+	closed.Status = prediction.PollClosed
+	polls.OnSaved = func(ctx context.Context, p prediction.Poll) error {
+		if err := messages.PollSaved(ctx, p); err != nil {
+			return err
+		}
+		return errors.New("rollback")
+	}
+	if _, err := polls.SavePoll(ctx, closed); err == nil {
+		t.Fatal("expected rollback")
+	}
+	polls.OnSaved = messages.PollSaved
+	var reveals int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.ai-forecast'`).Scan(&reveals); err != nil || reveals != 0 {
+		t.Fatalf("outbox escaped rollback: %d %v", reveals, err)
+	}
+	if persisted, err := polls.FindPoll(ctx, closed.ID); err != nil || persisted.Status != prediction.PollOpen {
+		t.Fatalf("closure escaped rollback: %+v %v", persisted, err)
+	}
 	service := scoring.NewService(polls, stats, common.FixedClock(start.Add(time.Hour)))
 	for i := range matches {
 		p := savedPolls[i]
@@ -129,6 +170,45 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 			t.Fatal(err)
 		}
 		matches[i] = m
+	}
+	if _, err := polls.SavePoll(ctx, closed); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.ai-forecast'`).Scan(&reveals); err != nil || reveals != 3 {
+		t.Fatalf("reveal enqueue must be idempotent: %d %v", reveals, err)
+	}
+	reveal, err := messages.PollMessage(ctx, closed.ID, common.PollMessageAI, now)
+	if err != nil || reveal == nil || reveal.Forecast == nil || reveal.Forecast.Score != "2:1" {
+		t.Fatalf("closed poll reveal: %+v %v", reveal, err)
+	}
+	if err := messages.MarkPollMessageDelivered(ctx, *reveal, common.PollMessageAI, 777); err != nil {
+		t.Fatal(err)
+	}
+	reveal, err = messages.PollMessage(ctx, closed.ID, common.PollMessageAI, now)
+	if err != nil || reveal.MessageID == nil || *reveal.MessageID != 777 {
+		t.Fatalf("delivery receipt missing: %+v %v", reveal, err)
+	}
+	if stale, err := messages.PollMessage(ctx, closed.ID, common.PollMessageAI, now.Add(31*time.Minute)); err != nil || stale != nil {
+		t.Fatalf("stale reveal: %+v %v", stale, err)
+	}
+	_, err = messages.PollMessage(ctx, closed.ID, common.PollMessageStream, now)
+	var deferred *common.DeferredError
+	if !errors.As(err, &deferred) || !deferred.Until.Equal(start) {
+		t.Fatalf("early closure must defer stream to kickoff: %v", err)
+	}
+	stream, err := messages.PollMessage(ctx, closed.ID, common.PollMessageStream, start.Add(time.Minute))
+	if err != nil || stream == nil || stream.StreamURL != "https://twitch.tv/test" {
+		t.Fatalf("closure stream reply: %+v %v", stream, err)
+	}
+	if err := messages.MarkPollMessageDelivered(ctx, *stream, common.PollMessageStream, 778); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := polls.SavePoll(ctx, closed); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := polls.FindPoll(ctx, closed.ID)
+	if err != nil || persisted.StreamURL != "https://twitch.tv/test" {
+		t.Fatalf("stream marker lost on save: %+v %v", persisted, err)
 	}
 	// SaveMatch leaves finished_at empty, including for historical results.
 	contextJSON, err := ai.Context(ctx, matches[0], start.Add(2*time.Hour))

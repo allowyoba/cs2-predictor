@@ -10,9 +10,13 @@ type AIComparison struct {
 	Predictions int `json:"predictions"`
 }
 type AIForecast struct {
-	Model  string `json:"model"`
-	Score  string `json:"score"`
-	Reason string `json:"reason"`
+	Confidence *int     `json:"confidence,omitempty"`
+	ReasonEN   string   `json:"reason_en,omitempty"`
+	Facts      []string `json:"facts,omitempty"`
+	Missing    []string `json:"missing,omitempty"`
+	Model      string   `json:"model"`
+	Score      string   `json:"score"`
+	Reason     string   `json:"reason"`
 }
 
 // AIStandings keeps the benchmark outside the human leaderboard.

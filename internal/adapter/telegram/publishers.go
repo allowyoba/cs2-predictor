@@ -1274,7 +1274,7 @@ func (p *MatchResultPublisher) addAIForecast(locale common.LocaleCode, forecast 
 	if forecast == nil {
 		return blocks
 	}
-	explanation := p.texts.Get("ai.forecast", locale, escapeHTML(forecast.Score), escapeHTML(forecast.Reason))
+	explanation := p.texts.Get("ai.forecast", locale, escapeHTML(forecast.Score), escapeHTML(aiReason(forecast, locale)))
 	separator := "\n\n" + p.texts.Get("result.leaderboard", locale)
 	payload["text"] = strings.Replace(text, separator, "\n\n"+explanation+separator, 1)
 	return append(blocks, richDetails(p.texts.Get("ai.name", locale), []any{richParagraph(explanation), richParagraph(escapeHTML(forecast.Model)), richParagraph(p.texts.Get("ai.result_hint", locale))}))
