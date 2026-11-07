@@ -66,7 +66,12 @@ type cachedMedia struct {
 	media Media
 	until time.Time
 }
+type MediaStore interface {
+	LoadOrRender(context.Context, string, func() (Media, error)) (Media, error)
+}
+
 type Renderer struct {
+	Store         MediaStore
 	retainedBytes int
 	gate          chan struct{}
 	cache         map[[32]byte]cachedMedia
@@ -100,7 +105,13 @@ func (r *Renderer) Render(ctx context.Context, s Scene, motion bool) (Media, err
 	if cached, ok := r.cache[key]; ok && time.Now().Before(cached.until) {
 		return cached.media, nil
 	}
-	media, err := encodeScene(ctx, s, motion)
+	render := func() (Media, error) { return encodeScene(ctx, s, motion) }
+	var media Media
+	if motion && r.Store != nil && (s.Kind == "match" || s.Kind == "result") {
+		media, err = r.Store.LoadOrRender(ctx, fmt.Sprintf("v1:%x", key), render)
+	} else {
+		media, err = render()
+	}
 	if err != nil {
 		return Media{}, err
 	}

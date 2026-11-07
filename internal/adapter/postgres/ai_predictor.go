@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"cs2predictor/internal/domain/aipredictor"
@@ -27,8 +28,8 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
  LEFT JOIN ai_prediction_attempt a ON a.match_id=m.id
  WHERE c.active AND m.status='NOT_STARTED' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL
  AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '15 minutes'
- AND p.closes_at>$1 AND f.match_id IS NULL AND COALESCE(a.attempts,0)<3
- AND (a.attempted_at IS NULL OR a.attempted_at<$1::timestamptz-interval '2 minutes') AND `+aiOptedIn+`
+ AND p.closes_at>$1 AND f.match_id IS NULL AND a.match_id IS NULL
+ AND `+aiOptedIn+`
  ORDER BY m.scheduled_at LIMIT 8`, now)
 	if err != nil {
 		return nil, err
@@ -46,15 +47,31 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
 	return out, rows.Err()
 }
 func (r *AIPredictionRepository) BeginAttempt(ctx context.Context, id common.MatchID, now time.Time) (bool, error) {
-	reserved, err := NewOddsRepository(r.pool).ReserveRequest(ctx, "openrouter-ai", now, 900, 60)
-	if err != nil || !reserved {
-		return false, err
+	var claimed bool
+	quotaUnavailable := errors.New("AI quota unavailable")
+	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_attempt(match_id,attempted_at)
+ SELECT $1,$2 WHERE NOT EXISTS(SELECT 1 FROM ai_prediction WHERE match_id=$1)
+ ON CONFLICT(match_id) DO NOTHING`, id.Value, now)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		reserved, err := NewOddsRepository(r.pool).ReserveRequest(ctx, "openrouter-ai", now, 900, 60)
+		if err != nil {
+			return err
+		}
+		if !reserved {
+			return quotaUnavailable
+		}
+		claimed = true
+		return nil
+	})
+	if errors.Is(err, quotaUnavailable) {
+		return false, nil
 	}
-	tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_attempt(match_id,attempted_at) VALUES($1,$2)
- ON CONFLICT(match_id) DO UPDATE SET attempts=ai_prediction_attempt.attempts+1,attempted_at=EXCLUDED.attempted_at
- WHERE ai_prediction_attempt.attempts<3 AND ai_prediction_attempt.attempted_at<$2::timestamptz-interval '2 minutes'`, id.Value, now)
-	return tag.RowsAffected() == 1, err
+	return claimed && err == nil, err
 }
+
 func (r *AIPredictionRepository) Save(ctx context.Context, in aipredictor.Input, a aipredictor.Answer, now time.Time) error {
 	if err := a.Validate(in); err != nil {
 		return err
@@ -158,5 +175,39 @@ func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Matc
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]any{"cached_context": supplemental, "observed_at": now, "sources": []string{"local PandaScore match history", "cached published rankings"}, "recent_matches": history, "rankings": rankings, "event_record": facts, "history_limit_per_team": 15, "missing_when_empty": []string{"rankings", "history", "bookmaker odds"}})
+	assessments, err := r.previousAssessments(ctx, m, now)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"previous_ai_assessments": assessments, "ai_history_limit_per_team": 5, "ai_history_days": 90, "cached_context": supplemental, "observed_at": now, "sources": []string{"local PandaScore match history", "cached published rankings"}, "recent_matches": history, "rankings": rankings, "event_record": facts, "history_limit_per_team": 15, "missing_when_empty": []string{"rankings", "history", "bookmaker odds"}})
+}
+
+func (r *AIPredictionRepository) previousAssessments(ctx context.Context, m competition.Match, now time.Time) (json.RawMessage, error) {
+	var history json.RawMessage
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT jsonb_agg(jsonb_build_object('team_id',s.team_id,'matches',h.matches))
+ FROM (VALUES ($1::uuid),($2::uuid)) s(team_id)
+ CROSS JOIN LATERAL (
+  SELECT COALESCE(jsonb_agg(x.payload ORDER BY x.played_at DESC,x.id),'[]'::jsonb) matches FROM (
+   SELECT mm.id,COALESCE(mm.actual_started_at,mm.scheduled_at) played_at,
+    jsonb_build_object('match_id',mm.id,'played_at',COALESCE(mm.actual_started_at,mm.scheduled_at),
+     'first_team_id',f.first_team_id,'second_team_id',f.second_team_id,
+     'first',a.name,'second',b.name,'predicted_score',jsonb_build_object('first',f.first_score,'second',f.second_score),
+     'actual_score',jsonb_build_object('first',CASE WHEN t1.team_id=f.first_team_id THEN mm.first_score ELSE mm.second_score END,
+      'second',CASE WHEN t1.team_id=f.first_team_id THEN mm.second_score ELSE mm.first_score END),
+     'confidence',f.answer->'confidence','reason',left(f.answer->>'reason',240),
+     'model',f.model,'profile',f.profile,'predicted_at',f.predicted_at) payload
+   FROM ai_prediction f JOIN esport_match mm ON mm.id=f.match_id
+   JOIN match_team t1 ON t1.match_id=mm.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=mm.id AND t2.position=2
+   JOIN team a ON a.id=f.first_team_id JOIN team b ON b.id=f.second_team_id
+   WHERE mm.id<>$4 AND (f.first_team_id=s.team_id OR f.second_team_id=s.team_id)
+    AND mm.status='FINISHED' AND mm.first_score IS NOT NULL AND mm.second_score IS NOT NULL
+    AND mm.series_kind=f.series_kind AND mm.series_size=f.series_size
+    AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
+    AND COALESCE(mm.actual_started_at,mm.scheduled_at)<$3
+    AND COALESCE(mm.actual_started_at,mm.scheduled_at)>=$3::timestamptz-interval '90 days'
+    AND f.predicted_at<COALESCE(mm.actual_started_at,mm.scheduled_at) AND mm.updated_at<=$3
+   ORDER BY COALESCE(mm.actual_started_at,mm.scheduled_at) DESC,mm.id LIMIT 5
+  ) x
+ ) h`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now, m.ID.Value).Scan(&history)
+	return history, err
 }
