@@ -175,5 +175,39 @@ func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Matc
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]any{"cached_context": supplemental, "observed_at": now, "sources": []string{"local PandaScore match history", "cached published rankings"}, "recent_matches": history, "rankings": rankings, "event_record": facts, "history_limit_per_team": 15, "missing_when_empty": []string{"rankings", "history", "bookmaker odds"}})
+	assessments, err := r.previousAssessments(ctx, m, now)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"previous_ai_assessments": assessments, "ai_history_limit_per_team": 5, "ai_history_days": 90, "cached_context": supplemental, "observed_at": now, "sources": []string{"local PandaScore match history", "cached published rankings"}, "recent_matches": history, "rankings": rankings, "event_record": facts, "history_limit_per_team": 15, "missing_when_empty": []string{"rankings", "history", "bookmaker odds"}})
+}
+
+func (r *AIPredictionRepository) previousAssessments(ctx context.Context, m competition.Match, now time.Time) (json.RawMessage, error) {
+	var history json.RawMessage
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT jsonb_agg(jsonb_build_object('team_id',s.team_id,'matches',h.matches))
+ FROM (VALUES ($1::uuid),($2::uuid)) s(team_id)
+ CROSS JOIN LATERAL (
+  SELECT COALESCE(jsonb_agg(x.payload ORDER BY x.played_at DESC,x.id),'[]'::jsonb) matches FROM (
+   SELECT mm.id,COALESCE(mm.actual_started_at,mm.scheduled_at) played_at,
+    jsonb_build_object('match_id',mm.id,'played_at',COALESCE(mm.actual_started_at,mm.scheduled_at),
+     'first_team_id',f.first_team_id,'second_team_id',f.second_team_id,
+     'first',a.name,'second',b.name,'predicted_score',jsonb_build_object('first',f.first_score,'second',f.second_score),
+     'actual_score',jsonb_build_object('first',CASE WHEN t1.team_id=f.first_team_id THEN mm.first_score ELSE mm.second_score END,
+      'second',CASE WHEN t1.team_id=f.first_team_id THEN mm.second_score ELSE mm.first_score END),
+     'confidence',f.answer->'confidence','reason',left(f.answer->>'reason',240),
+     'model',f.model,'profile',f.profile,'predicted_at',f.predicted_at) payload
+   FROM ai_prediction f JOIN esport_match mm ON mm.id=f.match_id
+   JOIN match_team t1 ON t1.match_id=mm.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=mm.id AND t2.position=2
+   JOIN team a ON a.id=f.first_team_id JOIN team b ON b.id=f.second_team_id
+   WHERE mm.id<>$4 AND (f.first_team_id=s.team_id OR f.second_team_id=s.team_id)
+    AND mm.status='FINISHED' AND mm.first_score IS NOT NULL AND mm.second_score IS NOT NULL
+    AND mm.series_kind=f.series_kind AND mm.series_size=f.series_size
+    AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
+    AND COALESCE(mm.actual_started_at,mm.scheduled_at)<$3
+    AND COALESCE(mm.actual_started_at,mm.scheduled_at)>=$3::timestamptz-interval '90 days'
+    AND f.predicted_at<COALESCE(mm.actual_started_at,mm.scheduled_at) AND mm.updated_at<=$3
+   ORDER BY COALESCE(mm.actual_started_at,mm.scheduled_at) DESC,mm.id LIMIT 5
+  ) x
+ ) h`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now, m.ID.Value).Scan(&history)
+	return history, err
 }
