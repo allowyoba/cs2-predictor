@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -120,13 +121,55 @@ func (h *UpdateHandler) eventMenu(ctx context.Context, target replyTarget, setti
 }
 
 func (h *UpdateHandler) eventAddMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	rows := [][]InlineButton{
-		{button(h.Texts.Get("events.browse_top", settings.Locale), "events:browse:top:0")},
-		{button(h.Texts.Get("events.browse_all", settings.Locale), "events:browse:all:0")},
-		{button(h.Texts.Get("events.search", settings.Locale), "events:search")},
-		{h.backButton(settings.Locale, "menu:events")},
+	if len(settings.EnabledGames) == 1 {
+		return h.eventAddGameMenu(ctx, target, settings, settings.EnabledGames[0])
 	}
-	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("events.add_choose", settings.Locale)), &InlineKeyboard{InlineKeyboard: rows})
+	return h.eventGameMenu(ctx, target, settings, "events:add")
+}
+func (h *UpdateHandler) eventGameMenu(ctx context.Context, target replyTarget, settings chat.Settings, action string) error {
+	rows := [][]InlineButton{}
+	for _, game := range competition.Games {
+		if slices.Contains(settings.EnabledGames, game) {
+			rows = append(rows, []InlineButton{button(h.Texts.Get(gameLabelKey(game), settings.Locale), appendGame(action, game))})
+		}
+	}
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:events")})
+	text := h.Texts.Get("events.choose_game", settings.Locale)
+	if len(settings.EnabledGames) == 0 {
+		text = h.Texts.Get("events.empty_no_games", settings.Locale)
+	}
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
+}
+func eventGameSettings(settings chat.Settings, game competition.GameCode) (chat.Settings, error) {
+	if game == "" {
+		return settings, nil
+	}
+	if !slices.Contains(settings.EnabledGames, game) {
+		return settings, newValidationError("game is not enabled")
+	}
+	settings.EnabledGames = []competition.GameCode{game}
+	return settings, nil
+}
+func (h *UpdateHandler) eventAddGameMenu(ctx context.Context, target replyTarget, settings chat.Settings, game competition.GameCode) error {
+	scoped, err := eventGameSettings(settings, game)
+	if err != nil {
+		return err
+	}
+	if len(scoped.EnabledGames) != 1 {
+		return h.eventGameMenu(ctx, target, settings, "events:add")
+	}
+	back := "events:add"
+	if len(settings.EnabledGames) == 1 {
+		back = "menu:events"
+	}
+	rows := [][]InlineButton{
+		{button(h.Texts.Get("events.browse_top", settings.Locale), appendGame("events:browse:top:0", game))},
+		{button(h.Texts.Get("events.browse_all", settings.Locale), appendGame("events:browse:all:0", game))},
+		{button(h.Texts.Get("events.search", settings.Locale), appendGame("events:search", game))},
+		{h.backButton(settings.Locale, back)},
+	}
+	title := bold(escapeHTML(h.Texts.Get(gameLabelKey(game), settings.Locale))) + "\n\n" + h.Texts.Get("events.add_choose", settings.Locale)
+	return h.respond(ctx, target, managedScreenContext(target, settings, title), &InlineKeyboard{InlineKeyboard: rows})
 }
 
 const eventBrowsePageSize = 8
@@ -144,6 +187,14 @@ func parseEventBrowseCallback(data string) (mode string, page int, err error) {
 }
 
 func (h *UpdateHandler) renderEventBrowse(ctx context.Context, target replyTarget, settings chat.Settings, topTierOnly bool, page int) error {
+	if len(settings.EnabledGames) != 1 {
+		mode := "all"
+		if topTierOnly {
+			mode = "top"
+		}
+		return h.eventGameMenu(ctx, target, settings, "events:browse:"+mode+":0")
+	}
+	game := settings.EnabledGames[0]
 	// The catalog is the cache: browsing never calls PandaScore directly.
 	// Fetch one extra page so we know whether to render a Next button.
 	want := (page+1)*eventBrowsePageSize + 1
@@ -152,11 +203,7 @@ func (h *UpdateHandler) renderEventBrowse(ctx context.Context, target replyTarge
 	// duplicate add buttons. Request want itself (not a fixed cap) so paging
 	// deep enough no longer silently loses the "›" Next button just because
 	// a fixed request size undershot how many rows this page needs.
-	found, err := h.Catalog.SearchEvents(ctx, "", want, topTierOnly, settings.EnabledGames)
-	if err != nil {
-		return err
-	}
-	found, err = h.filterUnsubscribedEvents(ctx, settings.ChatID, found)
+	found, err := h.availableEvents(ctx, settings, "", want, topTierOnly)
 	if err != nil {
 		return err
 	}
@@ -189,17 +236,17 @@ func (h *UpdateHandler) renderEventBrowse(ctx context.Context, target replyTarge
 	}
 	totalPages := maxPage + 1
 	if nav := paginationRow(page, totalPages, fmt.Sprintf("%d / %d", page+1, totalPages), func(p int) string {
-		return fmt.Sprintf("events:browse:%s:%d", mode, p)
+		return appendGame(fmt.Sprintf("events:browse:%s:%d", mode, p), game)
 	}); nav != nil {
 		rows = append(rows, nav)
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "events:add")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, appendGame("events:add", game))})
 
 	title := h.Texts.Get("events.browse_all", settings.Locale)
 	if topTierOnly {
 		title = h.Texts.Get("events.browse_top", settings.Locale)
 	}
-	body := bold(escapeHTML(title))
+	body := bold(escapeHTML(h.Texts.Get(gameLabelKey(game), settings.Locale) + " · " + title))
 	if start >= len(found) {
 		body += "\n\n" + h.Texts.Get("events.none_active", settings.Locale)
 	} else {
@@ -351,8 +398,11 @@ func (h *UpdateHandler) filterUnsubscribedEvents(ctx context.Context, chatID com
 // Mention the tapping user: selective only scopes ForceReply when the message mentions
 // or replies to that person. mentionHTML also works without an @username.
 func (h *UpdateHandler) requestEventSearch(ctx context.Context, cb *CallbackQuery, settings chat.Settings) error {
+	if len(settings.EnabledGames) != 1 {
+		return h.eventGameMenu(ctx, editTargetFromCallback(cb, settings.ChatID), settings, "events:search")
+	}
 	ctx = promptPresentation(ctx, cb)
-	text := h.Texts.Get("events.search_prompt", settings.Locale) + "\n" + mentionHTML(cb.From)
+	text := h.Texts.Get("events.search_prompt", settings.Locale) + "\n🎮 " + string(settings.EnabledGames[0]) + "\n" + mentionHTML(cb.From)
 	payload := map[string]any{
 		"chat_id":      cb.Message.Chat.ID,
 		"text":         text,
@@ -831,4 +881,22 @@ func upcomingWidgetLink(item upcomingMatch, settings chat.Settings) string {
 		return stream.URL
 	}
 	return ""
+}
+
+func (h *UpdateHandler) availableEvents(ctx context.Context, settings chat.Settings, query string, limit int, top bool) ([]competition.Event, error) {
+	if catalog, ok := h.Catalog.(competition.AvailableEventsCatalog); ok {
+		return catalog.SearchAvailableEvents(ctx, settings.ChatID, query, limit, top, settings.EnabledGames)
+	}
+	found, err := h.Catalog.SearchEvents(ctx, query, 1000, top, settings.EnabledGames)
+	if err != nil {
+		return nil, err
+	}
+	found, err = h.filterUnsubscribedEvents(ctx, settings.ChatID, found)
+	if err != nil {
+		return nil, err
+	}
+	if len(found) > limit {
+		found = found[:limit]
+	}
+	return found, nil
 }

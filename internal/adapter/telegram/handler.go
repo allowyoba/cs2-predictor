@@ -860,7 +860,17 @@ func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings
 		return err
 	}
 	replyChatID := common.ChatID{Value: msg.Chat.ID}
-
+	if query != "" && len([]rune(query)) < 2 {
+		return h.sendText(ctx, replyChatID, h.Texts.Get("events.search_hint", settings.Locale), msg.MessageThreadID)
+	}
+	scoped, err := eventGameSettings(settings, eventSearchGame(msg))
+	if err != nil {
+		return err
+	}
+	settings = scoped
+	if len(settings.EnabledGames) != 1 {
+		return h.eventGameMenu(ctx, sendTarget(replyChatID, msg.MessageThreadID), settings, "events:search")
+	}
 	topTierOnly := settings.DefaultTopTierOnly
 	if override != nil {
 		topTierOnly = *override
@@ -868,17 +878,10 @@ func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings
 	if query == "" {
 		return h.renderEventBrowse(ctx, sendTarget(replyChatID, msg.MessageThreadID), settings, topTierOnly, 0)
 	}
-	if len([]rune(query)) < 2 {
-		return h.sendText(ctx, replyChatID, h.Texts.Get("events.search_hint", settings.Locale), msg.MessageThreadID)
-	}
 
 	// Fetch a wider candidate set before removing tournaments already added
 	// to this chat, so subscriptions do not make the search page look empty.
-	found, err := h.Catalog.SearchEvents(ctx, query, 100, topTierOnly, settings.EnabledGames)
-	if err != nil {
-		return err
-	}
-	found, err = h.filterUnsubscribedEvents(ctx, settings.ChatID, found)
+	found, err := h.availableEvents(ctx, settings, query, 100, topTierOnly)
 	if err != nil {
 		return err
 	}
@@ -888,7 +891,7 @@ func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings
 	rows := h.gameSectionRows(found, settings.Locale, func(e competition.Event) []InlineButton {
 		return []InlineButton{button(eventLabel(e), cbSubscribe(e.ID))}
 	})
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "events:add")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, appendGame("events:add", settings.EnabledGames[0]))})
 
 	header := bold(escapeHTML(query))
 	body := header + "\n\n" + h.Texts.Get("events.search_pick_prompt", settings.Locale)
@@ -1012,8 +1015,30 @@ func (h *UpdateHandler) sendTextWithKeyboard(ctx context.Context, chatID common.
 }
 
 func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) error {
-	if update.Poll == nil || h.Elections == nil {
+	if update.Poll == nil {
+		return nil
+	}
+	if update.Poll.IsClosed && h.Predictions != nil {
+		if err := h.Predictions.ObserveClosed(ctx, update.Poll.ID); err != nil {
+			return err
+		}
+	}
+	if h.Elections == nil {
 		return nil
 	}
 	return h.Elections.Observe(ctx, update.Poll.ID, update.UpdateID, update.Poll.IsClosed, update.Poll.Counts())
+}
+
+func eventSearchGame(msg *Message) competition.GameCode {
+	if msg.ReplyToMessage == nil || msg.ReplyToMessage.Text == nil {
+		return ""
+	}
+	for _, line := range strings.Split(*msg.ReplyToMessage.Text, "\n") {
+		for _, game := range competition.Games {
+			if strings.TrimSpace(line) == "🎮 "+string(game) {
+				return game
+			}
+		}
+	}
+	return ""
 }

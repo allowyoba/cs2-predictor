@@ -68,8 +68,13 @@ func (h *UpdateHandler) notificationsMenu(ctx context.Context, target replyTarge
 	}
 
 	rows := make([][]InlineButton, 0, len(common.PersonalNotificationKinds)+1)
-	for _, kind := range common.PersonalNotificationKinds {
-		rows = append(rows, h.switchRow(locale, personalLabelKey(kind), "notify:toggle:"+string(kind), prefs[string(kind)]))
+	for _, category := range common.PersonalPreferenceCategories {
+		rows = append(rows, []InlineButton{button(h.Texts.Get(preferenceTitleKey(category), locale), "noop")})
+		for _, kind := range common.PersonalNotificationKinds {
+			if common.PreferenceCategory(common.ScopeUser, string(kind)) == category {
+				rows = append(rows, h.switchRow(locale, personalLabelKey(kind), "notify:toggle:"+string(kind), prefs[string(kind)]))
+			}
+		}
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:settings")})
 
@@ -98,39 +103,30 @@ func (h *UpdateHandler) toggleNotification(ctx context.Context, target replyTarg
 
 // --- what the bot posts into a chat -----------------------------------
 
+var chatPreferenceLabels = map[common.ChatNotificationKind]string{
+	common.ChatNotifyNewEvents:       "notify.chat.new_events",
+	common.ChatNotifyEventEve:        "notify.chat.event_eve",
+	common.ChatNotifyEventFinished:   "notify.chat.event_finished",
+	common.ChatPlayerYear:            "notify.chat.player_of_year",
+	common.ChatNotifyDigests:         "notify.chat.digests",
+	common.ChatHidePollResults:       "notify.chat.hide_poll_results",
+	common.ChatAIParticipant:         "notify.chat.ai_participant",
+	common.ChatPollMP4:               "notify.chat.poll_mp4",
+	common.ChatPollMedia:             "notify.chat.poll_media",
+	common.ChatVisualCards:           "notify.chat.visual_cards",
+	common.ChatWidgets:               "notify.chat.widgets",
+	common.ChatWidgetMotion:          "notify.chat.widget_motion",
+	common.ChatPinPolls:              "notify.chat.pin_polls",
+	common.ChatNotifyMilestones:      "notify.chat.milestones",
+	common.ChatNotifyTargetCrossSell: "notify.chat.target_cross_sell",
+	common.ChatNotifyStreams:         "notify.chat.streams",
+}
+
 func chatNotifyLabelKey(kind common.ChatNotificationKind) string {
-	switch kind {
-	case common.ChatNotifyNewEvents:
-		return "notify.chat.new_events"
-	case common.ChatNotifyEventEve:
-		return "notify.chat.event_eve"
-	case common.ChatNotifyEventFinished:
-		return "notify.chat.event_finished"
-	case common.ChatPlayerYear:
-		return "notify.chat.player_of_year"
-	case common.ChatNotifyDigests:
-		return "notify.chat.digests"
-	case common.ChatHidePollResults:
-		return "notify.chat.hide_poll_results"
-	case common.ChatAIParticipant:
-		return "notify.chat.ai_participant"
-	case common.ChatPollMedia:
-		return "notify.chat.poll_media"
-	case common.ChatVisualCards:
-		return "notify.chat.visual_cards"
-	case common.ChatWidgets:
-		return "notify.chat.widgets"
-	case common.ChatWidgetMotion:
-		return "notify.chat.widget_motion"
-	case common.ChatPinPolls:
-		return "notify.chat.pin_polls"
-	case common.ChatNotifyMilestones:
-		return "notify.chat.milestones"
-	case common.ChatNotifyTargetCrossSell:
-		return "notify.chat.target_cross_sell"
-	default:
-		return "notify.chat.streams"
+	if key, ok := chatPreferenceLabels[kind]; ok {
+		return key
 	}
+	return "notify.chat.streams"
 }
 
 func (h *UpdateHandler) chatNotificationsMenu(ctx context.Context, target replyTarget, chatID common.ChatID, locale common.LocaleCode) error {
@@ -144,15 +140,61 @@ func (h *UpdateHandler) chatNotificationsMenu(ctx context.Context, target replyT
 	}
 
 	rows := [][]InlineButton{{button(h.Texts.Get(presetLabel(common.NotificationPresetName(prefs)), locale), "settings:presets")}}
-	for _, kind := range common.ChatNotificationKinds {
-		rows = append(rows, h.switchRow(locale, chatNotifyLabelKey(kind), "settings:notify:"+string(kind), common.ChatNotificationEnabled(prefs, kind)))
+	for _, category := range []string{"matches", "tournaments", "standings"} {
+		on, total := preferenceCount(prefs, category)
+		rows = append(rows, []InlineButton{button(fmt.Sprintf("%s · %d/%d", h.Texts.Get(preferenceTitleKey(category), locale), on, total), "settings:notifycat:"+category)})
 	}
-	if h.Elections != nil {
+	quietLabel := h.Texts.Get("notify.quiet_hours", locale)
+	settings, err := h.Chats.Find(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if settings != nil {
+		quietLabel = h.quietHoursLabel(*settings)
+	}
+	rows = append(rows, []InlineButton{button(quietLabel, "settings:quiet")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "menu:settings")})
+	text := bold(h.Texts.Get("notify.chat.title", locale)) + "\n\n" + h.Texts.Get("notify.chat.explainer", locale) + "\n\n" + h.Texts.Get("notify.quiet_scope_hint", locale)
+	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
+}
+func preferenceCount(prefs map[string]bool, category string) (on, total int) {
+	for _, kind := range common.ChatNotificationKinds {
+		if common.PreferenceCategory(common.ScopeChat, string(kind)) == category {
+			total++
+			if common.ChatNotificationEnabled(prefs, kind) {
+				on++
+			}
+		}
+	}
+	return on, total
+}
+func (h *UpdateHandler) chatPreferenceCategoryMenu(ctx context.Context, target replyTarget, id common.ChatID, locale common.LocaleCode, category string) error {
+	repo, err := h.switchboard()
+	if err != nil {
+		return err
+	}
+	prefs, err := repo.NotifySettings(ctx, common.ScopeChat, id.Value)
+	if err != nil {
+		return err
+	}
+	rows := [][]InlineButton{}
+	for _, kind := range common.ChatNotificationKinds {
+		if common.PreferenceCategory(common.ScopeChat, string(kind)) == category {
+			rows = append(rows, h.switchRow(locale, chatNotifyLabelKey(kind), "settings:notify:"+string(kind), common.ChatNotificationEnabled(prefs, kind)))
+		}
+	}
+	if len(rows) == 0 {
+		return newValidationError("unknown preference category")
+	}
+	if category == "standings" && h.Elections != nil {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("election.preview", locale, h.Clock.Now().Year()), "settings:year:")})
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "menu:settings")})
-
-	text := bold(h.Texts.Get("notify.chat.title", locale)) + "\n\n" + h.Texts.Get("notify.chat.explainer", locale) + "\n\n" + h.Texts.Get("ai.hint", locale) + "\n\n" + h.Texts.Get("notify.chat.widgets_hint", locale)
+	back := "menu:settings"
+	if category == "matches" || category == "tournaments" || category == "standings" {
+		back = "settings:notify"
+	}
+	rows = append(rows, []InlineButton{h.backButton(locale, back)})
+	text := bold(h.Texts.Get(preferenceTitleKey(category), locale)) + "\n\n" + h.Texts.Get(preferenceHintKey(category), locale)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -173,7 +215,7 @@ func (h *UpdateHandler) toggleChatNotification(ctx context.Context, target reply
 	if err := repo.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, raw, !on); err != nil {
 		return err
 	}
-	return h.chatNotificationsMenu(ctx, target, chatID, locale)
+	return h.chatPreferenceCategoryMenu(ctx, target, chatID, locale, common.PreferenceCategory(common.ScopeChat, raw))
 }
 
 // --- the bot's own operators ------------------------------------------
@@ -206,8 +248,13 @@ func (h *UpdateHandler) alertsMenu(ctx context.Context, target replyTarget, chat
 	}
 
 	rows := make([][]InlineButton, 0, len(common.AdminAlertKinds)+1)
-	for _, kind := range common.AdminAlertKinds {
-		rows = append(rows, h.switchRow(locale, alertLabelKey(kind), "alerts:toggle:"+string(kind), common.OperatorAlertEnabled(prefs, kind)))
+	for _, category := range common.OperatorPreferenceCategories {
+		rows = append(rows, []InlineButton{button(h.Texts.Get(preferenceTitleKey(category), locale), "noop")})
+		for _, kind := range common.AdminAlertKinds {
+			if common.PreferenceCategory(common.ScopeOperator, string(kind)) == category {
+				rows = append(rows, h.switchRow(locale, alertLabelKey(kind), "alerts:toggle:"+string(kind), common.OperatorAlertEnabled(prefs, kind)))
+			}
+		}
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, "hub:system")})
 
@@ -234,3 +281,31 @@ func (h *UpdateHandler) toggleAlert(ctx context.Context, target replyTarget, cha
 	}
 	return h.alertsMenu(ctx, target, chatID, locale)
 }
+
+var preferenceTitles = map[string]string{
+	"polls":        "notify.section.polls",
+	"ai":           "notify.section.ai",
+	"matches":      "notify.section.matches",
+	"tournaments":  "notify.section.tournaments",
+	"standings":    "notify.section.standings",
+	"appearance":   "notify.section.appearance",
+	"experimental": "notify.section.experimental",
+	"operations":   "notify.section.operations",
+	"delivery":     "notify.section.delivery",
+	"membership":   "notify.section.membership",
+	"releases":     "notify.section.releases",
+}
+
+func preferenceTitleKey(category string) string { return preferenceTitles[category] }
+
+var preferenceHints = map[string]string{
+	"polls":        "notify.hint.polls",
+	"ai":           "notify.hint.ai",
+	"matches":      "notify.hint.matches",
+	"tournaments":  "notify.hint.tournaments",
+	"standings":    "notify.hint.standings",
+	"appearance":   "notify.hint.appearance",
+	"experimental": "notify.hint.experimental",
+}
+
+func preferenceHintKey(category string) string { return preferenceHints[category] }

@@ -122,8 +122,17 @@ var callbackRoutes = []callbackRoute{
 		return h.unsubscribePlayer(ctx, cb, target, settings, strings.TrimPrefix(data, "targets:punsub:"))
 	}},
 	{match: exact("events:add"), guard: guardManager, handle: simple((*UpdateHandler).eventAddMenu)},
-	{match: exact("events:search"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.requestEventSearch(ctx, cb, settings)
+	{match: prefixed("events:add:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		_, game := splitGame(data)
+		return false, h.eventAddGameMenu(ctx, target, settings, game)
+	}},
+	{match: prefixed("events:search"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		_, game := splitGame(data)
+		scoped, err := eventGameSettings(settings, game)
+		if err != nil {
+			return false, err
+		}
+		return false, h.requestEventSearch(ctx, cb, scoped)
 	}},
 	{match: prefixed("events:browse:"), guard: guardManager, handle: routeEventsBrowse},
 	{match: exact("events:cleanup"), guard: guardManager, handle: simple((*UpdateHandler).cleanupMenu)},
@@ -305,6 +314,9 @@ var callbackRoutes = []callbackRoute{
 		return false, h.notificationPresets(ctx, target, settings, strings.TrimPrefix(data, "settings:presetapply:"), true)
 	}},
 	{match: exact("settings:notify"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsNotify},
+	{match: prefixed("settings:notifycat:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.chatPreferenceCategoryMenu(ctx, target, settings.ChatID, settings.Locale, strings.TrimPrefix(data, "settings:notifycat:"))
+	}},
 	{match: prefixed("settings:notify:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsNotifyToggle},
 	{match: exact("settings:stream_language"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsStreamLanguage},
 	{match: exact("settings:games"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).gamesView)},
@@ -348,11 +360,16 @@ func routeMenuMain(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, tar
 }
 
 func routeEventsBrowse(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	data, game := splitGame(data)
+	scoped, err := eventGameSettings(settings, game)
+	if err != nil {
+		return false, err
+	}
 	mode, page, err := parseEventBrowseCallback(data)
 	if err != nil {
 		return false, err
 	}
-	return false, h.renderEventBrowse(ctx, target, settings, mode == "top", page)
+	return false, h.renderEventBrowse(ctx, target, scoped, mode == "top", page)
 }
 
 func routeEventsView(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {

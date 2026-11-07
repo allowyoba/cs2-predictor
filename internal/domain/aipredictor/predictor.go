@@ -12,7 +12,7 @@ import (
 )
 
 const Model = "nvidia/nemotron-3.5-super-vl:free"
-const Profile = "prematch-v1"
+const Profile = "prematch-v2"
 
 type Candidate struct{ MatchID common.MatchID }
 type Input struct {
@@ -27,14 +27,22 @@ type Input struct {
 	Missing       []string                 `json:"missing"`
 }
 type Answer struct {
-	First   int      `json:"first"`
-	Second  int      `json:"second"`
-	Reason  string   `json:"reason"`
-	Facts   []string `json:"facts"`
-	Missing []string `json:"missing"`
+	Confidence *int     `json:"confidence"`
+	ReasonEN   string   `json:"reason_en,omitempty"`
+	First      int      `json:"first"`
+	Second     int      `json:"second"`
+	Reason     string   `json:"reason"`
+	Facts      []string `json:"facts"`
+	Missing    []string `json:"missing"`
 }
 
 func (a Answer) Validate(in Input) error {
+	if a.Confidence != nil && (*a.Confidence < 0 || *a.Confidence > 100) {
+		return fmt.Errorf("invalid exact-score confidence")
+	}
+	if len(a.ReasonEN) > 1600 {
+		return fmt.Errorf("invalid English explanation")
+	}
 	if a.Facts == nil || a.Missing == nil || len(a.Reason) == 0 || len(a.Reason) > 1600 || len(a.Facts) > 20 || len(a.Missing) > 20 {
 		return fmt.Errorf("invalid forecast explanation")
 	}
