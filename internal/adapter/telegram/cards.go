@@ -69,8 +69,8 @@ func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matc
 		return nil, err != nil, err
 	}
 	caption := plainCardText(stringValue(payload["text"]))
-	// Preserve the complete text rather than silently cutting off standings.
-	if utf8.RuneCountInString(caption) > 1000 {
+	// Rich messages carry the full table outside the media caption.
+	if utf8.RuneCountInString(caption) > 1000 && ctx.Value(richKey{}) == nil {
 		return nil, false, nil
 	}
 	motion, err := m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatWidgetMotion))
@@ -95,6 +95,14 @@ func (m *CardManager) sendMedia(ctx context.Context, media matchcard.Media, capt
 		method, field = "sendAnimation", "animation"
 	}
 	fields := map[string]any{"chat_id": payload["chat_id"], field: inputFile{Name: media.Filename, Data: media.Data}, "caption": caption, "parse_mode": "HTML"}
+	if rich, ok := ctx.Value(richKey{}).(map[string]any); ok {
+		if blocks, ok := rich["blocks"].([]any); ok && len(blocks) > 0 {
+			block := map[string]any{"type": field, field: map[string]any{"type": field, "media": "attach://card_media"}}
+			richBlocks := append([]any{block}, blocks...)
+			fields = map[string]any{"chat_id": payload["chat_id"], "card_media": inputFile{Name: media.Filename, Data: media.Data}, "rich_message": map[string]any{"blocks": richBlocks}}
+			method = "sendRichMessage"
+		}
+	}
 	for _, key := range []string{"message_thread_id", "reply_parameters", "reply_markup", "disable_notification", "protect_content"} {
 		if value, ok := payload[key]; ok && value != nil {
 			fields[key] = value

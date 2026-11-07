@@ -2,7 +2,9 @@ package telegram
 
 import (
 	"context"
+	"cs2predictor/internal/domain/chat"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -177,5 +179,93 @@ func TestMatchResultCardNeverIncludesStandings(t *testing.T) {
 	scene := matchResultCard(context.Background(), nil, common.MatchResultNotification{FirstTeam: "A", SecondTeam: "B", Score: "2:1", Standings: []common.StandingNotification{{DisplayName: "Player", Rank: 1, Points: 10}}}, common.LocaleRU)
 	if scene.Kind != "result" || len(scene.Entries) != 0 || scene.Winner != 1 {
 		t.Fatalf("result contains a ranking: %+v", scene)
+	}
+}
+
+func TestMatchResultKeepsNativeLeaderboardWithPhotoAndAnimation(t *testing.T) {
+	for _, motion := range []bool{false, true} {
+		t.Run(fmt.Sprintf("motion-%t", motion), func(t *testing.T) {
+			sent := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "unpinChatMessage") {
+					_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+					return
+				}
+				sent++
+				if !strings.HasSuffix(r.URL.Path, "sendRichMessage") {
+					t.Errorf("table not sent as rich message: %s", r.URL.Path)
+				}
+				if err := r.ParseMultipartForm(10 << 20); err != nil {
+					t.Error(err)
+					return
+				}
+				var rich struct {
+					Blocks []map[string]any `json:"blocks"`
+				}
+				if err := json.Unmarshal([]byte(r.FormValue("rich_message")), &rich); err != nil {
+					t.Error(err)
+					return
+				}
+				kind := "photo"
+				if motion {
+					kind = "animation"
+				}
+				if len(rich.Blocks) < 5 || rich.Blocks[0]["type"] != kind {
+					t.Errorf("missing media block: %+v", rich.Blocks)
+					return
+				}
+				media := rich.Blocks[0][kind].(map[string]any)
+				if media["media"] != "attach://card_media" {
+					t.Error("media does not reference upload")
+				}
+				file, _, err := r.FormFile("card_media")
+				if err != nil {
+					t.Error(err)
+				} else {
+					_ = file.Close()
+				}
+				table := rich.Blocks[4]
+				if table["type"] != "table" {
+					t.Errorf("missing leaderboard table: %+v", table)
+					return
+				}
+				cells := table["cells"].([]any)
+				if len(cells) != 16 {
+					t.Errorf("lost participants: %d rows", len(cells))
+				}
+				first := cells[1].([]any)
+				if first[2].(map[string]any)["text"] != "100 (+3)" {
+					t.Errorf("lost score delta: %+v", first)
+				}
+				if r.FormValue("message_thread_id") != "7" || !strings.Contains(r.FormValue("reply_parameters"), "13") || !strings.Contains(r.FormValue("reply_markup"), "stats:notif:event:") {
+					t.Error("lost routing or statistics buttons")
+				}
+				_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":22}}`))
+			}))
+			defer server.Close()
+			h, chats := newTestHandler(t, server)
+			ctx := context.Background()
+			id := common.ChatID{Value: -1}
+			_, _ = chats.Save(ctx, chat.Settings{ChatID: id, Active: true, Locale: common.LocaleRU, ResultLeaderboardSize: 15})
+			_ = chats.SetNotifyEnabled(ctx, common.ScopeChat, -1, string(common.ChatVisualCards), true)
+			_ = chats.SetNotifyEnabled(ctx, common.ScopeChat, -1, string(common.ChatWidgetMotion), motion)
+			publisher := NewMatchResultPublisher(h.Client, chats, h.Texts, "")
+			publisher.Cards = &CardManager{Client: h.Client, Switches: chats, Log: slog.Default()}
+			topic, reply := int64(7), int64(13)
+			notification := common.MatchResultNotification{ChatID: -1, TopicID: &topic, ReplyToMessageID: &reply, EventID: common.NewEventID().Value.String(), EventName: "Event", FirstTeam: "A", SecondTeam: "B", Score: "2:1", Format: "BO3"}
+			for i := 0; i < 15; i++ {
+				notification.Standings = append(notification.Standings, common.StandingNotification{Rank: i + 1, DisplayName: strings.Repeat("ДлинноеИмя", 4), Points: 100 - i, PointsDelta: 3, Predictions: 40, CorrectPredictions: 20, ExactPredictions: 10})
+			}
+			payload, err := json.Marshal(notification)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := publisher.Publish(ctx, common.OutboxMessage{Type: "telegram.match-result", Payload: string(payload)}); err != nil {
+				t.Fatal(err)
+			}
+			if sent != 1 {
+				t.Fatalf("result split into %d messages", sent)
+			}
+		})
 	}
 }
