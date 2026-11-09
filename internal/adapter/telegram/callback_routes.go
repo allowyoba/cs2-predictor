@@ -45,6 +45,20 @@ func prefixed(want string) func(string) bool {
 // "guardManager" / "guardTelegramAdmin" / "guardPermission(X)" instead of a
 // differently-indented inline call repeated at ~25 call sites.
 
+func guardOddsMember(h *UpdateHandler, ctx context.Context, id common.ChatID, user common.UserID) error {
+	if h.Authorization == nil {
+		return chat.ErrAccessDenied
+	}
+	member, err := h.Authorization.IsMember(ctx, id, user)
+	if err != nil {
+		return err
+	}
+	if !member {
+		return chat.ErrAccessDenied
+	}
+	return nil
+}
+
 func guardManager(h *UpdateHandler, ctx context.Context, chatID common.ChatID, userID common.UserID) error {
 	return h.requireManager(ctx, chatID, userID)
 }
@@ -98,10 +112,10 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("odds:vote:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.oddsContest(ctx, cb, target, settings, data)
 	}},
-	{match: prefixed("stats:ob:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("stats:ob:"), guard: guardOddsMember, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.oddsPeriodRoute(ctx, target, settings, data)
 	}},
-	{match: prefixed("stats:odds:"), handle: func(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("stats:odds:"), guard: guardOddsMember, handle: func(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.oddsBoard(ctx, target, settings, data)
 	}},
 	{match: exact("menu:main"), handle: routeMenuMain},

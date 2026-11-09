@@ -126,6 +126,8 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 
 	case data == "noop":
 		err = nil
+	case data == "odds:mine":
+		err = h.personalOddsContests(ctx, target, userID, locale)
 	case data == "pstats:menu":
 		err = h.privateStatsMenu(ctx, target, userID, locale)
 	case data == "pstats:settings":

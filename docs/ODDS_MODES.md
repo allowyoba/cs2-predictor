@@ -20,8 +20,9 @@ can still open before the match. Their outbox event is created atomically with t
 `notice_message_id` prevents replay after a recorded successful send. Telegram
 send and the database receipt remain non-atomic across a crash or ambiguous timeout.
 
-Separate contests are available through **Menu → Statistics → Odds contests** in
-both Telegram and Mini App. Membership and chat scope are checked on every action;
+Separate contests are available through **Menu → Odds contests** in Mini App,
+the personal bot menu, and the group statistics menu. A native poll vote and
+manager rights are not required; each listed chat is checked for membership. Membership and chat scope are checked on every action;
 server-side vote writes recheck deadline, match status, teams, format and snapshot.
 They use virtual units only: 1000 per prediction, exact-score payout of
 1000 × decimal odds, net result = payouts minus stakes. No real-money transactions.

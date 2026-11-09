@@ -22,7 +22,10 @@ type presentation struct {
 func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale common.LocaleCode, action common.MenuAction) (common.MenuView, error) {
 	view := common.MenuView{Messages: []json.RawMessage{}}
 	ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: userID.Value, userID: userID.Value, menu: &view})
-	user := User{ID: userID.Value, FirstName: userID.String()}
+	user := User{ID: userID.Value, FirstName: userID.String(), Username: action.ActorUsername}
+	if action.ActorName != "" {
+		user.FirstName = action.ActorName
+	}
 	language := locale.Language()
 	user.LanguageCode = &language
 	if action.ChatID != nil {

@@ -13,13 +13,15 @@ import (
 )
 
 type recordingMenu struct {
-	actor common.UserID
-	calls int
-	err   error
+	actor  common.UserID
+	calls  int
+	action common.MenuAction
+	err    error
 }
 
-func (m *recordingMenu) Menu(_ context.Context, user common.UserID, _ common.LocaleCode, _ common.MenuAction) (common.MenuView, error) {
+func (m *recordingMenu) Menu(_ context.Context, user common.UserID, _ common.LocaleCode, action common.MenuAction) (common.MenuView, error) {
 	m.actor = user
+	m.action = action
 	m.calls++
 	return common.MenuView{Messages: []json.RawMessage{json.RawMessage(`{"text":"menu"}`)}}, m.err
 }
@@ -32,6 +34,7 @@ func TestMiniAppMenuRequiresSignedUserAndCannotChooseAnActor(t *testing.T) {
 	}{
 		{"unsigned", "", common.MenuAction{}, http.StatusUnauthorized, 0},
 		{"signed", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), common.MenuAction{Callback: "pstats:settings"}, http.StatusOK, 1},
+		{"forged profile", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), map[string]any{"ActorName": "Forged", "callback": "odds:mine"}, http.StatusBadRequest, 0},
 		{"forged actor", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), map[string]any{"user_id": 99, "callback": "pstats:settings"}, http.StatusBadRequest, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -41,6 +44,9 @@ func TestMiniAppMenuRequiresSignedUserAndCannotChooseAnActor(t *testing.T) {
 			h.ServeHTTP(w, settingsRequest(t, http.MethodPost, "/api/miniapp/v1/me/menu", tc.token, tc.body))
 			if w.Code != tc.status || menu.calls != tc.calls {
 				t.Fatalf("status=%d calls=%d body=%s", w.Code, menu.calls, w.Body)
+			}
+			if menu.calls > 0 && menu.action.ActorName != "Member" {
+				t.Fatalf("verified profile missing: %+v", menu.action)
 			}
 			if menu.calls > 0 && menu.actor.Value != 42 {
 				t.Fatalf("actor=%v", menu.actor)
