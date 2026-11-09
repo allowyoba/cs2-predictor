@@ -178,7 +178,15 @@ func (h *UpdateHandler) chatPreferenceCategoryMenu(ctx context.Context, target r
 		return err
 	}
 	rows := [][]InlineButton{}
+	mediaRows, err := h.pollMediaRows(ctx, id, locale, category)
+	if err != nil {
+		return err
+	}
+	rows = append(rows, mediaRows...)
 	for _, kind := range common.ChatNotificationKinds {
+		if kind == common.ChatPollMedia && len(mediaRows) > 0 {
+			continue
+		}
 		if common.PreferenceCategory(common.ScopeChat, string(kind)) == category {
 			rows = append(rows, h.switchRow(locale, chatNotifyLabelKey(kind), "settings:notify:"+string(kind), common.ChatNotificationEnabled(prefs, kind)))
 		}
@@ -309,3 +317,51 @@ var preferenceHints = map[string]string{
 }
 
 func preferenceHintKey(category string) string { return preferenceHints[category] }
+
+func pollMediaLabel(mode string) string {
+	switch mode {
+	case "PHOTO":
+		return "notify.media.photo"
+	case "ANIMATION":
+		return "notify.media.animation"
+	default:
+		return "notify.media.none"
+	}
+}
+func (h *UpdateHandler) setPollMedia(ctx context.Context, target replyTarget, id common.ChatID, locale common.LocaleCode, mode string) error {
+	store, ok := h.Chats.(interface {
+		SetPollMediaMode(context.Context, common.ChatID, string) error
+	})
+	if !ok {
+		return newValidationError("media settings unavailable")
+	}
+	if mode != "NONE" && mode != "PHOTO" && mode != "ANIMATION" {
+		return newValidationError("invalid media mode")
+	}
+	if err := store.SetPollMediaMode(ctx, id, mode); err != nil {
+		return err
+	}
+	return h.chatPreferenceCategoryMenu(ctx, target, id, locale, "polls")
+}
+
+func (h *UpdateHandler) pollMediaRows(ctx context.Context, id common.ChatID, locale common.LocaleCode, category string) ([][]InlineButton, error) {
+	rows := [][]InlineButton{}
+	if category == "polls" {
+		if modes, ok := h.Chats.(interface {
+			PollMediaMode(context.Context, common.ChatID) (string, error)
+		}); ok {
+			mode, err := modes.PollMediaMode(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			for _, value := range []string{"NONE", "PHOTO", "ANIMATION"} {
+				label := h.Texts.Get(pollMediaLabel(value), locale)
+				if value == mode {
+					label = "✅ " + label
+				}
+				rows = append(rows, []InlineButton{button(label, "settings:pollmedia:"+value)})
+			}
+		}
+	}
+	return rows, nil
+}

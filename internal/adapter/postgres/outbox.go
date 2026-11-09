@@ -43,7 +43,7 @@ func (o *Outbox) Pending(ctx context.Context, limit int) ([]common.OutboxMessage
 	rows, err := executor(ctx, o.pool).Query(ctx,
 		`SELECT id, event_type, payload::text, occurred_at, attempts FROM outbox_event
 		 WHERE published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()
-		 ORDER BY CASE WHEN event_type='telegram.ai-forecast' THEN 0 ELSE 1 END,occurred_at LIMIT $2`, common.OutboxMaxAttempts, limit)
+		 ORDER BY occurred_at LIMIT $2`, common.OutboxMaxAttempts, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +149,6 @@ func (o *Outbox) discardInactiveChats(ctx context.Context) error {
 	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event o SET discarded_at = now()
  FROM telegram_chat c WHERE c.active = false AND c.id < 0 AND o.payload->>'chatId' = c.id::text
  AND o.published_at IS NULL AND o.discarded_at IS NULL AND o.event_type LIKE 'telegram.%'
- AND o.event_type IN ('telegram.ai-forecast','telegram.poll-gif','telegram.poll-stream','telegram.match-result','telegram.event-finished','telegram.monthly-digest','telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed','telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone')`)
+ AND o.event_type IN ('telegram.ai-forecast','telegram.poll-gif','telegram.poll-stream','telegram.poll-pin','telegram.poll-unpin','telegram.match-result','telegram.event-finished','telegram.monthly-digest','telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed','telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone')`)
 	return err
 }

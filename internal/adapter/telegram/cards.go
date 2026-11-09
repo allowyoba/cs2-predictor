@@ -25,6 +25,7 @@ type CardLogos interface {
 	FindLogo(context.Context, common.TeamID, enrichment.Source) (*enrichment.TeamLogo, error)
 }
 type CardManager struct {
+	Files    MediaFiles
 	Client   *Client
 	Switches common.NotifySwitchboard
 	Logos    CardLogos
@@ -94,26 +95,43 @@ func (m *CardManager) sendMedia(ctx context.Context, media matchcard.Media, capt
 	if media.MIME == "image/gif" {
 		method, field = "sendAnimation", "animation"
 	}
-	fields := map[string]any{"chat_id": payload["chat_id"], field: inputFile{Name: media.Filename, Data: media.Data}, "caption": caption, "parse_mode": "HTML"}
+	key, file := m.mediaFile(ctx, media, field)
+	var value any = inputFile{Name: media.Filename, Data: media.Data}
+	if file != "" {
+		value = file
+	}
+	fields := map[string]any{"chat_id": payload["chat_id"], field: value, "caption": caption, "parse_mode": "HTML"}
 	if rich, ok := ctx.Value(richKey{}).(map[string]any); ok {
 		if blocks, ok := rich["blocks"].([]any); ok && len(blocks) > 0 {
-			block := map[string]any{"type": field, field: map[string]any{"type": field, "media": "attach://card_media"}}
+			reference := "attach://card_media"
+			if file != "" {
+				reference = file
+			}
+			block := map[string]any{"type": field, field: map[string]any{"type": field, "media": reference}}
 			richBlocks := append([]any{block}, blocks...)
 			fields = map[string]any{"chat_id": payload["chat_id"], "card_media": inputFile{Name: media.Filename, Data: media.Data}, "rich_message": map[string]any{"blocks": richBlocks}}
+			if file != "" {
+				delete(fields, "card_media")
+			}
 			method = "sendRichMessage"
 		}
 	}
-	for _, key := range []string{"message_thread_id", "reply_parameters", "reply_markup", "disable_notification", "protect_content"} {
-		if value, ok := payload[key]; ok && value != nil {
-			fields[key] = value
-		}
-	}
+	copyCardContext(fields, payload)
 	raw, err := m.Client.Call(context.WithValue(ctx, cardIntentKey{}, (*cardIntent)(nil)), method, fields)
 	if err != nil {
 		var api *APIError
 		if errors.As(err, &api) && mediaRefused(api) {
+			if file != "" {
+				if m.Files != nil {
+					_ = m.Files.SaveMediaFile(ctx, key, m.botID(), field, "")
+				}
+				return m.sendMedia(context.WithValue(ctx, skipMediaCache{}, true), media, caption, payload)
+			}
 			return nil, false, nil
 		}
+	}
+	if err == nil {
+		m.rememberMedia(ctx, key, field, raw)
 	}
 	return raw, true, err
 }
@@ -240,4 +258,12 @@ var cardTags = regexp.MustCompile(`<[^>]*>`)
 
 func plainCardText(text string) string {
 	return strings.TrimSpace(html.UnescapeString(cardTags.ReplaceAllString(text, "")))
+}
+
+func copyCardContext(fields, payload map[string]any) {
+	for _, key := range []string{"message_thread_id", "reply_parameters", "reply_markup", "disable_notification", "protect_content"} {
+		if value, ok := payload[key]; ok && value != nil {
+			fields[key] = value
+		}
+	}
 }

@@ -22,10 +22,13 @@ func NewSubscriptionRepository(pool *pgxpool.Pool) *SubscriptionRepository {
 
 // Subscribe is a full upsert — re-subscribing overwrites subscribed_at too.
 func (r *SubscriptionRepository) Subscribe(ctx context.Context, s subscription.EventSubscription) (subscription.EventSubscription, error) {
+	if s.Origin == "" {
+		s.Origin = "MANUAL"
+	}
 	_, err := executor(ctx, r.pool).Exec(ctx,
-		`INSERT INTO event_subscription(chat_id, event_id, subscribed_at, active) VALUES ($1, $2, $3, true)
-		 ON CONFLICT (chat_id, event_id) DO UPDATE SET subscribed_at = excluded.subscribed_at, active = true`,
-		s.ChatID.Value, s.EventID.Value, s.SubscribedAt)
+		`INSERT INTO event_subscription(chat_id, event_id, subscribed_at, active,origin) VALUES ($1, $2, $3, true,COALESCE(NULLIF($4,''),'MANUAL'))
+		 ON CONFLICT (chat_id, event_id) DO UPDATE SET subscribed_at = excluded.subscribed_at, active = true,origin=excluded.origin`,
+		s.ChatID.Value, s.EventID.Value, s.SubscribedAt, s.Origin)
 	s.Active = true
 	return s, err
 }
@@ -81,7 +84,7 @@ func (r *SubscriptionRepository) ActiveEventIDs(ctx context.Context) ([]common.E
 
 func (r *SubscriptionRepository) Subscriptions(ctx context.Context, chatID common.ChatID) ([]subscription.EventSubscription, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT s.chat_id, s.event_id, s.subscribed_at, s.active
+		`SELECT s.chat_id, s.event_id, s.subscribed_at, s.active,s.origin
 		   FROM event_subscription s
 		   JOIN tournament_event e ON e.id = s.event_id
 		  WHERE s.chat_id = $1
@@ -98,7 +101,7 @@ func (r *SubscriptionRepository) Subscriptions(ctx context.Context, chatID commo
 		var s subscription.EventSubscription
 		var chatVal int64
 		var eventVal [16]byte
-		if err := rows.Scan(&chatVal, &eventVal, &s.SubscribedAt, &s.Active); err != nil {
+		if err := rows.Scan(&chatVal, &eventVal, &s.SubscribedAt, &s.Active, &s.Origin); err != nil {
 			return nil, err
 		}
 		s.ChatID = common.ChatID{Value: chatVal}

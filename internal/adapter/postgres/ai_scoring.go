@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
@@ -99,7 +98,7 @@ func (r *ScoringRepository) AIForecasts(ctx context.Context, ids []common.PollID
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT p.id,f.model,
  CASE WHEN t1.team_id=f.first_team_id THEN f.first_score::text||':'||f.second_score::text ELSE f.second_score::text||':'||f.first_score::text END,
- f.answer FROM ai_poll_entry x JOIN ai_prediction f ON f.match_id=x.match_id JOIN match_poll p ON p.id=x.poll_id
+ f.confidence,f.reason,f.reason_en,COALESCE((SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='FACT'),'{}'::text[]),COALESCE((SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='MISSING'),'{}'::text[]) FROM ai_poll_entry x JOIN ai_prediction f ON f.match_id=x.match_id JOIN match_poll p ON p.id=x.poll_id
  JOIN esport_match m ON m.id=x.match_id
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
  WHERE p.id=ANY($1) AND p.status<>'CANCELLED' AND m.status NOT IN ('CANCELLED','FORFEIT')
@@ -114,11 +113,7 @@ func (r *ScoringRepository) AIForecasts(ctx context.Context, ids []common.PollID
 	for rows.Next() {
 		var id common.PollID
 		var f common.AIForecast
-		var answer json.RawMessage
-		if err := rows.Scan(&id.Value, &f.Model, &f.Score, &answer); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(answer, &f); err != nil {
+		if err := rows.Scan(&id.Value, &f.Model, &f.Score, &f.Confidence, &f.Reason, &f.ReasonEN, &f.Facts, &f.Missing); err != nil {
 			return nil, err
 		}
 		found[id] = &f

@@ -128,3 +128,11 @@ func (r *RetentionRepository) DeleteExpiredProviderState(ctx context.Context, no
  SELECT (SELECT count(*) FROM expired)+(SELECT count(*) FROM old_budget)`, now).Scan(&removed)
 	return removed, err
 }
+
+func (r *RetentionRepository) DeleteUnusedMedia(ctx context.Context) error {
+	if err := NewRenderedCards(r.pool).DeleteUnused(ctx); err != nil {
+		return err
+	}
+	_, err := executor(ctx, r.pool).Exec(ctx, `DELETE FROM telegram_media_file WHERE last_used_at<now()-interval '90 days'; DELETE FROM telegram_delivery_receipt WHERE created_at<now()-interval '90 days'`)
+	return err
+}

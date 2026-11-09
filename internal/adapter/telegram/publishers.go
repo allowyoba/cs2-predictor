@@ -372,6 +372,13 @@ func (p *TargetCrossSellPublisher) Publish(ctx context.Context, message common.O
 // MatchResultPublisher publishes the "telegram.match-result" outbox event
 // type.
 type MatchResultPublisher struct {
+	PinQueue interface {
+		QueueUnpin(context.Context, int64, *int64) error
+	}
+	Receipts interface {
+		Delivery(context.Context, string) (json.RawMessage, error)
+		SaveDelivery(context.Context, string, json.RawMessage) error
+	}
 	Cards   *CardManager
 	Widgets *WidgetManager
 	client  *Client
@@ -434,6 +441,19 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 	if err := json.Unmarshal([]byte(message.Payload), &n); err != nil {
 		return err
 	}
+	delivered, err := p.delivered(ctx, message.ID.String())
+	if err != nil {
+		return err
+	}
+	if delivered {
+		return p.queueUnpin(ctx, n)
+	}
+	if err := p.sendResult(ctx, n); err != nil {
+		return err
+	}
+	return p.finishResult(ctx, message.ID.String(), n)
+}
+func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchResultNotification) error {
 	locale := resolveLocale(ctx, p.chats, common.ChatID{Value: n.ChatID})
 
 	if err := p.limitStandings(ctx, &n); err != nil {
@@ -515,7 +535,6 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 		return err
 	}
 
-	unpinPoll(ctx, p.client, n.ChatID, n.ReplyToMessageID)
 	return nil
 }
 
@@ -1281,4 +1300,28 @@ func (p *MatchResultPublisher) addAIForecast(locale common.LocaleCode, forecast 
 	separator := "\n\n" + p.texts.Get("result.leaderboard", locale)
 	payload["text"] = strings.Replace(text, separator, "\n\n"+"<tg-spoiler>"+explanation+"</tg-spoiler>"+separator, 1)
 	return append(blocks, richDetails(p.texts.Get("ai.name", locale), []any{richParagraph(explanation), richParagraph(escapeHTML(forecast.Model)), richParagraph(p.texts.Get("ai.result_hint", locale))}))
+}
+
+func (p *MatchResultPublisher) queueUnpin(ctx context.Context, n common.MatchResultNotification) error {
+	if p.PinQueue != nil {
+		return p.PinQueue.QueueUnpin(ctx, n.ChatID, n.ReplyToMessageID)
+	}
+	unpinPoll(ctx, p.client, n.ChatID, n.ReplyToMessageID)
+	return nil
+}
+
+func (p *MatchResultPublisher) delivered(ctx context.Context, key string) (bool, error) {
+	if p.Receipts == nil {
+		return false, nil
+	}
+	receipt, err := p.Receipts.Delivery(ctx, key)
+	return receipt != nil, err
+}
+func (p *MatchResultPublisher) finishResult(ctx context.Context, key string, n common.MatchResultNotification) error {
+	if p.Receipts != nil {
+		if err := p.Receipts.SaveDelivery(ctx, key, json.RawMessage(`{}`)); err != nil {
+			return err
+		}
+	}
+	return p.queueUnpin(ctx, n)
 }
