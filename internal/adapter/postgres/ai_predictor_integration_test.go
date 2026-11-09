@@ -282,6 +282,16 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if err != nil || states[savedPolls[0].ID].Status != "SAVED" {
 		t.Fatalf("saved AI state: %+v %v", states, err)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE esport_match SET series_size=5 WHERE id=$1`, matches[0].ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := stats.AIStates(ctx, user, []common.PollID{savedPolls[0].ID})
+	if err != nil || changed[savedPolls[0].ID].Status != "STALE" {
+		t.Fatalf("changed fixture must invalidate AI state: %+v %v", changed, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE esport_match SET series_size=3 WHERE id=$1`, matches[0].ID.Value); err != nil {
+		t.Fatal(err)
+	}
 	c, err := stats.AIComparisons(ctx, chatID, scoring.AllTime())
 	if err != nil {
 		t.Fatal(err)
