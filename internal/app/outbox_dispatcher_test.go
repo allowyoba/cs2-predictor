@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -211,5 +213,61 @@ func TestOutboxDispatcherDiscardsUnavailableDestinationWithoutReportingDelivery(
 	dispatcher.Dispatch(context.Background())
 	if len(outbox.discarded) != 1 || len(outbox.failed) != 0 || len(outbox.published) != 0 {
 		t.Fatalf("wrong terminal state: %+v", outbox)
+	}
+}
+
+type groupedOutbox struct {
+	common.Outbox
+	messages []common.OutboxMessage
+}
+
+func (o *groupedOutbox) Pending(context.Context, int) ([]common.OutboxMessage, error) {
+	return o.messages, nil
+}
+func (o *groupedOutbox) Published(context.Context, uuid.UUID, time.Time) error      { return nil }
+func (o *groupedOutbox) Failed(context.Context, uuid.UUID, time.Time, string) error { return nil }
+
+type groupedPublisher struct {
+	fast  chan struct{}
+	order []int
+	mu    sync.Mutex
+}
+
+func (p *groupedPublisher) Supports(string) bool { return true }
+func (p *groupedPublisher) Publish(ctx context.Context, m common.OutboxMessage) error {
+	var payload struct {
+		ChatID   int `json:"chatId"`
+		Sequence int `json:"sequence"`
+	}
+	if err := json.Unmarshal([]byte(m.Payload), &payload); err != nil {
+		return err
+	}
+	if payload.ChatID == 2 {
+		close(p.fast)
+		return nil
+	}
+	select {
+	case <-p.fast:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	p.mu.Lock()
+	p.order = append(p.order, payload.Sequence)
+	p.mu.Unlock()
+	return nil
+}
+func TestOutboxKeepsChatOrderWithoutBlockingOtherChats(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	p := &groupedPublisher{fast: make(chan struct{})}
+	outbox := &groupedOutbox{messages: []common.OutboxMessage{
+		{ID: uuid.New(), Payload: `{"chatId":1,"sequence":1}`},
+		{ID: uuid.New(), Payload: `{"chatId":1,"sequence":2}`},
+		{ID: uuid.New(), Payload: `{"chatId":2,"sequence":1}`},
+	}}
+	d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{p}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+	d.Dispatch(ctx)
+	if len(p.order) != 2 || p.order[0] != 1 || p.order[1] != 2 {
+		t.Fatalf("chat ordering lost or blocked: %v", p.order)
 	}
 }

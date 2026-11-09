@@ -26,6 +26,7 @@ type MiniAppActive interface {
 }
 
 type activeEntryDTO struct {
+	AIState    *common.AIState    `json:"ai_state,omitempty"`
 	AI         *common.AIForecast `json:"ai,omitempty"`
 	VotingOpen bool               `json:"voting_open"`
 	PollURL    string             `json:"poll_url,omitempty"`
@@ -98,12 +99,31 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 			return
 		}
 		body := activeDTO{Entries: make([]activeEntryDTO, 0, len(rows))}
+		states := map[common.PollID]common.AIState{}
+		if reader, ok := active.(interface {
+			AIStates(context.Context, common.UserID, []common.PollID) (map[common.PollID]common.AIState, error)
+		}); ok {
+			ids := make([]common.PollID, len(rows))
+			for i, row := range rows {
+				ids[i] = row.PollID
+			}
+			var err error
+			states, err = reader.AIStates(r.Context(), user.ID, ids)
+			if err != nil && deps.Log != nil {
+				deps.Log.Warn("AI status unavailable", "error", err)
+			}
+		}
 		forecasts := activeForecasts(r.Context(), active, rows, deps)
 		for _, row := range rows {
 			if !selected.keepsActive(row) {
 				continue
 			}
-			body.Entries = append(body.Entries, activeEntryDTO{
+			state, hasState := states[row.PollID]
+			var statePtr *common.AIState
+			if hasState {
+				statePtr = &state
+			}
+			body.Entries = append(body.Entries, activeEntryDTO{AIState: statePtr,
 				AI: forecasts[row.PollID], Game: string(row.Game), Event: row.EventName, Chat: row.ChatTitle,
 				First: row.FirstTeamName, Second: row.SecondTeamName,
 				Predicted: row.PredictedScore.String(), StartsAt: row.ScheduledAt,

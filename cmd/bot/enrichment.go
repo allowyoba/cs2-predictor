@@ -73,6 +73,7 @@ func buildEnrichment(
 
 	if cfg.ValveVRSEnabled {
 		sync := &app.RankingSync{Metrics: metrics,
+			Channel: "VALVE_GITHUB", ChannelState: repo,
 			Source: enrichment.SourceValveVRS, Provider: valvevrs.NewProvider(valvevrs.DefaultConfig(), httpClient),
 			Teams: repo, Rankings: repo, Identity: repo, State: state, Snapshots: repo, TeamLogos: repo,
 			Lock: lock, Log: log,
@@ -103,6 +104,7 @@ func buildEnrichment(
 				provider.PeriodStart = gate.PeriodStart
 			}
 			return &app.RankingSync{Metrics: metrics,
+				Channel: "APIFY", ChannelState: repo,
 				Source: source, Provider: provider,
 				Catalog: repo, Rosters: repo,
 				Teams: repo, Rankings: repo, Identity: repo, State: state, Snapshots: repo, TeamLogos: repo,
@@ -113,6 +115,7 @@ func buildEnrichment(
 		hltvSync := newSync(enrichment.SourceHLTV, apifyhltv.DefaultConfig(cfg.HLTVAPIToken), "")
 		vrsApifySync := newSync(enrichment.SourceValveVRS, apifyhltv.DefaultValveConfig(cfg.HLTVAPIToken), "cs2predictor:ranking-sync:VALVE_VRS_APIFY")
 		if cfg.ValveVRSEnabled {
+			vrsApifySync.FallbackChannel = "VALVE_GITHUB"
 			vrsApifySync.Fallback = valvevrs.NewProvider(valvevrs.DefaultConfig(), httpClient)
 		}
 		b.Jobs = append(b.Jobs,

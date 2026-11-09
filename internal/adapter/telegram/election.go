@@ -174,6 +174,15 @@ func (g *ElectionGateway) electionMedia(ctx context.Context, b election.Ballot, 
 	if err != nil {
 		return err
 	}
+	if modes, ok := g.Cards.Switches.(interface {
+		PollMediaMode(context.Context, common.ChatID) (string, error)
+	}); ok {
+		mode, err := modes.PollMediaMode(ctx, common.ChatID{Value: b.ChatID})
+		if err != nil {
+			return err
+		}
+		motion = mode == "ANIMATION"
+	}
 	locale := resolveLocale(ctx, g.Chats, common.ChatID{Value: b.ChatID})
 	media, err := matchcard.DefaultRenderer.Render(ctx, electionCard(b, locale), motion)
 	if err != nil {

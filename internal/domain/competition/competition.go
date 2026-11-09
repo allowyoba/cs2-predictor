@@ -367,3 +367,25 @@ func (m Match) ParticipantsKnown() bool {
 func (m Match) ShouldCancelPrediction() bool {
 	return m.Status == MatchCancelled || m.Status == MatchForfeit
 }
+
+// InTeamOrder preserves immutable poll sides when a provider reverses a fixture.
+func (m Match) InTeamOrder(first, second common.TeamID) (Match, bool) {
+	if m.FirstTeam == nil || m.SecondTeam == nil {
+		return m, false
+	}
+	if m.FirstTeam.ID == first && m.SecondTeam.ID == second {
+		return m, true
+	}
+	if m.FirstTeam.ID != second || m.SecondTeam.ID != first {
+		return m, false
+	}
+	m.FirstTeam, m.SecondTeam = m.SecondTeam, m.FirstTeam
+	if m.Score != nil {
+		m.Score = &MatchScore{First: m.Score.Second, Second: m.Score.First}
+	}
+	m.Maps = append([]MapScore(nil), m.Maps...)
+	for i := range m.Maps {
+		m.Maps[i].First, m.Maps[i].Second = m.Maps[i].Second, m.Maps[i].First
+	}
+	return m, true
+}

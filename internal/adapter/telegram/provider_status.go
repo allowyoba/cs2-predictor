@@ -145,6 +145,17 @@ func (h *UpdateHandler) enrichmentRow(locale common.LocaleCode, source enrichmen
 
 	icon := providerStatusIcon(severity == severityOK, severity == severityUnknown)
 	lines := []string{icon + " " + bold(providerName(source))}
+	for _, channel := range st.Channels {
+		mark := "🟢"
+		if channel.Failures > 0 {
+			mark = "🔴"
+		}
+		label := channel.Channel
+		if label == st.ActiveChannel {
+			label += " ✓"
+		}
+		lines = append(lines, mark+" "+escapeHTML(label)+" · "+h.age(locale, now, channel.LastSuccessAt))
+	}
 	lines = append(lines, h.Texts.Get("providers.last_success", locale)+": "+h.age(locale, now, st.LastSuccessAt))
 	if haveExpected && expected > 0 {
 		line := h.Texts.Get("providers.expected", locale, humanAge(h.Texts, locale, expected))

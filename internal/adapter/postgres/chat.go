@@ -520,6 +520,14 @@ var _ common.NotifySwitchboard = (*ChatRepository)(nil)
 // chat or a person the bot has never stored a preference for gets the
 // default without anything having to seed one.
 func (r *ChatRepository) NotifyEnabled(ctx context.Context, scope common.NotifyScope, subject int64, kind string) (bool, error) {
+	if scope == common.ScopeChat && (kind == string(common.ChatPollMedia) || kind == string(common.ChatPollMP4)) {
+		var enabled bool
+		err := executor(ctx, r.pool).QueryRow(ctx, `SELECT CASE WHEN $2='poll_media' THEN mode<>'NONE' ELSE delivery='URL' END FROM chat_poll_media WHERE chat_id=$1`, subject, kind).Scan(&enabled)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return enabled, err
+	}
 	var on bool
 	err := executor(ctx, r.pool).QueryRow(ctx,
 		`SELECT enabled FROM notification_preference WHERE scope = $1 AND subject_id = $2 AND kind = $3`,
@@ -534,7 +542,9 @@ func (r *ChatRepository) NotifyEnabled(ctx context.Context, scope common.NotifyS
 // settings screen to render in one read.
 func (r *ChatRepository) NotifySettings(ctx context.Context, scope common.NotifyScope, subject int64) (map[string]bool, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT kind, enabled FROM notification_preference WHERE scope = $1 AND subject_id = $2`,
+		`SELECT kind, enabled FROM notification_preference WHERE scope = $1 AND subject_id = $2
+ UNION ALL SELECT 'poll_media',mode<>'NONE' FROM chat_poll_media WHERE $1='chat' AND chat_id=$2
+ UNION ALL SELECT 'poll_mp4',delivery='URL' FROM chat_poll_media WHERE $1='chat' AND chat_id=$2`,
 		string(scope), subject)
 	if err != nil {
 		return nil, err
@@ -556,6 +566,29 @@ func (r *ChatRepository) NotifySettings(ctx context.Context, scope common.Notify
 // nothing has to exist in telegram_chat or telegram_user first — an
 // operator chat id from configuration never will.
 func (r *ChatRepository) SetNotifyEnabled(ctx context.Context, scope common.NotifyScope, subject int64, kind string, on bool) error {
+	if scope == common.ScopeChat && kind == string(common.ChatPollMedia) {
+		mode := "NONE"
+		if on {
+			mode = "PHOTO"
+			motion, err := r.NotifyEnabled(ctx, scope, subject, string(common.ChatWidgetMotion))
+			if err != nil {
+				return err
+			}
+			if motion {
+				mode = "ANIMATION"
+			}
+		}
+		return r.SetPollMediaMode(ctx, common.ChatID{Value: subject}, mode)
+	}
+	if scope == common.ScopeChat && kind == string(common.ChatPollMP4) {
+		delivery := "UPLOAD"
+		if on {
+			delivery = "URL"
+		}
+		_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO chat_poll_media(chat_id,delivery) VALUES($1,$2) ON CONFLICT(chat_id) DO UPDATE SET delivery=excluded.delivery`, subject, delivery)
+		return err
+	}
+
 	_, err := executor(ctx, r.pool).Exec(ctx,
 		`INSERT INTO notification_preference (scope, subject_id, kind, enabled) VALUES ($1, $2, $3, $4)
 		 ON CONFLICT (scope, subject_id, kind)

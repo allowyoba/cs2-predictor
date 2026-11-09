@@ -21,7 +21,7 @@ func (r *RenderedCards) LoadOrRender(ctx context.Context, key string, render fun
 		if _, err := db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 82))`, key); err != nil {
 			return err
 		}
-		err := db.QueryRow(ctx, `SELECT data,mime,filename FROM rendered_card WHERE cache_key=$1`, key).Scan(&media.Data, &media.MIME, &media.Filename)
+		err := db.QueryRow(ctx, `UPDATE rendered_card SET last_used_at=now() WHERE cache_key=$1 RETURNING data,mime,filename`, key).Scan(&media.Data, &media.MIME, &media.Filename)
 		if err == nil {
 			return nil
 		}
@@ -36,4 +36,14 @@ func (r *RenderedCards) LoadOrRender(ctx context.Context, key string, render fun
 		return err
 	})
 	return media, err
+}
+
+func (r *RenderedCards) DeleteUnused(ctx context.Context) error {
+	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		if _, err := executor(ctx, r.pool).Exec(ctx, `DELETE FROM rendered_card WHERE cache_key IN (SELECT cache_key FROM rendered_card WHERE last_used_at<now()-interval '90 days' LIMIT 500)`); err != nil {
+			return err
+		}
+		_, err := executor(ctx, r.pool).Exec(ctx, `DELETE FROM rendered_card WHERE cache_key IN (SELECT cache_key FROM (SELECT cache_key,sum(octet_length(data)) OVER(ORDER BY last_used_at DESC,cache_key) bytes FROM rendered_card) sizes WHERE bytes>536870912 LIMIT 500)`)
+		return err
+	})
 }

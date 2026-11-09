@@ -1148,6 +1148,10 @@
       el('span', null, entry.live ? t('ui.live_now') : startsAtText(entry.starts_at)));
     main.append(teams, meta);
     if (entry.ai) main.append(aiForecastDetails(entry.ai));
+    else if (entry.ai_state && entry.ai_state.status !== 'DISABLED') {
+      const stateKeys = {SAVED:'ui.ai_saved',REQUESTED:'ui.ai_requested',FAILED:'ui.ai_failed',STALE:'ui.ai_stale',INTERRUPTED:'ui.ai_interrupted',INSUFFICIENT:'ui.ai_insufficient',WAITING:'ui.ai_waiting',UNAVAILABLE:'ui.ai_unavailable',QUOTA:'ui.ai_quota',PENDING:'ui.ai_pending'};
+      main.append(el('p', 'field-hint', t(stateKeys[entry.ai_state.status] || 'ui.ai_unavailable')));
+    }
 
     const side = el('div', 'match-result pending');
     side.append(el('strong', null, entry.predicted), el('span', null, t('ui.your_prediction')));
@@ -1630,7 +1634,26 @@
       const chats = data.chats || [];
       chatsRoot.replaceChildren(...chats.map(resultsChatRow));
       if (!chats.length) chatsRoot.replaceChildren(emptyLine(t('ui.no_predictions_in_any_chat_during_this_period_yet')));
+      if (data.ai_quality?.groups?.length) chatsRoot.append(aiQualityDetails(data.ai_quality));
     }
+  }
+
+  function aiQualityDetails(quality) {
+    const details = el('details', 'menu-details');
+    details.append(el('summary', null, t('ui.ai_quality')));
+    const sample = quality.groups.reduce((total, group) => total + group.predictions, 0);
+    details.append(el('p', 'field-hint', t('ui.ai_quality_sample', sample)));
+    if (sample < 20) details.append(el('p', 'field-hint', t('ui.ai_quality_small')));
+    for (const group of quality.groups) {
+      const accuracy = Math.round(group.correct * 100 / group.predictions);
+      const exact = Math.round(group.exact * 100 / group.predictions);
+      details.append(el('p', null, `${gameLabel(group.game)} · ${group.format} · n=${group.predictions}`),
+        el('p', 'field-hint', t('ui.ai_quality_rates', accuracy, exact, group.points)));
+    }
+    for (const bin of quality.confidence || []) {
+      details.append(el('p', 'field-hint', t('ui.ai_quality_bin', bin.from, bin.to, bin.count, Math.round(bin.exact * 100 / bin.count))));
+    }
+    return details;
   }
 
   function aiComparisonText(comparison) {
@@ -2444,6 +2467,45 @@
       settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'), controls, prefix + ':' + category, false));
   }
 
+  function pollMediaSetting(chat, patch) {
+    const box = el('div', 'poll-media-setting');
+    const label = el('label', null, t('ui.poll_card_mode'));
+    const select = el('select');
+    select.id = 'poll-card-mode-' + chat.id; label.htmlFor = select.id;
+    const keys = {NONE:'ui.media_none',PHOTO:'ui.media_photo',ANIMATION:'ui.media_animation'};
+    const enabled = chat.notify?.find((entry) => entry.kind === 'poll_media')?.on;
+    const motion = chat.notify?.find((entry) => entry.kind === 'widget_motion')?.on;
+    const current = chat.poll_media_mode || (enabled ? (motion ? 'ANIMATION' : 'PHOTO') : 'NONE');
+    for (const mode of ['NONE','PHOTO','ANIMATION']) {
+      const option = el('option', null, t(keys[mode])); option.value = mode; option.selected = mode === current; select.append(option);
+    }
+    const preview = el('div', 'menu-details');
+    preview.setAttribute('aria-live', 'polite');
+    const apply = el('button', 'wide-link', t('ui.apply_media'));
+    const render = () => {
+      preview.replaceChildren(el('strong', null, t('ui.preview_poll')),
+        el('p', null, 'Team A · VS · Team B'), el('p', 'field-hint', t(keys[select.value])),
+        el('p', 'field-hint', t('ui.media_preview_hint')));
+      if (chat.preview_match_id && select.value !== 'NONE') {
+        const card = el('img', 'poll-media-preview');
+        card.alt = t('ui.preview_poll');
+        const params = new URLSearchParams({tz:chat.timezone || 'Europe/Moscow',lang:chat.locale === 'EN' ? 'en' : 'ru',motion:select.value === 'ANIMATION' ? '1' : '0'});
+        card.src = '/api/miniapp/v1/matches/' + encodeURIComponent(chat.preview_match_id) + '/card?' + params;
+        card.addEventListener('error', () => card.remove());
+        preview.prepend(card);
+      }
+      apply.disabled = select.value === current;
+    };
+    select.addEventListener('change', render);
+    apply.addEventListener('click', async () => {
+      apply.disabled = true; select.disabled = true;
+      try { await patch({poll_media_mode: select.value}); announce('ui.saved'); }
+      catch (error) { settingsSaveError(box, error); apply.disabled = false; }
+      finally { select.disabled = false; }
+    });
+    render(); box.append(label, select, preview, apply); return box;
+  }
+
   function chatSettingsCard(chat) {
     const card = el('article', 'settings-card');
     card.dataset.owner = 'chat-' + chat.id;
@@ -2499,7 +2561,7 @@
     if (hasCS2(chat)) advanced.unshift(choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'), () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }), t('ui.other_games_always_use_the_match_provider')));
     card.append(
       settingsSection(t('ui.game_settings'), [topTier, ...gameControls], chat.id + ':games', false),
-      settingsSection(t('ui.poll_settings'), [publication, leaderboard, ...(grouped.get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
+      settingsSection(t('ui.poll_settings'), [publication, leaderboard, pollMediaSetting(chat, patch), ...(groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'poll_media'), (entry, on) => patch({notify:{kind:entry.kind,on}})).get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
       categorySection('ai'),
       settingsSection(t('ui.notification_settings'), [presets,
         categorySection('matches'), categorySection('tournaments'), categorySection('standings', [yearPreview]),

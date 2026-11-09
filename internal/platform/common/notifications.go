@@ -158,3 +158,15 @@ func ChatNotificationEnabled(prefs map[string]bool, kind ChatNotificationKind) b
 	}
 	return kind == ChatPlayerYear
 }
+
+type SubscriptionOverview struct {
+	Origin    string
+	NextMatch string
+	Polls     []SubscriptionPoll
+}
+type SubscriptionPoll struct {
+	First     string
+	Second    string
+	MessageID int64
+	TopicID   *int64
+}

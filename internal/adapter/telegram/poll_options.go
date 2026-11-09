@@ -9,44 +9,40 @@ import (
 	"time"
 
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/platform/common"
+	"cs2predictor/internal/platform/matchcard"
 )
 
 func (g *PollGateway) pollOptions(ctx context.Context, poll prediction.Poll, payload map[string]any) error {
+	return g.pollOptionsForMatch(ctx, poll, payload, nil, nil)
+}
+func (g *PollGateway) pollOptionsForMatch(ctx context.Context, poll prediction.Poll, payload map[string]any, match *competition.Match, event *competition.Event) error {
 	switches, ok := g.chats.(common.NotifySwitchboard)
 	if !ok {
 		return nil
 	}
-	hidden, err := switches.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatHidePollResults))
+	prefs, err := switches.NotifySettings(ctx, common.ScopeChat, poll.ChatID.Value)
 	if err != nil {
 		return err
 	}
-	media, err := switches.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatPollMedia))
-	if err != nil {
-		return err
-	}
-	if hidden {
+	if prefs[string(common.ChatHidePollResults)] {
 		payload["hide_results_until_closes"] = true
 	}
-	if media && strings.TrimSpace(g.MediaBaseURL) != "" {
-		zone := chat.DefaultTimezone
-		locale := common.LocaleRU
-		if settings, err := g.chats.Find(ctx, poll.ChatID); err != nil {
-			return err
-		} else if settings != nil {
-			zone = settings.Timezone
-			locale = settings.Locale
-		}
-		motion, err := switches.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatWidgetMotion))
+	media := prefs[string(common.ChatPollMedia)]
+	if media {
+		settings, motion, err := g.pollPresentation(ctx, poll.ChatID, prefs)
 		if err != nil {
 			return err
+		}
+		zone, locale := settings.Timezone, settings.Locale
+		nativeURL := prefs[string(common.ChatPollMP4)]
+		if g.Cards != nil && match != nil && event != nil && !nativeURL {
+			scene := matchcard.MatchScene(*match, *event, chat.ZoneOrDefault(zone), locale.Language() == "en", g.Cards.logo(ctx, match.FirstTeam.ID.Value.String()), g.Cards.logo(ctx, match.SecondTeam.ID.Value.String()))
+			return g.attachLocalPollMedia(ctx, payload, scene, motion)
 		}
 		kind := "photo"
-		nativeMP4, err := switches.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatPollMP4))
-		if err != nil {
-			return err
-		}
 		if motion {
 			kind = "animation"
 		}
@@ -54,7 +50,7 @@ func (g *PollGateway) pollOptions(ctx context.Context, poll prediction.Poll, pay
 		if err != nil {
 			return nil
 		}
-		if motion && !nativeMP4 {
+		if motion && !nativeURL {
 			kind, mediaURL = g.attachPollGIF(ctx, payload, mediaURL)
 		}
 		payload["media"] = map[string]any{"type": kind, "media": mediaURL}
@@ -93,4 +89,40 @@ func (g *PollGateway) pollGIF(ctx context.Context, mediaURL string) (inputFile, 
 		return inputFile{}, fmt.Errorf("poll card is not a valid GIF response")
 	}
 	return inputFile{Name: "poll-card.gif", Data: data}, nil
+}
+
+func (g *PollGateway) attachLocalPollMedia(ctx context.Context, payload map[string]any, scene matchcard.Scene, motion bool) error {
+	renderCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	media, err := matchcard.DefaultRenderer.Render(renderCtx, scene, motion)
+	if err != nil && motion {
+		media, err = matchcard.DefaultRenderer.Render(ctx, scene, false)
+	}
+	if err != nil {
+		g.log.WarnContext(ctx, "poll card unavailable", "error", err)
+		return nil
+	}
+	return g.Cards.attachPollMedia(ctx, payload, media)
+}
+
+func (g *PollGateway) pollPresentation(ctx context.Context, id common.ChatID, prefs map[string]bool) (chat.Settings, bool, error) {
+	settings := chat.Settings{Timezone: chat.DefaultTimezone, Locale: common.LocaleRU}
+	found, err := g.chats.Find(ctx, id)
+	if err != nil {
+		return settings, false, err
+	}
+	if found != nil {
+		settings = *found
+	}
+	motion := prefs[string(common.ChatWidgetMotion)]
+	if modes, ok := g.chats.(interface {
+		PollMediaMode(context.Context, common.ChatID) (string, error)
+	}); ok {
+		mode, err := modes.PollMediaMode(ctx, id)
+		if err != nil {
+			return settings, false, err
+		}
+		motion = mode == "ANIMATION"
+	}
+	return settings, motion, nil
 }

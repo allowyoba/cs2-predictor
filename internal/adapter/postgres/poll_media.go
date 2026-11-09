@@ -1,0 +1,38 @@
+package postgres
+
+import (
+	"context"
+	"cs2predictor/internal/platform/common"
+	"errors"
+	"fmt"
+	"github.com/jackc/pgx/v5"
+)
+
+func (r *ChatRepository) PollMediaMode(ctx context.Context, id common.ChatID) (string, error) {
+	var mode string
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT mode FROM chat_poll_media WHERE chat_id=$1`, id.Value).Scan(&mode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "NONE", nil
+	}
+	return mode, err
+}
+func (r *ChatRepository) SetPollMediaMode(ctx context.Context, id common.ChatID, mode string) error {
+	if mode != "NONE" && mode != "PHOTO" && mode != "ANIMATION" {
+		return fmt.Errorf("invalid poll media mode")
+	}
+	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO chat_poll_media(chat_id,mode) VALUES($1,$2) ON CONFLICT(chat_id) DO UPDATE SET mode=excluded.mode`, id.Value, mode)
+	return err
+}
+
+func (r *ChatRepository) PollPreviewMatch(ctx context.Context, id common.ChatID) (*common.MatchID, error) {
+	var match common.MatchID
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT m.id FROM esport_match m
+ WHERE m.status IN ('NOT_STARTED','RUNNING') AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id HAVING count(*)=2)
+ AND (EXISTS(SELECT 1 FROM match_poll p WHERE p.match_id=m.id AND p.chat_id=$1 AND p.status='OPEN')
+ OR EXISTS(SELECT 1 FROM event_subscription s WHERE s.event_id=m.event_id AND s.chat_id=$1 AND s.active))
+ ORDER BY m.scheduled_at NULLS LAST,m.id LIMIT 1`, id.Value).Scan(&match.Value)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return &match, err
+}
