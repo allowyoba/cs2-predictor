@@ -46,6 +46,18 @@ func TestReliabilityMigrationPreservesLegacyData(t *testing.T) {
 	if err != nil || mode != "ANIMATION" || delivery != "URL" || status != "SAVED" || origin != "LEGACY" || reason != "form" || confidence != 42 || len(facts) != 1 {
 		t.Fatalf("legacy data lost: %s %s %s %s %s %d %v %v", mode, delivery, status, origin, reason, confidence, facts, err)
 	}
+	// A previous image must still populate normalized fields using its original INSERT.
+	_, err = pool.Exec(ctx, `CREATE TEMP TABLE legacy_prediction AS SELECT * FROM ai_prediction;
+ DELETE FROM ai_prediction;
+ INSERT INTO ai_prediction(match_id,profile,model,first_team_id,second_team_id,first_score,second_score,series_kind,series_size,context,answer,requested_at,predicted_at)
+ SELECT match_id,profile,model,first_team_id,second_team_id,first_score,second_score,series_kind,series_size,context,answer,requested_at,predicted_at FROM legacy_prediction;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = pool.QueryRow(ctx, `SELECT reason,confidence,(SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='FACT') FROM ai_prediction f`).Scan(&reason, &confidence, &facts)
+	if err != nil || reason != "form" || confidence != 42 || len(facts) != 1 || facts[0] != "fact" {
+		t.Fatalf("legacy writer normalization: %s %d %v %v", reason, confidence, facts, err)
+	}
 	if err := pg.MigrateDownTo(ctx, sharedDSN, 82); err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ INSERT INTO ai_prediction_evidence(match_id,kind,position,value)
  SELECT f.match_id,'FACT',x.position,x.value FROM ai_prediction f CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(f.answer->'facts','[]')) WITH ORDINALITY x(value,position)
  UNION ALL
  SELECT f.match_id,'MISSING',x.position,x.value FROM ai_prediction f CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(f.answer->'missing','[]')) WITH ORDINALITY x(value,position);
-ALTER TABLE ai_prediction DROP COLUMN answer;
+-- Preserve the immutable response snapshot for audit and previous-image rollback.
 ALTER TABLE ai_prediction ADD CONSTRAINT ai_prediction_distinct_teams CHECK(first_team_id<>second_team_id);
 ALTER TABLE rendered_card ADD COLUMN last_used_at timestamptz NOT NULL DEFAULT now();
 CREATE INDEX rendered_card_last_used ON rendered_card(last_used_at);
@@ -70,7 +70,7 @@ DROP TABLE telegram_media_file;
 DROP INDEX rendered_card_last_used;
 ALTER TABLE rendered_card DROP COLUMN last_used_at;
 ALTER TABLE ai_prediction DROP CONSTRAINT ai_prediction_distinct_teams;
-ALTER TABLE ai_prediction ADD COLUMN answer jsonb;
+
 UPDATE ai_prediction SET answer=jsonb_build_object('first',first_score,'second',second_score,'confidence',confidence,'reason',reason,'reason_en',reason_en,'facts',COALESCE((SELECT jsonb_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=ai_prediction.match_id AND e.kind='FACT'),'[]'),'missing',COALESCE((SELECT jsonb_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=ai_prediction.match_id AND e.kind='MISSING'),'[]'));
 ALTER TABLE ai_prediction ALTER COLUMN answer SET NOT NULL;
 DROP TABLE ai_prediction_evidence;
