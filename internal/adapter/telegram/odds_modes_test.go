@@ -16,11 +16,12 @@ import (
 )
 
 type oddsModesStore struct {
-	policy prediction.OddsPolicy
-	poll   *prediction.Poll
-	notice *int64
-	votes  int
-	chosen int
+	policy    prediction.OddsPolicy
+	poll      *prediction.Poll
+	notice    *int64
+	votes     int
+	chosen    int
+	savedName string
 }
 
 func (s *oddsModesStore) OddsEnabled(context.Context, common.ChatID) (bool, error) {
@@ -49,6 +50,7 @@ func (s *oddsModesStore) FindPoll(context.Context, common.PollID) (*prediction.P
 func (s *oddsModesStore) SaveOddsVote(_ context.Context, _ common.ChatID, v prediction.Vote) error {
 	s.votes++
 	s.chosen = v.OptionIndex
+	s.savedName = v.DisplayName
 	return nil
 }
 func (s *oddsModesStore) OddsNoticeState(context.Context, common.PollID) (string, *int64, error) {
@@ -149,5 +151,62 @@ func TestMatchResultHonorsRankingSelection(t *testing.T) {
 				t.Fatalf("ranking %s: %s", ranking, text)
 			}
 		})
+	}
+}
+
+func (s *oddsModesStore) ActiveOddsContestsAll(context.Context) ([]prediction.Poll, error) {
+	if s.poll == nil {
+		return nil, nil
+	}
+	return []prediction.Poll{*s.poll}, nil
+}
+func TestMiniAppMemberCanChooseIndependentPredictionWithoutNativeVote(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	ctx := context.Background()
+	group := common.ChatID{Value: -100}
+	actor := common.UserID{Value: 42}
+	now := time.Now()
+	start := now.Add(2 * time.Hour)
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 1)
+	event := common.NewEventID()
+	m := competition.Match{ID: common.NewMatchID(), EventID: event, Status: competition.MatchNotStarted, ScheduledAt: &start, Format: format, FirstTeam: &competition.Team{ID: common.NewTeamID(), Name: "First"}, SecondTeam: &competition.Team{ID: common.NewTeamID(), Name: "Second"}}
+	h.Catalog = &dataCatalog{unstartedMatches: map[common.EventID][]competition.Match{event: {m}}}
+	chats.settings[group.Value] = chat.Settings{ChatID: group, Active: true, Locale: common.LocaleRU, Timezone: "UTC", Title: "Group"}
+	p := prediction.Poll{ID: common.NewPollID(), ChatID: group, MatchID: m.ID, FirstTeamID: m.FirstTeam.ID, SecondTeamID: m.SecondTeam.ID, OddsMode: prediction.OddsSeparate, Odds: &prediction.OddsSnapshot{FixtureID: "f", Bookmaker: "b", FormatKind: format.Kind, FormatSize: 1, Prices: map[string]int{"1:0": 200, "0:1": 300}}, Status: prediction.PollOpen, ClosesAt: start, Options: []prediction.Option{{Index: 0, Score: competition.MatchScore{First: 1}}, {Index: 1, Score: competition.MatchScore{Second: 1}}}}
+	store := &oddsModesStore{poll: &p}
+	h.Odds = store
+	view, err := h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{Callback: "odds:mine", ActorName: "Verified Member"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(view)
+	if !strings.Contains(string(raw), "First") {
+		t.Fatalf("member contest missing: %s", raw)
+	}
+	scoped := chatScope(group).prefix()
+	view, err = h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{Callback: scoped + "odds:play:" + p.ID.Value.String(), ActorName: "Verified Member"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = json.Marshal(view)
+	if !strings.Contains(string(raw), "First") || !strings.Contains(string(raw), "Second") {
+		t.Fatalf("contest identity missing: %s", raw)
+	}
+	action := common.MenuAction{Callback: scoped + "odds:vote:" + p.ID.Value.String() + ":1", ActorName: "Verified Member"}
+	if _, err := h.Menu(ctx, actor, common.LocaleRU, action); err != nil {
+		t.Fatal(err)
+	}
+	if store.votes != 1 || store.chosen != 1 || store.savedName != "Verified Member" {
+		t.Fatalf("vote=%+v", store)
+	}
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleLeft})
+	_, _ = h.Menu(ctx, actor, common.LocaleRU, action)
+	if store.votes != 1 {
+		t.Fatal("revoked member voted")
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("Mini App leaked screens into Telegram: %v", *calls)
 	}
 }

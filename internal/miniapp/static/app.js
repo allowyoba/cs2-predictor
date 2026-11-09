@@ -2825,6 +2825,7 @@
     window.addEventListener('resize', updateTableHints);
     document.querySelector('#appBack').addEventListener('click', goBack);
     document.querySelector('#feedbackOpen').addEventListener('click', () => { void loadMenu({ callback: 'idea:menu' }); showScreen('menu', { deeper: true }); });
+    document.querySelector('#oddsContestsOpen').addEventListener('click', () => { void loadMenu({callback:'odds:mine'}); });
     document.querySelector('#menuHome').addEventListener('click', () => { void loadMenu(); });
     syncTheme();
     try {

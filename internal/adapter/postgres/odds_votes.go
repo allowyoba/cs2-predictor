@@ -49,3 +49,7 @@ func (r *OddsRepository) FindPoll(ctx context.Context, id common.PollID) (*predi
 func (r *OddsRepository) ActiveOddsContests(ctx context.Context, id common.ChatID) ([]prediction.Poll, error) {
 	return NewPredictionRepository(r.pool).queryPolls(ctx, ` WHERE p.chat_id=$1 AND p.status='OPEN' AND p.closes_at>now() AND op.mode='SEPARATE' AND op.state='READY' AND EXISTS(SELECT 1 FROM esport_match m WHERE m.id=p.match_id AND m.status='NOT_STARTED' AND m.scheduled_at=p.closes_at) ORDER BY p.closes_at LIMIT 30`, id.Value)
 }
+
+func (r *OddsRepository) ActiveOddsContestsAll(ctx context.Context) ([]prediction.Poll, error) {
+	return NewPredictionRepository(r.pool).queryPolls(ctx, ` WHERE p.status='OPEN' AND p.closes_at>now() AND op.mode='SEPARATE' AND op.state='READY' AND EXISTS(SELECT 1 FROM telegram_chat c WHERE c.id=p.chat_id AND c.active) AND EXISTS(SELECT 1 FROM esport_match m WHERE m.id=p.match_id AND m.status='NOT_STARTED' AND m.scheduled_at=p.closes_at) ORDER BY p.closes_at`)
+}

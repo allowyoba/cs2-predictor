@@ -163,7 +163,14 @@ func (h *UpdateHandler) oddsContest(ctx context.Context, cb *CallbackQuery, targ
 		rows = append(rows, []InlineButton{button(poll.Odds.Label(o.Score), fmt.Sprintf("odds:vote:%s:%d", id.String(), o.Index))})
 	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:stats")})
-	return false, h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("odds.contest_rules", settings.Locale)), &InlineKeyboard{InlineKeyboard: rows})
+	text, err := h.oddsContestText(ctx, *poll, settings)
+	if errors.Is(err, prediction.ErrOddsContestClosed) {
+		return true, h.toast(ctx, cb.ID, h.Texts.Get("odds.contest_closed", settings.Locale))
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
 func (h *UpdateHandler) saveOddsContestChoice(ctx context.Context, cb *CallbackQuery, settings chat.Settings, poll prediction.Poll, parts []string, store oddsContestStore) (bool, error) {
@@ -241,4 +248,85 @@ func quietOddsNotice(ctx context.Context, chats chat.Repository, id common.ChatI
 		payload["disable_notification"] = true
 	}
 	return nil
+}
+
+func (h *UpdateHandler) personalOddsContests(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode) error {
+	store, ok := h.Odds.(interface {
+		ActiveOddsContestsAll(context.Context) ([]prediction.Poll, error)
+	})
+	if !ok || h.Authorization == nil {
+		return chat.ErrAccessDenied
+	}
+	polls, err := store.ActiveOddsContestsAll(ctx)
+	if err != nil {
+		return err
+	}
+	titles, err := h.oddsMemberChats(ctx, polls, user)
+	if err != nil {
+		return err
+	}
+	rows := [][]InlineButton{}
+	for _, p := range polls {
+		title, member := titles[p.ChatID]
+		if !member {
+			continue
+		}
+		m, err := h.Catalog.FindMatch(ctx, p.MatchID)
+		if err != nil {
+			return err
+		}
+		if !prediction.OddsPollMatches(p, m, h.Clock.Now()) {
+			continue
+		}
+		callback := chatScope(p.ChatID).prefix() + "odds:play:" + p.ID.Value.String()
+		rows = append(rows, []InlineButton{button(truncate(title+" · "+m.FirstTeam.Name+" — "+m.SecondTeam.Name, 45), callback)})
+		if len(rows) >= 30 {
+			break
+		}
+	}
+	text := h.Texts.Get("odds.contests", locale)
+	if len(rows) == 0 {
+		text += "\n\n" + h.Texts.Get("stats.empty", locale)
+	}
+	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:menu")})
+	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
+}
+func (h *UpdateHandler) oddsMemberChats(ctx context.Context, polls []prediction.Poll, user common.UserID) (map[common.ChatID]string, error) {
+	titles := map[common.ChatID]string{}
+	checked := map[common.ChatID]bool{}
+	for _, p := range polls {
+		if checked[p.ChatID] {
+			continue
+		}
+		checked[p.ChatID] = true
+		member, err := h.Authorization.IsMember(ctx, p.ChatID, user)
+		if err != nil {
+			return nil, err
+		}
+		if !member {
+			continue
+		}
+		settings, err := h.Chats.Find(ctx, p.ChatID)
+		if err != nil {
+			return nil, err
+		}
+		if settings != nil && settings.Active {
+			titles[p.ChatID] = settings.Title
+		}
+	}
+	return titles, nil
+}
+func (h *UpdateHandler) oddsContestText(ctx context.Context, p prediction.Poll, settings chat.Settings) (string, error) {
+	m, err := h.Catalog.FindMatch(ctx, p.MatchID)
+	if err != nil {
+		return "", err
+	}
+	if !prediction.OddsPollMatches(p, m, h.Clock.Now()) {
+		return "", prediction.ErrOddsContestClosed
+	}
+	if !p.Odds.Matches(m.Format) {
+		return "", prediction.ErrOddsContestClosed
+	}
+	title := "<b>" + escapeHTML(m.FirstTeam.Name) + " — " + escapeHTML(m.SecondTeam.Name) + "</b>"
+	return title + "\n" + p.ClosesAt.In(chat.ZoneOrDefault(settings.Timezone)).Format("02.01 · 15:04 MST") + "\n\n" + h.Texts.Get("odds.contest_rules", settings.Locale), nil
 }
