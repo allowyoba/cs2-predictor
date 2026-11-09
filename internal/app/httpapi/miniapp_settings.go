@@ -11,6 +11,7 @@ import (
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -64,18 +65,19 @@ type personalSettingsDTO struct {
 
 // chatSettingsDTO is what a manager sets for one chat.
 type chatSettingsDTO struct {
-	PreviewMatchID            string `json:"preview_match_id,omitempty"`
-	PollMediaMode             string `json:"poll_media_mode"`
-	NotifyPreset              string `json:"notify_preset"`
-	DefaultTopicID            *int64 `json:"default_topic_id"`
-	ID                        int64  `json:"id"`
-	Title                     string `json:"title"`
-	Locale                    string `json:"locale"`
-	Timezone                  string `json:"timezone"`
-	StreamLanguage            string `json:"stream_language"`
-	PublishMatchesImmediately bool   `json:"publish_matches_immediately"`
-	TopTierOnly               bool   `json:"top_tier_only"`
-	PreferHLTVFlag            bool   `json:"prefer_hltv_flags"`
+	OddsPolicy                prediction.OddsPolicy `json:"odds_policy"`
+	PreviewMatchID            string                `json:"preview_match_id,omitempty"`
+	PollMediaMode             string                `json:"poll_media_mode"`
+	NotifyPreset              string                `json:"notify_preset"`
+	DefaultTopicID            *int64                `json:"default_topic_id"`
+	ID                        int64                 `json:"id"`
+	Title                     string                `json:"title"`
+	Locale                    string                `json:"locale"`
+	Timezone                  string                `json:"timezone"`
+	StreamLanguage            string                `json:"stream_language"`
+	PublishMatchesImmediately bool                  `json:"publish_matches_immediately"`
+	TopTierOnly               bool                  `json:"top_tier_only"`
+	PreferHLTVFlag            bool                  `json:"prefer_hltv_flags"`
 	// QuietFrom/QuietTo are minutes since local midnight, -1 when the chat
 	// has no quiet window at all.
 	QuietFrom             int `json:"quiet_from"`
@@ -145,7 +147,8 @@ func readSettings(ctx context.Context, store MiniAppSettings, switches common.No
 
 func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, settings chat.Settings) chatSettingsDTO {
 	view := chatSettingsDTO{
-		ID: settings.ChatID.Value, Title: settings.Title,
+		OddsPolicy: prediction.DefaultOddsPolicy(),
+		ID:         settings.ChatID.Value, Title: settings.Title,
 		DefaultTopicID: settings.DefaultTopicID,
 		Locale:         string(settings.Locale), Timezone: settings.Timezone,
 		StreamLanguage:            string(settings.StreamLocale()),
@@ -155,6 +158,11 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 		QuietFrom:                 -1, QuietTo: -1,
 		CanManage:             true,
 		ResultLeaderboardSize: settings.ResultLeaderboardSize,
+	}
+	if policies, ok := switches.(prediction.OddsPolicyStore); ok {
+		if p, err := policies.OddsPolicy(ctx, settings.ChatID); err == nil {
+			view.OddsPolicy = p
+		}
 	}
 	if view.ResultLeaderboardSize == 0 {
 		view.ResultLeaderboardSize = 5
@@ -325,17 +333,18 @@ func applyPersonalIdentity(ctx context.Context, store MiniAppSettings, userID co
 
 // chatPatch is the writable half of a chat's settings.
 type chatPatch struct {
-	PollMediaMode             *string `json:"poll_media_mode"`
-	DefaultTopicID            *int64  `json:"default_topic_id"`
-	Locale                    *string `json:"locale"`
-	Timezone                  *string `json:"timezone"`
-	StreamLanguage            *string `json:"stream_language"`
-	PublishMatchesImmediately *bool   `json:"publish_matches_immediately"`
-	TopTierOnly               *bool   `json:"top_tier_only"`
-	PreferHLTVFlag            *bool   `json:"prefer_hltv_flags"`
-	QuietFrom                 *int    `json:"quiet_from"`
-	QuietTo                   *int    `json:"quiet_to"`
-	ResultLeaderboardSize     *int    `json:"result_leaderboard_size"`
+	OddsPolicy                *prediction.OddsPolicy `json:"odds_policy"`
+	PollMediaMode             *string                `json:"poll_media_mode"`
+	DefaultTopicID            *int64                 `json:"default_topic_id"`
+	Locale                    *string                `json:"locale"`
+	Timezone                  *string                `json:"timezone"`
+	StreamLanguage            *string                `json:"stream_language"`
+	PublishMatchesImmediately *bool                  `json:"publish_matches_immediately"`
+	TopTierOnly               *bool                  `json:"top_tier_only"`
+	PreferHLTVFlag            *bool                  `json:"prefer_hltv_flags"`
+	QuietFrom                 *int                   `json:"quiet_from"`
+	QuietTo                   *int                   `json:"quiet_to"`
+	ResultLeaderboardSize     *int                   `json:"result_leaderboard_size"`
 	Game                      *struct {
 		Game          string `json:"game"`
 		Enabled       *bool  `json:"enabled"`
@@ -405,6 +414,15 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 
 //nolint:gocyclo // a patch of N independent optional fields is N independent branches; splitting it would only move the same count into helpers that each read worse
 func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, settings chat.Settings, patch chatPatch) error {
+	if patch.OddsPolicy != nil {
+		policies, ok := store.(prediction.OddsPolicyStore)
+		if !ok || patch.OddsPolicy.Validate() != nil {
+			return errInvalidSetting
+		}
+		if err := policies.SetOddsPolicy(ctx, settings.ChatID, *patch.OddsPolicy); err != nil {
+			return err
+		}
+	}
 	// The satellite tables first: they are their own writes and don't
 	// travel through Save.
 	if patch.PollMediaMode != nil {

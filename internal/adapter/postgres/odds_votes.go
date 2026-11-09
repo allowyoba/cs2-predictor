@@ -1,0 +1,51 @@
+package postgres
+
+import (
+	"context"
+	"cs2predictor/internal/domain/prediction"
+	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/platform/common"
+)
+
+func (r *ChatRepository) OddsLeaderboardPeriod(ctx context.Context, id common.ChatID, p scoring.StatsPeriod) ([]scoring.UserStanding, error) {
+	return NewOddsRepository(r.pool).OddsLeaderboardPeriod(ctx, id, p)
+}
+func (r *OddsRepository) SaveOddsVote(ctx context.Context, chat common.ChatID, v prediction.Vote) error {
+	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		ex := executor(ctx, r.pool)
+		if _, err := ex.Exec(ctx, `SELECT id FROM match_poll WHERE id=$1 FOR UPDATE`, v.PollID.Value); err != nil {
+			return err
+		}
+		var eligible bool
+		err := ex.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM match_poll p JOIN telegram_chat c ON c.id=p.chat_id JOIN poll_odds_policy op ON op.poll_id=p.id JOIN poll_odds_snapshot os ON os.poll_id=p.id JOIN esport_match m ON m.id=p.match_id JOIN poll_option_odds o ON o.poll_id=p.id AND o.option_index=$3 WHERE p.id=$1 AND p.chat_id=$2 AND c.active AND p.status='OPEN' AND op.mode='SEPARATE' AND op.state='READY' AND p.closes_at>$4 AND m.scheduled_at=p.closes_at AND m.status='NOT_STARTED' AND COALESCE(m.actual_started_at,m.scheduled_at)>$4 AND m.series_kind=os.format_kind AND m.series_size=os.format_size AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=1 AND t.team_id=p.first_team_id) AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=2 AND t.team_id=p.second_team_id))`, v.PollID.Value, chat.Value, v.OptionIndex, v.VotedAt).Scan(&eligible)
+		if err != nil {
+			return err
+		}
+		if !eligible {
+			return prediction.ErrOddsContestClosed
+		}
+		if _, err := ex.Exec(ctx, `INSERT INTO telegram_user(id,username,display_name,created_at,updated_at) VALUES($1,$2,$3,now(),now()) ON CONFLICT(id) DO UPDATE SET username=excluded.username,display_name=excluded.display_name,updated_at=now()`, v.UserID.Value, v.Username, v.DisplayName); err != nil {
+			return err
+		}
+		_, err = ex.Exec(ctx, `INSERT INTO odds_prediction_vote(poll_id,user_id,option_index,voted_at) VALUES($1,$2,$3,$4) ON CONFLICT(poll_id,user_id) DO UPDATE SET option_index=excluded.option_index,voted_at=excluded.voted_at`, v.PollID.Value, v.UserID.Value, v.OptionIndex, v.VotedAt)
+		return err
+	})
+}
+func (r *OddsRepository) OddsNoticeState(ctx context.Context, id common.PollID) (string, *int64, error) {
+	var state string
+	var msg *int64
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT state,notice_message_id FROM poll_odds_policy WHERE poll_id=$1`, id.Value).Scan(&state, &msg)
+	return state, msg, err
+}
+func (r *OddsRepository) MarkOddsNotice(ctx context.Context, id common.PollID, msg int64) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE poll_odds_policy SET notice_message_id=$2 WHERE poll_id=$1 AND notice_message_id IS NULL`, id.Value, msg)
+	return err
+}
+
+func (r *OddsRepository) FindPoll(ctx context.Context, id common.PollID) (*prediction.Poll, error) {
+	return NewPredictionRepository(r.pool).FindPoll(ctx, id)
+}
+
+func (r *OddsRepository) ActiveOddsContests(ctx context.Context, id common.ChatID) ([]prediction.Poll, error) {
+	return NewPredictionRepository(r.pool).queryPolls(ctx, ` WHERE p.chat_id=$1 AND p.status='OPEN' AND p.closes_at>now() AND op.mode='SEPARATE' AND op.state='READY' AND EXISTS(SELECT 1 FROM esport_match m WHERE m.id=p.match_id AND m.status='NOT_STARTED' AND m.scheduled_at=p.closes_at) ORDER BY p.closes_at LIMIT 30`, id.Value)
+}

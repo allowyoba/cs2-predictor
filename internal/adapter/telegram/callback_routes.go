@@ -86,6 +86,21 @@ var callbackRoutes = []callbackRoute{
 	{match: exact("settings:odds:toggle"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
 		return h.toggleOdds(ctx, cb, target, settings)
 	}},
+	{match: prefixed("settings:odds:policy:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.changeOddsPolicy(ctx, cb, target, settings, data)
+	}},
+	{match: exact("odds:contests"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.oddsContests(ctx, cb, target, settings)
+	}},
+	{match: prefixed("odds:play:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.oddsContest(ctx, cb, target, settings, data)
+	}},
+	{match: prefixed("odds:vote:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.oddsContest(ctx, cb, target, settings, data)
+	}},
+	{match: prefixed("stats:ob:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.oddsPeriodRoute(ctx, target, settings, data)
+	}},
 	{match: prefixed("stats:odds:"), handle: func(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.oddsBoard(ctx, target, settings, data)
 	}},

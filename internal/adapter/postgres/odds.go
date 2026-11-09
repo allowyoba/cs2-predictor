@@ -8,7 +8,10 @@ import (
 	"time"
 )
 
-type OddsRepository struct{ pool *pgxpool.Pool }
+type OddsRepository struct {
+	pool      *pgxpool.Pool
+	Bookmaker string
+}
 
 func NewOddsRepository(pool *pgxpool.Pool) *OddsRepository { return &OddsRepository{pool: pool} }
 
@@ -77,20 +80,31 @@ func (r *OddsRepository) ReserveRequest(ctx context.Context, provider string, at
 }
 
 func (r *OddsRepository) OddsLeaderboard(ctx context.Context, chat common.ChatID, event common.EventID) ([]scoring.UserStanding, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT v.user_id,COALESCE(u.display_name,''),
- sum(CASE WHEN a.kind='EXACT_SCORE' THEN r.price_cents::bigint*10 ELSE 0 END)-count(*)*1000,
- count(*) FILTER(WHERE a.kind='EXACT_SCORE'),count(*)
- FROM match_poll p JOIN esport_match m ON m.id=p.match_id
- JOIN match_settlement ms ON ms.poll_id=p.id
- JOIN prediction_vote v ON v.poll_id=p.id
- JOIN poll_odds_snapshot os ON os.poll_id=p.id
- JOIN poll_option_odds r ON r.poll_id=p.id AND r.option_index=v.option_index
- LEFT JOIN score_award a ON a.poll_id=p.id AND a.user_id=v.user_id
+	return r.OddsLeaderboardPeriod(ctx, chat, scoring.ForEvent(event))
+}
+func (r *OddsRepository) OddsLeaderboardPeriod(ctx context.Context, chat common.ChatID, period scoring.StatsPeriod) ([]scoring.UserStanding, error) {
+	zone, err := NewScoringRepository(r.pool).chatTimezone(ctx, chat)
+	if err != nil {
+		return nil, err
+	}
+	clause, extra := periodClause(period, zone)
+	args := append([]any{chat.Value}, extra...)
+	rows, err := executor(ctx, r.pool).Query(ctx, `WITH votes AS (
+ SELECT v.poll_id,v.user_id,v.option_index,false separate FROM prediction_vote v LEFT JOIN poll_odds_policy op ON op.poll_id=v.poll_id WHERE op.mode IS NULL OR op.mode IN ('WAIT','LATE')
+ UNION ALL SELECT v.poll_id,v.user_id,v.option_index,true separate FROM odds_prediction_vote v JOIN poll_odds_policy op ON op.poll_id=v.poll_id WHERE op.mode='SEPARATE'
+ ), priced AS (
+ SELECT v.user_id,COALESCE(NULLIF(u.nickname,''),u.display_name,'') display_name,r.price_cents,
+ CASE WHEN NOT v.separate THEN a.kind='EXACT_SCORE' ELSE o.first_score=CASE WHEN t1.team_id=p.first_team_id THEN m.first_score ELSE m.second_score END AND o.second_score=CASE WHEN t1.team_id=p.first_team_id THEN m.second_score ELSE m.first_score END END exact
+ FROM match_poll p JOIN esport_match m ON m.id=p.match_id JOIN match_settlement ms ON ms.poll_id=p.id
+ JOIN votes v ON v.poll_id=p.id JOIN poll_option o ON o.poll_id=v.poll_id AND o.option_index=v.option_index
+ JOIN poll_odds_snapshot os ON os.poll_id=p.id JOIN poll_option_odds r ON r.poll_id=p.id AND r.option_index=v.option_index
+ JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
+ LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
  LEFT JOIN telegram_user u ON u.id=v.user_id
- WHERE p.chat_id=$1 AND m.event_id=$2 AND m.status='FINISHED' AND p.status<>'CANCELLED' AND os.format_kind=m.series_kind AND os.format_size=m.series_size
+ WHERE p.chat_id=$1 AND m.status='FINISHED' AND p.status<>'CANCELLED' AND os.format_kind=m.series_kind AND os.format_size=m.series_size
  AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.first_team_id)
- AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.second_team_id)
- GROUP BY v.user_id,u.display_name ORDER BY 3 DESC,v.user_id`, chat.Value, event.Value)
+ AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.second_team_id)`+clause+`)
+ SELECT user_id,display_name,sum(CASE WHEN exact THEN price_cents::bigint*10 ELSE 0 END)-count(*)*1000,count(*) FILTER(WHERE exact),count(*) FROM priced GROUP BY user_id,display_name ORDER BY 3 DESC,user_id`, args...)
 	if err != nil {
 		return nil, err
 	}

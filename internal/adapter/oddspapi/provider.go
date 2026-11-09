@@ -10,7 +10,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +21,8 @@ import (
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/platform/common"
 )
+
+var errOddsBudget = errors.New("oddspapi request budget exhausted")
 
 type Provider struct {
 	Metrics   interface{ RecordOddsFetch(string) }
@@ -62,37 +63,8 @@ type selection struct {
 }
 
 func (p *Provider) MatchOdds(ctx context.Context, m competition.Match, game competition.GameCode) (*prediction.OddsSnapshot, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	sport := 0
-	switch game {
-	case competition.GameCS2:
-		sport = 17
-	case competition.GameDota2:
-		sport = 16
-	default:
-		return nil, nil
-	}
-	if !m.ParticipantsKnown() || m.ScheduledAt == nil || !m.ScheduledAt.After(p.Clock.Now()) {
-		return nil, nil
-	}
-	now := p.Clock.Now().UTC()
-	params := url.Values{"sportId": {strconv.Itoa(sport)}, "from": {now.Truncate(24 * time.Hour).Format(time.RFC3339)}, "to": {now.Truncate(24 * time.Hour).Add(7 * 24 * time.Hour).Format(time.RFC3339)}, "statusId": {"0"}, "language": {"en"}}
-	var fixtures []fixture
-	if err := p.get(ctx, "fixtures", params, 24*time.Hour, &fixtures); err != nil {
-		return nil, err
-	}
-	chosen, reversed, ok := findFixture(fixtures, m, sport)
-	if !ok {
-		return nil, nil
-	}
-	ids := batchIDs(fixtures, chosen.Tournament)
-	params = url.Values{"tournamentIds": {ids}, "bookmaker": {p.Bookmaker}, "verbosity": {"3"}, "language": {"en"}}
-	var priced []fixture
-	if err := p.get(ctx, "odds-by-tournaments", params, 8*time.Hour, &priced); err != nil {
-		return nil, err
-	}
-	return pricedSnapshot(priced, chosen, m, sport, now, reversed, p.Bookmaker), nil
+	quotes, err := p.MatchOddsBatch(ctx, []competition.Match{m}, game)
+	return quotes[m.ID], err
 }
 
 func pricedSnapshot(priced []fixture, chosen fixture, m competition.Match, sport int, now time.Time, reversed bool, bookie string) *prediction.OddsSnapshot {
@@ -142,27 +114,6 @@ func findFixture(fixtures []fixture, m competition.Match, sport int) (fixture, b
 	return found, reversed, count == 1
 }
 
-func batchIDs(fixtures []fixture, wanted int) string {
-	seen := map[int]bool{wanted: true}
-	ids := []int{wanted}
-	sort.Slice(fixtures, func(i, j int) bool { return fixtures[i].Start.Before(fixtures[j].Start) })
-	for _, f := range fixtures {
-		if len(ids) == 3 {
-			break
-		}
-		if !seen[f.Tournament] {
-			ids = append(ids, f.Tournament)
-			seen[f.Tournament] = true
-		}
-	}
-	sort.Ints(ids)
-	out := make([]string, len(ids))
-	for i, id := range ids {
-		out[i] = strconv.Itoa(id)
-	}
-	return strings.Join(out, ",")
-}
-
 // The ids were checked against /v4/markets; map markets are deliberately excluded.
 func snapshot(f fixture, name string, format competition.SeriesFormat, reversed bool) *prediction.OddsSnapshot {
 	b, ok := f.Odds[name]
@@ -192,7 +143,7 @@ func snapshot(f fixture, name string, format competition.SeriesFormat, reversed 
 	return result
 }
 
-func (p *Provider) get(ctx context.Context, path string, params url.Values, ttl time.Duration, out any) error {
+func (p *Provider) get(ctx context.Context, path string, params url.Values, out any) error {
 	result := "error"
 	defer func() {
 		if p.Metrics != nil {
@@ -213,13 +164,12 @@ func (p *Provider) get(ctx context.Context, path string, params url.Values, ttl 
 		}
 		return err
 	}
-	allowed, err := p.Cache.ReserveRequest(ctx, "ODDSPAPI", now, 220, 7)
-	if err != nil {
+	if err := p.reserveRequest(ctx, now); err != nil {
+		result = "cooldown"
+		if errors.Is(err, errOddsBudget) {
+			result = "quota_exhausted"
+		}
 		return err
-	}
-	if !allowed {
-		result = "quota_exhausted"
-		return errors.New("oddspapi request budget exhausted")
 	}
 	params.Set("apiKey", p.Key)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(p.BaseURL, "/")+"/"+path+"?"+params.Encode(), nil)
@@ -229,11 +179,13 @@ func (p *Provider) get(ctx context.Context, path string, params url.Values, ttl 
 	resp, err := p.Client.Do(req)
 	// Transport errors include the URL, which carries the API key.
 	if err != nil {
-		return errors.New("oddspapi request failed")
+		p.deferRequests(ctx, now.Add(15*time.Minute))
+		return fmt.Errorf("oddspapi request failed: %w", prediction.ErrOddsDeferred)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("oddspapi HTTP %d", resp.StatusCode)
+		p.deferRequests(ctx, now.Add(oddsBackoff(resp.StatusCode)))
+		return fmt.Errorf("oddspapi HTTP %d: %w", resp.StatusCode, prediction.ErrOddsDeferred)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
@@ -242,7 +194,7 @@ func (p *Provider) get(ctx context.Context, path string, params url.Values, ttl 
 	if err := json.Unmarshal(body, out); err != nil {
 		return errors.New("invalid oddspapi response")
 	}
-	err = p.Cache.CacheResponse(ctx, cacheKey, body, now.Add(ttl))
+	err = p.Cache.CacheResponse(ctx, cacheKey, body, now.Add(time.Hour))
 	if err == nil {
 		result = "fetched"
 	}
@@ -277,4 +229,44 @@ func scoreMarket(sport int, format competition.SeriesFormat) (string, map[string
 		mapping = map[string]competition.MatchScore{strconv.Itoa(start): {First: 2}, strconv.Itoa(start + 1): {First: 1, Second: 1}, strconv.Itoa(start + 2): {Second: 2}}
 	}
 	return marketID, mapping
+}
+
+func (p *Provider) deferRequests(ctx context.Context, until time.Time) {
+	if store, ok := p.Cache.(interface {
+		DeferProvider(context.Context, string, time.Time) error
+	}); ok {
+		_ = store.DeferProvider(ctx, "ODDSPAPI", until)
+	}
+}
+func oddsBackoff(status int) time.Duration {
+	switch status {
+	case 401, 402, 403:
+		return 24 * time.Hour
+	case 429:
+		return time.Hour
+	default:
+		return 15 * time.Minute
+	}
+}
+
+func (p *Provider) reserveRequest(ctx context.Context, now time.Time) error {
+	if backoff, ok := p.Cache.(interface {
+		ProviderBackoff(context.Context, string, time.Time) (bool, error)
+	}); ok {
+		blocked, err := backoff.ProviderBackoff(ctx, "ODDSPAPI", now)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			return prediction.ErrOddsDeferred
+		}
+	}
+	allowed, err := p.Cache.ReserveRequest(ctx, "ODDSPAPI", now, 220, 7)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return errors.Join(prediction.ErrOddsDeferred, errOddsBudget)
+	}
+	return nil
 }
