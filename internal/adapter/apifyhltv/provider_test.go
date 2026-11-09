@@ -37,7 +37,8 @@ type fakeApify struct {
 	// succeeded answers GET /v2/acts/{id}/runs?status=SUCCEEDED.
 	succeeded []runInfo
 	// outputs answers GET /v2/key-value-stores/{id}/records/OUTPUT.
-	outputs map[string]string
+	outputs     map[string]string
+	statusError int
 
 	mu       sync.Mutex
 	requests []string
@@ -72,6 +73,10 @@ func (f *fakeApify) serve() *httptest.Server {
 			f.mu.Unlock()
 			_, _ = fmt.Fprintf(w, `{"data":{"id":%q,"status":"RUNNING"}}`, f.nextRunID)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v2/actor-runs/"):
+			if f.statusError != 0 {
+				w.WriteHeader(f.statusError)
+				return
+			}
 			run, ok := f.runsByID[strings.TrimPrefix(r.URL.Path, "/v2/actor-runs/")]
 			if !ok {
 				w.WriteHeader(http.StatusNotFound)
@@ -329,7 +334,7 @@ func TestFetchRankings_KeepsTheRunRecordedWhenTheStatusCheckFails(t *testing.T) 
 	if _, err := provider.FetchRankings(context.Background()); !errors.Is(err, enrichment.ErrFetchPending) {
 		t.Fatal(err)
 	}
-	// runsByID has no entry for run-new, so the status check 404s.
+	fake.statusError = http.StatusServiceUnavailable
 	if _, err := provider.FetchRankings(context.Background()); err == nil {
 		t.Fatal("expected the failed status check to surface as an error")
 	}
@@ -715,5 +720,33 @@ func TestAdaptivePeriodKeepsWeeklyRunBudgetAndCollectionDate(t *testing.T) {
 	provider.PeriodStart = func(context.Context, time.Time) (time.Time, error) { return now.Truncate(24 * time.Hour), nil }
 	if _, err := provider.FetchRankings(context.Background()); !errors.Is(err, enrichment.ErrFetchPending) || fake.startedRuns() != 0 {
 		t.Fatalf("daily transition: %v starts %d", err, fake.startedRuns())
+	}
+}
+
+func TestFetchRankingsAbandonsMissingRunOrOutput(t *testing.T) {
+	for _, missing := range []string{"run", "output"} {
+		t.Run(missing, func(t *testing.T) {
+			fake := newFakeApify(t)
+			server := fake.serve()
+			defer server.Close()
+			p := newTestProvider(t, server, 30)
+			state := enrichment.ProviderRun{Provider: enrichment.SourceHLTV, Key: "hltv", RunID: "gone", Status: "RUNNING", Attempts: 1, PeriodStart: common.StartOfWeekUTC(testNow), StartedAt: testNow}
+			if err := p.runs.SaveRun(context.Background(), state); err != nil {
+				t.Fatal(err)
+			}
+			if missing == "output" {
+				run := runInfo{ID: "gone", Status: statusSucceeded, DefaultKeyValueStoreID: "missing", FinishedAt: finishedAt(0)}
+				fake.runsByID["gone"] = run
+				fake.succeeded = []runInfo{run}
+			}
+			_, err := p.FetchRankings(context.Background())
+			if !errors.Is(err, enrichment.ErrFetchPending) || fake.startedRuns() != 1 {
+				t.Fatalf("missing %s recovery: %v starts=%d", missing, err, fake.startedRuns())
+			}
+			saved, err := p.runs.Run(context.Background(), enrichment.SourceHLTV, "hltv")
+			if err != nil || saved.RunID != "run-new" || saved.Attempts != 2 {
+				t.Fatalf("budget not preserved: %+v %v", saved, err)
+			}
+		})
 	}
 }

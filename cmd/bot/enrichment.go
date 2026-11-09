@@ -112,6 +112,9 @@ func buildEnrichment(
 		}
 		hltvSync := newSync(enrichment.SourceHLTV, apifyhltv.DefaultConfig(cfg.HLTVAPIToken), "")
 		vrsApifySync := newSync(enrichment.SourceValveVRS, apifyhltv.DefaultValveConfig(cfg.HLTVAPIToken), "cs2predictor:ranking-sync:VALVE_VRS_APIFY")
+		if cfg.ValveVRSEnabled {
+			vrsApifySync.Fallback = valvevrs.NewProvider(valvevrs.DefaultConfig(), httpClient)
+		}
 		b.Jobs = append(b.Jobs,
 			backgroundJob{"hltv-rankings", cfg.ApifyRankingCheckInterval, hltvSync.Dispatch},
 			backgroundJob{"valve-vrs-apify", cfg.ApifyRankingCheckInterval, vrsApifySync.Dispatch},

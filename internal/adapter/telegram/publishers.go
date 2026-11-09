@@ -494,7 +494,7 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 	}
 	rowsForWidget := []widget.Row{}
 	for _, row := range n.Standings {
-		rowsForWidget = append(rowsForWidget, widget.Row{UserID: row.UserID, Name: row.DisplayName, Rank: row.Rank, PreviousRank: row.PreviousRank, Points: row.Points, Correct: row.CorrectPredictions, Predictions: row.Predictions, Exact: row.ExactPredictions, Note: fmt.Sprintf("%+d", row.PointsDelta) + " " + aiWidgetNote(row.AI)})
+		rowsForWidget = append(rowsForWidget, widget.Row{UserID: row.UserID, Name: row.DisplayName, Rank: row.Rank, PreviousRank: row.PreviousRank, Points: row.Points, Correct: row.CorrectPredictions, Predictions: row.Predictions, Exact: row.ExactPredictions, Note: fmt.Sprintf("%+d", row.PointsDelta)})
 	}
 	panels := []widget.Panel{{Title: p.texts.Get("rich.participant", locale), Rows: rowsForWidget}}
 	panels = append(panels, aiWidgetPanel(n.AIBenchmark)...)
@@ -1275,7 +1275,10 @@ func (p *MatchResultPublisher) addAIForecast(locale common.LocaleCode, forecast 
 		return blocks
 	}
 	explanation := p.texts.Get("ai.forecast", locale, escapeHTML(forecast.Score), escapeHTML(aiReason(forecast, locale)))
+	if forecast.Confidence != nil {
+		explanation += "\n" + p.texts.Get("ai.confidence", locale, *forecast.Confidence)
+	}
 	separator := "\n\n" + p.texts.Get("result.leaderboard", locale)
-	payload["text"] = strings.Replace(text, separator, "\n\n"+explanation+separator, 1)
+	payload["text"] = strings.Replace(text, separator, "\n\n"+"<tg-spoiler>"+explanation+"</tg-spoiler>"+separator, 1)
 	return append(blocks, richDetails(p.texts.Get("ai.name", locale), []any{richParagraph(explanation), richParagraph(escapeHTML(forecast.Model)), richParagraph(p.texts.Get("ai.result_hint", locale))}))
 }

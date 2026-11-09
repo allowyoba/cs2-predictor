@@ -25,9 +25,6 @@ func (r *PollMessageRepository) PollSaved(ctx context.Context, p prediction.Poll
 	}
 	switch p.Status {
 	case prediction.PollClosed:
-		if err := r.enqueue(ctx, p, common.PollMessageAI, "telegram.ai-forecast", `EXISTS(SELECT 1 FROM ai_poll_entry x WHERE x.poll_id=p.id) AND `+aiOptedIn); err != nil {
-			return err
-		}
 		return r.enqueue(ctx, p, common.PollMessageStream, "telegram.poll-stream", `p.stream_url IS NULL AND EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='streams' AND n.enabled)`)
 	default:
 		return nil
