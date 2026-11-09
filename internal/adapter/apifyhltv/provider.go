@@ -307,6 +307,12 @@ func (p *Provider) FetchLatestCached(ctx context.Context) ([]enrichment.RankedTe
 func (p *Provider) collectStartedRun(ctx context.Context, runID string, state *enrichment.ProviderRun, period time.Time) (teams []enrichment.RankedTeam, done bool, err error) {
 	run, err := p.runInfo(ctx, runID)
 	if err != nil {
+		if isNotFound(err) {
+			if forgetErr := p.forgetRun(ctx, state); forgetErr != nil {
+				return nil, true, forgetErr
+			}
+			return nil, false, nil
+		}
 		// The run itself may well be fine — don't lose track of it over a
 		// transient API error, or the next tick would start a second one.
 		return nil, true, err
@@ -329,6 +335,12 @@ func (p *Provider) collectStartedRun(ctx context.Context, runID string, state *e
 	case run.Status == statusSucceeded:
 		teams, err := p.readRunOutput(ctx, run)
 		if err != nil {
+			if isNotFound(err) {
+				if forgetErr := p.forgetRun(ctx, state); forgetErr != nil {
+					return nil, true, forgetErr
+				}
+				return nil, false, nil
+			}
 			return nil, true, err
 		}
 		return teams, true, p.markCollected(ctx, run, period, state.Attempts)
@@ -360,7 +372,7 @@ func (p *Provider) adoptFinishedRun(ctx context.Context, period time.Time) ([]en
 		if err != nil {
 			// A dataset that isn't ours to use (the actor's other ranking
 			// mode) isn't an error — just keep looking.
-			if isRankingTypeMismatch(err) {
+			if isRankingTypeMismatch(err) || isNotFound(err) {
 				continue
 			}
 			return nil, false, err

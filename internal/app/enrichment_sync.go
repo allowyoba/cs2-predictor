@@ -31,6 +31,7 @@ type RankingSync struct {
 	Rosters  enrichment.RankingRosters
 	Source   enrichment.Source
 	Provider enrichment.RankingProvider
+	Fallback enrichment.RankingProvider
 	Teams    enrichment.TeamLister
 	// TeamLogos stores the crest this feed publishes alongside each team.
 	// Optional: a deployment without it keeps whatever logo the
@@ -98,6 +99,16 @@ func (s *RankingSync) sync(ctx context.Context) {
 		s.observe("pending")
 		s.Log.Info("ranking sync waiting on the provider's remote job", "source", s.Source)
 		return
+	}
+	if err != nil && s.Fallback != nil {
+		s.Log.WarnContext(ctx, "ranking primary failed, fetching fallback", "source", s.Source, "error", err)
+		var fallbackErr error
+		ranked, fallbackErr = s.Fallback.FetchRankings(ctx)
+		if fallbackErr != nil {
+			err = fmt.Errorf("primary: %v; fallback: %w", err, fallbackErr)
+		} else {
+			err = nil
+		}
 	}
 	if err != nil {
 		s.recordFailure(ctx, err)

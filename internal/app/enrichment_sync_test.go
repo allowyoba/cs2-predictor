@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
@@ -661,5 +662,29 @@ func TestRankingSyncDoesNotReportSuccessAfterStorageFailure(t *testing.T) {
 	}
 	if state.LastSuccessAt != nil || state.LastErrorAt == nil || state.ConsecutiveFailures != 1 {
 		t.Fatalf("misleading state: %+v", state)
+	}
+}
+
+func TestRankingFallbackDeterminesAvailability(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprint(fail), func(t *testing.T) {
+			store := newFakeEnrichmentStore()
+			fallback := &fakeRankingProvider{ranked: []enrichment.RankedTeam{{Identity: enrichment.TeamIdentity{Name: "Spirit"}, GlobalRank: intPtr(1), PublishedAt: time.Now(), Source: enrichment.SourceValveVRS}}}
+			if fail {
+				fallback.err = errors.New("fallback down")
+			}
+			job := &RankingSync{Source: enrichment.SourceValveVRS, Provider: &fakeRankingProvider{err: errors.New("missing OUTPUT")}, Fallback: fallback, Teams: &fakeTeamLister{}, Rankings: store, Identity: store, State: store, Lock: fakeClusterLock{}, Log: slog.Default()}
+			job.Dispatch(context.Background())
+			state, err := store.State(context.Background(), enrichment.SourceValveVRS)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fail && state.ConsecutiveFailures != 1 {
+				t.Fatalf("both failures must be recorded: %+v", state)
+			}
+			if !fail && (state.LastSuccessAt == nil || state.ConsecutiveFailures != 0) {
+				t.Fatalf("healthy fallback must keep source available: %+v", state)
+			}
+		})
 	}
 }

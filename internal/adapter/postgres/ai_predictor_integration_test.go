@@ -194,22 +194,8 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if _, err := polls.SavePoll(ctx, closed); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.ai-forecast'`).Scan(&reveals); err != nil || reveals != 3 {
-		t.Fatalf("reveal enqueue must be idempotent: %d %v", reveals, err)
-	}
-	reveal, err := messages.PollMessage(ctx, closed.ID, common.PollMessageAI, now)
-	if err != nil || reveal == nil || reveal.Forecast == nil || reveal.Forecast.Score != "2:1" {
-		t.Fatalf("closed poll reveal: %+v %v", reveal, err)
-	}
-	if err := messages.MarkPollMessageDelivered(ctx, *reveal, common.PollMessageAI, 777); err != nil {
-		t.Fatal(err)
-	}
-	reveal, err = messages.PollMessage(ctx, closed.ID, common.PollMessageAI, now)
-	if err != nil || reveal.MessageID == nil || *reveal.MessageID != 777 {
-		t.Fatalf("delivery receipt missing: %+v %v", reveal, err)
-	}
-	if stale, err := messages.PollMessage(ctx, closed.ID, common.PollMessageAI, now.Add(31*time.Minute)); err != nil || stale != nil {
-		t.Fatalf("stale reveal: %+v %v", stale, err)
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.ai-forecast'`).Scan(&reveals); err != nil || reveals != 0 {
+		t.Fatalf("separate AI reveal queued: %d %v", reveals, err)
 	}
 	_, err = messages.PollMessage(ctx, closed.ID, common.PollMessageStream, now)
 	var deferred *common.DeferredError
