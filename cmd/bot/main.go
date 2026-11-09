@@ -187,6 +187,7 @@ func run() error {
 	pollGateway.MediaBaseURL = cfg.MiniAppURL
 	pollGateway.StreamRecorder = predictionsRepo
 	pollGateway.StreamsQueued = true
+	pollGateway.PinsQueued = true
 	// Team crests as custom emoji; stays empty, and names keep their
 	// flags, unless CREST_EMOJI_OWNER_ID is set.
 	crests := telegram.NewCrestEmojis()
@@ -269,7 +270,9 @@ func run() error {
 	}
 
 	donations := &donation.Service{Store: pg.NewDonationRepository(pool), Gateway: telegramClient, Clock: clock}
-	cards := &telegram.CardManager{Client: telegramClient, Switches: chats, Logos: enrichmentRepo, Log: log}
+	mediaFiles := pg.NewTelegramMedia(pool)
+	cards := &telegram.CardManager{Files: mediaFiles, Client: telegramClient, Switches: chats, Logos: enrichmentRepo, Log: log}
+	pollGateway.Cards = cards
 	widgets := &telegram.WidgetManager{Client: telegramClient, Store: pg.NewWidgetRepository(pool), Chats: chats, Switches: chats, Authorization: authorization, Scoring: scoringRepo, Clock: clock, Log: log}
 	electionRepo := pg.NewElectionRepository(pool)
 	electionGateway := &telegram.ElectionGateway{Cards: cards, Widgets: widgets, Client: telegramClient, Chats: chats, Texts: texts}
@@ -353,6 +356,8 @@ func run() error {
 	resultPublisher.Crests = crests
 	resultPublisher.Widgets = widgets
 	resultPublisher.Cards = cards
+	resultPublisher.PinQueue = pollMessages
+	resultPublisher.Receipts = mediaFiles
 
 	dispatcher := &app.OutboxDispatcher{
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"cs2predictor/internal/domain/aipredictor"
@@ -22,6 +23,9 @@ func NewAIPredictionRepository(pool *pgxpool.Pool) *AIPredictionRepository {
 const aiOptedIn = `EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='ai_participant' AND n.enabled)`
 
 func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) ([]aipredictor.Candidate, error) {
+	if _, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status='INTERRUPTED',finished_at=$1,error_code='interrupted' WHERE status='REQUESTED' AND attempted_at<$1::timestamptz-interval '2 minutes'`, now); err != nil {
+		return nil, err
+	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT m.id,m.scheduled_at FROM esport_match m JOIN match_poll p ON p.match_id=m.id
  JOIN telegram_chat c ON c.id=p.chat_id
  LEFT JOIN ai_prediction f ON f.match_id=m.id
@@ -73,6 +77,9 @@ func (r *AIPredictionRepository) BeginAttempt(ctx context.Context, id common.Mat
 }
 
 func (r *AIPredictionRepository) Save(ctx context.Context, in aipredictor.Input, a aipredictor.Answer, now time.Time) error {
+	return RunInTx(ctx, r.pool, func(ctx context.Context) error { return r.save(ctx, in, a, now) })
+}
+func (r *AIPredictionRepository) save(ctx context.Context, in aipredictor.Input, a aipredictor.Answer, now time.Time) error {
 	if err := a.Validate(in); err != nil {
 		return err
 	}
@@ -80,17 +87,39 @@ func (r *AIPredictionRepository) Save(ctx context.Context, in aipredictor.Input,
 	if err != nil {
 		return err
 	}
-	answer, err := json.Marshal(a)
+	tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction(match_id,profile,model,first_team_id,second_team_id,first_score,second_score,series_kind,series_size,context,requested_at,predicted_at,confidence,reason,reason_en)
+ SELECT m.id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$14,$15,$16 FROM esport_match m
+ JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
+ WHERE m.id=$1 AND m.status='NOT_STARTED' AND m.scheduled_at>$12 AND (m.actual_started_at IS NULL OR m.actual_started_at>$12)
+ AND t1.team_id=$4 AND t2.team_id=$5 AND m.series_kind=$8 AND m.series_size=$9
+ AND m.scheduled_at=$13 AND $12>= $11
+ ON CONFLICT(match_id) DO NOTHING`, in.Match.ID.Value, in.Profile, aipredictor.Model, in.Match.FirstTeam.ID.Value, in.Match.SecondTeam.ID.Value, a.First, a.Second, string(in.Match.Format.Kind), in.Match.Format.Size, snapshot, in.ObservedAt, now, in.Match.ScheduledAt, a.Confidence, a.Reason, a.ReasonEN)
 	if err != nil {
 		return err
 	}
-	_, err = executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction(match_id,profile,model,first_team_id,second_team_id,first_score,second_score,series_kind,series_size,context,answer,requested_at,predicted_at)
- SELECT m.id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13 FROM esport_match m
- JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- WHERE m.id=$1 AND m.status='NOT_STARTED' AND m.scheduled_at>$13 AND (m.actual_started_at IS NULL OR m.actual_started_at>$13)
- AND t1.team_id=$4 AND t2.team_id=$5 AND m.series_kind=$8 AND m.series_size=$9
- AND m.scheduled_at=$14 AND $13>= $12
- ON CONFLICT(match_id) DO NOTHING`, in.Match.ID.Value, in.Profile, aipredictor.Model, in.Match.FirstTeam.ID.Value, in.Match.SecondTeam.ID.Value, a.First, a.Second, string(in.Match.Format.Kind), in.Match.Format.Size, snapshot, answer, in.ObservedAt, now, in.Match.ScheduledAt)
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		if err := executor(ctx, r.pool).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM ai_prediction WHERE match_id=$1)`, in.Match.ID.Value).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return aipredictor.ErrStale
+		}
+	}
+	if tag.RowsAffected() > 0 {
+		if _, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_evidence(match_id,kind,position,value)
+ SELECT $1::uuid,'FACT',position,value FROM unnest($2::text[]) WITH ORDINALITY x(value,position)
+ UNION ALL SELECT $1::uuid,'MISSING',position,value FROM unnest($3::text[]) WITH ORDINALITY x(value,position)`, in.Match.ID.Value, a.Facts, a.Missing); err != nil {
+			return err
+		}
+	}
+	return r.FinishAttempt(ctx, in.Match.ID, "SAVED", "", now)
+}
+func (r *AIPredictionRepository) FinishAttempt(ctx context.Context, id common.MatchID, status, code string, at time.Time) error {
+	if status != "SAVED" && status != "FAILED" && status != "STALE" {
+		return fmt.Errorf("invalid AI state")
+	}
+	_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status=$2,error_code=NULLIF($3,''),finished_at=$4 WHERE match_id=$1 AND status='REQUESTED'`, id.Value, status, code, at)
 	return err
 }
 func (r *AIPredictionRepository) Enroll(ctx context.Context, now time.Time) error {
@@ -108,6 +137,9 @@ func (r *AIPredictionRepository) Enroll(ctx context.Context, now time.Time) erro
 }
 func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Match, now time.Time) (json.RawMessage, error) {
 	// Public match history is bounded independently for each side and H2H.
+	if _, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status='INTERRUPTED',finished_at=$1,error_code='interrupted' WHERE status='REQUESTED' AND attempted_at<$1::timestamptz-interval '2 minutes'`, now); err != nil {
+		return nil, err
+	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT h.id,h.played_at,h.event_name,h.first_name,h.second_name,h.first_score,h.second_score,h.series_kind,h.series_size,h.map_scores,h.first_team_id,h.second_team_id FROM (
  SELECT hist.* FROM (VALUES ($1::uuid,NULL::uuid),($2::uuid,NULL::uuid),($1::uuid,$2::uuid)) sides(team_id,opponent_id)
  CROSS JOIN LATERAL (SELECT mm.id,COALESCE(mm.actual_started_at,mm.scheduled_at) played_at,e.name event_name,
@@ -145,21 +177,9 @@ func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Matc
 	if err != nil {
 		return nil, err
 	}
-	rankings := []enrichment.TeamRanking{}
-	cache := NewEnrichmentRepository(r.pool)
-	for _, source := range []enrichment.Source{enrichment.SourceValveVRS, enrichment.SourceHLTV, enrichment.SourceOpenDota} {
-		if event == nil || !enrichment.RanksGame(source, event.Game) {
-			continue
-		}
-		found, err := cache.FindRankings(ctx, []common.TeamID{m.FirstTeam.ID, m.SecondTeam.ID}, source)
-		if err != nil {
-			return nil, err
-		}
-		for _, ranking := range found {
-			if !ranking.PublishedAt.After(now) {
-				rankings = append(rankings, ranking)
-			}
-		}
+	rankings, err := r.contextRankings(ctx, m, event, now)
+	if err != nil {
+		return nil, err
 	}
 	facts, err := NewCompetitionRepository(r.pool).MatchFacts(ctx, &m)
 	if err != nil {
@@ -194,7 +214,7 @@ func (r *AIPredictionRepository) previousAssessments(ctx context.Context, m comp
      'first',a.name,'second',b.name,'predicted_score',jsonb_build_object('first',f.first_score,'second',f.second_score),
      'actual_score',jsonb_build_object('first',CASE WHEN t1.team_id=f.first_team_id THEN mm.first_score ELSE mm.second_score END,
       'second',CASE WHEN t1.team_id=f.first_team_id THEN mm.second_score ELSE mm.first_score END),
-     'confidence',f.answer->'confidence','reason',left(f.answer->>'reason',240),
+     'confidence',f.confidence,'reason',left(f.reason,240),
      'model',f.model,'profile',f.profile,'predicted_at',f.predicted_at) payload
    FROM ai_prediction f JOIN esport_match mm ON mm.id=f.match_id
    JOIN match_team t1 ON t1.match_id=mm.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=mm.id AND t2.position=2
@@ -210,4 +230,24 @@ func (r *AIPredictionRepository) previousAssessments(ctx context.Context, m comp
   ) x
  ) h`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now, m.ID.Value).Scan(&history)
 	return history, err
+}
+
+func (r *AIPredictionRepository) contextRankings(ctx context.Context, m competition.Match, event *competition.Event, now time.Time) ([]enrichment.TeamRanking, error) {
+	rankings := []enrichment.TeamRanking{}
+	cache := NewEnrichmentRepository(r.pool)
+	for _, source := range []enrichment.Source{enrichment.SourceValveVRS, enrichment.SourceHLTV, enrichment.SourceOpenDota} {
+		if event == nil || !enrichment.RanksGame(source, event.Game) {
+			continue
+		}
+		found, err := cache.FindRankings(ctx, []common.TeamID{m.FirstTeam.ID, m.SecondTeam.ID}, source)
+		if err != nil {
+			return nil, err
+		}
+		for _, ranking := range found {
+			if !ranking.PublishedAt.After(now) {
+				rankings = append(rankings, ranking)
+			}
+		}
+	}
+	return rankings, nil
 }

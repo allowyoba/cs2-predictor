@@ -5,6 +5,9 @@ import (
 	"time"
 )
 
+const PollMessagePin = "PIN"
+const PollMessageUnpin = "UNPIN"
+
 const PollMessageAI = "AI_FORECAST"
 const PollMessageGIF = "GIF_CARD"
 const PollMessageStream = "STREAM_LINK"

@@ -43,7 +43,8 @@ type resultsChatDTO struct {
 }
 
 type resultsDTO struct {
-	Period struct {
+	AIQuality *common.AIQuality `json:"ai_quality,omitempty"`
+	Period    struct {
 		Key   string `json:"key"`
 		Label string `json:"label"`
 	} `json:"period"`
@@ -86,6 +87,16 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 		}
 
 		var body resultsDTO
+		if reader, ok := deps.Stats.(interface {
+			AIQuality(context.Context, common.UserID, scoring.StatsPeriod) (*common.AIQuality, error)
+		}); ok {
+			quality, err := reader.AIQuality(r.Context(), user.ID, selected.period(period))
+			if err != nil {
+				deps.Log.Warn("AI quality unavailable", "error", err)
+			} else {
+				body.AIQuality = quality
+			}
+		}
 		body.Period.Key, body.Period.Label = periodKeyAndLabel(period, user.Locale)
 		if stats != nil {
 			body.Summary = summaryDTO{

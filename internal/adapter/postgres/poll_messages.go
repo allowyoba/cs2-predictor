@@ -24,6 +24,10 @@ func (r *PollMessageRepository) PollSaved(ctx context.Context, p prediction.Poll
 		return nil
 	}
 	switch p.Status {
+	case prediction.PollOpen:
+		return r.enqueue(ctx, p, common.PollMessagePin, "telegram.poll-pin", `EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='pin_polls' AND n.enabled)`)
+	case prediction.PollCancelled:
+		return r.enqueue(ctx, p, common.PollMessageUnpin, "telegram.poll-unpin", `true`)
 	case prediction.PollClosed:
 		return r.enqueue(ctx, p, common.PollMessageStream, "telegram.poll-stream", `p.stream_url IS NULL AND EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='streams' AND n.enabled)`)
 	default:
@@ -66,8 +70,8 @@ func (r *PollMessageRepository) PollMessage(ctx context.Context, id common.PollI
  JOIN match_team t1 ON t1.match_id=em.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=em.id AND t2.position=2
  JOIN team a ON a.id=t1.team_id JOIN team b ON b.id=t2.team_id
  WHERE p.id=$1 AND p.telegram_message_id IS NOT NULL AND d.kind=$2 AND c.active
- AND (d.queued_at>=$3::timestamptz-interval '30 minutes' OR (d.kind='STREAM_LINK' AND em.scheduled_at>=$3::timestamptz-interval '30 minutes'))
- AND em.status NOT IN ('CANCELLED','FORFEIT') AND p.status<>'CANCELLED'
+ AND (d.queued_at>=$3::timestamptz-interval '30 minutes' OR d.kind IN ('PIN','UNPIN') OR (d.kind='STREAM_LINK' AND em.scheduled_at>=$3::timestamptz-interval '30 minutes'))
+ AND (d.kind='UNPIN' OR (em.status NOT IN ('CANCELLED','FORFEIT') AND p.status<>'CANCELLED'))
  AND (d.kind<>'GIF_CARD' OR (p.status='OPEN' AND p.closes_at>$3 AND em.status='NOT_STARTED'))`, id.Value, kind, at).Scan(&m.MatchID.Value, &m.ChatID.Value, &m.ReplyID, &m.TopicID, &m.Locale, &m.Timezone, &m.First, &m.Second, &m.MessageID, &status, &m.ScheduledAt, &m.MatchStatus, &streamLanguage, &streamsRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -82,6 +86,15 @@ func (r *PollMessageRepository) PollMessage(ctx context.Context, id common.PollI
 	prefs, err := switches.NotifySettings(ctx, common.ScopeChat, m.ChatID.Value)
 	if err != nil {
 		return nil, err
+	}
+	if kind == common.PollMessageUnpin {
+		return &m, nil
+	}
+	if kind == common.PollMessagePin {
+		if status != prediction.PollOpen || !prefs[string(common.ChatPinPolls)] {
+			return nil, nil
+		}
+		return &m, nil
 	}
 	if kind == common.PollMessageStream {
 		return pollStreamMessage(m, status, prefs, streamsRaw, streamLanguage, at)
@@ -112,7 +125,7 @@ func (r *PollMessageRepository) MarkPollMessageDelivered(ctx context.Context, me
 }
 
 func pollStreamMessage(m common.PollMessage, status prediction.PollStatus, prefs map[string]bool, raw []byte, language string, at time.Time) (*common.PollMessage, error) {
-	if status != prediction.PollClosed || !prefs[string(common.ChatNotifyStreams)] {
+	if status != prediction.PollClosed || !prefs[string(common.ChatNotifyStreams)] || (m.MatchStatus != string(competition.MatchRunning) && m.MatchStatus != string(competition.MatchNotStarted)) {
 		return nil, nil
 	}
 	if m.MatchStatus != string(competition.MatchRunning) {
@@ -139,4 +152,22 @@ func pollStreamMessage(m common.PollMessage, status prediction.PollStatus, prefs
 	m.StreamLanguage = stream.Language
 	m.StreamLocale = settings.StreamLocale()
 	return &m, nil
+}
+
+func (r *PollMessageRepository) QueueUnpin(ctx context.Context, chatID int64, messageID *int64) error {
+	if messageID == nil {
+		return nil
+	}
+	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		var id common.PollID
+		err := executor(ctx, r.pool).QueryRow(ctx, `SELECT id FROM match_poll WHERE chat_id=$1 AND telegram_message_id=$2`, chatID, *messageID).Scan(&id.Value)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		p := prediction.Poll{ID: id, ChatID: common.ChatID{Value: chatID}, TelegramMessageID: messageID}
+		return r.enqueue(ctx, p, common.PollMessageUnpin, "telegram.poll-unpin", `true`)
+	})
 }

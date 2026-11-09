@@ -229,7 +229,7 @@ func (s *EventOfferReconciler) recordDecision(ctx context.Context, settings chat
 		return false, err
 	}
 	if auto {
-		sub := subscription.EventSubscription{ChatID: settings.ChatID, EventID: event.ID, SubscribedAt: s.Clock.Now(), Active: true}
+		sub := subscription.EventSubscription{Origin: "AUTO", ChatID: settings.ChatID, EventID: event.ID, SubscribedAt: s.Clock.Now(), Active: true}
 		if _, err := s.Subscriptions.Subscribe(ctx, sub); err != nil {
 			return false, err
 		}

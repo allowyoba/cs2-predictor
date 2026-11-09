@@ -43,7 +43,7 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
 	first := &competition.Team{ID: common.NewTeamID(), Name: "A", ExternalID: "ai-a"}
 	second := &competition.Team{ID: common.NewTeamID(), Name: "B", ExternalID: "ai-b"}
-	for _, kind := range []common.ChatNotificationKind{common.ChatPollMedia, common.ChatWidgetMotion, common.ChatNotifyStreams} {
+	for _, kind := range []common.ChatNotificationKind{common.ChatPollMedia, common.ChatWidgetMotion, common.ChatNotifyStreams, common.ChatPinPolls} {
 		if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(kind), true); err != nil {
 			t.Fatal(err)
 		}
@@ -65,6 +65,17 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		}
 		matches = append(matches, m)
 		savedPolls = append(savedPolls, p)
+	}
+	var pins int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.poll-pin'`).Scan(&pins); err != nil || pins != 4 {
+		t.Fatalf("pin queue %d %v", pins, err)
+	}
+	pin, err := messages.PollMessage(ctx, savedPolls[0].ID, common.PollMessagePin, now)
+	if err != nil || pin == nil {
+		t.Fatalf("pin state unavailable: %v", err)
+	}
+	if err := messages.MarkPollMessageDelivered(ctx, *pin, common.PollMessagePin, pin.ReplyID); err != nil {
+		t.Fatal(err)
 	}
 	gif, err := messages.PollMessage(ctx, savedPolls[0].ID, common.PollMessageGIF, now)
 	if err != nil || gif != nil {
@@ -115,7 +126,7 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		t.Fatalf("concurrent AI claims: %d", claims.Load())
 	}
 	late := aipredictor.Input{Profile: aipredictor.Profile, ObservedAt: now, Match: matches[2], Event: event, Allowed: format.PossibleScores(), Context: []byte(`{}`)}
-	if err := ai.Save(ctx, late, aipredictor.Answer{First: 2, Reason: "late", Facts: []string{}, Missing: []string{}}, start.Add(time.Second)); err != nil {
+	if err := ai.Save(ctx, late, aipredictor.Answer{First: 2, Reason: "late", Facts: []string{}, Missing: []string{}}, start.Add(time.Second)); !errors.Is(err, aipredictor.ErrStale) {
 		t.Fatal(err)
 	}
 	for i, m := range matches {
@@ -161,6 +172,28 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if persisted, err := polls.FindPoll(ctx, closed.ID); err != nil || persisted.Status != prediction.PollOpen {
 		t.Fatalf("closure escaped rollback: %+v %v", persisted, err)
 	}
+	if _, err := polls.SavePoll(ctx, closed); err != nil {
+		t.Fatal(err)
+	}
+	_, err = messages.PollMessage(ctx, closed.ID, common.PollMessageStream, now)
+	var deferred *common.DeferredError
+	if !errors.As(err, &deferred) || !deferred.Until.Equal(start) {
+		t.Fatalf("early closure must defer stream to kickoff: %v", err)
+	}
+	stream, err := messages.PollMessage(ctx, closed.ID, common.PollMessageStream, start.Add(time.Minute))
+	if err != nil || stream == nil || stream.StreamURL != "https://twitch.tv/test" {
+		t.Fatalf("closure stream reply: %+v %v", stream, err)
+	}
+	if err := messages.MarkPollMessageDelivered(ctx, *stream, common.PollMessageStream, 778); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := polls.SavePoll(ctx, closed); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := polls.FindPoll(ctx, closed.ID)
+	if err != nil || persisted.StreamURL != "https://twitch.tv/test" {
+		t.Fatalf("stream marker lost on save: %+v %v", persisted, err)
+	}
 	service := scoring.NewService(polls, stats, common.FixedClock(start.Add(time.Hour)))
 	for i := range matches {
 		p := savedPolls[i]
@@ -197,24 +230,18 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.ai-forecast'`).Scan(&reveals); err != nil || reveals != 0 {
 		t.Fatalf("separate AI reveal queued: %d %v", reveals, err)
 	}
-	_, err = messages.PollMessage(ctx, closed.ID, common.PollMessageStream, now)
-	var deferred *common.DeferredError
-	if !errors.As(err, &deferred) || !deferred.Until.Equal(start) {
-		t.Fatalf("early closure must defer stream to kickoff: %v", err)
+	if stream, err := messages.PollMessage(ctx, savedPolls[1].ID, common.PollMessageStream, start.Add(time.Minute)); err != nil || stream != nil {
+		t.Fatalf("finished match must not announce stream: %v %v", stream, err)
 	}
-	stream, err := messages.PollMessage(ctx, closed.ID, common.PollMessageStream, start.Add(time.Minute))
-	if err != nil || stream == nil || stream.StreamURL != "https://twitch.tv/test" {
-		t.Fatalf("closure stream reply: %+v %v", stream, err)
-	}
-	if err := messages.MarkPollMessageDelivered(ctx, *stream, common.PollMessageStream, 778); err != nil {
+	if err := messages.QueueUnpin(ctx, chatID.Value, closed.TelegramMessageID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := polls.SavePoll(ctx, closed); err != nil {
+	if err := messages.QueueUnpin(ctx, chatID.Value, closed.TelegramMessageID); err != nil {
 		t.Fatal(err)
 	}
-	persisted, err := polls.FindPoll(ctx, closed.ID)
-	if err != nil || persisted.StreamURL != "https://twitch.tv/test" {
-		t.Fatalf("stream marker lost on save: %+v %v", persisted, err)
+	var unpins int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.poll-unpin'`).Scan(&unpins); err != nil || unpins != 1 {
+		t.Fatalf("unpin must be idempotent %d %v", unpins, err)
 	}
 	// SaveMatch leaves finished_at empty, including for historical results.
 	contextJSON, err := ai.Context(ctx, matches[0], start.Add(2*time.Hour))
@@ -246,6 +273,24 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		if previous.ID == matches[1].ID.Value.String() && (previous.Predicted.First != 2 || previous.Predicted.Second != 1 || previous.Actual.First != 0 || previous.Actual.Second != 2) {
 			t.Fatalf("assessment scores lost original team order: %s", raw)
 		}
+	}
+	quality, err := stats.AIQuality(ctx, user, scoring.AllTime())
+	if err != nil || len(quality.Groups) != 1 || quality.Groups[0].Predictions != 2 {
+		t.Fatalf("quality must count unique shared matches: %+v %v", quality, err)
+	}
+	states, err := stats.AIStates(ctx, user, []common.PollID{savedPolls[0].ID})
+	if err != nil || states[savedPolls[0].ID].Status != "SAVED" {
+		t.Fatalf("saved AI state: %+v %v", states, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE esport_match SET series_size=5 WHERE id=$1`, matches[0].ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := stats.AIStates(ctx, user, []common.PollID{savedPolls[0].ID})
+	if err != nil || changed[savedPolls[0].ID].Status != "STALE" {
+		t.Fatalf("changed fixture must invalidate AI state: %+v %v", changed, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE esport_match SET series_size=3 WHERE id=$1`, matches[0].ID.Value); err != nil {
+		t.Fatal(err)
 	}
 	c, err := stats.AIComparisons(ctx, chatID, scoring.AllTime())
 	if err != nil {

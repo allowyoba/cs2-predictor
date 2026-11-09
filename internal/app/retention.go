@@ -51,6 +51,11 @@ func (s *RetentionSweep) Dispatch(ctx context.Context) {
 
 func (s *RetentionSweep) sweep(ctx context.Context) {
 	now := s.Clock.Now()
+	if media, ok := s.Store.(interface{ DeleteUnusedMedia(context.Context) error }); ok {
+		if err := media.DeleteUnusedMedia(ctx); err != nil {
+			s.Log.Warn("media retention failed", "error", err)
+		}
+	}
 
 	// Each delete is independent: one failing (a lock timeout on a busy
 	// table, say) must not stop the others from reclaiming their space.

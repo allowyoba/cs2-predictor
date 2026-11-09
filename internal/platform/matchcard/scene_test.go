@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScenesRenderStaticAndAnimatedWithStableEndpoints(t *testing.T) {
@@ -118,5 +119,23 @@ func TestResultCardOmitsFooterAndGIFKeepsExactTextColors(t *testing.T) {
 		if !frame.Bounds().In(base.Bounds()) {
 			t.Fatalf("delta frame out of bounds: %v", frame.Bounds())
 		}
+	}
+}
+
+func TestCachedRenderDoesNotWaitForEncoder(t *testing.T) {
+	r := NewRenderer()
+	scene := Scene{Kind: "match", First: "A", Second: "B"}
+	want, err := r.Render(context.Background(), scene, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.gate <- struct{}{}
+	r.gate <- struct{}{}
+	defer func() { <-r.gate; <-r.gate }()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	got, err := r.Render(ctx, scene, false)
+	if err != nil || len(got.Data) != len(want.Data) {
+		t.Fatalf("cached render blocked: %v", err)
 	}
 }

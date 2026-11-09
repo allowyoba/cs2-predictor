@@ -68,8 +68,16 @@ func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, en
 					enrichmentComponents[string(source)] = map[string]any{"status": "UNKNOWN", "details": map[string]any{"error": err.Error()}}
 					continue
 				}
-				enrichmentComponents[string(source)] = map[string]any{"status": "UP", "details": map[string]any{
-					"lastSuccessAt":       st.LastSuccessAt,
+				sourceStatus := "UP"
+				if st.LastSuccessAt == nil {
+					sourceStatus = "UNKNOWN"
+				}
+				if st.ConsecutiveFailures > 0 {
+					sourceStatus = "DOWN"
+				}
+				enrichmentComponents[string(source)] = map[string]any{"status": sourceStatus, "details": map[string]any{
+					"lastSuccessAt": st.LastSuccessAt,
+					"channels":      st.Channels, "activeChannel": st.ActiveChannel,
 					"lastErrorAt":         st.LastErrorAt,
 					"lastError":           st.LastError,
 					"consecutiveFailures": st.ConsecutiveFailures,

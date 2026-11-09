@@ -10,6 +10,7 @@ import (
 )
 
 type EventSubscription struct {
+	Origin       string
 	ChatID       common.ChatID
 	EventID      common.EventID
 	SubscribedAt time.Time
