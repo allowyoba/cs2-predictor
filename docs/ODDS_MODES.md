@@ -15,7 +15,8 @@ per tournament; a publication policy is frozen separately for each new poll.
 For INFO and SEPARATE, stop waiting one hour before start. A single fallback notice
 explains that a complete market was not obtained. An already published poll is
 never replaced or rewritten. Companion notices link to the poll and are not
-replies. Their outbox event is created atomically with the policy transition;
+replies. During chat quiet hours they are sent silently, so a time-limited contest
+can still open before the match. Their outbox event is created atomically with the policy transition;
 `notice_message_id` prevents replay after a recorded successful send. Telegram
 send and the database receipt remain non-atomic across a crash or ambiguous timeout.
 
