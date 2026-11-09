@@ -31,7 +31,7 @@ func (f *pollMessageStoreFake) MarkPollMessageDelivered(_ context.Context, _ com
 	return nil
 }
 func TestPollMessagesReplyAndRememberDelivery(t *testing.T) {
-	for _, eventType := range []string{"telegram.ai-forecast", "telegram.poll-stream"} {
+	for _, eventType := range []string{"telegram.poll-stream"} {
 		t.Run(eventType, func(t *testing.T) {
 			server, calls := newRecordingServer(t)
 			defer server.Close()
@@ -60,20 +60,8 @@ func TestPollMessagesReplyAndRememberDelivery(t *testing.T) {
 			if call["message_thread_id"] != float64(9) {
 				t.Fatalf("topic context lost: %v", call)
 			}
-			if eventType == "telegram.ai-forecast" {
-				reply := call["reply_parameters"].(map[string]any)
-				if reply["message_id"] != float64(37) || reply["allow_sending_without_reply"] != false {
-					t.Fatalf("AI reply context lost: %v", call)
-				}
-			} else if call["reply_parameters"] != nil {
-				t.Fatalf("only AI may reply to poll: %v", call)
-			}
-			switch eventType {
-			case "telegram.ai-forecast":
-				text := call["text"].(string)
-				if !strings.Contains(text, "64%") || strings.Contains(text, "<unsafe>") || !strings.Contains(text, "&lt;unsafe&gt;") {
-					t.Fatalf("unsafe or incomplete analysis: %s", text)
-				}
+			if call["reply_parameters"] != nil {
+				t.Fatalf("stream must not reply: %v", call)
 			}
 		})
 	}
@@ -162,5 +150,14 @@ func TestLegacyPollGIFIsDiscarded(t *testing.T) {
 	var discarded *common.DiscardedError
 	if !errors.As(err, &discarded) {
 		t.Fatalf("legacy GIF must not be sent: %v", err)
+	}
+}
+
+func TestLegacyAIRevealIsDiscarded(t *testing.T) {
+	p := &PollMessagePublisher{}
+	err := p.Publish(context.Background(), common.OutboxMessage{Type: "telegram.ai-forecast", Payload: `{"pollId":"` + common.NewPollID().Value.String() + `"}`})
+	var discarded *common.DiscardedError
+	if !errors.As(err, &discarded) {
+		t.Fatalf("AI reply must be discarded: %v", err)
 	}
 }
