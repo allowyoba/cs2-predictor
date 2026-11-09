@@ -381,6 +381,13 @@ func (m *WidgetManager) refreshLeaderboard(ctx context.Context, s *widget.Sessio
 	if m.Scoring == nil {
 		return fmt.Errorf("scoring unavailable")
 	}
+	policy, err := chatOddsPolicy(ctx, m.Chats, s.SourceChatID)
+	if err != nil {
+		return err
+	}
+	if !policy.ShowStandard() {
+		return fmt.Errorf("ranking selection changed; reopen statistics")
+	}
 	rows, err := m.Scoring.Leaderboard(ctx, common.ChatID{Value: s.SourceChatID}, s.View.Period)
 	if err != nil {
 		return err
@@ -398,6 +405,16 @@ func (m *WidgetManager) refreshLeaderboard(ctx context.Context, s *widget.Sessio
 		return fmt.Errorf("invalid widget panels")
 	}
 	s.View.Panels = standingWidgetPanels(s.View.Panels[0].Title, filtered)
+	if policy.ShowOdds() {
+		if reader, ok := m.Chats.(oddsPeriodReader); ok {
+			rows, err := reader.OddsLeaderboardPeriod(ctx, common.ChatID{Value: s.SourceChatID}, s.View.Period)
+			if err != nil {
+				return err
+			}
+			s.View.Panels = appendOddsPanel(s.View.Panels, oddsRankingTitle(s.View.Locale), rows[:min(5, len(rows))])
+		}
+	}
+
 	return nil
 }
 

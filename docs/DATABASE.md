@@ -170,6 +170,9 @@ production выполнена на схеме 0070: 64 таблицы без д�
 - Отложенные constraint triggers проверяют полный рынок при COMMIT. Цена имеет
   целочисленный диапазон, FK на вариант и FK на снимок; позднее добавление
   коэффициентов обычному уже созданному опросу запрещено путём записи репозитория.
+  Для новых INFO/LATE/SEPARATE-опросов отдельная политика разрешает однократный
+  переход WAITING → READY/FALLBACK. INFO исключён из рейтинга коэффициентов;
+  SEPARATE использует независимые `odds_prediction_vote`.
 - Замена состава выполняется одной транзакцией с блокировкой команды. Ошибка
   одного игрока откатывает всю замену. Прочитавший состав не увидит промежуточное
   удаление всех участников. `seen_at` обновляется как самостоятельный факт наблюдения.
@@ -228,3 +231,11 @@ legacy-набор должен остановить миграцию огран�
 сначала верните схему до 0075 через Up и только затем запускайте новый образ.
 Альтернатива — восстановить backup с совместимым приложением. Идентификаторы
 источника автоматически не переписываются.
+
+### Publication policies (migration 0087)
+
+`poll_odds_policy` freezes mode and lock deadline per poll. `match_odds_search`
+shares prematch lookup state across chats; its JSON quote is a provider cache,
+while immutable scoring prices remain in `poll_option_odds`.
+`provider_retry_state` stores shared provider cooldowns. Snapshot `observed_at`
+is nullable for legacy quotes whose observation time is unknown.
