@@ -62,9 +62,13 @@ func TestOddsNoticeIsOneCompanionWithoutReply(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	h, chats := newTestHandler(t, server)
+	now := time.Date(2026, time.November, 9, 12, 0, 0, 0, time.UTC)
+	h.Clock = common.FixedClock(now)
+	from, to := 0, 23*60+59
+	chats.settings[-1001234567890] = chat.Settings{ChatID: common.ChatID{Value: -1001234567890}, Active: true, Locale: common.LocaleRU, Timezone: "UTC", QuietFromMinute: &from, QuietToMinute: &to}
 	messageID := int64(42)
 	id := common.NewPollID()
-	store := &oddsModesStore{poll: &prediction.Poll{ID: id, ChatID: common.ChatID{Value: -1001234567890}, OddsMode: prediction.OddsInfo, Status: prediction.PollOpen, ClosesAt: time.Now().Add(time.Hour), TelegramMessageID: &messageID}}
+	store := &oddsModesStore{poll: &prediction.Poll{ID: id, ChatID: common.ChatID{Value: -1001234567890}, OddsMode: prediction.OddsInfo, Status: prediction.PollOpen, ClosesAt: now.Add(time.Hour), TelegramMessageID: &messageID}}
 	publisher := &OddsNoticePublisher{Client: h.Client, Chats: chats, Polls: store, Store: store, Texts: h.Texts, Clock: h.Clock}
 	raw, _ := json.Marshal(prediction.OddsNotice{PollID: id.Value.String(), ChatID: -1001234567890})
 	event := common.OutboxMessage{Payload: string(raw)}
@@ -75,6 +79,9 @@ func TestOddsNoticeIsOneCompanionWithoutReply(t *testing.T) {
 	}
 	if len(*calls) != 1 || (*calls)[0]["__method"] != "sendMessage" {
 		t.Fatalf("calls %v", *calls)
+	}
+	if (*calls)[0]["disable_notification"] != true {
+		t.Fatal("odds notice ignored quiet hours")
 	}
 	if _, exists := (*calls)[0]["reply_parameters"]; exists {
 		t.Fatal("odds notice unexpectedly replied to poll")

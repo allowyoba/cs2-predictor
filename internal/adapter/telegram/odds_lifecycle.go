@@ -117,6 +117,9 @@ func (p *OddsNoticePublisher) payload(ctx context.Context, poll prediction.Poll)
 		}
 		payload["text"] = "<b>" + escapeHTML(m.FirstTeam.Name) + " — " + escapeHTML(m.SecondTeam.Name) + "</b>\n\n" + stringValue(payload["text"])
 	}
+	if err := quietOddsNotice(ctx, p.Chats, poll.ChatID, p.Clock.Now(), payload); err != nil {
+		return nil, err
+	}
 	return payload, nil
 }
 
@@ -221,4 +224,21 @@ func (h *UpdateHandler) oddsContests(ctx context.Context, cb *CallbackQuery, tar
 		text += "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
 	}
 	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func quietOddsNotice(ctx context.Context, chats chat.Repository, id common.ChatID, now time.Time, payload map[string]any) error {
+	settings, err := chats.Find(ctx, id)
+	if err != nil {
+		return err
+	}
+	if settings == nil {
+		return nil
+	}
+	if !settings.Active {
+		return &common.DiscardedError{Reason: "odds destination inactive"}
+	}
+	if _, quiet := settings.QuietUntil(now); quiet {
+		payload["disable_notification"] = true
+	}
+	return nil
 }
