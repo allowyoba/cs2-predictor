@@ -1,4 +1,8 @@
 -- +goose Up
+-- Also accept databases upgraded through the first published normalized schema.
+ALTER TABLE ai_prediction ADD COLUMN IF NOT EXISTS answer jsonb;
+UPDATE ai_prediction SET answer=jsonb_build_object('first',first_score,'second',second_score,'confidence',confidence,'reason',reason,'reason_en',reason_en,'facts',COALESCE((SELECT jsonb_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=ai_prediction.match_id AND e.kind='FACT'),'[]'),'missing',COALESCE((SELECT jsonb_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=ai_prediction.match_id AND e.kind='MISSING'),'[]')) WHERE answer IS NULL;
+ALTER TABLE ai_prediction ALTER COLUMN answer SET NOT NULL;
 -- Older images insert the immutable JSON response; normalize both writer versions.
 -- +goose StatementBegin
 CREATE FUNCTION normalize_ai_response() RETURNS trigger LANGUAGE plpgsql AS $$

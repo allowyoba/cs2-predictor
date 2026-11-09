@@ -46,6 +46,16 @@ func TestReliabilityMigrationPreservesLegacyData(t *testing.T) {
 	if err != nil || mode != "ANIMATION" || delivery != "URL" || status != "SAVED" || origin != "LEGACY" || reason != "form" || confidence != 42 || len(facts) != 1 {
 		t.Fatalf("legacy data lost: %s %s %s %s %s %d %v %v", mode, delivery, status, origin, reason, confidence, facts, err)
 	}
+	if err := pg.MigrateDownTo(ctx, sharedDSN, 85); err != nil {
+		t.Fatal(err)
+	}
+	// The first published normalized release did not retain the snapshot column.
+	if _, err := pool.Exec(ctx, `ALTER TABLE ai_prediction DROP COLUMN answer`); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.Migrate(ctx, sharedDSN); err != nil {
+		t.Fatal(err)
+	}
 	// A previous image must still populate normalized fields using its original INSERT.
 	_, err = pool.Exec(ctx, `CREATE TEMP TABLE legacy_prediction AS SELECT * FROM ai_prediction;
  DELETE FROM ai_prediction;
