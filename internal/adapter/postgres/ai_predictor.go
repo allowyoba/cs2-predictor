@@ -87,13 +87,17 @@ func (r *AIPredictionRepository) save(ctx context.Context, in aipredictor.Input,
 	if err != nil {
 		return err
 	}
-	tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction(match_id,profile,model,first_team_id,second_team_id,first_score,second_score,series_kind,series_size,context,requested_at,predicted_at,confidence,reason,reason_en)
- SELECT m.id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$14,$15,$16 FROM esport_match m
+	answer, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction(match_id,profile,model,first_team_id,second_team_id,first_score,second_score,series_kind,series_size,context,requested_at,predicted_at,confidence,reason,reason_en,answer)
+ SELECT m.id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$14,$15,$16,$17 FROM esport_match m
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
  WHERE m.id=$1 AND m.status='NOT_STARTED' AND m.scheduled_at>$12 AND (m.actual_started_at IS NULL OR m.actual_started_at>$12)
  AND t1.team_id=$4 AND t2.team_id=$5 AND m.series_kind=$8 AND m.series_size=$9
  AND m.scheduled_at=$13 AND $12>= $11
- ON CONFLICT(match_id) DO NOTHING`, in.Match.ID.Value, in.Profile, aipredictor.Model, in.Match.FirstTeam.ID.Value, in.Match.SecondTeam.ID.Value, a.First, a.Second, string(in.Match.Format.Kind), in.Match.Format.Size, snapshot, in.ObservedAt, now, in.Match.ScheduledAt, a.Confidence, a.Reason, a.ReasonEN)
+ ON CONFLICT(match_id) DO NOTHING`, in.Match.ID.Value, in.Profile, aipredictor.Model, in.Match.FirstTeam.ID.Value, in.Match.SecondTeam.ID.Value, a.First, a.Second, string(in.Match.Format.Kind), in.Match.Format.Size, snapshot, in.ObservedAt, now, in.Match.ScheduledAt, a.Confidence, a.Reason, a.ReasonEN, answer)
 	if err != nil {
 		return err
 	}
@@ -104,13 +108,6 @@ func (r *AIPredictionRepository) save(ctx context.Context, in aipredictor.Input,
 		}
 		if !exists {
 			return aipredictor.ErrStale
-		}
-	}
-	if tag.RowsAffected() > 0 {
-		if _, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_evidence(match_id,kind,position,value)
- SELECT $1::uuid,'FACT',position,value FROM unnest($2::text[]) WITH ORDINALITY x(value,position)
- UNION ALL SELECT $1::uuid,'MISSING',position,value FROM unnest($3::text[]) WITH ORDINALITY x(value,position)`, in.Match.ID.Value, a.Facts, a.Missing); err != nil {
-			return err
 		}
 	}
 	return r.FinishAttempt(ctx, in.Match.ID, "SAVED", "", now)
