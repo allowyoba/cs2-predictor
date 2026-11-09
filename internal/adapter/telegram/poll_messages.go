@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strings"
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
@@ -39,8 +38,8 @@ func (p *PollMessagePublisher) Publish(ctx context.Context, message common.Outbo
 	if kind == "" {
 		return fmt.Errorf("unsupported poll message type")
 	}
-	if kind == common.PollMessageGIF {
-		return &common.DiscardedError{Reason: "GIF is embedded in the poll"}
+	if kind == common.PollMessageGIF || kind == common.PollMessageAI {
+		return &common.DiscardedError{Reason: "media and AI analysis are included in poll or result"}
 	}
 	state, err := p.Store.PollMessage(ctx, common.PollID{Value: id}, kind, p.Clock.Now())
 	if err != nil {
@@ -52,7 +51,7 @@ func (p *PollMessagePublisher) Publish(ctx context.Context, message common.Outbo
 	if state.MessageID != nil {
 		return nil
 	}
-	method, payload := p.payload(*state, kind)
+	method, payload := p.payload(*state)
 	raw, err := p.Client.Call(ctx, method, payload)
 	if err != nil {
 		return p.sendError(ctx, payload, err)
@@ -68,24 +67,15 @@ func (p *PollMessagePublisher) Publish(ctx context.Context, message common.Outbo
 	}
 	return p.Store.MarkPollMessageDelivered(ctx, *state, kind, sent.MessageID)
 }
-func (p *PollMessagePublisher) payload(state common.PollMessage, kind string) (string, map[string]any) {
+func (p *PollMessagePublisher) payload(state common.PollMessage) (string, map[string]any) {
 	payload := map[string]any{"chat_id": state.ChatID.Value}
-	if kind == common.PollMessageAI {
-		payload["reply_parameters"] = map[string]any{"message_id": state.ReplyID, "allow_sending_without_reply": false}
-	}
 	if state.TopicID != nil {
 		payload["message_thread_id"] = *state.TopicID
 	}
-	switch kind {
-	case common.PollMessageStream:
-		line := streamLine(p.Texts, state.Locale, state.StreamLocale, competition.Stream{URL: state.StreamURL, Language: state.StreamLanguage})
-		payload["text"] = p.Texts.Get("poll.stream_appeared", state.Locale, line)
-		payload["parse_mode"] = "HTML"
-		payload["link_preview_options"] = map[string]any{"is_disabled": true}
-	default:
-		payload["text"] = p.analysis(state)
-		payload["parse_mode"] = "HTML"
-	}
+	line := streamLine(p.Texts, state.Locale, state.StreamLocale, competition.Stream{URL: state.StreamURL, Language: state.StreamLanguage})
+	payload["text"] = p.Texts.Get("poll.stream_appeared", state.Locale, line)
+	payload["parse_mode"] = "HTML"
+	payload["link_preview_options"] = map[string]any{"is_disabled": true}
 	return "sendMessage", payload
 }
 
@@ -105,30 +95,6 @@ func (p *PollMessagePublisher) sendError(ctx context.Context, payload map[string
 		return api
 	}
 	return retireChatDestination(ctx, p.Chats, payload, api)
-}
-func (p *PollMessagePublisher) analysis(state common.PollMessage) string {
-	forecast := state.Forecast
-	reason := aiReason(forecast, state.Locale)
-	lines := []string{bold(p.Texts.Get("ai.reveal_title", state.Locale)),
-		bold(escapeHTML(state.First)) + " " + code(escapeHTML(forecast.Score)) + " " + bold(escapeHTML(state.Second)), escapeHTML(reason)}
-	if forecast.Confidence != nil {
-		lines = append(lines, p.Texts.Get("ai.confidence", state.Locale, *forecast.Confidence))
-	}
-	if facts := aiEvidence(forecast.Facts, 3); facts != "" {
-		lines = append(lines, bold(p.Texts.Get("ai.facts", state.Locale))+"\n"+facts)
-	}
-	if missing := aiEvidence(forecast.Missing, 2); missing != "" {
-		lines = append(lines, bold(p.Texts.Get("ai.missing", state.Locale))+"\n"+missing)
-	}
-	lines = append(lines, italic(escapeHTML(forecast.Model)))
-	return strings.Join(lines, "\n\n")
-}
-func aiEvidence(items []string, limit int) string {
-	lines := make([]string, 0, min(len(items), limit))
-	for _, item := range items[:min(len(items), limit)] {
-		lines = append(lines, "• "+escapeHTML(truncate(item, 160)))
-	}
-	return strings.Join(lines, "\n")
 }
 func pollCardURL(baseURL string, id common.MatchID, zone string, locale common.LocaleCode, motion bool) (string, error) {
 	base, err := url.Parse(baseURL)

@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"strings"
 	"testing"
 
 	"cs2predictor/internal/domain/scoring"
@@ -30,10 +31,24 @@ func TestVirtualParticipantTablesKeepColumnWidthsAndHumanRanks(t *testing.T) {
 		}
 	}
 	table := notificationTable(texts, common.LocaleRU, nil, comparison).(map[string]any)
-	if len(table["cells"].([][]map[string]any)) != 2 {
+	if cells := table["cells"].([][]map[string]any); len(cells) != 2 || len(cells[0]) != 4 {
 		t.Fatal("AI-only result lost benchmark")
 	}
 	if aiDifference(nil) != "—" || aiDifference(&common.AIComparison{}) != "—" {
 		t.Fatal("no common matches shown as zero")
+	}
+}
+
+func TestResultAIExplanationIsHidden(t *testing.T) {
+	texts, err := LoadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &MatchResultPublisher{texts: texts}
+	payload := map[string]any{}
+	text := "Result\n\n" + texts.Get("result.leaderboard", common.LocaleRU) + "\nHuman"
+	blocks := p.addAIForecast(common.LocaleRU, &common.AIForecast{Score: "2:1", Reason: "<form>", Model: "model"}, nil, payload, text)
+	if !strings.Contains(payload["text"].(string), "<tg-spoiler>") || !strings.Contains(payload["text"].(string), "&lt;form&gt;") || len(blocks) != 1 {
+		t.Fatalf("analysis must be hidden and escaped: %v", payload)
 	}
 }

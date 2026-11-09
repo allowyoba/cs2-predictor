@@ -1,7 +1,7 @@
 // UI messages for every supported locale. Keep keys and placeholders in sync.
 window.PredictorMessages = {
   "RU": {
-"ui.quiet_scope_hint":"Тихие часы откладывают объявления, дайджесты и итоги. Прогноз ИИ публикуется после закрытия опроса, трансляция — не раньше начала матча.",
+"ui.quiet_scope_hint":"Тихие часы откладывают объявления, дайджесты и итоги. Разбор ИИ включён в результат матча. Трансляция публикуется не раньше начала матча.",
 
 "ui.ai_forecast":"🤖 Прогноз ИИ · {0}",
 "ui.ai_confidence":"Точный счёт · оценка модели {0}%",
@@ -18,7 +18,7 @@ window.PredictorMessages = {
  "ui.notify_section_membership":"Состав чатов",
  "ui.notify_section_releases":"Обновления бота",
  "ui.notify_hint_polls":"Закрепление, видимость результатов и карточка матча.",
- "ui.notify_hint_ai":"Прогноз создаётся в последние 15 минут перед матчем. После закрытия опроса бот отвечает выбранным счётом и разбором. ± ИИ считается накопительно на общих завершённых матчах.",
+ "ui.notify_hint_ai":"Прогноз создаётся в последние 15 минут перед матчем. Выбранный счёт и разбор доступны под спойлером в результате матча. ± ИИ считается накопительно на общих завершённых матчах.",
  "ui.notify_hint_matches":"Ссылки на трансляции после закрытия опроса, не раньше начала матча.",
  "ui.notify_hint_tournaments":"Новые турниры, напоминания о старте, итоги и предложения подписки.",
  "ui.notify_hint_standings":"Дайджесты, достижения прогнозистов и опрос об игроке года.",
@@ -434,7 +434,7 @@ window.PredictorMessages = {
     "ui.menu_failed": "Не удалось обновить меню. Откройте его заново, чтобы увидеть актуальное состояние."
   },
   "EN": {
-"ui.quiet_scope_hint":"Quiet hours defer announcements, digests and recaps. AI forecasts follow poll closure; broadcasts wait until kickoff.",
+"ui.quiet_scope_hint":"Quiet hours defer announcements, digests and recaps. AI analysis is included in match results. Broadcasts wait until kickoff.",
 
 "ui.ai_forecast":"🤖 AI forecast · {0}",
 "ui.ai_confidence":"Exact score · model estimate {0}%",
@@ -451,7 +451,7 @@ window.PredictorMessages = {
  "ui.notify_section_membership":"Chat membership",
  "ui.notify_section_releases":"Bot releases",
  "ui.notify_hint_polls":"Pinning, result visibility and match media.",
- "ui.notify_hint_ai":"Forecasts are generated during the last 15 minutes before kickoff. A reply with the score and analysis follows poll closure. ± AI compares cumulative points on shared settled matches.",
+ "ui.notify_hint_ai":"Forecasts are generated during the last 15 minutes before kickoff. The score and analysis appear in a spoiler in the match result. ± AI compares cumulative points on shared settled matches.",
  "ui.notify_hint_matches":"Broadcast links after voting closes, no earlier than kickoff.",
  "ui.notify_hint_tournaments":"Discovery, start reminders, final recaps and subscription suggestions.",
  "ui.notify_hint_standings":"Digests, prediction milestones and the player of the year election.",

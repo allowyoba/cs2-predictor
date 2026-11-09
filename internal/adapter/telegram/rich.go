@@ -46,21 +46,18 @@ func standingHeaders(texts *Texts, locale common.LocaleCode) []string {
 }
 func notificationTable(texts *Texts, locale common.LocaleCode, standings []common.StandingNotification, benchmark ...*common.AIComparison) any {
 	rows := make([][]string, 0, len(standings))
-	comparisons := make([]*common.AIComparison, 0, len(standings))
 	for _, s := range standings {
-		comparisons = append(comparisons, s.AI)
 		points := strconv.Itoa(s.Points)
 		if s.PointsDelta != 0 {
 			points += fmt.Sprintf(" (%+d)", s.PointsDelta)
 		}
 		rows = append(rows, []string{strings.TrimSpace(strconv.Itoa(s.Rank) + " " + movementIndicator(s.Rank, s.PreviousRank, texts, locale)), s.DisplayName, points, tableBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)})
 	}
-	column := texts.Get("ai.column", locale)
-	if len(benchmark) > 0 {
-		comparisons = append(comparisons, benchmark[0])
-		column = texts.Get("ai.total_column", locale)
+	if len(benchmark) > 0 && benchmark[0] != nil {
+		b := benchmark[0]
+		rows = append(rows, []string{"—", texts.Get("ai.name", locale), strconv.Itoa(b.Points), tableBreakdown(b.Exact, b.Correct, b.Predictions)})
 	}
-	return aiStandingTable(texts, locale, standingHeaders(texts, locale), rows, comparisons, column)
+	return richTable(standingHeaders(texts, locale), rows)
 }
 func leaderboardTable(texts *Texts, locale common.LocaleCode, standings []scoring.UserStanding, viewer ...common.UserID) any {
 	rows := make([][]string, 0, len(standings))
