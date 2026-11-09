@@ -5,12 +5,14 @@ import (
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/platform/common"
 	"fmt"
+	"time"
 )
 
 const OddsStake = 1000
 
 // Prices are decimal odds in hundredths, frozen in the poll's team order.
 type OddsSnapshot struct {
+	ObservedAt time.Time              `json:"observedAt,omitempty"`
 	FormatKind competition.SeriesKind `json:"formatKind"`
 	FormatSize int                    `json:"formatSize"`
 	FixtureID  string                 `json:"fixtureId"`
@@ -28,6 +30,10 @@ func (o *OddsSnapshot) Complete(scores []competition.MatchScore) bool {
 		}
 	}
 	return len(scores) > 0
+}
+
+func (o *OddsSnapshot) Matches(format competition.SeriesFormat) bool {
+	return o != nil && o.FormatKind == format.Kind && o.FormatSize == format.Size && o.Complete(format.PossibleScores())
 }
 
 func (o *OddsSnapshot) Label(score competition.MatchScore) string {

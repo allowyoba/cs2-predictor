@@ -12,7 +12,7 @@
 | SQL | `database_queries_total`, `database_query_duration_seconds` | PGX query operations and outcomes, including row consumption; no SQL, arguments or error text |
 | Pool | `database_pool_*` | Capacity, current utilization, waits and canceled acquisitions; read directly from pool statistics |
 | Scheduler | `scheduled_job_runs_total`, `scheduled_job_duration_seconds`, `scheduled_job_running`, `scheduled_job_last_run_timestamp_seconds` | Callback duration, concurrency, returned/canceled/timeout/panic; **returned does not mean business success** |
-| Odds eligibility | `prediction_odds_preparations_total` | ready, disabled, unconfigured, event_missing, incomplete, provider_error, error |
+| Odds eligibility | `prediction_odds_preparations_total` | ready, waiting, pending, disabled, unconfigured, event_missing, incomplete, provider_error, error |
 | Odds retrieval | `odds_fetches_total` | cache_hit, cache_invalid, fetched, quota_exhausted, error; cache hits consume no requests |
 | Cached domain state | `bot_database_state` | Due/deferred/exhausted messages, oldest due message age, priced polls, enabled event/chat pairs, UTC daily/monthly OddsPapi attempts |
 | Snapshot health | `bot_database_sampler_up`, `bot_database_sampler_last_success_timestamp_seconds` | 60-second background sampling, 10-second timeout, previous values retained on failure |

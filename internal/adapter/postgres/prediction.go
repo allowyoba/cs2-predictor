@@ -42,15 +42,16 @@ func (r *PredictionRepository) scanPoll(ctx context.Context, row pgx.Row) (*pred
 	var p prediction.Poll
 	var fixture, bookmaker, formatKind *string
 	var formatSize *int
+	var observedAt *time.Time
 	var chatVal int64
 	var firstTeamVal, secondTeamVal *uuid.UUID
-	if err := row.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize); err != nil {
+	if err := row.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize, &observedAt, &p.OddsMode); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	p.Odds = pollOdds(fixture, bookmaker, formatKind, formatSize)
+	p.Odds = pollOdds(fixture, bookmaker, formatKind, formatSize, observedAt)
 	p.ChatID = common.ChatID{Value: chatVal}
 	applyPollTeamAnchor(&p, firstTeamVal, secondTeamVal)
 
@@ -74,7 +75,7 @@ func (r *PredictionRepository) scanPoll(ctx context.Context, row pgx.Row) (*pred
 	return &p, optRows.Err()
 }
 
-const pollSelect = `SELECT p.id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, coalesce(stream_url, ''), os.fixture_id, os.bookmaker, os.format_kind, os.format_size FROM match_poll p LEFT JOIN poll_odds_snapshot os ON os.poll_id=p.id`
+const pollSelect = `SELECT p.id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, coalesce(stream_url, ''), os.fixture_id, os.bookmaker, os.format_kind, os.format_size, os.observed_at, COALESCE(op.mode,'') FROM match_poll p LEFT JOIN poll_odds_snapshot os ON os.poll_id=p.id LEFT JOIN poll_odds_policy op ON op.poll_id=p.id`
 
 // applyPollTeamAnchor sets Poll's team anchor from two nullable scanned
 // columns — nil (an older poll, saved before this anchor existed) leaves
@@ -117,13 +118,14 @@ func (r *PredictionRepository) queryPolls(ctx context.Context, query string, arg
 		var p prediction.Poll
 		var fixture, bookmaker, formatKind *string
 		var formatSize *int
+		var observedAt *time.Time
 		var chatVal int64
 		var firstTeamVal, secondTeamVal *uuid.UUID
-		if err := rows.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize); err != nil {
+		if err := rows.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize, &observedAt, &p.OddsMode); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		p.Odds = pollOdds(fixture, bookmaker, formatKind, formatSize)
+		p.Odds = pollOdds(fixture, bookmaker, formatKind, formatSize, observedAt)
 		p.ChatID = common.ChatID{Value: chatVal}
 		applyPollTeamAnchor(&p, firstTeamVal, secondTeamVal)
 		polls = append(polls, p)
@@ -280,6 +282,19 @@ func (r *PredictionRepository) savePoll(ctx context.Context, p prediction.Poll) 
 				return err
 			}
 		}
+		if p.OddsMode != "" {
+			lockAt := p.ClosesAt.Add(-time.Hour)
+			state := "WAITING"
+			if p.OddsMode == prediction.OddsWait || p.OddsFinal {
+				state = "FALLBACK"
+				if p.Odds != nil {
+					state = "READY"
+				}
+			}
+			if _, err := ex.Exec(ctx, `INSERT INTO poll_odds_policy(poll_id,mode,state,lock_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, p.ID.Value, p.OddsMode, state, lockAt); err != nil {
+				return err
+			}
+		}
 		return r.savePollOdds(ctx, p)
 	}
 	return nil
@@ -353,18 +368,22 @@ func (r *PredictionRepository) PolledChats(ctx context.Context, event common.Eve
 	return out, rows.Err()
 }
 
-func pollOdds(fixture, bookmaker, kind *string, size *int) *prediction.OddsSnapshot {
+func pollOdds(fixture, bookmaker, kind *string, size *int, observedAt *time.Time) *prediction.OddsSnapshot {
 	if fixture == nil {
 		return nil
 	}
-	return &prediction.OddsSnapshot{FixtureID: *fixture, Bookmaker: *bookmaker, FormatKind: competition.SeriesKind(*kind), FormatSize: *size, Prices: map[string]int{}}
+	q := &prediction.OddsSnapshot{FixtureID: *fixture, Bookmaker: *bookmaker, FormatKind: competition.SeriesKind(*kind), FormatSize: *size, Prices: map[string]int{}}
+	if observedAt != nil {
+		q.ObservedAt = *observedAt
+	}
+	return q
 }
 func (r *PredictionRepository) savePollOdds(ctx context.Context, p prediction.Poll) error {
 	if p.Odds == nil {
 		return nil
 	}
 	ex := executor(ctx, r.pool)
-	tag, err := ex.Exec(ctx, `INSERT INTO poll_odds_snapshot(poll_id,fixture_id,bookmaker,format_kind,format_size) VALUES($1,$2,$3,$4,$5) ON CONFLICT(poll_id) DO NOTHING`, p.ID.Value, p.Odds.FixtureID, p.Odds.Bookmaker, p.Odds.FormatKind, p.Odds.FormatSize)
+	tag, err := ex.Exec(ctx, `INSERT INTO poll_odds_snapshot(poll_id,fixture_id,bookmaker,format_kind,format_size,observed_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(poll_id) DO NOTHING`, p.ID.Value, p.Odds.FixtureID, p.Odds.Bookmaker, p.Odds.FormatKind, p.Odds.FormatSize, oddsObservedAt(p.Odds))
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -374,4 +393,11 @@ func (r *PredictionRepository) savePollOdds(ctx context.Context, p prediction.Po
 		}
 	}
 	return nil
+}
+
+func oddsObservedAt(q *prediction.OddsSnapshot) *time.Time {
+	if q.ObservedAt.IsZero() {
+		return nil
+	}
+	return &q.ObservedAt
 }

@@ -35,12 +35,13 @@ func parseYearMonth(s string) (int, time.Month, error) {
 }
 
 func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	available, err := h.Scoring.AvailableMonths(ctx, settings.ChatID)
+	available, err := h.rankingMonths(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
 	if len(available) == 0 {
 		rows := [][]InlineButton{{button(h.Texts.Get("stats.teams", settings.Locale), "stats:teams")}, {h.backButton(settings.Locale, "menu:main")}}
+		rows = append(h.oddsMenuRows(ctx, settings), rows...)
 		text := h.Texts.Get("stats.choose", settings.Locale) + "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
 		if target.chatID != settings.ChatID {
 			text = h.Texts.Get("stats.managed_choose", settings.Locale, escapeHTML(settings.Title)) + "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
@@ -55,6 +56,7 @@ func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, setti
 		{button(h.Texts.Get("stats.other_period", settings.Locale), "stats:years")},
 		{button(h.Texts.Get("stats.teams", settings.Locale), "stats:teams")},
 	}
+	rows = append(rows, h.oddsMenuRows(ctx, settings)...)
 	if target.chatID == settings.ChatID {
 		if link, ok := h.statsDeepLink(settings.ChatID); ok {
 			rows = append(rows, []InlineButton{urlButton(h.Texts.Get("stats.open_dm", settings.Locale), link)})
@@ -69,7 +71,7 @@ func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, setti
 }
 
 func (h *UpdateHandler) yearMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	available, err := h.Scoring.AvailableMonths(ctx, settings.ChatID)
+	available, err := h.rankingMonths(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
@@ -102,7 +104,7 @@ func shortMonthName(m time.Month, locale common.LocaleCode) string {
 }
 
 func (h *UpdateHandler) monthMenu(ctx context.Context, target replyTarget, settings chat.Settings, year int) error {
-	available, err := h.Scoring.AvailableMonths(ctx, settings.ChatID)
+	available, err := h.rankingMonths(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
@@ -131,7 +133,7 @@ func (h *UpdateHandler) monthMenu(ctx context.Context, target replyTarget, setti
 }
 
 func (h *UpdateHandler) eventStatsMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	ids, err := h.Scoring.AvailableEventIDs(ctx, settings.ChatID)
+	ids, err := h.rankingEvents(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
@@ -165,19 +167,35 @@ func (h *UpdateHandler) eventStatsMenu(ctx context.Context, target replyTarget, 
 }
 
 func (h *UpdateHandler) personalStats(ctx context.Context, target replyTarget, settings chat.Settings, from User, eventID common.EventID) error {
-	standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForEvent(eventID))
+	policy, err := h.oddsRankingPolicy(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
-	for _, s := range standings {
-		if s.UserID.Value == from.ID {
-			text := fmt.Sprintf("%s %s\n%s · %s",
-				bold(escapeHTML(s.DisplayName)), code(statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)),
-				code(fmt.Sprintf("#%d", s.Rank)), code(strconv.Itoa(s.Points)))
-			return h.respond(ctx, target, managedScreenContext(target, settings, text), h.statsExit(settings.Locale, "stats:events"))
+	extra, err := h.personalOddsText(ctx, settings, from.ID, eventID, policy)
+	if err != nil {
+		return err
+	}
+	text := extra
+	if policy.ShowStandard() {
+		standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForEvent(eventID))
+		if err != nil {
+			return err
+		}
+		for _, s := range standings {
+			if s.UserID.Value != from.ID {
+				continue
+			}
+			text = fmt.Sprintf("%s %s\n%s · %s", bold(escapeHTML(s.DisplayName)), code(statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)), code(fmt.Sprintf("#%d", s.Rank)), code(strconv.Itoa(s.Points)))
+			if extra != "" {
+				text += "\n\n" + extra
+			}
+			break
 		}
 	}
-	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("stats.empty", settings.Locale)), h.statsExit(settings.Locale, "stats:events"))
+	if text == "" {
+		text = h.Texts.Get("stats.empty", settings.Locale)
+	}
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), h.statsExit(settings.Locale, "stats:events"))
 }
 
 // leaderboardRows uses a compact list: space-padded tables don't align reliably across
@@ -338,9 +356,7 @@ func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scori
 	// Match-by-match results only make sense scoped to one tournament — a
 	// month or a year can span many, so these two buttons only show on an
 	// event-scoped leaderboard.
-	if period.Kind == scoring.PeriodEvent && h.Odds != nil {
-		detailActions = append(detailActions, []InlineButton{button(h.Texts.Get("odds.button", settings.Locale), "stats:odds:"+period.EventID.Value.String())})
-	}
+
 	if period.Kind == scoring.PeriodEvent {
 		detailActions = append(detailActions, []InlineButton{
 			button(h.Texts.Get("evbets.mine_button", settings.Locale), eventBetsMineCallback(period.EventID)),
@@ -388,6 +404,17 @@ func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scori
 
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
 func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarget, settings chat.Settings, period scoring.StatsPeriod, backData string, viewer common.UserID, pageOpt ...int) error {
+	policy, err := h.oddsRankingPolicy(ctx, settings.ChatID)
+	if err != nil {
+		return err
+	}
+	if !policy.ShowStandard() {
+		page := 0
+		if len(pageOpt) > 0 {
+			page = pageOpt[0]
+		}
+		return h.renderOddsPeriod(ctx, target, settings, period, page)
+	}
 	standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, period)
 	if err != nil {
 		return err
@@ -476,13 +503,31 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 	blocks = append(blocks, sortedLeaderboardTable(h.Texts, settings.Locale, visible, viewer, order))
 	blocks = append(blocks, aiLeaderboardHint(h.Texts, settings.Locale, visible)...)
 	blocks = append(blocks, richDetails(h.Texts.Get("menu.rules", settings.Locale), []any{richParagraph(h.Texts.Get("stats.accuracy_note", settings.Locale))}))
+	var oddsPreview []scoring.UserStanding
+	if policy.ShowOdds() {
+		if reader, ok := h.Odds.(oddsPeriodReader); ok {
+			rows, err := reader.OddsLeaderboardPeriod(ctx, settings.ChatID, period)
+			if err != nil {
+				return err
+			}
+			oddsPreview = rows[:min(5, len(rows))]
+			if len(oddsPreview) > 0 {
+				text += "\n\n" + h.Texts.Get("odds.title", settings.Locale) + "\n" + oddsRows(oddsPreview)
+				blocks = append(blocks, richDetails(h.Texts.Get("odds.title", settings.Locale), []any{richParagraph(oddsRows(oddsPreview))}))
+			}
+		}
+	}
 	viewerPage := -1
 	if viewerIndex >= 0 {
 		viewerPage = viewerIndex / leaderboardPageSize
 	}
 	filtersOpen, _ := ctx.Value(statsFiltersKey{}).(bool)
-	ctx = withWidget(ctx, h.Widgets, settings.ChatID, widget.View{MinPredictions: map[bool]int{true: 20, false: 0}[minSample], Kind: "leaderboard", Title: settings.Title + " · " + periodName, Locale: string(settings.Locale), Period: period, Order: map[scoring.StandingOrder]string{scoring.OrderPoints: "p", scoring.OrderAccuracy: "a", scoring.OrderMedals: "m", scoring.OrderPredictions: "n"}[order], Panels: standingWidgetPanels(h.Texts.Get("rich.participant", settings.Locale), widgetStandings)})
-	return h.respond(richContext(ctx, blocks), target, text, h.leaderboardKeyboard(settings, period, backData, page, totalPages, order, minSample, filtersOpen, viewerPage))
+	ctx = withWidget(ctx, h.Widgets, settings.ChatID, widget.View{MinPredictions: map[bool]int{true: 20, false: 0}[minSample], Kind: "leaderboard", Title: settings.Title + " · " + periodName, Locale: string(settings.Locale), Period: period, Order: map[scoring.StandingOrder]string{scoring.OrderPoints: "p", scoring.OrderAccuracy: "a", scoring.OrderMedals: "m", scoring.OrderPredictions: "n"}[order], Panels: appendOddsPanel(standingWidgetPanels(h.Texts.Get("rich.participant", settings.Locale), widgetStandings), h.Texts.Get("odds.title", settings.Locale), oddsPreview)})
+	kb := h.leaderboardKeyboard(settings, period, backData, page, totalPages, order, minSample, filtersOpen, viewerPage)
+	if policy.ShowOdds() && h.Odds != nil {
+		kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{button(h.Texts.Get("odds.full", settings.Locale), oddsPeriodCallback(period, 0))})
+	}
+	return h.respond(richContext(ctx, blocks), target, text, kb)
 }
 
 func (h *UpdateHandler) periodName(ctx context.Context, settings chat.Settings, period scoring.StatsPeriod) (string, error) {

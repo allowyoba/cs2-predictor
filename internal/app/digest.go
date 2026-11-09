@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
@@ -33,6 +34,9 @@ type ScheduledReportStore interface {
 // DigestScheduler creates automatic leaderboard digests. Delivery itself goes
 // through the transactional outbox, so a Telegram outage can't lose a report.
 type DigestScheduler struct {
+	Odds interface {
+		OddsLeaderboardPeriod(context.Context, common.ChatID, scoring.StatsPeriod) ([]scoring.UserStanding, error)
+	}
 	Chats    chat.ActiveChatLister
 	Scoring  scoring.Repository
 	Insights scoring.AnnualInsightsRepository
@@ -294,7 +298,11 @@ func (d *DigestScheduler) enqueueMonthly(ctx context.Context, settings chat.Sett
 	}
 	// No activity in the month means no unsolicited empty message. We still
 	// claim the period below so the scheduler doesn't reconsider it every minute.
-	if len(monthRows) == 0 {
+	active, err := d.hasRankingActivity(ctx, settings.ChatID, scoring.ForMonth(year, month), monthRows)
+	if err != nil {
+		return err
+	}
+	if !active {
 		return d.claim(ctx, settings.ChatID, monthlyReportType, periodKey, "", "")
 	}
 	yearRows, err := d.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForYear(year))
@@ -322,7 +330,11 @@ func (d *DigestScheduler) enqueueAnnual(ctx context.Context, settings chat.Setti
 	if err != nil {
 		return err
 	}
-	if len(yearRows) == 0 {
+	active, err := d.hasRankingActivity(ctx, settings.ChatID, scoring.ForYear(year), yearRows)
+	if err != nil {
+		return err
+	}
+	if !active {
 		return d.claim(ctx, settings.ChatID, annualReportType, periodKey, "", "")
 	}
 	decemberRows, err := d.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForMonth(year, time.December))
@@ -375,4 +387,23 @@ func (d *DigestScheduler) claim(ctx context.Context, chatID common.ChatID, repor
 		_, err = d.Outbox.Enqueue(txCtx, "TELEGRAM_CHAT", fmt.Sprintf("%d:%s:%s", chatID.Value, reportType, periodKey), eventType, payload)
 		return err
 	})
+}
+
+func (d *DigestScheduler) hasRankingActivity(ctx context.Context, id common.ChatID, period scoring.StatsPeriod, standard []scoring.UserStanding) (bool, error) {
+	policy := prediction.DefaultOddsPolicy()
+	if store, ok := d.Odds.(prediction.OddsPolicyStore); ok {
+		p, err := store.OddsPolicy(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		policy = p
+	}
+	if policy.ShowStandard() && len(standard) > 0 {
+		return true, nil
+	}
+	if d.Odds == nil || !policy.ShowOdds() {
+		return false, nil
+	}
+	rows, err := d.Odds.OddsLeaderboardPeriod(ctx, id, period)
+	return len(rows) > 0, err
 }

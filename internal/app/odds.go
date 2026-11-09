@@ -9,6 +9,7 @@ import (
 )
 
 type OddsPreparation struct {
+	Clock    common.Clock
 	Metrics  *Metrics
 	Settings prediction.OddsSettings
 	Catalog  competition.Catalog
