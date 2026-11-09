@@ -46,7 +46,7 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 	if scope.userID != nil && *scope.userID != actor {
 		return h.alert(ctx, cb.ID, h.Texts.Get("menu.not_yours", settings.Locale))
 	}
-	if cb.Message.EphemeralMessageID != nil || strings.HasPrefix(data, "stats:notif:") {
+	if cb.Message.EphemeralMessageID != nil || strings.HasPrefix(data, "stats:notif:") || strings.HasPrefix(data, "odds:play:") || strings.HasPrefix(data, "odds:vote:") {
 		ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: cb.Message.Chat.ID, userID: cb.From.ID, callbackID: cb.ID, ephemeralID: cb.Message.EphemeralMessageID})
 	}
 	ctx = withCallbackScope(ctx, scope)
@@ -126,6 +126,8 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 
 	case data == "noop":
 		err = nil
+	case data == "odds:mine":
+		err = h.personalOddsContests(ctx, target, userID, locale)
 	case data == "pstats:menu":
 		err = h.privateStatsMenu(ctx, target, userID, locale)
 	case data == "pstats:settings":

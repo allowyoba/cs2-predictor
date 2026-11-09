@@ -197,10 +197,13 @@ func run() error {
 	predictionService := prediction.NewService(predictionsRepo, pollGateway, clock)
 	predictionService.Metrics = metrics
 	oddsRepo := pg.NewOddsRepository(pool)
+	oddsRepo.Bookmaker = cfg.Enrichment.OddsBookmaker
+	var oddsProvider prediction.OddsProvider
 	if cfg.Enrichment.OddsPAPIKey != "" {
-		predictionService.Odds = &app.OddsPreparation{Metrics: metrics, Settings: oddsRepo, Catalog: catalog, Log: log, Provider: &oddspapi.Provider{Metrics: metrics, BaseURL: "https://api.oddspapi.io/v4", Key: cfg.Enrichment.OddsPAPIKey, Bookmaker: cfg.Enrichment.OddsBookmaker, Client: httpClient, Cache: oddsRepo, Clock: clock}}
+		oddsProvider = &oddspapi.Provider{Metrics: metrics, BaseURL: "https://api.oddspapi.io/v4", Key: cfg.Enrichment.OddsPAPIKey, Bookmaker: cfg.Enrichment.OddsBookmaker, Client: httpClient, Cache: oddsRepo, Clock: clock}
+		predictionService.Odds = &app.OddsPreparation{Clock: clock, Metrics: metrics, Settings: oddsRepo, Catalog: catalog, Log: log, Provider: oddsProvider}
 	} else {
-		predictionService.Odds = &app.OddsPreparation{Metrics: metrics, Settings: oddsRepo, Catalog: catalog, Log: log}
+		predictionService.Odds = &app.OddsPreparation{Clock: clock, Metrics: metrics, Settings: oddsRepo, Catalog: catalog, Log: log}
 	}
 	scoringService := scoring.NewService(predictionsRepo, scoringRepo, clock)
 
@@ -320,6 +323,7 @@ func run() error {
 		MatchSyncColdInterval: cfg.SyncMatchesColdInterval,
 	}
 	digests := &app.DigestScheduler{
+		Odds:  oddsRepo,
 		Chats: chats, Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
 	}
@@ -362,6 +366,7 @@ func run() error {
 	dispatcher := &app.OutboxDispatcher{
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
 		Publishers: []common.OutboxPublisher{
+			&telegram.OddsNoticePublisher{Catalog: catalog, Client: telegramClient, Chats: chats, Polls: predictionsRepo, Store: oddsRepo, Texts: texts, Clock: clock},
 			&telegram.PollMessagePublisher{Client: telegramClient, Chats: chats, Store: pollMessages, Texts: texts, Clock: clock},
 			telegram.WithQuietHours(resultPublisher, chats, clock),
 			// Quiet hours apply to the proactive, non-urgent messages a
@@ -464,6 +469,8 @@ func run() error {
 		// Rosters change on a transfer, not on a tick, so this rides the
 		// slow watchdog cadence rather than the match sync's.
 		runBackground("roster-sync", cfg.WatchdogInterval, rosters.Dispatch)
+		oddsLifecycle := &app.OddsLifecycle{Predictions: predictionService, Store: oddsRepo, Catalog: catalog, Provider: oddsProvider, Lock: clusterLock, Clock: clock, Log: log}
+		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
 		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
 		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)

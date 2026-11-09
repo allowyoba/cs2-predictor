@@ -11,6 +11,7 @@ import (
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -287,5 +288,54 @@ func TestChatLeaderboardSizePatchAcceptsOnlyOfferedChoices(t *testing.T) {
 		} else if err == nil {
 			t.Fatalf("accepted unsupported size %d", size)
 		}
+	}
+}
+
+type oddsSettingsStub struct {
+	*stubSettings
+	*fakeSwitchboard
+	policy prediction.OddsPolicy
+	writes int
+}
+
+func (s *oddsSettingsStub) OddsPolicy(context.Context, common.ChatID) (prediction.OddsPolicy, error) {
+	return s.policy, nil
+}
+func (s *oddsSettingsStub) SetOddsPolicy(_ context.Context, _ common.ChatID, p prediction.OddsPolicy) error {
+	s.policy = p
+	s.writes++
+	return nil
+}
+func TestOddsPolicySettingsRequirePermissionAndRoundTrip(t *testing.T) {
+	store := &oddsSettingsStub{stubSettings: newStubSettings(), fakeSwitchboard: &fakeSwitchboard{}, policy: prediction.DefaultOddsPolicy()}
+	store.settings[-100] = chat.Settings{ChatID: common.ChatID{Value: -100}, Locale: common.LocaleRU, Timezone: "UTC"}
+	authz := &stubAuthz{}
+	mux := http.NewServeMux()
+	mux.Handle("PATCH /api/miniapp/v1/chats/{id}/settings", patchChatSettingsHandler(grantedDeps(), store, store, authz))
+	policy := prediction.OddsPolicy{Enabled: true, Mode: prediction.OddsSeparate, Rankings: "SINGLE", Primary: "ODDS"}
+	request := func(p prediction.OddsPolicy) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/chats/-100/settings", signInitData(t, `{"id":42,"first_name":"Аня"}`, time.Now()), map[string]any{"odds_policy": p}))
+		return rec
+	}
+	if rec := request(policy); rec.Code != http.StatusForbidden || store.writes != 0 {
+		t.Fatalf("unauthorized write: %d %d", rec.Code, store.writes)
+	}
+	authz.allow = true
+	invalid := policy
+	invalid.Mode = "UNKNOWN"
+	if rec := request(invalid); rec.Code != http.StatusBadRequest || store.writes != 0 {
+		t.Fatalf("invalid write: %d %d", rec.Code, store.writes)
+	}
+	rec := request(policy)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	var dto chatSettingsDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
+		t.Fatal(err)
+	}
+	if dto.OddsPolicy != policy || store.policy != policy || store.writes != 1 {
+		t.Fatalf("round trip: %+v %+v", dto.OddsPolicy, store.policy)
 	}
 }

@@ -3,10 +3,14 @@ package oddspapi
 import (
 	"context"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/platform/common"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,8 +94,109 @@ func TestRequestErrorDoesNotLeakAPIKey(t *testing.T) {
 	defer server.Close()
 	p := &Provider{BaseURL: server.URL, Key: "secret", Client: server.Client(), Cache: &cache{data: map[string][]byte{}}, Clock: common.SystemUTCClock()}
 	var out []fixture
-	err := p.get(context.Background(), "fixtures", map[string][]string{}, time.Hour, &out)
+	err := p.get(context.Background(), "fixtures", map[string][]string{}, &out)
 	if err == nil || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("unsafe error: %v", err)
+	}
+}
+
+type backoffCache struct {
+	*cache
+	until time.Time
+}
+
+func (c *backoffCache) ProviderBackoff(_ context.Context, _ string, now time.Time) (bool, error) {
+	return now.Before(c.until), nil
+}
+func (c *backoffCache) DeferProvider(_ context.Context, _ string, until time.Time) error {
+	c.until = until
+	return nil
+}
+func TestAccessFailureBackoffSharedAcrossProviderInstances(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { calls++; w.WriteHeader(http.StatusUnauthorized) }))
+	defer server.Close()
+	now := time.Now()
+	store := &backoffCache{cache: &cache{data: map[string][]byte{}}}
+	for range 3 {
+		p := &Provider{BaseURL: server.URL, Key: "secret", Client: server.Client(), Cache: store, Clock: common.FixedClock(now)}
+		var out []fixture
+		err := p.get(context.Background(), "fixtures", map[string][]string{}, &out)
+		if !errors.Is(err, prediction.ErrOddsDeferred) {
+			t.Fatalf("backoff error: %v", err)
+		}
+	}
+	if calls != 1 || store.requests != 1 || !store.until.Equal(now.Add(24*time.Hour)) {
+		t.Fatalf("calls=%d requests=%d until=%s", calls, store.requests, store.until)
+	}
+}
+
+func TestBatchOnlyRequestedTournamentsAndReuseAcrossRegrouping(t *testing.T) {
+	now := time.Now().UTC()
+	start := now.Add(5 * time.Hour)
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	fixtures := []fixture{}
+	matches := []competition.Match{}
+	for id := 1; id <= 5; id++ {
+		line := market{Active: true, Outcomes: map[string]outcome{}}
+		for _, outcomeID := range []string{"1757", "1758", "1762", "1763"} {
+			line.Outcomes[outcomeID] = outcome{Players: map[string]selection{"0": {Active: true, Price: 2.5}}}
+		}
+		f := fixture{ID: strconv.Itoa(id), First: fmt.Sprintf("A%d", id), Second: fmt.Sprintf("B%d", id), Tournament: id, Sport: 17, Start: start, Odds: map[string]bookmaker{"book": {Active: true, Markets: map[string]market{"1757": line}}}}
+		fixtures = append(fixtures, f)
+		if id < 5 {
+			matches = append(matches, competition.Match{ID: common.NewMatchID(), ScheduledAt: &start, Format: format, FirstTeam: &competition.Team{Name: f.First}, SecondTeam: &competition.Team{Name: f.Second}})
+		}
+	}
+	calls := 0
+	batches := []string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path == "/fixtures" {
+			_ = json.NewEncoder(w).Encode(fixtures)
+			return
+		}
+		ids := r.URL.Query().Get("tournamentIds")
+		batches = append(batches, ids)
+		if len(strings.Split(ids, ",")) > 3 || strings.Contains(ids, "5") {
+			t.Errorf("unneeded batch %s", ids)
+		}
+		priced := []fixture{}
+		for _, f := range fixtures {
+			for _, id := range strings.Split(ids, ",") {
+				if id == strconv.Itoa(f.Tournament) {
+					priced = append(priced, f)
+				}
+			}
+		}
+		_ = json.NewEncoder(w).Encode(priced)
+	}))
+	defer server.Close()
+	store := &cache{data: map[string][]byte{}}
+	p := &Provider{BaseURL: server.URL, Key: "secret", Bookmaker: "book", Client: server.Client(), Cache: store, Clock: common.FixedClock(now)}
+	quotes, err := p.MatchOddsBatch(context.Background(), matches, competition.GameCS2)
+	if err != nil || len(quotes) != 4 {
+		t.Fatalf("quotes=%v err=%v", quotes, err)
+	}
+	for _, m := range matches {
+		if !quotes[m.ID].Matches(format) {
+			t.Fatalf("missing quote for %s", m.ID.Value)
+		}
+	}
+	if calls != 3 || len(batches) != 2 {
+		t.Fatalf("calls=%d batches=%v", calls, batches)
+	}
+	if _, err := p.MatchOddsBatch(context.Background(), []competition.Match{matches[3], matches[1]}, competition.GameCS2); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 {
+		t.Fatalf("regrouping reloaded cached tournaments: %d", calls)
+	}
+	unknown := competition.Match{ID: common.NewMatchID()}
+	if _, err := p.MatchOdds(context.Background(), unknown, competition.GameCS2); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 {
+		t.Fatal("unknown teams consumed a request")
 	}
 }

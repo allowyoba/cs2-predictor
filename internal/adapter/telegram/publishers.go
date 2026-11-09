@@ -150,6 +150,12 @@ func (p *MonthlyDigestPublisher) Publish(ctx context.Context, message common.Out
 	month := time.Month(n.Month)
 	monthName := shortMonthName(month, locale)
 
+	selected, extraOdds, oddsOnly, err := digestRankingSelection(ctx, p.chats, n.ChatID, [][]common.DigestStanding{n.MonthStandings, n.YearStandings}, []scoring.StatsPeriod{scoring.ForMonth(n.Year, month), scoring.ForYear(n.Year)})
+	if err != nil {
+		return err
+	}
+	n.MonthStandings, n.YearStandings = selected[0], selected[1]
+
 	parts := []string{
 		p.texts.Get("digest.monthly_title", locale, escapeHTML(monthName), n.Year),
 		p.texts.Get("digest.month_top", locale),
@@ -157,6 +163,9 @@ func (p *MonthlyDigestPublisher) Publish(ctx context.Context, message common.Out
 	}
 	if len(n.YearStandings) > 0 {
 		parts = append(parts, p.texts.Get("digest.year_progress", locale, n.Year), digestRows(n.YearStandings))
+	}
+	if oddsOnly {
+		parts[0] += " · " + p.texts.Get("odds.title", locale)
 	}
 	text := strings.Join(parts, "\n\n")
 	payload := map[string]any{
@@ -173,6 +182,7 @@ func (p *MonthlyDigestPublisher) Publish(ctx context.Context, message common.Out
 	if len(n.YearStandings) > 0 {
 		blocks = append(blocks, richDetails(p.texts.Get("digest.year_progress", locale, n.Year), []any{digestTable(p.texts, locale, n.YearStandings)}))
 	}
+	blocks = appendDigestOdds(p.texts, locale, extraOdds, []string{monthName, strconv.Itoa(n.Year)}, blocks, payload)
 	return sendToChat(richContext(ctx, blocks), p.client, p.chats, payload)
 }
 
@@ -196,16 +206,27 @@ func (p *AnnualDigestPublisher) Publish(ctx context.Context, message common.Outb
 		return err
 	}
 	locale := resolveLocale(ctx, p.chats, common.ChatID{Value: n.ChatID})
+	selected, extraOdds, oddsOnly, err := digestRankingSelection(ctx, p.chats, n.ChatID, [][]common.DigestStanding{n.DecemberStandings, n.YearStandings}, []scoring.StatsPeriod{scoring.ForMonth(n.Year, time.December), scoring.ForYear(n.Year)})
+	if err != nil {
+		return err
+	}
+	n.DecemberStandings, n.YearStandings = selected[0], selected[1]
+
 	parts := []string{p.texts.Get("digest.annual_title", locale, n.Year)}
 	if len(n.DecemberStandings) > 0 {
 		parts = append(parts, p.texts.Get("digest.december_top", locale), digestRows(n.DecemberStandings))
 	}
 	parts = append(parts,
 		p.texts.Get("digest.year_top", locale), digestRows(n.YearStandings),
-		p.texts.Get("digest.year_summary", locale, n.Participants, n.Predictions),
 	)
+	if !oddsOnly {
+		parts = append(parts, p.texts.Get("digest.year_summary", locale, n.Participants, n.Predictions))
+	}
 	if highlights := annualHighlightsText(p.texts, locale, n.Year, n.Highlights); highlights != "" {
 		parts = append(parts, highlights)
+	}
+	if oddsOnly {
+		parts[0] += " · " + p.texts.Get("odds.title", locale)
 	}
 	text := strings.Join(parts, "\n\n")
 	payload := map[string]any{
@@ -225,6 +246,7 @@ func (p *AnnualDigestPublisher) Publish(ctx context.Context, message common.Outb
 	if highlights := annualHighlightsText(p.texts, locale, n.Year, n.Highlights); highlights != "" {
 		blocks = append(blocks, richDetails(p.texts.Get("rich.awards", locale), []any{richParagraph(highlights)}))
 	}
+	blocks = appendDigestOdds(p.texts, locale, extraOdds, []string{shortMonthName(time.December, locale), strconv.Itoa(n.Year)}, blocks, payload)
 	return sendToChat(richContext(ctx, blocks), p.client, p.chats, payload)
 }
 
@@ -283,6 +305,11 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 	}
 	locale := resolveLocale(ctx, p.chats, common.ChatID{Value: n.ChatID})
 
+	oddsOnly, err := filterEventOdds(ctx, p.chats, &n)
+	if err != nil {
+		return err
+	}
+
 	var lines []string
 	for _, s := range n.Standings {
 		if s.Rank > 3 {
@@ -296,7 +323,7 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 		podium = strings.Join(lines, "\n")
 	}
 
-	text := fmt.Sprintf("%s\n\n%s", p.texts.Get("event.finished", locale, escapeHTML(n.EventName)), podium)
+	text := fmt.Sprintf("%s\n\n%s", p.texts.Get("event.finished", locale, escapeHTML(n.EventName)), rankingPodium(p.texts, locale, podium, oddsOnly))
 	if awards := renderEventAwards(p.texts, locale, n.Awards); awards != "" {
 		text += "\n\n" + awards
 	}
@@ -316,7 +343,7 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 		msgPayload["message_thread_id"] = *n.TopicID
 	}
 
-	blocks := []any{richParagraph(p.texts.Get("event.finished", locale, escapeHTML(n.EventName))), notificationTable(p.texts, locale, n.Standings)}
+	blocks := appendRankingBlock(p.texts, locale, []any{richParagraph(p.texts.Get("event.finished", locale, escapeHTML(n.EventName)))}, n.Standings, oddsOnly)
 	if awards := renderEventAwards(p.texts, locale, n.Awards); awards != "" {
 		blocks = append(blocks, richDetails(p.texts.Get("rich.awards", locale), []any{richParagraph(awards)}))
 	}
@@ -454,21 +481,17 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 	return p.finishResult(ctx, message.ID.String(), n)
 }
 func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchResultNotification) error {
+	oddsPreview, oddsOnly, err := p.resultOdds(ctx, &n)
+	if err != nil {
+		return err
+	}
 	locale := resolveLocale(ctx, p.chats, common.ChatID{Value: n.ChatID})
 
 	if err := p.limitStandings(ctx, &n); err != nil {
 		return err
 	}
 
-	var lines []string
-	for _, s := range n.Standings {
-		movement := movementIndicator(s.Rank, s.PreviousRank, p.texts, locale)
-		lines = append(lines, fmt.Sprintf("%s %s %s %s — %s",
-			medalFor(s.Rank), code(escapeHTML(truncate(s.DisplayName, 24))),
-			code(statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)), italic(movement),
-			bold(fmt.Sprintf("%d (+%d)", s.Points, s.PointsDelta))))
-	}
-	standingsText := strings.Join(lines, "\n")
+	standingsText := resultStandingsText(n, p.texts, locale, oddsOnly)
 
 	first, second := p.teamNames(ctx, n)
 	title := fmt.Sprintf("%s %s %s", bold(first.HTML()), code(escapeHTML(n.Score)), bold(second.HTML()))
@@ -503,7 +526,7 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 		myStatsButton,
 	}}}
 
-	blocks := []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine), notificationTable(p.texts, locale, n.Standings, n.AIBenchmark)}
+	blocks := appendRankingBlock(p.texts, locale, []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine)}, n.Standings, oddsOnly, n.AIBenchmark)
 	blocks = p.addAIForecast(locale, n.AI, blocks, msgPayload, text)
 	if len(n.MapScores) > 0 {
 		details := make([]any, 0, len(n.MapScores))
@@ -512,11 +535,14 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 		}
 		blocks = append(blocks, richDetails(p.texts.Get("rich.maps", locale), details))
 	}
+	blocks = appendOddsPreview(p.texts, locale, oddsPreview, blocks, msgPayload)
+
 	rowsForWidget := []widget.Row{}
 	for _, row := range n.Standings {
 		rowsForWidget = append(rowsForWidget, widget.Row{UserID: row.UserID, Name: row.DisplayName, Rank: row.Rank, PreviousRank: row.PreviousRank, Points: row.Points, Correct: row.CorrectPredictions, Predictions: row.Predictions, Exact: row.ExactPredictions, Note: fmt.Sprintf("%+d", row.PointsDelta)})
 	}
 	panels := []widget.Panel{{Title: p.texts.Get("rich.participant", locale), Rows: rowsForWidget}}
+	panels = appendOddsPanel(panels, p.texts.Get("odds.title", locale), oddsPreview)
 	panels = append(panels, aiWidgetPanel(n.AIBenchmark)...)
 	if len(n.MapScores) > 0 {
 		maps := []widget.Row{}

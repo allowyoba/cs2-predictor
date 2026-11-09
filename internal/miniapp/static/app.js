@@ -2506,6 +2506,32 @@
     render(); box.append(label, select, preview, apply); return box;
   }
 
+  function oddsPolicySetting(chat, patch) {
+    const box=el('div','poll-media-setting');
+    const current=chat.odds_policy || {enabled:false,mode:'INFO',rankings:'BOTH',primary:'STANDARD'};
+    const enabled=el('input'); enabled.type='checkbox'; enabled.checked=current.enabled;
+    const enabledLabel=el('label','setting-row',t('ui.odds_enabled')); enabledLabel.append(enabled);
+    const modeLabels={WAIT:'ui.odds_mode_WAIT',INFO:'ui.odds_mode_INFO',LATE:'ui.odds_mode_LATE',SEPARATE:'ui.odds_mode_SEPARATE'};
+    const helpLabels={WAIT:'ui.odds_help_WAIT',INFO:'ui.odds_help_INFO',LATE:'ui.odds_help_LATE',SEPARATE:'ui.odds_help_SEPARATE'};
+    const rankingLabels={BOTH:'ui.odds_rank_BOTH',STANDARD:'ui.odds_rank_STANDARD',ODDS:'ui.odds_rank_ODDS'};
+    const mode=el('select'); mode.id='odds-mode-'+chat.id;
+    for (const value of ['WAIT','INFO','LATE','SEPARATE']) {const option=el('option',null,t(modeLabels[value]));option.value=value;option.selected=value===current.mode;mode.append(option);}
+    const modeLabel=el('label',null,t('ui.odds_publication'));modeLabel.htmlFor=mode.id;
+    const ranking=el('select');ranking.id='odds-ranking-'+chat.id;
+    const selected=current.rankings==='BOTH'?'BOTH':current.primary;
+    for (const value of ['BOTH','STANDARD','ODDS']) {const option=el('option',null,t(rankingLabels[value]));option.value=value;option.selected=value===selected;ranking.append(option);}
+    const rankingLabel=el('label',null,t('ui.odds_rankings'));rankingLabel.htmlFor=ranking.id;
+    const help=el('p','field-hint');help.setAttribute('aria-live','polite');
+    const render=()=>{help.textContent=t(helpLabels[mode.value]);};mode.addEventListener('change',render);render();
+    const apply=el('button','wide-link',t('ui.odds_save'));apply.addEventListener('click',async()=>{
+      apply.disabled=true;mode.disabled=true;ranking.disabled=true;enabled.disabled=true;
+      try {await patch({odds_policy:{enabled:enabled.checked,mode:mode.value,rankings:ranking.value==='BOTH'?'BOTH':'SINGLE',primary:ranking.value==='BOTH'?'STANDARD':ranking.value}});announce('ui.saved');}
+      catch(error){settingsSaveError(box,error);}
+      finally{apply.disabled=false;mode.disabled=false;ranking.disabled=false;enabled.disabled=false;}
+    });
+    box.append(enabledLabel,modeLabel,mode,help,rankingLabel,ranking,el('p','field-hint',t('ui.odds_future')),apply);return box;
+  }
+
   function chatSettingsCard(chat) {
     const card = el('article', 'settings-card');
     card.dataset.owner = 'chat-' + chat.id;
@@ -2562,6 +2588,7 @@
     card.append(
       settingsSection(t('ui.game_settings'), [topTier, ...gameControls], chat.id + ':games', false),
       settingsSection(t('ui.poll_settings'), [publication, leaderboard, pollMediaSetting(chat, patch), ...(groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'poll_media'), (entry, on) => patch({notify:{kind:entry.kind,on}})).get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
+      settingsSection(t('ui.odds_section'), [oddsPolicySetting(chat, patch)], chat.id + ':odds', false),
       categorySection('ai'),
       settingsSection(t('ui.notification_settings'), [presets,
         categorySection('matches'), categorySection('tournaments'), categorySection('standings', [yearPreview]),
@@ -2798,6 +2825,7 @@
     window.addEventListener('resize', updateTableHints);
     document.querySelector('#appBack').addEventListener('click', goBack);
     document.querySelector('#feedbackOpen').addEventListener('click', () => { void loadMenu({ callback: 'idea:menu' }); showScreen('menu', { deeper: true }); });
+    document.querySelector('#oddsContestsOpen').addEventListener('click', () => { void loadMenu({callback:'odds:mine'}); });
     document.querySelector('#menuHome').addEventListener('click', () => { void loadMenu(); });
     syncTheme();
     try {

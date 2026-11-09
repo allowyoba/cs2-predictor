@@ -1,0 +1,279 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"context"
+	pg "cs2predictor/internal/adapter/postgres"
+	"cs2predictor/internal/app"
+	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/prediction"
+	"cs2predictor/internal/platform/common"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+)
+
+type oddsTestClock struct{ now time.Time }
+
+func (c *oddsTestClock) Now() time.Time { return c.now }
+
+type oddsTestProvider struct {
+	calls int
+	quote *prediction.OddsSnapshot
+}
+
+func (p *oddsTestProvider) MatchOdds(context.Context, competition.Match, competition.GameCode) (*prediction.OddsSnapshot, error) {
+	p.calls++
+	return p.quote, nil
+}
+
+func (p *oddsTestProvider) MatchOddsBatch(ctx context.Context, matches []competition.Match, game competition.GameCode) (map[common.MatchID]*prediction.OddsSnapshot, error) {
+	out := map[common.MatchID]*prediction.OddsSnapshot{}
+	for _, m := range matches {
+		q, err := p.MatchOdds(ctx, m, game)
+		if err != nil {
+			return out, err
+		}
+		out[m.ID] = q
+	}
+	return out, nil
+}
+
+type oddsTestGateway struct{ sent int }
+
+func (g *oddsTestGateway) Send(_ context.Context, p prediction.Poll) (prediction.SentPoll, error) {
+	g.sent++
+	return prediction.SentPoll{PollID: p.ID.Value.String(), MessageID: int64(g.sent)}, nil
+}
+func (g *oddsTestGateway) Close(context.Context, prediction.Poll) error  { return nil }
+func (g *oddsTestGateway) Cancel(context.Context, prediction.Poll) error { return nil }
+
+func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	odds := pg.NewOddsRepository(pool)
+	catalog := pg.NewCompetitionRepository(pool)
+	chats := pg.NewChatRepository(pool)
+	polls := pg.NewPredictionRepository(pool)
+	clock := &oddsTestClock{now: time.Now().UTC().Truncate(time.Microsecond)}
+	start := clock.now.Add(2 * time.Hour)
+	event := competition.Event{ID: common.NewEventID(), ExternalID: "odds-policies", Provider: "PANDASCORE", Game: competition.GameCS2, Name: "Policies", Status: competition.EventUpcoming}
+	if _, err := catalog.SaveEvent(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	m := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "policy-match", Format: format, Status: competition.MatchNotStarted, ScheduledAt: &start, FirstTeam: &competition.Team{ID: common.NewTeamID(), Name: "A", ExternalID: "pol-a"}, SecondTeam: &competition.Team{ID: common.NewTeamID(), Name: "B", ExternalID: "pol-b"}}
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	q := &prediction.OddsSnapshot{FixtureID: "fixture", Bookmaker: "book", FormatKind: format.Kind, FormatSize: format.Size, Prices: map[string]int{"2:0": 250, "2:1": 350, "0:2": 450, "1:2": 550}}
+	gateway := &oddsTestGateway{}
+	service := prediction.NewService(polls, gateway, clock)
+	service.Odds = &app.OddsPreparation{Settings: odds, Clock: clock}
+	modes := []prediction.OddsMode{prediction.OddsInfo, prediction.OddsWait, prediction.OddsLate, prediction.OddsSeparate}
+	saved := map[prediction.OddsMode]prediction.Poll{}
+	for i, mode := range modes {
+		id := common.ChatID{Value: int64(-9100 - i)}
+		if _, err := chats.Save(ctx, chat.Settings{ChatID: id, Active: true, Locale: common.LocaleRU, Timezone: "UTC"}); err != nil {
+			t.Fatal(err)
+		}
+		policy, err := odds.OddsPolicy(ctx, id)
+		if err != nil || policy.Mode != prediction.OddsInfo || policy.Rankings != "BOTH" {
+			t.Fatalf("default: %+v %v", policy, err)
+		}
+		policy.Enabled = true
+		policy.Mode = mode
+		if err := odds.SetOddsPolicy(ctx, id, policy); err != nil {
+			t.Fatal(err)
+		}
+		if mode == prediction.OddsWait {
+			later := start.Add(5 * time.Hour)
+			copyMatch := m
+			copyMatch.ScheduledAt = &later
+			plan, err := service.Odds.(prediction.OddsPolicyPreparer).PreparePolicy(ctx, copyMatch, id)
+			if err != nil || !plan.Defer {
+				t.Fatalf("wait did not defer: %+v %v", plan, err)
+			}
+		}
+		p, _, err := service.Ensure(ctx, m, id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved[mode] = p
+	}
+	provider := &oddsTestProvider{quote: q}
+	lifecycle := &app.OddsLifecycle{Store: odds, Catalog: catalog, Provider: provider, Clock: clock, Lock: pg.NewClusterLock(pool), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if work, err := odds.OddsWork(ctx, clock.now); err != nil {
+		t.Fatal(err)
+	} else if len(work) != 1 {
+		t.Fatalf("work %+v", work)
+	}
+	lifecycle.Dispatch(ctx)
+	lifecycle.Dispatch(ctx)
+	if provider.calls != 1 {
+		t.Fatalf("shared refresh calls=%d", provider.calls)
+	}
+	for _, mode := range []prediction.OddsMode{prediction.OddsInfo, prediction.OddsSeparate} {
+		p, err := polls.FindPoll(ctx, saved[mode].ID)
+		if err != nil || p.Odds == nil {
+			t.Fatalf("late quote missing for %s: %+v %v", mode, p, err)
+		}
+	}
+	p, err := polls.FindPoll(ctx, saved[prediction.OddsLate].ID)
+	if err != nil || p.Odds != nil {
+		t.Fatalf("late policy locked early: %+v %v", p, err)
+	}
+	clock.now = start.Add(-59 * time.Minute)
+	lifecycle.Dispatch(ctx)
+	lifecycle.Dispatch(ctx)
+	if provider.calls != 2 {
+		t.Fatalf("late lock did not refresh once: %d", provider.calls)
+	}
+	p, err = polls.FindPoll(ctx, p.ID)
+	if err != nil || p.Odds == nil {
+		t.Fatalf("late lock failed: %+v %v", p, err)
+	}
+	var notices int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.poll-odds'`).Scan(&notices); err != nil || notices != 3 {
+		t.Fatalf("notices %d %v", notices, err)
+	}
+	// A changed policy must not change an already published poll.
+	policy := prediction.DefaultOddsPolicy()
+	policy.Enabled = true
+	policy.Mode = prediction.OddsWait
+	policy.Rankings = "SINGLE"
+	policy.Primary = "ODDS"
+	if err := odds.SetOddsPolicy(ctx, p.ChatID, policy); err != nil {
+		t.Fatal(err)
+	}
+	unchanged, _, err := service.Ensure(ctx, m, p.ChatID, nil)
+	if err != nil || unchanged.OddsMode != prediction.OddsLate {
+		t.Fatalf("policy was rewritten: %+v %v", unchanged, err)
+	}
+	// Separate contest predictions are independent of native poll votes.
+	separate := saved[prediction.OddsSeparate]
+	v := prediction.Vote{PollID: separate.ID, UserID: common.UserID{Value: 99001}, DisplayName: "Player", OptionIndex: 0, VotedAt: clock.now}
+	if err := odds.SaveOddsVote(ctx, common.ChatID{Value: -999}, v); err == nil {
+		t.Fatal("cross-chat vote accepted")
+	}
+	if err := odds.SaveOddsVote(ctx, separate.ChatID, v); err != nil {
+		t.Fatal(err)
+	}
+	if votes, err := polls.Votes(ctx, separate.ID); err != nil || len(votes) != 0 {
+		t.Fatalf("separate vote changed native poll: %v %v", votes, err)
+	}
+	// Info quotes must never create odds stakes, even with standard votes.
+	info := saved[prediction.OddsInfo]
+	v.PollID = info.ID
+	if err := polls.SaveVote(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	m.Status = competition.MatchFinished
+	m.Score = &competition.MatchScore{First: 2}
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	// The separate prediction may differ from any standard prediction.
+	for _, poll := range []prediction.Poll{separate, info} {
+		if err := pg.NewSettlementRepository(pool).MarkSettled(ctx, poll.ID, "2:0", clock.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	months, err := odds.AvailableOddsMonths(ctx, separate.ChatID, false)
+	if err != nil || len(months) != 1 {
+		t.Fatalf("independent months: %v %v", months, err)
+	}
+	events, err := odds.AvailableOddsEventIDs(ctx, separate.ChatID, false)
+	if err != nil || len(events) != 1 || events[0] != event.ID {
+		t.Fatalf("independent events: %v %v", events, err)
+	}
+	rows, err := odds.OddsLeaderboard(ctx, separate.ChatID, event.ID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("independent ranking: %+v %v", rows, err)
+	}
+	want := q.Prices[separate.Options[0].Score.String()]*10 - 1000
+	if separate.Options[0].Score.First != 2 || separate.Options[0].Score.Second != 0 {
+		want = -1000
+	}
+	if rows[0].Points != want {
+		t.Fatalf("profit=%d want=%d", rows[0].Points, want)
+	}
+	rows, err = odds.OddsLeaderboard(ctx, info.ChatID, event.ID)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("informational quote scored: %+v %v", rows, err)
+	}
+	v.PollID = separate.ID
+	v.VotedAt = start.Add(time.Minute)
+	if err := odds.SaveOddsVote(ctx, separate.ChatID, v); err == nil {
+		t.Fatal("late vote accepted")
+	}
+	// Quotes cannot survive a schedule or team correction.
+	shifted := start.Add(time.Hour)
+	m.ScheduledAt = &shifted
+	cached, err := odds.QuoteForMatch(ctx, m)
+	if err != nil || cached != nil {
+		t.Fatalf("stale quote reused: %+v %v", cached, err)
+	}
+
+	// Waiting polls publish as soon as a shared quote is ready, without waiting for match sync.
+	waitID := saved[prediction.OddsWait].ChatID
+	if _, err := pool.Exec(ctx, `INSERT INTO event_subscription(chat_id,event_id,subscribed_at,active) VALUES($1,$2,now(),true)`, waitID.Value, event.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	nextStart := clock.now.Add(5 * time.Hour)
+	next := m
+	next.ID = common.NewMatchID()
+	next.ExternalID = "wait-ready"
+	next.Status = competition.MatchNotStarted
+	next.Score = nil
+	next.ScheduledAt = &nextStart
+	if _, err := catalog.SaveMatch(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	lifecycle.Predictions = service
+	before := gateway.sent
+	lifecycle.Dispatch(ctx)
+	lifecycle.Dispatch(ctx)
+	ready, err := polls.FindByMatchAndChat(ctx, next.ID, waitID)
+	if err != nil || ready == nil || ready.Odds == nil || gateway.sent != before+1 {
+		t.Fatalf("wait publication: %+v %v sent=%d", ready, err, gateway.sent)
+	}
+	// Missing markets are checked once per window, across repeated dispatches.
+	missing := next
+	missing.ID = common.NewMatchID()
+	missing.ExternalID = "missing-market"
+	provider.quote = nil
+	if _, err := catalog.SaveMatch(ctx, missing); err != nil {
+		t.Fatal(err)
+	}
+	infoPoll, _, err := service.Ensure(ctx, missing, info.ChatID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := provider.calls
+	lifecycle.Dispatch(ctx)
+	lifecycle.Dispatch(ctx)
+	if provider.calls != calls+1 {
+		t.Fatalf("negative cache calls=%d", provider.calls-calls)
+	}
+	clock.now = nextStart.Add(-2 * time.Hour)
+	lifecycle.Dispatch(ctx)
+	lifecycle.Dispatch(ctx)
+	if provider.calls != calls+2 {
+		t.Fatalf("window calls=%d", provider.calls-calls)
+	}
+	clock.now = nextStart.Add(-50 * time.Minute)
+	lifecycle.Dispatch(ctx)
+	lifecycle.Dispatch(ctx)
+	state, _, err := odds.OddsNoticeState(ctx, infoPoll.ID)
+	if err != nil || state != "FALLBACK" {
+		t.Fatalf("missing market fallback=%s %v", state, err)
+	}
+	var duplicates int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.poll-odds' AND aggregate_id=$1`, infoPoll.ID.Value.String()).Scan(&duplicates); err != nil || duplicates != 1 {
+		t.Fatalf("fallback notices=%d %v", duplicates, err)
+	}
+
+}

@@ -125,7 +125,13 @@ func (s *Service) ensureAllowed(ctx context.Context, match competition.Match, ch
 		SecondTeamID: match.SecondTeam.ID,
 	}
 
-	if s.Odds != nil {
+	if planner, ok := s.Odds.(OddsPolicyPreparer); ok {
+		plan, err := planner.PreparePolicy(ctx, match, chatID)
+		if err != nil || plan.Defer {
+			return Poll{}, false, err
+		}
+		draft.OddsMode, draft.Odds, draft.OddsFinal = plan.Mode, plan.Snapshot, plan.Final
+	} else if s.Odds != nil {
 		var err error
 		draft.Odds, err = s.Odds.PrepareOdds(ctx, match, chatID)
 		if err != nil {

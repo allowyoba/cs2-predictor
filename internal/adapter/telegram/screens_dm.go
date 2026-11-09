@@ -119,6 +119,9 @@ func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget
 		{button(h.Texts.Get("private.bets", locale), "pstats:bets:0")},
 		{button(h.Texts.Get("private.achievements", locale), "pstats:achievements")},
 	}
+	if h.Odds != nil {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.contests", locale), "odds:mine")})
+	}
 	if row := h.miniAppRow(ctx, userID, locale); row != nil {
 		rows = append(rows, row)
 	}

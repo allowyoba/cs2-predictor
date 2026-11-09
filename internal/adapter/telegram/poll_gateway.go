@@ -262,8 +262,14 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 			}
 		}
 	}
+	if poll.OddsMode != "" {
+		description += "\n" + g.texts.Get("odds.disclosure."+string(poll.OddsMode), locale)
+	}
 	if poll.Odds != nil {
 		description += "\n" + g.texts.Get("odds.poll", locale, escapeHTML(poll.Odds.Bookmaker))
+		if !poll.Odds.ObservedAt.IsZero() {
+			description += "\n" + g.texts.Get("odds.asof", locale, poll.Odds.ObservedAt.UTC().Format("02.01 15:04 UTC"))
+		}
 	}
 	options := make([]map[string]string, len(poll.Options))
 	for i, o := range poll.Options {

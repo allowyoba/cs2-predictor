@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 
 	"cs2predictor/internal/platform/common"
@@ -27,6 +28,11 @@ func menuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {
 		if err := decoder.Decode(new(any)); err != io.EOF {
 			http.Error(w, "invalid action", http.StatusBadRequest)
 			return
+		}
+		action.ActorName = strings.TrimSpace(user.Profile.FirstName + " " + user.Profile.LastName)
+		if user.Profile.Username != "" {
+			name := user.Profile.Username
+			action.ActorUsername = &name
 		}
 		body, err := menu.Menu(r.Context(), user.ID, user.Locale, action)
 		if err != nil {
