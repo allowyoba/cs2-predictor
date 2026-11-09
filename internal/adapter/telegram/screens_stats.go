@@ -35,7 +35,7 @@ func parseYearMonth(s string) (int, time.Month, error) {
 }
 
 func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	available, err := h.Scoring.AvailableMonths(ctx, settings.ChatID)
+	available, err := h.rankingMonths(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
@@ -71,7 +71,7 @@ func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, setti
 }
 
 func (h *UpdateHandler) yearMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	available, err := h.Scoring.AvailableMonths(ctx, settings.ChatID)
+	available, err := h.rankingMonths(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func shortMonthName(m time.Month, locale common.LocaleCode) string {
 }
 
 func (h *UpdateHandler) monthMenu(ctx context.Context, target replyTarget, settings chat.Settings, year int) error {
-	available, err := h.Scoring.AvailableMonths(ctx, settings.ChatID)
+	available, err := h.rankingMonths(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func (h *UpdateHandler) monthMenu(ctx context.Context, target replyTarget, setti
 }
 
 func (h *UpdateHandler) eventStatsMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	ids, err := h.Scoring.AvailableEventIDs(ctx, settings.ChatID)
+	ids, err := h.rankingEvents(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
@@ -167,19 +167,35 @@ func (h *UpdateHandler) eventStatsMenu(ctx context.Context, target replyTarget, 
 }
 
 func (h *UpdateHandler) personalStats(ctx context.Context, target replyTarget, settings chat.Settings, from User, eventID common.EventID) error {
-	standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForEvent(eventID))
+	policy, err := h.oddsRankingPolicy(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
-	for _, s := range standings {
-		if s.UserID.Value == from.ID {
-			text := fmt.Sprintf("%s %s\n%s · %s",
-				bold(escapeHTML(s.DisplayName)), code(statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)),
-				code(fmt.Sprintf("#%d", s.Rank)), code(strconv.Itoa(s.Points)))
-			return h.respond(ctx, target, managedScreenContext(target, settings, text), h.statsExit(settings.Locale, "stats:events"))
+	extra, err := h.personalOddsText(ctx, settings, from.ID, eventID, policy)
+	if err != nil {
+		return err
+	}
+	text := extra
+	if policy.ShowStandard() {
+		standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForEvent(eventID))
+		if err != nil {
+			return err
+		}
+		for _, s := range standings {
+			if s.UserID.Value != from.ID {
+				continue
+			}
+			text = fmt.Sprintf("%s %s\n%s · %s", bold(escapeHTML(s.DisplayName)), code(statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)), code(fmt.Sprintf("#%d", s.Rank)), code(strconv.Itoa(s.Points)))
+			if extra != "" {
+				text += "\n\n" + extra
+			}
+			break
 		}
 	}
-	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("stats.empty", settings.Locale)), h.statsExit(settings.Locale, "stats:events"))
+	if text == "" {
+		text = h.Texts.Get("stats.empty", settings.Locale)
+	}
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), h.statsExit(settings.Locale, "stats:events"))
 }
 
 // leaderboardRows uses a compact list: space-padded tables don't align reliably across

@@ -323,6 +323,7 @@ func run() error {
 		MatchSyncColdInterval: cfg.SyncMatchesColdInterval,
 	}
 	digests := &app.DigestScheduler{
+		Odds:  oddsRepo,
 		Chats: chats, Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
 	}

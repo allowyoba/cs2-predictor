@@ -170,7 +170,7 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 		// told about: the recap would be a leaderboard with nobody in it.
 		// The completion is still recorded, so this stays a one-time
 		// decision rather than a check re-run on every sync.
-		if !anyPredictions(standings) {
+		if !anyPredictions(standings) && !anyPredictions(oddsStandings) {
 			return s.scoringRepo.MarkEventCompleted(txCtx, chatID, event.ID, hash, s.clock.Now())
 		}
 

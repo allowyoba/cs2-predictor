@@ -160,3 +160,49 @@ func oddsRankingTitle(locale string) string {
 	}
 	return "Рейтинг по коэффициентам"
 }
+
+type oddsAvailabilityReader interface {
+	AvailableOddsMonths(context.Context, common.ChatID, bool) ([]scoring.StatsMonth, error)
+	AvailableOddsEventIDs(context.Context, common.ChatID, bool) ([]common.EventID, error)
+}
+
+func (h *UpdateHandler) rankingMonths(ctx context.Context, id common.ChatID) ([]scoring.StatsMonth, error) {
+	policy, err := h.oddsRankingPolicy(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if reader, ok := h.Odds.(oddsAvailabilityReader); ok && policy.ShowOdds() {
+		return reader.AvailableOddsMonths(ctx, id, policy.ShowStandard())
+	}
+	return h.Scoring.AvailableMonths(ctx, id)
+}
+func (h *UpdateHandler) rankingEvents(ctx context.Context, id common.ChatID) ([]common.EventID, error) {
+	policy, err := h.oddsRankingPolicy(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if reader, ok := h.Odds.(oddsAvailabilityReader); ok && policy.ShowOdds() {
+		return reader.AvailableOddsEventIDs(ctx, id, policy.ShowStandard())
+	}
+	return h.Scoring.AvailableEventIDs(ctx, id)
+}
+
+func (h *UpdateHandler) personalOddsText(ctx context.Context, settings chat.Settings, user int64, event common.EventID, policy prediction.OddsPolicy) (string, error) {
+	if !policy.ShowOdds() {
+		return "", nil
+	}
+	reader, ok := h.Odds.(oddsPeriodReader)
+	if !ok {
+		return "", nil
+	}
+	rows, err := reader.OddsLeaderboardPeriod(ctx, settings.ChatID, scoring.ForEvent(event))
+	if err != nil {
+		return "", err
+	}
+	for _, r := range rows {
+		if r.UserID.Value == user {
+			return h.Texts.Get("odds.title", settings.Locale) + "\n" + oddsRows([]scoring.UserStanding{r}), nil
+		}
+	}
+	return "", nil
+}

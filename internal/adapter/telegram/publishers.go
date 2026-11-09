@@ -218,8 +218,10 @@ func (p *AnnualDigestPublisher) Publish(ctx context.Context, message common.Outb
 	}
 	parts = append(parts,
 		p.texts.Get("digest.year_top", locale), digestRows(n.YearStandings),
-		p.texts.Get("digest.year_summary", locale, n.Participants, n.Predictions),
 	)
+	if !oddsOnly {
+		parts = append(parts, p.texts.Get("digest.year_summary", locale, n.Participants, n.Predictions))
+	}
 	if highlights := annualHighlightsText(p.texts, locale, n.Year, n.Highlights); highlights != "" {
 		parts = append(parts, highlights)
 	}
@@ -303,7 +305,8 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 	}
 	locale := resolveLocale(ctx, p.chats, common.ChatID{Value: n.ChatID})
 
-	if err := filterEventOdds(ctx, p.chats, &n); err != nil {
+	oddsOnly, err := filterEventOdds(ctx, p.chats, &n)
+	if err != nil {
 		return err
 	}
 
@@ -320,7 +323,7 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 		podium = strings.Join(lines, "\n")
 	}
 
-	text := fmt.Sprintf("%s\n\n%s", p.texts.Get("event.finished", locale, escapeHTML(n.EventName)), podium)
+	text := fmt.Sprintf("%s\n\n%s", p.texts.Get("event.finished", locale, escapeHTML(n.EventName)), rankingPodium(p.texts, locale, podium, oddsOnly))
 	if awards := renderEventAwards(p.texts, locale, n.Awards); awards != "" {
 		text += "\n\n" + awards
 	}
@@ -340,7 +343,7 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 		msgPayload["message_thread_id"] = *n.TopicID
 	}
 
-	blocks := []any{richParagraph(p.texts.Get("event.finished", locale, escapeHTML(n.EventName))), notificationTable(p.texts, locale, n.Standings)}
+	blocks := appendRankingBlock(p.texts, locale, []any{richParagraph(p.texts.Get("event.finished", locale, escapeHTML(n.EventName)))}, n.Standings, oddsOnly)
 	if awards := renderEventAwards(p.texts, locale, n.Awards); awards != "" {
 		blocks = append(blocks, richDetails(p.texts.Get("rich.awards", locale), []any{richParagraph(awards)}))
 	}
@@ -523,7 +526,7 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 		myStatsButton,
 	}}}
 
-	blocks := []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine), notificationTable(p.texts, locale, n.Standings, n.AIBenchmark)}
+	blocks := appendRankingBlock(p.texts, locale, []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine)}, n.Standings, oddsOnly, n.AIBenchmark)
 	blocks = p.addAIForecast(locale, n.AI, blocks, msgPayload, text)
 	if len(n.MapScores) > 0 {
 		details := make([]any, 0, len(n.MapScores))

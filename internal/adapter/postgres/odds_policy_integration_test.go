@@ -181,6 +181,14 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	months, err := odds.AvailableOddsMonths(ctx, separate.ChatID, false)
+	if err != nil || len(months) != 1 {
+		t.Fatalf("independent months: %v %v", months, err)
+	}
+	events, err := odds.AvailableOddsEventIDs(ctx, separate.ChatID, false)
+	if err != nil || len(events) != 1 || events[0] != event.ID {
+		t.Fatalf("independent events: %v %v", events, err)
+	}
 	rows, err := odds.OddsLeaderboard(ctx, separate.ChatID, event.ID)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("independent ranking: %+v %v", rows, err)

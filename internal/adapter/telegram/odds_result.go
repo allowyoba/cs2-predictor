@@ -61,10 +61,10 @@ func (p *MatchResultPublisher) resultOdds(ctx context.Context, n *common.MatchRe
 	return rows, false, nil
 }
 
-func filterEventOdds(ctx context.Context, chats chat.Repository, n *common.EventFinishedNotification) error {
+func filterEventOdds(ctx context.Context, chats chat.Repository, n *common.EventFinishedNotification) (bool, error) {
 	policy, err := chatOddsPolicy(ctx, chats, n.ChatID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !policy.ShowOdds() {
 		n.OddsStandings = nil
@@ -73,7 +73,7 @@ func filterEventOdds(ctx context.Context, chats chat.Repository, n *common.Event
 		n.Standings = n.OddsStandings
 		n.OddsStandings = nil
 	}
-	return nil
+	return !policy.ShowStandard(), nil
 }
 func resultStandingsText(n common.MatchResultNotification, texts *Texts, locale common.LocaleCode, oddsOnly bool) string {
 	var lines []string
@@ -149,4 +149,17 @@ func oddsDigestRows(rows []scoring.UserStanding) []common.DigestStanding {
 		out = append(out, common.DigestStanding{DisplayName: r.DisplayName, Rank: r.Rank, Points: r.Points, Predictions: r.Predictions, Accuracy: accuracy})
 	}
 	return out
+}
+
+func appendRankingBlock(texts *Texts, locale common.LocaleCode, blocks []any, rows []common.StandingNotification, onlyOdds bool, benchmark ...*common.AIComparison) []any {
+	if onlyOdds {
+		blocks = append(blocks, richParagraph(texts.Get("odds.title", locale)))
+	}
+	return append(blocks, notificationTable(texts, locale, rows, benchmark...))
+}
+func rankingPodium(texts *Texts, locale common.LocaleCode, podium string, onlyOdds bool) string {
+	if onlyOdds {
+		return texts.Get("odds.title", locale) + "\n" + podium
+	}
+	return podium
 }
