@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"golang.org/x/sync/errgroup"
 	"log/slog"
 	"time"
 
@@ -33,11 +35,17 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var tasks errgroup.Group
+	tasks.SetLimit(3)
 	for _, candidate := range candidates {
-		if err := s.predict(ctx, candidate.MatchID); err != nil {
-			s.Log.Warn("AI forecast unavailable", "matchId", candidate.MatchID.Value, "error", err)
-		}
+		tasks.Go(func() error {
+			if err := s.predict(ctx, candidate.MatchID); err != nil {
+				s.Log.Warn("AI forecast unavailable", "matchId", candidate.MatchID.Value, "error", err)
+			}
+			return nil
+		})
 	}
+	_ = tasks.Wait()
 	return s.Store.Enroll(ctx, s.Clock.Now())
 }
 func (s *AIPredictor) predict(ctx context.Context, id common.MatchID) error {
@@ -66,6 +74,12 @@ func (s *AIPredictor) predict(ctx context.Context, id common.MatchID) error {
 		Context: facts, Missing: []string{"confirmed map veto", "confirmed substitutions", "LAN/online status", "player-level form", "historical opponent rankings"},
 	}
 
+	return s.requestPrediction(ctx, in)
+}
+func (s *AIPredictor) requestPrediction(ctx context.Context, in aipredictor.Input) error {
+	id := in.Match.ID
+	now := s.Clock.Now()
+	match := in.Match
 	ok, err := s.Store.BeginAttempt(ctx, id, now)
 	if err != nil || !ok {
 		return err
@@ -76,10 +90,36 @@ func (s *AIPredictor) predict(ctx context.Context, id common.MatchID) error {
 	defer cancelTimeout()
 	answer, err := s.Provider.Predict(requestCtx, in)
 	if err != nil {
+		code := "provider_error"
+		if errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
+			code = "timeout"
+		}
+		s.finish(ctx, id, "FAILED", code)
 		return err
 	}
 	if err := answer.Validate(in); err != nil {
+		s.finish(ctx, id, "FAILED", "invalid_answer")
 		return err
 	}
-	return s.Store.Save(ctx, in, answer, s.Clock.Now())
+	err = s.Store.Save(ctx, in, answer, s.Clock.Now())
+	if errors.Is(err, aipredictor.ErrStale) {
+		s.finish(ctx, id, "STALE", "match_changed")
+	} else if err != nil {
+		s.finish(ctx, id, "FAILED", "save_error")
+	}
+	return err
+}
+
+func (s *AIPredictor) finish(ctx context.Context, id common.MatchID, status, code string) {
+	store, ok := s.Store.(interface {
+		FinishAttempt(context.Context, common.MatchID, string, string, time.Time) error
+	})
+	if !ok {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if err := store.FinishAttempt(writeCtx, id, status, code, s.Clock.Now()); err != nil {
+		s.Log.Warn("AI attempt state unavailable", "matchId", id.Value, "error", err)
+	}
 }

@@ -50,6 +50,13 @@ func (h *UpdateHandler) notificationPresets(ctx context.Context, target replyTar
 	if len(lines) == 1 {
 		lines = append(lines, h.Texts.Get("notify.preset.unchanged", settings.Locale))
 	}
+	lines = append(lines, "", h.Texts.Get("notify.preset.messages", settings.Locale))
+	for _, kind := range common.ChatNotificationKinds {
+		if desired[string(kind)] {
+			lines = append(lines, "• "+h.Texts.Get(chatNotifyLabelKey(kind), settings.Locale))
+		}
+	}
+	lines = append(lines, "", h.quietHoursLabel(settings), h.Texts.Get("notify.quiet_scope_hint", settings.Locale))
 	return h.respond(ctx, target, strings.Join(lines, "\n"), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(h.Texts.Get("notify.preset.apply", settings.Locale), "settings:presetapply:"+name)}, {h.backButton(settings.Locale, "settings:presets")}}})
 }
 

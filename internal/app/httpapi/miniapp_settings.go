@@ -64,6 +64,8 @@ type personalSettingsDTO struct {
 
 // chatSettingsDTO is what a manager sets for one chat.
 type chatSettingsDTO struct {
+	PreviewMatchID            string `json:"preview_match_id,omitempty"`
+	PollMediaMode             string `json:"poll_media_mode"`
 	NotifyPreset              string `json:"notify_preset"`
 	DefaultTopicID            *int64 `json:"default_topic_id"`
 	ID                        int64  `json:"id"`
@@ -159,6 +161,21 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 	}
 	if settings.QuietHoursSet() {
 		view.QuietFrom, view.QuietTo = *settings.QuietFromMinute, *settings.QuietToMinute
+	}
+	if modes, ok := switches.(interface {
+		PollMediaMode(context.Context, common.ChatID) (string, error)
+	}); ok {
+		if mode, err := modes.PollMediaMode(ctx, settings.ChatID); err == nil {
+			view.PollMediaMode = mode
+		}
+	}
+
+	if previews, ok := switches.(interface {
+		PollPreviewMatch(context.Context, common.ChatID) (*common.MatchID, error)
+	}); ok {
+		if id, err := previews.PollPreviewMatch(ctx, settings.ChatID); err == nil && id != nil {
+			view.PreviewMatchID = id.Value.String()
+		}
 	}
 	for _, game := range competition.Games {
 		view.Games = append(view.Games, gameToggleDTO{
@@ -308,6 +325,7 @@ func applyPersonalIdentity(ctx context.Context, store MiniAppSettings, userID co
 
 // chatPatch is the writable half of a chat's settings.
 type chatPatch struct {
+	PollMediaMode             *string `json:"poll_media_mode"`
 	DefaultTopicID            *int64  `json:"default_topic_id"`
 	Locale                    *string `json:"locale"`
 	Timezone                  *string `json:"timezone"`
@@ -389,6 +407,21 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, settings chat.Settings, patch chatPatch) error {
 	// The satellite tables first: they are their own writes and don't
 	// travel through Save.
+	if patch.PollMediaMode != nil {
+		modes, ok := store.(interface {
+			SetPollMediaMode(context.Context, common.ChatID, string) error
+		})
+		if !ok {
+			return errInvalidSetting
+		}
+		mode := *patch.PollMediaMode
+		if mode != "NONE" && mode != "PHOTO" && mode != "ANIMATION" {
+			return errInvalidSetting
+		}
+		if err := modes.SetPollMediaMode(ctx, settings.ChatID, mode); err != nil {
+			return err
+		}
+	}
 	if patch.Game != nil {
 		game := competition.GameCode(strings.ToUpper(patch.Game.Game))
 		if !knownGame(game) {

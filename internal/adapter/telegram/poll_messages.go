@@ -21,7 +21,7 @@ type PollMessagePublisher struct {
 	Clock  common.Clock
 }
 
-var pollMessageKinds = map[string]string{"telegram.ai-forecast": common.PollMessageAI, "telegram.poll-gif": common.PollMessageGIF, "telegram.poll-stream": common.PollMessageStream}
+var pollMessageKinds = map[string]string{"telegram.ai-forecast": common.PollMessageAI, "telegram.poll-gif": common.PollMessageGIF, "telegram.poll-stream": common.PollMessageStream, "telegram.poll-pin": common.PollMessagePin, "telegram.poll-unpin": common.PollMessageUnpin}
 
 func (p *PollMessagePublisher) Supports(kind string) bool { return pollMessageKinds[kind] != "" }
 
@@ -50,6 +50,9 @@ func (p *PollMessagePublisher) Publish(ctx context.Context, message common.Outbo
 	}
 	if state.MessageID != nil {
 		return nil
+	}
+	if kind == common.PollMessagePin || kind == common.PollMessageUnpin {
+		return p.publishPin(ctx, *state, kind)
 	}
 	method, payload := p.payload(*state)
 	raw, err := p.Client.Call(ctx, method, payload)
@@ -118,4 +121,20 @@ func aiReason(forecast *common.AIForecast, locale common.LocaleCode) string {
 		return forecast.ReasonEN
 	}
 	return forecast.Reason
+}
+
+func (p *PollMessagePublisher) publishPin(ctx context.Context, state common.PollMessage, kind string) error {
+	method := "pinChatMessage"
+	if kind == common.PollMessageUnpin {
+		method = "unpinChatMessage"
+	}
+	payload := map[string]any{"chat_id": state.ChatID.Value, "message_id": state.ReplyID}
+	if kind == common.PollMessagePin {
+		payload["disable_notification"] = true
+	}
+	_, err := p.Client.Call(ctx, method, payload)
+	if err != nil {
+		return p.sendError(ctx, payload, err)
+	}
+	return p.Store.MarkPollMessageDelivered(ctx, state, kind, state.ReplyID)
 }

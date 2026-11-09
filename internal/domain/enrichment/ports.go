@@ -161,7 +161,18 @@ type IdentityRepository interface {
 
 // SyncState is one provider's scheduled-sync health — backs both the
 // circuit breaker and /healthz/ready's per-provider status.
+type RankingChannel struct {
+	Channel       string     `json:"channel"`
+	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
+	LastErrorAt   *time.Time `json:"last_error_at,omitempty"`
+	LastError     string     `json:"last_error,omitempty"`
+	PublishedAt   *time.Time `json:"published_at,omitempty"`
+	Failures      int        `json:"consecutive_failures"`
+}
+
 type SyncState struct {
+	Channels            []RankingChannel
+	ActiveChannel       string
 	Provider            Source
 	LastSuccessAt       *time.Time
 	LastErrorAt         *time.Time

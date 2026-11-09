@@ -504,6 +504,10 @@ func (h *UpdateHandler) eventDetails(ctx context.Context, target replyTarget, se
 	}
 
 	rows := [][]InlineButton{{button(h.Texts.Get("menu.stats", settings.Locale), cbStatsEvent(eventID))}}
+	lines, rows, err = h.subscriptionOverview(ctx, settings, event, lines, rows)
+	if err != nil {
+		return err
+	}
 	if dmContext {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("events.unsubscribe", settings.Locale), cbUnsubscribe(eventID))})
 	}
@@ -899,4 +903,45 @@ func (h *UpdateHandler) availableEvents(ctx context.Context, settings chat.Setti
 		found = found[:limit]
 	}
 	return found, nil
+}
+
+func subscriptionOriginKey(origin string) string {
+	switch origin {
+	case "MANUAL":
+		return "events.origin.manual"
+	case "AUTO":
+		return "events.origin.auto"
+	default:
+		return "events.origin.legacy"
+	}
+}
+
+func (h *UpdateHandler) subscriptionOverview(ctx context.Context, settings chat.Settings, event *competition.Event, lines []string, rows [][]InlineButton) ([]string, [][]InlineButton, error) {
+	lines = append(lines, "🎮 "+string(event.Game))
+	if reader, ok := h.Subscriptions.(interface {
+		SubscriptionOverview(context.Context, common.ChatID, common.EventID) (common.SubscriptionOverview, error)
+	}); ok {
+		overview, err := reader.SubscriptionOverview(ctx, settings.ChatID, event.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if overview.Origin != "" {
+			lines = append(lines, h.Texts.Get(subscriptionOriginKey(overview.Origin), settings.Locale))
+		}
+		if overview.NextMatch != "" {
+			lines = append(lines, h.Texts.Get("events.next_match", settings.Locale, escapeHTML(overview.NextMatch)))
+		}
+		for _, poll := range overview.Polls {
+			if url := common.TelegramMessageURL(settings.ChatID.Value, &poll.MessageID, poll.TopicID); url != "" {
+				rows = append(rows, []InlineButton{urlButton(poll.First+" — "+poll.Second, url)})
+			}
+		}
+	}
+	for _, game := range settings.AutoSubscribeGames {
+		if game == event.Game {
+			lines = append(lines, h.Texts.Get("events.auto_active", settings.Locale))
+		}
+	}
+
+	return lines, rows, nil
 }

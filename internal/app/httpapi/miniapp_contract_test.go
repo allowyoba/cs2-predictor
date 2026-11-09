@@ -103,7 +103,7 @@ func sampleHistory() historyDTO {
 func sampleActive() activeEntryDTO {
 	starts := time.Now()
 	return activeEntryDTO{
-		Game: "CS2", Event: "IEM", Chat: "Прогнозы", First: "G2", Second: "NAVI",
+		AIState: &common.AIState{Status: "WAITING"}, Game: "CS2", Event: "IEM", Chat: "Прогнозы", First: "G2", Second: "NAVI",
 		Predicted: "2:0", StartsAt: &starts, ClosesAt: starts, Stream: "https://example.invalid", Live: true, PollURL: "https://t.me/c/123/42",
 	}
 }
@@ -127,7 +127,7 @@ func sampleSettings() settingsDTO {
 		},
 		Chats: []chatSettingsDTO{{
 			ID: -100, Title: "Прогнозы", Locale: "RU", Timezone: "Europe/Moscow",
-			StreamLanguage: "RU", TopTierOnly: true, PreferHLTVFlag: true,
+			PreviewMatchID: "11111111-1111-1111-1111-111111111111", StreamLanguage: "RU", TopTierOnly: true, PreferHLTVFlag: true,
 			QuietFrom: 60, QuietTo: 480, CanManage: true,
 			Games:  []gameToggleDTO{{Game: "CS2", Enabled: true, AutoSubscribe: true}},
 			Notify: []switchDTO{{Category: "matches", Kind: "digests", On: true}},
@@ -137,6 +137,7 @@ func sampleSettings() settingsDTO {
 
 func sampleResults() resultsDTO {
 	var body resultsDTO
+	body.AIQuality = &common.AIQuality{Groups: []common.AIQualityGroup{{Game: "CS2", Format: "BO3", Predictions: 2}}, Confidence: []common.AIConfidenceBin{{From: 20, To: 39, Count: 2}}}
 	body.Period.Key, body.Period.Label = "month:2026-03", "Март 2026"
 	body.Summary = summaryDTO{AI: &common.AIComparison{Delta: 4, Common: 10, Points: 8, Exact: 2, Correct: 4, Predictions: 10}, Predictions: 5, Correct: 4, Exact: 1, Accuracy: 80, Points: 12, Tournaments: 1}
 	previous := summaryDTO{Predictions: 4, Correct: 2, Exact: 0, Accuracy: 50, Points: 4, Tournaments: 1}

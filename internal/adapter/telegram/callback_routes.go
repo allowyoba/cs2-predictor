@@ -314,6 +314,9 @@ var callbackRoutes = []callbackRoute{
 		return false, h.notificationPresets(ctx, target, settings, strings.TrimPrefix(data, "settings:presetapply:"), true)
 	}},
 	{match: exact("settings:notify"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsNotify},
+	{match: prefixed("settings:pollmedia:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.setPollMedia(ctx, target, settings.ChatID, settings.Locale, strings.TrimPrefix(data, "settings:pollmedia:"))
+	}},
 	{match: prefixed("settings:notifycat:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.chatPreferenceCategoryMenu(ctx, target, settings.ChatID, settings.Locale, strings.TrimPrefix(data, "settings:notifycat:"))
 	}},

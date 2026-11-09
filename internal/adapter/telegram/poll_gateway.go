@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 
 	"cs2predictor/internal/domain/chat"
@@ -45,10 +46,12 @@ type PollGateway struct {
 	// StreamRecorder is optional; see PollStreamRecorder.
 	StreamRecorder PollStreamRecorder
 	StreamsQueued  bool
+	PinsQueued     bool
 	// Crests is optional: with it a team's name carries its crest as a
 	// custom emoji, without it the country flag as before.
 	Crests       *CrestEmojis
 	MediaBaseURL string
+	Cards        *CardManager
 }
 
 func NewPollGateway(client *Client, catalog competition.Catalog, chats chat.Repository, texts *Texts, log *slog.Logger, enrichmentSources PollEnrichmentSources) *PollGateway {
@@ -63,6 +66,14 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	}
 	if match == nil {
 		return prediction.SentPoll{}, fmt.Errorf("%w: %s", competition.ErrMatchNotFound, poll.MatchID.Value)
+	}
+
+	if poll.FirstTeamID.Value != uuid.Nil && poll.SecondTeamID.Value != uuid.Nil {
+		aligned, ok := match.InTeamOrder(poll.FirstTeamID, poll.SecondTeamID)
+		if !ok {
+			return prediction.SentPoll{}, fmt.Errorf("poll teams no longer match fixture")
+		}
+		match = &aligned
 	}
 
 	// Event, chat settings, match facts, and (when configured) team
@@ -295,7 +306,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		payload["message_thread_id"] = *poll.TopicID
 	}
 
-	if err := g.pollOptions(ctx, poll, payload); err != nil {
+	if err := g.pollOptionsForMatch(ctx, poll, payload, match, event); err != nil {
 		return prediction.SentPoll{}, err
 	}
 	result, err := callPoll(ctx, g.client, payload)
@@ -315,6 +326,9 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		}
 	}
 
+	if g.Cards != nil {
+		g.Cards.rememberMedia(ctx, stringValue(payload["_media_key"]), stringValue(payload["_media_kind"]), result)
+	}
 	var sent struct {
 		Poll struct {
 			ID string `json:"id"`
@@ -324,18 +338,21 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	if err := json.Unmarshal(result, &sent); err != nil {
 		return prediction.SentPoll{}, err
 	}
-	if switches, ok := g.chats.(common.NotifySwitchboard); ok {
-		on, err := switches.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatPinPolls))
-		if err != nil {
-			g.log.Warn("could not read poll pin setting", "chatId", poll.ChatID.Value, "error", err)
-		} else if on {
-			if _, err := g.client.Call(ctx, "pinChatMessage", map[string]any{
-				"chat_id": poll.ChatID.Value, "message_id": sent.MessageID, "disable_notification": true,
-			}); err != nil {
-				g.log.Warn("could not pin poll", "chatId", poll.ChatID.Value, "messageId", sent.MessageID, "error", err)
+	if !g.PinsQueued {
+		if switches, ok := g.chats.(common.NotifySwitchboard); ok {
+			on, err := switches.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatPinPolls))
+			if err != nil {
+				g.log.Warn("could not read poll pin setting", "chatId", poll.ChatID.Value, "error", err)
+			} else if on {
+				if _, err := g.client.Call(ctx, "pinChatMessage", map[string]any{
+					"chat_id": poll.ChatID.Value, "message_id": sent.MessageID, "disable_notification": true,
+				}); err != nil {
+					g.log.Warn("could not pin poll", "chatId", poll.ChatID.Value, "messageId", sent.MessageID, "error", err)
+				}
 			}
 		}
 	}
+
 	return prediction.SentPoll{PollID: sent.Poll.ID, MessageID: sent.MessageID, TopicID: usedTopic}, nil
 }
 
@@ -678,7 +695,9 @@ func (g *PollGateway) Cancel(ctx context.Context, poll prediction.Poll) error {
 	if err := g.stop(ctx, poll); err != nil {
 		return err
 	}
-	unpinPoll(ctx, g.client, poll.ChatID.Value, poll.TelegramMessageID)
+	if !g.PinsQueued {
+		unpinPoll(ctx, g.client, poll.ChatID.Value, poll.TelegramMessageID)
+	}
 	return nil
 }
 

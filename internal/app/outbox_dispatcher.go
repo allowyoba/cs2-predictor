@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"golang.org/x/sync/errgroup"
 	"log/slog"
 
 	"cs2predictor/internal/platform/common"
@@ -28,9 +31,30 @@ func (d *OutboxDispatcher) Dispatch(ctx context.Context) {
 		if err != nil {
 			return err
 		}
+		groups := map[string][]common.OutboxMessage{}
 		for _, message := range messages {
-			d.dispatchOne(ctx, message)
+			var payload map[string]json.RawMessage
+			_ = json.Unmarshal([]byte(message.Payload), &payload)
+			key := "other"
+			for _, field := range []string{"chatId", "chat_id"} {
+				if value, ok := payload[field]; ok {
+					key = fmt.Sprint(string(value))
+					break
+				}
+			}
+			groups[key] = append(groups[key], message)
 		}
+		var tasks errgroup.Group
+		tasks.SetLimit(4)
+		for _, group := range groups {
+			tasks.Go(func() error {
+				for _, message := range group {
+					d.dispatchOne(ctx, message)
+				}
+				return nil
+			})
+		}
+		_ = tasks.Wait()
 		return nil
 	})
 	if err != nil {

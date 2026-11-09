@@ -21,6 +21,7 @@ import (
 	"github.com/soniakeys/quant"
 	"github.com/soniakeys/quant/median"
 	xdraw "golang.org/x/image/draw"
+	"golang.org/x/sync/singleflight"
 )
 
 //go:embed assets/player-year.png
@@ -71,6 +72,8 @@ type MediaStore interface {
 }
 
 type Renderer struct {
+	mu            sync.RWMutex
+	flights       singleflight.Group
 	Store         MediaStore
 	retainedBytes int
 	gate          chan struct{}
@@ -78,7 +81,7 @@ type Renderer struct {
 }
 
 func NewRenderer() *Renderer {
-	return &Renderer{gate: make(chan struct{}, 1), cache: map[[32]byte]cachedMedia{}}
+	return &Renderer{gate: make(chan struct{}, 2), cache: map[[32]byte]cachedMedia{}}
 }
 
 var DefaultRenderer = NewRenderer()
@@ -88,12 +91,6 @@ func (r *Renderer) Render(ctx context.Context, s Scene, motion bool) (Media, err
 	if err := ctx.Err(); err != nil {
 		return Media{}, err
 	}
-	select {
-	case r.gate <- struct{}{}:
-		defer func() { <-r.gate }()
-	case <-ctx.Done():
-		return Media{}, ctx.Err()
-	}
 	keyData, err := json.Marshal(struct {
 		Scene
 		Motion bool
@@ -102,30 +99,59 @@ func (r *Renderer) Render(ctx context.Context, s Scene, motion bool) (Media, err
 		return Media{}, err
 	}
 	key := sha256.Sum256(keyData)
-	if cached, ok := r.cache[key]; ok && time.Now().Before(cached.until) {
+	r.mu.RLock()
+	cached, ok := r.cache[key]
+	r.mu.RUnlock()
+	if ok && time.Now().Before(cached.until) {
 		return cached.media, nil
 	}
-	render := func() (Media, error) { return encodeScene(ctx, s, motion) }
-	var media Media
-	if motion && r.Store != nil && (s.Kind == "match" || s.Kind == "result") {
-		media, err = r.Store.LoadOrRender(ctx, fmt.Sprintf("v1:%x", key), render)
-	} else {
-		media, err = render()
+	result := r.flights.DoChan(fmt.Sprintf("%x", key), func() (any, error) {
+		render := func() (Media, error) {
+			select {
+			case r.gate <- struct{}{}:
+				defer func() { <-r.gate }()
+			case <-ctx.Done():
+				return Media{}, ctx.Err()
+			}
+			return encodeScene(ctx, s, motion)
+		}
+		var media Media
+		if motion && r.Store != nil && (s.Kind == "match" || s.Kind == "result") {
+			media, err = r.Store.LoadOrRender(ctx, fmt.Sprintf("v1:%x", key), render)
+		} else {
+			media, err = render()
+		}
+		if err != nil {
+			return Media{}, err
+		}
+		r.remember(key, media)
+		return media, nil
+	})
+	select {
+	case <-ctx.Done():
+		return Media{}, ctx.Err()
+	case rendered := <-result:
+		if rendered.Err != nil {
+			return Media{}, rendered.Err
+		}
+		return rendered.Val.(Media), nil
 	}
-	if err != nil {
-		return Media{}, err
-	}
+}
+
+func (r *Renderer) remember(key [32]byte, media Media) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if len(r.cache) >= 16 || r.retainedBytes+len(media.Data) > 24<<20 {
 		clear(r.cache)
 		r.retainedBytes = 0
 	}
-	if old, ok := r.cache[key]; ok {
+	if old, exists := r.cache[key]; exists {
 		r.retainedBytes -= len(old.media.Data)
 	}
 	r.retainedBytes += len(media.Data)
 	r.cache[key] = cachedMedia{media, time.Now().Add(5 * time.Minute)}
-	return media, nil
 }
+
 func encodeScene(ctx context.Context, s Scene, motion bool) (Media, error) {
 	first, mask, err := paintScene(s, 1)
 	if err != nil {

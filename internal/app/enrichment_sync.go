@@ -22,6 +22,12 @@ import (
 // data, ...) is always best-effort: logged and recorded for /healthz,
 // never propagated as a hard error that could affect anything else.
 type RankingSync struct {
+	Channel         string
+	FallbackChannel string
+	ChannelState    interface {
+		RecordRankingChannel(context.Context, enrichment.Source, string, *time.Time, string) error
+		UseRankingChannel(context.Context, enrichment.Source, string) error
+	}
 	Metrics *Metrics
 	// Source names which enrichment.Source this instance maintains — used
 	// throughout as the identity/ranking lookup key, and folded into this
@@ -91,6 +97,8 @@ func (s *RankingSync) Dispatch(ctx context.Context) {
 
 func (s *RankingSync) sync(ctx context.Context) {
 	ranked, err := s.Provider.FetchRankings(ctx)
+	s.recordChannel(ctx, s.Channel, ranked, err)
+	used := s.Channel
 	if errors.Is(err, enrichment.ErrFetchPending) {
 		// The provider started (or is still waiting on) a remote job it
 		// will collect on a later tick. Neither a success nor a failure:
@@ -104,6 +112,8 @@ func (s *RankingSync) sync(ctx context.Context) {
 		s.Log.WarnContext(ctx, "ranking primary failed, fetching fallback", "source", s.Source, "error", err)
 		var fallbackErr error
 		ranked, fallbackErr = s.Fallback.FetchRankings(ctx)
+		s.recordChannel(ctx, s.FallbackChannel, ranked, fallbackErr)
+		used = s.FallbackChannel
 		if fallbackErr != nil {
 			err = fmt.Errorf("primary: %v; fallback: %w", err, fallbackErr)
 		} else {
@@ -116,6 +126,7 @@ func (s *RankingSync) sync(ctx context.Context) {
 	}
 
 	s.apply(ctx, ranked, "rankings synchronized")
+	s.useChannel(ctx, used)
 }
 
 // apply caches the feed, matches it against the local catalog and records
@@ -269,7 +280,9 @@ func (s *RankingSync) RefreshFromCache(ctx context.Context) {
 			return err
 		}
 		if fresher {
+			s.recordChannel(ctx, s.Channel, ranked, nil)
 			s.apply(ctx, ranked, "rankings refreshed from the provider's last finished run")
+			s.useChannel(ctx, s.Channel)
 			return nil
 		}
 		// Same snapshot, but not necessarily the same columns filled from
@@ -402,5 +415,33 @@ func (s *RankingSync) observeItems(fetched, matched, unmatched, failed int) {
 func (s *RankingSync) observeSuccessTime() {
 	if s.Metrics != nil {
 		s.Metrics.RankingLastSuccess.WithLabelValues(string(s.Source)).Set(float64(time.Now().Unix()))
+	}
+}
+
+func (s *RankingSync) recordChannel(ctx context.Context, channel string, teams []enrichment.RankedTeam, err error) {
+	if channel == "" || s.ChannelState == nil || errors.Is(err, enrichment.ErrFetchPending) {
+		return
+	}
+	detail := ""
+	if err != nil {
+		detail = err.Error()
+	}
+	var published *time.Time
+	for _, team := range teams {
+		if published == nil || team.PublishedAt.After(*published) {
+			at := team.PublishedAt
+			published = &at
+		}
+	}
+	if err := s.ChannelState.RecordRankingChannel(ctx, s.Source, channel, published, detail); err != nil {
+		s.Log.Warn("ranking channel state unavailable", "error", err)
+	}
+}
+func (s *RankingSync) useChannel(ctx context.Context, channel string) {
+	if channel == "" || s.ChannelState == nil {
+		return
+	}
+	if err := s.ChannelState.UseRankingChannel(ctx, s.Source, channel); err != nil {
+		s.Log.Warn("ranking active channel unavailable", "error", err)
 	}
 }
