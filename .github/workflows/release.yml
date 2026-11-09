@@ -66,10 +66,8 @@ jobs:
         # skips even after a real release: the tag and GitHub release get
         # created, but the image is never built, pushed or signed — this
         # is exactly what happened releasing v1.0.0. Parsed from the
-        # CLI's own log line rather than git tag state, so a re-run on an
-        # already-released commit (the workflow_dispatch fallback) can't
-        # produce a false positive from a tag that merely already exists
-        # on the fetched history.
+        # Resume image publication for an existing release only when its tag
+        # points to this exact checked-out commit.
         id: release
         run: |
           set -euo pipefail
@@ -79,6 +77,9 @@ jobs:
           # abort the script here under `set -e` before the `else`
           # branch below ever runs.
           tag="$(grep -oE 'Created tag v[0-9]+\.[0-9]+\.[0-9]+' <<<"$clean_log" | tail -1 | awk '{print $NF}' || true)"
+          if [ -z "$tag" ]; then
+            tag="$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)"
+          fi
           if [ -n "$tag" ]; then
             echo "new_release_published=true" >> "$GITHUB_OUTPUT"
             echo "new_release_version=${tag#v}" >> "$GITHUB_OUTPUT"
