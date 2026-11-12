@@ -321,6 +321,7 @@ esac
         self.write_previous_deployment()
         self.env.update({
             "DB_BACKUP_STORAGE": "s3",
+            "DB_BACKUP_S3_ENABLED": "true",
             "DB_BACKUP_S3_BUCKET": "cs2predictor-backups",
             "DB_BACKUP_S3_ACCESS_KEY_ID": "AKIDEXAMPLE",
             "DB_BACKUP_S3_SECRET_ACCESS_KEY": "s3cr3t",
@@ -349,6 +350,7 @@ esac
     def test_database_backup_to_s3_requires_credentials(self):
         self.write_previous_deployment()
         self.env["DB_BACKUP_STORAGE"] = "s3"
+        self.env["DB_BACKUP_S3_ENABLED"] = "true"
         result = self.run_deploy()
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("DB_BACKUP_S3_BUCKET", result.stdout)
