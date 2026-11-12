@@ -163,3 +163,10 @@ func rankingPodium(texts *Texts, locale common.LocaleCode, podium string, onlyOd
 	}
 	return podium
 }
+
+func rankedBenchmark(enabled bool, b *common.AIComparison) *common.AIComparison {
+	if enabled {
+		return b
+	}
+	return nil
+}

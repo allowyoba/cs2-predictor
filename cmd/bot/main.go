@@ -367,7 +367,7 @@ func run() error {
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
 		Publishers: []common.OutboxPublisher{
 			&telegram.OddsNoticePublisher{Catalog: catalog, Client: telegramClient, Chats: chats, Polls: predictionsRepo, Store: oddsRepo, Texts: texts, Clock: clock},
-			&telegram.PollMessagePublisher{Client: telegramClient, Chats: chats, Store: pollMessages, Texts: texts, Clock: clock},
+			telegram.WithQuietHours(&telegram.PollMessagePublisher{Client: telegramClient, Chats: chats, Store: pollMessages, Texts: texts, Clock: clock}, chats, clock),
 			telegram.WithQuietHours(resultPublisher, chats, clock),
 			// Quiet hours apply to the proactive, non-urgent messages a
 			// chat receives; see telegram/quiet_hours.go for what is
