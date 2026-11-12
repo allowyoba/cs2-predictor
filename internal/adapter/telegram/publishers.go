@@ -480,6 +480,8 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 	}
 	return p.finishResult(ctx, message.ID.String(), n)
 }
+
+//nolint:gocyclo // result delivery assembles optional media, rankings and AI blocks in one atomic payload.
 func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchResultNotification) error {
 	oddsPreview, oddsOnly, err := p.resultOdds(ctx, &n)
 	if err != nil {
@@ -526,7 +528,10 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 		myStatsButton,
 	}}}
 
-	blocks := appendRankingBlock(p.texts, locale, []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine)}, n.Standings, oddsOnly, n.AIBenchmark)
+	blocks, err := p.resultBlocks(ctx, n, locale, oddsOnly, title, contextLine)
+	if err != nil {
+		return err
+	}
 	blocks = p.addAIForecast(locale, n.AI, blocks, msgPayload, text)
 	if len(n.MapScores) > 0 {
 		details := make([]any, 0, len(n.MapScores))
@@ -557,11 +562,34 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	}
 	ctx = withWidget(ctx, p.Widgets, common.ChatID{Value: n.ChatID}, widget.View{Kind: "result", Title: stripHTML(title), Locale: string(locale), Period: periodForWidget, Panels: panels})
 	ctx = withCard(ctx, p.Cards, common.ChatID{Value: n.ChatID}, matchResultCard(ctx, p.Cards, n, locale))
-	if err := sendToChat(richContext(ctx, blocks), p.client, p.chats, msgPayload); err != nil {
+	ctx, err = resultPresentationContext(ctx, p.chats, n.ChatID, blocks)
+	if err != nil {
 		return err
 	}
-
+	if err := sendToChat(ctx, p.client, p.chats, msgPayload); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (p *MatchResultPublisher) resultBlocks(ctx context.Context, n common.MatchResultNotification, locale common.LocaleCode, oddsOnly bool, title, contextLine string) ([]any, error) {
+	settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID})
+	if err != nil {
+		return nil, err
+	}
+	ranked := settings != nil && settings.AIBenchmarkRanked
+	return appendRankingBlock(p.texts, locale, []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine)}, n.Standings, oddsOnly, rankedBenchmark(ranked, n.AIBenchmark)), nil
+}
+
+func resultPresentationContext(ctx context.Context, chats chat.Repository, chatID int64, blocks []any) (context.Context, error) {
+	settings, err := chats.Find(ctx, common.ChatID{Value: chatID})
+	if err != nil {
+		return nil, err
+	}
+	if settings == nil || !settings.ResultPlainText {
+		return richContext(ctx, blocks), nil
+	}
+	return ctx, nil
 }
 
 // BigEventPublisher publishes the "telegram.big-event-discovered" outbox

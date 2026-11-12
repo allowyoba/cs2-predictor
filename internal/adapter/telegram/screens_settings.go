@@ -53,6 +53,9 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 			{button(h.Texts.Get("notify.section.polls", locale), "settings:notifycat:polls")},
 			{button(h.Texts.Get("notify.section.ai", locale), "settings:notifycat:ai")},
 			{button(h.Texts.Get("settings.notifications", locale), "settings:notify")},
+			{button(h.Texts.Get("settings.match_updates", locale, ternary(settings.MatchUpdatesImmediate, "settings.on", "settings.off")), "settings:match_updates")},
+			{button(h.Texts.Get("settings.ai_ranked", locale, ternary(settings.AIBenchmarkRanked, "settings.on", "settings.off")), "settings:ai_ranked")},
+			{button(h.Texts.Get("settings.result_format", locale, h.Texts.Get(ternary(settings.ResultPlainText, "settings.result_text", "settings.result_table"), locale)), "settings:result_format")},
 			{button(h.Texts.Get("settings.result_size", locale, h.resultSizeLabel(settings)), "settings:result_size")},
 			{button(h.Texts.Get("settings.timezone_label", locale, settings.Timezone), "settings:timezone")},
 			{button(h.Texts.Get("settings.stream_language_label", locale, h.localeName(settings.StreamLocale(), locale)), "settings:stream_language")},
@@ -306,7 +309,7 @@ func settingsCategoryForCallback(data string) string {
 		actions []string
 	}{
 		{"tournaments", []string{"games", "top_tier", "auto_subscribe", "defer_matches", "odds"}},
-		{"messages", []string{"notify", "result_size", "quiet", "timezone", "tz", "stream_language"}},
+		{"messages", []string{"notify", "result_format", "result_size", "quiet", "timezone", "tz", "stream_language"}},
 		{"appearance", []string{"locale", "flags"}},
 		{"access", []string{"moderators", "history"}},
 	} {
@@ -321,4 +324,31 @@ func settingsCategoryForCallback(data string) string {
 		}
 	}
 	return ""
+}
+
+func (h *UpdateHandler) toggleResultFormat(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings) (bool, error) {
+	settings.ResultPlainText = !settings.ResultPlainText
+	saved, err := h.Chats.Save(ctx, settings)
+	if err != nil {
+		return false, err
+	}
+	h.logAdminAction(ctx, settings.ChatID, &cb.From, "result_format", ternary(saved.ResultPlainText, "TEXT", "TABLE"))
+	return false, h.settingsView(ctx, target, saved, false)
+}
+
+func (h *UpdateHandler) toggleMatchUpdates(ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings) (bool, error) {
+	settings.MatchUpdatesImmediate = !settings.MatchUpdatesImmediate
+	saved, err := h.Chats.Save(ctx, settings)
+	if err != nil {
+		return false, err
+	}
+	return false, h.settingsView(ctx, target, saved, false)
+}
+func (h *UpdateHandler) toggleAIRanked(ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings) (bool, error) {
+	settings.AIBenchmarkRanked = !settings.AIBenchmarkRanked
+	saved, err := h.Chats.Save(ctx, settings)
+	if err != nil {
+		return false, err
+	}
+	return false, h.settingsView(ctx, target, saved, false)
 }
