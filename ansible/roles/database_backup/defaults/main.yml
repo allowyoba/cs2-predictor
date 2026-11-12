@@ -17,7 +17,10 @@ db_backup_retention_count: "{{ lookup('env', 'DB_BACKUP_RETENTION_COUNT') | defa
 # defaults to Yandex Cloud Object Storage's endpoint/region, since that's
 # this project's default provider; any other S3-compatible endpoint works
 # by overriding db_backup_s3_endpoint/db_backup_s3_region).
-db_backup_storage: "{{ lookup('env', 'DB_BACKUP_STORAGE') | default('fs', true) }}"
+# S3 is always opt-in. This guard keeps an old DB_BACKUP_STORAGE=s3 variable
+# from changing the deployment's default backup destination.
+db_backup_s3_enabled: "{{ lookup('env', 'DB_BACKUP_S3_ENABLED') | default('false', true) | bool }}"
+db_backup_storage: "{{ 's3' if db_backup_s3_enabled else 'fs' }}"
 
 db_backup_fs_root: "{{ app_dir }}/backups/database"
 
