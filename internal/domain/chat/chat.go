@@ -25,6 +25,7 @@ type Settings struct {
 	DefaultTopicID        *int64
 	Active                bool
 	ResultLeaderboardSize int
+	ResultPlainText       bool
 	// DefaultTopTierOnly makes "/events <query>" behave as if "top "/"топ "
 	// had been typed, without needing to type it every time — a manager
 	// toggles it from the settings menu. An explicit "top"/"топ" or
@@ -33,6 +34,8 @@ type Settings struct {
 	DefaultTopTierOnly bool
 	// PublishMatchesImmediately bypasses the default day-before publication window.
 	PublishMatchesImmediately bool
+	MatchUpdatesImmediate     bool
+	AIBenchmarkRanked         bool
 	// AutoSubscribeGames lists the games whose newly discovered S/A tier
 	// tournaments this chat joins immediately, instead of only being
 	// offered them via the proactive big-event-discovered notification —

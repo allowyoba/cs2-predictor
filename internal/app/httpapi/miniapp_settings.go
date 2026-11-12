@@ -80,9 +80,12 @@ type chatSettingsDTO struct {
 	PreferHLTVFlag            bool                  `json:"prefer_hltv_flags"`
 	// QuietFrom/QuietTo are minutes since local midnight, -1 when the chat
 	// has no quiet window at all.
-	QuietFrom             int `json:"quiet_from"`
-	QuietTo               int `json:"quiet_to"`
-	ResultLeaderboardSize int `json:"result_leaderboard_size"`
+	QuietFrom             int  `json:"quiet_from"`
+	QuietTo               int  `json:"quiet_to"`
+	ResultPlainText       bool `json:"result_plain_text"`
+	MatchUpdatesImmediate bool `json:"match_updates_immediate"`
+	AIBenchmarkRanked     bool `json:"ai_benchmark_ranked"`
+	ResultLeaderboardSize int  `json:"result_leaderboard_size"`
 	// Games and AutoSubscribe are the full catalogue with a flag each, not
 	// only the enabled ones: a list that hides what is off can't be used
 	// to turn anything on.
@@ -158,6 +161,9 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 		QuietFrom:                 -1, QuietTo: -1,
 		CanManage:             true,
 		ResultLeaderboardSize: settings.ResultLeaderboardSize,
+		ResultPlainText:       settings.ResultPlainText,
+		MatchUpdatesImmediate: settings.MatchUpdatesImmediate,
+		AIBenchmarkRanked:     settings.AIBenchmarkRanked,
 	}
 	if policies, ok := switches.(prediction.OddsPolicyStore); ok {
 		if p, err := policies.OddsPolicy(ctx, settings.ChatID); err == nil {
@@ -344,6 +350,9 @@ type chatPatch struct {
 	PreferHLTVFlag            *bool                  `json:"prefer_hltv_flags"`
 	QuietFrom                 *int                   `json:"quiet_from"`
 	QuietTo                   *int                   `json:"quiet_to"`
+	ResultPlainText           *bool                  `json:"result_plain_text"`
+	MatchUpdatesImmediate     *bool                  `json:"match_updates_immediate"`
+	AIBenchmarkRanked         *bool                  `json:"ai_benchmark_ranked"`
 	ResultLeaderboardSize     *int                   `json:"result_leaderboard_size"`
 	Game                      *struct {
 		Game          string `json:"game"`
@@ -477,6 +486,15 @@ func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.
 			settings.DefaultTopicID = patch.DefaultTopicID
 		}
 		changed = true
+	}
+	if patch.AIBenchmarkRanked != nil {
+		settings.AIBenchmarkRanked, changed = *patch.AIBenchmarkRanked, true
+	}
+	if patch.MatchUpdatesImmediate != nil {
+		settings.MatchUpdatesImmediate, changed = *patch.MatchUpdatesImmediate, true
+	}
+	if patch.ResultPlainText != nil {
+		settings.ResultPlainText, changed = *patch.ResultPlainText, true
 	}
 	if patch.ResultLeaderboardSize != nil {
 		size := *patch.ResultLeaderboardSize

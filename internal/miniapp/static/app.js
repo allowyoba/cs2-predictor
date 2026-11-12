@@ -2550,6 +2550,9 @@
     });
     const topTier = choiceRow(t('ui.default_tournaments'), chat.top_tier_only ? t('ui.top_tier_only') : t('ui.all'), () => patch({ top_tier_only: !chat.top_tier_only }));
     const publication = switchRow({ kind: 'publication', on: chat.publish_matches_immediately }, (on) => patch({ publish_matches_immediately: on }), t('ui.publication_immediate'));
+    const resultFormat = choiceRow(t('ui.result_format'), t(chat.result_plain_text ? 'ui.result_text' : 'ui.result_table'), () => patch({result_plain_text: !chat.result_plain_text}));
+    const matchUpdates = switchRow({ kind: 'match-updates', on: chat.match_updates_immediate !== false }, (on) => patch({match_updates_immediate: on}), t('ui.match_updates'));
+    const aiRanked = switchRow({ kind: 'ai-ranked', on: chat.ai_benchmark_ranked === true }, (on) => patch({ai_benchmark_ranked: on}), t('ui.ai_ranked'));
     const leaderboard = el('div', 'setting-row');
     const leaderboardLabel = el('label', null, t('ui.participants_in_match_results'));
     const leaderboardSelect = el('select'); leaderboardSelect.id = 'leaderboard-size-' + chat.id; leaderboardLabel.htmlFor = leaderboardSelect.id;
@@ -2587,11 +2590,11 @@
     if (hasCS2(chat)) advanced.unshift(choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'), () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }), t('ui.other_games_always_use_the_match_provider')));
     card.append(
       settingsSection(t('ui.game_settings'), [topTier, ...gameControls], chat.id + ':games', false),
-      settingsSection(t('ui.poll_settings'), [publication, leaderboard, pollMediaSetting(chat, patch), ...(groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'poll_media'), (entry, on) => patch({notify:{kind:entry.kind,on}})).get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
+      settingsSection(t('ui.poll_settings'), [publication, pollMediaSetting(chat, patch), ...(groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'poll_media'), (entry, on) => patch({notify:{kind:entry.kind,on}})).get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
       settingsSection(t('ui.odds_section'), [oddsPolicySetting(chat, patch)], chat.id + ':odds', false),
       categorySection('ai'),
       settingsSection(t('ui.notification_settings'), [presets,
-        categorySection('matches'), categorySection('tournaments'), categorySection('standings', [yearPreview]),
+        categorySection('matches', [resultFormat, matchUpdates, aiRanked, leaderboard]), categorySection('tournaments'), categorySection('standings', [yearPreview]),
         settingsSection(t('ui.quiet_hours'), [quietSetting(chat, patch), el('p', 'field-hint', t('ui.quiet_scope_hint'))], chat.id + ':notify:quiet', false)], chat.id + ':notify', false),
       categorySection('appearance'),
       categorySection('experimental'),

@@ -7,6 +7,11 @@ window.PredictorMessages = {
 "ui.media_animation":"Анимированная карточка",
 "ui.apply_media":"Сохранить вид карточки",
 "ui.preview_poll":"Предпросмотр опроса",
+"ui.result_format":"Формат результатов",
+"ui.result_table":"Таблица",
+"ui.result_text":"Текст",
+"ui.match_updates":"Опросы и результаты в тихие часы",
+"ui.ai_ranked":"ИИ в общей таблице",
 "ui.odds_contests":"Конкурсы по коэффициентам",
 "ui.odds_section":"Коэффициенты и рейтинги",
 "ui.odds_save":"Сохранить режим коэффициентов",
@@ -42,7 +47,7 @@ window.PredictorMessages = {
 "ui.ai_quota":"Лимит запросов ИИ исчерпан.",
 "ui.ai_pending":"Прогноз ИИ ожидает обработки.",
 
-"ui.quiet_scope_hint":"Тихие часы откладывают объявления, дайджесты и итоги. Разбор ИИ включён в результат матча. Трансляция публикуется не раньше начала матча.",
+"ui.quiet_scope_hint":"Тихие часы откладывают объявления, дайджесты и итоги турниров. Результаты матчей приходят сразу без звука. Разбор ИИ включён в результат матча. Трансляция публикуется не раньше начала матча.",
 
 "ui.ai_forecast":"🤖 Прогноз ИИ · {0}",
 "ui.ai_confidence":"Точный счёт · оценка модели {0}%",
@@ -481,6 +486,11 @@ window.PredictorMessages = {
 "ui.media_animation":"Animated card",
 "ui.apply_media":"Save card appearance",
 "ui.preview_poll":"Poll preview",
+"ui.result_format":"Results format",
+"ui.result_table":"Table",
+"ui.result_text":"Text",
+"ui.match_updates":"Polls and results during quiet hours",
+"ui.ai_ranked":"AI in main table",
 "ui.odds_contests":"Odds contests",
 "ui.odds_section":"Odds and rankings",
 "ui.odds_save":"Save odds settings",
@@ -516,7 +526,7 @@ window.PredictorMessages = {
 "ui.ai_quota":"AI request quota exhausted.",
 "ui.ai_pending":"AI forecast awaiting processing.",
 
-"ui.quiet_scope_hint":"Quiet hours defer announcements, digests and recaps. AI analysis is included in match results. Broadcasts wait until kickoff.",
+"ui.quiet_scope_hint":"Quiet hours defer announcements, digests and tournament recaps. Match results arrive immediately and silently. AI analysis is included in match results. Broadcasts wait until kickoff.",
 
 "ui.ai_forecast":"🤖 AI forecast · {0}",
 "ui.ai_confidence":"Exact score · model estimate {0}%",
