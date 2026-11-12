@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/platform/common"
@@ -48,6 +49,9 @@ func (p *quietHoursPublisher) Publish(ctx context.Context, message common.Outbox
 		return p.inner.Publish(ctx, message)
 	}
 	if until, quiet := settings.QuietUntil(p.clock.Now()); quiet {
+		if settings.MatchUpdatesImmediate && (message.Type == "telegram.match-result" || strings.HasPrefix(message.Type, "telegram.poll-")) {
+			return p.inner.Publish(ctx, message)
+		}
 		return common.Deferred(until, "quiet hours in chat "+strconv.FormatInt(envelope.ChatID, 10))
 	}
 	return p.inner.Publish(ctx, message)
