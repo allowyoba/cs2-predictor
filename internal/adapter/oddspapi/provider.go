@@ -23,8 +23,10 @@ import (
 )
 
 const (
-	oddsCacheTTL    = time.Hour
-	fixtureCacheTTL = 2 * time.Hour
+	oddsCacheTTL       = time.Hour
+	fixtureCacheTTL    = 2 * time.Hour
+	dailyRequests      = 7
+	lateRequestReserve = 2
 )
 
 var errOddsBudget = prediction.ErrOddsQuota
@@ -155,10 +157,6 @@ func snapshot(f fixture, name string, format competition.SeriesFormat, reversed 
 	return result, ""
 }
 
-func (p *Provider) get(ctx context.Context, path string, params url.Values, out any) error {
-	return p.getObserved(ctx, path, params, out, nil)
-}
-
 func (p *Provider) cachedResponse(ctx context.Context, key string, now time.Time) ([]byte, time.Time, error) {
 	if cache, ok := p.Cache.(interface {
 		CachedResponseWithExpiry(context.Context, string, time.Time) ([]byte, time.Time, error)
@@ -173,7 +171,7 @@ func (p *Provider) cachedResponse(ctx context.Context, key string, now time.Time
 	return body, time.Time{}, err
 }
 
-func (p *Provider) getObserved(ctx context.Context, path string, params url.Values, out any, observedAt *time.Time) error {
+func (p *Provider) getObserved(ctx context.Context, path string, params url.Values, out any, observedAt *time.Time, nearStart bool) error {
 	result := "error"
 	defer func() {
 		if p.Metrics != nil {
@@ -197,7 +195,7 @@ func (p *Provider) getObserved(ctx context.Context, path string, params url.Valu
 		}
 		return err
 	}
-	if err := p.reserveRequest(ctx, now); err != nil {
+	if err := p.reserveRequest(ctx, now, nearStart); err != nil {
 		result = "cooldown"
 		if errors.Is(err, errOddsBudget) {
 			result = "quota_exhausted"
@@ -293,7 +291,7 @@ func oddsBackoff(status int) time.Duration {
 	}
 }
 
-func (p *Provider) reserveRequest(ctx context.Context, now time.Time) error {
+func (p *Provider) reserveRequest(ctx context.Context, now time.Time, nearStart bool) error {
 	if backoff, ok := p.Cache.(interface {
 		ProviderBackoff(context.Context, string, time.Time) (bool, error)
 	}); ok {
@@ -305,7 +303,11 @@ func (p *Provider) reserveRequest(ctx context.Context, now time.Time) error {
 			return prediction.ErrOddsDeferred
 		}
 	}
-	allowed, err := p.Cache.ReserveRequest(ctx, "ODDSPAPI", now, 220, 7)
+	dailyLimit := dailyRequests
+	if !nearStart {
+		dailyLimit -= lateRequestReserve
+	}
+	allowed, err := p.Cache.ReserveRequest(ctx, "ODDSPAPI", now, 220, dailyLimit)
 	if err != nil {
 		return err
 	}
