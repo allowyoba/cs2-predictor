@@ -305,23 +305,17 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 	}
 	locale := resolveLocale(ctx, p.chats, common.ChatID{Value: n.ChatID})
 
+	if !n.MedalsVerified {
+		for i := range n.Standings {
+			n.Standings[i].Medal = common.EventMedalSymbol(n.Standings[i].Rank)
+		}
+	}
 	oddsOnly, err := filterEventOdds(ctx, p.chats, &n)
 	if err != nil {
 		return err
 	}
 
-	var lines []string
-	for _, s := range n.Standings {
-		if s.Rank > 3 {
-			continue
-		}
-		lines = append(lines, fmt.Sprintf("%s %s %s — %s", medalFor(s.Rank), code(escapeHTML(truncate(s.DisplayName, 28))),
-			code(statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)), bold(strconv.Itoa(s.Points))))
-	}
-	podium := p.texts.Get("stats.empty", locale)
-	if len(lines) > 0 {
-		podium = strings.Join(lines, "\n")
-	}
+	podium := p.eventPodium(n.Standings, locale, oddsOnly)
 
 	text := fmt.Sprintf("%s\n\n%s", p.texts.Get("event.finished", locale, escapeHTML(n.EventName)), rankingPodium(p.texts, locale, podium, oddsOnly))
 	if awards := renderEventAwards(p.texts, locale, n.Awards); awards != "" {
@@ -355,6 +349,25 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 		blocks = append(blocks, richDetails(p.texts.Get("odds.title", locale), []any{richTable([]string{"#", p.texts.Get("rich.participant", locale), p.texts.Get("rich.points", locale)}, rows)}))
 	}
 	return sendToChat(richContext(ctx, blocks), p.client, p.chats, msgPayload)
+}
+
+func (p *EventFinishedPublisher) eventPodium(standings []common.StandingNotification, locale common.LocaleCode, oddsOnly bool) string {
+	var lines []string
+	for _, s := range standings {
+		if s.Rank > 3 {
+			continue
+		}
+		medal := s.Medal
+		if oddsOnly {
+			medal = common.EventMedalSymbol(s.Rank)
+		}
+		lines = append(lines, fmt.Sprintf("%s %s %s — %s", medal, code(escapeHTML(truncate(s.DisplayName, 28))),
+			code(statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)), bold(strconv.Itoa(s.Points))))
+	}
+	if len(lines) == 0 {
+		return p.texts.Get("stats.empty", locale)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // TargetCrossSellPublisher publishes the

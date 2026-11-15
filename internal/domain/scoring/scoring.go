@@ -16,6 +16,7 @@ type AwardKind string
 const (
 	AwardExactScore AwardKind = "EXACT_SCORE"
 	AwardOutcome    AwardKind = "OUTCOME"
+	AwardDistance   AwardKind = "DISTANCE"
 )
 
 // Award is one person's points for one poll.
@@ -317,13 +318,33 @@ func DenseRank(rows []UserStanding) []UserStanding {
 // wrong-winner=none; FIXED_MAPS(2) exact draw=2;
 // FIXED_MAPS(4) predicted 1:1 actual 2:2 (both draws, not exact) = 1.
 func Calculate(predicted, actual competition.MatchScore, format competition.SeriesFormat) (points int, kind AwardKind, ok bool) {
+	return CalculateWithMode(predicted, actual, format, competition.PointsCurrent)
+}
+
+// CalculateWithMode keeps outcome accuracy independent of points.
+func CalculateWithMode(predicted, actual competition.MatchScore, format competition.SeriesFormat, mode competition.PointsMode) (int, AwardKind, bool) {
 	if predicted == actual {
 		return format.ExactPoints(), AwardExactScore, true
 	}
-	if predicted.Outcome() == actual.Outcome() {
-		return 1, AwardOutcome, true
+	correct := predicted.Outcome() == actual.Outcome()
+	if mode == competition.PointsDistance {
+		difference := max(predicted.First-actual.First, actual.First-predicted.First) +
+			max(predicted.Second-actual.Second, actual.Second-predicted.Second)
+		points := max(0, format.ExactPoints()-difference)
+		if correct {
+			return points, AwardOutcome, true
+		}
+		if points > 0 {
+			return points, AwardDistance, true
+		}
 	}
-	return 0, "", false
+	if !correct {
+		return 0, "", false
+	}
+	if mode == competition.PointsExact {
+		return 0, AwardOutcome, true
+	}
+	return 1, AwardOutcome, true
 }
 
 func (p StatsPeriod) ForFollow(kind, id string) StatsPeriod {

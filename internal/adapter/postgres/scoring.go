@@ -213,7 +213,7 @@ const scoringAggregateSelect = `
 	SELECT u.id, COALESCE(NULLIF(u.nickname, ''), u.display_name) AS display_name,
 	       COALESCE(SUM(a.points), 0) AS points,
 	       COUNT(a.poll_id) FILTER (WHERE a.kind = 'EXACT_SCORE') AS exact_count,
-	       COUNT(a.poll_id) AS correct_count,
+	       COUNT(a.poll_id) FILTER (WHERE a.kind IN ('EXACT_SCORE','OUTCOME')) AS correct_count,
 	       COUNT(DISTINCT v.poll_id) AS prediction_count,
 	       COUNT(DISTINCT m.event_id) AS tournament_count`
 
@@ -232,7 +232,7 @@ const leaderboardWinsSelect = `
 	SELECT u.id, COALESCE(NULLIF(u.nickname, ''), u.display_name),
 	       COALESCE(SUM(scoped.points), 0) AS points,
 	       COUNT(scoped.poll_id) FILTER (WHERE scoped.kind = 'EXACT_SCORE') AS exact_count,
-	       COUNT(scoped.poll_id) FILTER (WHERE scoped.kind IS NOT NULL) AS correct_count,
+	       COUNT(scoped.poll_id) FILTER (WHERE scoped.kind IN ('EXACT_SCORE','OUTCOME')) AS correct_count,
 	       COUNT(DISTINCT scoped.poll_id) AS prediction_count,
 	       COUNT(DISTINCT scoped.event_id) AS tournament_count
 	  FROM scoped
@@ -426,7 +426,7 @@ func (r *ScoringRepository) UserChatStats(ctx context.Context, userID common.Use
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT c.id, c.title,
 		       COALESCE(SUM(a.points), 0) AS points,
-		       COUNT(a.poll_id) AS correct_count,
+		       COUNT(a.poll_id) FILTER (WHERE a.kind IN ('EXACT_SCORE','OUTCOME')) AS correct_count,
 		       COUNT(DISTINCT v.poll_id) AS prediction_count,
 		       COUNT(DISTINCT m.event_id) AS tournament_count
 		  FROM prediction_vote v
@@ -877,7 +877,7 @@ WITH vote_results AS (
            COALESCE(NULLIF(u.nickname, ''), u.display_name) AS display_name,
            p.id AS poll_id,
            COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
-           (a.poll_id IS NOT NULL) AS correct
+           COALESCE(a.kind IN ('EXACT_SCORE','OUTCOME'), false) AS correct
       FROM prediction_vote v
       JOIN match_poll p ON p.id = v.poll_id
       JOIN esport_match m ON m.id = p.match_id
@@ -984,7 +984,7 @@ WITH event_votes AS (
            COALESCE(NULLIF(u.nickname, ''), u.display_name) AS display_name,
            p.id AS poll_id,
            COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
-           (a.poll_id IS NOT NULL) AS correct,
+           COALESCE(a.kind IN ('EXACT_SCORE','OUTCOME'), false) AS correct,
            -- Which side this vote backed, derived from the option's own
            -- scoreline: the higher number is the predicted winner.
            CASE WHEN o.first_score > o.second_score THEN 1 ELSE 2 END AS picked_side
@@ -1078,4 +1078,27 @@ func followClause(period scoring.StatsPeriod, next func(any) string) string {
 	}
 	kind, id := next(period.FollowKind), next(period.FollowID)
 	return " AND EXISTS (SELECT 1 FROM target_follow_match fm JOIN target_subscription fs ON fs.id=fm.subscription_id WHERE fm.match_id=m.id AND fs.chat_id=p.chat_id AND ((" + kind + "='TEAM' AND fs.team_id=" + id + "::uuid) OR (" + kind + "='PLAYER' AND fs.player_id=" + id + "::uuid)))"
+}
+
+func (r *SettlementRepository) LockPollSettlement(ctx context.Context, poll common.PollID) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, "SELECT id FROM match_poll WHERE id=$1 FOR UPDATE", poll.Value)
+	return err
+}
+
+func (r *ScoringRepository) PollAwardPoints(ctx context.Context, poll common.PollID) (map[common.UserID]int, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, "SELECT user_id,points FROM score_award WHERE poll_id=$1", poll.Value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	points := make(map[common.UserID]int)
+	for rows.Next() {
+		var user common.UserID
+		var value int
+		if err := rows.Scan(&user.Value, &value); err != nil {
+			return nil, err
+		}
+		points[user] = value
+	}
+	return points, rows.Err()
 }

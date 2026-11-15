@@ -4,7 +4,9 @@ import (
 	"context"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
+	"cs2predictor/internal/platform/common"
 	"errors"
+	"sort"
 	"time"
 )
 
@@ -19,30 +21,24 @@ func (s *OddsLifecycle) refreshBatches(ctx context.Context, work []prediction.Od
 			groups[game] = append(groups[game], *m)
 		}
 	}
+	order := make([]competition.GameCode, 0, len(groups))
 	for _, game := range competition.Games {
-		matches := groups[game]
-		if len(matches) == 0 {
-			continue
+		if len(groups[game]) > 0 {
+			order = append(order, game)
 		}
-		quotes, fetchErr := provider.MatchOddsBatch(ctx, matches, game)
-		for _, m := range matches {
-			q, done := quotes[m.ID]
-			if !done {
-				continue
-			}
-			if !q.Matches(m.Format) {
-				q = nil
-			}
-			window := prediction.OddsWindow(*m.ScheduledAt, now)
-			if window == 0 {
-				continue
-			}
-			if err := s.Store.RecordOddsSearch(ctx, m, window, q, now); err != nil {
-				return err
-			}
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		return groups[order[i]][0].ScheduledAt.Before(*groups[order[j]][0].ScheduledAt)
+	})
+	for _, game := range order {
+		matches := groups[game]
+		quotes, reasons, fetchErr := lookupOddsBatch(ctx, provider, matches, game)
+		if err := s.recordOddsBatch(ctx, matches, now, quotes, reasons, fetchErr); err != nil {
+			return err
 		}
 		if errors.Is(fetchErr, prediction.ErrOddsDeferred) {
-			return nil
+			// Other games may already have a usable cached response.
+			continue
 		}
 		if fetchErr != nil {
 			return fetchErr
@@ -69,4 +65,59 @@ func (s *OddsLifecycle) batchCandidate(ctx context.Context, w prediction.OddsWor
 		return nil, "", nil
 	}
 	return m, e.Game, nil
+}
+
+func lookupOddsBatch(ctx context.Context, provider prediction.OddsBatchProvider, matches []competition.Match, game competition.GameCode) (map[common.MatchID]*prediction.OddsSnapshot, map[common.MatchID]string, error) {
+	if withReasons, ok := provider.(prediction.OddsBatchDiagnostics); ok {
+		reasons := make(map[common.MatchID]string)
+		quotes, err := withReasons.MatchOddsBatchWithReasons(ctx, matches, game, reasons)
+		return quotes, reasons, err
+	}
+	quotes, err := provider.MatchOddsBatch(ctx, matches, game)
+	return quotes, nil, err
+}
+
+func (s *OddsLifecycle) recordOddsBatch(ctx context.Context, matches []competition.Match, now time.Time, quotes map[common.MatchID]*prediction.OddsSnapshot, reasons map[common.MatchID]string, fetchErr error) error {
+	audit, _ := s.Store.(interface {
+		RecordOddsAttempt(context.Context, common.MatchID, int, string, time.Time) error
+	})
+	for _, m := range matches {
+		window := prediction.OddsWindow(*m.ScheduledAt, now)
+		if window == 0 {
+			continue
+		}
+		q, done := quotes[m.ID]
+		if !q.Matches(m.Format) {
+			q = nil
+		}
+		if audit != nil && (done || fetchErr != nil) {
+			reason := oddsAttemptReason(q, done, reasons[m.ID], fetchErr)
+			if err := audit.RecordOddsAttempt(ctx, m.ID, window, reason, now); err != nil {
+				return err
+			}
+		}
+		if done {
+			if err := s.Store.RecordOddsSearch(ctx, m, window, q, now); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func oddsAttemptReason(quote *prediction.OddsSnapshot, done bool, reason string, err error) string {
+	switch {
+	case quote != nil:
+		return "quote_found"
+	case reason != "":
+		return reason
+	case done:
+		return "market_unavailable"
+	case errors.Is(err, prediction.ErrOddsQuota):
+		return "quota_exhausted"
+	case errors.Is(err, prediction.ErrOddsDeferred):
+		return "provider_deferred"
+	default:
+		return "provider_error"
+	}
 }

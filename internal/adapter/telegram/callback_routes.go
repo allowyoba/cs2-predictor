@@ -100,6 +100,13 @@ var callbackRoutes = []callbackRoute{
 	{match: exact("settings:odds:toggle"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
 		return h.toggleOdds(ctx, cb, target, settings)
 	}},
+	{match: exact("settings:odds:model"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
+		if err := h.flipChatNotification(ctx, settings.ChatID, common.ChatModelOdds); err != nil {
+			return false, err
+		}
+		h.logAdminAction(ctx, settings.ChatID, &cb.From, "notify", string(common.ChatModelOdds))
+		return false, h.oddsSettings(ctx, target, settings)
+	}},
 	{match: prefixed("settings:odds:policy:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.changeOddsPolicy(ctx, cb, target, settings, data)
 	}},
@@ -193,6 +200,9 @@ var callbackRoutes = []callbackRoute{
 		}
 		return false, h.upcomingMatches(ctx, target, settings, game)
 	}},
+	{match: prefixed("sr:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.rulesView(ctx, target, settings, "stats:p:"+strings.TrimPrefix(data, "sr:"))
+	}},
 	{match: prefixed("menu:rules"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		// The rules are reachable from more than one place now (the menu,
 		// and the help screen in either surface), so the screen carries
@@ -203,8 +213,7 @@ var callbackRoutes = []callbackRoute{
 		if back == "" {
 			back = "menu:main"
 		}
-		kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, back)}}}
-		return false, h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("rules.text", settings.Locale)), kb)
+		return false, h.rulesView(ctx, target, settings, back)
 	}},
 	{match: exact("menu:help"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.helpView(ctx, target, settings.Locale, "menu:main", cb.Message.Chat.Type == "private")
@@ -316,6 +325,12 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("moderators:remove:ask:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveAsk},
 	{match: prefixed("moderators:remove:do:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveDo},
 
+	{match: exact("settings:survey"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).surveyMenu)},
+	{match: prefixed("settings:survey:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).surveyQuestion},
+	{match: exact("settings:scoring"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).pointsModeView)},
+	{match: prefixed("settings:scoring:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.setPointsMode(ctx, cb, target, settings, competition.PointsMode(strings.TrimPrefix(data, "settings:scoring:")))
+	}},
 	{match: exact("settings:match_updates"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
 		return h.toggleMatchUpdates(ctx, cb, target, settings)
 	}},
@@ -803,14 +818,18 @@ func routeModeratorsRemoveDo(h *UpdateHandler, ctx context.Context, cb *Callback
 }
 
 func routeSettingsLocale(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	newLocale := common.LocaleEN
-	if settings.Locale == common.LocaleEN {
-		newLocale = common.LocaleRU
-	}
-	settings.Locale = newLocale
-	if _, err := h.Chats.Save(ctx, settings); err != nil {
+	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		nextLocale := common.LocaleEN
+		if next.Locale == common.LocaleEN {
+			nextLocale = common.LocaleRU
+		}
+		next.Locale = nextLocale
+		return true
+	})
+	if err != nil {
 		return false, err
 	}
+	newLocale := settings.Locale
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "locale", newLocale.Tag())
 	toastText := "✅ Язык: RU"
 	if newLocale == common.LocaleEN {
@@ -823,8 +842,11 @@ func routeSettingsLocale(h *UpdateHandler, ctx context.Context, cb *CallbackQuer
 }
 
 func routeSettingsTopTier(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	settings.DefaultTopTierOnly = !settings.DefaultTopTierOnly
-	if _, err := h.Chats.Save(ctx, settings); err != nil {
+	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		next.DefaultTopTierOnly = !next.DefaultTopTierOnly
+		return true
+	})
+	if err != nil {
 		return false, err
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "top_tier", tournamentMode(settings.DefaultTopTierOnly, settings.Locale))
@@ -874,20 +896,28 @@ func routeSettingsAutoSubscribeGame(h *UpdateHandler, ctx context.Context, cb *C
 // say which one it applied to.
 func (h *UpdateHandler) toggleAutoSubscribe(ctx context.Context, cb *CallbackQuery, settings chat.Settings,
 	code competition.GameCode) (chat.Settings, error) {
-	on := !settings.AutoSubscribesTo(code)
-	if err := h.Chats.SetAutoSubscribeGame(ctx, settings.ChatID, code, on); err != nil {
+	var on bool
+	err := chat.WithSettingsTransaction(ctx, h.Chats, settings.ChatID, func(txCtx context.Context) error {
+		current, err := h.Chats.Find(txCtx, settings.ChatID)
+		if err != nil {
+			return err
+		}
+		if current != nil {
+			settings = *current
+		}
+		if !settings.GameEnabled(code) {
+			return newValidationError("game %q is not enabled for this chat", code)
+		}
+		on = !settings.AutoSubscribesTo(code)
+		if err := h.Chats.SetAutoSubscribeGame(txCtx, settings.ChatID, code, on); err != nil {
+			return err
+		}
+		settings.AutoSubscribeGames = updateGameList(settings.AutoSubscribeGames, code, on)
+		return nil
+	})
+	if err != nil {
 		return settings, err
 	}
-	next := make([]competition.GameCode, 0, len(settings.AutoSubscribeGames)+1)
-	for _, g := range settings.AutoSubscribeGames {
-		if g != code {
-			next = append(next, g)
-		}
-	}
-	if on {
-		next = append(next, code)
-	}
-	settings.AutoSubscribeGames = next
 
 	state, toastKey := "off", "settings.auto_subscribe_off"
 	if on {
@@ -901,8 +931,11 @@ func (h *UpdateHandler) toggleAutoSubscribe(ctx context.Context, cb *CallbackQue
 // routeSettingsFlags switches the country flag beside a Counter-Strike
 // team between the match provider's answer and HLTV's.
 func routeSettingsFlags(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	settings.PreferHLTVFlags = !settings.PreferHLTVFlags
-	if _, err := h.Chats.Save(ctx, settings); err != nil {
+	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		next.PreferHLTVFlags = !next.PreferHLTVFlags
+		return true
+	})
+	if err != nil {
 		return false, err
 	}
 	state, toastKey := "provider", "settings.logos_provider"
@@ -920,7 +953,7 @@ func routeSettingsFlags(h *UpdateHandler, ctx context.Context, cb *CallbackQuery
 // callback data is the whole "settings:notify" string, not an empty
 // remainder — every exact route here is handed what it matched.
 func routeSettingsNotify(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	return true, h.chatNotificationsMenu(ctx, target, settings.ChatID, settings.Locale)
+	return false, h.chatNotificationsMenu(ctx, target, settings.ChatID, settings.Locale)
 }
 
 // routeSettingsNotifyToggle flips one of those switches.
@@ -937,14 +970,18 @@ func routeSettingsNotifyToggle(h *UpdateHandler, ctx context.Context, cb *Callba
 // bot's own languages — with only two of them, a picker screen would be a
 // pointless extra tap, same reasoning as routeSettingsLocale.
 func routeSettingsStreamLanguage(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	next := common.LocaleEN
-	if settings.StreamLocale() == common.LocaleEN {
-		next = common.LocaleRU
-	}
-	settings.StreamLanguage = next
-	if _, err := h.Chats.Save(ctx, settings); err != nil {
+	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		nextLocale := common.LocaleEN
+		if next.StreamLocale() == common.LocaleEN {
+			nextLocale = common.LocaleRU
+		}
+		next.StreamLanguage = nextLocale
+		return true
+	})
+	if err != nil {
 		return false, err
 	}
+	next := settings.StreamLanguage
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "stream_language", next.Tag())
 	toast := h.Texts.Get("settings.stream_language_label", settings.Locale, h.localeName(next, settings.Locale))
 	if err := h.toast(ctx, cb.ID, "✅ "+toast); err != nil {
@@ -980,8 +1017,11 @@ func routeSettingsGamesToggle(h *UpdateHandler, ctx context.Context, cb *Callbac
 }
 
 func routeSettingsDeferMatches(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
-	settings.PublishMatchesImmediately = !settings.PublishMatchesImmediately
-	if _, err := h.Chats.Save(ctx, settings); err != nil {
+	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		next.PublishMatchesImmediately = !next.PublishMatchesImmediately
+		return true
+	})
+	if err != nil {
 		return false, err
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "defer_matches", h.Texts.Get(ternary(settings.PublishMatchesImmediately, "settings.auto_subscribe_off", "settings.auto_subscribe_on"), settings.Locale))

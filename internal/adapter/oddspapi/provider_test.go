@@ -67,7 +67,7 @@ func TestPricesOrientationCompletenessAndSharedCache(t *testing.T) {
 	}
 	delete(line.Outcomes, "1763")
 	f.Odds["bookie"] = bookmaker{Active: true, Markets: map[string]market{"1757": line}}
-	if snapshot(f, "bookie", format, true) != nil {
+	if quote, reason := snapshot(f, "bookie", format, true); quote != nil || reason != "market_incomplete" {
 		t.Fatal("partial market accepted")
 	}
 }
@@ -75,13 +75,13 @@ func TestPricesOrientationCompletenessAndSharedCache(t *testing.T) {
 func TestNoPricesFromSuspendedMarketOrAmbiguousFixture(t *testing.T) {
 	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
 	f := fixture{ID: "f", Odds: map[string]bookmaker{"bookie": {Active: true, Suspended: true}}}
-	if snapshot(f, "bookie", format, false) != nil {
+	if quote, reason := snapshot(f, "bookie", format, false); quote != nil || reason != "bookmaker_suspended" {
 		t.Fatal("suspended bookmaker accepted")
 	}
 	now := time.Now()
 	m := competition.Match{ScheduledAt: &now, FirstTeam: &competition.Team{Name: "A"}, SecondTeam: &competition.Team{Name: "B"}}
 	f = fixture{ID: "f", First: "A", Second: "B", Sport: 17, Start: now}
-	if _, _, ok := findFixture([]fixture{f, f}, m, 17); ok {
+	if _, _, count := matchingFixture([]fixture{f, f}, m, 17); count != 2 {
 		t.Fatal("ambiguous fixture accepted")
 	}
 }

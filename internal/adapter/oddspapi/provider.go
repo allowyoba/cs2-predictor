@@ -22,7 +22,12 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-var errOddsBudget = errors.New("oddspapi request budget exhausted")
+const (
+	oddsCacheTTL    = time.Hour
+	fixtureCacheTTL = 2 * time.Hour
+)
+
+var errOddsBudget = prediction.ErrOddsQuota
 
 type Provider struct {
 	Metrics   interface{ RecordOddsFetch(string) }
@@ -67,19 +72,19 @@ func (p *Provider) MatchOdds(ctx context.Context, m competition.Match, game comp
 	return quotes[m.ID], err
 }
 
-func pricedSnapshot(priced []fixture, chosen fixture, m competition.Match, sport int, now time.Time, reversed bool, bookie string) *prediction.OddsSnapshot {
+func pricedSnapshot(priced []fixture, chosen fixture, m competition.Match, sport int, now time.Time, reversed bool, bookie string) (*prediction.OddsSnapshot, string) {
 	for _, f := range priced {
 		if f.ID != chosen.ID || f.Status != 0 || f.Sport != sport || !f.Start.After(now) {
 			continue
 		}
 		// Recheck orientation against this payload: names and schedule can be corrected.
-		_, rev, valid := findFixture([]fixture{f}, m, sport)
-		if !valid || rev != reversed {
-			return nil
+		_, rev, count := matchingFixture([]fixture{f}, m, sport)
+		if count != 1 || rev != reversed {
+			return nil, "fixture_changed"
 		}
 		return snapshot(f, bookie, m.Format, reversed)
 	}
-	return nil
+	return nil, "priced_fixture_missing"
 }
 
 func normalize(s string) string {
@@ -91,7 +96,11 @@ func normalize(s string) string {
 	}, s)
 }
 
-func findFixture(fixtures []fixture, m competition.Match, sport int) (fixture, bool, bool) {
+func matchingFixture(fixtures []fixture, m competition.Match, sport int) (fixture, bool, int) {
+	first, second := normalize(m.FirstTeam.Name), normalize(m.SecondTeam.Name)
+	if first == "" || second == "" || first == second {
+		return fixture{}, false, 0
+	}
 	var found fixture
 	reversed := false
 	count := 0
@@ -99,32 +108,35 @@ func findFixture(fixtures []fixture, m competition.Match, sport int) (fixture, b
 		if f.Sport != sport || f.Status != 0 || f.Start.Sub(*m.ScheduledAt) > 30*time.Minute || m.ScheduledAt.Sub(f.Start) > 30*time.Minute {
 			continue
 		}
-		first, second := normalize(m.FirstTeam.Name), normalize(m.SecondTeam.Name)
-		if first == "" || second == "" || first == second {
-			continue
-		}
-		direct := normalize(f.First) == first && normalize(f.Second) == second
-		reverse := normalize(f.First) == second && normalize(f.Second) == first
+		providerFirst, providerSecond := normalize(f.First), normalize(f.Second)
+		direct := providerFirst == first && providerSecond == second
+		reverse := providerFirst == second && providerSecond == first
 		if direct || reverse {
 			found = f
 			reversed = reverse
 			count++
 		}
 	}
-	return found, reversed, count == 1
+	return found, reversed, count
 }
 
 // The ids were checked against /v4/markets; map markets are deliberately excluded.
-func snapshot(f fixture, name string, format competition.SeriesFormat, reversed bool) *prediction.OddsSnapshot {
+func snapshot(f fixture, name string, format competition.SeriesFormat, reversed bool) (*prediction.OddsSnapshot, string) {
 	b, ok := f.Odds[name]
-	if !ok || !b.Active || b.Suspended {
-		return nil
+	if !ok {
+		return nil, "bookmaker_missing"
+	}
+	if !b.Active || b.Suspended {
+		return nil, "bookmaker_suspended"
 	}
 	marketID, mapping := scoreMarket(f.Sport, format)
 	possible := format.PossibleScores()
 	market, ok := b.Markets[marketID]
-	if !ok || !market.Active {
-		return nil
+	if !ok {
+		return nil, "market_missing"
+	}
+	if !market.Active {
+		return nil, "market_suspended"
 	}
 	result := &prediction.OddsSnapshot{FixtureID: f.ID, Bookmaker: name, FormatKind: format.Kind, FormatSize: format.Size, Prices: map[string]int{}}
 	for id, score := range mapping {
@@ -138,12 +150,30 @@ func snapshot(f fixture, name string, format competition.SeriesFormat, reversed 
 		result.Prices[score.String()] = int(math.Round(price.Price * 100))
 	}
 	if !result.Complete(possible) {
-		return nil
+		return nil, "market_incomplete"
 	}
-	return result
+	return result, ""
 }
 
 func (p *Provider) get(ctx context.Context, path string, params url.Values, out any) error {
+	return p.getObserved(ctx, path, params, out, nil)
+}
+
+func (p *Provider) cachedResponse(ctx context.Context, key string, now time.Time) ([]byte, time.Time, error) {
+	if cache, ok := p.Cache.(interface {
+		CachedResponseWithExpiry(context.Context, string, time.Time) ([]byte, time.Time, error)
+	}); ok {
+		body, expires, err := cache.CachedResponseWithExpiry(ctx, key, now)
+		if !expires.IsZero() {
+			expires = expires.Add(-oddsCacheTTL)
+		}
+		return body, expires, err
+	}
+	body, err := p.Cache.CachedResponse(ctx, key, now)
+	return body, time.Time{}, err
+}
+
+func (p *Provider) getObserved(ctx context.Context, path string, params url.Values, out any, observedAt *time.Time) error {
 	result := "error"
 	defer func() {
 		if p.Metrics != nil {
@@ -152,12 +182,15 @@ func (p *Provider) get(ctx context.Context, path string, params url.Values, out 
 	}()
 	now := p.Clock.Now().UTC()
 	cacheKey := "ODDSPAPI:" + path + "?" + params.Encode()
-	cached, err := p.Cache.CachedResponse(ctx, cacheKey, now)
+	cached, cachedAt, err := p.cachedResponse(ctx, cacheKey, now)
 	if err != nil {
 		return err
 	}
 	if len(cached) > 0 {
 		result = "cache_hit"
+		if observedAt != nil {
+			*observedAt = cachedAt
+		}
 		err := json.Unmarshal(cached, out)
 		if err != nil {
 			result = "cache_invalid"
@@ -194,11 +227,22 @@ func (p *Provider) get(ctx context.Context, path string, params url.Values, out 
 	if err := json.Unmarshal(body, out); err != nil {
 		return errors.New("invalid oddspapi response")
 	}
-	err = p.Cache.CacheResponse(ctx, cacheKey, body, now.Add(time.Hour))
+	receivedAt := p.Clock.Now().UTC()
+	if observedAt != nil {
+		*observedAt = receivedAt
+	}
+	err = p.Cache.CacheResponse(ctx, cacheKey, body, receivedAt.Add(responseTTL(path)))
 	if err == nil {
 		result = "fetched"
 	}
 	return err
+}
+
+func responseTTL(path string) time.Duration {
+	if path == "fixtures" {
+		return fixtureCacheTTL
+	}
+	return oddsCacheTTL
 }
 
 func validPrice(price selection) bool {

@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+var ErrOddsQuota = errors.New("odds request budget exhausted")
+
 var ErrOddsDeferred = errors.New("odds requests deferred")
 
 var ErrOddsContestClosed = errors.New("odds contest is not open")
@@ -106,4 +108,9 @@ func OddsPollMatches(p Poll, m *competition.Match, now time.Time) bool {
 
 type OddsBatchProvider interface {
 	MatchOddsBatch(context.Context, []competition.Match, competition.GameCode) (map[common.MatchID]*OddsSnapshot, error)
+}
+
+// OddsBatchDiagnostics supplies a reason for completed lookups without changing the quote contract.
+type OddsBatchDiagnostics interface {
+	MatchOddsBatchWithReasons(context.Context, []competition.Match, competition.GameCode, map[common.MatchID]string) (map[common.MatchID]*OddsSnapshot, error)
 }

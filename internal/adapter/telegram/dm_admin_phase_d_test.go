@@ -185,6 +185,9 @@ func TestEventFinishedPublisher_RendersPredictionBreakdown(t *testing.T) {
 	if !strings.Contains(text, "4 / 2 / 4") {
 		t.Fatalf("expected the prediction breakdown 4 / 2 / 4 in the message, got %q", text)
 	}
+	if !strings.Contains(text, "🥇 Winner") {
+		t.Fatalf("expected the winner's medal inside the table, got %q", text)
+	}
 }
 
 func TestPrivateMessage_PersonalStatsDeepLinkRendersEventRank(t *testing.T) {

@@ -477,7 +477,7 @@ func teamFrom(id *[16]byte, name, externalID, location, logo, hltvLogo, hltvLoca
 
 const matchSelect = `
 	SELECT m.id, m.event_id, m.external_id, m.status, m.series_kind, m.series_size,
-	       m.scheduled_at, m.actual_started_at, m.first_score, m.second_score,
+	       m.scheduled_at, m.actual_started_at, m.finished_at, m.first_score, m.second_score,
  (SELECT jsonb_agg(jsonb_build_object('position',s.position,'name',s.name,'first',s.first_score,'second',s.second_score) ORDER BY s.position) FROM match_map_score s WHERE s.match_id=m.id),
 	       -- Stored as rows (match_stream); assembled back into one value
 	       -- here so listing N matches still costs one round trip. The
@@ -509,7 +509,7 @@ func scanMatch(row interface {
 	var t2Name, t2ExternalID, t2Location, t2Logo, t2HLTVLogo, t2HLTVLocation *string
 
 	if err := row.Scan(&m.ID.Value, &m.EventID.Value, &m.ExternalID, &m.Status, &m.Format.Kind, &m.Format.Size,
-		&m.ScheduledAt, &m.ActualStartedAt, &firstScore, &secondScore, &mapsRaw, &streamsRaw,
+		&m.ScheduledAt, &m.ActualStartedAt, &m.FinishedAt, &firstScore, &secondScore, &mapsRaw, &streamsRaw,
 		&stageName, &stageExternalID,
 		&t1ID, &t1Name, &t1ExternalID, &t1Location, &t1Logo, &t1HLTVLogo, &t1HLTVLocation,
 		&t2ID, &t2Name, &t2ExternalID, &t2Location, &t2Logo, &t2HLTVLogo, &t2HLTVLocation); err != nil {
@@ -707,21 +707,23 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 		}
 		if _, err := ex.Exec(ctx,
 			`INSERT INTO esport_match(id, event_id, stage_id, provider_id, external_id, status, series_kind, series_size,
-			    scheduled_at, actual_started_at, first_score, second_score, version, created_at, updated_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,1, now(), now())
+			    scheduled_at, actual_started_at, finished_at, first_score, second_score, version, created_at, updated_at)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1, now(), now())
 			 ON CONFLICT (id) DO UPDATE SET event_id=excluded.event_id, stage_id=excluded.stage_id,
 			   provider_id=excluded.provider_id, external_id=excluded.external_id, status=excluded.status,
 			   series_kind=excluded.series_kind, series_size=excluded.series_size, scheduled_at=excluded.scheduled_at,
-			   actual_started_at=excluded.actual_started_at, first_score=excluded.first_score, second_score=excluded.second_score,
+			   actual_started_at=excluded.actual_started_at,
+			   finished_at=CASE WHEN excluded.status='FINISHED' THEN COALESCE(excluded.finished_at,esport_match.finished_at) END,
+			   first_score=excluded.first_score, second_score=excluded.second_score,
 			   version=esport_match.version+1, updated_at=now()
  WHERE (esport_match.event_id,esport_match.stage_id,esport_match.provider_id,esport_match.external_id,
         esport_match.status,esport_match.series_kind,esport_match.series_size,esport_match.scheduled_at,
-        esport_match.actual_started_at,esport_match.first_score,esport_match.second_score) IS DISTINCT FROM
+        esport_match.actual_started_at,esport_match.finished_at,esport_match.first_score,esport_match.second_score) IS DISTINCT FROM
        (excluded.event_id,excluded.stage_id,excluded.provider_id,excluded.external_id,
         excluded.status,excluded.series_kind,excluded.series_size,excluded.scheduled_at,
-        excluded.actual_started_at,excluded.first_score,excluded.second_score)`,
+        excluded.actual_started_at,CASE WHEN excluded.status='FINISHED' THEN COALESCE(excluded.finished_at,esport_match.finished_at) END,excluded.first_score,excluded.second_score)`,
 			m.ID.Value, m.EventID.Value, stageUUID, providerID, m.ExternalID, m.Status, m.Format.Kind, m.Format.Size,
-			m.ScheduledAt, m.ActualStartedAt, firstScore, secondScore); err != nil {
+			m.ScheduledAt, m.ActualStartedAt, m.FinishedAt, firstScore, secondScore); err != nil {
 			return err
 		}
 
