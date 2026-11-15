@@ -28,7 +28,10 @@ func (c *cache) CacheResponse(_ context.Context, k string, b []byte, _ time.Time
 	c.data[k] = b
 	return nil
 }
-func (c *cache) ReserveRequest(_ context.Context, _ string, _ time.Time, _, _ int) (bool, error) {
+func (c *cache) ReserveRequest(_ context.Context, _ string, _ time.Time, _ int, daily int) (bool, error) {
+	if c.requests >= daily {
+		return false, nil
+	}
 	c.requests++
 	return true, nil
 }
@@ -94,7 +97,7 @@ func TestRequestErrorDoesNotLeakAPIKey(t *testing.T) {
 	defer server.Close()
 	p := &Provider{BaseURL: server.URL, Key: "secret", Client: server.Client(), Cache: &cache{data: map[string][]byte{}}, Clock: common.SystemUTCClock()}
 	var out []fixture
-	err := p.get(context.Background(), "fixtures", map[string][]string{}, &out)
+	err := p.getObserved(context.Background(), "fixtures", map[string][]string{}, &out, nil, true)
 	if err == nil || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("unsafe error: %v", err)
 	}
@@ -121,7 +124,7 @@ func TestAccessFailureBackoffSharedAcrossProviderInstances(t *testing.T) {
 	for range 3 {
 		p := &Provider{BaseURL: server.URL, Key: "secret", Client: server.Client(), Cache: store, Clock: common.FixedClock(now)}
 		var out []fixture
-		err := p.get(context.Background(), "fixtures", map[string][]string{}, &out)
+		err := p.getObserved(context.Background(), "fixtures", map[string][]string{}, &out, nil, true)
 		if !errors.Is(err, prediction.ErrOddsDeferred) {
 			t.Fatalf("backoff error: %v", err)
 		}
@@ -198,5 +201,28 @@ func TestBatchOnlyRequestedTournamentsAndReuseAcrossRegrouping(t *testing.T) {
 	}
 	if calls != 3 {
 		t.Fatal("unknown teams consumed a request")
+	}
+}
+
+func TestDailyQuotaReservesTwoRequestsForFinalHour(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	store := &cache{}
+	provider := &Provider{Cache: store}
+	for range 5 {
+		if err := provider.reserveRequest(ctx, now, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := provider.reserveRequest(ctx, now, false); !errors.Is(err, prediction.ErrOddsQuota) {
+		t.Fatalf("early request used the reserved quota: %v", err)
+	}
+	for range 2 {
+		if err := provider.reserveRequest(ctx, now, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := provider.reserveRequest(ctx, now, true); !errors.Is(err, prediction.ErrOddsQuota) {
+		t.Fatalf("late request exceeded the total quota: %v", err)
 	}
 }

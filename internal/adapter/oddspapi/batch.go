@@ -36,7 +36,7 @@ func (p *Provider) MatchOddsBatchWithReasons(ctx context.Context, matches []comp
 	if len(matches) == 0 {
 		return quotes, nil
 	}
-	fixtures, err := p.fixtures(ctx, sport, now)
+	fixtures, err := p.fixtures(ctx, sport, now, startsWithinHour(matches[0], now))
 	if err != nil {
 		return quotes, err
 	}
@@ -66,7 +66,7 @@ func (p *Provider) MatchOddsBatchWithReasons(ctx context.Context, matches []comp
 	}
 	for start := 0; start < len(pending); start += 3 {
 		batch := pending[start:min(start+3, len(pending))]
-		priced, observedAt, err := p.fetchTournaments(ctx, batch)
+		priced, observedAt, err := p.fetchTournaments(ctx, batch, startsWithinHour(targets[batch[0]][0].match, now))
 		if err != nil {
 			return quotes, err
 		}
@@ -89,10 +89,10 @@ func oddsSport(game competition.GameCode) int {
 		return 0
 	}
 }
-func (p *Provider) fixtures(ctx context.Context, sport int, now time.Time) ([]fixture, error) {
+func (p *Provider) fixtures(ctx context.Context, sport int, now time.Time, nearStart bool) ([]fixture, error) {
 	params := url.Values{"sportId": {strconv.Itoa(sport)}, "from": {now.Truncate(24 * time.Hour).Format(time.RFC3339)}, "to": {now.Truncate(24 * time.Hour).Add(7 * 24 * time.Hour).Format(time.RFC3339)}, "statusId": {"0"}, "language": {"en"}}
 	var fixtures []fixture
-	err := p.get(ctx, "fixtures", params, &fixtures)
+	err := p.getObserved(ctx, "fixtures", params, &fixtures, nil, nearStart)
 	return fixtures, err
 }
 func oddsTargets(matches []competition.Match, fixtures []fixture, sport int, now time.Time, quotes map[common.MatchID]*prediction.OddsSnapshot, reasons map[common.MatchID]string) map[int][]quoteTarget {
@@ -129,7 +129,7 @@ func (p *Provider) applyQuotes(targets []quoteTarget, priced []fixture, sport in
 		quotes[target.match.ID] = q
 	}
 }
-func (p *Provider) fetchTournaments(ctx context.Context, ids []int) ([]fixture, time.Time, error) {
+func (p *Provider) fetchTournaments(ctx context.Context, ids []int, nearStart bool) ([]fixture, time.Time, error) {
 	ids = append([]int(nil), ids...)
 	sort.Ints(ids)
 	values := make([]string, len(ids))
@@ -139,7 +139,7 @@ func (p *Provider) fetchTournaments(ctx context.Context, ids []int) ([]fixture, 
 	params := url.Values{"tournamentIds": {strings.Join(values, ",")}, "bookmaker": {p.Bookmaker}, "verbosity": {"3"}, "language": {"en"}}
 	var priced []fixture
 	var observedAt time.Time
-	err := p.getObserved(ctx, "odds-by-tournaments", params, &priced, &observedAt)
+	err := p.getObserved(ctx, "odds-by-tournaments", params, &priced, &observedAt, nearStart)
 	return priced, observedAt, err
 }
 func (p *Provider) tournamentKey(sport, id int) string {
@@ -189,4 +189,8 @@ func eligibleOddsMatches(matches []competition.Match, now time.Time, quotes map[
 		return out[i].ScheduledAt.Before(*out[j].ScheduledAt)
 	})
 	return out
+}
+
+func startsWithinHour(match competition.Match, now time.Time) bool {
+	return match.ScheduledAt.Sub(now) <= time.Hour
 }
