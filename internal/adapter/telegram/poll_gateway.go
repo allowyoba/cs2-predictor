@@ -52,6 +52,7 @@ type PollGateway struct {
 	Crests       *CrestEmojis
 	MediaBaseURL string
 	Cards        *CardManager
+	InternalOdds internalOddsEstimator
 }
 
 func NewPollGateway(client *Client, catalog competition.Catalog, chats chat.Repository, texts *Texts, log *slog.Logger, enrichmentSources PollEnrichmentSources) *PollGateway {
@@ -262,6 +263,12 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 			}
 		}
 	}
+	switch poll.PointsMode {
+	case competition.PointsDistance:
+		description = g.texts.Get("poll.points_distance", locale) + "\n" + description
+	case competition.PointsExact:
+		description = g.texts.Get("poll.points_exact", locale) + "\n" + description
+	}
 	if poll.OddsMode != "" {
 		description += "\n" + g.texts.Get("odds.disclosure."+string(poll.OddsMode), locale)
 	}
@@ -270,6 +277,9 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		if !poll.Odds.ObservedAt.IsZero() {
 			description += "\n" + g.texts.Get("odds.asof", locale, poll.Odds.ObservedAt.UTC().Format("02.01 15:04 UTC"))
 		}
+	}
+	if line := g.internalOddsLine(ctx, poll, *match, event.Game, locale); line != "" {
+		description = line + "\n" + description
 	}
 	options := make([]map[string]string, len(poll.Options))
 	for i, o := range poll.Options {

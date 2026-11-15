@@ -3,7 +3,6 @@ package pandascore
 import (
 	"context"
 	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/platform/common"
 	"sort"
 	"strconv"
 	"time"
@@ -26,17 +25,34 @@ func (p *Provider) mapScores(ctx context.Context, m competition.Match) []competi
 	if !p.config.MapScoresEnabled || m.Status != competition.MatchFinished || !m.ParticipantsKnown() {
 		return nil
 	}
+	key := m.ID.Value.String() + ":" + m.FirstTeam.ID.Value.String() + ":" + m.SecondTeam.ID.Value.String()
+	if m.Score != nil {
+		key += ":" + m.Score.String()
+	}
+	result, _, _ := p.mapsFetch.Do(key, func() (any, error) {
+		now := p.now()
+		if cached, ok := p.cachedMapScores(key, now); ok {
+			return cached, nil
+		}
+		return p.fetchMapScores(ctx, m, key, now), nil
+	})
+	scores, _ := result.([]competition.MapScore)
+	return scores
+}
+
+func (p *Provider) cachedMapScores(key string, now time.Time) ([]competition.MapScore, bool) {
 	p.mapsMu.Lock()
 	defer p.mapsMu.Unlock()
-	now := p.now()
-	for id, cached := range p.maps {
+	for cachedKey, cached := range p.maps {
 		if !now.Before(cached.Until) {
-			delete(p.maps, id)
+			delete(p.maps, cachedKey)
 		}
 	}
-	if cached, ok := p.maps[m.ID]; ok && now.Before(cached.Until) {
-		return cached.Results
-	}
+	cached, ok := p.maps[key]
+	return cached.Results, ok
+}
+
+func (p *Provider) fetchMapScores(ctx context.Context, m competition.Match, key string, now time.Time) []competition.MapScore {
 	games, err := fetchPages[mapGameDTO](ctx, p, "/csgo/matches/"+m.ExternalID+"/games", -1)
 	ttl := 15 * time.Minute
 	var results []competition.MapScore
@@ -53,10 +69,12 @@ func (p *Provider) mapScores(ctx context.Context, m competition.Match) []competi
 			ttl = 24 * time.Hour
 		}
 	}
+	p.mapsMu.Lock()
+	defer p.mapsMu.Unlock()
 	if p.maps == nil {
-		p.maps = map[common.MatchID]mapsCacheEntry{}
+		p.maps = map[string]mapsCacheEntry{}
 	}
-	p.maps[m.ID] = mapsCacheEntry{Results: results, Until: now.Add(ttl)}
+	p.maps[key] = mapsCacheEntry{Results: results, Until: now.Add(ttl)}
 	return results
 }
 func mapGameScores(games []mapGameDTO, first, second int64) []competition.MapScore {

@@ -265,6 +265,10 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 		stageExternalID = &id
 	}
 
+	var finishedAt *time.Time
+	if status == competition.MatchFinished && dto.EndAt != nil && (dto.BeginAt == nil || dto.EndAt.After(*dto.BeginAt)) {
+		finishedAt = dto.EndAt
+	}
 	return competition.Match{
 		ID:              common.MatchID{Value: common.NameUUID(idNamespace(game) + "match:" + strconv.FormatInt(dto.ID, 10))},
 		EventID:         common.EventID{Value: common.NameUUID(fmt.Sprintf("%sevent:%d", idNamespace(game), dto.Serie.ID))},
@@ -274,6 +278,7 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 		Stage:           stage,
 		ScheduledAt:     dto.BeginAt,
 		ActualStartedAt: actualStartedAt,
+		FinishedAt:      finishedAt,
 		Status:          status,
 		Format:          format,
 		Score:           score,

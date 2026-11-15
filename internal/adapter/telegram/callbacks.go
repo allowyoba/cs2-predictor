@@ -47,7 +47,7 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 		return h.alert(ctx, cb.ID, h.Texts.Get("menu.not_yours", settings.Locale))
 	}
 	if cb.Message.EphemeralMessageID != nil || strings.HasPrefix(data, "stats:notif:") || strings.HasPrefix(data, "odds:play:") || strings.HasPrefix(data, "odds:vote:") {
-		ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: cb.Message.Chat.ID, userID: cb.From.ID, callbackID: cb.ID, ephemeralID: cb.Message.EphemeralMessageID})
+		ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: cb.Message.Chat.ID, userID: cb.From.ID, callbackID: cb.ID, ephemeralID: cb.Message.EphemeralMessageID, keepOriginal: strings.HasPrefix(data, "stats:notif:")})
 	}
 	ctx = withCallbackScope(ctx, scope)
 	h.touchMenu(ctx, settings.ChatID, cb.Message.MessageID)

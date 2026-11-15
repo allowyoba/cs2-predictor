@@ -108,8 +108,16 @@ func (c *Client) Predict(ctx context.Context, in aipredictor.Input) (aipredictor
 	if err := c.request(ctx, http.MethodPost, "/chat/completions", body, &response); err != nil {
 		return aipredictor.Answer{}, err
 	}
-	if len(response.Choices) != 1 || response.Choices[0].Finish != "stop" {
-		return aipredictor.Answer{}, fmt.Errorf("incomplete model response")
+	if len(response.Choices) != 1 {
+		return aipredictor.Answer{}, fmt.Errorf("%w: choices=%d", aipredictor.ErrIncompleteResponse, len(response.Choices))
+	}
+	if reason := response.Choices[0].Finish; reason != "stop" {
+		switch reason {
+		case "length", "content_filter", "tool_calls", "error":
+		default:
+			reason = "unknown"
+		}
+		return aipredictor.Answer{}, fmt.Errorf("%w: finish_reason=%s", aipredictor.ErrIncompleteResponse, reason)
 	}
 	var wire struct {
 		Confidence *int     `json:"confidence"`

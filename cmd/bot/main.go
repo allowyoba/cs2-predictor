@@ -69,6 +69,10 @@ func run() error {
 		return fmt.Errorf("database configuration: %w", err)
 	}
 
+	if len(os.Args) > 1 && isOddsResearchCommand(os.Args[1]) {
+		return runOddsResearchCommand(ctx, dsn, cfg.DatabasePoolSize, os.Args[1:])
+	}
+
 	if err := pg.Migrate(ctx, dsn); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
@@ -109,6 +113,16 @@ func run() error {
 	runTx := app.TxRunner(func(ctx context.Context, fn func(context.Context) error) error {
 		return pg.RunInTx(ctx, pool, fn)
 	})
+
+	oddsRepo := pg.NewOddsRepository(pool)
+	oddsRepo.Bookmaker = cfg.Enrichment.OddsBookmaker
+	completion := app.NewEventCompletionService(catalog, subscriptions, chats, scoringRepo, scoringRepo, outbox, clock, runTx, log).
+		WithPersonalRecaps(chats).WithSwitches(chats)
+	completion.Odds = oddsRepo
+	completion.PollAudience = predictionsRepo
+	if len(os.Args) > 1 {
+		return replayEventRecap(ctx, completion, os.Args[1:])
+	}
 
 	// --- external providers ---
 	pandaConfig := pandascore.Config{
@@ -184,6 +198,7 @@ func run() error {
 		pollEnrichment.H2H = enrichmentRepo
 	}
 	pollGateway := telegram.NewPollGateway(telegramClient, catalog, chats, texts, log, pollEnrichment)
+	pollGateway.InternalOdds = app.NewInternalOdds(oddsRepo, clock)
 	pollGateway.MediaBaseURL = cfg.MiniAppURL
 	pollGateway.StreamRecorder = predictionsRepo
 	pollGateway.StreamsQueued = true
@@ -196,8 +211,6 @@ func run() error {
 	// --- domain services ---
 	predictionService := prediction.NewService(predictionsRepo, pollGateway, clock)
 	predictionService.Metrics = metrics
-	oddsRepo := pg.NewOddsRepository(pool)
-	oddsRepo.Bookmaker = cfg.Enrichment.OddsBookmaker
 	var oddsProvider prediction.OddsProvider
 	if cfg.Enrichment.OddsPAPIKey != "" {
 		oddsProvider = &oddspapi.Provider{Metrics: metrics, BaseURL: "https://api.oddspapi.io/v4", Key: cfg.Enrichment.OddsPAPIKey, Bookmaker: cfg.Enrichment.OddsBookmaker, Client: httpClient, Cache: oddsRepo, Clock: clock}
@@ -225,13 +238,9 @@ func run() error {
 			Milestones: milestoneRepo, Outbox: outbox,
 			Gate: app.NotifyGate{Switches: chats}, Clock: clock, Log: log,
 		})
-	completion := app.NewEventCompletionService(catalog, subscriptions, chats, scoringRepo, scoringRepo, outbox, clock, runTx, log).
-		WithPersonalRecaps(chats).WithSwitches(chats)
 	settlement.Metrics = metrics
 	completion.Metrics = metrics
 	completion.Milestones = &app.MilestoneService{Milestones: milestoneRepo, Outbox: outbox, Gate: app.NotifyGate{Switches: chats}, Clock: clock, Log: log}
-	completion.Odds = oddsRepo
-	completion.PollAudience = predictionsRepo
 	rosterRepo := pg.NewRosterRepository(pool)
 	targetCrossSell := app.NewTargetCrossSellService(catalog, subscriptions, targetSubscriptions, crossSellOffers, rosterRepo, outbox, chats, clock, log)
 	targetCrossSell.RunTx = runTx
@@ -373,6 +382,7 @@ func run() error {
 			// chat receives; see telegram/quiet_hours.go for what is
 			// deliberately left out of that list.
 			telegram.WithQuietHours(telegram.NewEventFinishedPublisher(telegramClient, chats, texts), chats, clock),
+			telegram.WithQuietHours(&telegram.SettingsSurveyPublisher{Client: telegramClient, Chats: chats, Texts: texts}, chats, clock),
 			// The personal half of that recap is a DM, and quiet hours are
 			// a chat's setting — somebody's own inbox isn't the room.
 			telegram.NewEventRecapPublisher(telegramClient, chats, texts, metrics),

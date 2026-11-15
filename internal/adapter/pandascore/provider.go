@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/platform/common"
@@ -21,12 +22,13 @@ import (
 
 // Provider implements competition.DataProvider against the PandaScore API.
 type Provider struct {
-	mapsMu sync.Mutex
-	maps   map[common.MatchID]mapsCacheEntry
-	config Config
-	client *http.Client
-	now    func() time.Time
-	log    *slog.Logger
+	mapsMu    sync.Mutex
+	mapsFetch singleflight.Group
+	maps      map[string]mapsCacheEntry
+	config    Config
+	client    *http.Client
+	now       func() time.Time
+	log       *slog.Logger
 }
 
 func NewProvider(config Config, client *http.Client) *Provider {

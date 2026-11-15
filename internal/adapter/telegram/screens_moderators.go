@@ -89,7 +89,7 @@ func (h *UpdateHandler) moderatorsView(ctx context.Context, target replyTarget, 
 		text += "\n\n" + strings.Join(lines, "\n")
 	}
 	rows = append(rows, []InlineButton{button(h.Texts.Get("moderators.add", settings.Locale), "moderators:add")})
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:settings")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:access")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 

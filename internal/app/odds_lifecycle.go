@@ -6,6 +6,7 @@ import (
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/platform/common"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 )
@@ -114,22 +115,17 @@ func (s *OddsLifecycle) Dispatch(ctx context.Context) {
 }
 func (s *OddsLifecycle) dispatch(ctx context.Context) error {
 	now := s.Clock.Now()
-	if err := s.refresh(ctx, now); err != nil {
-		return err
-	}
-	if err := s.publishWaiting(ctx, now); err != nil {
-		return err
-	}
+	refreshErr := s.refresh(ctx, now)
+	publishErr := s.publishWaiting(ctx, now)
 	polls, err := s.Store.PendingOddsPolls(ctx)
 	if err != nil {
-		return err
+		return errors.Join(refreshErr, publishErr, err)
 	}
+	var advanceErr error
 	for _, p := range polls {
-		if err := s.advance(ctx, p, now); err != nil {
-			return err
-		}
+		advanceErr = errors.Join(advanceErr, s.advance(ctx, p, now))
 	}
-	return nil
+	return errors.Join(refreshErr, publishErr, advanceErr)
 }
 func (s *OddsLifecycle) refresh(ctx context.Context, now time.Time) error {
 	if s.Provider == nil {
@@ -142,15 +138,15 @@ func (s *OddsLifecycle) refresh(ctx context.Context, now time.Time) error {
 	if batch, ok := s.Provider.(prediction.OddsBatchProvider); ok {
 		return s.refreshBatches(ctx, work, now, batch)
 	}
+	var refreshErr error
 	for _, w := range work {
-		if err := s.refreshOne(ctx, w, now); err != nil {
-			if errors.Is(err, prediction.ErrOddsDeferred) {
-				return nil
-			}
-			return err
+		err := s.refreshOne(ctx, w, now)
+		if errors.Is(err, prediction.ErrOddsDeferred) {
+			break
 		}
+		refreshErr = errors.Join(refreshErr, err)
 	}
-	return nil
+	return refreshErr
 }
 func (s *OddsLifecycle) refreshOne(ctx context.Context, w prediction.OddsWork, now time.Time) error {
 	m, err := s.Catalog.FindMatch(ctx, w.MatchID)
@@ -172,11 +168,8 @@ func (s *OddsLifecycle) refreshOne(ctx context.Context, w prediction.OddsWork, n
 		return nil
 	}
 	q, fetchErr := s.Provider.MatchOdds(ctx, *m, event.Game)
-	if errors.Is(fetchErr, prediction.ErrOddsDeferred) {
-		return fetchErr
-	}
 	if fetchErr != nil {
-		s.Log.Warn("odds refresh unavailable", "matchId", m.ID.Value, "error", fetchErr)
+		return fmt.Errorf("refresh odds for match %s: %w", m.ID.Value, fetchErr)
 	}
 	if !q.Matches(m.Format) {
 		q = nil

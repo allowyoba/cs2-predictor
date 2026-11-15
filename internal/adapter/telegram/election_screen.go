@@ -46,7 +46,7 @@ func (h *UpdateHandler) electionView(ctx context.Context, target replyTarget, se
 		lines = append(lines, "", h.Texts.Get("election.insufficient", settings.Locale, len(candidates)))
 	}
 	lines = append(lines, h.electionCandidateLines(settings, candidates, ballot)...)
-	rows := [][]InlineButton{{button(strconv.Itoa(now.Year()-1), "settings:year:"+strconv.Itoa(now.Year()-1)), button(strconv.Itoa(now.Year()), "settings:year:"+strconv.Itoa(now.Year()))}, {h.backButton(settings.Locale, "settings:notify")}}
+	rows := [][]InlineButton{{button(strconv.Itoa(now.Year()-1), "settings:year:"+strconv.Itoa(now.Year()-1)), button(strconv.Itoa(now.Year()), "settings:year:"+strconv.Itoa(now.Year()))}, {h.backButton(settings.Locale, "settings:notifycat:standings")}}
 	view := electionWidgetView(election.Ballot{Year: year, Candidates: candidates}, settings.Locale, h.Texts)
 	ctx = withWidget(ctx, h.Widgets, settings.ChatID, view)
 	sceneBallot := election.Ballot{Year: year, Candidates: candidates}

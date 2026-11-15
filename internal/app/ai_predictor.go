@@ -91,8 +91,11 @@ func (s *AIPredictor) requestPrediction(ctx context.Context, in aipredictor.Inpu
 	answer, err := s.Provider.Predict(requestCtx, in)
 	if err != nil {
 		code := "provider_error"
-		if errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
+		switch {
+		case errors.Is(requestCtx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 			code = "timeout"
+		case errors.Is(err, aipredictor.ErrIncompleteResponse):
+			code = "incomplete_response"
 		}
 		s.finish(ctx, id, "FAILED", code)
 		return err

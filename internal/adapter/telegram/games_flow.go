@@ -21,19 +21,25 @@ import (
 // setGameEnabled applies the change and announces it in the chat.
 func (h *UpdateHandler) setGameEnabled(ctx context.Context, settings chat.Settings, code competition.GameCode,
 	enabled bool, actor *User) (chat.Settings, error) {
-	next := make([]competition.GameCode, 0, len(settings.EnabledGames)+1)
-	for _, g := range settings.EnabledGames {
-		if g != code {
-			next = append(next, g)
+	var changed bool
+	err := chat.WithSettingsTransaction(ctx, h.Chats, settings.ChatID, func(txCtx context.Context) error {
+		current, err := h.Chats.Find(txCtx, settings.ChatID)
+		if err != nil {
+			return err
 		}
-	}
-	if enabled {
-		next = append(next, code)
-	}
-	if err := h.Chats.SetEnabledGames(ctx, settings.ChatID, next); err != nil {
+		if current != nil {
+			settings = *current
+		}
+		if settings.GameEnabled(code) == enabled {
+			return nil
+		}
+		settings.EnabledGames = updateGameList(settings.EnabledGames, code, enabled)
+		changed = true
+		return h.Chats.SetEnabledGames(txCtx, settings.ChatID, settings.EnabledGames)
+	})
+	if err != nil || !changed {
 		return settings, err
 	}
-	settings.EnabledGames = next
 
 	state := "off"
 	messageKey := "games.disabled_announcement"
@@ -146,4 +152,17 @@ func (h *UpdateHandler) applyApprovedGameDisable(ctx context.Context, cb *Callba
 		}
 	}
 	return true, nil
+}
+
+func updateGameList(games []competition.GameCode, code competition.GameCode, include bool) []competition.GameCode {
+	next := make([]competition.GameCode, 0, len(games)+1)
+	for _, game := range games {
+		if game != code {
+			next = append(next, game)
+		}
+	}
+	if include {
+		next = append(next, code)
+	}
+	return next
 }

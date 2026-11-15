@@ -68,7 +68,7 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 	if _, err := catalog.SaveMatch(ctx, m); err != nil {
 		t.Fatal(err)
 	}
-	q := &prediction.OddsSnapshot{FixtureID: "fixture", Bookmaker: "book", FormatKind: format.Kind, FormatSize: format.Size, Prices: map[string]int{"2:0": 250, "2:1": 350, "0:2": 450, "1:2": 550}}
+	q := &prediction.OddsSnapshot{ObservedAt: clock.now, FixtureID: "fixture", Bookmaker: "book", FormatKind: format.Kind, FormatSize: format.Size, Prices: map[string]int{"2:0": 250, "2:1": 350, "0:2": 450, "1:2": 550}}
 	gateway := &oddsTestGateway{}
 	service := prediction.NewService(polls, gateway, clock)
 	service.Odds = &app.OddsPreparation{Settings: odds, Clock: clock}
@@ -126,6 +126,7 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 		t.Fatalf("late policy locked early: %+v %v", p, err)
 	}
 	clock.now = start.Add(-59 * time.Minute)
+	q.ObservedAt = clock.now
 	lifecycle.Dispatch(ctx)
 	lifecycle.Dispatch(ctx)
 	if provider.calls != 2 {
@@ -276,4 +277,50 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 		t.Fatalf("fallback notices=%d %v", duplicates, err)
 	}
 
+}
+
+func TestAlreadyPublishedOddsAllowOneFinalMarketRefresh(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	repository := pg.NewOddsRepository(pool)
+	start := *match.ScheduledAt
+	early := start.Add(-2 * time.Hour)
+	quote := &prediction.OddsSnapshot{
+		FixtureID: "early", Bookmaker: "book", ObservedAt: early,
+		FormatKind: match.Format.Kind, FormatSize: match.Format.Size,
+		Prices: map[string]int{"2:0": 250, "2:1": 350, "0:2": 450, "1:2": 550},
+	}
+	poll := prediction.Poll{
+		ID: common.NewPollID(), MatchID: match.ID, ChatID: common.ChatID{Value: -883},
+		ClosesAt: start, Status: prediction.PollOpen, OddsMode: prediction.OddsInfo, Odds: quote, OddsFinal: true,
+	}
+	for i, score := range match.Format.PossibleScores() {
+		poll.Options = append(poll.Options, prediction.Option{Index: i, Score: score})
+	}
+	if _, err := pg.NewPredictionRepository(pool).SavePoll(ctx, poll); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.RecordOddsSearch(ctx, match, 3, quote, early); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		minutes int
+		count   int
+	}{{36, 0}, {35, 1}, {15, 0}} {
+		work, err := repository.OddsWork(ctx, start.Add(-time.Duration(check.minutes)*time.Minute))
+		if err != nil || len(work) != check.count {
+			t.Fatalf("T-%d: work=%+v err=%v", check.minutes, work, err)
+		}
+	}
+	if err := repository.RecordOddsSearch(ctx, match, 4, nil, start.Add(-35*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if work, err := repository.OddsWork(ctx, start.Add(-34*time.Minute)); err != nil || len(work) != 0 {
+		t.Fatalf("final refresh repeated: %+v %v", work, err)
+	}
+	if current, err := repository.QuoteForMatch(ctx, match); err != nil || current == nil || current.FixtureID != quote.FixtureID {
+		t.Fatalf("early quote lost after failed refresh: %+v %v", current, err)
+	}
+	if locked, err := repository.QuoteForLock(ctx, match); err != nil || locked != nil {
+		t.Fatalf("old quote reused for a late lock: %+v %v", locked, err)
+	}
 }

@@ -42,3 +42,113 @@ sum by (provider, result) (increase(external_http_requests_total[1h]))
 ```
 
 Metrics cannot guarantee detection of every semantic error. In particular, a callback can log and recover an error while returning normally; use existing business/provider outcomes alongside scheduler signals. This implementation does not add distributed tracing, per-subscription delivery tracing, ranking freshness SLOs or automatic monitoring deployment. End-to-end alert delivery must be tested in the target monitoring environment.
+
+
+## Tournament forecast coverage
+
+Start with per-tournament counts. Match-level searches and forecasts are shared across chats. Poll-level snapshots and AI entries show which chat polls actually received that data. Use the opt-in settings when choosing the denominator.
+
+```sql
+SELECT e.name, e.id,
+       count(DISTINCT m.id) AS finished_matches,
+       count(DISTINCT os.poll_id) AS priced_polls,
+       count(DISTINCT p.id) FILTER (WHERE op.state = 'FALLBACK') AS odds_fallback_polls,
+       count(DISTINCT m.id) FILTER (WHERE s.checked_at IS NOT NULL) AS odds_searched_matches,
+       count(DISTINCT m.id) FILTER (WHERE s.quote IS NOT NULL) AS odds_quoted_matches,
+       count(DISTINCT f.match_id) AS ai_forecasts,
+       count(DISTINCT x.poll_id) AS ai_enrolled_polls
+FROM tournament_event e
+JOIN esport_match m ON m.event_id = e.id AND m.status = 'FINISHED'
+LEFT JOIN match_poll p ON p.match_id = m.id AND p.status <> 'CANCELLED'
+LEFT JOIN poll_odds_policy op ON op.poll_id = p.id
+LEFT JOIN poll_odds_snapshot os ON os.poll_id = p.id
+LEFT JOIN match_odds_search s ON s.match_id = m.id
+LEFT JOIN ai_prediction f ON f.match_id = m.id
+LEFT JOIN ai_poll_entry x ON x.poll_id = p.id
+GROUP BY e.name, e.id
+ORDER BY max(m.scheduled_at) DESC NULLS LAST
+LIMIT 30;
+```
+
+For a tournament with missing forecasts, group `ai_prediction_attempt` by
+`status, error_code` and check which polls were open and delivered before
+the prediction window ended. A saved prediction without an entry can indicate
+that the chat had opted out, the poll closed, or the teams, format or score
+options differed. For matches after migration 0094, join
+`ai_prediction_opportunity` to see when the dispatcher first observed an
+eligible match, selected it for processing, or was denied provider quota.
+Eligible rows with a null `first_selected_at` were still in the queue and
+never selected before the window closed. Selected rows with no attempt or
+quota denial point to preparation or interruption before the request. A
+missing opportunity alone does not distinguish an ineligible match from job
+downtime.
+
+For odds, compare `poll_odds_policy.state` with the latest
+`match_odds_search.checked_at`, `search_window` and quote presence. That
+table stores the latest search only. Join `match_odds_attempt` for 15-minute
+rollups of unmatched or ambiguous fixtures, unavailable markets, exhausted
+quota and provider deferrals.
+
+## Republish a saved tournament recap
+
+Use the deployed bot binary with `replay-event-recap EVENT_UUID GROUP_CHAT_ID`.
+Run it once for each intended group. The command checks the stored completion,
+rebuilds the standings and queues an event recap for the live dispatcher.
+Check the outbox for publication or a delivery failure before retrying.
+
+
+## Evaluate internal odds
+
+The bot serves a map rating trained on completed CS2 series. Telegram and
+Mini App expose separate switches for provider odds and the internal model.
+The internal model is informational. Its published probability snapshot
+records the training cutoff and version in `poll_internal_odds_snapshot`.
+
+Run a read-only baseline audit for a historical UTC interval. The command returns aggregate metrics and skips database migrations.
+
+```sh
+bot audit-internal-odds 2026-01-01 2026-11-01
+```
+
+For an offline CatBoost comparison, generate the training stream from an
+approved database. Install CatBoost in a dedicated Python environment.
+
+```sh
+bot export-odds-training 2025-11-05 2026-11-01 > training.jsonl
+python3 scripts/train-odds.py training.jsonl \
+  --calibrate-from 2026-07-01 --test-from 2026-09-01 --model-out candidate.cbm
+```
+
+The export includes a separate estimate of form from the previous 90 days.
+It computes each row's input features using results available before
+T−15 minutes. The script admits training and calibration labels only if they
+were available before the next period's cutoff. Market prices are held out of
+the features. Successful searches also keep prices in `match_market_quote_history` without requiring a Telegram poll. Review exact-score log loss, outcome Brier score and first-win
+calibration on the full test period and the matched quotes subset. On that
+subset all three models are scored on the same matches. The report counts
+the cases in each comparison so missing markets are visible. It also reports
+the paired log-loss difference with a date-clustered bootstrap interval.
+Treat a comparison based on very few match dates as exploratory.
+The fresh subset includes only quotes observed from T−60 through T−15
+minutes. The full matched subset also includes earlier quotes.
+
+
+### Use a local OddsPapi archive
+
+For a backtest without connecting to the bot database, run:
+
+```sh
+go run ./cmd/backtest-odds-archive -since 2026-02-01 -bookmaker pinnacle \
+  < fixtures.jsonl > training.jsonl
+```
+
+Each record supplies `fixture_id`, two stable team IDs `first_team_id` and
+`second_team_id` in the provider's orientation, `starts_at`, `available_at`,
+`format` (`BEST_OF`, `FIRST_TO` or `FIXED_MAPS`), `size`, and the final
+scores `first` and `second`. Supply the observed result-availability time in
+RFC 3339, along with the actual match start. Include records before `-since`
+so the rating can warm up. The optional `odds_history` field contains the
+original [OddsPapi historical-odds response](https://oddspapi.io/en/docs/get-historical-odds).
+The tool preserves the most recent state of each required outcome at T−15.
+A suspended or missing outcome excludes the market. The oldest active
+outcome supplies the freshness timestamp for the reconstructed board.

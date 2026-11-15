@@ -2347,6 +2347,7 @@
     get streams() { return t('ui.stream_link'); },
     get pin_polls() { return t('ui.pin_polls'); },
     get hide_poll_results() { return t('ui.hide_poll_results'); },
+    get model_odds() { return t('ui.model_odds'); },
     get ai_participant() { return t('ui.ai_participant'); },
     get poll_mp4() { return t('ui.poll_mp4'); },
     get poll_media() { return t('ui.poll_media'); },
@@ -2553,6 +2554,26 @@
     const resultFormat = choiceRow(t('ui.result_format'), t(chat.result_plain_text ? 'ui.result_text' : 'ui.result_table'), () => patch({result_plain_text: !chat.result_plain_text}));
     const matchUpdates = switchRow({ kind: 'match-updates', on: chat.match_updates_immediate !== false }, (on) => patch({match_updates_immediate: on}), t('ui.match_updates'));
     const aiRanked = switchRow({ kind: 'ai-ranked', on: chat.ai_benchmark_ranked === true }, (on) => patch({ai_benchmark_ranked: on}), t('ui.ai_ranked'));
+    const scoring = el('div', 'setting-row');
+    const scoringLabel = el('label', null, t('ui.scoring_mode'));
+    const scoringSelect = el('select');
+    scoringSelect.id = 'scoring-mode-' + chat.id;
+    scoringLabel.htmlFor = scoringSelect.id;
+    const scoringMode = chat.points_mode || 'current';
+    const scoringModes = { current: 'ui.scoring_mode_current', distance: 'ui.scoring_mode_distance', exact: 'ui.scoring_mode_exact' };
+    for (const [mode, label] of Object.entries(scoringModes)) {
+      const option = el('option', null, t(label));
+      option.value = mode;
+      option.selected = mode === scoringMode;
+      scoringSelect.append(option);
+    }
+    scoringSelect.addEventListener('change', async () => {
+      scoringSelect.disabled = true;
+      try { await patch({ points_mode: scoringSelect.value }); announce('ui.saved'); }
+      catch (error) { scoringSelect.value = scoringMode; settingsSaveError(card, error); }
+      finally { scoringSelect.disabled = false; }
+    });
+    scoring.append(scoringLabel, scoringSelect);
     const leaderboard = el('div', 'setting-row');
     const leaderboardLabel = el('label', null, t('ui.participants_in_match_results'));
     const leaderboardSelect = el('select'); leaderboardSelect.id = 'leaderboard-size-' + chat.id; leaderboardLabel.htmlFor = leaderboardSelect.id;
@@ -2573,7 +2594,7 @@
       gameControls.push(switchRow({ kind: game.game, on: game.enabled }, (on) => patch({ game: { game: game.game, enabled: on } }), label));
       if (game.enabled) gameControls.push(switchRow({ kind: game.game + ':auto', on: game.auto_subscribe }, (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
     }
-    const grouped = groupPreferences(chat.notify, (entry, on) => patch({ notify: { kind: entry.kind, on } }));
+    const grouped = groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'model_odds'), (entry, on) => patch({ notify: { kind: entry.kind, on } }));
     const categorySection = (category, extra = []) => settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'),
       [...(grouped.get(category) || []), ...extra, el('p', 'field-hint', t(PREFERENCE_HINTS[category]))], chat.id + ':' + category, false);
     const presetKeys={minimal:'ui.preset_minimal',basic:'ui.preset_basic',all:'ui.preset_all',custom:'ui.preset_custom'};
@@ -2588,10 +2609,15 @@
     yearPreview.append(yearButton, el('p', 'field-hint', t('ui.year_hint')));
     const advanced = [topic];
     if (hasCS2(chat)) advanced.unshift(choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'), () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }), t('ui.other_games_always_use_the_match_provider')));
+    const modelOdds = (chat.notify || []).find((entry) => entry.kind === 'model_odds');
+    const oddsControls = [oddsPolicySetting(chat, patch)];
+    if (modelOdds && hasCS2(chat)) {
+      oddsControls.push(switchRow(modelOdds, (on) => patch({ notify: { kind: modelOdds.kind, on } }), t('ui.model_odds')));
+    }
     card.append(
       settingsSection(t('ui.game_settings'), [topTier, ...gameControls], chat.id + ':games', false),
-      settingsSection(t('ui.poll_settings'), [publication, pollMediaSetting(chat, patch), ...(groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'poll_media'), (entry, on) => patch({notify:{kind:entry.kind,on}})).get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
-      settingsSection(t('ui.odds_section'), [oddsPolicySetting(chat, patch)], chat.id + ':odds', false),
+      settingsSection(t('ui.poll_settings'), [publication, scoring, pollMediaSetting(chat, patch), ...(groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'poll_media'), (entry, on) => patch({notify:{kind:entry.kind,on}})).get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
+      settingsSection(t('ui.odds_section'), oddsControls, chat.id + ':odds', false),
       categorySection('ai'),
       settingsSection(t('ui.notification_settings'), [presets,
         categorySection('matches', [resultFormat, matchUpdates, aiRanked, leaderboard]), categorySection('tournaments'), categorySection('standings', [yearPreview]),

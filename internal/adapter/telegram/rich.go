@@ -61,7 +61,7 @@ func notificationTable(texts *Texts, locale common.LocaleCode, standings []commo
 		if s.PointsDelta != 0 {
 			points += fmt.Sprintf(" (%+d)", s.PointsDelta)
 		}
-		rows = append(rows, []string{strings.TrimSpace(strconv.Itoa(s.Rank) + " " + movementIndicator(s.Rank, s.PreviousRank, texts, locale)), s.DisplayName, points, tableBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)})
+		rows = append(rows, []string{strings.TrimSpace(strconv.Itoa(s.Rank) + " " + movementIndicator(s.Rank, s.PreviousRank, texts, locale)), strings.TrimSpace(s.Medal + " " + s.DisplayName), points, tableBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)})
 	}
 	if insertAI && !aiInserted {
 		rows = append(rows, []string{"—", texts.Get("ai.name", locale), strconv.Itoa(ai.Points), tableBreakdown(ai.Exact, ai.Correct, ai.Predictions)})
