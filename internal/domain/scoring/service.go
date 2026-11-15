@@ -57,7 +57,7 @@ func (s *Service) Settle(ctx context.Context, event competition.Event, match com
 		if predicted == nil {
 			continue
 		}
-		points, kind, ok := Calculate(*predicted, actual, match.Format)
+		points, kind, ok := CalculateWithMode(*predicted, actual, match.Format, poll.PointsMode)
 		if !ok {
 			continue
 		}

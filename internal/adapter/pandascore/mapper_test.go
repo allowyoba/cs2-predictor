@@ -10,10 +10,11 @@ import (
 
 func TestMapMatch(t *testing.T) {
 	beginAt := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	endAt := beginAt.Add(time.Hour)
 	matchType := "best_of"
 	games := 3
 	dto := matchDTO{
-		ID: 9, Name: strPtr("A vs B"), Status: "finished", BeginAt: &beginAt,
+		ID: 9, Name: strPtr("A vs B"), Status: "finished", BeginAt: &beginAt, EndAt: &endAt,
 		MatchType: &matchType, NumberOfGames: &games,
 		Serie:      namedDTO{ID: 4, Name: "Event"},
 		Tournament: &namedDTO{ID: 5, Name: "Final"},
@@ -25,6 +26,9 @@ func TestMapMatch(t *testing.T) {
 
 	if match.Status != competition.MatchFinished {
 		t.Errorf("status = %s, want FINISHED", match.Status)
+	}
+	if match.FinishedAt == nil || !match.FinishedAt.Equal(endAt) {
+		t.Fatalf("finish time = %v, want %v", match.FinishedAt, endAt)
 	}
 	if match.Format.Kind != competition.BestOf || match.Format.Size != 3 {
 		t.Errorf("format = %+v, want BEST_OF 3", match.Format)

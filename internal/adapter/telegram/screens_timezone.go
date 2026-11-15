@@ -42,7 +42,7 @@ func (h *UpdateHandler) timezoneView(ctx context.Context, target replyTarget, se
 		}
 		rows = append(rows, row)
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:settings")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:messages")})
 
 	text := bold(h.Texts.Get("settings.timezone", settings.Locale)) + "\n\n" +
 		h.Texts.Get("settings.timezone_current", settings.Locale, code(escapeHTML(settings.Timezone))) + "\n\n" +
@@ -75,8 +75,11 @@ func (h *UpdateHandler) setTimezone(ctx context.Context, cb *CallbackQuery, targ
 	if settings.Timezone == loc.String() {
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("settings.timezone_current", settings.Locale, loc.String()))
 	}
-	settings.Timezone = loc.String()
-	if _, err := h.Chats.Save(ctx, settings); err != nil {
+	settings, err = chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		next.Timezone = loc.String()
+		return true
+	})
+	if err != nil {
 		return false, err
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "timezone", loc.String())

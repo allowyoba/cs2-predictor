@@ -20,21 +20,39 @@ func NewAIPredictionRepository(pool *pgxpool.Pool) *AIPredictionRepository {
 	return &AIPredictionRepository{pool: pool}
 }
 
+// A second attempt consumes the same shared provider budget as the first.
+const aiRetryEligible = `a.attempts < 2 AND (a.status IN ('STALE','INTERRUPTED') OR (a.status='FAILED' AND a.error_code IN ('timeout','provider_error','incomplete_response')))`
+
 const aiOptedIn = `EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='ai_participant' AND n.enabled)`
 
 func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) ([]aipredictor.Candidate, error) {
 	if _, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status='INTERRUPTED',finished_at=$1,error_code='interrupted' WHERE status='REQUESTED' AND attempted_at<$1::timestamptz-interval '2 minutes'`, now); err != nil {
 		return nil, err
 	}
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT m.id,m.scheduled_at FROM esport_match m JOIN match_poll p ON p.match_id=m.id
+	rows, err := executor(ctx, r.pool).Query(ctx, `WITH eligible AS (
+ SELECT DISTINCT m.id,m.scheduled_at FROM esport_match m JOIN match_poll p ON p.match_id=m.id
  JOIN telegram_chat c ON c.id=p.chat_id
+ JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
+ JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
  LEFT JOIN ai_prediction f ON f.match_id=m.id
  LEFT JOIN ai_prediction_attempt a ON a.match_id=m.id
  WHERE c.active AND m.status='NOT_STARTED' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL
+ AND (m.actual_started_at IS NULL OR m.actual_started_at>$1)
  AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '15 minutes'
- AND p.closes_at>$1 AND f.match_id IS NULL AND a.match_id IS NULL
+ AND ((p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id)
+   OR (p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))
+ AND p.closes_at>$1 AND f.match_id IS NULL AND (a.match_id IS NULL OR (`+aiRetryEligible+` AND a.finished_at <= $1::timestamptz-interval '1 minute'))
  AND `+aiOptedIn+`
- ORDER BY m.scheduled_at LIMIT 8`, now)
+ ), selected AS (
+ SELECT id,scheduled_at FROM eligible ORDER BY scheduled_at,id LIMIT 8
+ ), observed AS (
+ INSERT INTO ai_prediction_opportunity AS opportunity(match_id,first_eligible_at,first_selected_at)
+ SELECT e.id,$1,CASE WHEN s.id IS NOT NULL THEN $1 END
+ FROM eligible e LEFT JOIN selected s USING(id)
+ ON CONFLICT(match_id) DO UPDATE SET first_selected_at=EXCLUDED.first_selected_at
+ WHERE opportunity.first_selected_at IS NULL AND EXCLUDED.first_selected_at IS NOT NULL
+ )
+ SELECT id FROM selected ORDER BY scheduled_at,id`, now)
 	if err != nil {
 		return nil, err
 	}
@@ -42,8 +60,7 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
 	var out []aipredictor.Candidate
 	for rows.Next() {
 		var c aipredictor.Candidate
-		var scheduled time.Time
-		if err := rows.Scan(&c.MatchID.Value, &scheduled); err != nil {
+		if err := rows.Scan(&c.MatchID.Value); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -54,9 +71,11 @@ func (r *AIPredictionRepository) BeginAttempt(ctx context.Context, id common.Mat
 	var claimed bool
 	quotaUnavailable := errors.New("AI quota unavailable")
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
-		tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_attempt(match_id,attempted_at)
+		tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_attempt AS a(match_id,attempted_at)
  SELECT $1,$2 WHERE NOT EXISTS(SELECT 1 FROM ai_prediction WHERE match_id=$1)
- ON CONFLICT(match_id) DO NOTHING`, id.Value, now)
+ ON CONFLICT(match_id) DO UPDATE SET attempted_at=EXCLUDED.attempted_at, status='REQUESTED',
+ finished_at=NULL,error_code=NULL,attempts=a.attempts+1
+ WHERE `+aiRetryEligible+` AND a.finished_at <= EXCLUDED.attempted_at-interval '1 minute'`, id.Value, now)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
@@ -71,7 +90,9 @@ func (r *AIPredictionRepository) BeginAttempt(ctx context.Context, id common.Mat
 		return nil
 	})
 	if errors.Is(err, quotaUnavailable) {
-		return false, nil
+		_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_opportunity(match_id,first_eligible_at,last_quota_denied_at)
+ VALUES($1,$2,$2) ON CONFLICT(match_id) DO UPDATE SET last_quota_denied_at=EXCLUDED.last_quota_denied_at`, id.Value, now)
+		return false, err
 	}
 	return claimed && err == nil, err
 }
@@ -123,8 +144,13 @@ func (r *AIPredictionRepository) Enroll(ctx context.Context, now time.Time) erro
 	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_poll_entry(poll_id,match_id,enrolled_at)
  SELECT p.id,m.id,$1 FROM match_poll p JOIN esport_match m ON m.id=p.match_id JOIN ai_prediction f ON f.match_id=m.id
  JOIN telegram_chat c ON c.id=p.chat_id
+ JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
+ JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
  WHERE c.active AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL AND m.status='NOT_STARTED'
- AND p.closes_at>$1 AND m.scheduled_at>$1 AND f.predicted_at<p.closes_at
+ AND p.closes_at>$1 AND m.scheduled_at>$1 AND (m.actual_started_at IS NULL OR m.actual_started_at>$1)
+ AND f.predicted_at<p.closes_at
+ AND ((f.first_team_id=t1.team_id AND f.second_team_id=t2.team_id)
+   OR (f.first_team_id=t2.team_id AND f.second_team_id=t1.team_id))
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND `+aiOptedIn+` AND EXISTS(SELECT 1 FROM poll_option o WHERE o.poll_id=p.id AND
  ((p.first_team_id=f.first_team_id AND p.second_team_id=f.second_team_id AND o.first_score=f.first_score AND o.second_score=f.second_score)
@@ -134,9 +160,6 @@ func (r *AIPredictionRepository) Enroll(ctx context.Context, now time.Time) erro
 }
 func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Match, now time.Time) (json.RawMessage, error) {
 	// Public match history is bounded independently for each side and H2H.
-	if _, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status='INTERRUPTED',finished_at=$1,error_code='interrupted' WHERE status='REQUESTED' AND attempted_at<$1::timestamptz-interval '2 minutes'`, now); err != nil {
-		return nil, err
-	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT h.id,h.played_at,h.event_name,h.first_name,h.second_name,h.first_score,h.second_score,h.series_kind,h.series_size,h.map_scores,h.first_team_id,h.second_team_id FROM (
  SELECT hist.* FROM (VALUES ($1::uuid,NULL::uuid),($2::uuid,NULL::uuid),($1::uuid,$2::uuid)) sides(team_id,opponent_id)
  CROSS JOIN LATERAL (SELECT mm.id,COALESCE(mm.actual_started_at,mm.scheduled_at) played_at,e.name event_name,
@@ -186,9 +209,9 @@ func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Matc
 	err = executor(ctx, r.pool).QueryRow(ctx, `SELECT jsonb_build_object(
  'cached_form',COALESCE((SELECT jsonb_agg(to_jsonb(f)) FROM team_form f WHERE f.team_id IN ($1,$2) AND f.fetched_at<=$3),'[]'::jsonb),
  'cached_h2h',COALESCE((SELECT jsonb_agg(to_jsonb(h)) FROM head_to_head h WHERE h.team_a_id IN ($1,$2) AND h.team_b_id IN ($1,$2) AND h.fetched_at<=$3),'[]'::jsonb),
- 'odds_snapshots',COALESCE((SELECT jsonb_agg(o) FROM (SELECT DISTINCT s.bookmaker,s.fixture_id,p.first_team_id,p.second_team_id,p.created_at observed_at,
+ 'odds_snapshots',COALESCE((SELECT jsonb_agg(o) FROM (SELECT DISTINCT s.bookmaker,s.fixture_id,p.first_team_id,p.second_team_id,s.observed_at,
  (SELECT jsonb_agg(jsonb_build_object('first',po.first_score,'second',po.second_score,'decimal_odds',r.price_cents/100.0)) FROM poll_option_odds r JOIN poll_option po USING(poll_id,option_index) WHERE r.poll_id=p.id) prices
- FROM poll_odds_snapshot s JOIN match_poll p ON p.id=s.poll_id WHERE p.match_id=$4 AND p.created_at<=$3 LIMIT 3) o),'[]'::jsonb))`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now, m.ID.Value).Scan(&supplemental)
+ FROM poll_odds_snapshot s JOIN match_poll p ON p.id=s.poll_id WHERE p.match_id=$4 AND s.observed_at<=$3 ORDER BY s.observed_at DESC LIMIT 3) o),'[]'::jsonb))`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now, m.ID.Value).Scan(&supplemental)
 	if err != nil {
 		return nil, err
 	}

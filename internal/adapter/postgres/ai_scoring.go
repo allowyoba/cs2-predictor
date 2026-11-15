@@ -17,7 +17,7 @@ func (r *ScoringRepository) AIComparisons(ctx context.Context, chatID common.Cha
 	clause, args := periodClause(period, zone)
 	args = append([]any{chatID.Value}, args...)
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT p.id,v.user_id,COALESCE(a.points,0),f.first_score,f.second_score,
- m.first_score,m.second_score,m.series_kind,m.series_size,(t1.team_id=f.first_team_id)
+ m.first_score,m.second_score,m.series_kind,m.series_size,(t1.team_id=f.first_team_id),p.points_mode
  FROM ai_poll_entry x JOIN match_poll p ON p.id=x.poll_id JOIN ai_prediction f ON f.match_id=x.match_id
  JOIN esport_match m ON m.id=x.match_id
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
@@ -42,18 +42,19 @@ func (r *ScoringRepository) AIComparisons(ctx context.Context, chatID common.Cha
 		var predicted, actual competition.MatchScore
 		var format competition.SeriesFormat
 		var aligned bool
-		if err := rows.Scan(&poll, &user, &human, &predicted.First, &predicted.Second, &actual.First, &actual.Second, &format.Kind, &format.Size, &aligned); err != nil {
+		var mode competition.PointsMode
+		if err := rows.Scan(&poll, &user, &human, &predicted.First, &predicted.Second, &actual.First, &actual.Second, &format.Kind, &format.Size, &aligned, &mode); err != nil {
 			return nil, err
 		}
 		if !aligned {
 			predicted.First, predicted.Second = predicted.Second, predicted.First
 		}
-		points, kind, correct := scoring.Calculate(predicted, actual, format)
+		points, kind, _ := scoring.CalculateWithMode(predicted, actual, format, mode)
 		if !seen[poll] {
 			seen[poll] = true
 			summary.Points += points
 			summary.Predictions++
-			if correct {
+			if kind == scoring.AwardExactScore || kind == scoring.AwardOutcome {
 				summary.Correct++
 			}
 			if kind == scoring.AwardExactScore {

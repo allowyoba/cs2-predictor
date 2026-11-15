@@ -457,7 +457,7 @@ func TestGroupCallback_MatchResultNotificationButtonNeverEditsTheNotification(t 
 		chatID, _ := call["chat_id"].(float64)
 		if int64(chatID) == groupChatID.Value {
 			params, ok := call["ephemeral_message_parameters"].(map[string]any)
-			if !ok || params["receiver_user_id"] != float64(7) {
+			if !ok || params["receiver_user_id"] != float64(7) || params["replace_callback_query_message"] != false {
 				t.Fatalf("must be personal: %v", call)
 			}
 			sawNewMessage = true

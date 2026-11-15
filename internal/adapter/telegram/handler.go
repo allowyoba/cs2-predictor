@@ -465,8 +465,10 @@ func (h *UpdateHandler) handleMyChatMember(ctx context.Context, update *ChatMemb
 			}
 		}
 	} else {
-		settings.Active = present
-		if _, err := h.Chats.Save(ctx, *settings); err != nil {
+		if _, err := chat.ChangeSettings(ctx, h.Chats, *settings, func(next *chat.Settings) bool {
+			next.Active = present
+			return true
+		}); err != nil {
 			return err
 		}
 	}
@@ -517,23 +519,10 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 	}
 
 	chatID := common.ChatID{Value: msg.Chat.ID}
-	current, err := h.Chats.Find(ctx, chatID)
+	settings, err := h.ensureMessageChat(ctx, chatID, msg.Chat.Title)
 	if err != nil {
 		return err
 	}
-	settings := chat.Settings{ChatID: chatID, Title: "Telegram chat", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}
-	if current != nil {
-		settings = *current
-	}
-	if msg.Chat.Title != nil {
-		settings.Title = *msg.Chat.Title
-	}
-	settings.Active = true
-	saved, err := h.Chats.Save(ctx, settings)
-	if err != nil {
-		return err
-	}
-	settings = saved
 
 	if msg.Text == nil {
 		return nil
@@ -922,6 +911,26 @@ func stripHTML(s string) string {
 	return r.Replace(s)
 }
 
+func (h *UpdateHandler) ensureMessageChat(ctx context.Context, chatID common.ChatID, title *string) (chat.Settings, error) {
+	current, err := h.Chats.Find(ctx, chatID)
+	if err != nil {
+		return chat.Settings{}, err
+	}
+	if current != nil && current.Active && (title == nil || current.Title == *title) {
+		return *current, nil
+	}
+	defaults := chat.Settings{ChatID: chatID, Title: "Telegram chat", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone}
+	return chat.ChangeSettings(ctx, h.Chats, defaults, func(next *chat.Settings) bool {
+		changed := !next.Active
+		next.Active = true
+		if title != nil && next.Title != *title {
+			next.Title = *title
+			changed = true
+		}
+		return changed
+	})
+}
+
 // changeTimezone replies into msg.Chat — the group (its own /timezone was
 // retired in favor of a DM redirect, but the handler stays generic) or,
 // today, exclusively the DM the command was typed in — not necessarily
@@ -938,8 +947,11 @@ func (h *UpdateHandler) changeTimezone(ctx context.Context, msg *Message, settin
 	if err != nil {
 		return h.sendText(ctx, replyChatID, h.Texts.Get("timezone.unknown", settings.Locale, code(escapeHTML(value))), nil)
 	}
-	settings.Timezone = loc.String()
-	if _, err := h.Chats.Save(ctx, settings); err != nil {
+	settings, err = chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		next.Timezone = loc.String()
+		return true
+	})
+	if err != nil {
 		return err
 	}
 	h.logAdminAction(ctx, settings.ChatID, msg.From, "timezone", loc.String())
@@ -953,8 +965,11 @@ func (h *UpdateHandler) setTopic(ctx context.Context, msg *Message, settings cha
 	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: msg.From.ID}); err != nil {
 		return err
 	}
-	settings.DefaultTopicID = msg.MessageThreadID
-	if _, err := h.Chats.Save(ctx, settings); err != nil {
+	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		next.DefaultTopicID = msg.MessageThreadID
+		return true
+	})
+	if err != nil {
 		return err
 	}
 	text := "✅ Prediction topic saved"
@@ -1017,6 +1032,11 @@ func (h *UpdateHandler) sendTextWithKeyboard(ctx context.Context, chatID common.
 func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) error {
 	if update.Poll == nil {
 		return nil
+	}
+	if survey, ok := h.Outbox.(settingsSurveyStore); ok && update.Poll.IsClosed {
+		if err := survey.CompleteSettingsSurvey(ctx, update.Poll.ID, update.Poll.Counts()); err != nil {
+			return err
+		}
 	}
 	if update.Poll.IsClosed && h.Predictions != nil {
 		if err := h.Predictions.ObserveClosed(ctx, update.Poll.ID); err != nil {

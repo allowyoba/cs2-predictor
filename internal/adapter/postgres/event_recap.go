@@ -1,0 +1,71 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+
+	"cs2predictor/internal/platform/common"
+)
+
+func (o *Outbox) SaveEventRecap(ctx context.Context, event common.EventID, chat common.ChatID, payload []byte) error {
+	_, err := executor(ctx, o.pool).Exec(ctx,
+		"UPDATE event_chat_completion SET recap=$3::jsonb WHERE event_id=$1 AND chat_id=$2",
+		event.Value, chat.Value, string(payload))
+	return err
+}
+
+func (o *Outbox) EventRecap(ctx context.Context, event common.EventID, chat common.ChatID) ([]byte, error) {
+	var result []byte
+	err := executor(ctx, o.pool).QueryRow(ctx,
+		"SELECT COALESCE(recap,(SELECT payload FROM outbox_event WHERE aggregate_type='EVENT' AND aggregate_id=$1::uuid::text AND event_type='telegram.event-finished' AND payload->>'chatId'=$2::bigint::text AND published_at IS NOT NULL ORDER BY occurred_at LIMIT 1)) FROM event_chat_completion WHERE event_id=$1 AND chat_id=$2",
+		event.Value, chat.Value).Scan(&result)
+	if err != nil || len(result) == 0 {
+		return result, err
+	}
+	var recap common.EventFinishedNotification
+	if err := json.Unmarshal(result, &recap); err != nil {
+		return nil, err
+	}
+	if recap.MedalsVerified {
+		return result, nil
+	}
+	return o.addStoredMedals(ctx, event, chat, recap)
+}
+
+func (o *Outbox) addStoredMedals(ctx context.Context, event common.EventID, chat common.ChatID, recap common.EventFinishedNotification) ([]byte, error) {
+	rows, err := executor(ctx, o.pool).Query(ctx, "SELECT user_id,place FROM event_medal WHERE event_id=$1 AND chat_id=$2", event.Value, chat.Value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	medals := make(map[int64]string)
+	for rows.Next() {
+		var user int64
+		var place int
+		if err := rows.Scan(&user, &place); err != nil {
+			return nil, err
+		}
+		medals[user] = common.EventMedalSymbol(place)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range recap.Standings {
+		recap.Standings[i].Medal = medals[recap.Standings[i].UserID]
+	}
+	recap.MedalsVerified = true
+	return json.Marshal(recap)
+}
+
+func (o *Outbox) EnqueueEventRecapReplay(ctx context.Context, event common.EventID, chat common.ChatID, operation string, payload []byte) error {
+	return RunInTx(ctx, o.pool, func(ctx context.Context) error {
+		tag, err := executor(ctx, o.pool).Exec(ctx,
+			"INSERT INTO event_recap_replay(event_id,chat_id,operation) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+			event.Value, chat.Value, operation)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		_, err = o.Enqueue(ctx, "EVENT_REPLAY", event.Value.String(), "telegram.event-finished", string(payload))
+		return err
+	})
+}

@@ -58,7 +58,7 @@ func (r *OddsRepository) quoteForMatch(ctx context.Context, m competition.Match,
 	if err != nil {
 		return nil, err
 	}
-	if !q.Matches(m.Format) {
+	if !q.Matches(m.Format) || (locked && (q.ObservedAt.Before(m.ScheduledAt.Add(-time.Hour)) || !q.ObservedAt.Before(*m.ScheduledAt))) {
 		return nil, nil
 	}
 	return &q, nil
@@ -69,13 +69,18 @@ func (r *OddsRepository) OddsWork(ctx context.Context, now time.Time) ([]predict
  EXISTS(SELECT 1 FROM match_poll p JOIN poll_odds_policy op ON op.poll_id=p.id WHERE p.match_id=m.id AND op.mode='LATE' AND op.state='WAITING') late,
  CASE WHEN m.scheduled_at>$1::timestamptz+interval '6 hours' THEN 1 WHEN m.scheduled_at>$1::timestamptz+interval '3 hours' THEN 2 WHEN m.scheduled_at>$1::timestamptz+interval '1 hour' THEN 3 ELSE 4 END search_window
  FROM esport_match m JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- WHERE m.status='NOT_STARTED' AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '24 hours'
+ WHERE m.status='NOT_STARTED' AND (m.actual_started_at IS NULL OR m.actual_started_at>$1) AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '24 hours'
  AND (EXISTS(SELECT 1 FROM match_poll p JOIN poll_odds_policy op ON op.poll_id=p.id JOIN telegram_chat c ON c.id=p.chat_id WHERE p.match_id=m.id AND p.status='OPEN' AND op.state='WAITING' AND c.active)
  OR EXISTS(SELECT 1 FROM event_subscription s JOIN chat_odds_setting os ON os.chat_id=s.chat_id JOIN telegram_chat c ON c.id=s.chat_id LEFT JOIN event_odds_mode eom ON eom.chat_id=s.chat_id AND eom.event_id=s.event_id WHERE s.event_id=m.event_id AND s.active AND c.active AND COALESCE(eom.enabled,os.enabled) AND NOT EXISTS(SELECT 1 FROM match_poll p WHERE p.match_id=m.id AND p.chat_id=s.chat_id))
+ OR (m.scheduled_at>$1::timestamptz+interval '15 minutes' AND m.scheduled_at<=$1::timestamptz+interval '35 minutes'
+     AND EXISTS(SELECT 1 FROM match_poll p JOIN poll_odds_policy op ON op.poll_id=p.id
+       JOIN telegram_chat c ON c.id=p.chat_id
+       WHERE p.match_id=m.id AND p.status='OPEN' AND op.state='READY' AND c.active))
  OR EXISTS(SELECT 1 FROM target_follow_match fm JOIN target_subscription ts ON ts.id=fm.subscription_id JOIN chat_odds_setting os ON os.chat_id=ts.chat_id JOIN telegram_chat c ON c.id=ts.chat_id WHERE fm.match_id=m.id AND ts.active AND os.enabled AND c.active AND NOT EXISTS(SELECT 1 FROM match_poll p WHERE p.match_id=m.id AND p.chat_id=ts.chat_id)))
  ) SELECT c.id,c.search_window,c.late FROM candidates c LEFT JOIN match_odds_search s ON s.match_id=c.id
  WHERE s.match_id IS NULL OR ($2<>'' AND s.bookmaker<>$2) OR s.first_team_id<>c.first_team OR s.second_team_id<>c.second_team OR s.series_kind<>c.series_kind OR s.series_size<>c.series_size OR s.scheduled_at<>c.scheduled_at
- OR (s.search_window<c.search_window AND (s.quote IS NULL OR (c.late AND c.search_window=4))) ORDER BY c.scheduled_at LIMIT 64`, now, r.Bookmaker)
+ OR (s.search_window<c.search_window AND (s.quote IS NULL OR (c.search_window=4 AND
+      (c.late OR c.scheduled_at<=$1::timestamptz+interval '35 minutes')))) ORDER BY c.scheduled_at LIMIT 64`, now, r.Bookmaker)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +104,22 @@ func (r *OddsRepository) RecordOddsSearch(ctx context.Context, m competition.Mat
 			return err
 		}
 	}
-	_, err = executor(ctx, r.pool).Exec(ctx, `INSERT INTO match_odds_search(match_id,first_team_id,second_team_id,series_kind,series_size,scheduled_at,search_window,quote,checked_at,bookmaker) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(match_id) DO UPDATE SET first_team_id=excluded.first_team_id,second_team_id=excluded.second_team_id,series_kind=excluded.series_kind,series_size=excluded.series_size,scheduled_at=excluded.scheduled_at,search_window=excluded.search_window,quote=excluded.quote,checked_at=excluded.checked_at,bookmaker=excluded.bookmaker`, m.ID.Value, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, m.Format.Kind, m.Format.Size, m.ScheduledAt, window, raw, now, r.Bookmaker)
-	return err
+	return RunInTx(ctx, r.pool, func(txCtx context.Context) error {
+		ex := executor(txCtx, r.pool)
+		_, err := ex.Exec(txCtx, `INSERT INTO match_odds_search(match_id,first_team_id,second_team_id,series_kind,series_size,scheduled_at,search_window,quote,checked_at,bookmaker) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(match_id) DO UPDATE SET first_team_id=excluded.first_team_id,second_team_id=excluded.second_team_id,series_kind=excluded.series_kind,series_size=excluded.series_size,scheduled_at=excluded.scheduled_at,search_window=excluded.search_window,quote=CASE WHEN excluded.quote IS NULL AND excluded.search_window=4
+ AND match_odds_search.first_team_id=excluded.first_team_id AND match_odds_search.second_team_id=excluded.second_team_id
+ AND match_odds_search.series_kind=excluded.series_kind AND match_odds_search.series_size=excluded.series_size
+ AND match_odds_search.scheduled_at=excluded.scheduled_at AND match_odds_search.bookmaker=excluded.bookmaker
+ THEN match_odds_search.quote ELSE excluded.quote END,checked_at=excluded.checked_at,bookmaker=excluded.bookmaker`, m.ID.Value, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, m.Format.Kind, m.Format.Size, m.ScheduledAt, window, raw, now, r.Bookmaker)
+		if err != nil || q == nil || q.ObservedAt.IsZero() || !q.ObservedAt.Before(*m.ScheduledAt) || !q.Matches(m.Format) {
+			return err
+		}
+		_, err = ex.Exec(txCtx, `INSERT INTO match_market_quote_history
+ (match_id,observed_at,bookmaker,first_team_id,second_team_id,series_kind,series_size,prices)
+ VALUES($1,$2,$3,$4,$5,$6,$7,($8::jsonb)->'prices') ON CONFLICT DO NOTHING`,
+			m.ID.Value, q.ObservedAt, q.Bookmaker, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, m.Format.Kind, m.Format.Size, string(raw))
+		return err
+	})
 }
 func (r *OddsRepository) PendingOddsPolls(ctx context.Context) ([]prediction.Poll, error) {
 	return NewPredictionRepository(r.pool).queryPolls(ctx, ` WHERE op.state='WAITING' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL ORDER BY p.closes_at LIMIT 200`)

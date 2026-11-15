@@ -106,22 +106,35 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 
 	count := 0
 	for _, poll := range polls {
-		existing, ok, err := s.settlements.ResultHash(ctx, poll.ID)
+		changed, err := s.settleChangedPoll(ctx, event, match, poll, hash)
 		if err != nil {
 			return count, err
 		}
-		if ok && existing == hash {
-			continue
+		if changed {
+			count++
 		}
-
-		if err := s.runTx(ctx, func(txCtx context.Context) error {
-			return s.settleOne(txCtx, event, match, poll, hash)
-		}); err != nil {
-			return count, err
-		}
-		count++
 	}
 	return count, nil
+}
+
+func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, hash string) (bool, error) {
+	var changed bool
+	err := s.runTx(ctx, func(txCtx context.Context) error {
+		if locks, ok := s.settlements.(interface {
+			LockPollSettlement(context.Context, common.PollID) error
+		}); ok {
+			if err := locks.LockPollSettlement(txCtx, poll.ID); err != nil {
+				return err
+			}
+		}
+		previous, exists, err := s.settlements.ResultHash(txCtx, poll.ID)
+		if err != nil || (exists && previous == hash) {
+			return err
+		}
+		changed = true
+		return s.settleOne(txCtx, event, match, poll, hash)
+	})
+	return changed, err
 }
 
 // teamBadge reduces a team to what the result message needs to decorate its
@@ -143,6 +156,10 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 		beforeByUser[st.UserID] = st
 	}
 
+	previousAwards, err := s.pollAwardPoints(ctx, poll.ID)
+	if err != nil {
+		return err
+	}
 	awards, err := s.scoringSvc.Settle(ctx, event, match, poll)
 	if err != nil {
 		return err
@@ -158,19 +175,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	}
 	names := displayNames(after)
 
-	standings := make([]common.StandingNotification, 0, len(after))
-	for _, st := range after {
-		var previousRank *int
-		if b, ok := beforeByUser[st.UserID]; ok {
-			r := b.Rank
-			previousRank = &r
-		}
-		standings = append(standings, common.StandingNotification{
-			AI: st.AI, UserID: st.UserID.Value, DisplayName: st.DisplayName, Rank: st.Rank,
-			PreviousRank: previousRank, Points: st.Points, PointsDelta: deltas[st.UserID],
-			ExactPredictions: st.ExactPredictions, CorrectPredictions: st.CorrectPredictions, Predictions: st.Predictions,
-		})
-	}
+	standings := resultStandings(after, beforeByUser, previousAwards, deltas)
 
 	var firstName, secondName string
 	if match.FirstTeam != nil {
@@ -205,6 +210,40 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 		return err
 	}
 	return s.settlements.MarkSettled(ctx, poll.ID, hash, s.clock.Now())
+}
+
+func resultStandings(after []scoring.UserStanding, before map[common.UserID]scoring.UserStanding,
+	previousAwards, currentAwards map[common.UserID]int,
+) []common.StandingNotification {
+	standings := make([]common.StandingNotification, 0, len(after))
+	for _, st := range after {
+		var previousRank *int
+		delta := st.Points
+		if b, ok := before[st.UserID]; ok {
+			r := b.Rank
+			previousRank = &r
+			delta -= b.Points
+		}
+		if previousAwards != nil {
+			delta = currentAwards[st.UserID] - previousAwards[st.UserID]
+		}
+		standings = append(standings, common.StandingNotification{
+			AI: st.AI, UserID: st.UserID.Value, DisplayName: st.DisplayName, Rank: st.Rank,
+			PreviousRank: previousRank, Points: st.Points, PointsDelta: delta,
+			ExactPredictions: st.ExactPredictions, CorrectPredictions: st.CorrectPredictions, Predictions: st.Predictions,
+		})
+	}
+
+	return standings
+}
+
+func (s *ResultSettlementService) pollAwardPoints(ctx context.Context, poll common.PollID) (map[common.UserID]int, error) {
+	if awards, ok := s.scoringRepo.(interface {
+		PollAwardPoints(context.Context, common.PollID) (map[common.UserID]int, error)
+	}); ok {
+		return awards.PollAwardPoints(ctx, poll)
+	}
+	return nil, nil
 }
 
 // enqueueRecaps hands one private result recap to the outbox per voter who

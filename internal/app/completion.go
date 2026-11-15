@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -16,10 +17,13 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// EventCompletionService awards medals and publishes a "the event is over"
-// notification once every match in an event has reached a terminal state,
-// guarded per-chat by a content hash of the final standings so re-running
-// it after nothing has changed is a no-op.
+type eventRecapStore interface {
+	SaveEventRecap(context.Context, common.EventID, common.ChatID, []byte) error
+	EventRecap(context.Context, common.EventID, common.ChatID) ([]byte, error)
+	EnqueueEventRecapReplay(context.Context, common.EventID, common.ChatID, string, []byte) error
+}
+
+// EventCompletionService awards medals and prepares a recap for finished tournaments.
 type EventCompletionService struct {
 	Milestones   *MilestoneService
 	Metrics      *Metrics
@@ -161,7 +165,7 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 		if err != nil {
 			return err
 		}
-		if ok && existing == hash {
+		if ok && completionHashMatches(existing, hash) {
 			result = "unchanged"
 			return nil // idempotency guard: nothing changed since last completion pass (also the path a racer takes after waiting out the lock above)
 		}
@@ -182,26 +186,7 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 			return err
 		}
 
-		topicID, err := s.completionTopic(txCtx, chatID, event.ID)
-		if err != nil {
-			return err
-		}
-
-		notificationStandings := make([]common.StandingNotification, len(standings))
-		for i, st := range standings {
-			notificationStandings[i] = common.StandingNotification{
-				AI: st.AI, UserID: st.UserID.Value, DisplayName: st.DisplayName, Rank: st.Rank,
-				PreviousRank: nil, Points: st.Points, PointsDelta: 0,
-				ExactPredictions: st.ExactPredictions, CorrectPredictions: st.CorrectPredictions, Predictions: st.Predictions,
-			}
-		}
-		awards := s.awards(txCtx, chatID, event.ID, standings)
-		notification := common.EventFinishedNotification{
-			ChatID: chatID.Value, TopicID: topicID, EventName: event.Name,
-			Standings: notificationStandings, Awards: awards,
-			OddsStandings: oddsNotifications(oddsStandings),
-		}
-		payload, err := json.Marshal(notification)
+		payload, awards, err := s.chatRecap(txCtx, event, chatID, standings, oddsStandings)
 		if err != nil {
 			return err
 		}
@@ -210,8 +195,76 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 		}
 		s.fanOutPersonalRecaps(txCtx, event, chatID, standings, awards)
 
-		return s.scoringRepo.MarkEventCompleted(txCtx, chatID, event.ID, hash, s.clock.Now())
+		if err := s.scoringRepo.MarkEventCompleted(txCtx, chatID, event.ID, hash, s.clock.Now()); err != nil {
+			return err
+		}
+		if store, ok := s.outbox.(eventRecapStore); ok {
+			return store.SaveEventRecap(txCtx, event.ID, chatID, payload)
+		}
+		return nil
 	})
+}
+
+// ReplayChatRecap queues a saved recap once for each event, chat and operation.
+func (s *EventCompletionService) ReplayChatRecap(ctx context.Context, eventID common.EventID, chatID common.ChatID, operation string, preview bool) (string, error) {
+	if strings.TrimSpace(operation) != operation || len(operation) == 0 || len(operation) > 100 {
+		return "", fmt.Errorf("operation must contain 1–100 characters without surrounding whitespace")
+	}
+	store, ok := s.outbox.(eventRecapStore)
+	if !ok {
+		return "", fmt.Errorf("event recap storage is unavailable")
+	}
+	var payload []byte
+	err := s.runTx(ctx, func(txCtx context.Context) error {
+		if err := s.scoringRepo.LockEventCompletion(txCtx, chatID, eventID); err != nil {
+			return err
+		}
+		settings, err := s.chats.Find(txCtx, chatID)
+		if err != nil {
+			return err
+		}
+		if settings == nil || !settings.Active {
+			return fmt.Errorf("chat is inactive")
+		}
+		payload, err = store.EventRecap(txCtx, eventID, chatID)
+		if err != nil {
+			return err
+		}
+		if len(payload) == 0 {
+			return fmt.Errorf("no saved recap for this chat and event")
+		}
+		if preview {
+			return nil
+		}
+		return store.EnqueueEventRecapReplay(txCtx, eventID, chatID, operation, payload)
+	})
+	return string(payload), err
+}
+
+func (s *EventCompletionService) chatRecap(txCtx context.Context, event competition.Event, chatID common.ChatID,
+	standings, oddsStandings []scoring.UserStanding) ([]byte, []common.EventAwardNotification, error) {
+	topicID, err := s.completionTopic(txCtx, chatID, event.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	notificationStandings := make([]common.StandingNotification, len(standings))
+	for i, st := range standings {
+		notificationStandings[i] = common.StandingNotification{
+			AI: st.AI, UserID: st.UserID.Value, DisplayName: st.DisplayName, Rank: st.Rank,
+			Medal:        common.EventMedalSymbol(st.Rank),
+			PreviousRank: nil, Points: st.Points, PointsDelta: 0,
+			ExactPredictions: st.ExactPredictions, CorrectPredictions: st.CorrectPredictions, Predictions: st.Predictions,
+		}
+	}
+	awards := s.awards(txCtx, chatID, event.ID, standings)
+	notification := common.EventFinishedNotification{
+		ChatID: chatID.Value, TopicID: topicID, EventName: event.Name, MedalsVerified: true,
+		Standings: notificationStandings, Awards: awards,
+		OddsStandings: oddsNotifications(oddsStandings),
+	}
+	payload, err := json.Marshal(notification)
+	return payload, awards, err
 }
 
 // enqueueChatRecap posts the tournament's leaderboard to the room, if the
@@ -358,6 +411,15 @@ func completionHash(standings []scoring.UserStanding) string {
 	return strings.Join(parts, "|")
 }
 
+func standingsDigest(serialized string) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(serialized)))
+}
+
+func completionHashMatches(previous, current string) bool {
+	// Historical completions stored the serialized standings directly.
+	return previous == current || standingsDigest(previous) == current
+}
+
 func oddsNotifications(standings []scoring.UserStanding) []common.StandingNotification {
 	var out []common.StandingNotification
 	for _, st := range standings {
@@ -382,7 +444,7 @@ func (s *EventCompletionService) completionBoards(ctx context.Context, chat comm
 			hash += ":" + completionHash(odds)
 		}
 	}
-	return standings, odds, hash, nil
+	return standings, odds, standingsDigest(hash), nil
 }
 
 func (s *EventCompletionService) observeCompletion(start time.Time, result *string, resultErr *error) {

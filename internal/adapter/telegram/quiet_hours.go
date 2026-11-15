@@ -124,16 +124,20 @@ func (h *UpdateHandler) setQuietHours(ctx context.Context, cb *CallbackQuery, ta
 	if err != nil || index < -1 || index >= len(quietPresets) {
 		return false, newValidationError("invalid quiet hours choice %q", raw)
 	}
+	var fromMinute, toMinute *int
 	var state string
 	if index < 0 {
-		settings.QuietFromMinute, settings.QuietToMinute = nil, nil
 		state = "off"
 	} else {
 		from, to := quietPresets[index].from, quietPresets[index].to
-		settings.QuietFromMinute, settings.QuietToMinute = &from, &to
+		fromMinute, toMinute = &from, &to
 		state = formatQuietWindow(from, to)
 	}
-	if _, err := h.Chats.Save(ctx, settings); err != nil {
+	settings, err = chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		next.QuietFromMinute, next.QuietToMinute = fromMinute, toMinute
+		return true
+	})
+	if err != nil {
 		return false, err
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "quiet_hours", state)

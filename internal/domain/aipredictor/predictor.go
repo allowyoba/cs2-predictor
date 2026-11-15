@@ -14,6 +14,8 @@ import (
 
 var ErrStale = errors.New("match changed before AI forecast was saved")
 
+var ErrIncompleteResponse = errors.New("incomplete model response")
+
 const Model = "nvidia/nemotron-3.5-super-vl:free"
 const Profile = "prematch-v3"
 

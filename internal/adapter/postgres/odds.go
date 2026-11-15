@@ -39,19 +39,25 @@ func (r *OddsRepository) FreezeOddsMode(ctx context.Context, chat common.ChatID,
 	return enabled, err
 }
 func (r *OddsRepository) CachedResponse(ctx context.Context, key string, at time.Time) ([]byte, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT response FROM provider_http_cache WHERE cache_key=$1 AND expires_at>$2`, key, at)
+	body, _, err := r.CachedResponseWithExpiry(ctx, key, at)
+	return body, err
+}
+
+func (r *OddsRepository) CachedResponseWithExpiry(ctx context.Context, key string, at time.Time) ([]byte, time.Time, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT response,expires_at FROM provider_http_cache WHERE cache_key=$1 AND expires_at>$2`, key, at)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	defer rows.Close()
 	var b []byte
+	var expires time.Time
 	if rows.Next() {
-		err = rows.Scan(&b)
+		err = rows.Scan(&b, &expires)
 	}
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
-	return b, rows.Err()
+	return b, expires, rows.Err()
 }
 func (r *OddsRepository) CacheResponse(ctx context.Context, key string, b []byte, expires time.Time) error {
 	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO provider_http_cache VALUES($1,$2,$3) ON CONFLICT(cache_key) DO UPDATE SET response=excluded.response,expires_at=excluded.expires_at`, key, b, expires)

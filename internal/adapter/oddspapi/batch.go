@@ -20,6 +20,10 @@ type quoteTarget struct {
 }
 
 func (p *Provider) MatchOddsBatch(ctx context.Context, matches []competition.Match, game competition.GameCode) (map[common.MatchID]*prediction.OddsSnapshot, error) {
+	return p.MatchOddsBatchWithReasons(ctx, matches, game, nil)
+}
+
+func (p *Provider) MatchOddsBatchWithReasons(ctx context.Context, matches []competition.Match, game competition.GameCode, reasons map[common.MatchID]string) (map[common.MatchID]*prediction.OddsSnapshot, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	quotes := map[common.MatchID]*prediction.OddsSnapshot{}
@@ -36,15 +40,21 @@ func (p *Provider) MatchOddsBatch(ctx context.Context, matches []competition.Mat
 	if err != nil {
 		return quotes, err
 	}
-	targets := oddsTargets(matches, fixtures, sport, now, quotes)
+	targets := oddsTargets(matches, fixtures, sport, now, quotes, reasons)
 	ids := make([]int, 0, len(targets))
 	for id := range targets {
 		ids = append(ids, id)
 	}
-	sort.Ints(ids)
+	sort.Slice(ids, func(i, j int) bool {
+		first, second := targets[ids[i]][0].match.ScheduledAt, targets[ids[j]][0].match.ScheduledAt
+		if !first.Equal(*second) {
+			return first.Before(*second)
+		}
+		return ids[i] < ids[j]
+	})
 	pending := []int{}
 	for _, id := range ids {
-		priced, found, err := p.cachedTournament(ctx, sport, id, now)
+		priced, observedAt, found, err := p.cachedTournament(ctx, sport, id, now)
 		if err != nil {
 			return quotes, err
 		}
@@ -52,19 +62,19 @@ func (p *Provider) MatchOddsBatch(ctx context.Context, matches []competition.Mat
 			pending = append(pending, id)
 			continue
 		}
-		p.applyQuotes(targets[id], priced, sport, now, quotes)
+		p.applyQuotes(targets[id], priced, sport, now, observedAt, quotes, reasons)
 	}
 	for start := 0; start < len(pending); start += 3 {
 		batch := pending[start:min(start+3, len(pending))]
-		priced, err := p.fetchTournaments(ctx, batch)
+		priced, observedAt, err := p.fetchTournaments(ctx, batch)
 		if err != nil {
 			return quotes, err
 		}
 		for _, id := range batch {
-			if err := p.cacheTournament(ctx, sport, id, priced, now); err != nil {
+			if err := p.cacheTournament(ctx, sport, id, priced, now, observedAt); err != nil {
 				return quotes, err
 			}
-			p.applyQuotes(targets[id], priced, sport, now, quotes)
+			p.applyQuotes(targets[id], priced, sport, now, observedAt, quotes, reasons)
 		}
 	}
 	return quotes, nil
@@ -85,15 +95,21 @@ func (p *Provider) fixtures(ctx context.Context, sport int, now time.Time) ([]fi
 	err := p.get(ctx, "fixtures", params, &fixtures)
 	return fixtures, err
 }
-func oddsTargets(matches []competition.Match, fixtures []fixture, sport int, now time.Time, quotes map[common.MatchID]*prediction.OddsSnapshot) map[int][]quoteTarget {
+func oddsTargets(matches []competition.Match, fixtures []fixture, sport int, now time.Time, quotes map[common.MatchID]*prediction.OddsSnapshot, reasons map[common.MatchID]string) map[int][]quoteTarget {
 	targets := map[int][]quoteTarget{}
 	for _, m := range matches {
 		if !m.ParticipantsKnown() || m.ScheduledAt == nil || !m.ScheduledAt.After(now) {
 			quotes[m.ID] = nil
 			continue
 		}
-		chosen, reversed, ok := findFixture(fixtures, m, sport)
-		if !ok {
+		chosen, reversed, count := matchingFixture(fixtures, m, sport)
+		if count != 1 {
+			if reasons != nil {
+				reasons[m.ID] = "fixture_missing"
+				if count > 1 {
+					reasons[m.ID] = "fixture_ambiguous"
+				}
+			}
 			quotes[m.ID] = nil
 			continue
 		}
@@ -101,38 +117,52 @@ func oddsTargets(matches []competition.Match, fixtures []fixture, sport int, now
 	}
 	return targets
 }
-func (p *Provider) applyQuotes(targets []quoteTarget, priced []fixture, sport int, now time.Time, quotes map[common.MatchID]*prediction.OddsSnapshot) {
+func (p *Provider) applyQuotes(targets []quoteTarget, priced []fixture, sport int, now, observedAt time.Time, quotes map[common.MatchID]*prediction.OddsSnapshot, reasons map[common.MatchID]string) {
 	for _, target := range targets {
-		q := pricedSnapshot(priced, target.fixture, target.match, sport, now, target.reversed, p.Bookmaker)
+		q, reason := pricedSnapshot(priced, target.fixture, target.match, sport, now, target.reversed, p.Bookmaker)
 		if q != nil {
-			q.ObservedAt = now
+			q.ObservedAt = observedAt
+		}
+		if reasons != nil && reason != "" {
+			reasons[target.match.ID] = reason
 		}
 		quotes[target.match.ID] = q
 	}
 }
-func (p *Provider) fetchTournaments(ctx context.Context, ids []int) ([]fixture, error) {
+func (p *Provider) fetchTournaments(ctx context.Context, ids []int) ([]fixture, time.Time, error) {
+	ids = append([]int(nil), ids...)
+	sort.Ints(ids)
 	values := make([]string, len(ids))
 	for i, id := range ids {
 		values[i] = strconv.Itoa(id)
 	}
 	params := url.Values{"tournamentIds": {strings.Join(values, ",")}, "bookmaker": {p.Bookmaker}, "verbosity": {"3"}, "language": {"en"}}
 	var priced []fixture
-	err := p.get(ctx, "odds-by-tournaments", params, &priced)
-	return priced, err
+	var observedAt time.Time
+	err := p.getObserved(ctx, "odds-by-tournaments", params, &priced, &observedAt)
+	return priced, observedAt, err
 }
 func (p *Provider) tournamentKey(sport, id int) string {
 	return "ODDSPAPI:TOURNAMENT:" + strconv.Itoa(sport) + ":" + p.Bookmaker + ":" + strconv.Itoa(id)
 }
-func (p *Provider) cachedTournament(ctx context.Context, sport, id int, now time.Time) ([]fixture, bool, error) {
-	raw, err := p.Cache.CachedResponse(ctx, p.tournamentKey(sport, id), now)
+func (p *Provider) cachedTournament(ctx context.Context, sport, id int, now time.Time) ([]fixture, time.Time, bool, error) {
+	raw, observedAt, err := p.cachedResponse(ctx, p.tournamentKey(sport, id), now)
 	if err != nil || len(raw) == 0 {
-		return nil, false, err
+		return nil, time.Time{}, false, err
 	}
 	var priced []fixture
 	err = json.Unmarshal(raw, &priced)
-	return priced, true, err
+	return priced, observedAt, true, err
 }
-func (p *Provider) cacheTournament(ctx context.Context, sport, id int, priced []fixture, now time.Time) error {
+func (p *Provider) cacheTournament(ctx context.Context, sport, id int, priced []fixture, now, observedAt time.Time) error {
+	if observedAt.IsZero() {
+		// Caches without timestamps may serve quotes but cannot refresh their expiry.
+		return nil
+	}
+	expires := observedAt.Add(oddsCacheTTL)
+	if !expires.After(now) {
+		return nil
+	}
 	subset := []fixture{}
 	for _, f := range priced {
 		if f.Tournament == id && f.Sport == sport {
@@ -143,7 +173,7 @@ func (p *Provider) cacheTournament(ctx context.Context, sport, id int, priced []
 	if err != nil {
 		return err
 	}
-	return p.Cache.CacheResponse(ctx, p.tournamentKey(sport, id), raw, now.Add(time.Hour))
+	return p.Cache.CacheResponse(ctx, p.tournamentKey(sport, id), raw, expires)
 }
 
 func eligibleOddsMatches(matches []competition.Match, now time.Time, quotes map[common.MatchID]*prediction.OddsSnapshot) []competition.Match {
@@ -155,5 +185,8 @@ func eligibleOddsMatches(matches []competition.Match, now time.Time, quotes map[
 			quotes[m.ID] = nil
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].ScheduledAt.Before(*out[j].ScheduledAt)
+	})
 	return out
 }

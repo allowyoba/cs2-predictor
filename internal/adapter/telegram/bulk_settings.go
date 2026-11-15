@@ -161,14 +161,18 @@ func (h *UpdateHandler) bulkApply(ctx context.Context, cb *CallbackQuery, screen
 			skipped++
 			continue
 		}
-		updated := target
-		setting.apply(settings, &updated)
-		if reflect.DeepEqual(updated, target) {
-			continue // already the same value; nothing to write or to log
-		}
-		if _, err := h.Chats.Save(ctx, updated); err != nil {
+		var changed bool
+		if _, err := chat.ChangeSettings(ctx, h.Chats, target, func(next *chat.Settings) bool {
+			before := *next
+			setting.apply(settings, next)
+			changed = !reflect.DeepEqual(*next, before)
+			return changed
+		}); err != nil {
 			loggerFrom(ctx, h.Log).Warn("bulk settings apply failed", "chatId", target.ChatID.Value, "kind", kind, "error", err)
 			skipped++
+			continue
+		}
+		if !changed {
 			continue
 		}
 		applied++

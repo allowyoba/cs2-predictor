@@ -225,7 +225,8 @@ func TestPredictionIsPersistedScoredAndRankedWithinItsChat(t *testing.T) {
 	// derived metric must stay scoped to the requested chat rather than merge
 	// votes globally by telegram_user.id.
 	otherChatID := common.ChatID{Value: -100456}
-	if _, err := chats.Save(ctx, chat.Settings{ChatID: otherChatID, Title: "Other chat", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}); err != nil {
+	otherSettings := chat.Settings{ChatID: otherChatID, Title: "Other chat", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true, PointsMode: competition.PointsExact}
+	if _, err := chats.Save(ctx, otherSettings); err != nil {
 		t.Fatalf("save other chat: %v", err)
 	}
 	otherTelegramPollID := "tg-poll-other"
@@ -304,6 +305,26 @@ func TestPredictionIsPersistedScoredAndRankedWithinItsChat(t *testing.T) {
 	}
 	if medals[voter].Gold != 1 {
 		t.Fatalf("expected gold=1 for voter, got %+v", medals[voter])
+	}
+	otherSettings.PointsMode = competition.PointsCurrent
+	if _, err := chats.Save(ctx, otherSettings); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := predictions.SavePoll(ctx, otherPoll)
+	if err != nil || stored.PointsMode != competition.PointsExact {
+		t.Fatalf("poll scoring after chat changed: %+v %v", stored, err)
+	}
+	if err := predictions.SaveVote(ctx, prediction.Vote{
+		PollID: otherPoll.ID, UserID: voter, OptionIndex: 0, DisplayName: "Alex", VotedAt: now.Add(-time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scoring.NewService(predictions, scoringRepo, common.SystemUTCClock()).Settle(ctx, event, match, stored); err != nil {
+		t.Fatalf("settle zero-point win prediction: %v", err)
+	}
+	standings, err = scoringRepo.Leaderboard(ctx, otherChatID, scoring.ForEvent(event.ID))
+	if err != nil || len(standings) != 1 || standings[0].Points != 0 || standings[0].CorrectPredictions != 1 || standings[0].ExactPredictions != 0 {
+		t.Fatalf("unexpected exact-only standings: %+v %v", standings, err)
 	}
 }
 

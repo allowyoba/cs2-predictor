@@ -26,6 +26,7 @@ type Settings struct {
 	Active                bool
 	ResultLeaderboardSize int
 	ResultPlainText       bool
+	PointsMode            competition.PointsMode
 	// DefaultTopTierOnly makes "/events <query>" behave as if "top "/"топ "
 	// had been typed, without needing to type it every time — a manager
 	// toggles it from the settings menu. An explicit "top"/"топ" or

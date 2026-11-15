@@ -86,8 +86,5 @@ func (h *UpdateHandler) applyNotificationPreset(ctx context.Context, repo common
 		}
 		return nil
 	}
-	if h.RunTx != nil {
-		return h.RunTx(ctx, write)
-	}
-	return write(ctx)
+	return chat.WithSettingsTransaction(ctx, h.Chats, id, write)
 }

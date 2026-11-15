@@ -298,6 +298,7 @@ type Match struct {
 	Stage           *string
 	ScheduledAt     *time.Time
 	ActualStartedAt *time.Time
+	FinishedAt      *time.Time
 	Status          MatchStatus
 	Format          SeriesFormat
 	Score           *MatchScore

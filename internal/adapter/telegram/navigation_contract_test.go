@@ -42,13 +42,13 @@ func navigationScreens() []screenUnderTest {
 			},
 		},
 		{
-			name: "games", back: "menu:settings",
+			name: "games", back: "settings:section:tournaments",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.gamesView(context.Background(), target, s)
 			},
 		},
 		{
-			name: "chat timezone", back: "menu:settings",
+			name: "chat timezone", back: "settings:section:messages",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.timezoneView(context.Background(), target, s)
 			},
