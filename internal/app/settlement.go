@@ -93,11 +93,6 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 		result = "skipped"
 		return 0, nil
 	}
-	hash := match.Score.String()
-	if len(match.Maps) > 0 {
-		raw, _ := json.Marshal(match.Maps)
-		hash += fmt.Sprintf(":%x", sha256.Sum256(raw))
-	}
 
 	polls, err := s.predictions.PollsForMatch(ctx, match.ID)
 	if err != nil {
@@ -106,7 +101,18 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 
 	count := 0
 	for _, poll := range polls {
-		changed, err := s.settleChangedPoll(ctx, event, match, poll, hash)
+		if poll.Status == prediction.PollCancelled {
+			continue
+		}
+		aligned := match
+		if poll.FirstTeamID != (common.TeamID{}) && poll.SecondTeamID != (common.TeamID{}) {
+			var ok bool
+			aligned, ok = match.InTeamOrder(poll.FirstTeamID, poll.SecondTeamID)
+			if !ok {
+				continue
+			}
+		}
+		changed, err := s.settleChangedPoll(ctx, event, aligned, poll, settlementHash(aligned))
 		if err != nil {
 			return count, err
 		}
@@ -115,6 +121,15 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 		}
 	}
 	return count, nil
+}
+
+func settlementHash(match competition.Match) string {
+	hash := match.Score.String()
+	if len(match.Maps) > 0 {
+		raw, _ := json.Marshal(match.Maps)
+		hash += fmt.Sprintf(":%x", sha256.Sum256(raw))
+	}
+	return hash
 }
 
 func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, hash string) (bool, error) {

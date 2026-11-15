@@ -19,6 +19,11 @@ func TestSettingsSurveyClosureQueuesOneResultInOriginalTopic(t *testing.T) {
 	if err := outbox.TrackSettingsSurvey(ctx, poll, id, payload); err != nil {
 		t.Fatal(err)
 	}
+	for _, counts := range [][]int{nil, {3}} {
+		if err := outbox.CompleteSettingsSurvey(ctx, poll, counts); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for range 2 {
 		if err := outbox.CompleteSettingsSurvey(ctx, poll, []int{3, 5}); err != nil {
 			t.Fatal(err)
