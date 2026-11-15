@@ -30,6 +30,7 @@ type Option struct {
 }
 
 type Poll struct {
+	PointsMode        competition.PointsMode
 	OddsMode          OddsMode
 	OddsFinal         bool
 	Odds              *OddsSnapshot

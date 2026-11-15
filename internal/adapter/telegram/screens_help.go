@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 
+	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -28,4 +29,11 @@ func rulesTarget(backData string) string {
 		return "menu:rules"
 	}
 	return "menu:rules:" + backData
+}
+
+func (h *UpdateHandler) rulesView(ctx context.Context, target replyTarget, settings chat.Settings, back string) error {
+	locale := settings.Locale
+	text := h.Texts.Get("rules.text", locale) + "\n\n" + h.Texts.Get("rules.chat_scoring", locale, h.pointsModeLabel(settings.PointsMode, locale))
+	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, back)}}}
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), kb)
 }

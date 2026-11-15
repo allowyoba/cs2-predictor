@@ -275,13 +275,23 @@ func TestRules_LiveOnTheBoardThatShowsThePoints(t *testing.T) {
 	cds, _ := findKeyboardButtons(*calls)
 	var rules int
 	for _, cd := range cds {
-		if strings.HasPrefix(cd, "menu:rules") {
+		if cd == "sr:a:0" {
 			rules++
 		}
 	}
 	if rules != 1 {
 		t.Fatalf("the leaderboard offers the rules %d times, want exactly one: %v", rules, cds)
 	}
+	*calls = nil
+	data = "sr:a:0"
+	if err := handler.handleCallback(ctx, cb); err != nil {
+		t.Fatal(err)
+	}
+	cds, _ = findKeyboardButtons(*calls)
+	if !slices.Contains(cds, "stats:p:a:0") {
+		t.Fatalf("rules must return to the original leaderboard: %v", cds)
+	}
+
 }
 
 func TestMembershipAlertTogglePersistsExplicitOptOut(t *testing.T) {

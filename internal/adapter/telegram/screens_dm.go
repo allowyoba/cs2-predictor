@@ -59,8 +59,10 @@ func (h *UpdateHandler) openManagedChat(ctx context.Context, target replyTarget,
 			// have, then deny like any other lost access, instead of
 			// bubbling an error the caller can only repeat forever.
 			if settings, findErr := h.Chats.Find(ctx, targetChatID); findErr == nil && settings != nil && settings.Active {
-				settings.Active = false
-				_, _ = h.Chats.Save(ctx, *settings)
+				_, _ = chat.ChangeSettings(ctx, h.Chats, *settings, func(next *chat.Settings) bool {
+					next.Active = false
+					return true
+				})
 			}
 			return denied()
 		}

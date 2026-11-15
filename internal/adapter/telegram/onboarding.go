@@ -30,9 +30,12 @@ func (h *UpdateHandler) welcomeNewChat(ctx context.Context, update *ChatMemberUp
 	}
 	settings := chat.Settings{
 		ChatID: chatID, Title: title, Locale: common.LocaleRU,
-		Timezone: chat.DefaultTimezone, Active: true,
+		Timezone: chat.DefaultTimezone, Active: false,
 	}
-	saved, err := h.Chats.Save(ctx, settings)
+	saved, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		next.Active = true
+		return true
+	})
 	if err != nil {
 		return err
 	}

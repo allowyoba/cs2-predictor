@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
@@ -29,14 +30,21 @@ func (h *UpdateHandler) oddsSettings(ctx context.Context, target replyTarget, se
 		state = h.Texts.Get("odds.on", settings.Locale)
 	}
 	text := h.Texts.Get("odds.settings", settings.Locale, state)
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(h.Texts.Get("odds.toggle", settings.Locale), "settings:odds:toggle")}, {h.backButton(settings.Locale, "menu:settings")}}}
+	rows := [][]InlineButton{h.switchRow(settings.Locale, "odds.toggle", "settings:odds:toggle", enabled)}
+	if prefs, ok := h.Chats.(common.NotifySwitchboard); ok && settings.GameEnabled(competition.GameCS2) {
+		model, err := prefs.NotifyEnabled(ctx, common.ScopeChat, settings.ChatID.Value, string(common.ChatModelOdds))
+		if err != nil {
+			return err
+		}
+		rows = append(rows, h.switchRow(settings.Locale, "notify.chat.model_odds", "settings:odds:model", model))
+		text += "\n\n" + h.Texts.Get("odds.model_help", settings.Locale)
+	}
 	if store, ok := h.Odds.(prediction.OddsPolicyStore); ok {
 		policy, err := store.OddsPolicy(ctx, settings.ChatID)
 		if err != nil {
 			return err
 		}
 		text += "\n\n" + h.Texts.Get("odds.policy.help", settings.Locale) + "\n\n" + h.Texts.Get(oddsModeLabel(policy.Mode), settings.Locale)
-		rows := [][]InlineButton{kb.InlineKeyboard[0]}
 		for _, mode := range []prediction.OddsMode{prediction.OddsWait, prediction.OddsInfo, prediction.OddsLate, prediction.OddsSeparate} {
 			rows = append(rows, []InlineButton{button(statsFilterLabel(policy.Mode == mode, h.Texts.Get(oddsModeLabel(mode), settings.Locale)), "settings:odds:policy:mode:"+string(mode))})
 		}
@@ -44,23 +52,26 @@ func (h *UpdateHandler) oddsSettings(ctx context.Context, target replyTarget, se
 			selected := policy.Rankings == "BOTH" && choice == "BOTH" || policy.Rankings == "SINGLE" && policy.Primary == choice
 			rows = append(rows, []InlineButton{button(statsFilterLabel(selected, h.Texts.Get(oddsRankingLabel(choice), settings.Locale)), "settings:odds:policy:ranking:"+choice)})
 		}
-		rows = append(rows, kb.InlineKeyboard[1])
-		kb.InlineKeyboard = rows
 	}
-	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:tournaments")})
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 func (h *UpdateHandler) toggleOdds(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings) (bool, error) {
 	if h.Odds == nil {
 		return false, nil
 	}
-	enabled, err := h.Odds.OddsEnabled(ctx, settings.ChatID)
-	if err != nil {
+	var enabled bool
+	if err := chat.WithSettingsTransaction(ctx, h.Chats, settings.ChatID, func(txCtx context.Context) error {
+		current, err := h.Odds.OddsEnabled(txCtx, settings.ChatID)
+		if err != nil {
+			return err
+		}
+		enabled = !current
+		return h.Odds.SetOddsEnabled(txCtx, settings.ChatID, enabled)
+	}); err != nil {
 		return false, err
 	}
-	if err := h.Odds.SetOddsEnabled(ctx, settings.ChatID, !enabled); err != nil {
-		return false, err
-	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "odds", ternary(!enabled, "on", "off"))
+	h.logAdminAction(ctx, settings.ChatID, &cb.From, "odds", ternary(enabled, "on", "off"))
 	return false, h.oddsSettings(ctx, target, settings)
 }
 func (h *UpdateHandler) oddsBoard(ctx context.Context, target replyTarget, settings chat.Settings, data string) error {
@@ -84,35 +95,44 @@ func (h *UpdateHandler) changeOddsPolicy(ctx context.Context, cb *CallbackQuery,
 	if !ok {
 		return false, nil
 	}
-	p, err := store.OddsPolicy(ctx, settings.ChatID)
-	if err != nil {
-		return false, err
-	}
 	parts := strings.Split(strings.TrimPrefix(data, "settings:odds:policy:"), ":")
 	if len(parts) != 2 {
 		return false, newValidationError("invalid odds setting")
 	}
-	switch parts[0] {
-	case "mode":
-		p.Mode = prediction.OddsMode(parts[1])
-	case "ranking":
-		if parts[1] == "BOTH" {
-			p.Rankings = "BOTH"
-		} else {
-			p.Rankings = "SINGLE"
-			p.Primary = parts[1]
+	if err := chat.WithSettingsTransaction(ctx, h.Chats, settings.ChatID, func(txCtx context.Context) error {
+		policy, err := store.OddsPolicy(txCtx, settings.ChatID)
+		if err != nil {
+			return err
 		}
-	default:
-		return false, newValidationError("invalid odds setting")
-	}
-	if err := p.Validate(); err != nil {
-		return false, newValidationError("invalid odds setting")
-	}
-	if err := store.SetOddsPolicy(ctx, settings.ChatID, p); err != nil {
+		if err := applyOddsPolicyChoice(&policy, parts[0], parts[1]); err != nil {
+			return err
+		}
+		return store.SetOddsPolicy(txCtx, settings.ChatID, policy)
+	}); err != nil {
 		return false, err
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "odds_policy", parts[0]+":"+parts[1])
 	return false, h.oddsSettings(ctx, target, settings)
+}
+
+func applyOddsPolicyChoice(policy *prediction.OddsPolicy, field, value string) error {
+	switch field {
+	case "mode":
+		policy.Mode = prediction.OddsMode(value)
+	case "ranking":
+		if value == "BOTH" {
+			policy.Rankings = "BOTH"
+		} else {
+			policy.Rankings = "SINGLE"
+			policy.Primary = value
+		}
+	default:
+		return newValidationError("invalid odds setting")
+	}
+	if err := policy.Validate(); err != nil {
+		return newValidationError("invalid odds setting")
+	}
+	return nil
 }
 
 func oddsModeLabel(mode prediction.OddsMode) string {

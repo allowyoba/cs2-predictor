@@ -80,12 +80,13 @@ type chatSettingsDTO struct {
 	PreferHLTVFlag            bool                  `json:"prefer_hltv_flags"`
 	// QuietFrom/QuietTo are minutes since local midnight, -1 when the chat
 	// has no quiet window at all.
-	QuietFrom             int  `json:"quiet_from"`
-	QuietTo               int  `json:"quiet_to"`
-	ResultPlainText       bool `json:"result_plain_text"`
-	MatchUpdatesImmediate bool `json:"match_updates_immediate"`
-	AIBenchmarkRanked     bool `json:"ai_benchmark_ranked"`
-	ResultLeaderboardSize int  `json:"result_leaderboard_size"`
+	QuietFrom             int                    `json:"quiet_from"`
+	QuietTo               int                    `json:"quiet_to"`
+	PointsMode            competition.PointsMode `json:"points_mode"`
+	ResultPlainText       bool                   `json:"result_plain_text"`
+	MatchUpdatesImmediate bool                   `json:"match_updates_immediate"`
+	AIBenchmarkRanked     bool                   `json:"ai_benchmark_ranked"`
+	ResultLeaderboardSize int                    `json:"result_leaderboard_size"`
 	// Games and AutoSubscribe are the full catalogue with a flag each, not
 	// only the enabled ones: a list that hides what is off can't be used
 	// to turn anything on.
@@ -161,6 +162,7 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 		QuietFrom:                 -1, QuietTo: -1,
 		CanManage:             true,
 		ResultLeaderboardSize: settings.ResultLeaderboardSize,
+		PointsMode:            settings.PointsMode,
 		ResultPlainText:       settings.ResultPlainText,
 		MatchUpdatesImmediate: settings.MatchUpdatesImmediate,
 		AIBenchmarkRanked:     settings.AIBenchmarkRanked,
@@ -169,6 +171,9 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 		if p, err := policies.OddsPolicy(ctx, settings.ChatID); err == nil {
 			view.OddsPolicy = p
 		}
+	}
+	if !view.PointsMode.Valid() {
+		view.PointsMode = competition.PointsCurrent
 	}
 	if view.ResultLeaderboardSize == 0 {
 		view.ResultLeaderboardSize = 5
@@ -339,21 +344,22 @@ func applyPersonalIdentity(ctx context.Context, store MiniAppSettings, userID co
 
 // chatPatch is the writable half of a chat's settings.
 type chatPatch struct {
-	OddsPolicy                *prediction.OddsPolicy `json:"odds_policy"`
-	PollMediaMode             *string                `json:"poll_media_mode"`
-	DefaultTopicID            *int64                 `json:"default_topic_id"`
-	Locale                    *string                `json:"locale"`
-	Timezone                  *string                `json:"timezone"`
-	StreamLanguage            *string                `json:"stream_language"`
-	PublishMatchesImmediately *bool                  `json:"publish_matches_immediately"`
-	TopTierOnly               *bool                  `json:"top_tier_only"`
-	PreferHLTVFlag            *bool                  `json:"prefer_hltv_flags"`
-	QuietFrom                 *int                   `json:"quiet_from"`
-	QuietTo                   *int                   `json:"quiet_to"`
-	ResultPlainText           *bool                  `json:"result_plain_text"`
-	MatchUpdatesImmediate     *bool                  `json:"match_updates_immediate"`
-	AIBenchmarkRanked         *bool                  `json:"ai_benchmark_ranked"`
-	ResultLeaderboardSize     *int                   `json:"result_leaderboard_size"`
+	OddsPolicy                *prediction.OddsPolicy  `json:"odds_policy"`
+	PollMediaMode             *string                 `json:"poll_media_mode"`
+	DefaultTopicID            *int64                  `json:"default_topic_id"`
+	Locale                    *string                 `json:"locale"`
+	Timezone                  *string                 `json:"timezone"`
+	StreamLanguage            *string                 `json:"stream_language"`
+	PublishMatchesImmediately *bool                   `json:"publish_matches_immediately"`
+	TopTierOnly               *bool                   `json:"top_tier_only"`
+	PreferHLTVFlag            *bool                   `json:"prefer_hltv_flags"`
+	QuietFrom                 *int                    `json:"quiet_from"`
+	QuietTo                   *int                    `json:"quiet_to"`
+	PointsMode                *competition.PointsMode `json:"points_mode"`
+	ResultPlainText           *bool                   `json:"result_plain_text"`
+	MatchUpdatesImmediate     *bool                   `json:"match_updates_immediate"`
+	AIBenchmarkRanked         *bool                   `json:"ai_benchmark_ranked"`
+	ResultLeaderboardSize     *int                    `json:"result_leaderboard_size"`
 	Game                      *struct {
 		Game          string `json:"game"`
 		Enabled       *bool  `json:"enabled"`
@@ -399,17 +405,15 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
-		settings, err := store.Find(r.Context(), id)
-		if err != nil || settings == nil {
-			http.Error(w, "chat not found", http.StatusNotFound)
-			return
-		}
-		if err := applyChatPatch(r.Context(), store, switches, *settings, patch); err != nil {
-			if err == errInvalidSetting {
+		if err := updateManagedChatSettings(r.Context(), store, switches, id, patch); err != nil {
+			switch {
+			case errors.Is(err, errChatSettingsNotFound):
+				http.Error(w, "chat not found", http.StatusNotFound)
+			case errors.Is(err, errInvalidSetting):
 				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
+			default:
+				miniAppError(w, deps.Log, "could not save the setting", err)
 			}
-			miniAppError(w, deps.Log, "could not save the setting", err)
 			return
 		}
 		updated, err := store.Find(r.Context(), id)
@@ -421,8 +425,27 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 	})
 }
 
+var errChatSettingsNotFound = errors.New("chat settings not found")
+
+func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, id common.ChatID, patch chatPatch) error {
+	update := func(txCtx context.Context) error {
+		settings, err := store.Find(txCtx, id)
+		if err != nil {
+			return err
+		}
+		if settings == nil {
+			return errChatSettingsNotFound
+		}
+		return applyChatPatch(txCtx, store, switches, *settings, patch)
+	}
+	return chat.WithSettingsTransaction(ctx, store, id, update)
+}
+
 //nolint:gocyclo // a patch of N independent optional fields is N independent branches; splitting it would only move the same count into helpers that each read worse
 func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, settings chat.Settings, patch chatPatch) error {
+	if patch.PointsMode != nil && !patch.PointsMode.Valid() {
+		return errInvalidSetting
+	}
 	if patch.OddsPolicy != nil {
 		policies, ok := store.(prediction.OddsPolicyStore)
 		if !ok || patch.OddsPolicy.Validate() != nil {
@@ -477,6 +500,9 @@ func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.
 	}
 
 	changed := false
+	if patch.PointsMode != nil {
+		settings.PointsMode, changed = *patch.PointsMode, true
+	}
 	if patch.DefaultTopicID != nil {
 		if *patch.DefaultTopicID < 0 {
 			return errInvalidSetting

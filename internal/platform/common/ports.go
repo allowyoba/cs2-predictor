@@ -117,6 +117,7 @@ type OutboxPublisher interface {
 // StandingNotification is a single leaderboard row as sent in both
 // match-result and event-finished outbox payloads.
 type StandingNotification struct {
+	Medal        string        `json:"medal,omitempty"`
 	AI           *AIComparison `json:"ai,omitempty"`
 	UserID       int64         `json:"userId"`
 	DisplayName  string        `json:"displayName"`
@@ -171,11 +172,12 @@ type TeamBadge struct {
 // EventFinishedNotification is the payload for the "telegram.event-finished"
 // outbox event type.
 type EventFinishedNotification struct {
-	OddsStandings []StandingNotification `json:"oddsStandings,omitempty"`
-	ChatID        int64                  `json:"chatId"`
-	TopicID       *int64                 `json:"topicId"`
-	EventName     string                 `json:"eventName"`
-	Standings     []StandingNotification `json:"standings"`
+	MedalsVerified bool                   `json:"medalsVerified,omitempty"`
+	OddsStandings  []StandingNotification `json:"oddsStandings,omitempty"`
+	ChatID         int64                  `json:"chatId"`
+	TopicID        *int64                 `json:"topicId"`
+	EventName      string                 `json:"eventName"`
+	Standings      []StandingNotification `json:"standings"`
 	// Awards are the nominations picked for this tournament — at most a
 	// few, chosen from a larger pool so two tournaments in a row rarely
 	// read the same (see scoring.PickEventAwards).

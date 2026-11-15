@@ -125,3 +125,33 @@ func TestPeriodConstructors(t *testing.T) {
 		t.Errorf("ForDay(day) = %+v, want Kind=DAY Day=%v", got, day)
 	}
 }
+
+func TestCalculateWithMode(t *testing.T) {
+	tests := []struct {
+		name              string
+		mode              competition.PointsMode
+		size              int
+		predicted, actual competition.MatchScore
+		points            int
+		kind              AwardKind
+	}{
+		{"current", competition.PointsCurrent, 5, competition.MatchScore{First: 3}, competition.MatchScore{First: 3, Second: 1}, 1, AwardOutcome},
+		{"near", competition.PointsDistance, 5, competition.MatchScore{First: 3}, competition.MatchScore{First: 3, Second: 1}, 2, AwardOutcome},
+		{"near, second team wins", competition.PointsDistance, 5, competition.MatchScore{First: 2, Second: 3}, competition.MatchScore{First: 1, Second: 3}, 2, AwardOutcome},
+		{"two maps away", competition.PointsDistance, 5, competition.MatchScore{First: 3}, competition.MatchScore{First: 3, Second: 2}, 1, AwardOutcome},
+		{"BO3", competition.PointsDistance, 3, competition.MatchScore{First: 2}, competition.MatchScore{First: 2, Second: 1}, 1, AwardOutcome},
+		{"opposite winner earns points", competition.PointsDistance, 5, competition.MatchScore{First: 2, Second: 3}, competition.MatchScore{First: 3, Second: 2}, 1, AwardDistance},
+		{"wrong winner", competition.PointsDistance, 5, competition.MatchScore{First: 3}, competition.MatchScore{Second: 3}, 0, ""},
+		{"correct winner with zero points", competition.PointsExact, 5, competition.MatchScore{First: 3}, competition.MatchScore{First: 3, Second: 1}, 0, AwardOutcome},
+		{"exact", competition.PointsExact, 5, competition.MatchScore{First: 3}, competition.MatchScore{First: 3}, 3, AwardExactScore},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			format := competition.SeriesFormat{Kind: competition.BestOf, Size: tt.size}
+			points, kind, ok := CalculateWithMode(tt.predicted, tt.actual, format, tt.mode)
+			if points != tt.points || kind != tt.kind || ok != (tt.kind != "") {
+				t.Fatalf("got points=%d kind=%s ok=%v", points, kind, ok)
+			}
+		})
+	}
+}

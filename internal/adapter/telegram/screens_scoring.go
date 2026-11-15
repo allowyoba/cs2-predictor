@@ -1,0 +1,56 @@
+package telegram
+
+import (
+	"context"
+
+	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/platform/common"
+)
+
+func (h *UpdateHandler) pointsModeLabel(mode competition.PointsMode, locale common.LocaleCode) string {
+	switch mode {
+	case competition.PointsDistance:
+		return h.Texts.Get("settings.scoring_distance", locale)
+	case competition.PointsExact:
+		return h.Texts.Get("settings.scoring_exact", locale)
+	default:
+		return h.Texts.Get("settings.scoring_current", locale)
+	}
+}
+
+func (h *UpdateHandler) pointsModeView(ctx context.Context, target replyTarget, settings chat.Settings) error {
+	current := settings.PointsMode
+	if current == "" {
+		current = competition.PointsCurrent
+	}
+	locale := settings.Locale
+	var rows [][]InlineButton
+	for _, mode := range []competition.PointsMode{competition.PointsCurrent, competition.PointsDistance, competition.PointsExact} {
+		label := statsFilterLabel(current == mode, h.pointsModeLabel(mode, locale))
+		rows = append(rows, []InlineButton{button(label, "settings:scoring:"+string(mode))})
+	}
+	rows = append(rows, []InlineButton{h.backButton(locale, "settings:section:tournaments")})
+	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("settings.scoring_help", locale)), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) setPointsMode(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, mode competition.PointsMode) (bool, error) {
+	switch mode {
+	case competition.PointsCurrent, competition.PointsDistance, competition.PointsExact:
+	default:
+		return false, newValidationError("invalid points mode")
+	}
+	var changed bool
+	saved, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		changed = next.PointsMode != mode
+		next.PointsMode = mode
+		return changed
+	})
+	if err != nil {
+		return false, err
+	}
+	if changed {
+		h.logAdminAction(ctx, saved.ChatID, &cb.From, "scoring", h.pointsModeLabel(mode, saved.Locale))
+	}
+	return false, h.pointsModeView(ctx, target, saved)
+}

@@ -101,11 +101,44 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if err != nil || len(candidates) != 4 {
 		t.Fatalf("candidates: %v %v", candidates, err)
 	}
+	var observed, selected int
+	if err := pool.QueryRow(ctx, "SELECT count(*),count(first_selected_at) FROM ai_prediction_opportunity").Scan(&observed, &selected); err != nil || observed != 4 || selected != 4 {
+		t.Fatalf("eligible=%d selected=%d error=%v", observed, selected, err)
+	}
+
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET first_team_id=NULL, second_team_id=NULL WHERE id=$1", savedPolls[3].ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := ai.Candidates(ctx, now); err != nil || len(current) != 3 {
+		t.Fatalf("expected three candidates with current teams: %v %v", current, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET first_team_id=$2, second_team_id=$3 WHERE id=$1", savedPolls[3].ID.Value, first.ID.Value, second.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+
 	for attempt := range 4 {
 		ok, err := ai.BeginAttempt(ctx, matches[3].ID, now.Add(time.Duration(attempt)*3*time.Minute))
 		if err != nil || ok != (attempt == 0) {
 			t.Fatalf("single attempt %d: %v %v", attempt, ok, err)
 		}
+	}
+
+	failedAt := now.Add(10 * time.Second)
+	if err := ai.FinishAttempt(ctx, matches[3].ID, "FAILED", "timeout", failedAt); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := ai.BeginAttempt(ctx, matches[3].ID, failedAt.Add(30*time.Second)); err != nil || claimed {
+		t.Fatalf("retry before cooldown: %v %v", claimed, err)
+	}
+	retryAt := failedAt.Add(time.Minute)
+	if claimed, err := ai.BeginAttempt(ctx, matches[3].ID, retryAt); err != nil || !claimed {
+		t.Fatalf("retry after cooldown: %v %v", claimed, err)
+	}
+	if err := ai.FinishAttempt(ctx, matches[3].ID, "FAILED", "timeout", retryAt); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := ai.BeginAttempt(ctx, matches[3].ID, retryAt.Add(time.Minute)); err != nil || claimed {
+		t.Fatalf("third attempt: %v %v", claimed, err)
 	}
 
 	var claims atomic.Int32
@@ -145,6 +178,19 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		}
 	}
 	if _, err := ai.Context(ctx, matches[0], now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET actual_started_at=$2 WHERE id=$1", matches[0].ID.Value, now.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ai.Enroll(ctx, now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var earlyEntry bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM ai_poll_entry WHERE poll_id=$1)", savedPolls[0].ID.Value).Scan(&earlyEntry); err != nil || earlyEntry {
+		t.Fatalf("forecast enrolled after actual start: %v %v", earlyEntry, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET actual_started_at=NULL WHERE id=$1", matches[0].ID.Value); err != nil {
 		t.Fatal(err)
 	}
 	if err := ai.Enroll(ctx, now.Add(3*time.Second)); err != nil {

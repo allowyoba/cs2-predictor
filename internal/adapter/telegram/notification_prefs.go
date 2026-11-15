@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -110,6 +111,7 @@ var chatPreferenceLabels = map[common.ChatNotificationKind]string{
 	common.ChatPlayerYear:            "notify.chat.player_of_year",
 	common.ChatNotifyDigests:         "notify.chat.digests",
 	common.ChatHidePollResults:       "notify.chat.hide_poll_results",
+	common.ChatModelOdds:             "notify.chat.model_odds",
 	common.ChatAIParticipant:         "notify.chat.ai_participant",
 	common.ChatPollMP4:               "notify.chat.poll_mp4",
 	common.ChatPollMedia:             "notify.chat.poll_media",
@@ -153,7 +155,7 @@ func (h *UpdateHandler) chatNotificationsMenu(ctx context.Context, target replyT
 		quietLabel = h.quietHoursLabel(*settings)
 	}
 	rows = append(rows, []InlineButton{button(quietLabel, "settings:quiet")})
-	rows = append(rows, []InlineButton{h.backButton(locale, "menu:settings")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "settings:section:messages")})
 	text := bold(h.Texts.Get("notify.chat.title", locale)) + "\n\n" + h.Texts.Get("notify.chat.explainer", locale) + "\n\n" + h.Texts.Get("notify.quiet_scope_hint", locale)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -197,9 +199,12 @@ func (h *UpdateHandler) chatPreferenceCategoryMenu(ctx context.Context, target r
 	if category == "standings" && h.Elections != nil {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("election.preview", locale, h.Clock.Now().Year()), "settings:year:")})
 	}
-	back := "menu:settings"
-	if category == "matches" || category == "tournaments" || category == "standings" {
-		back = "settings:notify"
+	back := "settings:notify"
+	switch category {
+	case "polls", "ai":
+		back = "settings:section:messages"
+	case "appearance", "experimental":
+		back = "settings:section:appearance"
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, back)})
 	text := bold(h.Texts.Get(preferenceTitleKey(category), locale)) + "\n\n" + h.Texts.Get(preferenceHintKey(category), locale)
@@ -211,19 +216,25 @@ func (h *UpdateHandler) toggleChatNotification(ctx context.Context, target reply
 	if !common.KnownChatNotification(kind) {
 		return newValidationError("unknown chat notification kind %q", raw)
 	}
+	if err := h.flipChatNotification(ctx, chatID, kind); err != nil {
+		return err
+	}
+	return h.chatPreferenceCategoryMenu(ctx, target, chatID, locale, common.PreferenceCategory(common.ScopeChat, raw))
+}
+
+func (h *UpdateHandler) flipChatNotification(ctx context.Context, chatID common.ChatID, kind common.ChatNotificationKind) error {
 	repo, err := h.switchboard()
 	if err != nil {
 		return err
 	}
-	prefs, err := repo.NotifySettings(ctx, common.ScopeChat, chatID.Value)
-	on := common.ChatNotificationEnabled(prefs, kind)
-	if err != nil {
-		return err
-	}
-	if err := repo.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, raw, !on); err != nil {
-		return err
-	}
-	return h.chatPreferenceCategoryMenu(ctx, target, chatID, locale, common.PreferenceCategory(common.ScopeChat, raw))
+	return chat.WithSettingsTransaction(ctx, h.Chats, chatID, func(txCtx context.Context) error {
+		prefs, err := repo.NotifySettings(txCtx, common.ScopeChat, chatID.Value)
+		if err != nil {
+			return err
+		}
+		on := common.ChatNotificationEnabled(prefs, kind)
+		return repo.SetNotifyEnabled(txCtx, common.ScopeChat, chatID.Value, string(kind), !on)
+	})
 }
 
 // --- the bot's own operators ------------------------------------------
@@ -338,7 +349,9 @@ func (h *UpdateHandler) setPollMedia(ctx context.Context, target replyTarget, id
 	if mode != "NONE" && mode != "PHOTO" && mode != "ANIMATION" {
 		return newValidationError("invalid media mode")
 	}
-	if err := store.SetPollMediaMode(ctx, id, mode); err != nil {
+	if err := chat.WithSettingsTransaction(ctx, h.Chats, id, func(txCtx context.Context) error {
+		return store.SetPollMediaMode(txCtx, id, mode)
+	}); err != nil {
 		return err
 	}
 	return h.chatPreferenceCategoryMenu(ctx, target, id, locale, "polls")

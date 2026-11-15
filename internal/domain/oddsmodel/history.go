@@ -1,0 +1,244 @@
+package oddsmodel
+
+import (
+	"maps"
+	"math"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/platform/common"
+)
+
+const Version = "map-rating-v1"
+
+const PrematchHorizon = 15 * time.Minute
+
+func TrainingStart(cutoff time.Time) time.Time {
+	return cutoff.UTC().AddDate(-1, 0, 0)
+}
+
+type Map struct {
+	Name   string
+	Winner competition.Outcome
+}
+
+type Match struct {
+	First, Second          common.TeamID
+	StartedAt, AvailableAt time.Time
+	Format                 competition.SeriesFormat
+	Final                  competition.MatchScore
+	Maps                   []Map
+	MarketPrices           map[string]int
+	MarketObservedAt       time.Time
+}
+
+// Snapshot records the exact probabilities used to render a poll.
+type Snapshot struct {
+	Version       string             `json:"version"`
+	TrainedBefore time.Time          `json:"trained_before"`
+	Probabilities map[string]float64 `json:"probabilities"`
+}
+
+type rating struct {
+	strength float64
+	maps     int
+}
+
+type model struct {
+	teams  map[common.TeamID]rating
+	recent map[common.TeamID]rating
+	byMap  map[string]map[common.TeamID]rating
+}
+
+// Ratings is an immutable set of strengths built from maps available at its cutoff.
+type Ratings struct{ model model }
+
+func Train(history []Match, cutoff time.Time) Ratings {
+	sorted := append([]Match(nil), history...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].AvailableAt.Before(sorted[j].AvailableAt) })
+	return Ratings{model: trainSorted(sorted, cutoff)}
+}
+
+func trainSorted(history []Match, cutoff time.Time) model {
+	from := TrainingStart(cutoff)
+	recentFrom := cutoff.AddDate(0, 0, -90)
+	m := model{teams: make(map[common.TeamID]rating), recent: make(map[common.TeamID]rating), byMap: make(map[string]map[common.TeamID]rating)}
+	for _, result := range history {
+		if !result.AvailableAt.Before(cutoff) {
+			break
+		}
+		if !result.StartedAt.Before(from) && result.AvailableAt.After(result.StartedAt) && validResult(result) {
+			m.learn(result)
+			if !result.StartedAt.Before(recentFrom) {
+				updateSeries(m.recent, result.First, result.Second, result.Final)
+			}
+		}
+	}
+	return m
+}
+
+func (r Ratings) Estimate(first, second common.TeamID, format competition.SeriesFormat, minMaps int) map[competition.MatchScore]float64 {
+	if r.model.teams[first].maps < minMaps || r.model.teams[second].maps < minMaps {
+		return nil
+	}
+	return r.model.prematch(Match{First: first, Second: second, Format: format})
+}
+
+type Evaluation struct {
+	Version                  string           `json:"version"`
+	Eligible                 int              `json:"eligible"`
+	Predicted                int              `json:"predicted"`
+	ExactScoreLogLoss        *float64         `json:"exact_score_log_loss"`
+	UniformExactScoreLogLoss *float64         `json:"uniform_exact_score_log_loss"`
+	Market                   MarketEvaluation `json:"market_comparison"`
+	FreshMarket              MarketEvaluation `json:"fresh_market_comparison"`
+	OutcomeBrier             *float64         `json:"outcome_brier"`
+}
+
+// Evaluate replays the prematch forecast with a strict cutoff on when results were available.
+func Evaluate(history []Match, since time.Time, minMaps int) Evaluation {
+	out := Evaluation{Version: Version}
+	var loss, uniformLoss, outcomeBrier float64
+	var market, freshMarket marketScores
+	replayPrematch(history, since, func(match Match, m model) {
+		out.Eligible++
+		if m.teams[match.First].maps < minMaps || m.teams[match.Second].maps < minMaps {
+			return
+		}
+		distribution := m.prematch(match)
+		observed := distribution[match.Final]
+		if observed <= 0 {
+			return
+		}
+		out.Predicted++
+		loss -= math.Log(observed)
+		uniformLoss += math.Log(float64(len(distribution)))
+		outcomeBrier += brier(distribution, match.Final.Outcome())
+		market.add(match, distribution, observed)
+		if match.hasFreshMarket() {
+			freshMarket.add(match, distribution, observed)
+		}
+	})
+	if out.Predicted > 0 {
+		count := float64(out.Predicted)
+		exact, uniform, outcome := loss/count, uniformLoss/count, outcomeBrier/count
+		out.ExactScoreLogLoss, out.UniformExactScoreLogLoss, out.OutcomeBrier = &exact, &uniform, &outcome
+	}
+	out.Market = market.result()
+	out.FreshMarket = freshMarket.result()
+	return out
+}
+
+func replayPrematch(history []Match, since time.Time, visit func(Match, model)) {
+	byStart := append([]Match(nil), history...)
+	byAvailability := append([]Match(nil), history...)
+	sort.SliceStable(byStart, func(i, j int) bool { return byStart[i].StartedAt.Before(byStart[j].StartedAt) })
+	sort.SliceStable(byAvailability, func(i, j int) bool { return byAvailability[i].AvailableAt.Before(byAvailability[j].AvailableAt) })
+	for _, match := range byStart {
+		if match.StartedAt.Before(since) || !match.AvailableAt.After(match.StartedAt) || !validResult(match) {
+			continue
+		}
+		cutoff := match.StartedAt.Add(-PrematchHorizon)
+		visit(match, trainSorted(byAvailability, cutoff))
+	}
+}
+
+func validResult(match Match) bool {
+	if MapLimit(match.Format) == 0 {
+		return false
+	}
+	for _, possible := range match.Format.PossibleScores() {
+		if possible == match.Final {
+			return true
+		}
+	}
+	return false
+}
+
+func (m model) learn(match Match) {
+	for _, result := range match.Maps {
+		if result.Winner != competition.OutcomeFirst && result.Winner != competition.OutcomeSecond {
+			continue
+		}
+		actual := 0.0
+		if result.Winner == competition.OutcomeFirst {
+			actual = 1
+		}
+
+		key := strings.ToLower(strings.TrimSpace(result.Name))
+		if key == "" {
+			continue
+		}
+		if m.byMap[key] == nil {
+			m.byMap[key] = make(map[common.TeamID]rating)
+		}
+		update(m.byMap[key], match.First, match.Second, actual)
+	}
+	// Exact final scores identify the total wins even when individual maps are absent.
+	updateSeries(m.teams, match.First, match.Second, match.Final)
+}
+
+func updateSeries(ratings map[common.TeamID]rating, first, second common.TeamID, score competition.MatchScore) {
+	n := score.First + score.Second
+	if n <= 0 {
+		return
+	}
+	a, b := ratings[first], ratings[second]
+	actual := float64(score.First) / float64(n)
+	delta := 0.12 * float64(n) * (actual - logistic(a.strength-b.strength))
+	ratings[first] = rating{strength: a.strength + delta, maps: a.maps + n}
+	ratings[second] = rating{strength: b.strength - delta, maps: b.maps + n}
+}
+
+func update(ratings map[common.TeamID]rating, first, second common.TeamID, outcome float64) {
+	a, b := ratings[first], ratings[second]
+	delta := 0.12 * (outcome - logistic(a.strength-b.strength))
+	ratings[first] = rating{strength: a.strength + delta, maps: a.maps + 1}
+	ratings[second] = rating{strength: b.strength - delta, maps: b.maps + 1}
+}
+
+func (m model) prematch(match Match) map[competition.MatchScore]float64 {
+	n := MapLimit(match.Format)
+	if n == 0 {
+		return nil
+	}
+	p := m.mapProbability(match)
+	maps := make([]float64, n)
+	for i := range maps {
+		maps[i] = p
+	}
+	distribution, _ := Series(match.Format, maps)
+	return distribution
+}
+
+func (m model) mapProbability(match Match) float64 {
+	base := m.teams[match.First].strength - m.teams[match.Second].strength
+	// Without contemporaneous veto records, average shared-map strengths by historical sample.
+	var weighted, weight float64
+	for _, name := range slices.Sorted(maps.Keys(m.byMap)) {
+		ratings := m.byMap[name]
+		a, b := ratings[match.First], ratings[match.Second]
+		sample := float64(min(a.maps, b.maps))
+		weighted += sample * logistic(a.strength-b.strength)
+		weight += sample
+	}
+	p := (20*logistic(base) + weighted) / (20 + weight)
+	return max(0.0001, min(0.9999, p))
+}
+
+func logistic(x float64) float64 { return 1 / (1 + math.Exp(-x)) }
+
+func brier(distribution map[competition.MatchScore]float64, actual competition.Outcome) float64 {
+	outcomes := map[competition.Outcome]float64{actual: -1}
+	for score, p := range distribution {
+		outcomes[score.Outcome()] += p
+	}
+	var sum float64
+	for _, error := range outcomes {
+		sum += error * error
+	}
+	return sum
+}

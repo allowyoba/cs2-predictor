@@ -10,12 +10,13 @@ import (
 
 type presentationKey struct{}
 type presentation struct {
-	chatID      int64
-	userID      int64
-	callbackID  string
-	ephemeralID *int64
-	menu        *common.MenuView
-	managedChat *common.ChatID
+	chatID       int64
+	userID       int64
+	callbackID   string
+	ephemeralID  *int64
+	keepOriginal bool
+	menu         *common.MenuView
+	managedChat  *common.ChatID
 }
 
 // Each request owns its surface; concurrent Telegram updates keep the live client.
@@ -127,7 +128,7 @@ func ephemeralCall(p *presentation, method string, payload map[string]any) (stri
 	params := map[string]any{"receiver_user_id": p.userID}
 	if p.callbackID != "" {
 		params["callback_query_id"] = p.callbackID
-		params["replace_callback_query_message"] = p.ephemeralID == nil
+		params["replace_callback_query_message"] = p.ephemeralID == nil && !p.keepOriginal
 	}
 	payload["ephemeral_message_parameters"] = params
 	if p.ephemeralID != nil {
