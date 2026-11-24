@@ -7,10 +7,10 @@ per tournament; a publication policy is frozen separately for each new poll.
 
 | Mode | Publication | Scoring |
 | --- | --- | --- |
-| 1 — WAIT | Wait for a complete correct-score market; publish immediately when ready. At three hours before start, publish a standard poll if no market is ready. | Odds are immutable at publication; incomplete markets contribute no odds stake. |
+| 1 — WAIT | Wait for a complete correct-score quote; publish immediately when ready. At three hours before start, publish a standard poll if no quote is ready. | Odds are immutable at publication; incomplete markets contribute no odds stake. |
 | 2 — INFO (default) | Publish the normal poll immediately; announce the first complete quote once in a separate message. | Informational only: ordinary points, no odds stake. |
 | 3 — LATE | Publish immediately with the lock rule disclosed. Lock a shared quote one hour before start and announce it once. | The same fixed prices apply to every native poll prediction, including early votes. Without a quote from the lock window, use standard scoring. A poll created after the lock uses an available lock-window quote immediately or falls back to standard scoring. |
-| 4 — SEPARATE | Publish the standard poll immediately; open a separate contest when the full market is ready. | Independent selections, changeable until start, with fixed prices. Native poll votes remain unchanged. |
+| 4 — SEPARATE | Publish the standard poll immediately; open a separate contest when the full quote is ready. | Independent selections, changeable until start, with fixed prices. Native poll votes remain unchanged. |
 
 For INFO and SEPARATE, stop waiting one hour before start. Managers can enable **Odds unavailable at deadline** in poll notification settings.
 The notice is off by default. An already published poll is
@@ -38,35 +38,18 @@ monthly/yearly ranking digests. It does not erase votes, merge scoring systems o
 change achievement rules. INFO alone produces no odds ranking. A hidden ranking
 can be shown again without losing its history.
 
-## API request economy
+## Quote generation
 
-Only the cluster-locked background job calls OddsPapi. Settings, rankings, opening
-contests and choosing a prediction use the database and never call the odds API.
+The background job generates internal quotes from completed CS2 and Dota 2
+series. Quotes use the reciprocal of the model's exact-score probabilities,
+rounded to two decimal places within the supported range. Each team needs
+at least ten historical maps in its game. Unsupported series and insufficient
+history follow the mode's normal fallback to standard scoring.
 
-- Match searches are shared across chats and replicas, anchored to teams, format
-  and scheduled start. A changed anchor invalidates reuse.
-- Missing markets are searched in windows starting 24, 6, 3 and 1 hours before
-  start, at most once per window after a completed lookup, persisted across restarts.
-- INFO, WAIT and SEPARATE use the first complete quote for publication.
-  The collector can refresh a published market once near kickoff for evaluation.
-  Final-hour lookups use only quotes observed during that hour.
-- Shared HTTP caches last one hour. Odds requests batch up to three tournaments;
-  all matches using the same batch reuse the response. Per-tournament cache entries
-  also prevent refetches when the set or order of requested tournaments changes.
-- Persistent application limits remain 7 requests/day and 220/month (UTC),
-  including failures. These are application limits, not a claim about a plan.
-- Authentication/access failures pause requests for 24 hours; throttling for one
-  hour; transport and other HTTP failures for 15 minutes. The pause is shared in
-  Postgres and checked before reserving another request. Cached valid data remains
-  readable. Deferred searches can retry after the pause without spending requests
-  on every dispatch. An exhausted daily allowance is remembered until the next
-  UTC day, with the final-hour reserve checked separately. Quota and cooldown
-  diagnostics record the first occurrence per match, window and 15-minute bucket.
+Quotes are shared across chats and anchored to team order, series format,
+and scheduled start. The job looks for missing quotes in windows beginning
+24, 6, 3, and 1 hour before kickoff. LATE requires a quote generated during
+the final hour. Frozen polls retain the price and source already published.
+The database records the model version, training cutoff, and quote time.
 
-These windows are polling policy, not a bookmaker publication guarantee. A missing
-fixture, incomplete/suspended market, quota exhaustion or unsafe match mapping
-cannot be replaced with invented prices or another bookmaker's market.
-
-Contracts: [OddsPapi fixtures](https://oddspapi.io/en/docs/get-fixtures),
-[batch odds](https://oddspapi.io/en/docs/get-odds-by-tournaments),
-[quota](https://oddspapi.io/en/docs/requests-and-quota).
+[Training and evaluation](OBSERVABILITY.md#evaluate-internal-odds)

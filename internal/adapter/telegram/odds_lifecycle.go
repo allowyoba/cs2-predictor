@@ -111,7 +111,7 @@ func (p *OddsNoticePublisher) payload(ctx context.Context, poll prediction.Poll)
 		for _, o := range poll.Options {
 			parts = append(parts, escapeHTML(poll.Odds.Label(o.Score)))
 		}
-		text += "\n\n" + strings.Join(parts, " · ") + "\n" + escapeHTML(poll.Odds.Bookmaker)
+		text += "\n\n" + strings.Join(parts, " · ") + "\n" + oddsSourceLabel(p.Texts, locale, poll.Odds)
 		if !poll.Odds.ObservedAt.IsZero() {
 			text += "\n" + p.Texts.Get("odds.asof", locale, poll.Odds.ObservedAt.UTC().Format("02.01 15:04 UTC"))
 		}

@@ -5,19 +5,27 @@ import (
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/platform/common"
 	"fmt"
+	"strings"
 	"time"
 )
 
 const OddsStake = 1000
 
+const InternalOddsSourcePrefix = "internal:"
+
 // Prices are decimal odds in hundredths, frozen in the poll's team order.
 type OddsSnapshot struct {
-	ObservedAt time.Time              `json:"observedAt,omitempty"`
-	FormatKind competition.SeriesKind `json:"formatKind"`
-	FormatSize int                    `json:"formatSize"`
-	FixtureID  string                 `json:"fixtureId"`
-	Bookmaker  string                 `json:"bookmaker"`
-	Prices     map[string]int         `json:"prices"`
+	TrainedBefore *time.Time             `json:"trainedBefore,omitempty"`
+	ObservedAt    time.Time              `json:"observedAt,omitempty"`
+	FormatKind    competition.SeriesKind `json:"formatKind"`
+	FormatSize    int                    `json:"formatSize"`
+	FixtureID     string                 `json:"fixtureId"`
+	Bookmaker     string                 `json:"bookmaker"`
+	Prices        map[string]int         `json:"prices"`
+}
+
+func (o *OddsSnapshot) IsInternal() bool {
+	return o != nil && strings.HasPrefix(o.Bookmaker, InternalOddsSourcePrefix)
 }
 
 func (o *OddsSnapshot) Complete(scores []competition.MatchScore) bool {

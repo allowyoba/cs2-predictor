@@ -149,8 +149,6 @@
           APIFY_TOKEN={{ lookup('env', 'APIFY_TOKEN') | default('') }}
           APIFY_RANKING_CHECK_INTERVAL={{ lookup('env', 'APIFY_RANKING_CHECK_INTERVAL') | default('') }}
           APIFY_MAX_TEAMS={{ lookup('env', 'APIFY_MAX_TEAMS') | default('') }}
-          ODDSPAPI_KEY={{ lookup('env', 'ODDSPAPI_KEY') | default('') }}
-          ODDSPAPI_BOOKMAKER={{ lookup('env', 'ODDSPAPI_BOOKMAKER') | default('') }}
           OPENDOTA_ENABLED={{ lookup('env', 'OPENDOTA_ENABLED') | default('') }}
           PANDASCORE_MAP_SCORES_ENABLED={{ lookup('env', 'PANDASCORE_MAP_SCORES_ENABLED') | default('') }}
           EVENT_EVE_LEAD={{ lookup('env', 'EVENT_EVE_LEAD') | default('') }}
