@@ -21,12 +21,12 @@ func TestEveryPreferenceBelongsToItsAudienceCategory(t *testing.T) {
 			t.Fatalf("uncategorized operator preference %s", kind)
 		}
 	}
-	if ChatNotificationEnabled(nil, ChatPollMP4) {
-		t.Fatal("MP4 must default off")
+	if ChatNotificationEnabled(nil, ChatOddsMissing) {
+		t.Fatal("Missing odds notices must default off")
 	}
 	for _, preset := range []string{"minimal", "basic", "all"} {
-		if _, exists := NotificationPreset(preset)[string(ChatPollMP4)]; exists {
-			t.Fatal("notification preset modifies media format")
+		if _, exists := NotificationPreset(preset)[string(ChatOddsMissing)]; exists {
+			t.Fatal("notification preset modifies missing odds notices")
 		}
 	}
 }

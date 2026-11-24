@@ -45,7 +45,7 @@ const (
 	ChatPinPolls        ChatNotificationKind = "pin_polls"
 	ChatHidePollResults ChatNotificationKind = "hide_poll_results"
 	ChatPollMedia       ChatNotificationKind = "poll_media"
-	ChatPollMP4         ChatNotificationKind = "poll_mp4"
+	ChatOddsMissing     ChatNotificationKind = "odds_missing"
 	ChatAIParticipant   ChatNotificationKind = "ai_participant"
 	ChatModelOdds       ChatNotificationKind = "model_odds"
 	// ChatNotifyMilestones is the congratulation when somebody in the room
@@ -73,7 +73,7 @@ var ChatNotificationKinds = []ChatNotificationKind{
 	ChatWidgetMotion,
 	ChatHidePollResults,
 	ChatPollMedia,
-	ChatPollMP4,
+	ChatOddsMissing,
 	ChatAIParticipant,
 	ChatModelOdds,
 	ChatNotifyMilestones,

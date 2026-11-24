@@ -112,19 +112,6 @@ func TestPollAnimationEmbedsGIFByDefault(t *testing.T) {
 	if request.FormValue("media") != `{"media":"attach://poll_card","type":"animation"}` || request.MultipartForm.File["poll_card"][0].Filename != "poll-card.gif" {
 		t.Fatal("sendPoll multipart attachment lost")
 	}
-	payload = map[string]any{}
-	if err := chats.SetNotifyEnabled(context.Background(), common.ScopeChat, id.Value, string(common.ChatPollMP4), true); err != nil {
-		t.Fatal(err)
-	}
-	if err := g.pollOptions(context.Background(), p, payload); err != nil {
-		t.Fatal(err)
-	}
-	if payload["media"].(map[string]any)["type"] != "animation" {
-		t.Fatal("MP4 opt-in missing")
-	}
-	if err := chats.SetNotifyEnabled(context.Background(), common.ScopeChat, id.Value, string(common.ChatPollMP4), false); err != nil {
-		t.Fatal(err)
-	}
 	failMedia.Store(true)
 	payload = map[string]any{}
 	if err := g.pollOptions(context.Background(), p, payload); err != nil {
