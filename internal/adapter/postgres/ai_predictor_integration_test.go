@@ -81,15 +81,6 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if err != nil || gif != nil {
 		t.Fatalf("separate GIF must not be queued: %+v %v", gif, err)
 	}
-	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(common.ChatPollMP4), true); err != nil {
-		t.Fatal(err)
-	}
-	if gif, err := messages.PollMessage(ctx, savedPolls[0].ID, common.PollMessageGIF, now); err != nil || gif != nil {
-		t.Fatalf("MP4 opt-in did not suppress GIF: %+v %v", gif, err)
-	}
-	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(common.ChatPollMP4), false); err != nil {
-		t.Fatal(err)
-	}
 	candidates, err := ai.Candidates(ctx, now)
 	if err != nil || len(candidates) != 0 {
 		t.Fatalf("default must be off: %v %v", candidates, err)

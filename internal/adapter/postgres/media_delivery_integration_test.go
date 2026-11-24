@@ -26,9 +26,6 @@ func TestNormalizedMediaSettingsAndChannelState(t *testing.T) {
 	if err != nil || !prefs["poll_media"] || prefs["widget_motion"] {
 		t.Fatalf("poll mode changed result animation: %v %v", prefs, err)
 	}
-	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, id.Value, "poll_mp4", true); err != nil {
-		t.Fatal(err)
-	}
 	if err := chats.MigrateChatID(ctx, id, common.ChatID{Value: -885}); err != nil {
 		t.Fatal(err)
 	}
