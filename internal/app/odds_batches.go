@@ -12,10 +12,12 @@ import (
 
 func (s *OddsLifecycle) refreshBatches(ctx context.Context, work []prediction.OddsWork, now time.Time, provider prediction.OddsBatchProvider) error {
 	groups := map[competition.GameCode][]competition.Match{}
+	var batchErr error
 	for _, w := range work {
 		m, game, err := s.batchCandidate(ctx, w)
 		if err != nil {
-			return err
+			batchErr = errors.Join(batchErr, err)
+			continue
 		}
 		if m != nil {
 			groups[game] = append(groups[game], *m)
@@ -33,18 +35,12 @@ func (s *OddsLifecycle) refreshBatches(ctx context.Context, work []prediction.Od
 	for _, game := range order {
 		matches := groups[game]
 		quotes, reasons, fetchErr := lookupOddsBatch(ctx, provider, matches, game)
-		if err := s.recordOddsBatch(ctx, matches, now, quotes, reasons, fetchErr); err != nil {
-			return err
-		}
-		if errors.Is(fetchErr, prediction.ErrOddsDeferred) {
-			// Other games may already have a usable cached response.
-			continue
-		}
-		if fetchErr != nil {
-			return fetchErr
+		batchErr = errors.Join(batchErr, s.recordOddsBatch(ctx, matches, now, quotes, reasons, fetchErr))
+		if !errors.Is(fetchErr, prediction.ErrOddsDeferred) {
+			batchErr = errors.Join(batchErr, fetchErr)
 		}
 	}
-	return nil
+	return batchErr
 }
 func (s *OddsLifecycle) batchCandidate(ctx context.Context, w prediction.OddsWork) (*competition.Match, competition.GameCode, error) {
 	m, err := s.Catalog.FindMatch(ctx, w.MatchID)

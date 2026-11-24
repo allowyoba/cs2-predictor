@@ -32,14 +32,16 @@ const (
 var errOddsBudget = prediction.ErrOddsQuota
 
 type Provider struct {
-	Metrics   interface{ RecordOddsFetch(string) }
-	BaseURL   string
-	Key       string
-	Bookmaker string
-	Client    *http.Client
-	Cache     enrichment.APICache
-	Clock     common.Clock
-	mu        sync.Mutex
+	Metrics    interface{ RecordOddsFetch(string) }
+	BaseURL    string
+	Key        string
+	Bookmaker  string
+	Client     *http.Client
+	Cache      enrichment.APICache
+	Clock      common.Clock
+	mu         sync.Mutex
+	quotaDay   time.Time
+	quotaLimit int
 }
 
 type fixture struct {
@@ -171,7 +173,15 @@ func (p *Provider) cachedResponse(ctx context.Context, key string, now time.Time
 	return body, time.Time{}, err
 }
 
-func (p *Provider) getObserved(ctx context.Context, path string, params url.Values, out any, observedAt *time.Time, nearStart bool) error {
+func (p *Provider) cachedResponseSince(ctx context.Context, key string, now, cutoff time.Time) ([]byte, time.Time, error) {
+	body, observedAt, err := p.cachedResponse(ctx, key, now)
+	if observedAt.Before(cutoff) {
+		return nil, time.Time{}, err
+	}
+	return body, observedAt, err
+}
+
+func (p *Provider) getObserved(ctx context.Context, path string, params url.Values, out any, observedAt *time.Time, nearStart bool, minObservedAt time.Time) error {
 	result := "error"
 	defer func() {
 		if p.Metrics != nil {
@@ -180,7 +190,7 @@ func (p *Provider) getObserved(ctx context.Context, path string, params url.Valu
 	}()
 	now := p.Clock.Now().UTC()
 	cacheKey := "ODDSPAPI:" + path + "?" + params.Encode()
-	cached, cachedAt, err := p.cachedResponse(ctx, cacheKey, now)
+	cached, cachedAt, err := p.cachedResponseSince(ctx, cacheKey, now, minObservedAt)
 	if err != nil {
 		return err
 	}
@@ -291,7 +301,16 @@ func oddsBackoff(status int) time.Duration {
 	}
 }
 
+// reserveRequest runs under the batch mutex. Persistent quota counters only increase within a UTC day.
 func (p *Provider) reserveRequest(ctx context.Context, now time.Time, nearStart bool) error {
+	dailyLimit := dailyRequests
+	if !nearStart {
+		dailyLimit -= lateRequestReserve
+	}
+	day := now.UTC().Truncate(24 * time.Hour)
+	if p.quotaDay.Equal(day) && dailyLimit <= p.quotaLimit {
+		return errors.Join(prediction.ErrOddsDeferred, errOddsBudget)
+	}
 	if backoff, ok := p.Cache.(interface {
 		ProviderBackoff(context.Context, string, time.Time) (bool, error)
 	}); ok {
@@ -303,15 +322,12 @@ func (p *Provider) reserveRequest(ctx context.Context, now time.Time, nearStart 
 			return prediction.ErrOddsDeferred
 		}
 	}
-	dailyLimit := dailyRequests
-	if !nearStart {
-		dailyLimit -= lateRequestReserve
-	}
 	allowed, err := p.Cache.ReserveRequest(ctx, "ODDSPAPI", now, 220, dailyLimit)
 	if err != nil {
 		return err
 	}
 	if !allowed {
+		p.quotaDay, p.quotaLimit = day, dailyLimit
 		return errors.Join(prediction.ErrOddsDeferred, errOddsBudget)
 	}
 	return nil

@@ -18,14 +18,27 @@ import (
 
 type cache struct {
 	data     map[string][]byte
+	expires  map[string]time.Time
 	requests int
 }
 
-func (c *cache) CachedResponse(_ context.Context, k string, _ time.Time) ([]byte, error) {
-	return c.data[k], nil
+func (c *cache) CachedResponse(ctx context.Context, k string, now time.Time) ([]byte, error) {
+	body, _, err := c.CachedResponseWithExpiry(ctx, k, now)
+	return body, err
 }
-func (c *cache) CacheResponse(_ context.Context, k string, b []byte, _ time.Time) error {
+func (c *cache) CachedResponseWithExpiry(_ context.Context, k string, now time.Time) ([]byte, time.Time, error) {
+	expires := c.expires[k]
+	if !expires.After(now) {
+		return nil, time.Time{}, nil
+	}
+	return c.data[k], expires, nil
+}
+func (c *cache) CacheResponse(_ context.Context, k string, b []byte, expires time.Time) error {
+	if c.expires == nil {
+		c.expires = make(map[string]time.Time)
+	}
 	c.data[k] = b
+	c.expires[k] = expires
 	return nil
 }
 func (c *cache) ReserveRequest(_ context.Context, _ string, _ time.Time, _ int, daily int) (bool, error) {
@@ -68,6 +81,13 @@ func TestPricesOrientationCompletenessAndSharedCache(t *testing.T) {
 	if store.requests != 2 {
 		t.Fatalf("requests = %d, want fixtures + batch once", store.requests)
 	}
+	// Move the fixture so the same cached board predates its final-hour cutoff.
+	start = start.Add(5 * time.Minute)
+	p.Clock = common.FixedClock(now.Add(10 * time.Minute))
+	got, err := p.MatchOdds(context.Background(), m, competition.GameCS2)
+	if err != nil || got == nil || !got.ObservedAt.Equal(now.Add(10*time.Minute)) || store.requests != 3 {
+		t.Fatalf("final-hour refresh: quote=%+v requests=%d err=%v", got, store.requests, err)
+	}
 	delete(line.Outcomes, "1763")
 	f.Odds["bookie"] = bookmaker{Active: true, Markets: map[string]market{"1757": line}}
 	if quote, reason := snapshot(f, "bookie", format, true); quote != nil || reason != "market_incomplete" {
@@ -97,7 +117,7 @@ func TestRequestErrorDoesNotLeakAPIKey(t *testing.T) {
 	defer server.Close()
 	p := &Provider{BaseURL: server.URL, Key: "secret", Client: server.Client(), Cache: &cache{data: map[string][]byte{}}, Clock: common.SystemUTCClock()}
 	var out []fixture
-	err := p.getObserved(context.Background(), "fixtures", map[string][]string{}, &out, nil, true)
+	err := p.getObserved(context.Background(), "fixtures", map[string][]string{}, &out, nil, true, time.Time{})
 	if err == nil || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("unsafe error: %v", err)
 	}
@@ -124,7 +144,7 @@ func TestAccessFailureBackoffSharedAcrossProviderInstances(t *testing.T) {
 	for range 3 {
 		p := &Provider{BaseURL: server.URL, Key: "secret", Client: server.Client(), Cache: store, Clock: common.FixedClock(now)}
 		var out []fixture
-		err := p.getObserved(context.Background(), "fixtures", map[string][]string{}, &out, nil, true)
+		err := p.getObserved(context.Background(), "fixtures", map[string][]string{}, &out, nil, true, time.Time{})
 		if !errors.Is(err, prediction.ErrOddsDeferred) {
 			t.Fatalf("backoff error: %v", err)
 		}

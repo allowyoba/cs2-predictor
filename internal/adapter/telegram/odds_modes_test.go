@@ -74,6 +74,12 @@ func TestOddsNoticeIsOneCompanionWithoutReply(t *testing.T) {
 	publisher := &OddsNoticePublisher{Client: h.Client, Chats: chats, Polls: store, Store: store, Texts: h.Texts, Clock: h.Clock}
 	raw, _ := json.Marshal(prediction.OddsNotice{PollID: id.Value.String(), ChatID: -1001234567890})
 	event := common.OutboxMessage{Payload: string(raw)}
+	if err := publisher.Publish(context.Background(), event); err != nil || len(*calls) != 0 {
+		t.Fatalf("missing odds notice default: calls=%v err=%v", *calls, err)
+	}
+	if err := chats.SetNotifyEnabled(context.Background(), common.ScopeChat, store.poll.ChatID.Value, string(common.ChatOddsMissing), true); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if err := publisher.Publish(context.Background(), event); err != nil {
 			t.Fatal(err)

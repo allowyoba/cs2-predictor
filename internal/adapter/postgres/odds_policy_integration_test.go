@@ -273,7 +273,7 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 		t.Fatalf("missing market fallback=%s %v", state, err)
 	}
 	var duplicates int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.poll-odds' AND aggregate_id=$1`, infoPoll.ID.Value.String()).Scan(&duplicates); err != nil || duplicates != 1 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.poll-odds' AND aggregate_id=$1`, infoPoll.ID.Value.String()).Scan(&duplicates); err != nil || duplicates != 0 {
 		t.Fatalf("fallback notices=%d %v", duplicates, err)
 	}
 

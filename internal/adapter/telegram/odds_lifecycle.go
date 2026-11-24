@@ -51,7 +51,7 @@ func (p *OddsNoticePublisher) Publish(ctx context.Context, event common.OutboxMe
 	if err != nil {
 		return err
 	}
-	if poll == nil || poll.ChatID.Value != n.ChatID || poll.TelegramMessageID == nil || poll.Status != prediction.PollOpen || !p.Clock.Now().Before(poll.ClosesAt) {
+	if !noticePollOpen(poll, n.ChatID, p.Clock.Now()) {
 		return &common.DiscardedError{Reason: "odds poll no longer open"}
 	}
 	_, sent, err := p.Store.OddsNoticeState(ctx, pid)
@@ -60,6 +60,10 @@ func (p *OddsNoticePublisher) Publish(ctx context.Context, event common.OutboxMe
 	}
 	if sent != nil {
 		return nil
+	}
+	enabled, err := p.noticeEnabled(ctx, *poll)
+	if err != nil || !enabled {
+		return err
 	}
 	payload, err := p.payload(ctx, *poll)
 	if err != nil {
@@ -80,6 +84,22 @@ func (p *OddsNoticePublisher) Publish(ctx context.Context, event common.OutboxMe
 	}
 	return p.Store.MarkOddsNotice(ctx, pid, response.MessageID)
 }
+func noticePollOpen(poll *prediction.Poll, chatID int64, now time.Time) bool {
+	return poll != nil && poll.ChatID.Value == chatID && poll.TelegramMessageID != nil &&
+		poll.Status == prediction.PollOpen && now.Before(poll.ClosesAt)
+}
+
+func (p *OddsNoticePublisher) noticeEnabled(ctx context.Context, poll prediction.Poll) (bool, error) {
+	if poll.Odds != nil {
+		return true, nil
+	}
+	prefs, ok := p.Chats.(common.NotifySwitchboard)
+	if !ok {
+		return false, nil
+	}
+	return prefs.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatOddsMissing))
+}
+
 func (p *OddsNoticePublisher) payload(ctx context.Context, poll prediction.Poll) (map[string]any, error) {
 	locale := resolveLocale(ctx, p.Chats, poll.ChatID)
 	key := "odds.notice." + string(poll.OddsMode)

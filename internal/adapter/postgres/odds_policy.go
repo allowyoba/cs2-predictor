@@ -121,8 +121,10 @@ func (r *OddsRepository) RecordOddsSearch(ctx context.Context, m competition.Mat
 		return err
 	})
 }
-func (r *OddsRepository) PendingOddsPolls(ctx context.Context) ([]prediction.Poll, error) {
-	return NewPredictionRepository(r.pool).queryPolls(ctx, ` WHERE op.state='WAITING' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL ORDER BY p.closes_at LIMIT 200`)
+func (r *OddsRepository) PendingOddsPolls(ctx context.Context, now time.Time) ([]prediction.Poll, error) {
+	return NewPredictionRepository(r.pool).queryPolls(ctx, ` WHERE op.state='WAITING' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL AND p.closes_at>$1
+ AND EXISTS (SELECT 1 FROM telegram_chat c WHERE c.id=p.chat_id AND c.active)
+ ORDER BY p.closes_at LIMIT 200`, now)
 }
 func (r *OddsRepository) FinishOddsPoll(ctx context.Context, p prediction.Poll, m competition.Match, q *prediction.OddsSnapshot, now time.Time) error {
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
@@ -138,6 +140,12 @@ func (r *OddsRepository) FinishOddsPoll(ctx context.Context, p prediction.Poll, 
 		if q != nil {
 			p.Odds = q
 			if err := NewPredictionRepository(r.pool).savePollOdds(ctx, p); err != nil {
+				return err
+			}
+		}
+		if q == nil {
+			enabled, err := NewChatRepository(r.pool).NotifyEnabled(ctx, common.ScopeChat, p.ChatID.Value, string(common.ChatOddsMissing))
+			if err != nil || !enabled {
 				return err
 			}
 		}

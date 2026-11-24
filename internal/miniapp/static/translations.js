@@ -74,7 +74,7 @@ window.PredictorMessages = {
  "ui.notify_hint_standings":"Дайджесты, достижения прогнозистов и опрос об игроке года.",
  "ui.notify_hint_appearance":"Карточки результатов и наград, движение рейтинга. Вид карточки опроса выбирается в разделе «Опросы».",
  "ui.notify_hint_experimental":"Интерактивные сообщения и анимация по ссылке требуют поддержки клиента. По умолчанию выключены. GIF прикрепляется к самому опросу.",
- "ui.poll_mp4":"анимация по ссылке (экспериментально)",
+ "ui.odds_missing":"Нет коэффициентов к сроку",
 
  "ui.widget_settings":"Карточки и анимации",
  "ui.visual_cards":"Карточки сообщений",
@@ -558,7 +558,7 @@ window.PredictorMessages = {
  "ui.notify_hint_standings":"Digests, prediction milestones and the player of the year election.",
  "ui.notify_hint_appearance":"Result and award cards, ranking movement. Choose poll card appearance in Polls.",
  "ui.notify_hint_experimental":"Interactive messages and URL animation require client support and default to off. GIF is attached to the poll itself.",
- "ui.poll_mp4":"Animation by URL (experimental)",
+ "ui.odds_missing":"Odds unavailable at deadline",
 
  "ui.widget_settings":"Cards and animations",
  "ui.visual_cards":"Message image cards",
