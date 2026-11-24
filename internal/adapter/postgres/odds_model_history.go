@@ -6,13 +6,14 @@ import (
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/oddsmodel"
+	"cs2predictor/internal/domain/prediction"
 )
 
-func (r *OddsRepository) OddsModelHistory(ctx context.Context, from, until time.Time, includeMarket bool) ([]oddsmodel.Match, error) {
+func (r *OddsRepository) OddsModelHistory(ctx context.Context, game competition.GameCode, from, until time.Time, includeMarket bool) ([]oddsmodel.Match, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 SELECT m.id::text,t1.team_id,t2.team_id,COALESCE(m.actual_started_at,m.scheduled_at),availability.at,
        m.series_kind,m.series_size,m.first_score,m.second_score,
-       COALESCE(ms.name,''),COALESCE(ms.first_score,0),COALESCE(ms.second_score,0),
+       COALESCE(ms.name,''),COALESCE(ms.first_score,0),COALESCE(ms.second_score,0),ms.observed_at,
        CASE WHEN historical.prices IS NOT NULL AND (legacy.at IS NULL OR historical.at>=legacy.at) THEN historical.prices ELSE legacy.prices END,
        CASE WHEN historical.prices IS NOT NULL AND (legacy.at IS NULL OR historical.at>=legacy.at) THEN historical.at ELSE legacy.at END
 FROM esport_match m
@@ -24,7 +25,7 @@ LEFT JOIN LATERAL (
     SELECT q.observed_at AS at, CASE WHEN q.first_team_id=t1.team_id THEN q.prices ELSE
        (SELECT jsonb_object_agg(split_part(key,':',2)||':'||split_part(key,':',1),value) FROM jsonb_each(q.prices)) END AS prices
     FROM match_market_quote_history q
-    WHERE $5 AND q.match_id=m.id AND q.series_kind=m.series_kind AND q.series_size=m.series_size
+    WHERE $5 AND q.bookmaker NOT LIKE $6 AND q.match_id=m.id AND q.series_kind=m.series_kind AND q.series_size=m.series_size
       AND q.observed_at<=COALESCE(m.actual_started_at,m.scheduled_at)-make_interval(secs => $4)
       AND ((q.first_team_id=t1.team_id AND q.second_team_id=t2.team_id) OR
            (q.first_team_id=t2.team_id AND q.second_team_id=t1.team_id))
@@ -36,7 +37,7 @@ LEFT JOIN LATERAL (
            ELSE opt.second_score::text||':'||opt.first_score::text END, price.price_cents) AS prices
     FROM (
         SELECT p.id,p.first_team_id,s.observed_at FROM match_poll p JOIN poll_odds_snapshot s ON s.poll_id=p.id
-        WHERE $5 AND p.match_id=m.id AND p.status <> 'CANCELLED' AND s.format_kind=m.series_kind AND s.format_size=m.series_size
+        WHERE $5 AND s.bookmaker NOT LIKE $6 AND p.match_id=m.id AND p.status <> 'CANCELLED' AND s.format_kind=m.series_kind AND s.format_size=m.series_size
           AND s.observed_at <= COALESCE(m.actual_started_at,m.scheduled_at)-make_interval(secs => $4)
           AND ((p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id) OR
                (p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))
@@ -45,15 +46,15 @@ LEFT JOIN LATERAL (
         JOIN poll_option_odds price ON price.poll_id=opt.poll_id AND price.option_index=opt.option_index
 ) legacy ON true
 LEFT JOIN LATERAL (
-    SELECT COALESCE(m.finished_at, (SELECT min(s.settled_at) FROM match_poll p
-      JOIN match_settlement s ON s.poll_id=p.id WHERE p.match_id=m.id)) AS at
+    SELECT GREATEST(m.result_observed_at, COALESCE(m.finished_at, (SELECT min(s.settled_at) FROM match_poll p
+      JOIN match_settlement s ON s.poll_id=p.id WHERE p.match_id=m.id))) AS at
 ) availability ON true
 LEFT JOIN match_map_score ms ON ms.match_id=m.id
 WHERE g.code=$1 AND m.status='FINISHED' AND m.first_score IS NOT NULL
   AND availability.at>COALESCE(m.actual_started_at,m.scheduled_at)
   AND COALESCE(m.actual_started_at,m.scheduled_at)>=$2 AND availability.at<$3
 ORDER BY availability.at,m.id,ms.position`,
-		competition.GameCS2, from, until, oddsmodel.PrematchHorizon.Seconds(), includeMarket)
+		game, from, until, oddsmodel.PrematchHorizon.Seconds(), includeMarket, prediction.InternalOddsSourcePrefix+"%")
 	if err != nil {
 		return nil, err
 	}
@@ -64,9 +65,9 @@ ORDER BY availability.at,m.id,ms.position`,
 		var match oddsmodel.Match
 		var id, name string
 		var score competition.MatchScore
-		var marketAt *time.Time
+		var marketAt, mapAt *time.Time
 		if err := rows.Scan(&id, &match.First.Value, &match.Second.Value, &match.StartedAt, &match.AvailableAt, &match.Format.Kind,
-			&match.Format.Size, &match.Final.First, &match.Final.Second, &name, &score.First, &score.Second, &match.MarketPrices, &marketAt); err != nil {
+			&match.Format.Size, &match.Final.First, &match.Final.Second, &name, &score.First, &score.Second, &mapAt, &match.MarketPrices, &marketAt); err != nil {
 			return nil, err
 		}
 		if id != lastID {
@@ -78,7 +79,11 @@ ORDER BY availability.at,m.id,ms.position`,
 		}
 		if score.First != score.Second {
 			current := &history[len(history)-1]
-			current.Maps = append(current.Maps, oddsmodel.Map{Name: name, Winner: score.Outcome()})
+			played := oddsmodel.Map{Name: name, Winner: score.Outcome(), AvailableAt: current.AvailableAt}
+			if mapAt != nil && mapAt.After(played.AvailableAt) {
+				played.AvailableAt = *mapAt
+			}
+			current.Maps = append(current.Maps, played)
 		}
 	}
 	return history, rows.Err()

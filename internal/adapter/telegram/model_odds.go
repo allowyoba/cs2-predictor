@@ -16,7 +16,7 @@ type internalOddsEstimator interface {
 }
 
 func (g *PollGateway) internalOddsLine(ctx context.Context, poll prediction.Poll, match competition.Match, game competition.GameCode, locale common.LocaleCode) string {
-	if g.InternalOdds == nil || game != competition.GameCS2 {
+	if g.InternalOdds == nil || game != competition.GameCS2 || poll.Odds.IsInternal() {
 		return ""
 	}
 	prefs, ok := g.chats.(common.NotifySwitchboard)
@@ -44,4 +44,11 @@ func (g *PollGateway) internalOddsLine(ctx context.Context, poll prediction.Poll
 		labels = append(labels, fmt.Sprintf("%s %.2f", score, 1/p))
 	}
 	return g.texts.Get("odds.model_preview", locale, strings.Join(labels, " · "))
+}
+
+func oddsSourceLabel(texts *Texts, locale common.LocaleCode, odds *prediction.OddsSnapshot) string {
+	if odds.IsInternal() {
+		return texts.Get("odds.source.internal", locale)
+	}
+	return escapeHTML(odds.Bookmaker)
 }

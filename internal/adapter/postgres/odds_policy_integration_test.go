@@ -324,3 +324,86 @@ func TestAlreadyPublishedOddsAllowOneFinalMarketRefresh(t *testing.T) {
 		t.Fatalf("old quote reused for a late lock: %+v %v", locked, err)
 	}
 }
+
+func TestInternalOddsCutoverPreservesFrozenProviderPoll(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	catalog := pg.NewCompetitionRepository(pool)
+	clock := &oddsTestClock{now: time.Now().UTC().Add(2 * time.Hour).Truncate(time.Hour)}
+	start := clock.now.Add(2 * time.Hour)
+	match.ScheduledAt = &start
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 4; i++ {
+		past := match
+		past.ID = common.NewMatchID()
+		past.ExternalID = past.ID.Value.String()
+		pastStart := start.AddDate(0, 0, -i)
+		pastEnd := pastStart.Add(time.Hour)
+		past.ScheduledAt, past.FinishedAt = &pastStart, &pastEnd
+		past.Status = competition.MatchFinished
+		past.Score = &competition.MatchScore{First: 2, Second: 1}
+		if _, err := catalog.SaveMatch(ctx, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	legacy := pg.NewOddsRepository(pool)
+	legacy.Bookmaker = "legacy"
+	quote := &prediction.OddsSnapshot{FixtureID: "old", Bookmaker: legacy.Bookmaker, ObservedAt: clock.now,
+		FormatKind: match.Format.Kind, FormatSize: match.Format.Size,
+		Prices: map[string]int{"2:0": 250, "2:1": 350, "0:2": 450, "1:2": 550}}
+	if err := legacy.RecordOddsSearch(ctx, match, 3, quote, clock.now); err != nil {
+		t.Fatal(err)
+	}
+	polls := pg.NewPredictionRepository(pool)
+	service := prediction.NewService(polls, &oddsTestGateway{}, clock)
+	service.Odds = &app.OddsPreparation{Settings: legacy, Clock: clock}
+	policy := prediction.DefaultOddsPolicy()
+	policy.Enabled, policy.Mode = true, prediction.OddsWait
+	frozenChat := common.ChatID{Value: -883}
+	if err := legacy.SetOddsPolicy(ctx, frozenChat, policy); err != nil {
+		t.Fatal(err)
+	}
+	frozen, _, err := service.Ensure(ctx, match, frozenChat, nil)
+	if err != nil || frozen.Odds == nil {
+		t.Fatalf("legacy poll: %+v %v", frozen, err)
+	}
+
+	own := pg.NewOddsRepository(pool)
+	own.Bookmaker = app.InternalOddsSource
+	service.Odds = &app.OddsPreparation{Settings: own, Clock: clock}
+	activeChat := common.ChatID{Value: -884}
+	if _, err := pg.NewChatRepository(pool).Save(ctx, chat.Settings{ChatID: activeChat, Active: true, Timezone: "UTC"}); err != nil {
+		t.Fatal(err)
+	}
+	policy.Mode = prediction.OddsLate
+	if err := own.SetOddsPolicy(ctx, activeChat, policy); err != nil {
+		t.Fatal(err)
+	}
+	waiting, _, err := service.Ensure(ctx, match, activeChat, nil)
+	if err != nil || waiting.Odds != nil {
+		t.Fatalf("late poll published odds early: %+v %v", waiting, err)
+	}
+	lifecycle := &app.OddsLifecycle{Provider: app.NewInternalOdds(own, clock), Store: own, Catalog: catalog, Clock: clock,
+		Lock: pg.NewClusterLock(pool), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	lifecycle.Dispatch(ctx)
+	if locked, err := own.QuoteForLock(ctx, match); err != nil || locked != nil {
+		t.Fatalf("pre-lock quote accepted: %+v %v", locked, err)
+	}
+	clock.now = start.Add(-59 * time.Minute)
+	lifecycle.Dispatch(ctx)
+	ready, err := polls.FindPoll(ctx, waiting.ID)
+	if err != nil || ready == nil || !ready.Odds.IsInternal() || !ready.Odds.Matches(match.Format) ||
+		ready.Odds.TrainedBefore == nil || !ready.Odds.TrainedBefore.Equal(clock.now.Truncate(time.Hour)) {
+		t.Fatalf("missing internal snapshot after lock: %+v %v", ready, err)
+	}
+	old, err := polls.FindPoll(ctx, frozen.ID)
+	if err != nil || old == nil || old.Odds == nil || old.Odds.Bookmaker != legacy.Bookmaker || old.Odds.Prices["2:0"] != 250 {
+		t.Fatalf("frozen price changed: %+v %v", old, err)
+	}
+	var archive int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM match_market_quote_history WHERE match_id=$1", match.ID.Value).Scan(&archive); err != nil || archive != 1 {
+		t.Fatalf("external benchmark history contaminated: %d %v", archive, err)
+	}
+}
