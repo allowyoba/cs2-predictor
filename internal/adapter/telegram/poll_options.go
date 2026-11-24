@@ -37,20 +37,16 @@ func (g *PollGateway) pollOptionsForMatch(ctx context.Context, poll prediction.P
 			return err
 		}
 		zone, locale := settings.Timezone, settings.Locale
-		nativeURL := prefs[string(common.ChatPollMP4)]
-		if g.Cards != nil && match != nil && event != nil && !nativeURL {
+		if g.Cards != nil && match != nil && event != nil {
 			scene := matchcard.MatchScene(*match, *event, chat.ZoneOrDefault(zone), locale.Language() == "en", g.Cards.logo(ctx, match.FirstTeam.ID.Value.String()), g.Cards.logo(ctx, match.SecondTeam.ID.Value.String()))
 			return g.attachLocalPollMedia(ctx, payload, scene, motion)
 		}
 		kind := "photo"
-		if motion {
-			kind = "animation"
-		}
 		mediaURL, err := pollCardURL(g.MediaBaseURL, poll.MatchID, zone, locale, motion)
 		if err != nil {
 			return nil
 		}
-		if motion && !nativeURL {
+		if motion {
 			kind, mediaURL = g.attachPollGIF(ctx, payload, mediaURL)
 		}
 		payload["media"] = map[string]any{"type": kind, "media": mediaURL}

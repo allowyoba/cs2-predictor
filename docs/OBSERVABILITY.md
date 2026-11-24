@@ -133,6 +133,28 @@ The fresh subset includes only quotes observed from T−60 through T−15
 minutes. The full matched subset also includes earlier quotes.
 
 
+### Production comparison, November 2026
+
+The read-only audit through November 24 UTC covered 669 finished CS2 matches.
+The rating met its ten-map minimum for both teams in 125 matches and achieved
+exact-score log loss of 1.377 versus 1.412 for a uniform distribution. Only
+four test matches had comparable bookmaker prices, and none met the T−60 to
+T−15 freshness criterion. At audit time the quote history held 13 observations
+across nine matches.
+
+The chronological CatBoost experiment used 24 matches for training, 34 for
+calibration from October 15, and 67 for testing from November 1. On the same 67
+matches, CatBoost scored 1.438 exact-score log loss and 0.494 outcome Brier loss.
+The published rating scored 1.372 and 0.459 respectively. Lower is better for
+both metrics. On the four available market matches the rating scored 1.125
+exact-score log loss and the bookmaker scored 1.021 after margin removal.
+
+Keep the Go rating as the opt-in informational estimate. Reassess its coverage
+and compare it against fresh bookmaker snapshots on the same matches across
+more dates before using internal prices for scoring. Continue collecting
+timestamped match results and quotes independently of poll publications.
+
+
 ### Use a local OddsPapi archive
 
 For a backtest without connecting to the bot database, run:

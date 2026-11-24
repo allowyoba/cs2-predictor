@@ -17,7 +17,7 @@ type OddsLifecycleStore interface {
 	QuoteForLock(context.Context, competition.Match) (*prediction.OddsSnapshot, error)
 	OddsWork(context.Context, time.Time) ([]prediction.OddsWork, error)
 	RecordOddsSearch(context.Context, competition.Match, int, *prediction.OddsSnapshot, time.Time) error
-	PendingOddsPolls(context.Context) ([]prediction.Poll, error)
+	PendingOddsPolls(context.Context, time.Time) ([]prediction.Poll, error)
 	FinishOddsPoll(context.Context, prediction.Poll, competition.Match, *prediction.OddsSnapshot, time.Time) error
 }
 
@@ -74,13 +74,15 @@ func (s *OddsPreparation) preparePolicy(ctx context.Context, m competition.Match
 	if !ok {
 		return plan, nil
 	}
-	q, err := store.QuoteForMatch(ctx, m)
+	var q *prediction.OddsSnapshot
 	if policy.Mode == prediction.OddsLate {
 		if locked, ok := s.Settings.(interface {
 			QuoteForLock(context.Context, competition.Match) (*prediction.OddsSnapshot, error)
 		}); ok {
 			q, err = locked.QuoteForLock(ctx, m)
 		}
+	} else {
+		q, err = store.QuoteForMatch(ctx, m)
 	}
 	if err != nil {
 		return plan, err
@@ -117,7 +119,7 @@ func (s *OddsLifecycle) dispatch(ctx context.Context) error {
 	now := s.Clock.Now()
 	refreshErr := s.refresh(ctx, now)
 	publishErr := s.publishWaiting(ctx, now)
-	polls, err := s.Store.PendingOddsPolls(ctx)
+	polls, err := s.Store.PendingOddsPolls(ctx, now)
 	if err != nil {
 		return errors.Join(refreshErr, publishErr, err)
 	}
