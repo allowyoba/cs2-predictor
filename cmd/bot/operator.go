@@ -14,6 +14,7 @@ import (
 
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/app"
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/oddsmodel"
 	"cs2predictor/internal/platform/common"
 )
@@ -66,8 +67,15 @@ func replayEventRecap(ctx context.Context, completion *app.EventCompletionServic
 }
 
 func auditInternalOdds(ctx context.Context, odds *pg.OddsRepository, command string, args []string) error {
-	if len(args) != 2 {
-		return fmt.Errorf("usage: bot %s FROM UNTIL (YYYY-MM-DD UTC)", command)
+	if len(args) < 2 || len(args) > 3 {
+		return fmt.Errorf("usage: bot %s FROM UNTIL [CS2|DOTA2] (YYYY-MM-DD UTC)", command)
+	}
+	game := competition.GameCS2
+	if len(args) == 3 {
+		game = competition.GameCode(args[2])
+		if game != competition.GameCS2 && game != competition.GameDota2 {
+			return fmt.Errorf("unknown game %q", game)
+		}
 	}
 	from, err := time.Parse(time.DateOnly, args[0])
 	if err != nil {
@@ -80,12 +88,12 @@ func auditInternalOdds(ctx context.Context, odds *pg.OddsRepository, command str
 	if !until.After(from) || until.Sub(from) > 366*24*time.Hour || until.After(time.Now()) {
 		return fmt.Errorf("evaluation period must be historical and span at most 366 days")
 	}
-	history, err := odds.OddsModelHistory(ctx, oddsmodel.TrainingStart(from.Add(-oddsmodel.PrematchHorizon)), until, true)
+	history, err := odds.OddsModelHistory(ctx, game, oddsmodel.TrainingStart(oddsmodel.TrainingCutoff(from.Add(-oddsmodel.PrematchHorizon))), until, true)
 	if err != nil {
 		return err
 	}
 	if command == "export-odds-training" {
 		return oddsmodel.ExportTraining(os.Stdout, history, from)
 	}
-	return json.NewEncoder(os.Stdout).Encode(oddsmodel.Evaluate(history, from, 10))
+	return json.NewEncoder(os.Stdout).Encode(oddsmodel.Evaluate(history, from, oddsmodel.MinTeamMaps))
 }

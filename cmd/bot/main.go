@@ -19,7 +19,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"cs2predictor/internal/adapter/oddspapi"
 	"cs2predictor/internal/adapter/openrouter"
 	"cs2predictor/internal/adapter/pandascore"
 	pg "cs2predictor/internal/adapter/postgres"
@@ -115,7 +114,8 @@ func run() error {
 	})
 
 	oddsRepo := pg.NewOddsRepository(pool)
-	oddsRepo.Bookmaker = cfg.Enrichment.OddsBookmaker
+	oddsRepo.Bookmaker = app.InternalOddsSource
+	internalOdds := app.NewInternalOdds(oddsRepo, clock)
 	completion := app.NewEventCompletionService(catalog, subscriptions, chats, scoringRepo, scoringRepo, outbox, clock, runTx, log).
 		WithPersonalRecaps(chats).WithSwitches(chats)
 	completion.Odds = oddsRepo
@@ -198,7 +198,7 @@ func run() error {
 		pollEnrichment.H2H = enrichmentRepo
 	}
 	pollGateway := telegram.NewPollGateway(telegramClient, catalog, chats, texts, log, pollEnrichment)
-	pollGateway.InternalOdds = app.NewInternalOdds(oddsRepo, clock)
+	pollGateway.InternalOdds = internalOdds
 	pollGateway.MediaBaseURL = cfg.MiniAppURL
 	pollGateway.StreamRecorder = predictionsRepo
 	pollGateway.StreamsQueued = true
@@ -211,13 +211,7 @@ func run() error {
 	// --- domain services ---
 	predictionService := prediction.NewService(predictionsRepo, pollGateway, clock)
 	predictionService.Metrics = metrics
-	var oddsProvider prediction.OddsProvider
-	if cfg.Enrichment.OddsPAPIKey != "" {
-		oddsProvider = &oddspapi.Provider{Metrics: metrics, BaseURL: "https://api.oddspapi.io/v4", Key: cfg.Enrichment.OddsPAPIKey, Bookmaker: cfg.Enrichment.OddsBookmaker, Client: httpClient, Cache: oddsRepo, Clock: clock}
-		predictionService.Odds = &app.OddsPreparation{Clock: clock, Metrics: metrics, Settings: oddsRepo, Catalog: catalog, Log: log, Provider: oddsProvider}
-	} else {
-		predictionService.Odds = &app.OddsPreparation{Clock: clock, Metrics: metrics, Settings: oddsRepo, Catalog: catalog, Log: log}
-	}
+	predictionService.Odds = &app.OddsPreparation{Clock: clock, Metrics: metrics, Settings: oddsRepo}
 	scoringService := scoring.NewService(predictionsRepo, scoringRepo, clock)
 
 	// chatTitle names a chat in a message that lands outside it — a private
@@ -479,7 +473,7 @@ func run() error {
 		// Rosters change on a transfer, not on a tick, so this rides the
 		// slow watchdog cadence rather than the match sync's.
 		runBackground("roster-sync", cfg.WatchdogInterval, rosters.Dispatch)
-		oddsLifecycle := &app.OddsLifecycle{Predictions: predictionService, Store: oddsRepo, Catalog: catalog, Provider: oddsProvider, Lock: clusterLock, Clock: clock, Log: log}
+		oddsLifecycle := &app.OddsLifecycle{Predictions: predictionService, Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
 		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)

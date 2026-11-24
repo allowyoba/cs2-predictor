@@ -273,7 +273,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		description += "\n" + g.texts.Get("odds.disclosure."+string(poll.OddsMode), locale)
 	}
 	if poll.Odds != nil {
-		description += "\n" + g.texts.Get("odds.poll", locale, escapeHTML(poll.Odds.Bookmaker))
+		description += "\n" + g.texts.Get("odds.poll", locale, oddsSourceLabel(g.texts, locale, poll.Odds))
 		if !poll.Odds.ObservedAt.IsZero() {
 			description += "\n" + g.texts.Get("odds.asof", locale, poll.Odds.ObservedAt.UTC().Format("02.01 15:04 UTC"))
 		}

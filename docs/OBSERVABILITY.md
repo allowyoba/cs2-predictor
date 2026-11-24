@@ -99,15 +99,24 @@ Check the outbox for publication or a delivery failure before retrying.
 
 ## Evaluate internal odds
 
-The bot serves a map rating trained on completed CS2 series. Telegram and
-Mini App expose separate switches for provider odds and the internal model.
-The internal model is informational. Its published probability snapshot
-records the training cutoff and version in `poll_internal_odds_snapshot`.
+The production quote source is `map-rating-v2`. The bot trains a separate
+rating for CS2 and Dota 2 at the start of each UTC hour, using up to one year
+of completed results available strictly before that hour. Each team needs
+ten maps. The stored odds snapshot records the model version and training
+cutoff. The optional CS2 preview uses the same rating.
 
-Run a read-only baseline audit for a historical UTC interval. The command returns aggregate metrics and skips database migrations.
+Training tracks when results and map scores were observed or corrected.
+For historical results without observation timestamps, the audit uses the
+recorded finish time or first settlement as a proxy. The replay fits only
+on data available at the UTC hour containing T−15 minutes. Market prices
+are held out of the model and preserved as an external benchmark.
+
+Run a read-only audit for separate game and time slices. The command
+returns aggregate metrics and skips database migrations.
 
 ```sh
-bot audit-internal-odds 2026-01-01 2026-11-01
+bot audit-internal-odds 2026-09-01 2026-11-24 CS2
+bot audit-internal-odds 2026-09-01 2026-11-24 DOTA2
 ```
 
 For an offline CatBoost comparison, generate the training stream from an
@@ -120,10 +129,9 @@ python3 scripts/train-odds.py training.jsonl \
 ```
 
 The export includes a separate estimate of form from the previous 90 days.
-It computes each row's input features using results available before
-T−15 minutes. The script admits training and calibration labels only if they
+It computes each row's input features using the hourly cutoff from the audit. The script admits training and calibration labels only if they
 were available before the next period's cutoff. Market prices are held out of
-the features. Successful searches also keep prices in `match_market_quote_history` without requiring a Telegram poll. Review exact-score log loss, outcome Brier score and first-win
+the features. The external archive in `match_market_quote_history` is retained for comparison. Review exact-score log loss, outcome Brier score and first-win
 calibration on the full test period and the matched quotes subset. On that
 subset all three models are scored on the same matches. The report counts
 the cases in each comparison so missing markets are visible. It also reports
@@ -133,7 +141,7 @@ The fresh subset includes only quotes observed from T−60 through T−15
 minutes. The full matched subset also includes earlier quotes.
 
 
-### Production comparison, November 2026
+### Historical baseline and CatBoost comparison, November 2026
 
 The read-only audit through November 24 UTC covered 669 finished CS2 matches.
 The rating met its ten-map minimum for both teams in 125 matches and achieved
@@ -149,11 +157,17 @@ The published rating scored 1.372 and 0.459 respectively. Lower is better for
 both metrics. On the four available market matches the rating scored 1.125
 exact-score log loss and the bookmaker scored 1.021 after margin removal.
 
-Keep the Go rating as the opt-in informational estimate. Reassess its coverage
-and compare it against fresh bookmaker snapshots on the same matches across
-more dates before using internal prices for scoring. Continue collecting
-timestamped match results and quotes independently of poll publications.
+The migration evaluation reran the chronological audit with the hourly
+cutoff. On the predicted subset, lower log loss is better.
 
+| Game | Predicted / eligible | Exact-score log loss | Uniform log loss |
+| --- | ---: | ---: | ---: |
+| CS2 | 124 / 669 | 1.379 | 1.412 |
+| Dota 2 | 51 / 114 | 1.257 | 1.383 |
+
+The November CS2 slice had 66 predictions from 501 matches (1.376 vs
+1.411). The November Dota 2 slice contained one eligible match. The audit
+had no fresh external comparison for either game.
 
 ### Use a local OddsPapi archive
 

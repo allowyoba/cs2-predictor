@@ -51,7 +51,7 @@ func TestOddsModelHistoryPreservesResultAvailabilityAndMarketOrientation(t *test
 	}
 
 	for _, compareMarket := range []bool{false, true} {
-		history, err := repository.OddsModelHistory(ctx, start.Add(-time.Hour), finish.Add(time.Hour), compareMarket)
+		history, err := repository.OddsModelHistory(ctx, competition.GameCS2, start.Add(-time.Hour), finish.Add(time.Hour), compareMarket)
 		if err != nil || len(history) != 1 {
 			t.Fatalf("market=%v: history=%v err=%v", compareMarket, history, err)
 		}
@@ -80,7 +80,7 @@ func TestOddsModelHistoryPreservesResultAvailabilityAndMarketOrientation(t *test
 			t.Fatal(err)
 		}
 	}
-	history, err := repository.OddsModelHistory(ctx, start.Add(-time.Hour), finish.Add(time.Hour), true)
+	history, err := repository.OddsModelHistory(ctx, competition.GameCS2, start.Add(-time.Hour), finish.Add(time.Hour), true)
 	if err != nil || len(history) != 1 || history[0].MarketPrices["2:0"] != 400 || history[0].MarketObservedAt.Sub(start.Add(-30*time.Minute)).Abs() > time.Microsecond {
 		t.Fatalf("expected the most recent shared price before cutoff: %+v, %v", history, err)
 	}
