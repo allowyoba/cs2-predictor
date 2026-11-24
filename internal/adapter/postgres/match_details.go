@@ -21,9 +21,9 @@ func (r *CompetitionRepository) saveMapScores(ctx context.Context, m competition
  AND NOT EXISTS(SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS n(position integer) WHERE n.position=s.position)`, m.ID.Value, raw); err != nil {
 		return err
 	}
-	_, err = ex.Exec(ctx, `INSERT INTO match_map_score(match_id,position,name,first_score,second_score)
- SELECT $1,position,name,"first","second" FROM jsonb_to_recordset($2::jsonb) AS n(position integer,name text,"first" integer,"second" integer)
- ON CONFLICT(match_id,position) DO UPDATE SET name=excluded.name,first_score=excluded.first_score,second_score=excluded.second_score
+	_, err = ex.Exec(ctx, `INSERT INTO match_map_score(match_id,position,name,first_score,second_score,observed_at)
+ SELECT $1,position,name,"first","second",now() FROM jsonb_to_recordset($2::jsonb) AS n(position integer,name text,"first" integer,"second" integer)
+ ON CONFLICT(match_id,position) DO UPDATE SET name=excluded.name,first_score=excluded.first_score,second_score=excluded.second_score,observed_at=excluded.observed_at
  WHERE (match_map_score.name,match_map_score.first_score,match_map_score.second_score) IS DISTINCT FROM (excluded.name,excluded.first_score,excluded.second_score)`, m.ID.Value, raw)
 	return err
 }

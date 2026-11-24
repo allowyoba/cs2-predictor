@@ -707,14 +707,19 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 		}
 		if _, err := ex.Exec(ctx,
 			`INSERT INTO esport_match(id, event_id, stage_id, provider_id, external_id, status, series_kind, series_size,
-			    scheduled_at, actual_started_at, finished_at, first_score, second_score, version, created_at, updated_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1, now(), now())
+			    scheduled_at, actual_started_at, finished_at, first_score, second_score, version, created_at, updated_at, result_observed_at)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,now(),now(),CASE WHEN $6::varchar='FINISHED' AND $12::integer IS NOT NULL THEN now() END)
 			 ON CONFLICT (id) DO UPDATE SET event_id=excluded.event_id, stage_id=excluded.stage_id,
 			   provider_id=excluded.provider_id, external_id=excluded.external_id, status=excluded.status,
 			   series_kind=excluded.series_kind, series_size=excluded.series_size, scheduled_at=excluded.scheduled_at,
 			   actual_started_at=excluded.actual_started_at,
 			   finished_at=CASE WHEN excluded.status='FINISHED' THEN COALESCE(excluded.finished_at,esport_match.finished_at) END,
 			   first_score=excluded.first_score, second_score=excluded.second_score,
+			   result_observed_at=CASE
+			     WHEN excluded.status<>'FINISHED' OR excluded.first_score IS NULL THEN NULL
+			     WHEN (esport_match.status,esport_match.first_score,esport_match.second_score,esport_match.series_kind,esport_match.series_size)
+			       IS DISTINCT FROM (excluded.status,excluded.first_score,excluded.second_score,excluded.series_kind,excluded.series_size) THEN now()
+			     ELSE esport_match.result_observed_at END,
 			   version=esport_match.version+1, updated_at=now()
  WHERE (esport_match.event_id,esport_match.stage_id,esport_match.provider_id,esport_match.external_id,
         esport_match.status,esport_match.series_kind,esport_match.series_size,esport_match.scheduled_at,

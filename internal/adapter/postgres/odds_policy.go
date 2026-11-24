@@ -72,7 +72,7 @@ func (r *OddsRepository) OddsWork(ctx context.Context, now time.Time) ([]predict
  WHERE m.status='NOT_STARTED' AND (m.actual_started_at IS NULL OR m.actual_started_at>$1) AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '24 hours'
  AND (EXISTS(SELECT 1 FROM match_poll p JOIN poll_odds_policy op ON op.poll_id=p.id JOIN telegram_chat c ON c.id=p.chat_id WHERE p.match_id=m.id AND p.status='OPEN' AND op.state='WAITING' AND c.active)
  OR EXISTS(SELECT 1 FROM event_subscription s JOIN chat_odds_setting os ON os.chat_id=s.chat_id JOIN telegram_chat c ON c.id=s.chat_id LEFT JOIN event_odds_mode eom ON eom.chat_id=s.chat_id AND eom.event_id=s.event_id WHERE s.event_id=m.event_id AND s.active AND c.active AND COALESCE(eom.enabled,os.enabled) AND NOT EXISTS(SELECT 1 FROM match_poll p WHERE p.match_id=m.id AND p.chat_id=s.chat_id))
- OR (m.scheduled_at>$1::timestamptz+interval '15 minutes' AND m.scheduled_at<=$1::timestamptz+interval '35 minutes'
+ OR ($2 NOT LIKE $3 AND m.scheduled_at>$1::timestamptz+interval '15 minutes' AND m.scheduled_at<=$1::timestamptz+interval '35 minutes'
      AND EXISTS(SELECT 1 FROM match_poll p JOIN poll_odds_policy op ON op.poll_id=p.id
        JOIN telegram_chat c ON c.id=p.chat_id
        WHERE p.match_id=m.id AND p.status='OPEN' AND op.state='READY' AND c.active))
@@ -80,7 +80,7 @@ func (r *OddsRepository) OddsWork(ctx context.Context, now time.Time) ([]predict
  ) SELECT c.id,c.search_window,c.late FROM candidates c LEFT JOIN match_odds_search s ON s.match_id=c.id
  WHERE s.match_id IS NULL OR ($2<>'' AND s.bookmaker<>$2) OR s.first_team_id<>c.first_team OR s.second_team_id<>c.second_team OR s.series_kind<>c.series_kind OR s.series_size<>c.series_size OR s.scheduled_at<>c.scheduled_at
  OR (s.search_window<c.search_window AND (s.quote IS NULL OR (c.search_window=4 AND
-      (c.late OR c.scheduled_at<=$1::timestamptz+interval '35 minutes')))) ORDER BY c.scheduled_at LIMIT 64`, now, r.Bookmaker)
+      (c.late OR c.scheduled_at<=$1::timestamptz+interval '35 minutes')))) ORDER BY c.scheduled_at LIMIT 64`, now, r.Bookmaker, prediction.InternalOddsSourcePrefix+"%")
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func (r *OddsRepository) RecordOddsSearch(ctx context.Context, m competition.Mat
  AND match_odds_search.series_kind=excluded.series_kind AND match_odds_search.series_size=excluded.series_size
  AND match_odds_search.scheduled_at=excluded.scheduled_at AND match_odds_search.bookmaker=excluded.bookmaker
  THEN match_odds_search.quote ELSE excluded.quote END,checked_at=excluded.checked_at,bookmaker=excluded.bookmaker`, m.ID.Value, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, m.Format.Kind, m.Format.Size, m.ScheduledAt, window, raw, now, r.Bookmaker)
-		if err != nil || q == nil || q.ObservedAt.IsZero() || !q.ObservedAt.Before(*m.ScheduledAt) || !q.Matches(m.Format) {
+		if err != nil || q == nil || q.IsInternal() || q.ObservedAt.IsZero() || !q.ObservedAt.Before(*m.ScheduledAt) || !q.Matches(m.Format) {
 			return err
 		}
 		_, err = ex.Exec(txCtx, `INSERT INTO match_market_quote_history

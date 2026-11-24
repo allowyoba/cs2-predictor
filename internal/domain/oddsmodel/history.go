@@ -12,17 +12,23 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-const Version = "map-rating-v1"
+const Version = "map-rating-v2"
 
 const PrematchHorizon = 15 * time.Minute
+const MinTeamMaps = 10
+
+func TrainingCutoff(at time.Time) time.Time {
+	return at.UTC().Truncate(time.Hour)
+}
 
 func TrainingStart(cutoff time.Time) time.Time {
 	return cutoff.UTC().AddDate(-1, 0, 0)
 }
 
 type Map struct {
-	Name   string
-	Winner competition.Outcome
+	Name        string
+	Winner      competition.Outcome
+	AvailableAt time.Time
 }
 
 type Match struct {
@@ -71,7 +77,7 @@ func trainSorted(history []Match, cutoff time.Time) model {
 			break
 		}
 		if !result.StartedAt.Before(from) && result.AvailableAt.After(result.StartedAt) && validResult(result) {
-			m.learn(result)
+			m.learn(result, cutoff)
 			if !result.StartedAt.Before(recentFrom) {
 				updateSeries(m.recent, result.First, result.Second, result.Final)
 			}
@@ -137,12 +143,18 @@ func replayPrematch(history []Match, since time.Time, visit func(Match, model)) 
 	byAvailability := append([]Match(nil), history...)
 	sort.SliceStable(byStart, func(i, j int) bool { return byStart[i].StartedAt.Before(byStart[j].StartedAt) })
 	sort.SliceStable(byAvailability, func(i, j int) bool { return byAvailability[i].AvailableAt.Before(byAvailability[j].AvailableAt) })
+	var previousCutoff time.Time
+	var rating model
 	for _, match := range byStart {
 		if match.StartedAt.Before(since) || !match.AvailableAt.After(match.StartedAt) || !validResult(match) {
 			continue
 		}
-		cutoff := match.StartedAt.Add(-PrematchHorizon)
-		visit(match, trainSorted(byAvailability, cutoff))
+		cutoff := TrainingCutoff(match.StartedAt.Add(-PrematchHorizon))
+		if !cutoff.Equal(previousCutoff) {
+			rating = trainSorted(byAvailability, cutoff)
+			previousCutoff = cutoff
+		}
+		visit(match, rating)
 	}
 }
 
@@ -158,9 +170,9 @@ func validResult(match Match) bool {
 	return false
 }
 
-func (m model) learn(match Match) {
+func (m model) learn(match Match, cutoff time.Time) {
 	for _, result := range match.Maps {
-		if result.Winner != competition.OutcomeFirst && result.Winner != competition.OutcomeSecond {
+		if !result.AvailableAt.Before(cutoff) || (result.Winner != competition.OutcomeFirst && result.Winner != competition.OutcomeSecond) {
 			continue
 		}
 		actual := 0.0
