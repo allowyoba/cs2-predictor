@@ -119,6 +119,7 @@ func run() error {
 	completion := app.NewEventCompletionService(catalog, subscriptions, chats, scoringRepo, scoringRepo, outbox, clock, runTx, log).
 		WithPersonalRecaps(chats).WithSwitches(chats)
 	completion.Odds = oddsRepo
+	completion.MajorFinal = chats
 	completion.PollAudience = predictionsRepo
 	if len(os.Args) > 1 {
 		return replayEventRecap(ctx, completion, os.Args[1:])
@@ -233,6 +234,7 @@ func run() error {
 			Gate: app.NotifyGate{Switches: chats}, Clock: clock, Log: log,
 		})
 	settlement.Metrics = metrics
+	settlement.MajorFinal = chats
 	completion.Metrics = metrics
 	completion.Milestones = &app.MilestoneService{Milestones: milestoneRepo, Outbox: outbox, Gate: app.NotifyGate{Switches: chats}, Clock: clock, Log: log}
 	rosterRepo := pg.NewRosterRepository(pool)

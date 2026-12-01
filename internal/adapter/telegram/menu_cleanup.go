@@ -12,15 +12,17 @@ import (
 )
 
 func (h *UpdateHandler) trackMenu(ctx context.Context, chatID common.ChatID, raw json.RawMessage, keyboard *InlineKeyboard) {
-	if surfaceFrom(ctx) != nil || h.MenuMessages == nil || chatID.Value >= 0 || keyboard == nil {
+	if surfaceFrom(ctx) != nil || h.MenuMessages == nil || chatID.Value == 0 || keyboard == nil {
 		return
 	}
 	var message Message
-	if json.Unmarshal(raw, &message) != nil || message.MessageID == 0 {
+	if json.Unmarshal(raw, &message) != nil || message.MessageID <= 0 {
 		return
 	}
 	locale := common.LocaleRU
-	if settings, err := h.Chats.Find(ctx, chatID); err == nil && settings != nil {
+	if chatID.Value > 0 {
+		locale = h.userLocale(ctx, common.UserID(chatID))
+	} else if settings, err := h.Chats.Find(ctx, chatID); err == nil && settings != nil {
 		locale = settings.Locale
 	}
 	if err := h.MenuMessages.TrackMenu(ctx, chat.MenuMessage{ChatID: chatID, MessageID: message.MessageID, Locale: locale, LastActivity: h.Clock.Now(), CreatedAt: h.Clock.Now()}); err != nil {
@@ -29,7 +31,7 @@ func (h *UpdateHandler) trackMenu(ctx context.Context, chatID common.ChatID, raw
 }
 
 func (h *UpdateHandler) touchMenu(ctx context.Context, chatID common.ChatID, messageID int64) {
-	if surfaceFrom(ctx) != nil || h.MenuMessages == nil || chatID.Value >= 0 {
+	if surfaceFrom(ctx) != nil || h.MenuMessages == nil || chatID.Value == 0 {
 		return
 	}
 	if err := h.MenuMessages.TouchMenu(ctx, chatID, messageID, h.Clock.Now()); err != nil {

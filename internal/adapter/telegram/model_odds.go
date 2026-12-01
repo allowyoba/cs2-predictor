@@ -52,3 +52,18 @@ func oddsSourceLabel(texts *Texts, locale common.LocaleCode, odds *prediction.Od
 	}
 	return escapeHTML(odds.Bookmaker)
 }
+
+func (g *PollGateway) showOddsDisclosure(ctx context.Context, poll prediction.Poll) bool {
+	if poll.OddsMode != prediction.OddsInfo {
+		return poll.OddsMode != ""
+	}
+	prefs, ok := g.chats.(common.NotifySwitchboard)
+	if !ok {
+		return false
+	}
+	on, err := prefs.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatOddsInfo))
+	if err != nil {
+		loggerFrom(ctx, g.log).Warn("informational odds preference unavailable", "chat", poll.ChatID.Value, "error", err)
+	}
+	return err == nil && on
+}

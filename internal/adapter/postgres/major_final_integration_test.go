@@ -1,0 +1,161 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	pg "cs2predictor/internal/adapter/postgres"
+	"cs2predictor/internal/app"
+	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/prediction"
+	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/platform/common"
+)
+
+func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	chats := pg.NewChatRepository(pool)
+	catalog := pg.NewCompetitionRepository(pool)
+	predictions := pg.NewPredictionRepository(pool)
+	scores := pg.NewScoringRepository(pool)
+	settlements := pg.NewSettlementRepository(pool)
+	chatID := common.ChatID{Value: -83008}
+	if _, err := chats.Save(ctx, chat.Settings{ChatID: chatID, Title: "Major chat", Locale: common.LocaleEN, Timezone: "UTC", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	event, err := catalog.SaveEvent(ctx, competition.Event{
+		ID: common.NewEventID(), ExternalID: "final-scope-event", Name: "Test Major",
+		Game: competition.GameCS2, Provider: "PANDASCORE", Status: competition.EventFinished,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if on, err := chats.MajorFinalEnabled(ctx, chatID, event.ID); err != nil || on {
+		t.Fatalf("default option = %t, %v", on, err)
+	}
+	if err := chats.SetMajorFinalEnabled(ctx, chatID, event.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := chats.MajorFinalEnabled(ctx, common.ChatID{Value: -83009}, event.ID); err != nil || on {
+		t.Fatalf("another chat option = %t, %v", on, err)
+	}
+
+	now := time.Now().UTC()
+	player := common.UserID{Value: 83008}
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	var options []prediction.Option
+	for i, score := range format.PossibleScores() {
+		options = append(options, prediction.Option{Index: i, Score: score})
+	}
+	var last common.PollID
+	for i, stage := range []string{"Stage 1", "Stage 2", "Stage 3", "Playoffs"} {
+		key := fmt.Sprintf("final-scope-%d", i)
+		match, err := catalog.SaveMatch(ctx, competition.Match{
+			ID: common.NewMatchID(), EventID: event.ID, ExternalID: key, Stage: &stage, StageExternalID: &key,
+			FirstTeam:   &competition.Team{ID: common.NewTeamID(), Name: "A", ExternalID: key + "-a"},
+			SecondTeam:  &competition.Team{ID: common.NewTeamID(), Name: "B", ExternalID: key + "-b"},
+			ScheduledAt: &now, Status: competition.MatchFinished, Format: format, Score: &competition.MatchScore{First: 2},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		poll, err := predictions.SavePoll(ctx, prediction.Poll{
+			ID: common.NewPollID(), ChatID: chatID, MatchID: match.ID, Options: options,
+			Status: prediction.PollClosed, ClosesAt: now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := predictions.SaveVote(ctx, prediction.Vote{PollID: poll.ID, UserID: player, OptionIndex: 0, DisplayName: "Player", VotedAt: now.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := scores.ReplaceAwards(ctx, poll.ID, []scoring.Award{{PollID: poll.ID, UserID: player, Points: i + 1, Kind: scoring.AwardExactScore, AwardedAt: now}}); err != nil {
+			t.Fatal(err)
+		}
+		last = poll.ID
+		if stage != "Playoffs" {
+			if err := settlements.MarkSettled(ctx, poll.ID, "settled", now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	checkBoard := func(period scoring.StatsPeriod, points, count int) {
+		t.Helper()
+		rows, err := scores.Leaderboard(ctx, chatID, period)
+		if err != nil || len(rows) != 1 || rows[0].Points != points || rows[0].Predictions != count {
+			t.Fatalf("board points=%d predictions=%d: %+v, %v", points, count, rows, err)
+		}
+	}
+	checkBoard(scoring.ForEvent(event.ID), 10, 4)
+	checkBoard(scoring.ForMajorFinal(event.ID), 3, 1)
+	if ready, err := chats.MajorFinalReady(ctx, chatID, event.ID); err != nil || ready {
+		t.Fatalf("settlement pending: ready=%t, %v", ready, err)
+	}
+	blockers, err := chats.MajorFinalBlockers(ctx, chatID, event.ID)
+	if err != nil || len(blockers) != 1 || blockers[0].Stage != "Playoffs" || blockers[0].Unmapped {
+		t.Fatalf("missing playoff diagnostic: %+v, %v", blockers, err)
+	}
+	outbox := pg.NewOutbox(pool)
+	completion := app.NewEventCompletionService(catalog, pg.NewSubscriptionRepository(pool), chats, scores, nil, outbox,
+		common.FixedClock(now), func(ctx context.Context, work func(context.Context) error) error {
+			return pg.RunInTx(ctx, pool, work)
+		}, nil).WithSwitches(chats)
+	completion.MajorFinal = chats
+	completion.PollAudience = predictions
+	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(common.ChatNotifyEventFinished), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := completion.Complete(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	if awards, err := chats.FinalMVPs(ctx, player); err != nil || len(awards) != 0 {
+		t.Fatalf("award before all polls were settled: %+v, %v", awards, err)
+	}
+	if err := settlements.MarkSettled(ctx, last, "settled", now); err != nil {
+		t.Fatal(err)
+	}
+	checkBoard(scoring.ForMajorFinal(event.ID), 7, 2)
+	if ready, err := chats.MajorFinalReady(ctx, chatID, event.ID); err != nil || !ready {
+		t.Fatalf("all settled: ready=%t, %v", ready, err)
+	}
+	for range 2 {
+		if err := completion.Complete(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if awards, err := chats.FinalMVPs(ctx, player); err != nil || len(awards) != 1 || awards[0].EventName != event.Name {
+		t.Fatalf("duplicate or missing award: %+v, %v", awards, err)
+	}
+	raw, err := outbox.EventRecap(ctx, event.ID, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recap common.EventFinishedNotification
+	if err := json.Unmarshal(raw, &recap); err != nil || len(recap.FinalMVPs) != 1 || recap.FinalMVPs[0].Points != 7 {
+		t.Fatalf("final recap: %+v, %v", recap, err)
+	}
+	var recapCount int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM outbox_event WHERE aggregate_id=$1 AND event_type='telegram.event-finished'", event.ID.Value.String()).Scan(&recapCount); err != nil || recapCount != 1 {
+		t.Fatalf("recap count: %d, %v", recapCount, err)
+	}
+	if err := scores.ReplaceAwards(ctx, last, []scoring.Award{{PollID: last, UserID: player, Points: 2, Kind: scoring.AwardExactScore, AwardedAt: now}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := completion.Complete(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = outbox.EventRecap(ctx, event.ID, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &recap); err != nil || len(recap.FinalMVPs) != 1 || recap.FinalMVPs[0].Points != 5 {
+		t.Fatalf("corrected final recap: %+v, %v", recap, err)
+	}
+}

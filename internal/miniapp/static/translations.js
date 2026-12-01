@@ -26,7 +26,7 @@ window.PredictorMessages = {
 "ui.odds_mode_WAIT":"1 · Сначала коэффициенты",
 "ui.odds_help_WAIT":"Коэффициенты зафиксированы при публикации. Если линии нет за 3 часа до матча, опрос использует обычные очки.",
 "ui.odds_mode_INFO":"2 · Справочно после опроса",
-"ui.odds_help_INFO":"Коэффициенты появятся отдельным сообщением и служат только справкой. Подсчёт — обычные очки.",
+"ui.odds_help_INFO":"Справочные коэффициенты публикуются отдельным сообщением, если включены в настройках опросов. Подсчёт — обычные очки.",
 "ui.odds_mode_LATE":"3 · Фиксация за час до матча",
 "ui.odds_help_LATE":"Коэффициенты фиксируются за 1 час до матча для всех прогнозов одинаково. Если полного набора нет, действует обычный подсчёт.",
 "ui.odds_mode_SEPARATE":"4 · Отдельный конкурс",
@@ -74,6 +74,7 @@ window.PredictorMessages = {
  "ui.notify_hint_standings":"Дайджесты, достижения прогнозистов и опрос об игроке года.",
  "ui.notify_hint_appearance":"Карточки результатов и наград, движение рейтинга. Вид карточки опроса выбирается в разделе «Опросы».",
  "ui.notify_hint_experimental":"Интерактивные сообщения и анимация по ссылке требуют поддержки клиента. По умолчанию выключены. GIF прикрепляется к самому опросу.",
+ "ui.odds_info":"Справочные коэффициенты и пояснение в опросе",
  "ui.odds_missing":"Нет коэффициентов к сроку",
 
  "ui.widget_settings":"Карточки и анимации",
@@ -510,7 +511,7 @@ window.PredictorMessages = {
 "ui.odds_mode_WAIT":"1 · Wait for odds",
 "ui.odds_help_WAIT":"Odds are locked at publication. Without odds three hours before start, standard scoring applies.",
 "ui.odds_mode_INFO":"2 · Informational odds later",
-"ui.odds_help_INFO":"Odds will be posted separately for reference. Standard points apply.",
+"ui.odds_help_INFO":"Informational odds are posted separately if enabled in poll settings. Standard points apply.",
 "ui.odds_mode_LATE":"3 · Lock odds one hour before start",
 "ui.odds_help_LATE":"Odds lock one hour before start and apply equally to all predictions. Without a complete market, standard scoring applies.",
 "ui.odds_mode_SEPARATE":"4 · Separate contest",
@@ -558,6 +559,7 @@ window.PredictorMessages = {
  "ui.notify_hint_standings":"Digests, prediction milestones and the player of the year election.",
  "ui.notify_hint_appearance":"Result and award cards, ranking movement. Choose poll card appearance in Polls.",
  "ui.notify_hint_experimental":"Interactive messages and URL animation require client support and default to off. GIF is attached to the poll itself.",
+ "ui.odds_info":"Informational odds and poll disclosure",
  "ui.odds_missing":"Odds unavailable at deadline",
 
  "ui.widget_settings":"Cards and animations",

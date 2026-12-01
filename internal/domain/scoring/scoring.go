@@ -46,11 +46,12 @@ const (
 )
 
 type StatsPeriod struct {
-	Kind    PeriodKind
-	Year    int            // PeriodYear
-	Month   time.Month     // PeriodMonth (with Year)
-	EventID common.EventID // PeriodEvent
-	Day     time.Time      // PeriodDay (date components only)
+	MajorFinal bool
+	Kind       PeriodKind
+	Year       int            // PeriodYear
+	Month      time.Month     // PeriodMonth (with Year)
+	EventID    common.EventID // PeriodEvent
+	Day        time.Time      // PeriodDay (date components only)
 	// Game narrows every figure to one game's matches; empty means all of
 	// them, which is what a chat following a single game always sees. A
 	// chat following two games is really keeping two different contests at

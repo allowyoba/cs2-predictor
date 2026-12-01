@@ -19,7 +19,7 @@ func PreferenceCategory(scope NotifyScope, kind string) string {
 }
 func chatPreferenceCategory(kind ChatNotificationKind) string {
 	switch kind {
-	case ChatPinPolls, ChatHidePollResults, ChatPollMedia, ChatOddsMissing:
+	case ChatPinPolls, ChatHidePollResults, ChatPollMedia, ChatOddsInfo, ChatOddsMissing:
 		return "polls"
 	case ChatAIParticipant:
 		return "ai"

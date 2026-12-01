@@ -175,8 +175,12 @@ func (h *UpdateHandler) personalStats(ctx context.Context, target replyTarget, s
 	if err != nil {
 		return err
 	}
+	final, err := h.majorFinalEnabled(ctx, settings.ChatID, eventID)
+	if err != nil {
+		return err
+	}
 	text := extra
-	if policy.ShowStandard() {
+	if policy.ShowStandard() || final {
 		standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForEvent(eventID))
 		if err != nil {
 			return err
@@ -195,7 +199,19 @@ func (h *UpdateHandler) personalStats(ctx context.Context, target replyTarget, s
 	if text == "" {
 		text = h.Texts.Get("stats.empty", settings.Locale)
 	}
-	return h.respond(ctx, target, managedScreenContext(target, settings, text), h.statsExit(settings.Locale, "stats:events"))
+	if final {
+		line, err := h.personalMajorFinalLine(ctx, settings, eventID, from.ID)
+		if err != nil {
+			return err
+		}
+		text = bold(h.Texts.Get("major.all", settings.Locale)) + "\n" + text
+		text += "\n\n" + bold(h.Texts.Get("major.final", settings.Locale)) + "\n" + line
+	}
+	back := "stats:events"
+	if target.chatID.Value > 0 && callbackScopeFrom(ctx).chatID == nil {
+		back = "pstats:results"
+	}
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), h.statsExit(settings.Locale, back))
 }
 
 // leaderboardRows uses a compact list: space-padded tables don't align reliably across
@@ -526,6 +542,15 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 	kb := h.leaderboardKeyboard(settings, period, backData, page, totalPages, order, minSample, filtersOpen, viewerPage)
 	if policy.ShowOdds() && h.Odds != nil {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{button(h.Texts.Get("odds.full", settings.Locale), oddsPeriodCallback(period, 0))})
+	}
+	if period.Kind == scoring.PeriodEvent {
+		on, err := h.majorFinalEnabled(ctx, settings.ChatID, period.EventID)
+		if err != nil {
+			return err
+		}
+		if on {
+			kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{button(h.Texts.Get("major.final", settings.Locale), majorFinalCallback(period.EventID, 0))})
+		}
 	}
 	return h.respond(richContext(ctx, blocks), target, text, kb)
 }

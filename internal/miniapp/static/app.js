@@ -2349,6 +2349,7 @@
     get hide_poll_results() { return t('ui.hide_poll_results'); },
     get model_odds() { return t('ui.model_odds'); },
     get ai_participant() { return t('ui.ai_participant'); },
+    get odds_info() { return t('ui.odds_info'); },
     get odds_missing() { return t('ui.odds_missing'); },
     get poll_media() { return t('ui.poll_media'); },
  get widgets() { return t('ui.widgets'); },
