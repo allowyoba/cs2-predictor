@@ -126,6 +126,10 @@ func run(ctx context.Context, pool *pgxpool.Pool, apply bool, log *slog.Logger) 
 	settlement := app.NewResultSettlementService(predictionsRepo, scoringRepo, settlementRepo, scoringService, outbox, clock, runTx)
 	completion := app.NewEventCompletionService(catalog, subscriptions, chats, scoringRepo, scoringRepo, outbox, clock, runTx, log)
 
+	settlement.MajorFinal = chats
+	completion.MajorFinal = chats
+	completion.PollAudience = predictionsRepo
+
 	touchedEvents := map[common.EventID]competition.Event{}
 
 	for _, am := range affectedMatches {

@@ -36,15 +36,11 @@ func (h *UpdateHandler) achievementsView(ctx context.Context, target replyTarget
 	}
 
 	lines := []string{bold(h.Texts.Get("achievements.title", locale))}
-	if h.Elections != nil {
-		awards, err := h.Elections.Awards(ctx, userID.Value)
-		if err != nil {
-			return err
-		}
-		for _, award := range awards {
-			lines = append(lines, h.Texts.Get("election.award", locale, award.Year, escapeHTML(award.ChatTitle)))
-		}
+	finalAwards, err := h.eventAchievementLines(ctx, userID, locale)
+	if err != nil {
+		return err
 	}
+	lines = append(lines, finalAwards...)
 	if personal, ok := h.Scoring.(scoring.PersonalRepository); ok {
 		stats, err := personal.UserStats(ctx, userID, scoring.AllTime())
 		if err != nil {
@@ -113,4 +109,22 @@ func milestoneLadder(texts *Texts, locale common.LocaleCode, total int, reached 
 		}
 	}
 	return strings.Join(rungs, "\n")
+}
+
+func (h *UpdateHandler) eventAchievementLines(ctx context.Context, userID common.UserID, locale common.LocaleCode) ([]string, error) {
+	lines, err := h.finalMVPAchievementLines(ctx, userID, locale)
+	if err != nil {
+		return nil, err
+	}
+	if h.Elections != nil {
+		awards, err := h.Elections.Awards(ctx, userID.Value)
+		if err != nil {
+			return nil, err
+		}
+		for _, award := range awards {
+			lines = append(lines, h.Texts.Get("election.award", locale, award.Year, escapeHTML(award.ChatTitle)))
+		}
+	}
+
+	return lines, nil
 }

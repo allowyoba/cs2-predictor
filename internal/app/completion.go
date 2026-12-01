@@ -26,6 +26,7 @@ type eventRecapStore interface {
 // EventCompletionService awards medals and prepares a recap for finished tournaments.
 type EventCompletionService struct {
 	Milestones   *MilestoneService
+	MajorFinal   scoring.MajorFinalStore
 	Metrics      *Metrics
 	PollAudience interface {
 		PolledChats(context.Context, common.EventID) ([]common.ChatID, error)
@@ -161,6 +162,17 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 			return err
 		}
 
+		final, pending, err := s.finalCompletionBoard(txCtx, event, chatID)
+		if err != nil {
+			return err
+		}
+		if pending {
+			return nil
+		}
+		if final != nil {
+			hash = standingsDigest(hash + ":" + completionHash(final))
+		}
+
 		existing, ok, err := s.scoringRepo.EventCompletionHash(txCtx, chatID, event.ID)
 		if err != nil {
 			return err
@@ -168,6 +180,12 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 		if ok && completionHashMatches(existing, hash) {
 			result = "unchanged"
 			return nil // idempotency guard: nothing changed since last completion pass (also the path a racer takes after waiting out the lock above)
+		}
+
+		if final != nil {
+			if err := s.MajorFinal.ReplaceFinalMVPs(txCtx, chatID, event.ID, finalMVPs(final)); err != nil {
+				return err
+			}
 		}
 
 		// A chat that never voted on this tournament has no result to be
@@ -186,23 +204,28 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 			return err
 		}
 
-		payload, awards, err := s.chatRecap(txCtx, event, chatID, standings, oddsStandings)
-		if err != nil {
-			return err
-		}
-		if err := s.enqueueChatRecap(txCtx, event, chatID, payload); err != nil {
-			return err
-		}
-		s.fanOutPersonalRecaps(txCtx, event, chatID, standings, awards)
-
-		if err := s.scoringRepo.MarkEventCompleted(txCtx, chatID, event.ID, hash, s.clock.Now()); err != nil {
-			return err
-		}
-		if store, ok := s.outbox.(eventRecapStore); ok {
-			return store.SaveEventRecap(txCtx, event.ID, chatID, payload)
-		}
-		return nil
+		return s.saveCompletionRecap(txCtx, event, chatID, standings, oddsStandings, final, hash)
 	})
+}
+
+func (s *EventCompletionService) saveCompletionRecap(txCtx context.Context, event competition.Event, chatID common.ChatID,
+	standings, oddsStandings, final []scoring.UserStanding, hash string) error {
+	payload, awards, err := s.chatRecap(txCtx, event, chatID, standings, oddsStandings, final)
+	if err != nil {
+		return err
+	}
+	if err := s.enqueueChatRecap(txCtx, event, chatID, payload); err != nil {
+		return err
+	}
+	s.fanOutPersonalRecaps(txCtx, event, chatID, standings, awards)
+
+	if err := s.scoringRepo.MarkEventCompleted(txCtx, chatID, event.ID, hash, s.clock.Now()); err != nil {
+		return err
+	}
+	if store, ok := s.outbox.(eventRecapStore); ok {
+		return store.SaveEventRecap(txCtx, event.ID, chatID, payload)
+	}
+	return nil
 }
 
 // ReplayChatRecap queues a saved recap once for each event, chat and operation.
@@ -242,7 +265,7 @@ func (s *EventCompletionService) ReplayChatRecap(ctx context.Context, eventID co
 }
 
 func (s *EventCompletionService) chatRecap(txCtx context.Context, event competition.Event, chatID common.ChatID,
-	standings, oddsStandings []scoring.UserStanding) ([]byte, []common.EventAwardNotification, error) {
+	standings, oddsStandings, final []scoring.UserStanding) ([]byte, []common.EventAwardNotification, error) {
 	topicID, err := s.completionTopic(txCtx, chatID, event.ID)
 	if err != nil {
 		return nil, nil, err
@@ -261,7 +284,13 @@ func (s *EventCompletionService) chatRecap(txCtx context.Context, event competit
 	notification := common.EventFinishedNotification{
 		ChatID: chatID.Value, TopicID: topicID, EventName: event.Name, MedalsVerified: true,
 		Standings: notificationStandings, Awards: awards,
-		OddsStandings: oddsNotifications(oddsStandings),
+		OddsStandings:  oddsNotifications(oddsStandings),
+		FinalStandings: resultStandings(final, standingsByUser(final), nil, nil),
+	}
+	for _, row := range notification.FinalStandings {
+		if row.Rank == 1 && row.Points > 0 {
+			notification.FinalMVPs = append(notification.FinalMVPs, row)
+		}
 	}
 	payload, err := json.Marshal(notification)
 	return payload, awards, err

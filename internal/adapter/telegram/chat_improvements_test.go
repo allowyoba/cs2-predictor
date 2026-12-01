@@ -57,7 +57,7 @@ func TestMenuCleanupDeletesWithinWindowAndClosesAfterDowntime(t *testing.T) {
 	}
 }
 
-func TestMenuTrackingExcludesDMsAndMessagesWithoutMenus(t *testing.T) {
+func TestMenuTrackingIncludesPrivateMenusAndExcludesMessagesWithoutMenus(t *testing.T) {
 	server, _ := newRecordingServer(t)
 	defer server.Close()
 	h, chats := newTestHandler(t, server)
@@ -74,7 +74,7 @@ func TestMenuTrackingExcludesDMsAndMessagesWithoutMenus(t *testing.T) {
 	if err := h.send(context.Background(), settings.ChatID, "Notice", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(store.tracked) != 1 || store.tracked[0].ChatID != settings.ChatID {
+	if len(store.tracked) != 2 || store.tracked[0].ChatID != settings.ChatID || store.tracked[1].ChatID.Value != 7 {
 		t.Fatalf("tracked %+v", store.tracked)
 	}
 }
