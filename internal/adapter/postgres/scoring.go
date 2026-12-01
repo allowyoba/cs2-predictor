@@ -176,6 +176,9 @@ func periodClause(period scoring.StatsPeriod, zone *time.Location) (string, []an
 		from := time.Date(period.Day.Year(), period.Day.Month(), period.Day.Day(), 0, 0, 0, 0, zone)
 		clause = betweenClause(from, from.AddDate(0, 0, 1), next)
 	}
+	if period.MajorFinal {
+		clause += " AND EXISTS (SELECT 1 FROM event_stage es WHERE es.id=m.stage_id AND es.event_id=m.event_id AND " + majorFinalStages + ")"
+	}
 	return clause + gameClause(period.Game, next) + teamClause(period.TeamID, next) + followClause(period, next), args
 }
 
@@ -244,6 +247,9 @@ func (r *ScoringRepository) Leaderboard(ctx context.Context, chatID common.ChatI
 		return nil, err
 	}
 	clause, extraArgs := periodClause(period, zone)
+	if period.MajorFinal {
+		clause += " AND p.status <> 'CANCELLED' AND EXISTS (SELECT 1 FROM match_settlement ms WHERE ms.poll_id=p.id)"
+	}
 	args := append([]any{chatID.Value}, extraArgs...)
 	args = append(args, scoring.LeaderboardMaxParticipants)
 	limitPlaceholder := fmt.Sprintf("$%d", len(args))
@@ -274,6 +280,9 @@ func (r *ScoringRepository) Leaderboard(ctx context.Context, chatID common.ChatI
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if period.MajorFinal {
+		return scoring.DenseRank(out), nil
 	}
 	medals, err := r.periodMedals(ctx, "em.chat_id", args[:len(args)-1], clause)
 	if err != nil {

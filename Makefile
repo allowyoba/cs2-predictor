@@ -2,7 +2,7 @@ MODULE      := cs2predictor
 BIN_DIR     := bin
 BIN         := $(BIN_DIR)/cs2predictor
 DOCKER_TAG  := cs2predictor:local
-GOLANGCI    := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2
+GOLANGCI    := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
 # The Compose file lives in docker/, but the build context and the .env
 # it reads are the repository root — hence --project-directory.

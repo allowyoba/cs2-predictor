@@ -137,6 +137,8 @@ type StandingNotification struct {
 // MatchResultNotification is the payload for the "telegram.match-result"
 // outbox event type.
 type MatchResultNotification struct {
+	MajorFinal       bool                   `json:"majorFinal,omitempty"`
+	FinalStandings   []StandingNotification `json:"finalStandings,omitempty"`
 	AIBenchmark      *AIComparison          `json:"aiBenchmark,omitempty"`
 	AI               *AIForecast            `json:"ai,omitempty"`
 	MapScores        []string               `json:"mapScores,omitempty"`
@@ -172,6 +174,8 @@ type TeamBadge struct {
 // EventFinishedNotification is the payload for the "telegram.event-finished"
 // outbox event type.
 type EventFinishedNotification struct {
+	FinalStandings []StandingNotification `json:"finalStandings,omitempty"`
+	FinalMVPs      []StandingNotification `json:"finalMVPs,omitempty"`
 	MedalsVerified bool                   `json:"medalsVerified,omitempty"`
 	OddsStandings  []StandingNotification `json:"oddsStandings,omitempty"`
 	ChatID         int64                  `json:"chatId"`

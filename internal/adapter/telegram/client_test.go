@@ -276,3 +276,15 @@ func TestCall_AppliesItsOwnTimeoutToAStalledRequest(t *testing.T) {
 		t.Fatalf("Call took %v, want it bounded by doCallTimeout (with retries)", elapsed)
 	}
 }
+
+func TestGetMeReadsBotFullInfoUsername(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true,"result":{"id":42,"is_bot":true,"first_name":"Predictor","username":"predictor_bot","active_usernames":["predictor_bot"],"has_topic_sidebar":false}}`)
+	}))
+	defer server.Close()
+	client := NewClient(Config{BaseURL: server.URL, Token: "test-token"}, server.Client())
+	me, err := client.GetMe(context.Background())
+	if err != nil || me.Username == nil || *me.Username != "predictor_bot" {
+		t.Fatalf("getMe: %+v, %v", me, err)
+	}
+}

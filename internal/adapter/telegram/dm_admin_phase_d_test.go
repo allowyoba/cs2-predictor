@@ -77,8 +77,16 @@ func TestMatchResultPublisher_UsesDeepLinkButtonWhenBotUsernameSet(t *testing.T)
 	}
 
 	cds, urls := findKeyboardButtons(*calls)
-	if len(urls) != 0 || !containsPrefix(cds, "stats:notif:mine:") {
-		t.Fatalf("personal result must use a group-private callback: cds=%v urls=%v", cds, urls)
+	if len(urls) != 1 || containsPrefix(cds, "stats:notif:mine:") {
+		t.Fatalf("personal result must open the private chat: cds=%v urls=%v", cds, urls)
+	}
+	start := strings.SplitN(urls[0], "?start=", 2)
+	if len(start) != 2 {
+		t.Fatalf("missing deep link payload: %v", urls)
+	}
+	gotChat, gotEvent, ok := parsePersonalStatsDeepLink("/start " + start[1])
+	if !ok || gotChat != chatID || gotEvent != eventID {
+		t.Fatalf("deep link points to %v/%v: %s", gotChat, gotEvent, urls[0])
 	}
 
 }

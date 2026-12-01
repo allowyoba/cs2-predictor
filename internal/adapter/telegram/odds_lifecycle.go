@@ -90,14 +90,18 @@ func noticePollOpen(poll *prediction.Poll, chatID int64, now time.Time) bool {
 }
 
 func (p *OddsNoticePublisher) noticeEnabled(ctx context.Context, poll prediction.Poll) (bool, error) {
+	kind := common.ChatOddsMissing
 	if poll.Odds != nil {
-		return true, nil
+		if poll.OddsMode != prediction.OddsInfo {
+			return true, nil
+		}
+		kind = common.ChatOddsInfo
 	}
 	prefs, ok := p.Chats.(common.NotifySwitchboard)
 	if !ok {
 		return false, nil
 	}
-	return prefs.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatOddsMissing))
+	return prefs.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(kind))
 }
 
 func (p *OddsNoticePublisher) payload(ctx context.Context, poll prediction.Poll) (map[string]any, error) {

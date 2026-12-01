@@ -504,6 +504,11 @@ func (h *UpdateHandler) eventDetails(ctx context.Context, target replyTarget, se
 	}
 
 	rows := [][]InlineButton{{button(h.Texts.Get("menu.stats", settings.Locale), cbStatsEvent(eventID))}}
+	majorRows, err := h.majorEventButtons(ctx, settings, event)
+	if err != nil {
+		return err
+	}
+	rows = append(rows, majorRows...)
 	lines, rows, err = h.subscriptionOverview(ctx, settings, event, lines, rows)
 	if err != nil {
 		return err
