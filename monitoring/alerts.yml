@@ -35,6 +35,13 @@ groups:
           severity: warning
         annotations:
           summary: Undelivered message is older than 15 minutes
+      - alert: PredictorMenuCleanupBacklog
+        expr: bot_database_state{state="menu_oldest_age_seconds"} > 171000 and on(job, instance) bot_database_sampler_up == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: A bot menu is nearing Telegram's 48-hour deletion limit
       - alert: PredictorDeadLetters
         expr: bot_database_state{state="outbox_exhausted"} > 0 and on(job, instance) bot_database_sampler_up == 1
         for: 2m

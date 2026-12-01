@@ -95,6 +95,37 @@ func TestOddsNoticeIsOneCompanionWithoutReply(t *testing.T) {
 		t.Fatal("odds notice unexpectedly replied to poll")
 	}
 }
+func TestInformationalOddsRequireChatOptIn(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	ctx := context.Background()
+	chatID := common.ChatID{Value: -1001234567890}
+	messageID := int64(42)
+	poll := prediction.Poll{
+		ID: common.NewPollID(), ChatID: chatID, OddsMode: prediction.OddsInfo,
+		Odds:   &prediction.OddsSnapshot{Prices: map[string]int{"2:0": 250}},
+		Status: prediction.PollOpen, ClosesAt: h.Clock.Now().Add(time.Hour), TelegramMessageID: &messageID,
+	}
+	store := &oddsModesStore{poll: &poll}
+	publisher := &OddsNoticePublisher{Client: h.Client, Chats: chats, Polls: store, Store: store, Texts: h.Texts, Clock: h.Clock}
+	gateway := NewPollGateway(h.Client, nil, chats, h.Texts, h.Log, PollEnrichmentSources{})
+	raw, err := json.Marshal(prediction.OddsNotice{PollID: poll.ID.Value.String(), ChatID: chatID.Value})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := common.OutboxMessage{Payload: string(raw)}
+	if err := publisher.Publish(ctx, event); err != nil || len(*calls) != 0 || gateway.showOddsDisclosure(ctx, poll) {
+		t.Fatalf("unexpected informational odds by default: calls=%v err=%v", *calls, err)
+	}
+	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(common.ChatOddsInfo), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := publisher.Publish(ctx, event); err != nil || len(*calls) != 1 || !gateway.showOddsDisclosure(ctx, poll) {
+		t.Fatalf("missing opted-in informational odds: calls=%v err=%v", *calls, err)
+	}
+}
+
 func TestIndependentOddsVoteChecksMembershipAndChat(t *testing.T) {
 	server, _ := newRecordingServer(t)
 	defer server.Close()

@@ -9,7 +9,7 @@
 #
 # The optional secret mount exists only during its RUN step and isn't copied into a
 # layer. Public dependencies don't need it.
-FROM golang:1.27-alpine AS build
+FROM golang:1.27.4-alpine AS build
 
 WORKDIR /src
 

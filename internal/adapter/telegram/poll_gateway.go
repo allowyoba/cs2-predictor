@@ -269,7 +269,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	case competition.PointsExact:
 		description = g.texts.Get("poll.points_exact", locale) + "\n" + description
 	}
-	if poll.OddsMode != "" {
+	if g.showOddsDisclosure(ctx, poll) {
 		description += "\n" + g.texts.Get("odds.disclosure."+string(poll.OddsMode), locale)
 	}
 	if poll.Odds != nil {

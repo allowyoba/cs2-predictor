@@ -179,6 +179,9 @@ var callbackRoutes = []callbackRoute{
 		return false, h.subscribedEvents(ctx, target, settings, cb.Message.Chat.Type == "private")
 	}},
 	{match: prefixed("events:view:"), handle: routeEventsView},
+	{match: prefixed("major:set:"), guard: guardManager, handle: routeMajorFinalSetting},
+	{match: prefixed("major:diag:"), guard: guardManager, handle: routeMajorFinalDiagnostics},
+	{match: prefixed("major:board:"), handle: routeMajorFinalBoard},
 	// guardManager mirrors the requireManager check routeMenuMain already
 	// runs before it will render this same screen's "⚙️ Settings" button
 	// for the DM panel — but that check only fired one hop up, in the

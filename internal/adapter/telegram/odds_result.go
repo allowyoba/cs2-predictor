@@ -44,7 +44,7 @@ func (p *MatchResultPublisher) resultOdds(ctx context.Context, n *common.MatchRe
 	if err != nil {
 		return nil, false, err
 	}
-	if !policy.ShowStandard() {
+	if !policy.ShowStandard() && !n.MajorFinal {
 		n.Standings = oddsNotificationRows(rows)
 		n.AIBenchmark = nil
 		return nil, true, nil

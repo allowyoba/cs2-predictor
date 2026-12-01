@@ -120,3 +120,33 @@ func TestDatabaseBacklogAgeExcludesDeferredMessages(t *testing.T) {
 		t.Fatalf("due backlog disappeared: %v", got)
 	}
 }
+
+func TestDatabaseMenuBacklogReportsOldestPrivateMenu(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO private_menu_message(chat_id,message_id,locale,created_at,last_activity)
+		VALUES(81237,1,'EN',now()-interval '47 hours 40 minutes',now())`); err != nil {
+		t.Fatal(err)
+	}
+	reg := prometheus.NewRegistry()
+	app.NewStateSampler(reg, pool).Sample(ctx)
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() != "bot_database_state" {
+			continue
+		}
+		for _, metric := range family.Metric {
+			for _, label := range metric.Label {
+				if label.GetName() == "state" && label.GetValue() == "menu_oldest_age_seconds" {
+					if age := metric.GetGauge().GetValue(); age < (47*60+40)*60 || age > 48*60*60 {
+						t.Fatalf("unexpected oldest menu age: %v", age)
+					}
+					return
+				}
+			}
+		}
+	}
+	t.Fatal("missing menu age metric")
+}

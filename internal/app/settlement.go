@@ -27,6 +27,7 @@ type TxRunner func(ctx context.Context, fn func(ctx context.Context) error) erro
 // settlement mark all commit together via TxRunner).
 type ResultSettlementService struct {
 	Metrics     *Metrics
+	MajorFinal  scoring.MajorFinalStore
 	predictions prediction.Repository
 	scoringRepo scoring.Repository
 	settlements scoring.SettlementRepository
@@ -162,13 +163,13 @@ func teamBadge(team *competition.Team) common.TeamBadge {
 }
 
 func (s *ResultSettlementService) settleOne(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, hash string) error {
-	before, err := s.scoringRepo.Leaderboard(ctx, poll.ChatID, scoring.ForEvent(event.ID))
+	majorFinal, err := majorFinalEnabled(ctx, s.MajorFinal, poll.ChatID, event.ID)
 	if err != nil {
 		return err
 	}
-	beforeByUser := map[common.UserID]scoring.UserStanding{}
-	for _, st := range before {
-		beforeByUser[st.UserID] = st
+	before, finalBefore, err := s.matchBoardsBefore(ctx, poll.ChatID, event.ID, majorFinal)
+	if err != nil {
+		return err
 	}
 
 	previousAwards, err := s.pollAwardPoints(ctx, poll.ID)
@@ -188,10 +189,36 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	if err != nil {
 		return err
 	}
-	names := displayNames(after)
 
-	standings := resultStandings(after, beforeByUser, previousAwards, deltas)
+	standings := resultStandings(after, standingsByUser(before), previousAwards, deltas)
+	if err := s.settlements.MarkSettled(ctx, poll.ID, hash, s.clock.Now()); err != nil {
+		return err
+	}
+	var finalAfter []scoring.UserStanding
+	if majorFinal {
+		finalAfter, err = s.scoringRepo.Leaderboard(ctx, poll.ChatID, scoring.ForMajorFinal(event.ID))
+		if err != nil {
+			return err
+		}
+	}
+	finalStandings := resultStandings(finalAfter, standingsByUser(finalBefore), nil, nil)
 
+	if err := s.enqueueMatchResult(ctx, event, match, poll, standings, finalStandings, majorFinal); err != nil {
+		return err
+	}
+	if err := s.enqueueRecaps(ctx, poll, match, event, match.Score.String(), deltas); err != nil {
+		return err
+	}
+	// Inside the same transaction as the awards that caused it: a
+	// congratulation for a settlement that rolled back would be a
+	// congratulation for predictions nobody has.
+	if err := s.milestones.Record(ctx, poll.ChatID, displayNames(after), awards); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, standings, finalStandings []common.StandingNotification, majorFinal bool) error {
 	var firstName, secondName string
 	if match.FirstTeam != nil {
 		firstName = match.FirstTeam.Name
@@ -202,7 +229,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	notification := common.MatchResultNotification{
 		ChatID: poll.ChatID.Value, TopicID: poll.TopicID, ReplyToMessageID: poll.TelegramMessageID,
 		EventID: event.ID.Value.String(), EventName: event.Name, Stage: match.Stage, Format: match.Format.Label(),
-		FirstTeam: firstName, SecondTeam: secondName, Score: match.Score.String(), Standings: standings, MapScores: mapScoreLines(match.Maps),
+		FirstTeam: firstName, SecondTeam: secondName, Score: match.Score.String(), Standings: standings, MajorFinal: majorFinal, FinalStandings: finalStandings, MapScores: mapScoreLines(match.Maps),
 		Game: string(event.Game), FirstSide: teamBadge(match.FirstTeam), SecondSide: teamBadge(match.SecondTeam),
 	}
 	if err := s.enrichAIResult(ctx, poll, event.ID, &notification); err != nil {
@@ -212,19 +239,16 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	if err != nil {
 		return err
 	}
-	if _, err := s.outbox.Enqueue(ctx, "MATCH_POLL", poll.ID.Value.String(), "telegram.match-result", string(payload)); err != nil {
-		return err
+	_, err = s.outbox.Enqueue(ctx, "MATCH_POLL", poll.ID.Value.String(), "telegram.match-result", string(payload))
+	return err
+}
+
+func standingsByUser(standings []scoring.UserStanding) map[common.UserID]scoring.UserStanding {
+	out := make(map[common.UserID]scoring.UserStanding, len(standings))
+	for _, standing := range standings {
+		out[standing.UserID] = standing
 	}
-	if err := s.enqueueRecaps(ctx, poll, match, event, match.Score.String(), deltas); err != nil {
-		return err
-	}
-	// Inside the same transaction as the awards that caused it: a
-	// congratulation for a settlement that rolled back would be a
-	// congratulation for predictions nobody has.
-	if err := s.milestones.Record(ctx, poll.ChatID, names, awards); err != nil {
-		return err
-	}
-	return s.settlements.MarkSettled(ctx, poll.ID, hash, s.clock.Now())
+	return out
 }
 
 func resultStandings(after []scoring.UserStanding, before map[common.UserID]scoring.UserStanding,

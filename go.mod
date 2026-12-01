@@ -1,6 +1,6 @@
 module cs2predictor
 
-go 1.27.1
+go 1.27.4
 
 require (
 	codeberg.org/go-fonts/dejavu v0.4.0
