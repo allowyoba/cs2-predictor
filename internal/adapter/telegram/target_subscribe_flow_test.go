@@ -211,8 +211,18 @@ func TestTargets_ListAndUnsubscribe(t *testing.T) {
 		t.Fatalf("no unfollow button for the existing subscription: %v", cds)
 	}
 
+	before := len(*calls)
 	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, unsubCD)); err != nil {
 		t.Fatal(err)
+	}
+	answers := 0
+	for _, call := range (*calls)[before:] {
+		if call["__method"] == "answerCallbackQuery" {
+			answers++
+		}
+	}
+	if answers != 1 {
+		t.Fatalf("unfollow answered its callback %d times", answers)
 	}
 	subs, err := targets.TargetSubscriptions(context.Background(), settings.ChatID)
 	if err != nil {
