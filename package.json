@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24.10.0"
+    "node": ">=26.13.0"
   },
   "devDependencies": {
     "@semantic-release/commit-analyzer": "13.0.1",
