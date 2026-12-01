@@ -138,6 +138,7 @@ ansible-test: ## Run the Ansible role test suite in Docker (backup, rollback, mi
 .PHONY: node-check
 node-check: ## Install release tooling and confirm release.config.mjs loads
 	npm ci --ignore-scripts
+	npm exec --no -- semantic-release --version
 	node -e "import('./release.config.mjs').then(m => { if (!m.default) throw new Error('no default export') })"
 
 .PHONY: lint-actions
