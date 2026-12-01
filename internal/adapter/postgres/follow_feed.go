@@ -6,6 +6,14 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+// A recorded match remains in historical stats after a roster or opponent change.
+const currentRecordedFollow = `ts.active
+ AND EXISTS (SELECT 1 FROM tournament_event e JOIN chat_enabled_game g ON g.game_id=e.game_id
+             WHERE e.id=m.event_id AND g.chat_id=ts.chat_id)
+ AND EXISTS (SELECT 1 FROM match_team mt
+             LEFT JOIN team_roster tr ON tr.team_id=mt.team_id AND tr.player_id=ts.player_id
+             WHERE mt.match_id=m.id AND (mt.team_id=ts.team_id OR tr.player_id IS NOT NULL))`
+
 func (r *TargetSubscriptionRepository) CandidateEventIDs(ctx context.Context) ([]common.EventID, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT e.id FROM target_subscription s
  JOIN telegram_chat c ON c.id=s.chat_id AND c.active

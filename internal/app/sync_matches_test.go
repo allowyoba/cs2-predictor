@@ -10,6 +10,7 @@ import (
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
+	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -183,6 +184,52 @@ func TestSynchronizeMatches_DoesNotDuplicateAPollOnTheNextRun(t *testing.T) {
 
 	if fx.gateway.sent != 1 {
 		t.Fatalf("expected exactly one poll across two runs, got %d", fx.gateway.sent)
+	}
+}
+
+type matchSyncFollowFeed struct {
+	event     common.EventID
+	followers []subscription.TargetSubscription
+	recorded  map[subscription.TargetKind]bool
+}
+
+func (f *matchSyncFollowFeed) CandidateEventIDs(context.Context) ([]common.EventID, error) {
+	return []common.EventID{f.event}, nil
+}
+
+func (f *matchSyncFollowFeed) FollowersForMatch(context.Context, common.MatchID) ([]subscription.TargetSubscription, error) {
+	return f.followers, nil
+}
+
+func (f *matchSyncFollowFeed) RecordFollowMatch(_ context.Context, sub subscription.TargetSubscription, _ common.MatchID) error {
+	f.recorded[sub.Kind] = true
+	return nil
+}
+
+func TestSynchronizeMatches_SendsOnePollForTeamAndPlayerFollowsWithoutTournament(t *testing.T) {
+	fx := newMatchSyncFixture(t)
+	fx.sync.Subscriptions = &fakeSyncSubs{}
+	fx.sync.FollowFeed = &matchSyncFollowFeed{
+		event: fx.event.ID,
+		followers: []subscription.TargetSubscription{
+			{ChatID: fx.chatID, Kind: subscription.TargetTeam},
+			{ChatID: fx.chatID, Kind: subscription.TargetPlayer},
+		},
+		recorded: make(map[subscription.TargetKind]bool),
+	}
+	soon := time.Now().Add(2 * time.Hour)
+	match := syncMatch(fx.event.ID, &soon)
+	fx.sync.Gateway = gatewayWithMatches(t, []competition.Match{match})
+
+	for range 2 {
+		fx.sync.SynchronizeMatches(context.Background())
+	}
+	if fx.gateway.sent != 1 || len(fx.polls.polls) != 1 {
+		t.Fatalf("want one poll across both follows and syncs, sent=%d stored=%d", fx.gateway.sent, len(fx.polls.polls))
+	}
+	feed := fx.sync.FollowFeed.(*matchSyncFollowFeed)
+	if !feed.recorded[subscription.TargetTeam] || !feed.recorded[subscription.TargetPlayer] {
+		t.Fatalf("match history missing one of the follows: %v", feed.recorded)
 	}
 }
 

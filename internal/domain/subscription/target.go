@@ -49,6 +49,10 @@ type TargetRepository interface {
 	SubscribersOf(ctx context.Context, kind TargetKind, targetID string) ([]TargetSubscription, error)
 }
 
+type TargetModeRepository interface {
+	ToggleTargetMode(context.Context, common.ChatID, TargetKind, string) (*TargetSubscription, error)
+}
+
 // CrossSellOffer records that a chat has already been offered a one-tap
 // tournament-subscribe prompt for a given tournament, discovered through a
 // given team/player subscription — so the offer fires once per

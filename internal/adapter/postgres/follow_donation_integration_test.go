@@ -64,7 +64,7 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 	a := competition.Team{ID: common.NewTeamID(), Name: "A", ExternalID: "follow-a"}
 	b := competition.Team{ID: common.NewTeamID(), Name: "B", ExternalID: "follow-b"}
 	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
-	match := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "follow-match", FirstTeam: &a, SecondTeam: &b, ScheduledAt: &now, Status: competition.MatchFinished, Format: format}
+	match := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "follow-match", FirstTeam: &a, SecondTeam: &b, ScheduledAt: &now, Status: competition.MatchNotStarted, Format: format}
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +92,52 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	odds := pg.NewOddsRepository(pool)
+	policy := prediction.DefaultOddsPolicy()
+	policy.Enabled, policy.Mode = true, prediction.OddsWait
+	if err := odds.SetOddsPolicy(ctx, cid, policy); err != nil {
+		t.Fatal(err)
+	}
+	checkOddsAudience := func(want int) {
+		t.Helper()
+		at := now.Add(-time.Hour)
+		if work, err := odds.OddsWork(ctx, at); err != nil || len(work) != want {
+			t.Fatalf("odds work: %+v, %v", work, err)
+		}
+		if pubs, err := odds.OddsPublications(ctx, at); err != nil || len(pubs) != want {
+			t.Fatalf("odds publications: %+v, %v", pubs, err)
+		}
+	}
+	checkOddsAudience(1)
+	if err := rosters.ReplaceRoster(ctx, a.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	checkOddsAudience(0)
+	teamFollow, err := targets.SubscribeTarget(ctx, subscription.TargetSubscription{
+		ChatID: cid, Kind: subscription.TargetTeam, TargetID: a.ID.Value.String(), SubscribedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := targets.RecordFollowMatch(ctx, teamFollow, match.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkOddsAudience(1)
+	if err := chats.SetEnabledGames(ctx, cid, []competition.GameCode{competition.GameDota2}); err != nil {
+		t.Fatal(err)
+	}
+	checkOddsAudience(0)
+	if err := chats.SetEnabledGames(ctx, cid, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := targets.UnsubscribeTarget(ctx, cid, teamFollow.Kind, teamFollow.TargetID); err != nil {
+		t.Fatal(err)
+	}
+	checkOddsAudience(0)
+	match.Status = competition.MatchFinished
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
 	preds := pg.NewPredictionRepository(pool)
 	poll := prediction.Poll{ID: common.NewPollID(), ChatID: cid, MatchID: match.ID, Status: prediction.PollClosed, ClosesAt: now, Options: []prediction.Option{{Index: 0, Score: competition.MatchScore{First: 2, Second: 0}}}}
 	if _, err := preds.SavePoll(ctx, poll); err != nil {
@@ -104,9 +150,6 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 	ids, err = targets.CandidateEventIDs(ctx)
 	if err != nil || len(ids) != 1 || ids[0] != event.ID {
 		t.Fatalf("final match must still synchronize: %v %v", ids, err)
-	}
-	if err := rosters.ReplaceRoster(ctx, a.ID, nil); err != nil {
-		t.Fatal(err)
 	}
 	followers, err = targets.FollowersForMatch(ctx, match.ID)
 	if err != nil || len(followers) != 0 {
@@ -127,6 +170,63 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 	other, err := stats.Leaderboard(ctx, cid, scoring.ForYear(2025).ForFollow(string(sub.Kind), sub.TargetID))
 	if err != nil || len(other) != 0 {
 		t.Fatalf("other year: %+v %v", other, err)
+	}
+}
+
+func TestFollowModePersistsAcrossRepeatedAndResumedSubscriptions(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	chats := pg.NewChatRepository(pool)
+	catalog := pg.NewCompetitionRepository(pool)
+	rosters := pg.NewRosterRepository(pool)
+	targets := pg.NewTargetSubscriptionRepository(pool)
+	chatID := common.ChatID{Value: -7001}
+	if _, err := chats.Save(ctx, chat.Settings{ChatID: chatID, Active: true, Timezone: "UTC"}); err != nil {
+		t.Fatal(err)
+	}
+	team := competition.Team{ID: common.NewTeamID(), Name: "Follow team", ExternalID: "mode-team"}
+	if _, err := catalog.SaveEvent(ctx, competition.Event{ID: common.NewEventID(), Game: competition.GameCS2, ExternalID: "mode-event", Name: "Mode cup", Status: competition.EventUpcoming, Provider: "PANDASCORE"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO team(id,game_id,provider_id,external_id,name)
+		SELECT $1,g.id,p.id,$2,$3 FROM game g CROSS JOIN data_provider p WHERE g.code='CS2' AND p.code='PANDASCORE' RETURNING id`,
+		team.ID.Value, team.ExternalID, team.Name).Scan(&team.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	player, err := rosters.SavePlayer(ctx, competition.GameCS2, "PANDASCORE", "mode-player", competition.Player{Nickname: "Follow player"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for kind, id := range map[subscription.TargetKind]string{subscription.TargetTeam: team.ID.Value.String(), subscription.TargetPlayer: player.ID.Value.String()} {
+		t.Run(string(kind), func(t *testing.T) {
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			sub := subscription.TargetSubscription{ChatID: chatID, Kind: kind, TargetID: id, SubscribedAt: now}
+			initial, err := targets.SubscribeTarget(ctx, sub)
+			if err != nil || initial.Mode != subscription.OfferAndMatches {
+				t.Fatalf("new follow: %+v, %v", initial, err)
+			}
+			toggled, err := targets.ToggleTargetMode(ctx, chatID, kind, id)
+			if err != nil || toggled == nil || toggled.Mode != subscription.MatchesOnly {
+				t.Fatalf("switch to matches-only: %+v, %v", toggled, err)
+			}
+			sub.SubscribedAt = now.Add(time.Hour)
+			repeated, err := targets.SubscribeTarget(ctx, sub)
+			if err != nil || repeated.Mode != subscription.MatchesOnly || !repeated.SubscribedAt.Equal(now) {
+				t.Fatalf("repeated follow changed mode or time: %+v, %v", repeated, err)
+			}
+			if err := targets.UnsubscribeTarget(ctx, chatID, kind, id); err != nil {
+				t.Fatal(err)
+			}
+			if stale, err := targets.ToggleTargetMode(ctx, chatID, kind, id); err != nil || stale != nil {
+				t.Fatalf("stale button modified the inactive follow: %+v, %v", stale, err)
+			}
+			if followers, err := targets.SubscribersOf(ctx, kind, id); err != nil || len(followers) != 0 {
+				t.Fatalf("unfollowed target still delivers: %+v, %v", followers, err)
+			}
+			resumed, err := targets.SubscribeTarget(ctx, sub)
+			if err != nil || resumed.Mode != subscription.MatchesOnly || !resumed.SubscribedAt.Equal(sub.SubscribedAt) {
+				t.Fatalf("resumed follow: %+v, %v", resumed, err)
+			}
+		})
 	}
 }
 

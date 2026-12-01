@@ -76,7 +76,7 @@ func (r *OddsRepository) OddsWork(ctx context.Context, now time.Time) ([]predict
      AND EXISTS(SELECT 1 FROM match_poll p JOIN poll_odds_policy op ON op.poll_id=p.id
        JOIN telegram_chat c ON c.id=p.chat_id
        WHERE p.match_id=m.id AND p.status='OPEN' AND op.state='READY' AND c.active))
- OR EXISTS(SELECT 1 FROM target_follow_match fm JOIN target_subscription ts ON ts.id=fm.subscription_id JOIN chat_odds_setting os ON os.chat_id=ts.chat_id JOIN telegram_chat c ON c.id=ts.chat_id WHERE fm.match_id=m.id AND ts.active AND os.enabled AND c.active AND NOT EXISTS(SELECT 1 FROM match_poll p WHERE p.match_id=m.id AND p.chat_id=ts.chat_id)))
+ OR EXISTS(SELECT 1 FROM target_follow_match fm JOIN target_subscription ts ON ts.id=fm.subscription_id JOIN chat_odds_setting os ON os.chat_id=ts.chat_id JOIN telegram_chat c ON c.id=ts.chat_id LEFT JOIN event_odds_mode eom ON eom.chat_id=ts.chat_id AND eom.event_id=m.event_id WHERE fm.match_id=m.id AND `+currentRecordedFollow+` AND COALESCE(eom.enabled,os.enabled) AND c.active AND NOT EXISTS(SELECT 1 FROM match_poll p WHERE p.match_id=m.id AND p.chat_id=ts.chat_id)))
  ) SELECT c.id,c.search_window,c.late FROM candidates c LEFT JOIN match_odds_search s ON s.match_id=c.id
  WHERE s.match_id IS NULL OR ($2<>'' AND s.bookmaker<>$2) OR s.first_team_id<>c.first_team OR s.second_team_id<>c.second_team OR s.series_kind<>c.series_kind OR s.series_size<>c.series_size OR s.scheduled_at<>c.scheduled_at
  OR (s.search_window<c.search_window AND (s.quote IS NULL OR (c.search_window=4 AND
@@ -161,7 +161,7 @@ func (r *OddsRepository) FinishOddsPoll(ctx context.Context, p prediction.Poll, 
 func (r *OddsRepository) OddsPublications(ctx context.Context, now time.Time) ([]prediction.OddsPublication, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `WITH audience AS (
  SELECT m.id match_id,m.event_id,m.scheduled_at,s.chat_id FROM esport_match m JOIN event_subscription s ON s.event_id=m.event_id WHERE s.active AND m.status='NOT_STARTED' AND m.scheduled_at>$1 AND m.scheduled_at<=$1::timestamptz+interval '24 hours'
- UNION SELECT m.id,m.event_id,m.scheduled_at,ts.chat_id FROM esport_match m JOIN target_follow_match fm ON fm.match_id=m.id JOIN target_subscription ts ON ts.id=fm.subscription_id WHERE ts.active AND m.status='NOT_STARTED' AND m.scheduled_at>$1 AND m.scheduled_at<=$1::timestamptz+interval '24 hours')
+ UNION SELECT m.id,m.event_id,m.scheduled_at,ts.chat_id FROM esport_match m JOIN target_follow_match fm ON fm.match_id=m.id JOIN target_subscription ts ON ts.id=fm.subscription_id WHERE `+currentRecordedFollow+` AND m.status='NOT_STARTED' AND m.scheduled_at>$1 AND m.scheduled_at<=$1::timestamptz+interval '24 hours')
  SELECT a.match_id,a.chat_id,COALESCE(et.topic_id,c.default_topic_id) FROM audience a JOIN telegram_chat c ON c.id=a.chat_id JOIN chat_odds_setting os ON os.chat_id=a.chat_id LEFT JOIN event_odds_mode eom ON eom.chat_id=a.chat_id AND eom.event_id=a.event_id LEFT JOIN event_topic et ON et.chat_id=a.chat_id AND et.event_id=a.event_id
  WHERE c.active AND COALESCE(eom.enabled,os.enabled) AND os.publication_mode='WAIT' AND NOT EXISTS(SELECT 1 FROM match_poll p WHERE p.match_id=a.match_id AND p.chat_id=a.chat_id) ORDER BY a.scheduled_at LIMIT 100`, now)
 	if err != nil {

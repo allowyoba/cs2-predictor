@@ -30,27 +30,21 @@ func (h *UpdateHandler) toggleFollowMode(ctx context.Context, cb *CallbackQuery,
 	if err != nil {
 		return false, newValidationError("invalid target id")
 	}
-	subs, err := h.Targets.TargetSubscriptions(ctx, settings.ChatID)
+	store, ok := h.Targets.(subscription.TargetModeRepository)
+	if !ok {
+		return false, newValidationError("follow modes unavailable")
+	}
+	sub, err := store.ToggleTargetMode(ctx, settings.ChatID, kind, id.String())
 	if err != nil {
 		return false, err
 	}
-	for _, sub := range subs {
-		if sub.Kind != kind || sub.TargetID != id.String() {
-			continue
-		}
-		if sub.OffersTournaments() {
-			sub.Mode = subscription.MatchesOnly
-		} else {
-			sub.Mode = subscription.OfferAndMatches
-		}
-		if _, err := h.Targets.SubscribeTarget(ctx, sub); err != nil {
-			return false, err
-		}
-		h.logAdminAction(ctx, settings.ChatID, &cb.From, "follow_mode", sub.TargetName+": "+h.followModeLabel(sub, settings))
-		if err := h.toast(ctx, cb.ID, h.followModeLabel(sub, settings)); err != nil {
-			return false, err
-		}
-		return true, h.targetsMine(ctx, target, settings)
+	if sub == nil {
+		return false, h.targetsMine(ctx, target, settings)
 	}
-	return false, h.targetsMine(ctx, target, settings)
+	label := h.followModeLabel(*sub, settings)
+	h.logAdminAction(ctx, settings.ChatID, &cb.From, "follow_mode", sub.TargetName+": "+label)
+	if err := h.toast(ctx, cb.ID, label); err != nil {
+		return false, err
+	}
+	return true, h.targetsMine(ctx, target, settings)
 }
