@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -70,15 +71,16 @@ func TestMajorResultOnePostWithTwoTopThrees(t *testing.T) {
 	}
 }
 
-type fullMajorTestChats struct {
+type majorLayoutTestChats struct {
 	*fakeChats
+	layout scoring.MajorFinalLayout
 }
 
-func (fullMajorTestChats) MajorFinalFullLists(context.Context, common.ChatID, common.EventID) (bool, error) {
-	return true, nil
+func (c majorLayoutTestChats) MajorFinalLayout(context.Context, common.ChatID, common.EventID) (scoring.MajorFinalLayout, error) {
+	return c.layout, nil
 }
 
-func (fullMajorTestChats) SetMajorFinalFullLists(context.Context, common.ChatID, common.EventID, bool) (bool, error) {
+func (majorLayoutTestChats) SetMajorFinalLayout(context.Context, common.ChatID, common.EventID, scoring.MajorFinalLayout) (bool, error) {
 	return true, nil
 }
 
@@ -101,7 +103,7 @@ func TestMajorFullListsPublishFinalFirstWithoutFolding(t *testing.T) {
 				n.Standings = append(n.Standings, common.StandingNotification{Rank: rank, DisplayName: fmt.Sprint("General Player ", rank)})
 				n.FinalStandings = append(n.FinalStandings, common.StandingNotification{Rank: rank, DisplayName: fmt.Sprint("Final Player ", rank)})
 			}
-			pub := NewMatchResultPublisher(h.Client, fullMajorTestChats{chats}, h.Texts, "testbot")
+			pub := NewMatchResultPublisher(h.Client, majorLayoutTestChats{chats, scoring.MajorFinalFull}, h.Texts, "testbot")
 			if err := pub.sendResult(ctx, n); err != nil {
 				t.Fatal(err)
 			}
@@ -135,5 +137,53 @@ func assertFullMajorOrder(t *testing.T, data string) {
 	general := strings.Index(data, "General Player 4")
 	if final < 0 || general < 0 || final >= general {
 		t.Fatalf("want full final standings before full general standings: %s", data)
+	}
+}
+
+func TestMajorFocusShowsFullFinalAndFoldsWholeMajor(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	ctx := context.Background()
+	id := common.ChatID{Value: -1001}
+	if _, err := chats.Save(ctx, chat.Settings{ChatID: id, Active: true, Locale: common.LocaleEN, Timezone: "UTC", ResultPlainText: true}); err != nil {
+		t.Fatal(err)
+	}
+	n := common.MatchResultNotification{
+		ChatID: id.Value, EventID: common.NewEventID().Value.String(), MajorFinal: true,
+		EventName: "Major", FirstTeam: "A", SecondTeam: "B", Score: "2:1",
+	}
+	for rank := 1; rank <= 4; rank++ {
+		n.Standings = append(n.Standings, common.StandingNotification{Rank: rank, DisplayName: fmt.Sprint("General Player ", rank)})
+		n.FinalStandings = append(n.FinalStandings, common.StandingNotification{Rank: rank, DisplayName: fmt.Sprint("Final Player ", rank)})
+	}
+	pub := NewMatchResultPublisher(h.Client, majorLayoutTestChats{chats, scoring.MajorFinalFocus}, h.Texts, "testbot")
+	if err := pub.sendResult(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 1 || (*calls)[0]["__method"] != "sendRichMessage" {
+		t.Fatalf("want exactly one rich post: %v", *calls)
+	}
+	rich := (*calls)[0]["rich_message"].(map[string]any)
+	blocks := rich["blocks"].([]any)
+	var open, folded int
+	for _, item := range blocks {
+		block := item.(map[string]any)
+		switch block["type"] {
+		case "table":
+			if folded != 0 || !strings.Contains(fmt.Sprint(block), "Final Player 4") || strings.Contains(fmt.Sprint(block), "General Player") {
+				t.Fatalf("want complete final table before the folded one: %v", block)
+			}
+			open++
+		case "details":
+			if open != 1 || block["summary"] != h.Texts.Get("major.all", common.LocaleEN) ||
+				!strings.Contains(fmt.Sprint(block), "General Player 1") || !strings.Contains(fmt.Sprint(block), "General Player 4") {
+				t.Fatalf("unexpected overall fold: %v", block)
+			}
+			folded++
+		}
+	}
+	if open != 1 || folded != 1 {
+		t.Fatalf("want an open and a folded table: %v", blocks)
 	}
 }

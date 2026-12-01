@@ -37,14 +37,17 @@ func (r *ChatRepository) SetMajorFinalEnabled(ctx context.Context, chatID common
 	return err
 }
 
-func (r *ChatRepository) MajorFinalFullLists(ctx context.Context, chatID common.ChatID, eventID common.EventID) (bool, error) {
-	var full bool
-	err := executor(ctx, r.pool).QueryRow(ctx, "SELECT COALESCE((SELECT full_lists FROM major_final_setting WHERE chat_id=$1 AND event_id=$2), false)", chatID.Value, eventID.Value).Scan(&full)
-	return full, err
+func (r *ChatRepository) MajorFinalLayout(ctx context.Context, chatID common.ChatID, eventID common.EventID) (scoring.MajorFinalLayout, error) {
+	var layout int
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+		SELECT COALESCE((SELECT CASE WHEN final_focus THEN 2 WHEN full_lists THEN 1 ELSE 0 END
+		 FROM major_final_setting WHERE chat_id=$1 AND event_id=$2), 0)`, chatID.Value, eventID.Value).Scan(&layout)
+	return scoring.MajorFinalLayout(layout), err
 }
 
-func (r *ChatRepository) SetMajorFinalFullLists(ctx context.Context, chatID common.ChatID, eventID common.EventID, full bool) (bool, error) {
-	tag, err := executor(ctx, r.pool).Exec(ctx, "UPDATE major_final_setting SET full_lists=$3 WHERE chat_id=$1 AND event_id=$2", chatID.Value, eventID.Value, full)
+func (r *ChatRepository) SetMajorFinalLayout(ctx context.Context, chatID common.ChatID, eventID common.EventID, layout scoring.MajorFinalLayout) (bool, error) {
+	tag, err := executor(ctx, r.pool).Exec(ctx, "UPDATE major_final_setting SET full_lists=$3, final_focus=$4 WHERE chat_id=$1 AND event_id=$2",
+		chatID.Value, eventID.Value, layout == scoring.MajorFinalFull, layout == scoring.MajorFinalFocus)
 	return tag.RowsAffected() == 1, err
 }
 

@@ -64,7 +64,7 @@ func routeMajorFinalSetting(h *UpdateHandler, ctx context.Context, cb *CallbackQ
 func routeMajorFinalFormat(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 	rawID, value, ok := strings.Cut(strings.TrimPrefix(data, "major:full:"), ":")
 	id, err := uuid.Parse(rawID)
-	if err != nil || !ok || (value != "0" && value != "1") {
+	if err != nil || !ok || (value != "0" && value != "1" && value != "2") {
 		return false, newValidationError("invalid major format setting")
 	}
 	store, ok := h.Chats.(scoring.MajorFinalFormatStore)
@@ -72,7 +72,8 @@ func routeMajorFinalFormat(h *UpdateHandler, ctx context.Context, cb *CallbackQu
 		return false, newValidationError("major format setting unavailable")
 	}
 	eventID := common.EventID{Value: id}
-	if _, err := store.SetMajorFinalFullLists(ctx, settings.ChatID, eventID, value == "1"); err != nil {
+	layout, _ := strconv.Atoi(value)
+	if _, err := store.SetMajorFinalLayout(ctx, settings.ChatID, eventID, scoring.MajorFinalLayout(layout)); err != nil {
 		return false, err
 	}
 	return false, h.eventDetails(ctx, target, settings, eventID, cb.Message.Chat.Type == "private")
@@ -142,15 +143,12 @@ func (h *UpdateHandler) majorEventButtons(ctx context.Context, settings chat.Set
 		rows = append(rows, []InlineButton{button(h.Texts.Get("major.final", settings.Locale), majorFinalCallback(event.ID, 0))})
 		rows = append(rows, []InlineButton{button(h.Texts.Get("major.diagnostics", settings.Locale), "major:diag:"+compactUUID(event.ID.Value))})
 		if store, ok := h.Chats.(scoring.MajorFinalFormatStore); ok {
-			full, err := store.MajorFinalFullLists(ctx, settings.ChatID, event.ID)
+			layout, err := store.MajorFinalLayout(ctx, settings.ChatID, event.ID)
 			if err != nil {
 				return nil, err
 			}
-			value := "1"
-			if full {
-				value = "0"
-			}
-			rows = append(rows, h.switchRow(settings.Locale, "major.full_lists", "major:full:"+compactUUID(event.ID.Value)+":"+value, full))
+			rows = append(rows, h.majorLayoutButton(settings.Locale, event.ID, layout, scoring.MajorFinalFull, "major.full_lists"))
+			rows = append(rows, h.majorLayoutButton(settings.Locale, event.ID, layout, scoring.MajorFinalFocus, "major.final_focus"))
 		}
 	}
 	if _, supported := h.Chats.(scoring.MajorFinalStore); supported && event.IsSubscribable(h.Clock.Now()) {
@@ -161,6 +159,14 @@ func (h *UpdateHandler) majorEventButtons(ctx context.Context, settings chat.Set
 		rows = append(rows, h.switchRow(settings.Locale, "major.setting", "major:set:"+compactUUID(event.ID.Value)+":"+value, on))
 	}
 	return rows, nil
+}
+
+func (h *UpdateHandler) majorLayoutButton(locale common.LocaleCode, id common.EventID, current, choice scoring.MajorFinalLayout, key string) []InlineButton {
+	on := current == choice
+	if on {
+		choice = scoring.MajorFinalCompact
+	}
+	return h.switchRow(locale, key, fmt.Sprintf("major:full:%s:%d", compactUUID(id.Value), choice), on)
 }
 
 func (h *UpdateHandler) personalMajorFinalLine(ctx context.Context, settings chat.Settings, eventID common.EventID, userID int64) (string, error) {

@@ -14,6 +14,7 @@ import (
 type majorResultBoard struct {
 	label string
 	rows  []common.StandingNotification
+	final bool
 }
 
 func majorMatchBoards(texts *Texts, locale common.LocaleCode, n common.MatchResultNotification) []majorResultBoard {
@@ -23,18 +24,18 @@ func majorMatchBoards(texts *Texts, locale common.LocaleCode, n common.MatchResu
 func majorBoards(texts *Texts, locale common.LocaleCode, all, final []common.StandingNotification) []majorResultBoard {
 	boards := make([]majorResultBoard, 0, 2)
 	if len(final) > 0 {
-		boards = append(boards, majorResultBoard{texts.Get("major.final", locale), final})
+		boards = append(boards, majorResultBoard{texts.Get("major.final", locale), final, true})
 	}
-	return append(boards, majorResultBoard{texts.Get("major.all", locale), all})
+	return append(boards, majorResultBoard{texts.Get("major.all", locale), all, false})
 }
 
-func majorFullLists(ctx context.Context, repository any, chatID int64, rawEventID string) (bool, error) {
+func majorLayout(ctx context.Context, repository any, chatID int64, rawEventID string) (scoring.MajorFinalLayout, error) {
 	store, ok := repository.(scoring.MajorFinalFormatStore)
 	id, err := uuid.Parse(rawEventID)
 	if !ok || err != nil {
-		return false, nil
+		return scoring.MajorFinalCompact, nil
 	}
-	return store.MajorFinalFullLists(ctx, common.ChatID{Value: chatID}, common.EventID{Value: id})
+	return store.MajorFinalLayout(ctx, common.ChatID{Value: chatID}, common.EventID{Value: id})
 }
 
 func majorBoardPreview(texts *Texts, locale common.LocaleCode, boards []majorResultBoard, full bool) string {
@@ -75,24 +76,30 @@ func appendMajorTextDetails(text string, boards []majorResultBoard, texts *Texts
 	return text
 }
 
-func appendMajorRichBoards(blocks []any, boards []majorResultBoard, texts *Texts, locale common.LocaleCode, full bool) []any {
+func appendMajorRichBoards(blocks []any, boards []majorResultBoard, texts *Texts, locale common.LocaleCode, layout scoring.MajorFinalLayout) []any {
 	for _, board := range boards {
-		top := min(3, len(board.rows))
+		if layout == scoring.MajorFinalFocus && !board.final {
+			blocks = append(blocks, richDetails(board.label, majorTables(texts, locale, board.rows)))
+			continue
+		}
 		blocks = append(blocks, richParagraph(bold(board.label)))
-		if top == 0 {
-			blocks = append(blocks, richParagraph(texts.Get("stats.empty", locale)))
+		if layout != scoring.MajorFinalCompact || len(board.rows) <= 3 {
+			blocks = append(blocks, majorTables(texts, locale, board.rows)...)
 			continue
 		}
-		if full {
-			for rows := range slices.Chunk(board.rows, 40) {
-				blocks = append(blocks, notificationTable(texts, locale, rows))
-			}
-			continue
-		}
-		blocks = append(blocks, notificationTable(texts, locale, board.rows[:top]))
-		if rest := board.rows[top:]; len(rest) > 0 {
-			blocks = append(blocks, richDetails(texts.Get("major.more", locale), []any{notificationTable(texts, locale, rest)}))
-		}
+		blocks = append(blocks, notificationTable(texts, locale, board.rows[:3]))
+		blocks = append(blocks, richDetails(texts.Get("major.more", locale), majorTables(texts, locale, board.rows[3:])))
+	}
+	return blocks
+}
+
+func majorTables(texts *Texts, locale common.LocaleCode, rows []common.StandingNotification) []any {
+	if len(rows) == 0 {
+		return []any{richParagraph(texts.Get("stats.empty", locale))}
+	}
+	blocks := make([]any, 0, (len(rows)+39)/40)
+	for page := range slices.Chunk(rows, 40) {
+		blocks = append(blocks, notificationTable(texts, locale, page))
 	}
 	return blocks
 }
@@ -108,13 +115,13 @@ func finalMVPText(texts *Texts, locale common.LocaleCode, winners []common.Stand
 	return fmt.Sprintf("%s · %s", bold(texts.Get("major.mvp", locale)), strings.Join(names, ", "))
 }
 
-func majorEventRecapBoards(blocks []any, n common.EventFinishedNotification, texts *Texts, locale common.LocaleCode, oddsOnly, full bool) []any {
+func majorEventRecapBoards(blocks []any, n common.EventFinishedNotification, texts *Texts, locale common.LocaleCode, oddsOnly bool, layout scoring.MajorFinalLayout) []any {
 	if len(n.FinalStandings) == 0 {
 		return appendRankingBlock(texts, locale, blocks, n.Standings, oddsOnly)
 	}
 	if oddsOnly {
-		blocks = appendMajorRichBoards(blocks, []majorResultBoard{{texts.Get("major.final", locale), n.FinalStandings}}, texts, locale, full)
+		blocks = appendMajorRichBoards(blocks, []majorResultBoard{{texts.Get("major.final", locale), n.FinalStandings, true}}, texts, locale, layout)
 		return appendRankingBlock(texts, locale, blocks, n.Standings, true)
 	}
-	return appendMajorRichBoards(blocks, majorBoards(texts, locale, n.Standings, n.FinalStandings), texts, locale, full)
+	return appendMajorRichBoards(blocks, majorBoards(texts, locale, n.Standings, n.FinalStandings), texts, locale, layout)
 }
