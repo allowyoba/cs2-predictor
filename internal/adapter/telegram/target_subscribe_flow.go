@@ -248,5 +248,5 @@ func (h *UpdateHandler) unsubscribeTarget(ctx context.Context, cb *CallbackQuery
 	if err := h.toast(ctx, cb.ID, "✅ "+h.Texts.Get("targets.unfollowed", settings.Locale)); err != nil {
 		return false, err
 	}
-	return false, h.targetsMine(ctx, target, settings)
+	return true, h.targetsMine(ctx, target, settings)
 }
