@@ -1,10 +1,14 @@
 package telegram
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
+	"github.com/google/uuid"
 )
 
 type majorResultBoard struct {
@@ -13,20 +17,39 @@ type majorResultBoard struct {
 }
 
 func majorMatchBoards(texts *Texts, locale common.LocaleCode, n common.MatchResultNotification) []majorResultBoard {
-	boards := []majorResultBoard{{texts.Get("major.all", locale), n.Standings}}
-	if len(n.FinalStandings) > 0 {
-		boards = append(boards, majorResultBoard{texts.Get("major.final", locale), n.FinalStandings})
-	}
-	return boards
+	return majorBoards(texts, locale, n.Standings, n.FinalStandings)
 }
 
-func majorBoardPreview(texts *Texts, locale common.LocaleCode, boards []majorResultBoard) string {
+func majorBoards(texts *Texts, locale common.LocaleCode, all, final []common.StandingNotification) []majorResultBoard {
+	boards := make([]majorResultBoard, 0, 2)
+	if len(final) > 0 {
+		boards = append(boards, majorResultBoard{texts.Get("major.final", locale), final})
+	}
+	return append(boards, majorResultBoard{texts.Get("major.all", locale), all})
+}
+
+func majorFullLists(ctx context.Context, repository any, chatID int64, rawEventID string) (bool, error) {
+	store, ok := repository.(scoring.MajorFinalFormatStore)
+	id, err := uuid.Parse(rawEventID)
+	if !ok || err != nil {
+		return false, nil
+	}
+	return store.MajorFinalFullLists(ctx, common.ChatID{Value: chatID}, common.EventID{Value: id})
+}
+
+func majorBoardPreview(texts *Texts, locale common.LocaleCode, boards []majorResultBoard, full bool) string {
 	var sections []string
 	for _, board := range boards {
-		top := board.rows[:min(3, len(board.rows))]
+		rows := board.rows
+		if !full {
+			rows = rows[:min(3, len(rows))]
+		}
 		body := texts.Get("stats.empty", locale)
-		if len(top) > 0 {
-			body = resultStandingsText(common.MatchResultNotification{Standings: top}, texts, locale, false)
+		if len(rows) > 0 {
+			body = resultStandingsText(common.MatchResultNotification{Standings: rows[:min(3, len(rows))]}, texts, locale, false)
+			for _, row := range rows[min(3, len(rows)):] {
+				body += fmt.Sprintf("\n%d. %s — %d (%+d)", row.Rank, escapeHTML(truncate(row.DisplayName, 24)), row.Points, row.PointsDelta)
+			}
 		}
 		sections = append(sections, bold(board.label)+"\n"+body)
 	}
@@ -52,12 +75,18 @@ func appendMajorTextDetails(text string, boards []majorResultBoard, texts *Texts
 	return text
 }
 
-func appendMajorRichBoards(blocks []any, boards []majorResultBoard, texts *Texts, locale common.LocaleCode) []any {
+func appendMajorRichBoards(blocks []any, boards []majorResultBoard, texts *Texts, locale common.LocaleCode, full bool) []any {
 	for _, board := range boards {
 		top := min(3, len(board.rows))
 		blocks = append(blocks, richParagraph(bold(board.label)))
 		if top == 0 {
 			blocks = append(blocks, richParagraph(texts.Get("stats.empty", locale)))
+			continue
+		}
+		if full {
+			for rows := range slices.Chunk(board.rows, 40) {
+				blocks = append(blocks, notificationTable(texts, locale, rows))
+			}
 			continue
 		}
 		blocks = append(blocks, notificationTable(texts, locale, board.rows[:top]))
@@ -79,12 +108,13 @@ func finalMVPText(texts *Texts, locale common.LocaleCode, winners []common.Stand
 	return fmt.Sprintf("%s · %s", bold(texts.Get("major.mvp", locale)), strings.Join(names, ", "))
 }
 
-func appendMajorEventRecap(blocks []any, n common.EventFinishedNotification, texts *Texts, locale common.LocaleCode) []any {
-	if len(n.FinalStandings) > 0 {
-		blocks = appendMajorRichBoards(blocks, []majorResultBoard{{label: texts.Get("major.final", locale), rows: n.FinalStandings}}, texts, locale)
+func majorEventRecapBoards(blocks []any, n common.EventFinishedNotification, texts *Texts, locale common.LocaleCode, oddsOnly, full bool) []any {
+	if len(n.FinalStandings) == 0 {
+		return appendRankingBlock(texts, locale, blocks, n.Standings, oddsOnly)
 	}
-	if mvp := finalMVPText(texts, locale, n.FinalMVPs); mvp != "" {
-		blocks = append(blocks, richParagraph(mvp))
+	if oddsOnly {
+		blocks = appendMajorRichBoards(blocks, []majorResultBoard{{texts.Get("major.final", locale), n.FinalStandings}}, texts, locale, full)
+		return appendRankingBlock(texts, locale, blocks, n.Standings, true)
 	}
-	return blocks
+	return appendMajorRichBoards(blocks, majorBoards(texts, locale, n.Standings, n.FinalStandings), texts, locale, full)
 }

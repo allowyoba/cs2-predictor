@@ -37,6 +37,17 @@ func (r *ChatRepository) SetMajorFinalEnabled(ctx context.Context, chatID common
 	return err
 }
 
+func (r *ChatRepository) MajorFinalFullLists(ctx context.Context, chatID common.ChatID, eventID common.EventID) (bool, error) {
+	var full bool
+	err := executor(ctx, r.pool).QueryRow(ctx, "SELECT COALESCE((SELECT full_lists FROM major_final_setting WHERE chat_id=$1 AND event_id=$2), false)", chatID.Value, eventID.Value).Scan(&full)
+	return full, err
+}
+
+func (r *ChatRepository) SetMajorFinalFullLists(ctx context.Context, chatID common.ChatID, eventID common.EventID, full bool) (bool, error) {
+	tag, err := executor(ctx, r.pool).Exec(ctx, "UPDATE major_final_setting SET full_lists=$3 WHERE chat_id=$1 AND event_id=$2", chatID.Value, eventID.Value, full)
+	return tag.RowsAffected() == 1, err
+}
+
 func (r *ChatRepository) MajorFinalReady(ctx context.Context, chatID common.ChatID, eventID common.EventID) (bool, error) {
 	var ready bool
 	err := executor(ctx, r.pool).QueryRow(ctx, `
