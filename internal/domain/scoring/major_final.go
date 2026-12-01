@@ -15,9 +15,17 @@ type MajorFinalStore interface {
 	FinalMVPs(context.Context, common.UserID) ([]FinalMVP, error)
 }
 
+type MajorFinalLayout int
+
+const (
+	MajorFinalCompact MajorFinalLayout = iota
+	MajorFinalFull
+	MajorFinalFocus
+)
+
 type MajorFinalFormatStore interface {
-	MajorFinalFullLists(context.Context, common.ChatID, common.EventID) (bool, error)
-	SetMajorFinalFullLists(context.Context, common.ChatID, common.EventID, bool) (bool, error)
+	MajorFinalLayout(context.Context, common.ChatID, common.EventID) (MajorFinalLayout, error)
+	SetMajorFinalLayout(context.Context, common.ChatID, common.EventID, MajorFinalLayout) (bool, error)
 }
 
 type FinalMVP struct {

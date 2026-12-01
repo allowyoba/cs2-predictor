@@ -315,7 +315,7 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 		return err
 	}
 
-	full, err := majorFullLists(ctx, p.chats, n.ChatID, n.EventID)
+	layout, err := majorLayout(ctx, p.chats, n.ChatID, n.EventID)
 	if err != nil {
 		return err
 	}
@@ -342,7 +342,7 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 		msgPayload["message_thread_id"] = *n.TopicID
 	}
 
-	blocks := majorEventRecapBoards([]any{richParagraph(p.texts.Get("event.finished", locale, escapeHTML(n.EventName)))}, n, p.texts, locale, oddsOnly, full)
+	blocks := majorEventRecapBoards([]any{richParagraph(p.texts.Get("event.finished", locale, escapeHTML(n.EventName)))}, n, p.texts, locale, oddsOnly, layout)
 	if awards := renderEventAwards(p.texts, locale, n.Awards); awards != "" {
 		blocks = append(blocks, richDetails(p.texts.Get("rich.awards", locale), []any{richParagraph(awards)}))
 	}
@@ -516,7 +516,7 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 		}
 	}
 
-	full, err := majorFullLists(ctx, p.chats, n.ChatID, n.EventID)
+	layout, err := majorLayout(ctx, p.chats, n.ChatID, n.EventID)
 	if err != nil {
 		return err
 	}
@@ -538,7 +538,7 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 
 	if n.MajorFinal {
 		text = fmt.Sprintf("%s\n\n%s\n%s\n\n%s", p.texts.Get("result.finished", locale), title, contextLine,
-			majorBoardPreview(p.texts, locale, majorMatchBoards(p.texts, locale, n), full))
+			majorBoardPreview(p.texts, locale, majorMatchBoards(p.texts, locale, n), layout == scoring.MajorFinalFull))
 	}
 	msgPayload := map[string]any{"chat_id": n.ChatID, "text": text, "parse_mode": "HTML"}
 	if n.TopicID != nil {
@@ -558,7 +558,7 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	}
 	msgPayload["reply_markup"] = InlineKeyboard{InlineKeyboard: [][]InlineButton{buttons}}
 
-	blocks, err := p.resultBlocks(ctx, n, locale, oddsOnly, full, title, contextLine)
+	blocks, err := p.resultBlocks(ctx, n, locale, oddsOnly, layout, title, contextLine)
 	if err != nil {
 		return err
 	}
@@ -572,14 +572,14 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	}
 	blocks = appendOddsPreview(p.texts, locale, oddsPreview, blocks, msgPayload)
 	if n.MajorFinal {
-		if !full {
+		if layout == scoring.MajorFinalCompact {
 			msgPayload["text"] = appendMajorTextDetails(stringValue(msgPayload["text"]), majorMatchBoards(p.texts, locale, n), p.texts, locale)
 		}
 		delivery, err := resultPresentationContext(ctx, p.chats, n.ChatID, blocks)
 		if err != nil {
 			return err
 		}
-		if full && len(stringValue(msgPayload["text"])) > 4096 {
+		if layout == scoring.MajorFinalFocus || (layout == scoring.MajorFinalFull && len(stringValue(msgPayload["text"])) > 4096) {
 			delivery = richContext(delivery, blocks)
 		}
 		if delivery.Value(richKey{}) != nil {
@@ -618,7 +618,7 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	return nil
 }
 
-func (p *MatchResultPublisher) resultBlocks(ctx context.Context, n common.MatchResultNotification, locale common.LocaleCode, oddsOnly, full bool, title, contextLine string) ([]any, error) {
+func (p *MatchResultPublisher) resultBlocks(ctx context.Context, n common.MatchResultNotification, locale common.LocaleCode, oddsOnly bool, layout scoring.MajorFinalLayout, title, contextLine string) ([]any, error) {
 	settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID})
 	if err != nil {
 		return nil, err
@@ -627,7 +627,7 @@ func (p *MatchResultPublisher) resultBlocks(ctx context.Context, n common.MatchR
 	blocks := []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine)}
 	benchmark := rankedBenchmark(ranked, n.AIBenchmark)
 	if n.MajorFinal {
-		return appendMajorRichBoards(blocks, majorMatchBoards(p.texts, locale, n), p.texts, locale, full), nil
+		return appendMajorRichBoards(blocks, majorMatchBoards(p.texts, locale, n), p.texts, locale, layout), nil
 	}
 	return appendRankingBlock(p.texts, locale, blocks, n.Standings, oddsOnly, benchmark), nil
 }
