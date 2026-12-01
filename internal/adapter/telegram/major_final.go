@@ -61,6 +61,23 @@ func routeMajorFinalSetting(h *UpdateHandler, ctx context.Context, cb *CallbackQ
 	return false, h.eventDetails(ctx, target, settings, eventID, cb.Message.Chat.Type == "private")
 }
 
+func routeMajorFinalFormat(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	rawID, value, ok := strings.Cut(strings.TrimPrefix(data, "major:full:"), ":")
+	id, err := uuid.Parse(rawID)
+	if err != nil || !ok || (value != "0" && value != "1") {
+		return false, newValidationError("invalid major format setting")
+	}
+	store, ok := h.Chats.(scoring.MajorFinalFormatStore)
+	if !ok {
+		return false, newValidationError("major format setting unavailable")
+	}
+	eventID := common.EventID{Value: id}
+	if _, err := store.SetMajorFinalFullLists(ctx, settings.ChatID, eventID, value == "1"); err != nil {
+		return false, err
+	}
+	return false, h.eventDetails(ctx, target, settings, eventID, cb.Message.Chat.Type == "private")
+}
+
 func majorFinalCallback(id common.EventID, page int) string {
 	return fmt.Sprintf("major:board:%s:%d", compactUUID(id.Value), page)
 }
@@ -124,6 +141,17 @@ func (h *UpdateHandler) majorEventButtons(ctx context.Context, settings chat.Set
 	if on {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("major.final", settings.Locale), majorFinalCallback(event.ID, 0))})
 		rows = append(rows, []InlineButton{button(h.Texts.Get("major.diagnostics", settings.Locale), "major:diag:"+compactUUID(event.ID.Value))})
+		if store, ok := h.Chats.(scoring.MajorFinalFormatStore); ok {
+			full, err := store.MajorFinalFullLists(ctx, settings.ChatID, event.ID)
+			if err != nil {
+				return nil, err
+			}
+			value := "1"
+			if full {
+				value = "0"
+			}
+			rows = append(rows, h.switchRow(settings.Locale, "major.full_lists", "major:full:"+compactUUID(event.ID.Value)+":"+value, full))
+		}
 	}
 	if _, supported := h.Chats.(scoring.MajorFinalStore); supported && event.IsSubscribable(h.Clock.Now()) {
 		value := "1"

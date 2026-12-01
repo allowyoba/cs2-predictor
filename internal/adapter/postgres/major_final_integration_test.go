@@ -46,6 +46,16 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		t.Fatalf("another chat option = %t, %v", on, err)
 	}
 
+	if full, err := chats.MajorFinalFullLists(ctx, chatID, event.ID); err != nil || full {
+		t.Fatalf("full lists default = %t, %v", full, err)
+	}
+	if updated, err := chats.SetMajorFinalFullLists(ctx, chatID, event.ID, true); err != nil || !updated {
+		t.Fatalf("set full lists: %t, %v", updated, err)
+	}
+	if full, err := chats.MajorFinalFullLists(ctx, chatID, event.ID); err != nil || !full {
+		t.Fatalf("full lists after update = %t, %v", full, err)
+	}
+
 	now := time.Now().UTC()
 	player := common.UserID{Value: 83008}
 	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
