@@ -18,10 +18,13 @@ import (
 // react to state changes. Every run is guarded by ClusterLock so only one
 // instance in a multi-instance deployment executes it at a time.
 type CompetitionSynchronization struct {
-	Gateway       *CompetitionProviderGateway
-	Catalog       competition.Catalog
-	Subscriptions subscription.Repository
-	Chats         chat.Repository
+	Gateway          *CompetitionProviderGateway
+	RunTx            TxRunner
+	DeadlineChecks   DeadlineCheckStore
+	DeadlineProvider MatchDeadlineProvider
+	Catalog          competition.Catalog
+	Subscriptions    subscription.Repository
+	Chats            chat.Repository
 	// ActiveChats is the chat-wide fan-out view (announceBigEvent). Declared
 	// as its own narrow dependency rather than type-asserted off Chats at
 	// call time, so a wiring mistake is a compile error instead of a feature
@@ -196,8 +199,10 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		// resilience as announceBigEvent/fanOutNewPolls below — one match's
 		// processing failure must not stop every match ordered after it in
 		// this batch from being processed too.
+		observedAfter := s.Clock.Now()
 		loaded, err := s.Gateway.Matches(ctx, activeEvents)
-		failed, processErr := s.processMatches(ctx, loaded)
+		observedCtx := context.WithValue(ctx, matchSnapshotStartKey{}, observedAfter)
+		failed, processErr := s.processMatches(observedCtx, loaded)
 		if processErr != nil {
 			return processErr
 		}
@@ -224,6 +229,7 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 	})
 }
 
+type matchSnapshotStartKey struct{}
 type completionBatchKey struct{}
 type crossSellBatchKey struct{}
 
@@ -481,19 +487,14 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 	}
 	incoming = reconcileTeamOrder(previous, incoming)
 	incoming = reconcileMapScores(previous, incoming)
-	saved, err := s.Catalog.SaveMatch(ctx, incoming)
+	incoming, err = s.saveMatchSnapshot(ctx, incoming)
 	if err != nil {
 		return err
 	}
 
-	incoming = saved
 	switch {
 	case incoming.ShouldCancelPrediction():
 		if _, err := s.Predictions.CancelForMatch(ctx, incoming.ID); err != nil {
-			return err
-		}
-	case incoming.Status == competition.MatchPostponed && incoming.ScheduledAt != nil:
-		if _, err := s.Predictions.Reschedule(ctx, incoming.ID, *incoming.ScheduledAt); err != nil {
 			return err
 		}
 	case incoming.Status == competition.MatchRunning:
@@ -501,23 +502,8 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 			return err
 		}
 	case incoming.Status == competition.MatchFinished:
-		event, err := s.Catalog.FindEvent(ctx, incoming.EventID)
-		if err != nil {
-			return err
-		}
-		if event != nil {
-			if _, err := s.Settlement.Settle(ctx, *event, incoming); err != nil {
-				return err
-			}
-			// Complete checks whether every match is terminal and is a no-op until then. Don't
-			// gate it on event.Status: discovery can miss a tournament's transition to FINISHED
-			// after it leaves the provider's listings.
-			if batch, ok := ctx.Value(completionBatchKey{}).(map[common.EventID]competition.Event); ok {
-				batch[event.ID] = *event
-			} else if err := s.EventCompletion.Complete(ctx, *event); err != nil {
-				return err
-			}
-		}
+		_, closeErr := s.Predictions.CloseForRunningMatch(ctx, incoming.ID)
+		return errors.Join(closeErr, s.settleFinishedMatch(ctx, incoming))
 	}
 
 	if incoming.Status == competition.MatchNotStarted && incoming.ParticipantsKnown() &&
@@ -535,6 +521,47 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 		return followErr
 	}
 	return nil
+}
+
+func (s *CompetitionSynchronization) settleFinishedMatch(ctx context.Context, match competition.Match) error {
+	event, err := s.Catalog.FindEvent(ctx, match.EventID)
+	if err != nil || event == nil {
+		return err
+	}
+	if _, err := s.Settlement.Settle(ctx, *event, match); err != nil {
+		return err
+	}
+	if batch, ok := ctx.Value(completionBatchKey{}).(map[common.EventID]competition.Event); ok {
+		batch[event.ID] = *event
+		return nil
+	}
+	return s.EventCompletion.Complete(ctx, *event)
+}
+
+func (s *CompetitionSynchronization) saveMatchSnapshot(ctx context.Context, incoming competition.Match) (competition.Match, error) {
+	err := inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
+		saved, err := s.Catalog.SaveMatch(ctx, incoming)
+		if err != nil {
+			return err
+		}
+		incoming = saved
+		if s.hasPollSchedule(incoming) {
+			if _, err := s.Predictions.Reschedule(ctx, incoming.ID, *incoming.ScheduledAt); err != nil {
+				return err
+			}
+			return s.notePollSchedule(ctx, incoming)
+		}
+		return nil
+	})
+	return incoming, err
+}
+
+func (s *CompetitionSynchronization) hasPollSchedule(match competition.Match) bool {
+	if match.ScheduledAt == nil || match.ActualStartedAt != nil {
+		return false
+	}
+	return match.Status == competition.MatchNotStarted ||
+		(match.Status == competition.MatchPostponed && match.ScheduledAt.After(s.Clock.Now()))
 }
 
 // Queue each tournament once, after all matches in the batch are saved.

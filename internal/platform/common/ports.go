@@ -174,6 +174,7 @@ type TeamBadge struct {
 // EventFinishedNotification is the payload for the "telegram.event-finished"
 // outbox event type.
 type EventFinishedNotification struct {
+	MajorFinal     bool                   `json:"majorFinal,omitempty"`
 	EventID        string                 `json:"eventId,omitempty"`
 	FinalStandings []StandingNotification `json:"finalStandings,omitempty"`
 	FinalMVPs      []StandingNotification `json:"finalMVPs,omitempty"`

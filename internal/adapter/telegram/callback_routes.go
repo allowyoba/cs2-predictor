@@ -344,6 +344,10 @@ var callbackRoutes = []callbackRoute{
 	{match: exact("settings:result_format"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
 		return h.toggleResultFormat(ctx, cb, target, settings)
 	}},
+	{match: exact("settings:result_lists"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).resultListVisibilityView)},
+	{match: prefixed("settings:result_lists:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.setResultListVisibility(ctx, cb, target, settings, strings.TrimPrefix(data, "settings:result_lists:"))
+	}},
 	{match: exact("settings:result_size"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).resultSizeView)},
 	{match: prefixed("settings:result_size:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.setResultSize(ctx, cb, target, settings, strings.TrimPrefix(data, "settings:result_size:"))

@@ -30,16 +30,17 @@ type Option struct {
 }
 
 type Poll struct {
-	PointsMode        competition.PointsMode
-	OddsMode          OddsMode
-	OddsFinal         bool
-	Odds              *OddsSnapshot
-	ID                common.PollID
-	ChatID            common.ChatID
-	MatchID           common.MatchID
-	TopicID           *int64
-	TelegramPollID    *string
-	TelegramMessageID *int64
+	PointsMode         competition.PointsMode
+	OddsMode           OddsMode
+	OddsFinal          bool
+	BotManagedDeadline bool
+	Odds               *OddsSnapshot
+	ID                 common.PollID
+	ChatID             common.ChatID
+	MatchID            common.MatchID
+	TopicID            *int64
+	TelegramPollID     *string
+	TelegramMessageID  *int64
 	// StreamURL is the broadcast this poll's chat has already been given a
 	// link to, empty until one has been announced. Closing a poll compares
 	// the match's current broadcast against it so the same link is never

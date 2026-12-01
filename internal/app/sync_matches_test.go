@@ -296,6 +296,26 @@ func TestSynchronizeMatches_ReschedulesPollsForAPostponedMatch(t *testing.T) {
 	}
 }
 
+func TestSynchronizeMatches_ReschedulesUnstartedMatchInPlace(t *testing.T) {
+	fx := newMatchSyncFixture(t)
+	start := time.Now().Add(2 * time.Hour)
+	match := syncMatch(fx.event.ID, &start)
+	for _, delay := range []time.Duration{0, time.Hour, 2 * time.Hour} {
+		scheduled := start.Add(delay)
+		match.ScheduledAt = &scheduled
+		fx.sync.Gateway = gatewayWithMatches(t, []competition.Match{match})
+		fx.sync.SynchronizeMatches(context.Background())
+		for _, p := range fx.polls.polls {
+			if p.Status != prediction.PollOpen || !p.BotManagedDeadline || !p.ClosesAt.Equal(scheduled) {
+				t.Fatalf("poll not rescheduled in place: %+v", p)
+			}
+		}
+	}
+	if fx.gateway.sent != 1 || len(fx.gateway.closed) != 0 {
+		t.Fatalf("poll was replaced or closed: %+v", fx.gateway)
+	}
+}
+
 // One bad match in a provider snapshot must not cost every match after it
 // in the same batch — the run is reported as partial, not abandoned.
 func TestSynchronizeMatches_KeepsGoingAfterOneMatchFails(t *testing.T) {

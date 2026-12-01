@@ -240,6 +240,11 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 		status = competition.MatchNotStarted
 	}
 
+	scheduledAt := dto.ScheduledAt
+	if scheduledAt == nil && status == competition.MatchNotStarted {
+		scheduledAt = dto.BeginAt
+	}
+
 	var actualStartedAt *time.Time
 	if status == competition.MatchRunning || status == competition.MatchFinished {
 		actualStartedAt = dto.BeginAt
@@ -276,7 +281,7 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 		FirstTeam:       first,
 		SecondTeam:      second,
 		Stage:           stage,
-		ScheduledAt:     dto.BeginAt,
+		ScheduledAt:     scheduledAt,
 		ActualStartedAt: actualStartedAt,
 		FinishedAt:      finishedAt,
 		Status:          status,

@@ -58,6 +58,7 @@ type matchDTO struct {
 	Name          *string       `json:"name"`
 	Status        string        `json:"status"`
 	BeginAt       *time.Time    `json:"begin_at"`
+	ScheduledAt   *time.Time    `json:"scheduled_at"`
 	EndAt         *time.Time    `json:"end_at"`
 	MatchType     *string       `json:"match_type"`
 	NumberOfGames *int          `json:"number_of_games"`

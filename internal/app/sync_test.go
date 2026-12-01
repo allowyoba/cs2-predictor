@@ -11,6 +11,7 @@ import (
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 )
@@ -654,7 +655,7 @@ func TestMatchBatchChecksCompletionOncePerTournament(t *testing.T) {
 	for range 5 {
 		matches = append(matches, competition.Match{ID: common.NewMatchID(), EventID: event.ID, Status: competition.MatchFinished})
 	}
-	syncer := &CompetitionSynchronization{Catalog: catalog, Settlement: &ResultSettlementService{}, EventCompletion: &EventCompletionService{catalog: catalog}, Log: slog.Default()}
+	syncer := &CompetitionSynchronization{Catalog: catalog, Predictions: prediction.NewService(&memPolls{}, &recordingGateway{}, common.SystemUTCClock()), Settlement: &ResultSettlementService{}, EventCompletion: &EventCompletionService{catalog: catalog}, Log: slog.Default()}
 	if failed, err := syncer.processMatches(context.Background(), matches); err != nil || failed != 0 {
 		t.Fatalf("failed=%d err=%v", failed, err)
 	}
