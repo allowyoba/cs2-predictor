@@ -381,7 +381,7 @@ func sendTestPoll(t *testing.T, catalog competition.Catalog, enrichmentSources P
 // sendTestPollForGame is sendTestPoll with the tournament's game spelled
 // out, for the rules that depend on it.
 func sendTestPollForGame(t *testing.T, catalog competition.Catalog, enrichmentSources PollEnrichmentSources,
-	firstTeam, secondTeam competition.Team, game competition.GameCode) sentPoll {
+	firstTeam, secondTeam competition.Team, game competition.GameCode, managed ...bool) sentPoll {
 	t.Helper()
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
@@ -428,6 +428,7 @@ func sendTestPollForGame(t *testing.T, catalog competition.Catalog, enrichmentSo
 		ID: common.NewPollID(), ChatID: chatID, MatchID: matchID,
 		Options: []prediction.Option{{Index: 0, Score: score}},
 		Status:  prediction.PollOpen, ClosesAt: scheduledAt,
+		BotManagedDeadline: len(managed) > 0 && managed[0],
 	}
 
 	gateway := NewPollGateway(client, catalog, chats, texts, slog.Default(), enrichmentSources)
@@ -764,6 +765,15 @@ func TestSend_SetsCloseDateForANormalLeadTime(t *testing.T) {
 	sent := sendTestPoll(t, nil, PollEnrichmentSources{}, first, second)
 	if sent.closeDate == nil {
 		t.Fatal("expected close_date to be set for a poll closing an hour from now")
+	}
+}
+
+func TestSend_OmitsCloseDateForManagedPoll(t *testing.T) {
+	first := competition.Team{ID: common.NewTeamID(), Name: "Spirit"}
+	second := competition.Team{ID: common.NewTeamID(), Name: "NAVI"}
+	sent := sendTestPollForGame(t, nil, PollEnrichmentSources{}, first, second, competition.GameCS2, true)
+	if sent.closeDate != nil || !strings.Contains(sent.description, "на момент публикации") {
+		t.Fatalf("managed poll rendered as a fixed deadline: %+v", sent)
 	}
 }
 

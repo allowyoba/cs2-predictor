@@ -37,3 +37,26 @@ func TestConcurrentChatSettingsCreationPreservesBothChanges(t *testing.T) {
 		t.Fatalf("concurrent settings write lost a field: %+v, %v", settings, err)
 	}
 }
+
+func TestResultListVisibilityDefaultsAndPersists(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	repo := pg.NewChatRepository(pool)
+	defaults := chat.Settings{ChatID: common.ChatID{Value: -87243}, Locale: common.LocaleRU, Timezone: "UTC", Active: true}
+	if _, err := repo.Save(ctx, defaults); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []chat.ResultListVisibility{chat.ResultListsOpen, chat.ResultListsHidden, chat.ResultListsMajorFinalOpen} {
+		if mode != chat.ResultListsOpen {
+			if _, err := chat.ChangeSettings(ctx, repo, defaults, func(s *chat.Settings) bool {
+				s.ResultListVisibility = mode
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := repo.Find(ctx, defaults.ChatID)
+		if err != nil || got == nil || got.ResultListVisibility != mode {
+			t.Fatalf("visibility mode %d: %+v, %v", mode, got, err)
+		}
+	}
+}

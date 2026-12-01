@@ -95,12 +95,26 @@ func resultStandingsText(n common.MatchResultNotification, texts *Texts, locale 
 
 	return standingsText
 }
-func appendOddsPreview(texts *Texts, locale common.LocaleCode, rows []scoring.UserStanding, blocks []any, payload map[string]any) []any {
+func appendOddsPreview(texts *Texts, locale common.LocaleCode, rows []scoring.UserStanding, blocks []any, payload map[string]any, hide bool) []any {
 	if len(rows) == 0 {
 		return blocks
 	}
-	payload["text"] = stringValue(payload["text"]) + "\n\n" + texts.Get("odds.title", locale) + "\n" + oddsRows(rows)
-	return append(blocks, richDetails(texts.Get("odds.title", locale), []any{richParagraph(oddsRows(rows))}))
+	label := texts.Get("odds.title", locale)
+	preview := oddsRows(rows)
+	part := label + "\n" + preview
+	if hide {
+		part = collapsedResultText(label, standingLines(oddsNotificationsForTelegram(rows)))
+	}
+	payload["text"] = stringValue(payload["text"]) + "\n\n" + part
+	return append(blocks, richDetails(label, []any{richParagraph(preview)}))
+}
+
+func oddsNotificationsForTelegram(rows []scoring.UserStanding) []common.StandingNotification {
+	out := make([]common.StandingNotification, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, common.StandingNotification{DisplayName: row.DisplayName, Rank: row.Rank, Points: row.Points})
+	}
+	return out
 }
 
 func digestRankingSelection(ctx context.Context, chats chat.Repository, id int64, rows [][]common.DigestStanding, periods []scoring.StatsPeriod) ([][]common.DigestStanding, [][]scoring.UserStanding, bool, error) {

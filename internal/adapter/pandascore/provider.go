@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -17,11 +16,11 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/platform/common"
 )
 
 // Provider implements competition.DataProvider against the PandaScore API.
 type Provider struct {
+	Budget    RequestBudget
 	mapsMu    sync.Mutex
 	mapsFetch singleflight.Group
 	maps      map[string]mapsCacheEntry
@@ -321,24 +320,9 @@ func fetchPages[T any](ctx context.Context, p *Provider, path string, maxPages i
 		pageURL := fmt.Sprintf("%s%s%sper_page=%d&page=%d", p.config.BaseURL, path, sep, p.config.PageSize, page)
 		p.log.Debug("requesting pandascore resource", "path", strings.SplitN(path, "?", 2)[0], "page", page)
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+		body, headers, err := p.get(ctx, pageURL, false)
 		if err != nil {
 			return nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+p.config.Token)
-		req.Header.Set("Accept", "application/json")
-
-		resp, err := p.client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		body, err := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("pandascore returned HTTP %d for %s: %s", resp.StatusCode, pageURL, common.TruncateForLog(body))
 		}
 		if len(body) == 0 {
 			body = []byte("[]")
@@ -350,7 +334,7 @@ func fetchPages[T any](ctx context.Context, p *Provider, path string, maxPages i
 		}
 		result = append(result, batch...)
 
-		if totalHeader := resp.Header.Get("X-Total"); totalHeader != "" {
+		if totalHeader := headers.Get("X-Total"); totalHeader != "" {
 			if v, err := strconv.Atoi(totalHeader); err == nil {
 				total = &v
 			}
