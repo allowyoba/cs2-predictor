@@ -45,7 +45,7 @@ func (r *PredictionRepository) scanPoll(ctx context.Context, row pgx.Row) (*pred
 	var observedAt, trainedBefore *time.Time
 	var chatVal int64
 	var firstTeamVal, secondTeamVal *uuid.UUID
-	if err := row.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize, &observedAt, &trainedBefore, &p.OddsMode, &p.PointsMode); err != nil {
+	if err := row.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize, &observedAt, &trainedBefore, &p.OddsMode, &p.PointsMode, &p.BotManagedDeadline); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
@@ -75,7 +75,7 @@ func (r *PredictionRepository) scanPoll(ctx context.Context, row pgx.Row) (*pred
 	return &p, optRows.Err()
 }
 
-const pollSelect = `SELECT p.id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, coalesce(stream_url, ''), os.fixture_id, os.bookmaker, os.format_kind, os.format_size, os.observed_at, os.trained_before, COALESCE(op.mode,''), p.points_mode FROM match_poll p LEFT JOIN poll_odds_snapshot os ON os.poll_id=p.id LEFT JOIN poll_odds_policy op ON op.poll_id=p.id`
+const pollSelect = `SELECT p.id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, coalesce(stream_url, ''), os.fixture_id, os.bookmaker, os.format_kind, os.format_size, os.observed_at, os.trained_before, COALESCE(op.mode,''), p.points_mode, p.bot_managed_deadline FROM match_poll p LEFT JOIN poll_odds_snapshot os ON os.poll_id=p.id LEFT JOIN poll_odds_policy op ON op.poll_id=p.id`
 
 // applyPollTeamAnchor sets Poll's team anchor from two nullable scanned
 // columns — nil (an older poll, saved before this anchor existed) leaves
@@ -121,7 +121,7 @@ func (r *PredictionRepository) queryPolls(ctx context.Context, query string, arg
 		var observedAt, trainedBefore *time.Time
 		var chatVal int64
 		var firstTeamVal, secondTeamVal *uuid.UUID
-		if err := rows.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize, &observedAt, &trainedBefore, &p.OddsMode, &p.PointsMode); err != nil {
+		if err := rows.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize, &observedAt, &trainedBefore, &p.OddsMode, &p.PointsMode, &p.BotManagedDeadline); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -259,14 +259,14 @@ func (r *PredictionRepository) savePoll(ctx context.Context, p *prediction.Poll)
 		secondTeamVal = &p.SecondTeamID.Value
 	}
 	err := ex.QueryRow(ctx,
-		`INSERT INTO match_poll(id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, stream_url, points_mode, created_at, updated_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, (SELECT points_mode FROM telegram_chat WHERE id=$2), now(), now())
+		`INSERT INTO match_poll(id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, stream_url, points_mode, bot_managed_deadline, created_at, updated_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, (SELECT points_mode FROM telegram_chat WHERE id=$2), $12, now(), now())
 		 ON CONFLICT (id) DO UPDATE SET topic_id=excluded.topic_id, telegram_poll_id=excluded.telegram_poll_id,
 		   telegram_message_id=excluded.telegram_message_id, status=excluded.status, closes_at=excluded.closes_at,
-		   stream_url=COALESCE(excluded.stream_url,match_poll.stream_url), updated_at=now()
+		   stream_url=COALESCE(excluded.stream_url,match_poll.stream_url), bot_managed_deadline=excluded.bot_managed_deadline, updated_at=now()
 		 RETURNING points_mode`,
 		p.ID.Value, p.ChatID.Value, p.MatchID.Value, p.TopicID, p.TelegramPollID, p.TelegramMessageID, p.Status, p.ClosesAt,
-		firstTeamVal, secondTeamVal, nullIfEmpty(p.StreamURL)).Scan(&p.PointsMode)
+		firstTeamVal, secondTeamVal, nullIfEmpty(p.StreamURL), p.BotManagedDeadline).Scan(&p.PointsMode)
 	if err != nil {
 		return err
 	}
@@ -401,4 +401,47 @@ func oddsObservedAt(q *prediction.OddsSnapshot) *time.Time {
 		return nil
 	}
 	return &q.ObservedAt
+}
+
+// WithPollLock serializes updates with stopPoll, which cannot be undone.
+func (r *PredictionRepository) WithPollLock(ctx context.Context, id common.PollID, fn func(context.Context) error) error {
+	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		if _, err := executor(ctx, r.pool).Exec(ctx, "SELECT id FROM match_poll WHERE id=$1 FOR UPDATE", id.Value); err != nil {
+			return err
+		}
+		return fn(ctx)
+	})
+}
+
+func (r *PredictionRepository) MatchAllowsVoting(ctx context.Context, id common.MatchID, at time.Time) (bool, error) {
+	var allowed bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT status IN ('NOT_STARTED','POSTPONED')
+		AND (actual_started_at IS NULL OR actual_started_at > $2) FROM esport_match WHERE id=$1`, id.Value, at).Scan(&allowed)
+	return allowed, err
+}
+
+func (r *PredictionRepository) TrackVote(ctx context.Context, pollID common.PollID, user common.UserID, option *int, at time.Time) error {
+	// A withdrawal may arrive for a user with no recorded vote.
+	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO prediction_vote_revision(poll_id,user_id,option_index,recorded_at)
+		SELECT $1,id,$3,$4 FROM telegram_user WHERE id=$2`, pollID.Value, user.Value, option, at)
+	return err
+}
+
+func (r *PredictionRepository) RestoreVotesAtCutoff(ctx context.Context, pollID common.PollID, cutoff time.Time) error {
+	return r.WithPollLock(ctx, pollID, func(ctx context.Context) error {
+		// If start arrived late, restore the last valid choice, including withdrawals.
+		_, err := executor(ctx, r.pool).Exec(ctx, `WITH latest AS (
+			SELECT DISTINCT ON (user_id) user_id,option_index,recorded_at
+			FROM prediction_vote_revision WHERE poll_id=$1 AND recorded_at<$2
+			ORDER BY user_id,recorded_at DESC,revision_id DESC
+		), removed AS (
+			DELETE FROM prediction_vote v WHERE v.poll_id=$1
+			AND EXISTS (SELECT 1 FROM prediction_vote_revision r WHERE r.poll_id=$1 AND r.user_id=v.user_id)
+			AND NOT EXISTS (SELECT 1 FROM latest l WHERE l.user_id=v.user_id AND l.option_index IS NOT NULL)
+		)
+		INSERT INTO prediction_vote(poll_id,user_id,option_index,voted_at)
+		SELECT $1,user_id,option_index,recorded_at FROM latest WHERE option_index IS NOT NULL
+		ON CONFLICT (poll_id,user_id) DO UPDATE SET option_index=excluded.option_index,voted_at=excluded.voted_at`, pollID.Value, cutoff)
+		return err
+	})
 }

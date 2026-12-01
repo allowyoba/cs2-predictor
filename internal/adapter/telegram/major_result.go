@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 	"github.com/google/uuid"
@@ -38,52 +39,70 @@ func majorLayout(ctx context.Context, repository any, chatID int64, rawEventID s
 	return store.MajorFinalLayout(ctx, common.ChatID{Value: chatID}, common.EventID{Value: id})
 }
 
-func majorBoardPreview(texts *Texts, locale common.LocaleCode, boards []majorResultBoard, full bool) string {
+type resultBoardLayout struct {
+	format     scoring.MajorFinalLayout
+	visibility chat.ResultListVisibility
+	hasFinal   bool
+}
+
+func (l resultBoardLayout) hidden(board majorResultBoard) bool {
+	return l.visibility == chat.ResultListsHidden ||
+		(!board.final && (l.visibility == chat.ResultListsMajorFinalOpen || (l.format == scoring.MajorFinalFocus && l.hasFinal)))
+}
+
+func (l resultBoardLayout) compact(board majorResultBoard) bool {
+	return l.format == scoring.MajorFinalCompact &&
+		(l.visibility != chat.ResultListsMajorFinalOpen || !board.final)
+}
+
+func majorBoardsText(texts *Texts, locale common.LocaleCode, boards []majorResultBoard, layout resultBoardLayout) string {
 	var sections []string
 	for _, board := range boards {
+		if layout.hidden(board) && len(board.rows) > 0 {
+			sections = append(sections, collapsedResultText(board.label, standingLines(board.rows)))
+			continue
+		}
 		rows := board.rows
-		if !full {
+		if layout.compact(board) {
 			rows = rows[:min(3, len(rows))]
 		}
 		body := texts.Get("stats.empty", locale)
 		if len(rows) > 0 {
 			body = resultStandingsText(common.MatchResultNotification{Standings: rows[:min(3, len(rows))]}, texts, locale, false)
-			for _, row := range rows[min(3, len(rows)):] {
-				body += fmt.Sprintf("\n%d. %s — %d (%+d)", row.Rank, escapeHTML(truncate(row.DisplayName, 24)), row.Points, row.PointsDelta)
+			if len(rows) > 3 {
+				body += "\n" + standingLines(rows[3:])
 			}
 		}
 		sections = append(sections, bold(board.label)+"\n"+body)
 	}
+	for _, board := range boards {
+		if !layout.hidden(board) && layout.compact(board) && len(board.rows) > 3 {
+			sections = append(sections, collapsedResultText(board.label+" · "+texts.Get("major.more", locale), standingLines(board.rows[3:])))
+		}
+	}
 	return strings.Join(sections, "\n\n")
 }
 
-func appendMajorTextDetails(text string, boards []majorResultBoard, texts *Texts, locale common.LocaleCode) string {
-	for _, board := range boards {
-		if len(board.rows) <= 3 {
-			continue
-		}
-		prefix := "\n\n<b>" + board.label + " · " + texts.Get("major.more", locale) + "</b>\n"
-		var rows []string
-		for _, row := range board.rows[3:] {
-			rows = append(rows, fmt.Sprintf("%d. %s — %d", row.Rank, escapeHTML(truncate(row.DisplayName, 24)), row.Points))
-		}
-		// Collapsed Telegram quotes can show their first lines.
-		details := prefix + "<blockquote expandable><tg-spoiler>" + strings.Join(rows, "\n") + "</tg-spoiler></blockquote>"
-		if len(text)+len(details) <= 4096 {
-			text += details
-		}
+func standingLines(rows []common.StandingNotification) string {
+	lines := make([]string, 0, len(rows))
+	for _, row := range rows {
+		lines = append(lines, fmt.Sprintf("%d. %s — %d (%+d)", row.Rank, escapeHTML(truncate(row.DisplayName, 24)), row.Points, row.PointsDelta))
 	}
-	return text
+	return strings.Join(lines, "\n")
 }
 
-func appendMajorRichBoards(blocks []any, boards []majorResultBoard, texts *Texts, locale common.LocaleCode, layout scoring.MajorFinalLayout) []any {
+func collapsedResultText(title, body string) string {
+	return bold(title) + "\n<blockquote expandable><tg-spoiler>" + body + "</tg-spoiler></blockquote>"
+}
+
+func appendMajorRichBoards(blocks []any, boards []majorResultBoard, texts *Texts, locale common.LocaleCode, layout resultBoardLayout) []any {
 	for _, board := range boards {
-		if layout == scoring.MajorFinalFocus && !board.final {
+		if layout.hidden(board) && len(board.rows) > 0 {
 			blocks = append(blocks, richDetails(board.label, majorTables(texts, locale, board.rows)))
 			continue
 		}
 		blocks = append(blocks, richParagraph(bold(board.label)))
-		if layout != scoring.MajorFinalCompact || len(board.rows) <= 3 {
+		if !layout.compact(board) || len(board.rows) <= 3 {
 			blocks = append(blocks, majorTables(texts, locale, board.rows)...)
 			continue
 		}
@@ -115,13 +134,17 @@ func finalMVPText(texts *Texts, locale common.LocaleCode, winners []common.Stand
 	return fmt.Sprintf("%s · %s", bold(texts.Get("major.mvp", locale)), strings.Join(names, ", "))
 }
 
-func majorEventRecapBoards(blocks []any, n common.EventFinishedNotification, texts *Texts, locale common.LocaleCode, oddsOnly bool, layout scoring.MajorFinalLayout) []any {
-	if len(n.FinalStandings) == 0 {
-		return appendRankingBlock(texts, locale, blocks, n.Standings, oddsOnly)
-	}
+func eventResultBoards(n common.EventFinishedNotification, texts *Texts, locale common.LocaleCode, oddsOnly bool) []majorResultBoard {
+	boards := majorBoards(texts, locale, n.Standings, n.FinalStandings)
 	if oddsOnly {
-		blocks = appendMajorRichBoards(blocks, []majorResultBoard{{texts.Get("major.final", locale), n.FinalStandings, true}}, texts, locale, layout)
-		return appendRankingBlock(texts, locale, blocks, n.Standings, true)
+		boards[len(boards)-1].label = texts.Get("odds.title", locale)
 	}
-	return appendMajorRichBoards(blocks, majorBoards(texts, locale, n.Standings, n.FinalStandings), texts, locale, layout)
+	return boards
+}
+
+func configuredListVisibility(settings *chat.Settings, splitMajor bool) chat.ResultListVisibility {
+	if settings == nil || (!splitMajor && settings.ResultListVisibility == chat.ResultListsMajorFinalOpen) {
+		return chat.ResultListsOpen
+	}
+	return settings.ResultListVisibility
 }

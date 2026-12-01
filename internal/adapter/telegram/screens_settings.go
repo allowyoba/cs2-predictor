@@ -59,6 +59,7 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 			{button(h.Texts.Get("settings.ai_ranked", locale, h.settingState(settings.AIBenchmarkRanked, locale)), "settings:ai_ranked")},
 			{button(h.Texts.Get("settings.result_format", locale, h.Texts.Get(ternary(settings.ResultPlainText, "settings.result_text", "settings.result_table"), locale)), "settings:result_format")},
 			{button(h.Texts.Get("settings.result_size", locale, h.resultSizeLabel(settings)), "settings:result_size")},
+			{button(h.Texts.Get("settings.result_lists", locale, h.resultListVisibilityLabel(settings.ResultListVisibility, locale)), "settings:result_lists")},
 			{button(h.Texts.Get("settings.timezone_label", locale, settings.Timezone), "settings:timezone")},
 			{button(h.Texts.Get("settings.stream_language_label", locale, h.localeName(settings.StreamLocale(), locale)), "settings:stream_language")},
 		}},
@@ -208,7 +209,7 @@ var adminActionKinds = []string{
 	// the notifications screen — but rows written under it are still in
 	// the history, and a label they no longer have would read as a bug.
 	"stream_announce", "defer_matches",
-	"result_format", "match_updates", "ai_ranked", "scoring", "moderator_permissions_changed", "invitation_created", "invitation_revoked", "invitation_accepted",
+	"result_format", "result_lists", "match_updates", "ai_ranked", "scoring", "moderator_permissions_changed", "invitation_created", "invitation_revoked", "invitation_accepted",
 }
 
 func historyKindKey(kind string) string { return "history.kind." + kind }
@@ -313,7 +314,7 @@ func settingsCategoryForCallback(data string) string {
 		actions []string
 	}{
 		{"tournaments", []string{"games", "top_tier", "auto_subscribe", "defer_matches", "odds", "scoring"}},
-		{"messages", []string{"notify", "match_updates", "ai_ranked", "result_format", "result_size", "quiet", "timezone", "tz", "stream_language"}},
+		{"messages", []string{"notify", "match_updates", "ai_ranked", "result_format", "result_size", "result_lists", "quiet", "timezone", "tz", "stream_language"}},
 		{"appearance", []string{"locale", "flags"}},
 		{"access", []string{"moderators", "history"}},
 	} {

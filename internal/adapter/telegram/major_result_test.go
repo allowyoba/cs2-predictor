@@ -187,3 +187,101 @@ func TestMajorFocusShowsFullFinalAndFoldsWholeMajor(t *testing.T) {
 		t.Fatalf("want an open and a folded table: %v", blocks)
 	}
 }
+
+func TestResultListVisibility(t *testing.T) {
+	cases := []struct {
+		name   string
+		mode   chat.ResultListVisibility
+		final  bool
+		split  bool
+		open   string
+		folded int
+	}{
+		{name: "default before final", split: true, open: "General Player 4"},
+		{name: "explicit before final", mode: chat.ResultListsMajorFinalOpen, split: true, folded: 1},
+		{name: "explicit during final", mode: chat.ResultListsMajorFinalOpen, split: true, final: true, open: "Final Player 4", folded: 1},
+		{name: "hide both", mode: chat.ResultListsHidden, split: true, final: true, folded: 2},
+		{name: "hide ordinary", mode: chat.ResultListsHidden, folded: 1},
+		{name: "major only does not affect ordinary", mode: chat.ResultListsMajorFinalOpen, open: "General Player 4"},
+	}
+	for _, tc := range cases {
+		for _, plain := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/plain=%t", tc.name, plain), func(t *testing.T) {
+				server, calls := newRecordingServer(t)
+				defer server.Close()
+				h, chats := newTestHandler(t, server)
+				ctx := context.Background()
+				id := common.ChatID{Value: -1001}
+				if _, err := chats.Save(ctx, chat.Settings{
+					ChatID: id, Active: true, Locale: common.LocaleEN, Timezone: "UTC",
+					ResultPlainText: plain, ResultListVisibility: tc.mode,
+				}); err != nil {
+					t.Fatal(err)
+				}
+				n := common.MatchResultNotification{
+					ChatID: id.Value, EventID: common.NewEventID().Value.String(), MajorFinal: tc.split,
+					EventName: "Major", FirstTeam: "A", SecondTeam: "B", Score: "2:1",
+				}
+				for rank := 1; rank <= 4; rank++ {
+					n.Standings = append(n.Standings, common.StandingNotification{Rank: rank, DisplayName: fmt.Sprint("General Player ", rank)})
+					if tc.final {
+						n.FinalStandings = append(n.FinalStandings, common.StandingNotification{Rank: rank, DisplayName: fmt.Sprint("Final Player ", rank)})
+					}
+				}
+				pub := NewMatchResultPublisher(h.Client, majorLayoutTestChats{chats, scoring.MajorFinalFocus}, h.Texts, "testbot")
+				if err := pub.sendResult(ctx, n); err != nil {
+					t.Fatal(err)
+				}
+				if len(*calls) != 1 {
+					t.Fatalf("want exactly one publication, got %v", *calls)
+				}
+				visible, hidden, folded := renderedResultRows(t, (*calls)[0], plain)
+				wantGeneralHidden := tc.folded > 0
+				wantFinalHidden := tc.folded == 2
+				if folded != tc.folded || (tc.open != "" && !strings.Contains(visible, tc.open)) ||
+					strings.Contains(hidden, "General Player 1") != wantGeneralHidden ||
+					strings.Contains(visible, "General Player 1") == wantGeneralHidden ||
+					strings.Contains(hidden, "Final Player 1") != wantFinalHidden ||
+					strings.Contains(visible, "Final Player 1") != (tc.final && !wantFinalHidden) {
+					t.Fatalf("visible=%s, hidden=%s, folds=%d", visible, hidden, folded)
+				}
+			})
+		}
+	}
+}
+
+func renderedResultRows(t *testing.T, call map[string]any, plain bool) (visible, hidden string, folded int) {
+	t.Helper()
+	if plain {
+		if call["__method"] != "sendMessage" {
+			t.Fatalf("expected plain message: %v", call)
+		}
+		for i, part := range strings.Split(stringValue(call["text"]), "<blockquote expandable><tg-spoiler>") {
+			if i == 0 {
+				visible = part
+				continue
+			}
+			body, after, ok := strings.Cut(part, "</tg-spoiler></blockquote>")
+			if !ok {
+				t.Fatalf("unclosed spoiler: %s", part)
+			}
+			folded++
+			hidden += body
+			visible += after
+		}
+		return visible, hidden, folded
+	}
+	if call["__method"] != "sendRichMessage" {
+		t.Fatalf("expected rich message: %v", call)
+	}
+	for _, item := range call["rich_message"].(map[string]any)["blocks"].([]any) {
+		block := item.(map[string]any)
+		if block["type"] == "details" {
+			folded++
+			hidden += fmt.Sprint(block)
+		} else {
+			visible += fmt.Sprint(block)
+		}
+	}
+	return visible, hidden, folded
+}

@@ -25,10 +25,10 @@ func NewChatRepository(pool *pgxpool.Pool) *ChatRepository {
 
 func (r *ChatRepository) Find(ctx context.Context, chatID common.ChatID) (*chat.Settings, error) {
 	row := executor(ctx, r.pool).QueryRow(ctx,
-		`SELECT id, title, locale, timezone, default_topic_id, active, default_top_tier_only, prefer_hltv_flags, stream_language, quiet_from_minute, quiet_to_minute, publish_matches_immediately, result_leaderboard_size, result_plain_text, match_updates_immediate, ai_benchmark_ranked, points_mode FROM telegram_chat WHERE id = $1`, chatID.Value)
+		`SELECT id, title, locale, timezone, default_topic_id, active, default_top_tier_only, prefer_hltv_flags, stream_language, quiet_from_minute, quiet_to_minute, publish_matches_immediately, result_leaderboard_size, result_plain_text, match_updates_immediate, ai_benchmark_ranked, result_list_visibility, points_mode FROM telegram_chat WHERE id = $1`, chatID.Value)
 	var s chat.Settings
 	var id int64
-	if err := row.Scan(&id, &s.Title, &s.Locale, &s.Timezone, &s.DefaultTopicID, &s.Active, &s.DefaultTopTierOnly, &s.PreferHLTVFlags, &s.StreamLanguage, &s.QuietFromMinute, &s.QuietToMinute, &s.PublishMatchesImmediately, &s.ResultLeaderboardSize, &s.ResultPlainText, &s.MatchUpdatesImmediate, &s.AIBenchmarkRanked, &s.PointsMode); err != nil {
+	if err := row.Scan(&id, &s.Title, &s.Locale, &s.Timezone, &s.DefaultTopicID, &s.Active, &s.DefaultTopTierOnly, &s.PreferHLTVFlags, &s.StreamLanguage, &s.QuietFromMinute, &s.QuietToMinute, &s.PublishMatchesImmediately, &s.ResultLeaderboardSize, &s.ResultPlainText, &s.MatchUpdatesImmediate, &s.AIBenchmarkRanked, &s.ResultListVisibility, &s.PointsMode); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
@@ -45,7 +45,7 @@ func (r *ChatRepository) Find(ctx context.Context, chatID common.ChatID) (*chat.
 
 func (r *ChatRepository) ListActive(ctx context.Context) ([]chat.Settings, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT id, title, locale, timezone, default_topic_id, active, default_top_tier_only, prefer_hltv_flags, stream_language, quiet_from_minute, quiet_to_minute, publish_matches_immediately, result_leaderboard_size, result_plain_text, match_updates_immediate, ai_benchmark_ranked, points_mode
+		`SELECT id, title, locale, timezone, default_topic_id, active, default_top_tier_only, prefer_hltv_flags, stream_language, quiet_from_minute, quiet_to_minute, publish_matches_immediately, result_leaderboard_size, result_plain_text, match_updates_immediate, ai_benchmark_ranked, result_list_visibility, points_mode
 		   FROM telegram_chat
 		  WHERE active = true
 		  ORDER BY id`)
@@ -58,7 +58,7 @@ func (r *ChatRepository) ListActive(ctx context.Context) ([]chat.Settings, error
 	var ids []int64
 	for rows.Next() {
 		var s chat.Settings
-		if err := rows.Scan(&s.ChatID.Value, &s.Title, &s.Locale, &s.Timezone, &s.DefaultTopicID, &s.Active, &s.DefaultTopTierOnly, &s.PreferHLTVFlags, &s.StreamLanguage, &s.QuietFromMinute, &s.QuietToMinute, &s.PublishMatchesImmediately, &s.ResultLeaderboardSize, &s.ResultPlainText, &s.MatchUpdatesImmediate, &s.AIBenchmarkRanked, &s.PointsMode); err != nil {
+		if err := rows.Scan(&s.ChatID.Value, &s.Title, &s.Locale, &s.Timezone, &s.DefaultTopicID, &s.Active, &s.DefaultTopTierOnly, &s.PreferHLTVFlags, &s.StreamLanguage, &s.QuietFromMinute, &s.QuietToMinute, &s.PublishMatchesImmediately, &s.ResultLeaderboardSize, &s.ResultPlainText, &s.MatchUpdatesImmediate, &s.AIBenchmarkRanked, &s.ResultListVisibility, &s.PointsMode); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -163,8 +163,8 @@ func (r *ChatRepository) UpdateChatSettings(ctx context.Context, id common.ChatI
 // Save upserts by primary key and preserves the original creation time.
 func (r *ChatRepository) Save(ctx context.Context, s chat.Settings) (chat.Settings, error) {
 	_, err := executor(ctx, r.pool).Exec(ctx,
-		`INSERT INTO telegram_chat(id, title, locale, timezone, default_topic_id, active, default_top_tier_only, prefer_hltv_flags, stream_language, quiet_from_minute, quiet_to_minute, publish_matches_immediately, result_leaderboard_size, result_plain_text, match_updates_immediate, ai_benchmark_ranked, points_mode, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE(NULLIF($17, ''), 'current'), now(), now())
+		`INSERT INTO telegram_chat(id, title, locale, timezone, default_topic_id, active, default_top_tier_only, prefer_hltv_flags, stream_language, quiet_from_minute, quiet_to_minute, publish_matches_immediately, result_leaderboard_size, result_plain_text, match_updates_immediate, ai_benchmark_ranked, result_list_visibility, points_mode, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, COALESCE(NULLIF($18, ''), 'current'), now(), now())
 		 ON CONFLICT (id) DO UPDATE SET
 		   title = excluded.title, locale = excluded.locale, timezone = excluded.timezone,
 		   default_topic_id = excluded.default_topic_id, active = excluded.active,
@@ -173,9 +173,9 @@ func (r *ChatRepository) Save(ctx context.Context, s chat.Settings) (chat.Settin
 		   stream_language = excluded.stream_language,
 		   quiet_from_minute = excluded.quiet_from_minute, quiet_to_minute = excluded.quiet_to_minute,
 		   publish_matches_immediately = excluded.publish_matches_immediately,
-		   result_leaderboard_size = excluded.result_leaderboard_size, result_plain_text = excluded.result_plain_text, match_updates_immediate = excluded.match_updates_immediate, ai_benchmark_ranked = excluded.ai_benchmark_ranked, points_mode = excluded.points_mode, updated_at = now()`,
+		   result_leaderboard_size = excluded.result_leaderboard_size, result_plain_text = excluded.result_plain_text, match_updates_immediate = excluded.match_updates_immediate, ai_benchmark_ranked = excluded.ai_benchmark_ranked, result_list_visibility = excluded.result_list_visibility, points_mode = excluded.points_mode, updated_at = now()`,
 		s.ChatID.Value, s.Title, s.Locale, s.Timezone, s.DefaultTopicID, s.Active, s.DefaultTopTierOnly,
-		s.PreferHLTVFlags, s.StreamLanguage, s.QuietFromMinute, s.QuietToMinute, s.PublishMatchesImmediately, s.ResultLeaderboardSize, s.ResultPlainText, s.MatchUpdatesImmediate, s.AIBenchmarkRanked, s.PointsMode)
+		s.PreferHLTVFlags, s.StreamLanguage, s.QuietFromMinute, s.QuietToMinute, s.PublishMatchesImmediately, s.ResultLeaderboardSize, s.ResultPlainText, s.MatchUpdatesImmediate, s.AIBenchmarkRanked, s.ResultListVisibility, s.PointsMode)
 	return s, err
 }
 
@@ -656,7 +656,7 @@ func (r *ChatRepository) RecordManaged(ctx context.Context, chatID common.ChatID
 
 func (r *ChatRepository) ManagedChats(ctx context.Context, userID common.UserID) ([]chat.Settings, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT c.id, c.title, c.locale, c.timezone, c.default_topic_id, c.active, c.default_top_tier_only, c.prefer_hltv_flags, c.stream_language, c.quiet_from_minute, c.quiet_to_minute, publish_matches_immediately, result_leaderboard_size, result_plain_text, match_updates_immediate, ai_benchmark_ranked, points_mode
+		SELECT c.id, c.title, c.locale, c.timezone, c.default_topic_id, c.active, c.default_top_tier_only, c.prefer_hltv_flags, c.stream_language, c.quiet_from_minute, c.quiet_to_minute, publish_matches_immediately, result_leaderboard_size, result_plain_text, match_updates_immediate, ai_benchmark_ranked, result_list_visibility, points_mode
 		  FROM chat_manager_seen s
 		  JOIN telegram_chat c ON c.id = s.chat_id
 		 WHERE s.user_id = $1 AND c.active = true
@@ -668,7 +668,7 @@ func (r *ChatRepository) ManagedChats(ctx context.Context, userID common.UserID)
 	var out []chat.Settings
 	for rows.Next() {
 		var s chat.Settings
-		if err := rows.Scan(&s.ChatID.Value, &s.Title, &s.Locale, &s.Timezone, &s.DefaultTopicID, &s.Active, &s.DefaultTopTierOnly, &s.PreferHLTVFlags, &s.StreamLanguage, &s.QuietFromMinute, &s.QuietToMinute, &s.PublishMatchesImmediately, &s.ResultLeaderboardSize, &s.ResultPlainText, &s.MatchUpdatesImmediate, &s.AIBenchmarkRanked, &s.PointsMode); err != nil {
+		if err := rows.Scan(&s.ChatID.Value, &s.Title, &s.Locale, &s.Timezone, &s.DefaultTopicID, &s.Active, &s.DefaultTopTierOnly, &s.PreferHLTVFlags, &s.StreamLanguage, &s.QuietFromMinute, &s.QuietToMinute, &s.PublishMatchesImmediately, &s.ResultLeaderboardSize, &s.ResultPlainText, &s.MatchUpdatesImmediate, &s.AIBenchmarkRanked, &s.ResultListVisibility, &s.PointsMode); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

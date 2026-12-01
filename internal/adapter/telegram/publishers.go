@@ -315,48 +315,77 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 		return err
 	}
 
-	layout, err := majorLayout(ctx, p.chats, n.ChatID, n.EventID)
+	format, err := majorLayout(ctx, p.chats, n.ChatID, n.EventID)
 	if err != nil {
 		return err
 	}
-
-	podium := p.eventPodium(n.Standings, locale, oddsOnly)
-
-	text := fmt.Sprintf("%s\n\n%s", p.texts.Get("event.finished", locale, escapeHTML(n.EventName)), rankingPodium(p.texts, locale, podium, oddsOnly))
-	if awards := renderEventAwards(p.texts, locale, n.Awards); awards != "" {
-		text += "\n\n" + awards
+	settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID})
+	if err != nil {
+		return err
 	}
-	if len(n.OddsStandings) > 0 {
-		text += "\n\n" + p.texts.Get("odds.title", locale)
-		for _, st := range n.OddsStandings {
-			if st.Rank > 3 {
-				continue
-			}
-			text += fmt.Sprintf("\n%s %s — %d", medalFor(st.Rank), bold(escapeHTML(truncate(st.DisplayName, 28))), st.Points)
-		}
+	splitMajor := n.MajorFinal || len(n.FinalStandings) > 0
+	visibility := configuredListVisibility(settings, splitMajor)
+	layout := resultBoardLayout{format: format, visibility: visibility, hasFinal: len(n.FinalStandings) > 0}
+	header := p.texts.Get("event.finished", locale, escapeHTML(n.EventName))
+	podium, rankingBlocks := p.eventRankings(n, locale, oddsOnly, splitMajor, layout)
+	text := header + "\n\n" + podium
+	blocks := append([]any{richParagraph(header)}, rankingBlocks...)
+	awards := renderEventAwards(p.texts, locale, n.Awards)
+	if awards != "" {
+		text += "\n\n" + awards
+		blocks = append(blocks, richDetails(p.texts.Get("rich.awards", locale), []any{richParagraph(awards)}))
+	}
+	oddsText, oddsBlock := p.eventOddsRankings(n.OddsStandings, locale, visibility)
+	if oddsBlock != nil {
+		text += "\n\n" + oddsText
+		blocks = append(blocks, oddsBlock)
 	}
 	text += "\n\n" + p.texts.Get("event.congratulations", locale)
+	if mvp := finalMVPText(p.texts, locale, n.FinalMVPs); mvp != "" {
+		blocks = append(blocks, richParagraph(mvp))
+		text += "\n\n" + mvp
+	}
 
 	msgPayload := map[string]any{"chat_id": n.ChatID, "text": text, "parse_mode": "HTML"}
 	if n.TopicID != nil {
 		msgPayload["message_thread_id"] = *n.TopicID
 	}
 
-	blocks := majorEventRecapBoards([]any{richParagraph(p.texts.Get("event.finished", locale, escapeHTML(n.EventName)))}, n, p.texts, locale, oddsOnly, layout)
-	if awards := renderEventAwards(p.texts, locale, n.Awards); awards != "" {
-		blocks = append(blocks, richDetails(p.texts.Get("rich.awards", locale), []any{richParagraph(awards)}))
-	}
-	if len(n.OddsStandings) > 0 {
-		rows := make([][]string, 0, len(n.OddsStandings))
-		for _, s := range n.OddsStandings {
-			rows = append(rows, []string{strconv.Itoa(s.Rank), s.DisplayName, strconv.Itoa(s.Points)})
-		}
-		blocks = append(blocks, richDetails(p.texts.Get("odds.title", locale), []any{richTable([]string{"#", p.texts.Get("rich.participant", locale), p.texts.Get("rich.points", locale)}, rows)}))
-	}
-	if mvp := finalMVPText(p.texts, locale, n.FinalMVPs); mvp != "" {
-		blocks = append(blocks, richParagraph(mvp))
+	if visibility != chat.ResultListsOpen && settings.ResultPlainText && len(stringValue(msgPayload["text"])) <= 4096 {
+		return sendToChat(ctx, p.client, p.chats, msgPayload)
 	}
 	return sendToChat(richContext(ctx, blocks), p.client, p.chats, msgPayload)
+}
+
+func (p *EventFinishedPublisher) eventRankings(n common.EventFinishedNotification, locale common.LocaleCode, oddsOnly, splitMajor bool, layout resultBoardLayout) (string, []any) {
+	switch {
+	case splitMajor:
+		boards := eventResultBoards(n, p.texts, locale, oddsOnly)
+		return majorBoardsText(p.texts, locale, boards, layout), appendMajorRichBoards(nil, boards, p.texts, locale, layout)
+	case layout.visibility == chat.ResultListsHidden:
+		label := resultListTitle(p.texts, locale, oddsOnly)
+		return collapsedResultText(label, standingLines(n.Standings)), []any{richDetails(label, majorTables(p.texts, locale, n.Standings))}
+	default:
+		podium := rankingPodium(p.texts, locale, p.eventPodium(n.Standings, locale, oddsOnly), oddsOnly)
+		return podium, appendRankingBlock(p.texts, locale, nil, n.Standings, oddsOnly)
+	}
+}
+
+func (p *EventFinishedPublisher) eventOddsRankings(rows []common.StandingNotification, locale common.LocaleCode, visibility chat.ResultListVisibility) (string, any) {
+	if len(rows) == 0 {
+		return "", nil
+	}
+	label := p.texts.Get("odds.title", locale)
+	text := label + "\n" + p.eventPodium(rows, locale, true)
+	if visibility != chat.ResultListsOpen {
+		text = collapsedResultText(label, standingLines(rows))
+	}
+	cells := make([][]string, 0, len(rows))
+	for _, row := range rows {
+		cells = append(cells, []string{strconv.Itoa(row.Rank), row.DisplayName, strconv.Itoa(row.Points)})
+	}
+	table := richTable([]string{"#", p.texts.Get("rich.participant", locale), p.texts.Get("rich.points", locale)}, cells)
+	return text, richDetails(label, []any{table})
 }
 
 func (p *EventFinishedPublisher) eventPodium(standings []common.StandingNotification, locale common.LocaleCode, oddsOnly bool) string {
@@ -516,10 +545,16 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 		}
 	}
 
-	layout, err := majorLayout(ctx, p.chats, n.ChatID, n.EventID)
+	format, err := majorLayout(ctx, p.chats, n.ChatID, n.EventID)
 	if err != nil {
 		return err
 	}
+	settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID})
+	if err != nil {
+		return err
+	}
+	visibility := configuredListVisibility(settings, n.MajorFinal)
+	layout := resultBoardLayout{format: format, visibility: visibility, hasFinal: len(n.FinalStandings) > 0}
 
 	standingsText := resultStandingsText(n, p.texts, locale, oddsOnly)
 
@@ -533,13 +568,14 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	contextParts = append(contextParts, escapeHTML(n.Format))
 	contextLine := italic(strings.Join(contextParts, " · "))
 
-	text := fmt.Sprintf("%s\n\n%s\n%s\n\n%s\n%s",
-		p.texts.Get("result.finished", locale), title, contextLine, p.texts.Get("result.leaderboard", locale), standingsText)
-
+	titleText := fmt.Sprintf("%s\n\n%s\n%s", p.texts.Get("result.finished", locale), title, contextLine)
+	boardText := p.texts.Get("result.leaderboard", locale) + "\n" + standingsText
 	if n.MajorFinal {
-		text = fmt.Sprintf("%s\n\n%s\n%s\n\n%s", p.texts.Get("result.finished", locale), title, contextLine,
-			majorBoardPreview(p.texts, locale, majorMatchBoards(p.texts, locale, n), layout == scoring.MajorFinalFull))
+		boardText = majorBoardsText(p.texts, locale, majorMatchBoards(p.texts, locale, n), layout)
+	} else if visibility == chat.ResultListsHidden && len(n.Standings) > 0 {
+		boardText = collapsedResultText(resultListTitle(p.texts, locale, oddsOnly), standingLines(n.Standings))
 	}
+	text := titleText + "\n\n" + boardText
 	msgPayload := map[string]any{"chat_id": n.ChatID, "text": text, "parse_mode": "HTML"}
 	if n.TopicID != nil {
 		msgPayload["message_thread_id"] = *n.TopicID
@@ -558,10 +594,7 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	}
 	msgPayload["reply_markup"] = InlineKeyboard{InlineKeyboard: [][]InlineButton{buttons}}
 
-	blocks, err := p.resultBlocks(ctx, n, locale, oddsOnly, layout, title, contextLine)
-	if err != nil {
-		return err
-	}
+	blocks := p.resultBlocks(n, locale, oddsOnly, settings, layout, title, contextLine)
 	blocks = p.addAIForecast(locale, n.AI, blocks, msgPayload, text)
 	if len(n.MapScores) > 0 {
 		details := make([]any, 0, len(n.MapScores))
@@ -570,22 +603,16 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 		}
 		blocks = append(blocks, richDetails(p.texts.Get("rich.maps", locale), details))
 	}
-	blocks = appendOddsPreview(p.texts, locale, oddsPreview, blocks, msgPayload)
-	if n.MajorFinal {
-		if layout == scoring.MajorFinalCompact {
-			msgPayload["text"] = appendMajorTextDetails(stringValue(msgPayload["text"]), majorMatchBoards(p.texts, locale, n), p.texts, locale)
+	blocks = appendOddsPreview(p.texts, locale, oddsPreview, blocks, msgPayload, visibility != chat.ResultListsOpen)
+	if n.MajorFinal || visibility == chat.ResultListsHidden {
+		plain := settings != nil && settings.ResultPlainText
+		useRich := !plain || len(stringValue(msgPayload["text"])) > 4096 ||
+			(visibility == chat.ResultListsOpen && format == scoring.MajorFinalFocus && layout.hasFinal && n.MajorFinal)
+		if useRich {
+			ctx = richContext(ctx, blocks)
+			ctx = withCard(ctx, p.Cards, common.ChatID{Value: n.ChatID}, matchResultCard(ctx, p.Cards, n, locale))
 		}
-		delivery, err := resultPresentationContext(ctx, p.chats, n.ChatID, blocks)
-		if err != nil {
-			return err
-		}
-		if layout == scoring.MajorFinalFocus || (layout == scoring.MajorFinalFull && len(stringValue(msgPayload["text"])) > 4096) {
-			delivery = richContext(delivery, blocks)
-		}
-		if delivery.Value(richKey{}) != nil {
-			delivery = withCard(delivery, p.Cards, common.ChatID{Value: n.ChatID}, matchResultCard(ctx, p.Cards, n, locale))
-		}
-		return sendToChat(delivery, p.client, p.chats, msgPayload)
+		return sendToChat(ctx, p.client, p.chats, msgPayload)
 	}
 
 	rowsForWidget := []widget.Row{}
@@ -608,9 +635,8 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	}
 	ctx = withWidget(ctx, p.Widgets, common.ChatID{Value: n.ChatID}, widget.View{Kind: "result", Title: stripHTML(title), Locale: string(locale), Period: periodForWidget, Panels: panels})
 	ctx = withCard(ctx, p.Cards, common.ChatID{Value: n.ChatID}, matchResultCard(ctx, p.Cards, n, locale))
-	ctx, err = resultPresentationContext(ctx, p.chats, n.ChatID, blocks)
-	if err != nil {
-		return err
+	if settings == nil || !settings.ResultPlainText {
+		ctx = richContext(ctx, blocks)
 	}
 	if err := sendToChat(ctx, p.client, p.chats, msgPayload); err != nil {
 		return err
@@ -618,29 +644,25 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	return nil
 }
 
-func (p *MatchResultPublisher) resultBlocks(ctx context.Context, n common.MatchResultNotification, locale common.LocaleCode, oddsOnly bool, layout scoring.MajorFinalLayout, title, contextLine string) ([]any, error) {
-	settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID})
-	if err != nil {
-		return nil, err
-	}
+func (p *MatchResultPublisher) resultBlocks(n common.MatchResultNotification, locale common.LocaleCode, oddsOnly bool, settings *chat.Settings, layout resultBoardLayout, title, contextLine string) []any {
 	ranked := settings != nil && settings.AIBenchmarkRanked
 	blocks := []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine)}
 	benchmark := rankedBenchmark(ranked, n.AIBenchmark)
-	if n.MajorFinal {
-		return appendMajorRichBoards(blocks, majorMatchBoards(p.texts, locale, n), p.texts, locale, layout), nil
+	switch {
+	case n.MajorFinal:
+		return appendMajorRichBoards(blocks, majorMatchBoards(p.texts, locale, n), p.texts, locale, layout)
+	case layout.visibility == chat.ResultListsHidden && len(n.Standings) > 0:
+		return append(blocks, richDetails(resultListTitle(p.texts, locale, oddsOnly), majorTables(p.texts, locale, n.Standings)))
+	default:
+		return appendRankingBlock(p.texts, locale, blocks, n.Standings, oddsOnly, benchmark)
 	}
-	return appendRankingBlock(p.texts, locale, blocks, n.Standings, oddsOnly, benchmark), nil
 }
 
-func resultPresentationContext(ctx context.Context, chats chat.Repository, chatID int64, blocks []any) (context.Context, error) {
-	settings, err := chats.Find(ctx, common.ChatID{Value: chatID})
-	if err != nil {
-		return nil, err
+func resultListTitle(texts *Texts, locale common.LocaleCode, oddsOnly bool) string {
+	if oddsOnly {
+		return texts.Get("odds.title", locale)
 	}
-	if settings == nil || !settings.ResultPlainText {
-		return richContext(ctx, blocks), nil
-	}
-	return ctx, nil
+	return texts.Get("result.leaderboard", locale)
 }
 
 // BigEventPublisher publishes the "telegram.big-event-discovered" outbox

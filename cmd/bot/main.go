@@ -86,7 +86,7 @@ func run() error {
 
 	clock := common.SystemUTCClock()
 	app.RegisterRuntimeMetrics(registry, pool)
-	httpClient := newHTTPClient(cfg.HTTP)
+	httpClient := newHTTPClient(cfg.HTTP, false)
 	httpClient.Transport = metrics.InstrumentTransport(httpClient.Transport)
 
 	// --- persistence adapters ---
@@ -133,7 +133,11 @@ func run() error {
 		MaxConcurrency:  cfg.PandaScore.MaxConcurrency,
 		MatchWindowPast: cfg.PandaScore.MatchWindowPast, MatchWindowFuture: cfg.PandaScore.MatchWindowFuture,
 	}
-	pandaProvider := pandascore.NewProvider(pandaConfig, httpClient)
+	// A fresh connection prevents net/http from silently replaying a GET.
+	pandaHTTP := newHTTPClient(cfg.HTTP, true)
+	pandaHTTP.Transport = metrics.InstrumentTransport(pandaHTTP.Transport)
+	pandaProvider := pandascore.NewProvider(pandaConfig, pandaHTTP)
+	pandaProvider.Budget = pg.NewPandaScoreBudget(pool)
 	providers := []competition.DataProvider{pandaProvider}
 
 	gateway, err := app.NewCompetitionProviderGateway(providers, cfg.Providers, metrics, clock)
@@ -322,6 +326,7 @@ func run() error {
 
 	synchronizer := &app.CompetitionSynchronization{
 		Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
+		RunTx: runTx, DeadlineChecks: catalog, DeadlineProvider: pandaProvider,
 		Predictions: predictionService, Settlement: settlement, EventCompletion: completion, TeamMatch: teamMatch,
 		FollowFeed: targetSubscriptions, TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Metrics: metrics, Log: log,
@@ -477,6 +482,7 @@ func run() error {
 		runBackground("roster-sync", cfg.WatchdogInterval, rosters.Dispatch)
 		oddsLifecycle := &app.OddsLifecycle{Predictions: predictionService, Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
+		runBackground("check-poll-deadlines", 5*time.Second, synchronizer.CheckPollDeadlines)
 		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
 		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)
@@ -621,9 +627,10 @@ func connectDatabase(ctx context.Context, dsn string, maxConns int, tracers ...p
 	return pgxpool.NewWithConfig(ctx, poolConfig)
 }
 
-func newHTTPClient(cfg app.HTTPClientConfig) *http.Client {
+func newHTTPClient(cfg app.HTTPClientConfig, disableKeepAlives bool) *http.Client {
 	transport := &http.Transport{
-		DialContext: (&net.Dialer{Timeout: cfg.ConnectTimeout}).DialContext,
+		DialContext:       (&net.Dialer{Timeout: cfg.ConnectTimeout}).DialContext,
+		DisableKeepAlives: disableKeepAlives,
 	}
 	return &http.Client{Transport: transport, Timeout: cfg.ReadTimeout + cfg.ResponseTimeout}
 }
