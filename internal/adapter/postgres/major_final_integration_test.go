@@ -46,14 +46,16 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		t.Fatalf("another chat option = %t, %v", on, err)
 	}
 
-	if full, err := chats.MajorFinalFullLists(ctx, chatID, event.ID); err != nil || full {
-		t.Fatalf("full lists default = %t, %v", full, err)
+	if layout, err := chats.MajorFinalLayout(ctx, chatID, event.ID); err != nil || layout != scoring.MajorFinalCompact {
+		t.Fatalf("default layout = %v, %v", layout, err)
 	}
-	if updated, err := chats.SetMajorFinalFullLists(ctx, chatID, event.ID, true); err != nil || !updated {
-		t.Fatalf("set full lists: %t, %v", updated, err)
-	}
-	if full, err := chats.MajorFinalFullLists(ctx, chatID, event.ID); err != nil || !full {
-		t.Fatalf("full lists after update = %t, %v", full, err)
+	for _, layout := range []scoring.MajorFinalLayout{scoring.MajorFinalFull, scoring.MajorFinalFocus, scoring.MajorFinalCompact} {
+		if updated, err := chats.SetMajorFinalLayout(ctx, chatID, event.ID, layout); err != nil || !updated {
+			t.Fatalf("set layout %v: %t, %v", layout, updated, err)
+		}
+		if got, err := chats.MajorFinalLayout(ctx, chatID, event.ID); err != nil || got != layout {
+			t.Fatalf("layout = %v, want %v: %v", got, layout, err)
+		}
 	}
 
 	now := time.Now().UTC()
