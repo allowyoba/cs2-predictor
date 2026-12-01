@@ -390,3 +390,11 @@ func (m Match) InTeamOrder(first, second common.TeamID) (Match, bool) {
 	}
 	return m, true
 }
+
+type MatchDeadlineCheck struct {
+	MatchID    common.MatchID
+	EventID    common.EventID
+	ExternalID string
+	Game       GameCode
+	Deadline   time.Time
+}

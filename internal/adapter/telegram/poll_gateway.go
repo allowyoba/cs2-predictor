@@ -210,6 +210,9 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	if match.ScheduledAt != nil {
 		local := match.ScheduledAt.In(loc)
 		timeWhen = nativeTime(local, local.Format("02.01 15:04 MST"))
+		if poll.BotManagedDeadline {
+			timeWhen = g.texts.Get("poll.schedule_at_publication", locale, timeWhen)
+		}
 	}
 	firstName := g.Crests.name(match.FirstTeam, formatTeamCompact(match.FirstTeam), preferHLTV)
 	secondName := g.Crests.name(match.SecondTeam, formatTeamCompact(match.SecondTeam), preferHLTV)
@@ -305,16 +308,8 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		payload["description"] = truncate(description, telegramPollDescriptionLimit)
 		payload["description_parse_mode"] = "HTML"
 	}
-	// close_date hands Telegram the poll's own scheduled close time (valid
-	// up to ~30 days out, comfortably more than this bot's longest lead
-	// time) so it closes on the dot even if this process is down or
-	// delayed at that moment — a safety net alongside, not a replacement
-	// for, the scheduled CloseDue job, which still has to run to record
-	// the closure in this bot's own database and drive settlement. A lead
-	// time under Telegram's 5-second minimum is skipped rather than
-	// rejected outright by sendPoll; CloseDue's own stopPoll call still
-	// closes it in that case.
-	if lead := time.Until(poll.ClosesAt); lead >= minPollCloseDateLead {
+	// Telegram cannot move a previously published close_date.
+	if lead := time.Until(poll.ClosesAt); !poll.BotManagedDeadline && lead >= minPollCloseDateLead {
 		payload["close_date"] = poll.ClosesAt.Unix()
 	}
 	usedTopic := poll.TopicID

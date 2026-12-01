@@ -1,0 +1,103 @@
+package pandascore
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/platform/common"
+)
+
+type RequestBudget interface {
+	Reserve(ctx context.Context, tokenHash string, deadlineCheck bool) (bool, error)
+	Cooldown(ctx context.Context, tokenHash string, until time.Time) error
+}
+
+var ErrRequestBudget = errors.New("pandascore request budget unavailable")
+
+func (p *Provider) MatchForDeadline(ctx context.Context, game competition.GameCode, externalID string) (competition.Match, error) {
+	if _, err := strconv.ParseUint(externalID, 10, 64); err != nil {
+		return competition.Match{}, fmt.Errorf("invalid PandaScore match ID: %w", err)
+	}
+	body, _, err := p.get(ctx, p.config.BaseURL+"/matches/"+externalID, true)
+	if err != nil {
+		return competition.Match{}, err
+	}
+	var dto matchDTO
+	if err := json.Unmarshal(body, &dto); err != nil {
+		return competition.Match{}, fmt.Errorf("decode PandaScore match: %w", err)
+	}
+	if strconv.FormatInt(dto.ID, 10) != externalID || dto.Status == "" {
+		return competition.Match{}, errors.New("unexpected PandaScore match response")
+	}
+	return mapMatch(dto, game), nil
+}
+
+func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool) ([]byte, http.Header, error) {
+	token := strings.TrimSpace(p.config.Token)
+	if token == "" {
+		return nil, nil, errors.New("pandascore token is not configured")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resource, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+
+	hash := sha256.Sum256([]byte(token))
+	tokenHash := hex.EncodeToString(hash[:])
+	if p.Budget != nil {
+		ok, err := p.Budget.Reserve(ctx, tokenHash, deadlineCheck)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %w", ErrRequestBudget, err)
+		}
+		if !ok {
+			return nil, nil, ErrRequestBudget
+		}
+	}
+	client := *p.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if err := p.observeQuota(ctx, tokenHash, resp); err != nil {
+		return nil, nil, err
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, nil, fmt.Errorf("pandascore returned HTTP %d for %s: %s", resp.StatusCode, req.URL.Path, common.TruncateForLog(body))
+	}
+	return body, resp.Header, nil
+}
+
+func (p *Provider) observeQuota(ctx context.Context, tokenHash string, resp *http.Response) error {
+	if p.Budget == nil || (resp.StatusCode != http.StatusTooManyRequests && strings.TrimSpace(resp.Header.Get("X-Rate-Limit-Remaining")) != "0") {
+		return nil
+	}
+	now := p.now()
+	until := now.Add(time.Hour)
+	if seconds, err := strconv.ParseInt(resp.Header.Get("Retry-After"), 10, 32); err == nil && seconds > 0 {
+		until = now.Add(time.Duration(seconds) * time.Second)
+	} else if reset, err := http.ParseTime(resp.Header.Get("Retry-After")); err == nil && reset.After(now) {
+		until = reset
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	return p.Budget.Cooldown(saveCtx, tokenHash, until)
+}

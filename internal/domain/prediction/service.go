@@ -147,16 +147,59 @@ func (s *Service) ensureAllowed(ctx context.Context, match competition.Match, ch
 	return delivered, err == nil, err
 }
 
-func (s *Service) send(ctx context.Context, stored Poll) (Poll, error) {
-	sent, err := s.gateway.Send(ctx, stored)
-	if err != nil {
-		return Poll{}, err
-	}
-	stored.TelegramPollID = &sent.PollID
-	stored.TelegramMessageID = &sent.MessageID
-	stored.TopicID = sent.TopicID
-	return s.repo.SavePoll(ctx, stored)
+func (s *Service) send(ctx context.Context, stored Poll) (delivered Poll, err error) {
+	err = s.withCurrentPoll(ctx, stored.ID, func(ctx context.Context, poll Poll) error {
+		if poll.Status != PollOpen || poll.TelegramPollID != nil || !s.clock.Now().Before(poll.ClosesAt) {
+			return errors.New("poll is no longer available for publication")
+		}
+		allowed, err := s.matchAllowsVoting(ctx, poll, s.clock.Now())
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return errors.New("match is no longer open for voting")
+		}
+		poll.BotManagedDeadline = true
+		sent, err := s.gateway.Send(ctx, poll)
+		if err != nil {
+			return err
+		}
+		poll.TelegramPollID = &sent.PollID
+		poll.TelegramMessageID = &sent.MessageID
+		poll.TopicID = sent.TopicID
+		delivered, err = s.repo.SavePoll(ctx, poll)
+		return err
+	})
+	return delivered, err
 }
+
+type pollStateRepository interface {
+	WithPollLock(context.Context, common.PollID, func(context.Context) error) error
+	MatchAllowsVoting(context.Context, common.MatchID, time.Time) (bool, error)
+	TrackVote(context.Context, common.PollID, common.UserID, *int, time.Time) error
+}
+
+func (s *Service) withCurrentPoll(ctx context.Context, id common.PollID, action func(context.Context, Poll) error) error {
+	run := func(ctx context.Context) error {
+		poll, err := s.repo.FindPoll(ctx, id)
+		if err != nil || poll == nil {
+			return err
+		}
+		return action(ctx, *poll)
+	}
+	if repo, ok := s.repo.(pollStateRepository); ok {
+		return repo.WithPollLock(ctx, id, run)
+	}
+	return run(ctx)
+}
+
+func (s *Service) matchAllowsVoting(ctx context.Context, poll Poll, at time.Time) (bool, error) {
+	if repo, ok := s.repo.(pollStateRepository); ok {
+		return repo.MatchAllowsVoting(ctx, poll.MatchID, at)
+	}
+	return true, nil
+}
+
 func retryMatches(p Poll, m competition.Match) bool {
 	if (p.FirstTeamID != (common.TeamID{}) && p.FirstTeamID != m.FirstTeam.ID) || (p.SecondTeamID != (common.TeamID{}) && p.SecondTeamID != m.SecondTeam.ID) {
 		return false
@@ -200,15 +243,28 @@ func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID 
 		result = "unknown_poll"
 		return nil
 	}
-	now := s.clock.Now()
-	if poll.Status != PollOpen || !now.Before(poll.ClosesAt) {
-		result = "closed"
-		return nil
-	}
+	return s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, poll Poll) error {
+		now := s.clock.Now()
+		if poll.Status != PollOpen || !now.Before(poll.ClosesAt) {
+			result = "closed"
+			return nil
+		}
+		allowed, err := s.matchAllowsVoting(ctx, poll, now)
+		if err != nil || !allowed {
+			result = "closed"
+			return err
+		}
+		return s.applyVote(ctx, poll, userID, optionIDs, username, displayName, now, &result)
+	})
+}
 
+func (s *Service) applyVote(ctx context.Context, poll Poll, userID common.UserID, optionIDs []int, username *string, displayName string, now time.Time, result *string) error {
 	if len(optionIDs) != 1 {
-		result = "withdrawn"
-		return s.repo.RemoveVote(ctx, poll.ID, userID)
+		*result = "withdrawn"
+		if err := s.repo.RemoveVote(ctx, poll.ID, userID); err != nil {
+			return err
+		}
+		return s.trackVote(ctx, poll, userID, nil, now)
 	}
 
 	option := optionIDs[0]
@@ -220,18 +276,28 @@ func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID 
 		}
 	}
 	if !valid {
-		result = "invalid_option"
+		*result = "invalid_option"
 		return nil
 	}
 
-	return s.repo.SaveVote(ctx, Vote{
+	if err := s.repo.SaveVote(ctx, Vote{
 		PollID:      poll.ID,
 		UserID:      userID,
 		OptionIndex: option,
 		Username:    username,
 		DisplayName: displayName,
 		VotedAt:     now,
-	})
+	}); err != nil {
+		return err
+	}
+	return s.trackVote(ctx, poll, userID, &option, now)
+}
+
+func (s *Service) trackVote(ctx context.Context, poll Poll, user common.UserID, option *int, at time.Time) error {
+	if repo, ok := s.repo.(pollStateRepository); ok && poll.BotManagedDeadline {
+		return repo.TrackVote(ctx, poll.ID, user, option, at)
+	}
+	return nil
 }
 
 // CloseDue closes every OPEN poll whose ClosesAt has passed, returning how
@@ -258,22 +324,33 @@ func (s *Service) CloseDue(ctx context.Context, at time.Time) (handled int, resu
 	count := 0
 	var errs []error
 	for _, poll := range due {
-		if err := s.close(ctx, poll); err != nil {
+		err := s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, current Poll) error {
+			if current.Status != PollOpen || current.ClosesAt.After(at) {
+				return nil
+			}
+			if err := s.closeAs(ctx, current, PollClosed); err != nil {
+				return err
+			}
+			count++
+			return nil
+		})
+		if err != nil {
 			errs = append(errs, fmt.Errorf("poll %s: %w", poll.ID.Value, err))
-			continue
 		}
-		count++
 	}
 	return count, errors.Join(errs...)
 }
 
-// close only marks the poll CLOSED in the repository if the gateway call
-// succeeded.
-func (s *Service) close(ctx context.Context, poll Poll) error {
-	if err := s.gateway.Close(ctx, poll); err != nil && !errors.Is(err, ErrPollMissingTelegramMessage) {
+// closeAs persists the state after Telegram confirms closure.
+func (s *Service) closeAs(ctx context.Context, poll Poll, status PollStatus) error {
+	action := s.gateway.Close
+	if status == PollCancelled {
+		action = s.gateway.Cancel
+	}
+	if err := action(ctx, poll); err != nil && !errors.Is(err, ErrPollMissingTelegramMessage) {
 		return err
 	}
-	poll.Status = PollClosed
+	poll.Status = status
 	_, err := s.repo.SavePoll(ctx, poll)
 	return err
 }
@@ -313,32 +390,24 @@ func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, sta
 	count := 0
 	var errs []error
 	for _, poll := range polls {
-		if poll.Status == PollCancelled {
-			continue
-		}
-		var gatewayErr error
-		if status == PollCancelled {
-			gatewayErr = s.gateway.Cancel(ctx, poll)
-		} else {
-			gatewayErr = s.gateway.Close(ctx, poll)
-		}
-		if gatewayErr != nil && !errors.Is(gatewayErr, ErrPollMissingTelegramMessage) {
-			errs = append(errs, fmt.Errorf("poll %s: %w", poll.ID.Value, gatewayErr))
-			continue
-		}
-		poll.Status = status
-		if _, err := s.repo.SavePoll(ctx, poll); err != nil {
+		err := s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, current Poll) error {
+			if current.Status == PollCancelled || (current.Status == PollClosed && status == PollClosed) {
+				return nil
+			}
+			if err := s.closeAs(ctx, current, status); err != nil {
+				return err
+			}
+			count++
+			return nil
+		})
+		if err != nil {
 			errs = append(errs, fmt.Errorf("poll %s: %w", poll.ID.Value, err))
-			continue
 		}
-		count++
 	}
 	return count, errors.Join(errs...)
 }
 
-// Reschedule updates only ClosesAt on every open poll for the match, keeping
-// it OPEN and never touching Telegram — used when a match's scheduled time
-// moves (POSTPONED handling) instead of cancelling the poll outright.
+// Reschedule moves the deadline of eligible open polls without replacing them.
 func (s *Service) Reschedule(ctx context.Context, matchID common.MatchID, closesAt time.Time) (handled int, resultErr error) {
 	start := time.Now()
 	defer func() {
@@ -354,13 +423,38 @@ func (s *Service) Reschedule(ctx context.Context, matchID common.MatchID, closes
 	}
 	count := 0
 	for _, poll := range polls {
-		poll.ClosesAt = closesAt
-		if _, err := s.repo.SavePoll(ctx, poll); err != nil {
+		if !canReschedule(poll, closesAt, s.clock.Now()) {
+			continue
+		}
+		err := s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, current Poll) error {
+			if !canReschedule(current, closesAt, s.clock.Now()) {
+				return nil
+			}
+			current.ClosesAt = closesAt
+			if _, err := s.repo.SavePoll(ctx, current); err != nil {
+				return err
+			}
+			count++
+			return nil
+		})
+		if err != nil {
 			return count, err
 		}
-		count++
 	}
 	return count, nil
+}
+
+func canReschedule(poll Poll, closesAt, now time.Time) bool {
+	if poll.Status != PollOpen || closesAt.IsZero() || closesAt.Equal(poll.ClosesAt) {
+		return false
+	}
+	// Published legacy polls have their deadline embedded in Telegram.
+	delivered := poll.TelegramPollID != nil || poll.TelegramMessageID != nil
+	if delivered && !poll.BotManagedDeadline {
+		return false
+	}
+	// Once voting has expired, advancing the deadline would reopen it.
+	return !delivered || now.Before(poll.ClosesAt)
 }
 
 func (s *Service) observe(op, result string, start time.Time, count int) {
@@ -402,10 +496,15 @@ func (s *Service) ObserveClosed(ctx context.Context, telegramPollID string) erro
 	if err != nil {
 		return err
 	}
-	if poll == nil || poll.Status != PollOpen {
+	if poll == nil {
 		return nil
 	}
-	poll.Status = PollClosed
-	_, err = s.repo.SavePoll(ctx, *poll)
-	return err
+	return s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, poll Poll) error {
+		if poll.Status != PollOpen {
+			return nil
+		}
+		poll.Status = PollClosed
+		_, err := s.repo.SavePoll(ctx, poll)
+		return err
+	})
 }

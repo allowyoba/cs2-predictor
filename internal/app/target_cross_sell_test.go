@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 )
@@ -377,7 +378,7 @@ func TestKnownMatchOffersTournamentToNewFollower(t *testing.T) {
 	targets := &fakeTargetsForCrossSell{subsByTarget: map[string][]subscription.TargetSubscription{"TEAM:" + teamA.Value.String(): followedBy(common.ChatID{Value: -100}, teamA)}}
 	outbox := &fakeOutboxForCrossSell{}
 	crossSell := &TargetCrossSellService{Catalog: catalog, Subs: &fakeSubsForCompletion{}, Targets: targets, Offers: &fakeCrossSellOffers{isNew: true}, Outbox: outbox, Gate: NotifyGate{Switches: alwaysOnSwitchboard{}}, Clock: fixedClock{now: crossSellNow}}
-	syncer := &CompetitionSynchronization{Catalog: catalog, Clock: fixedClock{now: crossSellNow}, TargetCrossSell: crossSell}
+	syncer := &CompetitionSynchronization{Catalog: catalog, Clock: fixedClock{now: crossSellNow}, TargetCrossSell: crossSell, Predictions: prediction.NewService(&memPolls{}, &recordingGateway{}, common.FixedClock(crossSellNow))}
 	if err := syncer.processMatch(context.Background(), match); err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +428,7 @@ func TestMatchBatchOffersEachTournamentOnceAfterSavingItsWholeField(t *testing.T
 	outbox := &fakeOutboxForCrossSell{}
 	offers := &fakeCrossSellOffers{isNew: true}
 	service := &TargetCrossSellService{Catalog: catalog, Subs: &fakeSubsForCompletion{}, Targets: targets, Offers: offers, Outbox: outbox, Gate: NotifyGate{Switches: alwaysOnSwitchboard{}}, Clock: fixedClock{now: crossSellNow}}
-	syncer := &CompetitionSynchronization{Catalog: catalog, Clock: fixedClock{now: crossSellNow}, TargetCrossSell: service}
+	syncer := &CompetitionSynchronization{Catalog: catalog, Clock: fixedClock{now: crossSellNow}, TargetCrossSell: service, Predictions: prediction.NewService(&memPolls{}, &recordingGateway{}, common.FixedClock(crossSellNow))}
 	if failed, err := syncer.processMatches(context.Background(), matches); err != nil || failed != 0 {
 		t.Fatalf("failed=%d err=%v", failed, err)
 	}

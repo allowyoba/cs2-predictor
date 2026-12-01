@@ -113,7 +113,11 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 				continue
 			}
 		}
-		changed, err := s.settleChangedPoll(ctx, event, aligned, poll, settlementHash(aligned))
+		hash := settlementHash(aligned)
+		if poll.BotManagedDeadline {
+			hash = fmt.Sprintf("%x", sha256.Sum256([]byte(hash+":"+voteCutoff(aligned, poll).UTC().Format(time.RFC3339Nano))))
+		}
+		changed, err := s.settleChangedPoll(ctx, event, aligned, poll, hash)
 		if err != nil {
 			return count, err
 		}
@@ -131,6 +135,22 @@ func settlementHash(match competition.Match) string {
 		hash += fmt.Sprintf(":%x", sha256.Sum256(raw))
 	}
 	return hash
+}
+
+func voteCutoff(match competition.Match, poll prediction.Poll) time.Time {
+	if match.ActualStartedAt != nil && match.ActualStartedAt.Before(poll.ClosesAt) {
+		return *match.ActualStartedAt
+	}
+	return poll.ClosesAt
+}
+
+func (s *ResultSettlementService) restoreVotesAtCutoff(ctx context.Context, match competition.Match, poll prediction.Poll) error {
+	if repo, ok := s.predictions.(interface {
+		RestoreVotesAtCutoff(context.Context, common.PollID, time.Time) error
+	}); ok && poll.BotManagedDeadline {
+		return repo.RestoreVotesAtCutoff(ctx, poll.ID, voteCutoff(match, poll))
+	}
+	return nil
 }
 
 func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, hash string) (bool, error) {
@@ -174,6 +194,9 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 
 	previousAwards, err := s.pollAwardPoints(ctx, poll.ID)
 	if err != nil {
+		return err
+	}
+	if err := s.restoreVotesAtCutoff(ctx, match, poll); err != nil {
 		return err
 	}
 	awards, err := s.scoringSvc.Settle(ctx, event, match, poll)

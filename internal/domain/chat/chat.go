@@ -14,6 +14,14 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+type ResultListVisibility int16
+
+const (
+	ResultListsOpen ResultListVisibility = iota
+	ResultListsHidden
+	ResultListsMajorFinalOpen
+)
+
 // Settings mirrors ChatSettings: locale defaults to RU, timezone defaults to
 // "Europe/Moscow" (not UTC) — that default drives leaderboard period
 // bucketing whenever a chat hasn't set its own timezone.
@@ -26,6 +34,7 @@ type Settings struct {
 	Active                bool
 	ResultLeaderboardSize int
 	ResultPlainText       bool
+	ResultListVisibility  ResultListVisibility
 	PointsMode            competition.PointsMode
 	// DefaultTopTierOnly makes "/events <query>" behave as if "top "/"топ "
 	// had been typed, without needing to type it every time — a manager
