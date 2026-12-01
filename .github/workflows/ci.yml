@@ -56,7 +56,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26.13.1'
           cache: npm
       - name: Release tooling installs and its config loads
         run: make node-check
