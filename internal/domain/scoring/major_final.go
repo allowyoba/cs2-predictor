@@ -15,6 +15,11 @@ type MajorFinalStore interface {
 	FinalMVPs(context.Context, common.UserID) ([]FinalMVP, error)
 }
 
+type MajorFinalFormatStore interface {
+	MajorFinalFullLists(context.Context, common.ChatID, common.EventID) (bool, error)
+	SetMajorFinalFullLists(context.Context, common.ChatID, common.EventID, bool) (bool, error)
+}
+
 type FinalMVP struct {
 	EventName string
 	ChatTitle string

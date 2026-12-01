@@ -180,6 +180,7 @@ var callbackRoutes = []callbackRoute{
 	}},
 	{match: prefixed("events:view:"), handle: routeEventsView},
 	{match: prefixed("major:set:"), guard: guardManager, handle: routeMajorFinalSetting},
+	{match: prefixed("major:full:"), guard: guardManager, handle: routeMajorFinalFormat},
 	{match: prefixed("major:diag:"), guard: guardManager, handle: routeMajorFinalDiagnostics},
 	{match: prefixed("major:board:"), handle: routeMajorFinalBoard},
 	// guardManager mirrors the requireManager check routeMenuMain already

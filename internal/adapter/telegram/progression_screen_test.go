@@ -185,3 +185,30 @@ func TestSendRankChart_RepliesWithEmptyTextWhenNoData(t *testing.T) {
 		t.Fatalf("expected the empty-chart message, got %q", text)
 	}
 }
+
+func TestPublishGroupChartDoesNotReplyToEphemeralMenu(t *testing.T) {
+	handler, settings := newProgressionTestHandler(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.FormValue("reply_parameters") != "" || r.FormValue("ephemeral_message_parameters") != "" {
+			t.Errorf("public chart included a private reply target: %v", r.MultipartForm.Value)
+		}
+		if r.FormValue("message_thread_id") != "42" {
+			t.Errorf("chart lost the forum topic: %v", r.MultipartForm.Value)
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
+	}))
+	defer server.Close()
+	handler.Client = NewClient(Config{BaseURL: server.URL, Token: "test-token"}, server.Client())
+	var ephemeralID, topicID int64 = 10, 42
+	ctx := context.WithValue(context.Background(), presentationKey{}, &presentation{
+		chatID: settings.ChatID.Value, userID: 1, ephemeralID: &ephemeralID, callbackID: "cb",
+	})
+	if err := handler.publishChart(ctx, sendTarget(settings.ChatID, &topicID), []byte("PNG")); err != nil {
+		t.Fatal(err)
+	}
+}
