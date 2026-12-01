@@ -205,7 +205,7 @@ func (h *UpdateHandler) personalStats(ctx context.Context, target replyTarget, s
 			return err
 		}
 		text = bold(h.Texts.Get("major.all", settings.Locale)) + "\n" + text
-		text += "\n\n" + bold(h.Texts.Get("major.final", settings.Locale)) + "\n" + line
+		text = bold(h.Texts.Get("major.final", settings.Locale)) + "\n" + line + "\n\n" + text
 	}
 	back := "stats:events"
 	if target.chatID.Value > 0 && callbackScopeFrom(ctx).chatID == nil {

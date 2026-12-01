@@ -56,7 +56,7 @@ func (h *UpdateHandler) sendProgressionChart(ctx context.Context, target replyTa
 		back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "menu:stats")}}}
 		return h.respond(ctx, target, h.Texts.Get("chart.empty", settings.Locale), back)
 	}
-	return h.Client.SendPhoto(ctx, target.chatID.Value, "chart.png", img, "", target.topicID)
+	return h.publishChart(ctx, target, img)
 }
 
 func chartCallbackData(period scoring.StatsPeriod) string {
@@ -70,7 +70,7 @@ func chartCallbackBase(period scoring.StatsPeriod) string {
 	case scoring.PeriodMonth:
 		return fmt.Sprintf("stats:chart:m:%04d-%02d", period.Year, period.Month)
 	case scoring.PeriodEvent:
-		return "stats:chart:e:" + period.EventID.Value.String()
+		return "stats:chart:e:" + compactUUID(period.EventID.Value)
 	default:
 		return "stats:chart:a"
 	}
@@ -111,7 +111,7 @@ func (h *UpdateHandler) sendRankChart(ctx context.Context, target replyTarget, s
 		back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "menu:stats")}}}
 		return h.respond(ctx, target, h.Texts.Get("chart.empty", settings.Locale), back)
 	}
-	return h.Client.SendPhoto(ctx, target.chatID.Value, "chart.png", img, "", target.topicID)
+	return h.publishChart(ctx, target, img)
 }
 
 func rankChartCallbackData(period scoring.StatsPeriod) string {
@@ -125,8 +125,16 @@ func rankChartCallbackBase(period scoring.StatsPeriod) string {
 	case scoring.PeriodMonth:
 		return fmt.Sprintf("stats:rankchart:m:%04d-%02d", period.Year, period.Month)
 	case scoring.PeriodEvent:
-		return "stats:rankchart:e:" + period.EventID.Value.String()
+		return "stats:rankchart:e:" + compactUUID(period.EventID.Value)
 	default:
 		return "stats:rankchart:a"
 	}
+}
+
+func (h *UpdateHandler) publishChart(ctx context.Context, target replyTarget, img []byte) error {
+	if target.chatID.Value < 0 {
+		// Publication is a group post even when the statistics menu is private to the viewer.
+		ctx = context.WithValue(ctx, presentationKey{}, (*presentation)(nil))
+	}
+	return h.Client.SendPhoto(ctx, target.chatID.Value, "chart.png", img, "", target.topicID)
 }

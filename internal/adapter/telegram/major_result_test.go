@@ -69,3 +69,71 @@ func TestMajorResultOnePostWithTwoTopThrees(t *testing.T) {
 		})
 	}
 }
+
+type fullMajorTestChats struct {
+	*fakeChats
+}
+
+func (fullMajorTestChats) MajorFinalFullLists(context.Context, common.ChatID, common.EventID) (bool, error) {
+	return true, nil
+}
+
+func (fullMajorTestChats) SetMajorFinalFullLists(context.Context, common.ChatID, common.EventID, bool) (bool, error) {
+	return true, nil
+}
+
+func TestMajorFullListsPublishFinalFirstWithoutFolding(t *testing.T) {
+	for _, plain := range []bool{false, true} {
+		t.Run(fmt.Sprint(plain), func(t *testing.T) {
+			server, calls := newRecordingServer(t)
+			defer server.Close()
+			h, chats := newTestHandler(t, server)
+			ctx := context.Background()
+			id := common.ChatID{Value: -1001}
+			if _, err := chats.Save(ctx, chat.Settings{ChatID: id, Active: true, Locale: common.LocaleEN, Timezone: "UTC", ResultPlainText: plain}); err != nil {
+				t.Fatal(err)
+			}
+			n := common.MatchResultNotification{
+				ChatID: id.Value, EventID: common.NewEventID().Value.String(), MajorFinal: true,
+				EventName: "Major", FirstTeam: "A", SecondTeam: "B", Score: "2:1",
+			}
+			for rank := 1; rank <= 4; rank++ {
+				n.Standings = append(n.Standings, common.StandingNotification{Rank: rank, DisplayName: fmt.Sprint("General Player ", rank)})
+				n.FinalStandings = append(n.FinalStandings, common.StandingNotification{Rank: rank, DisplayName: fmt.Sprint("Final Player ", rank)})
+			}
+			pub := NewMatchResultPublisher(h.Client, fullMajorTestChats{chats}, h.Texts, "testbot")
+			if err := pub.sendResult(ctx, n); err != nil {
+				t.Fatal(err)
+			}
+			if len(*calls) != 1 {
+				t.Fatalf("want one send, got %v", *calls)
+			}
+			call := (*calls)[0]
+			if plain {
+				text := stringValue(call["text"])
+				assertFullMajorOrder(t, text)
+				if strings.Contains(text, "<blockquote") {
+					t.Fatalf("unexpected collapsed text: %s", text)
+				}
+				return
+			}
+			rich, _ := call["rich_message"].(map[string]any)
+			blocks, _ := rich["blocks"].([]any)
+			for _, item := range blocks {
+				if block, ok := item.(map[string]any); ok && block["type"] == "details" {
+					t.Fatalf("unexpected collapsed standings: %v", block)
+				}
+			}
+			assertFullMajorOrder(t, fmt.Sprint(blocks))
+		})
+	}
+}
+
+func assertFullMajorOrder(t *testing.T, data string) {
+	t.Helper()
+	final := strings.Index(data, "Final Player 4")
+	general := strings.Index(data, "General Player 4")
+	if final < 0 || general < 0 || final >= general {
+		t.Fatalf("want full final standings before full general standings: %s", data)
+	}
+}

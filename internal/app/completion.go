@@ -282,7 +282,7 @@ func (s *EventCompletionService) chatRecap(txCtx context.Context, event competit
 	}
 	awards := s.awards(txCtx, chatID, event.ID, standings)
 	notification := common.EventFinishedNotification{
-		ChatID: chatID.Value, TopicID: topicID, EventName: event.Name, MedalsVerified: true,
+		ChatID: chatID.Value, TopicID: topicID, EventID: event.ID.Value.String(), EventName: event.Name, MedalsVerified: true,
 		Standings: notificationStandings, Awards: awards,
 		OddsStandings:  oddsNotifications(oddsStandings),
 		FinalStandings: resultStandings(final, standingsByUser(final), nil, nil),
