@@ -31,6 +31,12 @@ func WithTx(ctx context.Context, tx pgx.Tx) context.Context {
 	return context.WithValue(ctx, txKey{}, tx)
 }
 
+// InTransaction reports whether repository operations share one connection.
+func InTransaction(ctx context.Context) bool {
+	_, ok := ctx.Value(txKey{}).(pgx.Tx)
+	return ok
+}
+
 func executor(ctx context.Context, pool *pgxpool.Pool) dbtx {
 	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
 		return tx
