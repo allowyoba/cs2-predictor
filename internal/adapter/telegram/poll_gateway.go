@@ -45,6 +45,7 @@ type PollGateway struct {
 
 	// StreamRecorder is optional; see PollStreamRecorder.
 	StreamRecorder PollStreamRecorder
+	SerialReads    func(context.Context) bool
 	StreamsQueued  bool
 	PinsQueued     bool
 	// Crests is optional: with it a team's name carries its crest as a
@@ -89,6 +90,10 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	var homeForm, awayForm *enrichment.RecentForm
 	var h2h *enrichment.HeadToHead
 	group, gctx := errgroup.WithContext(ctx)
+	// PostgreSQL transactions use one connection for all repository reads.
+	if g.SerialReads != nil && g.SerialReads(ctx) {
+		group.SetLimit(1)
+	}
 	group.Go(func() error {
 		e, err := g.catalog.FindEvent(gctx, match.EventID)
 		event = e
