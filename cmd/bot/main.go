@@ -206,6 +206,7 @@ func run() error {
 	pollGateway.InternalOdds = internalOdds
 	pollGateway.MediaBaseURL = cfg.MiniAppURL
 	pollGateway.StreamRecorder = predictionsRepo
+	pollGateway.SerialReads = pg.InTransaction
 	pollGateway.StreamsQueued = true
 	pollGateway.PinsQueued = true
 	// Team crests as custom emoji; stays empty, and names keep their
