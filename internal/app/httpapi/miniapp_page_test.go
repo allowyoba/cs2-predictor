@@ -34,10 +34,8 @@ func TestMiniappPage_IsServedByTheBinaryItself(t *testing.T) {
 	if !strings.Contains(body, "<!doctype html>") {
 		t.Fatalf("expected the Mini App's own page, got %q", body[:min(120, len(body))])
 	}
-	// Short-lived caching: Telegram reloads the app on every open, and
-	// markup that outlives the API it calls is the confusing pair.
-	if cache := recorder.Header().Get("Cache-Control"); !strings.Contains(cache, "max-age=60") {
-		t.Fatalf("Cache-Control = %q, want a short max-age", cache)
+	if cache := recorder.Header().Get("Cache-Control"); cache != "no-cache" {
+		t.Fatalf("Cache-Control = %q, want HTML revalidation", cache)
 	}
 	if recorder.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal("expected nosniff on a page that serves somebody else's WebView")
