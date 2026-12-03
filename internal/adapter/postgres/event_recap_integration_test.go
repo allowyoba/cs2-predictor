@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/platform/common"
 )
@@ -95,6 +97,37 @@ func TestDiscardPendingMatchResultsPreservesConfirmedAndLegacyGroupMessages(t *t
 		var discarded bool
 		if err := pool.QueryRow(ctx, "SELECT discarded_at IS NOT NULL FROM outbox_event WHERE id=$1", id).Scan(&discarded); err != nil || discarded != tc.discard {
 			t.Fatalf("%s discarded=%v, error=%v", tc.kind, discarded, err)
+		}
+	}
+}
+
+func TestOutboxReservesSlotsForRecipientsBehindABusyDestination(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	outbox := pg.NewOutbox(pool)
+	var oldest []uuid.UUID
+	for range 8 {
+		id, err := outbox.Enqueue(ctx, "EVENT_CHAT", "busy", "telegram.event-recap-personal", `{"userId":901}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldest = append(oldest, id)
+	}
+	otherUser, err := outbox.Enqueue(ctx, "EVENT_CHAT", "small", "telegram.event-recap-personal", `{"userId":902}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherChat, err := outbox.Enqueue(ctx, "EVENT", "small", "telegram.event-finished", `{"chatId":-903,"userId":901}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []uuid.UUID{oldest[0], oldest[1], otherUser, otherChat}
+	batch, err := outbox.Pending(ctx, len(want))
+	if err != nil || len(batch) != len(want) {
+		t.Fatalf("batch=%+v, error=%v", batch, err)
+	}
+	for i, message := range batch {
+		if message.ID != want[i] {
+			t.Fatalf("batch[%d]=%v, want %v", i, message.ID, want[i])
 		}
 	}
 }

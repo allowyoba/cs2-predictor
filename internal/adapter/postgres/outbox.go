@@ -1,8 +1,10 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,28 +39,102 @@ func (o *Outbox) Enqueue(ctx context.Context, aggregateType, aggregateID, eventT
 	return id, err
 }
 
+const outboxDestination = `COALESCE(
+	NULLIF(NULLIF(payload->>'chatId', '0'), ''),
+	NULLIF(NULLIF(payload->>'chat_id', '0'), ''),
+	NULLIF(NULLIF(payload->>'userId', '0'), ''),
+	NULLIF(NULLIF(payload->>'user_id', '0'), ''), '')`
+
+type pendingOutboxEntry struct {
+	message     common.OutboxMessage
+	destination string
+}
+
 func (o *Outbox) Pending(ctx context.Context, limit int) ([]common.OutboxMessage, error) {
 	if err := o.discardInactiveChats(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := executor(ctx, o.pool).Query(ctx,
-		`SELECT id, event_type, payload::text, occurred_at, attempts FROM outbox_event
-		 WHERE published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()
-		 ORDER BY occurred_at LIMIT $2`, common.OutboxMaxAttempts, limit)
+	batch, err := o.pendingEntries(ctx, limit, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(batch) == limit && limit > 1 {
+		batch, err = o.rebalancePending(ctx, batch, limit)
+		if err != nil {
+			return nil, err
+		}
+	}
+	messages := make([]common.OutboxMessage, 0, len(batch))
+	for _, entry := range batch {
+		messages = append(messages, entry.message)
+	}
+	return messages, nil
+}
+
+func (o *Outbox) pendingEntries(ctx context.Context, limit int, excluded *string) ([]pendingOutboxEntry, error) {
+	query := `SELECT id, event_type, payload::text, occurred_at, attempts, ` + outboxDestination + `
+		FROM outbox_event
+		WHERE published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()`
+	args := []any{common.OutboxMaxAttempts, limit}
+	if excluded != nil {
+		query += ` AND (` + outboxDestination + ` < $3 OR ` + outboxDestination + ` > $3)`
+		args = append(args, *excluded)
+	}
+	rows, err := executor(ctx, o.pool).Query(ctx, query+` ORDER BY occurred_at,id LIMIT $2`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var out []common.OutboxMessage
+	var entries []pendingOutboxEntry
 	for rows.Next() {
-		var m common.OutboxMessage
-		if err := rows.Scan(&m.ID, &m.Type, &m.Payload, &m.OccurredAt, &m.Attempts); err != nil {
+		var entry pendingOutboxEntry
+		m := &entry.message
+		if err := rows.Scan(&m.ID, &m.Type, &m.Payload, &m.OccurredAt, &m.Attempts, &entry.destination); err != nil {
 			return nil, err
 		}
-		out = append(out, m)
+		entries = append(entries, entry)
 	}
-	return out, rows.Err()
+	return entries, rows.Err()
+}
+
+func (o *Outbox) rebalancePending(ctx context.Context, batch []pendingOutboxEntry, limit int) ([]pendingOutboxEntry, error) {
+	counts := make(map[string]int)
+	for _, entry := range batch {
+		counts[entry.destination]++
+	}
+	for destination, count := range counts {
+		if count > limit/2 {
+			return o.reserveOtherDestinations(ctx, batch, limit, destination)
+		}
+	}
+	return batch, nil
+}
+
+func (o *Outbox) reserveOtherDestinations(ctx context.Context, batch []pendingOutboxEntry, limit int, dominant string) ([]pendingOutboxEntry, error) {
+	others, err := o.pendingEntries(ctx, limit/2, &dominant)
+	if err != nil || len(others) == 0 {
+		return batch, err
+	}
+	// Keep the oldest entries for the dominant recipient and merge the reserved slots.
+	merged := make([]pendingOutboxEntry, 0, limit)
+	merged = append(merged, others...)
+	for _, entry := range batch {
+		if len(merged) == limit {
+			break
+		}
+		if entry.destination == dominant {
+			merged = append(merged, entry)
+		}
+	}
+	sort.Slice(merged, func(i, j int) bool {
+		a, b := merged[i].message, merged[j].message
+		if !a.OccurredAt.Equal(b.OccurredAt) {
+			return a.OccurredAt.Before(b.OccurredAt)
+		}
+		return bytes.Compare(a.ID[:], b.ID[:]) < 0
+	})
+	return merged, nil
 }
 
 func (o *Outbox) Published(ctx context.Context, id uuid.UUID, occurredAt time.Time) error {
