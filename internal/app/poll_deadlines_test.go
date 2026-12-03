@@ -21,9 +21,10 @@ func (l lockByName) Execute(ctx context.Context, name string, work func(context.
 }
 
 type deadlineCheckFixture struct {
-	catalog *fakeSyncCatalog
-	check   competition.MatchDeadlineCheck
-	result  competition.Match
+	catalog   *fakeSyncCatalog
+	check     competition.MatchDeadlineCheck
+	result    competition.Match
+	completed *bool
 }
 
 func (f deadlineCheckFixture) PollDeadlineCheckPending(context.Context, time.Time, time.Time) (bool, error) {
@@ -32,6 +33,11 @@ func (f deadlineCheckFixture) PollDeadlineCheckPending(context.Context, time.Tim
 
 func (f deadlineCheckFixture) ClaimPollDeadlineChecks(context.Context, time.Time, time.Time, int) ([]competition.MatchDeadlineCheck, error) {
 	return []competition.MatchDeadlineCheck{f.check}, nil
+}
+
+func (f deadlineCheckFixture) CompletePollDeadlineCheck(context.Context, common.MatchID, time.Time) error {
+	*f.completed = true
+	return nil
 }
 
 func (f deadlineCheckFixture) NotePollScheduleObserved(_ context.Context, id common.MatchID, at time.Time) error {
@@ -69,10 +75,12 @@ func TestPollDeadlineCheckDuringBulkFetchPreservesNewerSchedule(t *testing.T) {
 
 	newer := old
 	newer.ScheduledAt = &newStart
+	completed := false
 	deadline := deadlineCheckFixture{
-		catalog: catalog,
-		check:   competition.MatchDeadlineCheck{MatchID: old.ID, EventID: old.EventID, ExternalID: old.ExternalID, Deadline: oldStart},
-		result:  newer,
+		catalog:   catalog,
+		check:     competition.MatchDeadlineCheck{MatchID: old.ID, EventID: old.EventID, ExternalID: old.ExternalID, Deadline: oldStart},
+		result:    newer,
+		completed: &completed,
 	}
 	fx.sync.DeadlineChecks, fx.sync.DeadlineProvider = deadline, deadline
 	provider := &matchFetchFixture{
@@ -92,7 +100,7 @@ func TestPollDeadlineCheckDuringBulkFetchPreservesNewerSchedule(t *testing.T) {
 	fx.sync.Gateway = gateway
 	fx.sync.SynchronizeMatches(context.Background())
 
-	if stored := catalog.matches[old.ID]; !stored.ScheduledAt.Equal(newStart) {
-		t.Fatalf("older bulk snapshot overwrote the deadline check: %+v", stored)
+	if stored := catalog.matches[old.ID]; !stored.ScheduledAt.Equal(newStart) || !completed {
+		t.Fatalf("new deadline was not retained and marked complete: %+v, completed=%v", stored, completed)
 	}
 }

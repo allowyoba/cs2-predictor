@@ -126,6 +126,16 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 		t.Fatalf("already claimed deadline: %+v, %v", checks, err)
 	}
 
+	retryAt := now.Add(5 * time.Second)
+	checks, err = catalog.ClaimPollDeadlineChecks(ctx, retryAt, deadline, 4)
+	if err != nil || len(checks) != 1 || checks[0].MatchID != match.ID {
+		t.Fatalf("unfinished deadline check should get one retry: %+v, %v", checks, err)
+	}
+	checks, err = catalog.ClaimPollDeadlineChecks(ctx, deadline.Add(-time.Second), deadline, 4)
+	if err != nil || len(checks) != 0 {
+		t.Fatalf("deadline retry budget was not exhausted: %+v, %v", checks, err)
+	}
+
 	voter := common.UserID{Value: 290}
 	lateVoter := common.UserID{Value: 291}
 	for _, vote := range []struct {
@@ -198,6 +208,30 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	if err != nil || len(votes) != 1 || votes[0].OptionIndex != 1 {
 		t.Fatalf("new sequence vote = %+v, %v", votes, err)
 	}
+	newDeadline := deadline.Add(time.Minute)
+	nextCheckAt := newDeadline.Add(-15 * time.Second)
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET closes_at=$2 WHERE match_id=$1", match.ID.Value, newDeadline); err != nil {
+		t.Fatal(err)
+	}
+	checks, err = catalog.ClaimPollDeadlineChecks(ctx, nextCheckAt, newDeadline, 4)
+	if err != nil || len(checks) != 1 || !checks[0].Deadline.Equal(newDeadline) {
+		t.Fatalf("new deadline should have its own check: %+v, %v", checks, err)
+	}
+	if err := catalog.CompletePollDeadlineCheck(ctx, match.ID, deadline); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = catalog.PollDeadlineCheckPending(ctx, nextCheckAt.Add(5*time.Second), newDeadline)
+	if err != nil || !pending {
+		t.Fatalf("old completion suppressed the new deadline retry: %v, %v", pending, err)
+	}
+	if err := catalog.CompletePollDeadlineCheck(ctx, match.ID, newDeadline); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = catalog.PollDeadlineCheckPending(ctx, nextCheckAt.Add(5*time.Second), newDeadline)
+	if err != nil || pending {
+		t.Fatalf("completed deadline can still be retried: %v, %v", pending, err)
+	}
+
 }
 
 func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {

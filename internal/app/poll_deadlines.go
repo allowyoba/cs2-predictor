@@ -21,6 +21,7 @@ type DeadlineCheckStore interface {
 	PollDeadlineCheckPending(ctx context.Context, now, horizon time.Time) (bool, error)
 	NotePollScheduleObserved(ctx context.Context, id common.MatchID, observedAfter time.Time) error
 	ClaimPollDeadlineChecks(ctx context.Context, now, horizon time.Time, limit int) ([]competition.MatchDeadlineCheck, error)
+	CompletePollDeadlineCheck(ctx context.Context, id common.MatchID, deadline time.Time) error
 }
 
 type MatchDeadlineProvider interface {
@@ -70,6 +71,10 @@ func (s *CompetitionSynchronization) CheckPollDeadlines(ctx context.Context) {
 			}
 			if err := s.applyDeadlineCheck(ctx, checks[i], match); err != nil {
 				s.Log.Warn("could not apply poll deadline check", "matchId", match.ID.Value, "error", err)
+				continue
+			}
+			if err := s.DeadlineChecks.CompletePollDeadlineCheck(ctx, match.ID, checks[i].Deadline); err != nil {
+				s.Log.Warn("could not complete poll deadline check", "matchId", match.ID.Value, "error", err)
 			}
 		}
 		return nil
