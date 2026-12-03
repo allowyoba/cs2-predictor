@@ -122,3 +122,25 @@ func TestMatchesReturnsCompletedBatchesAlongsideError(t *testing.T) {
 		t.Fatalf("expected only the failed event in partial error: %v", err)
 	}
 }
+
+func TestMatchesRetainsEarlierPagesAndRetriesIncompleteEvents(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "1" {
+			_, _ = w.Write([]byte(`[{"id":100,"status":"not_started","serie":{"id":1,"name":"S"}}]`))
+			return
+		}
+		http.Error(w, "failed page", http.StatusBadRequest)
+	}))
+	defer server.Close()
+	config := DefaultConfig()
+	config.BaseURL, config.Token, config.PageSize = server.URL, "t", 1
+	event := competition.Event{ID: common.NewEventID(), ExternalID: "1", Game: competition.GameCS2}
+	matches, err := NewProvider(config, server.Client()).Matches(context.Background(), []competition.Event{event})
+	if len(matches) != 1 || matches[0].ExternalID != "100" {
+		t.Fatalf("want match from first page, got %+v: %v", matches, err)
+	}
+	partial, ok := errors.AsType[*competition.PartialMatchFetchError](err)
+	if !ok || len(partial.FailedEventIDs) != 1 || partial.FailedEventIDs[0] != event.ID {
+		t.Fatalf("want event to be retried after incomplete pagination, got %v", err)
+	}
+}
