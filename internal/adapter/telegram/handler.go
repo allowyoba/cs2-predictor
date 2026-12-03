@@ -128,8 +128,8 @@ type UpdateHandler struct {
 	// says before anybody has earned one.
 	Milestones scoring.MilestoneRepository
 	Elections  election.Store
-	// InboundLimiter caps how often a single Telegram user may trigger the
-	// bot to do any work at all — a lightweight defense against one account
+	// InboundLimiter caps how often a single Telegram user may trigger
+	// interactive commands — a lightweight defense against one account
 	// flooding the bot with commands or callback taps. Nil disables
 	// throttling entirely (every test today).
 	InboundLimiter *InboundLimiter
@@ -423,8 +423,7 @@ func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
 		return h.donationPaid(ctx, update.Message)
 	}
 	if update.PollAnswer != nil {
-		a := update.PollAnswer
-		if err := h.Predictions.RecordTelegramVote(ctx, a.PollID, common.UserID{Value: a.User.ID}, a.OptionIDs, a.User.Username, a.User.DisplayName(), update.UpdateID); err != nil {
+		if err := h.recordPollAnswer(ctx, update.UpdateID, update.PollAnswer); err != nil {
 			return err
 		}
 	}
@@ -941,6 +940,14 @@ func (h *UpdateHandler) sendText(ctx context.Context, chatID common.ChatID, text
 
 func (h *UpdateHandler) sendTextWithKeyboard(ctx context.Context, chatID common.ChatID, text string, keyboard InlineKeyboard, topicID *int64) error {
 	return h.send(ctx, chatID, text, &keyboard, topicID)
+}
+
+func (h *UpdateHandler) recordPollAnswer(ctx context.Context, updateID int64, answer *PollAnswer) error {
+	if answer.User.ID <= 0 {
+		return nil
+	}
+	return h.Predictions.RecordTelegramVote(ctx, answer.PollID, common.UserID{Value: answer.User.ID},
+		answer.OptionIDs, answer.User.Username, answer.User.DisplayName(), updateID)
 }
 
 func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) error {
