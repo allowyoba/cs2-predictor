@@ -81,9 +81,9 @@ func (s *CompetitionSynchronization) guarded(ctx context.Context, name string, a
 
 func (s *CompetitionSynchronization) DiscoverEvents(ctx context.Context) {
 	s.guarded(ctx, "discover-events", func(ctx context.Context) error {
-		loaded, err := s.Gateway.UpcomingEvents(ctx)
-		if err != nil {
-			return err
+		loaded, fetchErr := s.Gateway.UpcomingEvents(ctx)
+		if fetchErr != nil && len(loaded) == 0 {
+			return fetchErr
 		}
 		// One event's processing failing (a transient DB blip, or bad data
 		// for that one event) must not stop every event ordered after it in
@@ -104,12 +104,12 @@ func (s *CompetitionSynchronization) DiscoverEvents(ctx context.Context) {
 		// matter how many individual events failed, since the run itself
 		// always returns nil to guarded().
 		result := "success"
-		if failed > 0 {
+		if failed > 0 || fetchErr != nil {
 			result = "partial"
 		}
 		s.Metrics.SyncRuns.WithLabelValues("events", result).Inc()
 		s.Metrics.SyncEntities.WithLabelValues("events").Observe(float64(len(loaded)))
-		s.Log.Info("event catalog synchronized", "count", len(loaded), "failed", failed)
+		s.Log.Info("event catalog synchronized", "count", len(loaded), "failed", failed, "fetchError", fetchErr)
 		return nil
 	})
 }

@@ -17,6 +17,7 @@ type fixedProvider struct {
 	calls      int
 	matchCalls int
 	matchErr   error
+	eventErr   error
 	fail       bool
 }
 
@@ -26,7 +27,7 @@ func (p *fixedProvider) UpcomingEvents(context.Context) ([]competition.Event, er
 	if p.fail {
 		return nil, errors.New("boom")
 	}
-	return p.events, nil
+	return p.events, p.eventErr
 }
 func (p *fixedProvider) Matches(context.Context, []competition.Event) ([]competition.Match, error) {
 	p.matchCalls++

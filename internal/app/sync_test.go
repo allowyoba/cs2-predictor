@@ -693,3 +693,17 @@ func TestLoadSyncEventsPreservesOrderAndSkipsMissing(t *testing.T) {
 		t.Fatalf("loaded events = %+v, %v", got, err)
 	}
 }
+
+func TestDiscoverEventsPersistsPartialProviderResults(t *testing.T) {
+	event := topTierEvent("Partial Catalog")
+	provider := &fixedProvider{
+		name: "PANDASCORE", events: []competition.Event{event},
+		eventErr: errors.New("one tournament list unavailable"),
+	}
+	catalog := newFakeSyncCatalog()
+	sync := newTestSync(t, provider, catalog, &fakeSyncSubs{}, &fakeSyncChats{}, &fakeSyncOutbox{})
+	sync.DiscoverEvents(context.Background())
+	if _, saved := catalog.events[event.ID]; !saved {
+		t.Fatal("event from a successful part of the catalog was not persisted")
+	}
+}

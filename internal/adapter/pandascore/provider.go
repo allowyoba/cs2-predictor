@@ -92,43 +92,40 @@ func (p *Provider) UpcomingEvents(ctx context.Context) ([]competition.Event, err
 	var errs []error
 	for _, game := range supportedGames {
 		gameEvents, err := p.upcomingEventsForGame(ctx, game)
-		if err != nil {
-			// One game's endpoint having a bad day must not also take down
-			// every other game's discovery. Only escalated to a real error
-			// below if every game failed — discovery requires at least one usable game.
-			errs = append(errs, fmt.Errorf("%s: %w", game.code, err))
-			p.log.Error("upcoming events failed for one game, continuing with the rest", "game", game.code, "error", err)
-			continue
-		}
 		events = append(events, gameEvents...)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", game.code, err))
+			p.log.Error("upcoming events partially unavailable for game", "game", game.code, "error", err)
+		}
 	}
 	p.log.Info("upcoming events synchronized", "count", len(events), "failedGames", len(errs))
-	if len(errs) == len(supportedGames) {
-		return nil, errors.Join(errs...)
-	}
-	return events, nil
+	return events, errors.Join(errs...)
 }
 
-//nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
+//nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled
 func (p *Provider) upcomingEventsForGame(ctx context.Context, game gameSpec) ([]competition.Event, error) {
-	upcoming, err := fetchPages[tournamentDTO](ctx, p, game.endpoint("/"+game.pathPrefix+"/tournaments/upcoming"), -1)
-	if err != nil {
-		return nil, err
+	lists := []struct {
+		path   string
+		status competition.EventStatus
+		pages  int
+		query  []string
+	}{
+		{path: "running", status: competition.EventRunning, pages: -1},
+		{path: "upcoming", status: competition.EventUpcoming, pages: -1},
+		{path: "past", status: competition.EventFinished, pages: 1, query: []string{"sort=-end_at"}},
 	}
-	running, err := fetchPages[tournamentDTO](ctx, p, game.endpoint("/"+game.pathPrefix+"/tournaments/running"), -1)
-	if err != nil {
-		return nil, err
-	}
-	past, err := fetchPages[tournamentDTO](ctx, p, game.endpoint("/"+game.pathPrefix+"/tournaments/past", "sort=-end_at"), 1)
-	if err != nil {
-		return nil, err
+	batches := make([][]tournamentDTO, 0, len(lists))
+	var fetchErr error
+	for _, list := range lists {
+		dtos, err := fetchPages[tournamentDTO](ctx, p, game.endpoint("/"+game.pathPrefix+"/tournaments/"+list.path, list.query...), list.pages)
+		if err != nil {
+			fetchErr = fmt.Errorf("%s tournaments: %w", list.path, err)
+			// A missing higher-priority list makes lower-priority statuses ambiguous.
+			break
+		}
+		batches = append(batches, dtos)
 	}
 
-	// add() is only ever called for past, then upcoming, then running, each
-	// loop run to completion before the next starts — so simply
-	// overwriting Status on every call already prefers the most-live status
-	// for a series appearing in more than one list, with no extra ordering
-	// state to track.
 	bySeries := map[int64]competition.Event{}
 	now := p.now()
 	add := func(dto tournamentDTO, status competition.EventStatus) {
@@ -167,21 +164,17 @@ func (p *Provider) upcomingEventsForGame(ctx context.Context, game gameSpec) ([]
 		bySeries[serie.ID] = merged
 	}
 
-	for _, dto := range past {
-		add(dto, competition.EventFinished)
-	}
-	for _, dto := range upcoming {
-		add(dto, competition.EventUpcoming)
-	}
-	for _, dto := range running {
-		add(dto, competition.EventRunning)
+	for i := len(batches) - 1; i >= 0; i-- {
+		for _, dto := range batches[i] {
+			add(dto, lists[i].status)
+		}
 	}
 
 	events := make([]competition.Event, 0, len(bySeries))
 	for _, e := range bySeries {
 		events = append(events, e)
 	}
-	return events, nil
+	return events, fetchErr
 }
 
 // specFor looks up a GameCode's gameSpec — the events passed to Matches

@@ -316,3 +316,25 @@ func TestRosters_WorksForAGameWithNoFilter(t *testing.T) {
 		t.Fatalf("expected one Dota 2 roster, got %+v", rosters)
 	}
 }
+
+func TestUpcomingEventsKeepsRunningTournamentsWhenUpcomingFails(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/csgo/tournaments/running":
+			_, _ = w.Write([]byte(`[{"id":1,"serie_id":1,"serie":{"id":1,"name":"Running CS2"}}]`))
+		case "/csgo/tournaments/upcoming":
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		case "/csgo/tournaments/past":
+			t.Error("past statuses are ambiguous without the upcoming list")
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	defer server.Close()
+	config := DefaultConfig()
+	config.BaseURL, config.Token = server.URL, "t"
+	events, err := NewProvider(config, server.Client()).UpcomingEvents(context.Background())
+	if err == nil || len(events) != 1 || events[0].Status != competition.EventRunning {
+		t.Fatalf("want running event and partial error, got %+v: %v", events, err)
+	}
+}
