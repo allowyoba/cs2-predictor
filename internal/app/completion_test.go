@@ -128,7 +128,7 @@ func (fakeChatsForCompletion) ClearEventTopic(context.Context, common.ChatID, co
 
 type fakeScoringForCompletion struct {
 	leaderboard      []scoring.UserStanding
-	completionHashes map[common.ChatID]string
+	completionHashes map[common.ChatID]scoring.EventCompletion
 	medalsAwarded    int
 }
 
@@ -151,13 +151,13 @@ func (f *fakeScoringForCompletion) AwardMedals(context.Context, common.ChatID, c
 	f.medalsAwarded++
 	return nil
 }
-func (f *fakeScoringForCompletion) EventCompletionHash(_ context.Context, chatID common.ChatID, _ common.EventID) (string, bool, error) {
+func (f *fakeScoringForCompletion) EventCompletion(_ context.Context, chatID common.ChatID, _ common.EventID) (scoring.EventCompletion, bool, error) {
 	h, ok := f.completionHashes[chatID]
 	return h, ok, nil
 }
-func (f *fakeScoringForCompletion) MarkEventCompleted(_ context.Context, chatID common.ChatID, _ common.EventID, hash string, _ time.Time) error {
+func (f *fakeScoringForCompletion) MarkEventCompleted(_ context.Context, chatID common.ChatID, _ common.EventID, hash scoring.EventCompletion, _ time.Time) error {
 	if f.completionHashes == nil {
-		f.completionHashes = map[common.ChatID]string{}
+		f.completionHashes = map[common.ChatID]scoring.EventCompletion{}
 	}
 	f.completionHashes[chatID] = hash
 	return nil

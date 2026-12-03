@@ -376,10 +376,10 @@ func (fakeScoring) MedalCounts(context.Context, common.ChatID) (map[common.UserI
 func (fakeScoring) AwardMedals(context.Context, common.ChatID, common.EventID, []scoring.UserStanding, time.Time) error {
 	return nil
 }
-func (fakeScoring) EventCompletionHash(context.Context, common.ChatID, common.EventID) (string, bool, error) {
-	return "", false, nil
+func (fakeScoring) EventCompletion(context.Context, common.ChatID, common.EventID) (scoring.EventCompletion, bool, error) {
+	return scoring.EventCompletion{}, false, nil
 }
-func (fakeScoring) MarkEventCompleted(context.Context, common.ChatID, common.EventID, string, time.Time) error {
+func (fakeScoring) MarkEventCompleted(context.Context, common.ChatID, common.EventID, scoring.EventCompletion, time.Time) error {
 	return nil
 }
 func (fakeScoring) LockEventCompletion(context.Context, common.ChatID, common.EventID) error {
