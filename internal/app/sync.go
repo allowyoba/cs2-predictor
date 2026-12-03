@@ -386,9 +386,9 @@ func (s *CompetitionSynchronization) selectEventsToSync(ctx context.Context, eve
 		return events
 	}
 
-	hot, known, ok := s.classifyEvents(ctx, events, now)
-	if !ok {
-		// Without the local picture there is no safe way to skip anything.
+	activity, err := s.classifyEvents(ctx, events, now.Add(MatchSyncHotLead))
+	if err != nil {
+		s.Log.Error("could not classify events for the match sync, fetching all of them", "error", err)
 		return events
 	}
 	selected := make([]competition.Event, 0, len(events))
@@ -397,59 +397,54 @@ func (s *CompetitionSynchronization) selectEventsToSync(ctx context.Context, eve
 		// local matches there is nothing to decide from, and that first
 		// fetch is what creates its polls. A finished one is exempt —
 		// there is nothing left to learn about it between sweeps.
-		if hot[e.ID] || (!known[e.ID] && e.Status != competition.EventFinished) {
+		hot, known := activity[e.ID]
+		if hot || (!known && e.Status != competition.EventFinished) {
 			selected = append(selected, e)
 		}
 	}
 	return selected
 }
 
-// classifyEvents answers, per event, "can anything about this change in
-// the next few minutes" (hot) and "do we know anything about it at all"
-// (known). ok is false when the local picture couldn't be read, which the
-// caller treats as "fetch everything" rather than risking a silent skip.
+type matchSyncCatalog interface {
+	MatchSyncActivity(context.Context, []common.EventID, time.Time) (map[common.EventID]bool, error)
+}
+
+// classifyEvents maps known events to whether they need frequent synchronization.
 func (s *CompetitionSynchronization) classifyEvents(ctx context.Context, events []competition.Event,
-	now time.Time) (hot, known map[common.EventID]bool, ok bool) {
+	hotBefore time.Time) (map[common.EventID]bool, error) {
 	ids := make([]common.EventID, 0, len(events))
 	for _, e := range events {
 		ids = append(ids, e.ID)
 	}
+	if catalog, supported := s.Catalog.(matchSyncCatalog); supported {
+		return catalog.MatchSyncActivity(ctx, ids, hotBefore)
+	}
 	unstarted, err := s.Catalog.FindUnstartedMatchesForEvents(ctx, ids)
 	if err != nil {
-		s.Log.Error("could not classify events for the match sync, fetching all of them", "error", err)
-		return nil, nil, false
+		return nil, err
 	}
-	hot, known = map[common.EventID]bool{}, map[common.EventID]bool{}
+	activity := make(map[common.EventID]bool, len(events))
 	for _, m := range unstarted {
-		known[m.EventID] = true
-		// A match with no published time could start at any moment, and
-		// one whose time has passed is either about to start or already
-		// over and owed a result.
-		if m.ScheduledAt == nil || !m.ScheduledAt.After(now.Add(MatchSyncHotLead)) {
-			hot[m.EventID] = true
-		}
+		activity[m.EventID] = activity[m.EventID] || m.ScheduledAt == nil || !m.ScheduledAt.After(hotBefore)
 	}
 
 	live, isLiveCatalog := s.Catalog.(competition.LiveMatchCatalog)
 	if !isLiveCatalog {
-		// No way to ask which matches are in play: a running tournament
-		// has to be assumed live rather than silently under-polled.
 		for _, e := range events {
 			if e.Status == competition.EventRunning {
-				hot[e.ID] = true
+				activity[e.ID] = true
 			}
 		}
-		return hot, known, true
+		return activity, nil
 	}
 	running, err := live.EventsWithLiveMatches(ctx, ids)
 	if err != nil {
-		s.Log.Error("could not check for live matches, fetching all events", "error", err)
-		return nil, nil, false
+		return nil, err
 	}
 	for _, id := range running {
-		known[id], hot[id] = true, true
+		activity[id] = true
 	}
-	return hot, known, true
+	return activity, nil
 }
 
 // reconcileTeamOrder keeps participants and score aligned with the first persisted team

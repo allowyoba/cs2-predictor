@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -593,6 +594,36 @@ func (r *CompetitionRepository) FindPlayableMatchesForEvents(ctx context.Context
 	}
 	return r.findMatches(ctx, ` WHERE m.event_id = ANY($1) AND m.status = ANY($2)`,
 		values, []string{string(competition.MatchNotStarted), string(competition.MatchRunning)})
+}
+
+// MatchSyncActivity reports live and near-term activity for events with relevant matches.
+func (r *CompetitionRepository) MatchSyncActivity(ctx context.Context, eventIDs []common.EventID, hotBefore time.Time) (map[common.EventID]bool, error) {
+	if len(eventIDs) == 0 {
+		return nil, nil
+	}
+	values := make([]uuid.UUID, len(eventIDs))
+	for i, id := range eventIDs {
+		values[i] = id.Value
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT event_id, bool_or(status='RUNNING' OR scheduled_at IS NULL OR scheduled_at <= $2)
+		FROM esport_match
+		WHERE event_id=ANY($1) AND status IN ('RUNNING','NOT_STARTED')
+		GROUP BY event_id`, values, hotBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	activity := make(map[common.EventID]bool, len(eventIDs))
+	for rows.Next() {
+		var id common.EventID
+		var hot bool
+		if err := rows.Scan(&id.Value, &hot); err != nil {
+			return nil, err
+		}
+		activity[id] = hot
+	}
+	return activity, rows.Err()
 }
 
 // EventsWithLiveMatches implements competition.LiveMatchCatalog: the ids of

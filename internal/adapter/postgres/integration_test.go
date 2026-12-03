@@ -5117,3 +5117,59 @@ func TestMatchPublicationMigrationPreservesOldNoticeDeliveryState(t *testing.T) 
 		}
 	}
 }
+
+func TestCompetitionRepositoryMatchSyncActivity(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	catalog := pg.NewCompetitionRepository(pool)
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	cutoff := time.Now().UTC().Truncate(time.Microsecond)
+	later := cutoff.Add(time.Microsecond)
+	earlier := cutoff.Add(-time.Hour)
+	cases := []struct {
+		name  string
+		match competition.MatchStatus
+		start *time.Time
+		known bool
+		hot   bool
+	}{
+		{name: "unknown", match: competition.MatchNotStarted, known: true, hot: true},
+		{name: "overdue", match: competition.MatchNotStarted, start: &earlier, known: true, hot: true},
+		{name: "boundary", match: competition.MatchNotStarted, start: &cutoff, known: true, hot: true},
+		{name: "later", match: competition.MatchNotStarted, start: &later, known: true},
+		{name: "live", match: competition.MatchRunning, start: &later, known: true, hot: true},
+		{name: "finished", match: competition.MatchFinished, start: &earlier},
+		{name: "empty"},
+	}
+	ids := make([]common.EventID, 0, len(cases))
+	for _, tc := range cases {
+		event := competition.Event{ID: common.NewEventID(), Game: competition.GameCS2, Provider: "PANDASCORE",
+			Name: tc.name, ExternalID: tc.name, Status: competition.EventRunning}
+		if _, err := catalog.SaveEvent(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, event.ID)
+		if tc.match == "" {
+			continue
+		}
+		match := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: tc.name,
+			Status: tc.match, Format: format, ScheduledAt: tc.start}
+		if _, err := catalog.SaveMatch(ctx, match); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A second, distant match cannot hide an event's near-term activity.
+	if _, err := catalog.SaveMatch(ctx, competition.Match{ID: common.NewMatchID(), EventID: ids[2], ExternalID: "later-in-boundary",
+		Status: competition.MatchNotStarted, Format: format, ScheduledAt: &later}); err != nil {
+		t.Fatal(err)
+	}
+
+	activity, err := catalog.MatchSyncActivity(ctx, ids, cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range cases {
+		if hot, known := activity[ids[i]]; known != tc.known || hot != tc.hot {
+			t.Errorf("%s: got known=%v hot=%v, want known=%v hot=%v", tc.name, known, hot, tc.known, tc.hot)
+		}
+	}
+}
