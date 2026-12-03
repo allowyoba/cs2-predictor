@@ -15,13 +15,29 @@ func NewRenderedCards(pool *pgxpool.Pool) *RenderedCards { return &RenderedCards
 
 func (r *RenderedCards) LoadOrRender(ctx context.Context, key string, render func() (matchcard.Media, error)) (matchcard.Media, error) {
 	var media matchcard.Media
-	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+		SELECT data, mime, filename FROM rendered_card
+		WHERE cache_key=$1 AND last_used_at >= now() - interval '1 hour'`, key).
+		Scan(&media.Data, &media.MIME, &media.Filename)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return media, err
+	}
+	err = RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		db := executor(ctx, r.pool)
 		// Serialize the same artwork across requests and replicas.
 		if _, err := db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 82))`, key); err != nil {
 			return err
 		}
-		err := db.QueryRow(ctx, `UPDATE rendered_card SET last_used_at=now() WHERE cache_key=$1 RETURNING data,mime,filename`, key).Scan(&media.Data, &media.MIME, &media.Filename)
+		err := db.QueryRow(ctx, `
+			WITH touched AS (
+				UPDATE rendered_card SET last_used_at=now()
+				WHERE cache_key=$1 AND last_used_at < now() - interval '1 hour'
+				RETURNING data, mime, filename
+			)
+			SELECT data, mime, filename FROM touched
+			UNION ALL
+			SELECT data, mime, filename FROM rendered_card
+			WHERE cache_key=$1 AND NOT EXISTS (SELECT 1 FROM touched)`, key).Scan(&media.Data, &media.MIME, &media.Filename)
 		if err == nil {
 			return nil
 		}
