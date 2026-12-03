@@ -162,3 +162,37 @@ func TestOutboxRecipientHoldCoversNewMessagesAndExpires(t *testing.T) {
 		t.Fatalf("want released delivery with no spent attempts, got %+v: %v", batch, err)
 	}
 }
+
+func TestMatchDeliveryReportsScheduledPauseWithoutFailure(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	chat := common.ChatID{Value: -883}
+	poll := common.NewPollID()
+	_, err := pool.Exec(ctx, `
+		INSERT INTO match_poll(id,chat_id,match_id,status,closes_at)
+		VALUES($1,$2,$3,'OPEN',now()+interval '1 hour')`, poll.Value, chat.Value, match.ID.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbox := pg.NewOutbox(pool)
+	if _, err := outbox.Enqueue(ctx, "MATCH_POLL", poll.Value.String(), "telegram.match-result", `{"chatId":-883}`); err != nil {
+		t.Fatal(err)
+	}
+	assertRetry := func(want time.Time) {
+		t.Helper()
+		delivery, err := outbox.MatchDelivery(ctx, chat, match.ID)
+		if err != nil || len(delivery) != 1 {
+			t.Fatalf("want one poll, got %+v: %v", delivery, err)
+		}
+		retry := delivery[0].RetryAt
+		if delivery[0].Failed || delivery[0].LastError != "" ||
+			(want.IsZero() && retry != nil) || (!want.IsZero() && (retry == nil || !retry.Equal(want))) {
+			t.Fatalf("want retry time %v with no failure, got %+v", want, delivery[0])
+		}
+	}
+	assertRetry(time.Time{})
+	until := time.Now().Add(time.Hour).Truncate(time.Microsecond)
+	if err := outbox.HoldRecipient(ctx, chat.Value, until); err != nil {
+		t.Fatal(err)
+	}
+	assertRetry(until)
+}
