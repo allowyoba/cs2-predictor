@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 
+	"cs2predictor/internal/domain/competition"
+
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
@@ -13,6 +15,14 @@ import (
 // Take both ranks from the same feed; HLTV and Valve positions aren't interchangeable.
 // If neither feed ranks both teams, leave both ranks null.
 func (r *ScoringRepository) UserPredictionFacts(ctx context.Context, userID common.UserID, limit int) ([]scoring.PredictionFact, error) {
+	return r.ScopedUserPredictionFacts(ctx, userID, "", nil, limit)
+}
+
+func (r *ScoringRepository) ScopedUserPredictionFacts(ctx context.Context, userID common.UserID, game competition.GameCode, chatID *common.ChatID, limit int) ([]scoring.PredictionFact, error) {
+	var chatFilter *int64
+	if chatID != nil {
+		chatFilter = &chatID.Value
+	}
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -25,7 +35,7 @@ WITH ranked AS (
 picks AS (
     SELECT COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
            g.code AS game,
-           p.chat_id,
+           p.chat_id, p.id AS poll_id,
            COALESCE(e.tier, '') AS tier,
            COALESCE(es.name, '') AS stage,
            m.series_kind, m.series_size,
@@ -51,15 +61,24 @@ picks AS (
       LEFT JOIN match_team mt1 ON mt1.match_id = m.id AND mt1.position = 1
       LEFT JOIN match_team mt2 ON mt2.match_id = m.id AND mt2.position = 2
      WHERE v.user_id = $1
+       AND ($3::text = '' OR g.code = $3)
+       AND ($4::bigint IS NULL OR p.chat_id = $4)
        AND m.status = 'FINISHED'
        AND m.first_score IS NOT NULL
        AND m.second_score IS NOT NULL
+), recent AS (
+    SELECT * FROM picks
+     WHERE picked_id IS NOT NULL
+       AND winner_id IS NOT NULL
+       AND played_at IS NOT NULL
+     ORDER BY played_at DESC, poll_id
+     LIMIT $2
 )
 SELECT k.played_at, k.game, k.chat_id, k.tier, k.stage, k.series_kind, k.series_size,
        COALESCE(pt.name, ''), COALESCE(ot.name, ''),
        pair.picked_rank, pair.other_rank,
        k.picked_id = k.winner_id AS correct
-  FROM picks k
+  FROM recent k
   LEFT JOIN team pt ON pt.id = k.picked_id
   LEFT JOIN team ot ON ot.id = k.other_id
   -- One feed, both sides. HLTV first where it has an opinion: it is the
@@ -72,11 +91,7 @@ SELECT k.played_at, k.game, k.chat_id, k.tier, k.stage, k.series_kind, k.series_
        ORDER BY CASE p.source WHEN 'HLTV' THEN 0 ELSE 1 END
        LIMIT 1
   ) pair ON true
- WHERE k.picked_id IS NOT NULL
-   AND k.winner_id IS NOT NULL
-   AND k.played_at IS NOT NULL
- ORDER BY k.played_at DESC
- LIMIT $2`, userID.Value, limit)
+ ORDER BY k.played_at DESC, k.poll_id`, userID.Value, limit, string(game), chatFilter)
 	if err != nil {
 		return nil, err
 	}

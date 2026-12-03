@@ -9,7 +9,7 @@
 #
 # The optional secret mount exists only during its RUN step and isn't copied into a
 # layer. Public dependencies don't need it.
-FROM golang:1.27.4-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
 
 WORKDIR /src
 
@@ -35,9 +35,11 @@ COPY internal ./internal
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
+ARG TARGETOS
+ARG TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath \
+    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -trimpath \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildTime=${BUILD_TIME}" \
     -o /out/cs2predictor ./cmd/bot
 
@@ -47,7 +49,8 @@ FROM alpine:3.24
 # calls to Telegram and PandaScore, tzdata the IANA zone names chats
 # store as their timezone and the binary resolves at runtime.
 RUN apk upgrade --no-cache && \
-    apk add --no-cache ca-certificates curl tzdata && \
+    apk add --no-cache ca-certificates curl tzdata \
+        "libcrypto3>=3.5.10-r0" "libssl3>=3.5.10-r0" && \
     adduser -D -u 10001 app
 
 WORKDIR /app

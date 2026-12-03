@@ -160,21 +160,9 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 			}
 			eventIDs = append(eventIDs, following...)
 		}
-		seen := map[string]bool{}
-		var activeEvents []competition.Event
-		for _, id := range eventIDs {
-			key := id.Value.String()
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			event, err := s.Catalog.FindEvent(ctx, id)
-			if err != nil {
-				return err
-			}
-			if event != nil {
-				activeEvents = append(activeEvents, *event)
-			}
+		activeEvents, err := s.loadSyncEvents(ctx, eventIDs)
+		if err != nil {
+			return err
 		}
 		if len(activeEvents) == 0 {
 			return nil
@@ -227,6 +215,35 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		s.Log.Info("global match snapshot synchronized", "events", len(activeEvents), "matches", len(loaded), "failed", failed)
 		return nil
 	})
+}
+
+func (s *CompetitionSynchronization) loadSyncEvents(ctx context.Context, ids []common.EventID) ([]competition.Event, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	ordered := make([]common.EventID, 0, len(ids))
+	seen := make(map[common.EventID]bool, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			ordered = append(ordered, id)
+		}
+	}
+	events, err := s.Catalog.FindEvents(ctx, ordered)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[common.EventID]competition.Event, len(events))
+	for _, event := range events {
+		byID[event.ID] = event
+	}
+	active := make([]competition.Event, 0, len(events))
+	for _, id := range ordered {
+		if event, ok := byID[id]; ok {
+			active = append(active, event)
+		}
+	}
+	return active, nil
 }
 
 type matchSnapshotStartKey struct{}

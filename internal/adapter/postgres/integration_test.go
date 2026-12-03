@@ -213,6 +213,16 @@ func TestPredictionIsPersistedScoredAndRankedWithinItsChat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("leaderboard: %v", err)
 	}
+	ranks, err := scoringRepo.SettlementRanks(ctx, chatID, scoring.ForEvent(event.ID))
+	if err != nil || len(ranks) != len(standings) {
+		t.Fatalf("settlement ranks = %+v, %v; want %+v", ranks, err, standings)
+	}
+	for i, rank := range ranks {
+		if want := standings[i]; rank.UserID != want.UserID || rank.Rank != want.Rank || rank.Points != want.Points {
+			t.Fatalf("settlement rank %d = %+v; want %+v", i, rank, want)
+		}
+	}
+
 	if len(standings) != 1 {
 		t.Fatalf("expected 1 standing, got %d: %+v", len(standings), standings)
 	}
@@ -436,6 +446,34 @@ func TestUpdateDeduplicator_ClaimIsExclusiveThenReleasable(t *testing.T) {
 	}
 	if !third {
 		t.Fatal("expected a claim after release to succeed again")
+	}
+}
+
+func TestTelegramUpdateLeaseRecoversAndFencesOldWorkers(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	dedup := pg.NewUpdateDeduplicator(pool)
+	first, completed, err := dedup.Begin(ctx, 43)
+	if err != nil || completed || first == uuid.Nil {
+		t.Fatalf("initial lease = %v, %v, %v", first, completed, err)
+	}
+	if lease, completed, err := dedup.Begin(ctx, 43); err != nil || completed || lease != uuid.Nil {
+		t.Fatalf("active duplicate = %v, %v, %v", lease, completed, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE processed_telegram_update SET lease_until=now() WHERE update_id=43"); err != nil {
+		t.Fatal(err)
+	}
+	second, completed, err := dedup.Begin(ctx, 43)
+	if err != nil || completed || second == uuid.Nil || second == first {
+		t.Fatalf("recovered lease = %v, %v, %v", second, completed, err)
+	}
+	if err := dedup.Finish(ctx, 43, first, false); err == nil {
+		t.Fatal("expired owner released the replacement lease")
+	}
+	if err := dedup.Finish(ctx, 43, second, true); err != nil {
+		t.Fatal(err)
+	}
+	if lease, completed, err := dedup.Begin(ctx, 43); err != nil || !completed || lease != uuid.Nil {
+		t.Fatalf("completed duplicate = %v, %v, %v", lease, completed, err)
 	}
 }
 

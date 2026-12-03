@@ -97,7 +97,7 @@ func (r *ScoringRepository) AIForecasts(ctx context.Context, ids []common.PollID
 	for i, id := range ids {
 		values[i] = id.Value
 	}
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT p.id,f.model,
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT p.id,f.model,f.predicted_at,
  CASE WHEN t1.team_id=f.first_team_id THEN f.first_score::text||':'||f.second_score::text ELSE f.second_score::text||':'||f.first_score::text END,
  f.confidence,f.reason,f.reason_en,COALESCE((SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='FACT'),'{}'::text[]),COALESCE((SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='MISSING'),'{}'::text[]) FROM ai_poll_entry x JOIN ai_prediction f ON f.match_id=x.match_id JOIN match_poll p ON p.id=x.poll_id
  JOIN esport_match m ON m.id=x.match_id
@@ -114,7 +114,7 @@ func (r *ScoringRepository) AIForecasts(ctx context.Context, ids []common.PollID
 	for rows.Next() {
 		var id common.PollID
 		var f common.AIForecast
-		if err := rows.Scan(&id.Value, &f.Model, &f.Score, &f.Confidence, &f.Reason, &f.ReasonEN, &f.Facts, &f.Missing); err != nil {
+		if err := rows.Scan(&id.Value, &f.Model, &f.PredictedAt, &f.Score, &f.Confidence, &f.Reason, &f.ReasonEN, &f.Facts, &f.Missing); err != nil {
 			return nil, err
 		}
 		found[id] = &f

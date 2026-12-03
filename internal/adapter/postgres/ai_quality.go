@@ -12,7 +12,8 @@ func (r *ScoringRepository) AIQuality(ctx context.Context, user common.UserID, p
 	clause, extra := userPeriodClause(period)
 	args := append([]any{user.Value}, extra...)
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT m.id,g.code,m.series_kind,m.series_size,
- f.first_score,f.second_score,m.first_score,m.second_score,t1.team_id=f.first_team_id,f.confidence
+ f.first_score,f.second_score,m.first_score,m.second_score,t1.team_id=f.first_team_id,f.confidence,
+ CAST(EXTRACT(EPOCH FROM (COALESCE(m.actual_started_at,m.scheduled_at) - f.predicted_at)) AS bigint)
  FROM ai_poll_entry x JOIN match_poll p ON p.id=x.poll_id JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1
  JOIN telegram_chat c ON c.id=p.chat_id JOIN ai_prediction f ON f.match_id=x.match_id
  JOIN esport_match m ON m.id=f.match_id JOIN tournament_event e ON e.id=m.event_id JOIN game g ON g.id=e.game_id
@@ -29,13 +30,15 @@ func (r *ScoringRepository) AIQuality(ctx context.Context, user common.UserID, p
 	out := &common.AIQuality{Groups: []common.AIQualityGroup{}, Confidence: []common.AIConfidenceBin{}}
 	groups := map[string]*common.AIQualityGroup{}
 	bins := map[int]*common.AIConfidenceBin{}
+	horizons := []common.AIQualityHorizon{{Window: "under_15m"}, {Window: "15m_1h"}, {Window: "1h_plus"}}
 	for rows.Next() {
 		var id, game string
 		var format competition.SeriesFormat
 		var predicted, actual competition.MatchScore
 		var aligned bool
 		var confidence *int
-		if err := rows.Scan(&id, &game, &format.Kind, &format.Size, &predicted.First, &predicted.Second, &actual.First, &actual.Second, &aligned, &confidence); err != nil {
+		var seconds int64
+		if err := rows.Scan(&id, &game, &format.Kind, &format.Size, &predicted.First, &predicted.Second, &actual.First, &actual.Second, &aligned, &confidence, &seconds); err != nil {
 			return nil, err
 		}
 		if !aligned {
@@ -56,6 +59,7 @@ func (r *ScoringRepository) AIQuality(ctx context.Context, user common.UserID, p
 		if kind == scoring.AwardExactScore {
 			group.Exact++
 		}
+		addAIHorizon(horizons, seconds, kind == scoring.AwardExactScore)
 		addAIConfidence(group, bins, confidence, kind == scoring.AwardExactScore)
 	}
 	if err := rows.Err(); err != nil {
@@ -74,7 +78,26 @@ func (r *ScoringRepository) AIQuality(ctx context.Context, user common.UserID, p
 			out.Confidence = append(out.Confidence, *bin)
 		}
 	}
+	for _, horizon := range horizons {
+		if horizon.Count > 0 {
+			out.Horizons = append(out.Horizons, horizon)
+		}
+	}
 	return out, nil
+}
+
+func addAIHorizon(horizons []common.AIQualityHorizon, seconds int64, exact bool) {
+	idx := 0
+	switch {
+	case seconds >= 3600:
+		idx = 2
+	case seconds >= 900:
+		idx = 1
+	}
+	horizons[idx].Count++
+	if exact {
+		horizons[idx].Exact++
+	}
 }
 
 func addAIConfidence(group *common.AIQualityGroup, bins map[int]*common.AIConfidenceBin, confidence *int, exact bool) {
