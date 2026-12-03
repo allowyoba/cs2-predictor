@@ -237,12 +237,13 @@ func (p *groupedPublisher) Supports(string) bool { return true }
 func (p *groupedPublisher) Publish(ctx context.Context, m common.OutboxMessage) error {
 	var payload struct {
 		ChatID   int `json:"chatId"`
+		UserID   int `json:"userId"`
 		Sequence int `json:"sequence"`
 	}
 	if err := json.Unmarshal([]byte(m.Payload), &payload); err != nil {
 		return err
 	}
-	if payload.ChatID == 2 {
+	if payload.ChatID == 2 || (payload.ChatID == 0 && payload.UserID == 2) {
 		close(p.fast)
 		return nil
 	}
@@ -256,19 +257,45 @@ func (p *groupedPublisher) Publish(ctx context.Context, m common.OutboxMessage) 
 	p.mu.Unlock()
 	return nil
 }
-func TestOutboxKeepsChatOrderWithoutBlockingOtherChats(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	p := &groupedPublisher{fast: make(chan struct{})}
-	outbox := &groupedOutbox{messages: []common.OutboxMessage{
-		{ID: uuid.New(), Payload: `{"chatId":1,"sequence":1}`},
-		{ID: uuid.New(), Payload: `{"chatId":1,"sequence":2}`},
-		{ID: uuid.New(), Payload: `{"chatId":2,"sequence":1}`},
-	}}
-	d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{p}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
-	d.Dispatch(ctx)
-	if len(p.order) != 2 || p.order[0] != 1 || p.order[1] != 2 {
-		t.Fatalf("chat ordering lost or blocked: %v", p.order)
+func TestOutboxKeepsRecipientOrderWithoutBlockingOtherRecipients(t *testing.T) {
+	for name, payloads := range map[string][]string{
+		"chats": {
+			`{"chatId":1,"sequence":1}`, `{"chatId":1,"sequence":2}`, `{"chatId":2,"sequence":1}`,
+		},
+		"personal notifications": {
+			`{"userId":1,"sequence":1}`, `{"userId":1,"sequence":2}`, `{"userId":2,"sequence":1}`,
+		},
+		"shared destination across formats": {
+			`{"userId":1,"sequence":1}`, `{"chatId":1,"userId":2,"sequence":2}`, `{"userId":2,"sequence":1}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			p := &groupedPublisher{fast: make(chan struct{})}
+			outbox := &groupedOutbox{}
+			for _, payload := range payloads {
+				outbox.messages = append(outbox.messages, common.OutboxMessage{ID: uuid.New(), Payload: payload})
+			}
+			d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{p}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+			d.Dispatch(ctx)
+			if len(p.order) != 2 || p.order[0] != 1 || p.order[1] != 2 {
+				t.Fatalf("recipient ordering lost or blocked: %v", p.order)
+			}
+		})
+	}
+}
+
+func TestDeliveryDestinationNormalizesLegacyIDs(t *testing.T) {
+	for payload, want := range map[string]int64{
+		`{"chat_id":"-100123","userId":5}`: -100123,
+		`{"chatId":0,"user_id":"7"}`:       7,
+		`{"chatId":null,"userId":9}`:       9,
+		`{"chatId":"invalid"}`:             0,
+	} {
+		if got := deliveryDestination(payload); got != want {
+			t.Errorf("%s: destination=%d, want %d", payload, got, want)
+		}
 	}
 }
 

@@ -2,14 +2,16 @@ package app
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
-	"fmt"
-	"golang.org/x/sync/errgroup"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 
 	"cs2predictor/internal/platform/common"
 )
@@ -34,18 +36,17 @@ func (d *OutboxDispatcher) Dispatch(ctx context.Context) {
 		if err != nil {
 			return err
 		}
-		groups := map[string][]common.OutboxMessage{}
+		var groups [][]common.OutboxMessage
+		indexByDestination := make(map[int64]int)
 		for _, message := range messages {
-			var payload map[string]json.RawMessage
-			_ = json.Unmarshal([]byte(message.Payload), &payload)
-			key := "other"
-			for _, field := range []string{"chatId", "chat_id"} {
-				if value, ok := payload[field]; ok {
-					key = fmt.Sprint(string(value))
-					break
-				}
+			destination := deliveryDestination(message.Payload)
+			i, exists := indexByDestination[destination]
+			if !exists {
+				i = len(groups)
+				indexByDestination[destination] = i
+				groups = append(groups, nil)
 			}
-			groups[key] = append(groups[key], message)
+			groups[i] = append(groups[i], message)
 		}
 		var tasks errgroup.Group
 		tasks.SetLimit(4)
@@ -63,6 +64,24 @@ func (d *OutboxDispatcher) Dispatch(ctx context.Context) {
 	if err != nil {
 		d.Log.Error("outbox dispatch failed", "error", err)
 	}
+}
+
+func deliveryDestination(payload string) int64 {
+	var destination struct {
+		ChatID       jsontext.Value `json:"chatId"`
+		LegacyChatID jsontext.Value `json:"chat_id"`
+		UserID       jsontext.Value `json:"userId"`
+		LegacyUserID jsontext.Value `json:"user_id"`
+	}
+	if err := json.UnmarshalRead(strings.NewReader(payload), &destination); err != nil {
+		return 0
+	}
+	for _, value := range []jsontext.Value{destination.ChatID, destination.LegacyChatID, destination.UserID, destination.LegacyUserID} {
+		if id, err := strconv.ParseInt(strings.Trim(string(value), `"`), 10, 64); err == nil && id != 0 {
+			return id
+		}
+	}
+	return 0
 }
 
 func (d *OutboxDispatcher) shouldDeliverResult(ctx context.Context, message common.OutboxMessage) bool {
