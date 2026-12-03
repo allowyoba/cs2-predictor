@@ -39,7 +39,7 @@ func (s *CompetitionSynchronization) CheckPollDeadlines(ctx context.Context) {
 	}
 	// Share the match sync lock so an older bulk snapshot cannot overwrite a
 	// more recent point lookup. Closing polls runs on its own schedule.
-	s.guarded(ctx, "synchronize-matches", func(ctx context.Context) error {
+	s.guarded(ctx, matchSyncLock, func(ctx context.Context) error {
 		now := s.Clock.Now()
 		checks, err := s.DeadlineChecks.ClaimPollDeadlineChecks(ctx, now, now.Add(deadlineCheckLead), deadlineCheckBatch)
 		if err != nil {

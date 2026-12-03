@@ -145,13 +145,14 @@ func (s *CompetitionSynchronization) discoverOneEvent(ctx context.Context, event
 	return nil
 }
 
+const matchSyncLock = "synchronize-matches"
+
 // SynchronizeMatches fetches a single global, distinct match snapshot for
 // the union of every actively-subscribed event — fan-out to chats happens
 // only after persistence, never a second external call per chat.
 func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 	ctx = withPublicationReads(ctx)
-	s.guarded(ctx, "synchronize-matches", func(ctx context.Context) error {
-		s.retryPendingSettlements(ctx)
+	s.guarded(ctx, matchSyncLock, func(ctx context.Context) error {
 		eventIDs, err := s.Subscriptions.ActiveEventIDs(ctx)
 		if err != nil {
 			return err
