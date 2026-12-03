@@ -16,6 +16,7 @@ import (
 // on a "my bets" screen.
 type UserBet struct {
 	MatchID        common.MatchID
+	EventID        common.EventID
 	PlayedAt       time.Time
 	ChatID         common.ChatID
 	ChatTitle      string

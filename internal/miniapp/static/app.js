@@ -755,10 +755,12 @@
     const byEvent = new Map();
     for (const entry of entries || []) {
       if (!entry.event) continue;
-      const row = byEvent.get(entry.event) || { event: entry.event, tier: entry.tier || '', total: 0, correct: 0 };
+      const key = entry.event_id || JSON.stringify([entry.game, entry.event]);
+      const row = byEvent.get(key) || { event: entry.event, game: entry.game, playedAt: entry.played_at,
+        tier: entry.tier || '', total: 0, correct: 0 };
       row.total += 1;
       if (entry.correct) row.correct += 1;
-      byEvent.set(entry.event, row);
+      byEvent.set(key, row);
     }
     const rows = [...byEvent.values()].filter((r) => r.total >= MIN_TOURNAMENT_SAMPLE);
     if (rows.length < 2) {
@@ -772,12 +774,19 @@
     for (const row of rows) row.accuracy = Math.round((row.correct / row.total) * 100);
     rows.sort((a, b) => b.accuracy - a.accuracy);
 
+    const titles = new Map();
+    for (const row of rows) titles.set(row.event, (titles.get(row.event) || 0) + 1);
     root.replaceChildren(...rows.map((row) => {
       const line = el('article', 'tournament-row');
       const copy = el('div');
       const title = el('strong', null, row.event);
       copy.append(title);
-      copy.append(el('small', null, `${row.total} ${plural(row.total, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4'))}${row.tier ? ' · ' + tierLabel(row.tier) : ''}`));
+      const details = [`${row.total} ${plural(row.total, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4'))}`];
+      if (row.tier) details.push(tierLabel(row.tier));
+      if (titles.get(row.event) > 1) {
+        details.push(gameLabel(row.game), new Date(row.playedAt).toLocaleDateString(i18n.tag, { month: 'short', year: 'numeric' }));
+      }
+      copy.append(el('small', null, details.join(' · ')));
       const delta = row.accuracy - overall;
       line.append(copy, el('b', null, percentText(row.accuracy)),
         el('em', delta >= 0 ? 'positive-text' : 'negative-text', `${delta >= 0 ? '+' : '−'}${Math.abs(delta)}`));
