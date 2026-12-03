@@ -316,7 +316,7 @@ func (s *EventCompletionService) ReplayChatRecap(ctx context.Context, eventID co
 }
 
 func (s *EventCompletionService) chatRecap(txCtx context.Context, event competition.Event, chatID common.ChatID,
-	standings, oddsStandings, final []scoring.UserStanding) ([]byte, []common.EventAwardNotification, error) {
+	standings, oddsStandings, final []scoring.UserStanding) ([]byte, []scoring.EventAward, error) {
 	topicID, err := s.completionTopic(txCtx, chatID, event.ID)
 	if err != nil {
 		return nil, nil, err
@@ -332,9 +332,15 @@ func (s *EventCompletionService) chatRecap(txCtx context.Context, event competit
 		}
 	}
 	awards := s.awards(txCtx, chatID, event.ID, standings)
+	awardNotifications := make([]common.EventAwardNotification, 0, len(awards))
+	for _, a := range awards {
+		awardNotifications = append(awardNotifications, common.EventAwardNotification{
+			Kind: a.Kind, DisplayName: a.DisplayName, Value: a.Value, Detail: a.Detail,
+		})
+	}
 	notification := common.EventFinishedNotification{
 		ChatID: chatID.Value, TopicID: topicID, EventID: event.ID.Value.String(), EventName: event.Name, MedalsVerified: true, MajorFinal: final != nil,
-		Standings: notificationStandings, Awards: awards,
+		Standings: notificationStandings, Awards: awardNotifications,
 		OddsStandings:  oddsNotifications(oddsStandings),
 		FinalStandings: resultStandings(final, standingsByUser(final), nil, nil),
 	}
@@ -367,7 +373,7 @@ func (s *EventCompletionService) enqueueChatRecap(ctx context.Context, event com
 //
 // Each chat commits its tournament recaps together for safe retries.
 func (s *EventCompletionService) fanOutPersonalRecaps(ctx context.Context, event competition.Event, chatID common.ChatID,
-	standings []scoring.UserStanding, awards []common.EventAwardNotification) error {
+	standings []scoring.UserStanding, awards []scoring.EventAward) error {
 	if s.audience == nil || len(standings) == 0 {
 		return nil
 	}
@@ -386,11 +392,9 @@ func (s *EventCompletionService) fanOutPersonalRecaps(ctx context.Context, event
 	for _, id := range recipients {
 		wants[id] = true
 	}
-	// A nomination is the part of a recap people screenshot, so it travels
-	// with the person who won it.
-	awardByName := make(map[string]string, len(awards))
+	awardByUser := make(map[common.UserID]string, len(awards))
 	for _, a := range awards {
-		awardByName[a.DisplayName] = a.Kind
+		awardByUser[a.UserID] = a.Kind
 	}
 	chatTitle := ""
 	settings, err := s.chats.Find(ctx, chatID)
@@ -409,7 +413,7 @@ func (s *EventCompletionService) fanOutPersonalRecaps(ctx context.Context, event
 			UserID: st.UserID.Value, ChatTitle: chatTitle, EventName: event.Name,
 			Rank: st.Rank, Participants: len(players), Points: st.Points,
 			Predictions: st.Predictions, ExactPredictions: st.ExactPredictions,
-			CorrectPredictions: st.CorrectPredictions, Award: awardByName[st.DisplayName],
+			CorrectPredictions: st.CorrectPredictions, Award: awardByUser[st.UserID],
 		}); err != nil {
 			return fmt.Errorf("queue personal recap for %d: %w", st.UserID.Value, err)
 		}
@@ -444,7 +448,7 @@ func (s *EventCompletionService) enqueuePersonalRecap(ctx context.Context, event
 // its nominations is still a recap, whereas failing the whole completion —
 // and with it the medals — over a decorative section wouldn't be.
 func (s *EventCompletionService) awards(ctx context.Context, chatID common.ChatID, eventID common.EventID,
-	standings []scoring.UserStanding) []common.EventAwardNotification {
+	standings []scoring.UserStanding) []scoring.EventAward {
 	if s.specials == nil {
 		return nil
 	}
@@ -453,14 +457,7 @@ func (s *EventCompletionService) awards(ctx context.Context, chatID common.ChatI
 		s.log.Error("event awards lookup failed", "chatId", chatID.Value, "eventId", eventID.Value, "error", err)
 		return nil
 	}
-	picked := scoring.PickEventAwards(standings, specials, scoring.DefaultAwardsShown)
-	out := make([]common.EventAwardNotification, 0, len(picked))
-	for _, a := range picked {
-		out = append(out, common.EventAwardNotification{
-			Kind: a.Kind, DisplayName: a.DisplayName, Value: a.Value, Detail: a.Detail,
-		})
-	}
-	return out
+	return scoring.PickEventAwards(standings, specials, scoring.DefaultAwardsShown)
 }
 
 // anyPredictions reports whether anybody in the chat predicted
