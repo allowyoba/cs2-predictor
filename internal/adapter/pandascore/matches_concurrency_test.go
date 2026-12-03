@@ -90,13 +90,13 @@ func TestMatches_BatchesAndMergesAcrossConcurrentRequests(t *testing.T) {
 	}
 }
 
-// TestMatches_OneFailingBatchFailsTheWholeCall verifies a batch's HTTP error
-// surfaces as the overall Matches error (errgroup semantics), rather than
-// being silently dropped from the merged result.
-func TestMatches_OneFailingBatchFailsTheWholeCall(t *testing.T) {
+func TestMatchesReturnsCompletedBatchesAlongsideError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error":"boom"}`))
+		if r.URL.Query().Get("filter[serie_id]") == "1" {
+			http.Error(w, "failed batch", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":200,"status":"not_started","serie":{"id":2,"name":"S"}}]`))
 	}))
 	defer server.Close()
 
@@ -104,15 +104,15 @@ func TestMatches_OneFailingBatchFailsTheWholeCall(t *testing.T) {
 	config.BaseURL = server.URL
 	config.Token = "t"
 	config.EventBatchSize = 1
-	config.MaxConcurrency = 4
+	config.MaxConcurrency = 1
 	provider := NewProvider(config, server.Client())
 
 	events := []competition.Event{
 		{ExternalID: "1", Game: competition.GameCS2},
 		{ExternalID: "2", Game: competition.GameCS2},
-		{ExternalID: "3", Game: competition.GameCS2},
 	}
-	if _, err := provider.Matches(context.Background(), events); err == nil {
-		t.Fatal("expected an error when one batch's request fails")
+	matches, err := provider.Matches(context.Background(), events)
+	if err == nil || len(matches) != 1 || matches[0].ExternalID != "200" {
+		t.Fatalf("want surviving match and a batch error, got matches=%+v error=%v", matches, err)
 	}
 }

@@ -160,11 +160,10 @@ func (g *CompetitionProviderGateway) Matches(ctx context.Context, events []compe
 		matches, err := execute(g, "matches", preferred, func(p competition.DataProvider) ([]competition.Match, error) {
 			return p.Matches(ctx, group)
 		})
+		all = append(all, matches...)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("provider group %s: %w", preferred, err))
-			continue
 		}
-		all = append(all, matches...)
 	}
 	if len(errs) > 0 {
 		return all, fmt.Errorf("matches failed for %d/%d provider group(s): %w", len(errs), len(order), errors.Join(errs...))
@@ -189,8 +188,8 @@ func (g *CompetitionProviderGateway) orderedProviders(preferred string) []compet
 	return out
 }
 
-func execute[T any](g *CompetitionProviderGateway, operation, preferred string, call func(competition.DataProvider) (T, error)) (T, error) {
-	var zero T
+func execute[T any](g *CompetitionProviderGateway, operation, preferred string, call func(competition.DataProvider) ([]T, error)) ([]T, error) {
+	var partial []T
 	var errs []error
 	for _, provider := range g.orderedProviders(preferred) {
 		name := provider.ProviderName()
@@ -208,14 +207,24 @@ func execute[T any](g *CompetitionProviderGateway, operation, preferred string, 
 			g.recordSuccess(name)
 			return result, nil
 		}
-		g.record(name, operation, "failure", duration)
-		g.recordFailure(name)
+		if len(result) > 0 {
+			if len(partial) == 0 {
+				partial = result
+			}
+			g.record(name, operation, "partial", duration)
+			g.recordSuccess(name)
+		} else {
+			g.record(name, operation, "failure", duration)
+		}
 		errs = append(errs, err)
 		g.mu.Lock()
 		g.lastFailure = fmt.Sprintf("%s: %v", name, err)
 		g.mu.Unlock()
+		if len(result) == 0 {
+			g.recordFailure(name)
+		}
 	}
-	return zero, &ErrProvidersUnavailable{Operation: operation, Errors: errs}
+	return partial, &ErrProvidersUnavailable{Operation: operation, Errors: errs}
 }
 
 func (g *CompetitionProviderGateway) record(provider, operation, result string, d time.Duration) {
