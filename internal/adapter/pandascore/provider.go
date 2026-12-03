@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/platform/common"
 )
 
 // Provider implements competition.DataProvider against the PandaScore API.
@@ -267,13 +268,28 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 			return nil
 		})
 	}
-	err := g.Wait()
+	matches, err := mergeMatchBatches(batches, results, g.Wait())
+	p.log.Info("matches fetched", "events", len(events), "matches", len(matches), "partial", err != nil)
+	return matches, err
+}
 
+func mergeMatchBatches(batches []gameBatch, results [][]competition.Match, err error) ([]competition.Match, error) {
 	var matches []competition.Match
-	for _, batchMatches := range results {
+	var failed []common.EventID
+	completed := 0
+	for i, batchMatches := range results {
+		if batchMatches == nil {
+			for _, event := range batches[i].batch {
+				failed = append(failed, event.ID)
+			}
+			continue
+		}
+		completed++
 		matches = append(matches, batchMatches...)
 	}
-	p.log.Info("matches fetched", "events", len(events), "matches", len(matches), "partial", err != nil)
+	if err != nil && completed > 0 {
+		err = &competition.PartialMatchFetchError{FailedEventIDs: failed, Cause: err}
+	}
 	return matches, err
 }
 

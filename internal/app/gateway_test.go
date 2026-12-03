@@ -16,6 +16,7 @@ type fixedProvider struct {
 	matches    []competition.Match
 	calls      int
 	matchCalls int
+	matchErr   error
 	fail       bool
 }
 
@@ -32,7 +33,7 @@ func (p *fixedProvider) Matches(context.Context, []competition.Event) ([]competi
 	if p.fail {
 		return p.matches, errors.New("boom")
 	}
-	return p.matches, nil
+	return p.matches, p.matchErr
 }
 
 // mutableClock is a common.Clock whose Now() can be advanced mid-test — used

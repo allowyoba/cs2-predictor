@@ -88,8 +88,9 @@ func (g *CompetitionProviderGateway) ObserveHealth(observer common.ProviderHealt
 // ErrProvidersUnavailable is returned when every configured provider failed
 // for a single logical call.
 type ErrProvidersUnavailable struct {
-	Operation string
-	Errors    []error
+	Operation  string
+	Errors     []error
+	partialErr error
 }
 
 func (e *ErrProvidersUnavailable) Error() string {
@@ -155,20 +156,43 @@ func (g *CompetitionProviderGateway) Matches(ctx context.Context, events []compe
 
 	var all []competition.Match
 	var errs []error
+	var failed []common.EventID
+	someFetched := false
 	for _, preferred := range order {
 		group := byProvider[preferred]
 		matches, err := execute(g, "matches", preferred, func(p competition.DataProvider) ([]competition.Match, error) {
 			return p.Matches(ctx, group)
 		})
 		all = append(all, matches...)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("provider group %s: %w", preferred, err))
+		if err == nil {
+			someFetched = true
+			continue
+		}
+		errs = append(errs, fmt.Errorf("provider group %s: %w", preferred, err))
+		if partial, ok := errors.AsType[*competition.PartialMatchFetchError](partialProviderError(err)); ok {
+			someFetched = true
+			failed = append(failed, partial.FailedEventIDs...)
+			continue
+		}
+		for _, event := range group {
+			failed = append(failed, event.ID)
 		}
 	}
 	if len(errs) > 0 {
-		return all, fmt.Errorf("matches failed for %d/%d provider group(s): %w", len(errs), len(order), errors.Join(errs...))
+		err := fmt.Errorf("matches failed for %d/%d provider group(s): %w", len(errs), len(order), errors.Join(errs...))
+		if someFetched {
+			return all, &competition.PartialMatchFetchError{FailedEventIDs: failed, Cause: err}
+		}
+		return all, err
 	}
 	return all, nil
+}
+
+func partialProviderError(err error) error {
+	if unavailable, ok := errors.AsType[*ErrProvidersUnavailable](err); ok {
+		return unavailable.partialErr
+	}
+	return nil
 }
 
 func (g *CompetitionProviderGateway) orderedProviders(preferred string) []competition.DataProvider {
@@ -190,6 +214,7 @@ func (g *CompetitionProviderGateway) orderedProviders(preferred string) []compet
 
 func execute[T any](g *CompetitionProviderGateway, operation, preferred string, call func(competition.DataProvider) ([]T, error)) ([]T, error) {
 	var partial []T
+	var partialErr error
 	var errs []error
 	for _, provider := range g.orderedProviders(preferred) {
 		name := provider.ProviderName()
@@ -207,9 +232,11 @@ func execute[T any](g *CompetitionProviderGateway, operation, preferred string, 
 			g.recordSuccess(name)
 			return result, nil
 		}
-		if len(result) > 0 {
-			if len(partial) == 0 {
-				partial = result
+		_, partialBatch := errors.AsType[*competition.PartialMatchFetchError](err)
+		hasPartial := partialBatch || len(result) > 0
+		if hasPartial {
+			if partialErr == nil {
+				partial, partialErr = result, err
 			}
 			g.record(name, operation, "partial", duration)
 			g.recordSuccess(name)
@@ -220,11 +247,11 @@ func execute[T any](g *CompetitionProviderGateway, operation, preferred string, 
 		g.mu.Lock()
 		g.lastFailure = fmt.Sprintf("%s: %v", name, err)
 		g.mu.Unlock()
-		if len(result) == 0 {
+		if !hasPartial {
 			g.recordFailure(name)
 		}
 	}
-	return partial, &ErrProvidersUnavailable{Operation: operation, Errors: errs}
+	return partial, &ErrProvidersUnavailable{Operation: operation, Errors: errs, partialErr: partialErr}
 }
 
 func (g *CompetitionProviderGateway) record(provider, operation, result string, d time.Duration) {
