@@ -118,12 +118,12 @@ func (p *Provider) upcomingEventsForGame(ctx context.Context, game gameSpec) ([]
 	var fetchErr error
 	for _, list := range lists {
 		dtos, err := fetchPages[tournamentDTO](ctx, p, game.endpoint("/"+game.pathPrefix+"/tournaments/"+list.path, list.query...), list.pages)
+		batches = append(batches, dtos)
 		if err != nil {
 			fetchErr = fmt.Errorf("%s tournaments: %w", list.path, err)
 			// A missing higher-priority list makes lower-priority statuses ambiguous.
 			break
 		}
-		batches = append(batches, dtos)
 	}
 
 	bySeries := map[int64]competition.Event{}
@@ -305,6 +305,8 @@ func (p *Provider) matchWindow() string {
 		"," + now.Add(p.config.MatchWindowFuture).UTC().Format(time.RFC3339)
 }
 
+// fetchPages returns completed pages alongside a request or decoding error.
+//
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
 func fetchPages[T any](ctx context.Context, p *Provider, path string, maxPages int) ([]T, error) {
 	if strings.TrimSpace(p.config.Token) == "" {
@@ -324,7 +326,7 @@ func fetchPages[T any](ctx context.Context, p *Provider, path string, maxPages i
 
 		body, headers, err := p.get(ctx, pageURL, false)
 		if err != nil {
-			return nil, err
+			return result, fmt.Errorf("pandascore page %d: %w", page, err)
 		}
 		if len(body) == 0 {
 			body = []byte("[]")
@@ -332,7 +334,7 @@ func fetchPages[T any](ctx context.Context, p *Provider, path string, maxPages i
 
 		var batch []T
 		if err := json.Unmarshal(body, &batch); err != nil {
-			return nil, fmt.Errorf("decode pandascore response: %w", err)
+			return result, fmt.Errorf("decode pandascore page %d: %w", page, err)
 		}
 		result = append(result, batch...)
 
