@@ -207,6 +207,11 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 	if err := json.Unmarshal(raw, &recap); err != nil || len(recap.FinalMVPs) != 1 || recap.FinalMVPs[0].Points != 5 {
 		t.Fatalf("corrected final recap: %+v, %v", recap, err)
 	}
+	var activeRecaps, supersededRecaps int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE discarded_at IS NULL), count(*) FILTER(WHERE discarded_at IS NOT NULL)
+		FROM outbox_event WHERE aggregate_id=$1 AND event_type='telegram.event-finished'`, event.ID.Value.String()).Scan(&activeRecaps, &supersededRecaps); err != nil || activeRecaps != 1 || supersededRecaps != 1 {
+		t.Fatalf("correction did not replace pending recap: active=%d superseded=%d error=%v", activeRecaps, supersededRecaps, err)
+	}
 	var awardedAt time.Time
 	err = pool.QueryRow(ctx, "SELECT awarded_at FROM event_medal WHERE chat_id=$1 AND event_id=$2 AND user_id=$3",
 		chatID.Value, event.ID.Value, player.Value).Scan(&awardedAt)
@@ -281,7 +286,7 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		}
 	}
 	// The legacy replay fallback must not resurrect a recap already published.
-	if _, err := pool.Exec(ctx, "UPDATE outbox_event SET published_at=now() WHERE aggregate_id=$1 AND event_type='telegram.event-finished'", event.ID.Value.String()); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE outbox_event SET published_at=now() WHERE aggregate_id=$1 AND event_type='telegram.event-finished' AND discarded_at IS NULL", event.ID.Value.String()); err != nil {
 		t.Fatal(err)
 	}
 	if err := completion.Complete(ctx, event); err != nil {

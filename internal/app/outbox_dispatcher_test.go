@@ -271,3 +271,22 @@ func TestOutboxKeepsChatOrderWithoutBlockingOtherChats(t *testing.T) {
 		t.Fatalf("chat ordering lost or blocked: %v", p.order)
 	}
 }
+
+type supersededRecapOutbox struct{ *fakeOutbox }
+
+func (o *supersededRecapOutbox) RecapDeliveryPending(context.Context, uuid.UUID, time.Time) (bool, error) {
+	return false, nil
+}
+
+func TestOutboxDispatcherSkipsRecapSupersededAfterQueueRead(t *testing.T) {
+	msg := common.OutboxMessage{ID: uuid.New(), Type: "telegram.event-finished", Payload: "{}", OccurredAt: time.Now()}
+	outbox := &supersededRecapOutbox{fakeOutbox: newFakeOutbox(msg)}
+	publisher := &fakePublisher{eventType: msg.Type}
+	dispatcher := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+
+	dispatcher.Dispatch(context.Background())
+
+	if publisher.published != 0 || len(outbox.published) != 0 || len(outbox.failed) != 0 {
+		t.Fatalf("superseded recap reached delivery: published=%d, outbox=%+v", publisher.published, outbox)
+	}
+}

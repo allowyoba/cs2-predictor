@@ -203,6 +203,11 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 
 func (s *EventCompletionService) updateCompletion(txCtx context.Context, event competition.Event, chatID common.ChatID,
 	standings, oddsStandings, final []scoring.UserStanding, current scoring.EventCompletion, previouslyCompleted bool) error {
+	if previouslyCompleted {
+		if err := s.discardPendingRecaps(txCtx, event.ID, chatID); err != nil {
+			return err
+		}
+	}
 	if final != nil {
 		if err := s.MajorFinal.ReplaceFinalMVPs(txCtx, chatID, event.ID, finalMVPs(final)); err != nil {
 			return err
@@ -243,6 +248,9 @@ func (s *EventCompletionService) completeWithoutPredictions(ctx context.Context,
 func (s *EventCompletionService) upgradeCompletionRecap(ctx context.Context, event competition.Event, chatID common.ChatID,
 	standings, odds, final []scoring.UserStanding, current scoring.EventCompletion) error {
 	if !anyPredictions(standings) && !anyPredictions(odds) {
+		if err := s.discardPendingRecaps(ctx, event.ID, chatID); err != nil {
+			return err
+		}
 		return s.completeWithoutPredictions(ctx, chatID, event.ID, current, true)
 	}
 	if store, ok := s.outbox.(eventRecapStore); ok {
@@ -255,6 +263,15 @@ func (s *EventCompletionService) upgradeCompletionRecap(ctx context.Context, eve
 		}
 	}
 	return s.scoringRepo.MarkEventCompleted(ctx, chatID, event.ID, current, s.clock.Now())
+}
+
+func (s *EventCompletionService) discardPendingRecaps(ctx context.Context, eventID common.EventID, chatID common.ChatID) error {
+	if store, ok := s.outbox.(interface {
+		DiscardPendingEventRecaps(context.Context, common.EventID, common.ChatID) error
+	}); ok {
+		return store.DiscardPendingEventRecaps(ctx, eventID, chatID)
+	}
+	return nil
 }
 
 func (s *EventCompletionService) saveCompletionRecap(txCtx context.Context, event competition.Event, chatID common.ChatID,
@@ -409,7 +426,7 @@ func (s *EventCompletionService) fanOutPersonalRecaps(ctx context.Context, event
 		if st.Predictions == 0 || !wants[st.UserID] {
 			continue
 		}
-		if err := s.enqueuePersonalRecap(ctx, event, common.EventRecapNotification{
+		if err := s.enqueuePersonalRecap(ctx, event, chatID, common.EventRecapNotification{
 			UserID: st.UserID.Value, ChatTitle: chatTitle, EventName: event.Name,
 			Rank: st.Rank, Participants: len(players), Points: st.Points,
 			Predictions: st.Predictions, ExactPredictions: st.ExactPredictions,
@@ -434,13 +451,13 @@ func participantsAmong(standings []scoring.UserStanding) []common.UserID {
 	return players
 }
 
-func (s *EventCompletionService) enqueuePersonalRecap(ctx context.Context, event competition.Event, n common.EventRecapNotification) error {
+func (s *EventCompletionService) enqueuePersonalRecap(ctx context.Context, event competition.Event, chatID common.ChatID, n common.EventRecapNotification) error {
 	payload, err := json.Marshal(n)
 	if err != nil {
 		return err
 	}
-	aggregateID := event.ID.Value.String() + ":" + common.UserID{Value: n.UserID}.String()
-	_, err = s.outbox.Enqueue(ctx, "EVENT", aggregateID, "telegram.event-recap-personal", string(payload))
+	aggregateID := event.ID.Value.String() + ":" + chatID.String()
+	_, err = s.outbox.Enqueue(ctx, "EVENT_CHAT", aggregateID, "telegram.event-recap-personal", string(payload))
 	return err
 }
 
