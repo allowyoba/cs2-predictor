@@ -46,6 +46,15 @@ try {
         available_years: [],
       } });
     }
+    if (routePath.endsWith('/history') && ['100', '4'].includes(url.searchParams.get('limit'))) {
+      const count = Number(url.searchParams.get('limit'));
+      return route.fulfill({ json: {
+        entries: Array.from({ length: count }, (_, index) => ({ game: 'CS2', first_team: 'Alpha', second_team: 'Beta',
+          event: 'Analytics Cup', played_at: new Date(Date.UTC(2026, 11, 3 - index)).toISOString(),
+          actual: '2:0', predicted: '2:0', correct: index % 2 === 0, points: 2 })),
+        next_cursor: count === 100 ? 'analytics-fixture' : undefined,
+      } });
+    }
     if (routePath.endsWith('/history') && !url.searchParams.has('limit')) {
       if (!failedHistory) {
         failedHistory = true;
@@ -90,6 +99,12 @@ try {
   await page.locator('#gameRail button[data-game="cs2"]').click();
   assert.equal((await resetResults).status(), 200);
   await march.waitFor({ state: 'detached' });
+  await page.locator('[data-target="analytics"]').click();
+  const hundred = page.locator('#rollingWindow').getByRole('button', { name: '100', exact: true });
+  await hundred.click();
+  await hundred.and(page.locator('[aria-pressed="true"]')).waitFor();
+  await page.locator('#rollingChart svg').waitFor();
+  assert.ok(requests.some((value) => value.includes('limit=4&cursor=analytics-fixture')), requests.join('\n'));
   await page.locator('[data-target="dashboard"]').click();
   await page.locator('[data-go="schedule"]').click();
   await page.getByText('Alpha · Beta').waitFor();

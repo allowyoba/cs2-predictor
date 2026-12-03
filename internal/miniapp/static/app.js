@@ -851,7 +851,7 @@
         if (!ok) return;
         rollingWindow = size;
         haptic();
-        renderForm(recentEntries);
+        renderRolling(ordered);
       });
       return button;
     }));
@@ -1656,19 +1656,33 @@
     const key = showForm ? 'form-history' : 'recent-history';
     const revision = (loadVersions.get(key) || 0) + 1;
     loadVersions.set(key, revision);
-    const query = scopeQuery(showForm ? {} : { limit: RECENT_ON_DASHBOARD });
+    const maxWindow = Math.max(...ROLLING_WINDOWS);
+    const query = scopeQuery({ limit: showForm ? maxWindow : RECENT_ON_DASHBOARD });
     try {
       const body = await fetchJSON('/api/miniapp/v1/me/history' + query, { signed: true, requestKey: key });
       if (revision !== loadVersions.get(key)) return;
       if (showForm) {
-        renderForm(body.entries || []);
+        const entries = body.entries || [];
+        const missing = maxWindow + MIN_ROLLING_POINTS - 1 - entries.length;
+        if (body.next_cursor && missing > 0) {
+          const olderQuery = scopeQuery({ limit: missing, cursor: body.next_cursor });
+          try {
+            const older = await fetchJSON('/api/miniapp/v1/me/history' + olderQuery, { signed: true, requestKey: key });
+            if (revision !== loadVersions.get(key)) return;
+            entries.push(...(older.entries || []));
+          } catch (_) {
+            if (revision !== loadVersions.get(key)) return;
+          }
+        }
+        renderForm(entries);
       } else {
         recentEntries = body.entries || [];
         renderRecent();
       }
     } catch (error) {
       if (revision !== loadVersions.get(key) || error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
-      if (!showForm) document.querySelector('#recentMatches')?.replaceChildren(failedLine(describeFailure(error, t('ui.history_2')), () => loadOverviewHistory()));
+      const root = document.querySelector(showForm ? '#rollingChart' : '#recentMatches');
+      root?.replaceChildren(failedLine(describeFailure(error, t('ui.history_2')), () => loadOverviewHistory(showForm)));
     }
   }
 
