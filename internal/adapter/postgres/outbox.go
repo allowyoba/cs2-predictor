@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -183,4 +184,35 @@ func (o *Outbox) MatchDelivery(ctx context.Context, chatID common.ChatID, matchI
 		out = append(out, poll)
 	}
 	return out, rows.Err()
+}
+
+func (o *Outbox) ResultDeliveryPending(ctx context.Context, id uuid.UUID, occurredAt time.Time) (bool, error) {
+	var pending bool
+	err := executor(ctx, o.pool).QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM outbox_event WHERE id=$1 AND occurred_at=$2 AND published_at IS NULL AND discarded_at IS NULL
+	)`, id, occurredAt).Scan(&pending)
+	return pending, err
+}
+
+func (o *Outbox) DiscardPendingMatchResults(ctx context.Context, pollID common.PollID) (*common.MatchResultBaseline, error) {
+	var raw []byte
+	err := executor(ctx, o.pool).QueryRow(ctx, `
+		WITH discarded AS (
+			UPDATE outbox_event SET discarded_at=now(), last_error='superseded match result'
+			WHERE aggregate_type='MATCH_POLL' AND aggregate_id=$1 AND published_at IS NULL AND discarded_at IS NULL
+				AND (event_type='telegram.result-recap' OR (
+					event_type='telegram.match-result' AND payload ? 'baseline' AND NOT EXISTS (
+						SELECT 1 FROM telegram_delivery_receipt r WHERE r.delivery_key=outbox_event.id::text
+					)
+				))
+			RETURNING event_type, payload, occurred_at, id
+		)
+		SELECT (SELECT payload->'baseline' FROM discarded WHERE event_type='telegram.match-result'
+			ORDER BY occurred_at DESC, id DESC LIMIT 1)`, pollID.Value.String()).Scan(&raw)
+	if err != nil || len(raw) == 0 {
+		return nil, err
+	}
+	var baseline *common.MatchResultBaseline
+	err = json.Unmarshal(raw, &baseline)
+	return baseline, err
 }

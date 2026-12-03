@@ -46,13 +46,55 @@ func TestDiscardPendingEventRecapsIsScopedToOneChat(t *testing.T) {
 		if err := outbox.DiscardPendingEventRecaps(ctx, event, chat); err != nil {
 			t.Fatal(err)
 		}
-		pending, err := outbox.RecapDeliveryPending(ctx, id, occurredAt)
+		pending, err := outbox.ResultDeliveryPending(ctx, id, occurredAt)
 		if err != nil || pending != (!tc.discard && !tc.published) {
 			t.Fatalf("%s/%s pending=%v, error=%v", tc.aggregate, tc.key, pending, err)
 		}
 		var discarded bool
 		if err := pool.QueryRow(ctx, "SELECT discarded_at IS NOT NULL FROM outbox_event WHERE id=$1", id).Scan(&discarded); err != nil || discarded != tc.discard {
 			t.Fatalf("%s/%s discarded=%v, error=%v", tc.aggregate, tc.key, discarded, err)
+		}
+	}
+}
+
+func TestDiscardPendingMatchResultsPreservesConfirmedAndLegacyGroupMessages(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	outbox := pg.NewOutbox(pool)
+	poll := common.NewPollID()
+	aggregateID := poll.Value.String()
+	for _, tc := range []struct {
+		kind, payload      string
+		confirmed, discard bool
+	}{
+		{"telegram.match-result", `{"baseline":{"awards":{"7":2}}}`, true, false},
+		{"telegram.match-result", `{"score":"2:0"}`, false, false},
+		{"telegram.match-result", `{"baseline":{"awards":{"7":2}}}`, false, true},
+		{"telegram.result-recap", `{"userId":7}`, false, true},
+		{"telegram.poll-unpin", `{"chatId":-7}`, false, false},
+	} {
+		id, err := outbox.Enqueue(ctx, "MATCH_POLL", aggregateID, tc.kind, tc.payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.confirmed {
+			if _, err := pool.Exec(ctx, "INSERT INTO telegram_delivery_receipt(delivery_key,response) VALUES($1,'{}')", id.String()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		baseline, err := outbox.DiscardPendingMatchResults(ctx, poll)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.kind == "telegram.match-result" && tc.discard {
+			if baseline == nil || baseline.Awards[7] != 2 {
+				t.Fatalf("missing baseline for superseded match: %+v", baseline)
+			}
+		} else if baseline != nil {
+			t.Fatalf("unexpected baseline for %s: %+v", tc.kind, baseline)
+		}
+		var discarded bool
+		if err := pool.QueryRow(ctx, "SELECT discarded_at IS NOT NULL FROM outbox_event WHERE id=$1", id).Scan(&discarded); err != nil || discarded != tc.discard {
+			t.Fatalf("%s discarded=%v, error=%v", tc.kind, discarded, err)
 		}
 	}
 }

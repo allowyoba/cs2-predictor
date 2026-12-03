@@ -3,9 +3,6 @@ package postgres
 import (
 	"context"
 	"encoding/json"
-	"time"
-
-	"github.com/google/uuid"
 
 	"cs2predictor/internal/platform/common"
 )
@@ -85,12 +82,4 @@ func (o *Outbox) DiscardPendingEventRecaps(ctx context.Context, event common.Eve
 			OR (aggregate_type='EVENT_CHAT' AND aggregate_id=$3 AND event_type='telegram.event-recap-personal')
 		)`, event.Value.String(), chat.String(), event.Value.String()+":"+chat.String())
 	return err
-}
-
-func (o *Outbox) RecapDeliveryPending(ctx context.Context, id uuid.UUID, occurredAt time.Time) (bool, error) {
-	var pending bool
-	err := executor(ctx, o.pool).QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM outbox_event WHERE id=$1 AND occurred_at=$2 AND published_at IS NULL AND discarded_at IS NULL
-	)`, id, occurredAt).Scan(&pending)
-	return pending, err
 }

@@ -274,7 +274,7 @@ func TestOutboxKeepsChatOrderWithoutBlockingOtherChats(t *testing.T) {
 
 type supersededRecapOutbox struct{ *fakeOutbox }
 
-func (o *supersededRecapOutbox) RecapDeliveryPending(context.Context, uuid.UUID, time.Time) (bool, error) {
+func (o *supersededRecapOutbox) ResultDeliveryPending(context.Context, uuid.UUID, time.Time) (bool, error) {
 	return false, nil
 }
 
