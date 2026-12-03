@@ -139,7 +139,8 @@ func (o *Outbox) reserveOtherDestinations(ctx context.Context, batch []pendingOu
 
 func (o *Outbox) Published(ctx context.Context, id uuid.UUID, occurredAt time.Time) error {
 	_, err := executor(ctx, o.pool).Exec(ctx,
-		`UPDATE outbox_event SET published_at = now() WHERE id = $1 AND occurred_at = $2`, id, occurredAt)
+		`UPDATE outbox_event SET published_at = now(), discarded_at = NULL, last_error = NULL
+		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL`, id, occurredAt)
 	return err
 }
 
@@ -150,7 +151,7 @@ func (o *Outbox) Failed(ctx context.Context, id uuid.UUID, occurredAt time.Time,
 	_, err := executor(ctx, o.pool).Exec(ctx,
 		`UPDATE outbox_event SET attempts = attempts + 1, last_error = $3,
 		 next_attempt_at = now() + make_interval(secs => least(300, power(2, attempts)::int))
-		 WHERE id = $1 AND occurred_at = $2`, id, occurredAt, errText)
+		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, errText)
 	return err
 }
 
@@ -159,7 +160,8 @@ func (o *Outbox) Failed(ctx context.Context, id uuid.UUID, occurredAt time.Time,
 // different things.
 func (o *Outbox) Defer(ctx context.Context, id uuid.UUID, occurredAt time.Time, until time.Time) error {
 	_, err := executor(ctx, o.pool).Exec(ctx,
-		`UPDATE outbox_event SET next_attempt_at = $3 WHERE id = $1 AND occurred_at = $2`,
+		`UPDATE outbox_event SET next_attempt_at = $3
+		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`,
 		id, occurredAt, until)
 	return err
 }
@@ -211,7 +213,8 @@ func (o *Outbox) ReplayDeadLetters(ctx context.Context) (int, error) {
 }
 
 func (o *Outbox) Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time, reason string) error {
-	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event SET discarded_at = now(), last_error = $3 WHERE id = $1 AND occurred_at = $2`, id, occurredAt, reason)
+	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event SET discarded_at = now(), last_error = $3
+		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, reason)
 	return err
 }
 
@@ -249,7 +252,7 @@ func (o *Outbox) MatchDelivery(ctx context.Context, chatID common.ChatID, matchI
 		  FROM outbox_event
 		  WHERE aggregate_type='MATCH_POLL' AND aggregate_id=p.id::text
 		    AND COALESCE(payload->>'chatId', payload->>'chat_id')=p.chat_id::text
-		    AND last_error IS NOT NULL AND COALESCE(payload->>'userId', payload->>'user_id') IS NULL
+		    AND published_at IS NULL AND last_error IS NOT NULL AND COALESCE(payload->>'userId', payload->>'user_id') IS NULL
 		  ORDER BY occurred_at DESC, id LIMIT 1
 		) err ON true
 		WHERE p.chat_id=$1 AND p.match_id=$2
