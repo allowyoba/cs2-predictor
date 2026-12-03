@@ -371,16 +371,20 @@ func (s *CompetitionSynchronization) ReconcileEventCompletions(ctx context.Conte
 			eventIDs = append(eventIDs, ids...)
 		}
 		checked, failed := 0, 0
-		seen := map[string]bool{}
+		seen := make(map[common.EventID]bool, len(eventIDs))
 		for _, id := range eventIDs {
-			key := id.Value.String()
-			if seen[key] {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if seen[id] {
 				continue
 			}
-			seen[key] = true
+			seen[id] = true
 			event, err := s.Catalog.FindEvent(ctx, id)
 			if err != nil {
-				return err
+				s.Log.Error("event completion reconciliation could not load event", "eventId", id.Value, "error", err)
+				failed++
+				continue
 			}
 			if event == nil {
 				continue
@@ -390,8 +394,10 @@ func (s *CompetitionSynchronization) ReconcileEventCompletions(ctx context.Conte
 				s.Log.Error("event completion reconciliation failed for one event, continuing with the rest",
 					"eventId", event.ID.Value, "error", err)
 				failed++
-				continue
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		result := "success"
 		if failed > 0 {
