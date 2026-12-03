@@ -196,6 +196,31 @@ func TestDispatch_HeldMessageIsRescheduledWithoutSpendingAnAttempt(t *testing.T)
 	}
 }
 
+func TestDispatch_RecipientHoldSkipsLaterMessagesInBatch(t *testing.T) {
+	first := common.OutboxMessage{ID: uuid.New(), Type: "telegram.event-eve", Payload: `{"chatId":42}`}
+	second := first
+	second.ID = uuid.New()
+	outbox := newFakeOutbox(first, second)
+	until := time.Now().Add(time.Minute)
+	publisher := &fakePublisher{
+		eventType: first.Type,
+		err:       &common.DeferredError{Until: until, Reason: "rate limit", HoldRecipient: true},
+	}
+	dispatcher := &OutboxDispatcher{
+		Outbox: outbox, Publishers: []common.OutboxPublisher{publisher},
+		Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default(),
+	}
+	dispatcher.Dispatch(context.Background())
+	if publisher.published != 1 || len(outbox.failed) != 0 {
+		t.Fatalf("want one send and no failures, got %d sends and %v failures", publisher.published, outbox.failed)
+	}
+	for _, message := range []common.OutboxMessage{first, second} {
+		if got := outbox.deferred[message.ID]; !got.Equal(until) {
+			t.Fatalf("message %s deferred until %v, want %v", message.ID, got, until)
+		}
+	}
+}
+
 type discardableTestOutbox struct {
 	*fakeOutbox
 	discarded []uuid.UUID

@@ -67,8 +67,9 @@ func IsQueuedDelivery(ctx context.Context) bool {
 // time". The dispatcher reschedules the message instead of counting a
 // failed attempt.
 type DeferredError struct {
-	Until  time.Time
-	Reason string
+	Until         time.Time
+	Reason        string
+	HoldRecipient bool
 }
 
 func (e *DeferredError) Error() string {

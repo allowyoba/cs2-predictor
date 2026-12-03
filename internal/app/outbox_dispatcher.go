@@ -36,7 +36,11 @@ func (d *OutboxDispatcher) Dispatch(ctx context.Context) {
 		if err != nil {
 			return err
 		}
-		var groups [][]common.OutboxMessage
+		type recipientGroup struct {
+			destination int64
+			messages    []common.OutboxMessage
+		}
+		var groups []recipientGroup
 		indexByDestination := make(map[int64]int)
 		for _, message := range messages {
 			destination := deliveryDestination(message.Payload)
@@ -44,17 +48,15 @@ func (d *OutboxDispatcher) Dispatch(ctx context.Context) {
 			if !exists {
 				i = len(groups)
 				indexByDestination[destination] = i
-				groups = append(groups, nil)
+				groups = append(groups, recipientGroup{destination: destination})
 			}
-			groups[i] = append(groups[i], message)
+			groups[i].messages = append(groups[i].messages, message)
 		}
 		var tasks errgroup.Group
 		tasks.SetLimit(4)
 		for _, group := range groups {
 			tasks.Go(func() error {
-				for _, message := range group {
-					d.dispatchOne(ctx, message)
-				}
+				d.dispatchRecipient(ctx, group.destination, group.messages)
 				return nil
 			})
 		}
@@ -105,9 +107,37 @@ func (d *OutboxDispatcher) shouldDeliverResult(ctx context.Context, message comm
 	return pending
 }
 
-func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.OutboxMessage) {
-	if !d.shouldDeliverResult(ctx, message) {
+func (d *OutboxDispatcher) dispatchRecipient(ctx context.Context, destination int64, messages []common.OutboxMessage) {
+	var hold *common.DeferredError
+	for _, message := range messages {
+		if ctx.Err() != nil {
+			return
+		}
+		if hold != nil && time.Now().Before(hold.Until) {
+			d.deferDelivery(ctx, message, hold)
+			continue
+		}
+		deferred := d.dispatchOne(ctx, message)
+		if destination != 0 && deferred != nil && deferred.HoldRecipient {
+			hold = deferred
+		}
+	}
+}
+
+func (d *OutboxDispatcher) deferDelivery(ctx context.Context, message common.OutboxMessage, deferred *common.DeferredError) {
+	if err := d.Outbox.Defer(ctx, message.ID, message.OccurredAt, deferred.Until); err != nil {
+		d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
+		d.Log.Error("could not defer outbox message", "eventId", message.ID, "error", err)
 		return
+	}
+	d.Metrics.OutboxEvents.WithLabelValues("deferred", message.Type).Inc()
+	d.Log.Info("outbox message held", "eventId", message.ID, "type", message.Type,
+		"until", deferred.Until, "reason", deferred.Reason)
+}
+
+func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.OutboxMessage) *common.DeferredError {
+	if !d.shouldDeliverResult(ctx, message) {
+		return nil
 	}
 	var publisher common.OutboxPublisher
 	for _, p := range d.Publishers {
@@ -120,11 +150,11 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 		if err := d.Outbox.Failed(ctx, message.ID, message.OccurredAt, "no publisher for "+message.Type); err != nil {
 			d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
 			d.Log.Error("failed to record outbox failure", "error", err)
-			return
+			return nil
 		}
 		d.Metrics.OutboxEvents.WithLabelValues("unsupported", message.Type).Inc()
 		d.Log.Error("no outbox publisher", "eventId", message.ID, "type", message.Type)
-		return
+		return nil
 	}
 
 	if err := publisher.Publish(common.WithQueuedDelivery(ctx), message); err != nil {
@@ -138,29 +168,22 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 				if discardErr := store.Discard(ctx, message.ID, message.OccurredAt, discarded.Reason); discardErr != nil {
 					d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
 					d.Log.Error("could not discard outbox message", "error", discardErr)
-					return
+					return nil
 				}
 				d.Metrics.OutboxEvents.WithLabelValues("discarded", message.Type).Inc()
 				d.Log.Info("outbox destination unavailable", "eventId", message.ID, "reason", discarded.Reason)
-				return
+				return nil
 			}
 		}
 		var deferred *common.DeferredError
 		if errors.As(err, &deferred) {
-			if deferErr := d.Outbox.Defer(ctx, message.ID, message.OccurredAt, deferred.Until); deferErr != nil {
-				d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
-				d.Log.Error("could not defer outbox message", "eventId", message.ID, "error", deferErr)
-				return
-			}
-			d.Metrics.OutboxEvents.WithLabelValues("deferred", message.Type).Inc()
-			d.Log.Info("outbox message held", "eventId", message.ID, "type", message.Type,
-				"until", deferred.Until, "reason", deferred.Reason)
-			return
+			d.deferDelivery(ctx, message, deferred)
+			return deferred
 		}
 		if saveErr := d.Outbox.Failed(ctx, message.ID, message.OccurredAt, err.Error()); saveErr != nil {
 			d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
 			d.Log.Error("failed to record outbox failure", "error", saveErr)
-			return
+			return nil
 		}
 		d.Metrics.OutboxEvents.WithLabelValues("failed", message.Type).Inc()
 		d.Log.Error("outbox publish failed", "eventId", message.ID, "type", message.Type, "error", err, "attempts", message.Attempts+1)
@@ -175,13 +198,14 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 			d.Log.Error("outbox message exhausted its retry budget, will not be retried again",
 				"eventId", message.ID, "type", message.Type, "attempts", message.Attempts+1)
 		}
-		return
+		return nil
 	}
 	if err := d.Outbox.Published(ctx, message.ID, message.OccurredAt); err != nil {
 		d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
 		d.Log.Error("failed to mark outbox message published", "eventId", message.ID, "error", err)
-		return
+		return nil
 	}
 	d.Metrics.OutboxEvents.WithLabelValues("published", message.Type).Inc()
 	d.Log.Info("outbox event published", "eventId", message.ID, "type", message.Type)
+	return nil
 }

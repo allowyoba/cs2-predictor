@@ -333,7 +333,7 @@ func (c *Client) callQueued(ctx context.Context, method string, payload any) (js
 		seconds = int64(maxRetryWait / time.Second)
 	}
 	wait := time.Duration(min(seconds, math.MaxInt64/int64(time.Second))) * time.Second
-	return nil, common.Deferred(time.Now().Add(wait), "Telegram rate limit")
+	return nil, &common.DeferredError{Until: time.Now().Add(wait), Reason: "Telegram rate limit", HoldRecipient: true}
 }
 
 // doCallTimeout bounds a single HTTP round trip to Telegram so a stalled
