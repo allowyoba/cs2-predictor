@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -101,6 +102,7 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 	}
 
 	count := 0
+	var failures []error
 	for _, poll := range polls {
 		if poll.Status == prediction.PollCancelled {
 			continue
@@ -119,13 +121,14 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 		}
 		changed, err := s.settleChangedPoll(ctx, event, aligned, poll, hash)
 		if err != nil {
-			return count, err
+			failures = append(failures, fmt.Errorf("poll %s: %w", poll.ID.Value, err))
+			continue
 		}
 		if changed {
 			count++
 		}
 	}
-	return count, nil
+	return count, errors.Join(failures...)
 }
 
 func settlementHash(match competition.Match) string {
@@ -161,6 +164,17 @@ func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event c
 		}); ok {
 			if err := locks.LockPollSettlement(txCtx, poll.ID); err != nil {
 				return err
+			}
+		}
+		if repo, ok := s.predictions.(interface {
+			HasPendingEarlyVotes(context.Context, common.PollID) (bool, error)
+		}); ok {
+			pending, err := repo.HasPendingEarlyVotes(txCtx, poll.ID)
+			if err != nil {
+				return err
+			}
+			if pending {
+				return prediction.ErrEarlyVoteReplay
 			}
 		}
 		previous, exists, err := s.settlements.ResultHash(txCtx, poll.ID)

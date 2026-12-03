@@ -138,6 +138,10 @@ func (r *RetentionRepository) DeleteUnusedMedia(ctx context.Context) error {
 }
 
 func (r *RetentionRepository) DeleteEarlyVotesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	tag, err := executor(ctx, r.pool).Exec(ctx, "DELETE FROM early_telegram_vote WHERE received_at < $1", cutoff)
+	tag, err := executor(ctx, r.pool).Exec(ctx, `
+		DELETE FROM early_telegram_vote v
+		WHERE v.received_at < $1 AND NOT EXISTS (
+			SELECT 1 FROM match_poll p WHERE p.telegram_poll_id=v.telegram_poll_id AND p.status='OPEN'
+		)`, cutoff)
 	return tag.RowsAffected(), err
 }
