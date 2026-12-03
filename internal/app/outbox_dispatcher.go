@@ -120,6 +120,14 @@ func (d *OutboxDispatcher) dispatchRecipient(ctx context.Context, destination in
 		deferred := d.dispatchOne(ctx, message)
 		if destination != 0 && deferred != nil && deferred.HoldRecipient {
 			hold = deferred
+			if store, ok := d.Outbox.(interface {
+				HoldRecipient(context.Context, int64, time.Time) error
+			}); ok {
+				if err := store.HoldRecipient(ctx, destination, hold.Until); err != nil {
+					d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
+					d.Log.Error("could not hold outbox recipient", "destination", destination, "error", err)
+				}
+			}
 		}
 	}
 }
