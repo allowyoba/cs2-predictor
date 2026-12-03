@@ -37,7 +37,15 @@ try {
         chats: [{ id: '-555', title: 'Test Chat', chat: 'Test Chat' }, { id: '-556', title: 'Other Chat', chat: 'Other Chat' }],
       } });
     }
-    if (routePath.endsWith('/results') && !url.searchParams.has('game')) return;
+    if (routePath.endsWith('/results')) {
+      const game = url.searchParams.get('game');
+      if (!game) return;
+      return route.fulfill({ json: {
+        summary: { predictions: 1, accuracy: 100 },
+        available_months: game === 'DOTA2' ? [{ key: 'month:2026-03', label: 'March 2026' }] : [],
+        available_years: [],
+      } });
+    }
     if (routePath.endsWith('/history') && !url.searchParams.has('limit') && !failedHistory) {
       failedHistory = true;
       return route.fulfill({ status: 503 });
@@ -63,6 +71,16 @@ try {
   await dota;
   await abortedResults;
   assert.equal((await newResults).status(), 200);
+  const march = page.locator('#resultsPeriodSwitch button').filter({ hasText: 'March 2026' });
+  await march.click();
+  await march.and(page.locator('[aria-pressed="true"]')).waitFor();
+  const resetResults = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/results') && url.searchParams.get('game') === 'CS2' && url.searchParams.get('period') === 'all';
+  });
+  await page.locator('#gameRail button[data-game="cs2"]').click();
+  assert.equal((await resetResults).status(), 200);
+  await march.waitFor({ state: 'detached' });
   await page.locator('[data-target="dashboard"]').click();
   await page.locator('[data-go="schedule"]').click();
   await page.getByText('Alpha · Beta').waitFor();

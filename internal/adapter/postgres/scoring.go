@@ -67,6 +67,12 @@ func (r *ScoringRepository) AvailableMonths(ctx context.Context, chatID common.C
 // chat's own timezone, so cross-chat personal statistics stay consistent with
 // the period users see inside each group.
 func (r *ScoringRepository) AvailableUserMonths(ctx context.Context, userID common.UserID) ([]scoring.StatsMonth, error) {
+	return r.AvailableUserMonthsForPeriod(ctx, userID, scoring.AllTime())
+}
+
+func (r *ScoringRepository) AvailableUserMonthsForPeriod(ctx context.Context, userID common.UserID, period scoring.StatsPeriod) ([]scoring.StatsMonth, error) {
+	clause, extraArgs := userPeriodClause(period)
+	args := append([]any{userID.Value}, extraArgs...)
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT DISTINCT
 		       EXTRACT(YEAR FROM timezone(c.timezone, COALESCE(m.actual_started_at, m.scheduled_at)))::int AS year,
@@ -77,8 +83,8 @@ func (r *ScoringRepository) AvailableUserMonths(ctx context.Context, userID comm
 		  JOIN esport_match m ON m.id = p.match_id
 		 WHERE v.user_id = $1
 		   AND m.status = 'FINISHED'
-		   AND COALESCE(m.actual_started_at, m.scheduled_at) IS NOT NULL
-		 ORDER BY year DESC, month DESC`, userID.Value)
+		   AND COALESCE(m.actual_started_at, m.scheduled_at) IS NOT NULL`+clause+`
+		 ORDER BY year DESC, month DESC`, args...)
 	if err != nil {
 		return nil, err
 	}

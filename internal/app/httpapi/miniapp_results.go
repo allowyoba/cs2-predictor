@@ -116,7 +116,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 			}
 		}
 		body.Chats = resultsChatBreakdown(r.Context(), deps, user.ID, selected, period, stats, comparisons)
-		months, err := deps.Stats.AvailableUserMonths(r.Context(), user.ID)
+		months, err := availableResultsMonths(r.Context(), deps.Stats, user.ID, selected)
 		if err == nil {
 			body.AvailableMonths, body.AvailableYears = availablePeriods(months, user.Locale)
 		} else {
@@ -124,6 +124,15 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 		}
 		writeJSON(w, body)
 	})
+}
+
+func availableResultsMonths(ctx context.Context, stats scoring.PersonalRepository, userID common.UserID, selected scope) ([]scoring.StatsMonth, error) {
+	if reader, ok := stats.(interface {
+		AvailableUserMonthsForPeriod(context.Context, common.UserID, scoring.StatsPeriod) ([]scoring.StatsMonth, error)
+	}); ok {
+		return reader.AvailableUserMonthsForPeriod(ctx, userID, selected.period(scoring.AllTime()))
+	}
+	return stats.AvailableUserMonths(ctx, userID)
 }
 
 func readCurrentResultsStats(ctx context.Context, stats scoring.PersonalRepository, userID common.UserID, period scoring.StatsPeriod) (*scoring.UserStanding, common.AIComparisonsByChat, error) {
@@ -265,6 +274,7 @@ func periodKeyAndLabel(p scoring.StatsPeriod, locale common.LocaleCode) (key, la
 func availablePeriods(months []scoring.StatsMonth, locale common.LocaleCode) (byMonth, byYear []periodOptionDTO) {
 	seenYear := map[int]bool{}
 	byMonth = make([]periodOptionDTO, 0, len(months))
+	byYear = make([]periodOptionDTO, 0)
 	for _, m := range months {
 		byMonth = append(byMonth, periodOptionDTO{
 			Key: fmt.Sprintf("month:%04d-%02d", m.Year, int(m.Month)), Label: fmt.Sprintf("%s %d", monthName(m.Month, locale), m.Year),
