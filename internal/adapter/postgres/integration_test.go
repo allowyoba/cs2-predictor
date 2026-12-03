@@ -1431,8 +1431,32 @@ func TestOutbox_PendingPublishedAndBackoff(t *testing.T) {
 		t.Fatalf("expected the failed message to be backed off (not immediately pending again), got %+v", pendingAfterFailure)
 	}
 
+	if err := outbox.Discard(ctx, id, occurredAt, "superseded during delivery"); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.Failed(ctx, id, occurredAt, "stale failure"); err != nil {
+		t.Fatal(err)
+	}
+	var attempts int
+	var reason string
+	if err := pool.QueryRow(ctx, "SELECT attempts, last_error FROM outbox_event WHERE id=$1", id).Scan(&attempts, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 || reason != "superseded during delivery" {
+		t.Fatalf("late failure changed discarded message: attempts=%d reason=%q", attempts, reason)
+	}
+
 	if err := outbox.Published(ctx, id, occurredAt); err != nil {
 		t.Fatal(err)
+	}
+	if err := outbox.Discard(ctx, id, occurredAt, "late discard"); err != nil {
+		t.Fatal(err)
+	}
+	var delivered bool
+	if err := pool.QueryRow(ctx, `
+		SELECT published_at IS NOT NULL AND discarded_at IS NULL AND last_error IS NULL
+		FROM outbox_event WHERE id=$1`, id).Scan(&delivered); err != nil || !delivered {
+		t.Fatalf("confirmed delivery must supersede discard: delivered=%v err=%v", delivered, err)
 	}
 }
 
