@@ -104,6 +104,7 @@ try {
   await hundred.click();
   await hundred.and(page.locator('[aria-pressed="true"]')).waitFor();
   await page.locator('#rollingChart svg').waitFor();
+  await page.locator('#rollingLegend').getByText('100% all time', { exact: true }).waitFor();
   assert.ok(requests.some((value) => value.includes('limit=4&cursor=analytics-fixture')), requests.join('\n'));
   await page.locator('[data-target="dashboard"]').click();
   await page.locator('[data-go="schedule"]').click();
