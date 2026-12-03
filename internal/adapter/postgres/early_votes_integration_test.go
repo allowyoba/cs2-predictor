@@ -86,7 +86,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 			{withdrew, 14, nil},
 		} {
 			clock.now = clock.now.Add(time.Millisecond)
-			if err := inbound.RecordTelegramVote(ctx, telegramPoll, answer.user, answer.options, nil, "Voter", answer.update); err != nil {
+			if err := inbound.RecordTelegramVote(ctx, telegramPoll, answer.user, answer.options, nil, "Voter", answer.update, clock.now); err != nil {
 				return prediction.SentPoll{}, err
 			}
 		}
