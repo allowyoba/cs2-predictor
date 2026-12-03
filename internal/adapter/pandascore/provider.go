@@ -94,10 +94,7 @@ func (p *Provider) UpcomingEvents(ctx context.Context) ([]competition.Event, err
 		if err != nil {
 			// One game's endpoint having a bad day must not also take down
 			// every other game's discovery. Only escalated to a real error
-			// below if every game failed — CompetitionProviderGateway.execute
-			// discards the whole result on any error (it's a failover
-			// chain, not a partial-success API), so a per-game error here
-			// would silently throw away a healthy game's events too.
+			// below if every game failed — discovery requires at least one usable game.
 			errs = append(errs, fmt.Errorf("%s: %w", game.code, err))
 			p.log.Error("upcoming events failed for one game, continuing with the rest", "game", game.code, "error", err)
 			continue
@@ -186,12 +183,6 @@ func (p *Provider) upcomingEventsForGame(ctx context.Context, game gameSpec) ([]
 	return events, nil
 }
 
-// Matches resolves the supplied canonical Events back to PandaScore's own
-// external ids, batches them in groups of config.EventBatchSize, and calls
-// GET /csgo/matches?filter[serie_id]=<comma-joined ids> per batch. Batches
-// are independent HTTP calls, so up to config.MaxConcurrency of them run in
-// parallel to cut wall-clock sync time; a single batch's failure cancels the
-// rest (errgroup) and the first error is returned.
 // specFor looks up a GameCode's gameSpec — the events passed to Matches
 // come back from UpcomingEvents, so a code that isn't in supportedGames
 // would mean a caller round-tripped an Event this provider never produced.
@@ -212,6 +203,7 @@ type gameBatch struct {
 	batch []competition.Event
 }
 
+// Matches fetches independent event batches and returns completed batches even if one fails.
 func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]competition.Match, error) {
 	batchSize := p.config.EventBatchSize
 	if batchSize < 1 {
@@ -249,10 +241,13 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 	}
 
 	results := make([][]competition.Match, len(batches))
-	g, ctx := errgroup.WithContext(ctx)
+	var g errgroup.Group
 	g.SetLimit(concurrency)
 	for i, gb := range batches {
 		g.Go(func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			ids := make([]string, 0, len(gb.batch))
 			for _, e := range gb.batch {
 				ids = append(ids, e.ExternalID)
@@ -260,7 +255,7 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 			path := p.matchesPath(gb.game, ids)
 			dtos, err := fetchPages[matchDTO](ctx, p, path, -1)
 			if err != nil {
-				return err
+				return fmt.Errorf("%s matches batch %d: %w", gb.game.code, i+1, err)
 			}
 			batchMatches := make([]competition.Match, 0, len(dtos))
 			for _, dto := range dtos {
@@ -272,16 +267,14 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 			return nil
 		})
 	}
-	if err := g.Wait(); err != nil {
-		return nil, err
-	}
+	err := g.Wait()
 
 	var matches []competition.Match
 	for _, batchMatches := range results {
 		matches = append(matches, batchMatches...)
 	}
-	p.log.Info("matches synchronized", "events", len(events), "matches", len(matches))
-	return matches, nil
+	p.log.Info("matches fetched", "events", len(events), "matches", len(matches), "partial", err != nil)
+	return matches, err
 }
 
 // matchesPath combines the series filter with an optional begin_at window, avoiding

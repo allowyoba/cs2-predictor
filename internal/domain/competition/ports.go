@@ -99,6 +99,7 @@ type LiveMatchCatalog interface {
 type DataProvider interface {
 	ProviderName() string
 	UpcomingEvents(ctx context.Context) ([]Event, error)
+	// Matches may return completed batches alongside an error from a failed batch.
 	Matches(ctx context.Context, events []Event) ([]Match, error)
 }
 

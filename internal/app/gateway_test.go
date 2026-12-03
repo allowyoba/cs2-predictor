@@ -30,7 +30,7 @@ func (p *fixedProvider) UpcomingEvents(context.Context) ([]competition.Event, er
 func (p *fixedProvider) Matches(context.Context, []competition.Event) ([]competition.Match, error) {
 	p.matchCalls++
 	if p.fail {
-		return nil, errors.New("boom")
+		return p.matches, errors.New("boom")
 	}
 	return p.matches, nil
 }
@@ -209,6 +209,33 @@ func TestGateway_MatchesReturnsPartialResultsWhenOneProviderGroupFails(t *testin
 	}
 	if broken.matchCalls != 1 {
 		t.Fatalf("broken.matchCalls = %d, want 1", broken.matchCalls)
+	}
+}
+
+func TestGatewayKeepsPartialMatchesWhenFallbackFails(t *testing.T) {
+	primary := &fixedProvider{name: "PRIMARY", fail: true, matches: []competition.Match{{ExternalID: "primary"}}}
+	fallback := &fixedProvider{name: "FALLBACK", fail: true, matches: []competition.Match{{ExternalID: "fallback"}}}
+	cfg := DefaultProviderRoutingConfig()
+	cfg.Order = []string{primary.name, fallback.name}
+	cfg.CircuitBreakerThreshold = 1
+	gateway, err := NewCompetitionProviderGateway([]competition.DataProvider{primary, fallback}, cfg, nil, common.SystemUTCClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	events := []competition.Event{testEvent("e1", primary.name)}
+	got, err := gateway.Matches(ctx, events)
+	if err == nil || len(got) != 1 || got[0].ExternalID != "primary" {
+		t.Fatalf("want primary partial data and error, got matches=%+v error=%v", got, err)
+	}
+
+	fallback.fail = false
+	got, err = gateway.Matches(ctx, events)
+	if err != nil || len(got) != 1 || got[0].ExternalID != "fallback" {
+		t.Fatalf("want full fallback data, got matches=%+v error=%v", got, err)
+	}
+	if primary.matchCalls != 2 || fallback.matchCalls != 2 {
+		t.Fatalf("partial data opened a circuit: primary=%d fallback=%d", primary.matchCalls, fallback.matchCalls)
 	}
 }
 
