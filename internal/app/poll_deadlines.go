@@ -109,7 +109,7 @@ func (s *CompetitionSynchronization) applyDeadlineCheck(ctx context.Context, che
 		// The deadline lookup changes scheduling only. Catalog enrichment and
 		// participant corrections belong to the full match sync.
 		previous.ScheduledAt, previous.Status = match.ScheduledAt, match.Status
-		_, err = s.saveMatchSnapshot(ctx, *previous)
+		_, err = s.saveMatchSnapshot(ctx, nil, *previous)
 		return err
 	}
 	return s.processMatch(ctx, match)

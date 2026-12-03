@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
@@ -10,9 +11,26 @@ import (
 )
 
 type pendingSettlementStore interface {
-	QueueOpenPollSettlement(context.Context, common.MatchID) error
+	QueueMatchSettlement(context.Context, common.MatchID, bool) error
 	ClaimPendingSettlements(context.Context) ([]common.MatchID, error)
 	ClearPendingSettlement(context.Context, common.MatchID) error
+}
+
+func settlementChanged(previous *competition.Match, current competition.Match) bool {
+	if previous == nil || previous.Status != competition.MatchFinished || previous.Score == nil {
+		return true
+	}
+	return settlementHash(*previous) != settlementHash(current) ||
+		!sameSettlementStart(previous.ActualStartedAt, current.ActualStartedAt) ||
+		teamBadge(previous.FirstTeam).TeamID != teamBadge(current.FirstTeam).TeamID ||
+		teamBadge(previous.SecondTeam).TeamID != teamBadge(current.SecondTeam).TeamID
+}
+
+func sameSettlementStart(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 func (s *CompetitionSynchronization) retryPendingSettlements(ctx context.Context) {
