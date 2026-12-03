@@ -58,7 +58,7 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		}
 	}
 
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	player := common.UserID{Value: 83008}
 	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
 	var options []prediction.Option
@@ -66,6 +66,7 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		options = append(options, prediction.Option{Index: i, Score: score})
 	}
 	var last common.PollID
+	var pollIDs []common.PollID
 	for i, stage := range []string{"Stage 1", "Stage 2", "Stage 3", "Playoffs"} {
 		key := fmt.Sprintf("final-scope-%d", i)
 		match, err := catalog.SaveMatch(ctx, competition.Match{
@@ -91,6 +92,7 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 			t.Fatal(err)
 		}
 		last = poll.ID
+		pollIDs = append(pollIDs, poll.ID)
 		if stage != "Playoffs" {
 			if err := settlements.MarkSettled(ctx, poll.ID, scoring.SettlementResult{Hash: "settled"}, now); err != nil {
 				t.Fatal(err)
@@ -115,8 +117,9 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		t.Fatalf("missing playoff diagnostic: %+v, %v", blockers, err)
 	}
 	outbox := pg.NewOutbox(pool)
+	clock := &oddsTestClock{now: now}
 	completion := app.NewEventCompletionService(catalog, pg.NewSubscriptionRepository(pool), chats, scores, nil, outbox,
-		common.FixedClock(now), func(ctx context.Context, work func(context.Context) error) error {
+		clock, func(ctx context.Context, work func(context.Context) error) error {
 			return pg.RunInTx(ctx, pool, work)
 		}, nil).WithSwitches(chats)
 	completion.MajorFinal = chats
@@ -157,6 +160,7 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM outbox_event WHERE aggregate_id=$1 AND event_type='telegram.event-finished'", event.ID.Value.String()).Scan(&recapCount); err != nil || recapCount != 1 {
 		t.Fatalf("recap count: %d, %v", recapCount, err)
 	}
+	clock.now = now.AddDate(0, 1, 0)
 	if err := scores.ReplaceAwards(ctx, last, []scoring.Award{{PollID: last, UserID: player, Points: 2, Kind: scoring.AwardExactScore, AwardedAt: now}}); err != nil {
 		t.Fatal(err)
 	}
@@ -169,5 +173,36 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 	}
 	if err := json.Unmarshal(raw, &recap); err != nil || len(recap.FinalMVPs) != 1 || recap.FinalMVPs[0].Points != 5 {
 		t.Fatalf("corrected final recap: %+v, %v", recap, err)
+	}
+	var awardedAt time.Time
+	err = pool.QueryRow(ctx, "SELECT awarded_at FROM event_medal WHERE chat_id=$1 AND event_id=$2 AND user_id=$3",
+		chatID.Value, event.ID.Value, player.Value).Scan(&awardedAt)
+	if err != nil || !awardedAt.Equal(now) {
+		t.Fatalf("correction moved the medal to a different award date: %v, %v", awardedAt, err)
+	}
+
+	for _, pollID := range pollIDs {
+		if err := predictions.RemoveVote(ctx, pollID, player); err != nil {
+			t.Fatal(err)
+		}
+		if err := scores.ReplaceAwards(ctx, pollID, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The legacy replay fallback must not resurrect a recap already published.
+	if _, err := pool.Exec(ctx, "UPDATE outbox_event SET published_at=now() WHERE aggregate_id=$1 AND event_type='telegram.event-finished'", event.ID.Value.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := completion.Complete(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	if medals, err := scores.MedalCounts(ctx, chatID); err != nil || len(medals) != 0 {
+		t.Fatalf("medals survived removal of the last prediction: %+v, %v", medals, err)
+	}
+	if awards, err := chats.FinalMVPs(ctx, player); err != nil || len(awards) != 0 {
+		t.Fatalf("final MVP survived removal of the last prediction: %+v, %v", awards, err)
+	}
+	if raw, err := outbox.EventRecap(ctx, event.ID, chatID); err != nil || len(raw) != 0 {
+		t.Fatalf("obsolete recap could still be replayed: %q, %v", raw, err)
 	}
 }

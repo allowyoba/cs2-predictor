@@ -188,12 +188,8 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 			}
 		}
 
-		// A chat that never voted on this tournament has no result to be
-		// told about: the recap would be a leaderboard with nobody in it.
-		// The completion is still recorded, so this stays a one-time
-		// decision rather than a check re-run on every sync.
 		if !anyPredictions(standings) && !anyPredictions(oddsStandings) {
-			return s.scoringRepo.MarkEventCompleted(txCtx, chatID, event.ID, hash, s.clock.Now())
+			return s.completeWithoutPredictions(txCtx, chatID, event.ID, hash, ok)
 		}
 
 		if err := s.scoringRepo.AwardMedals(txCtx, chatID, event.ID, standings, s.clock.Now()); err != nil {
@@ -206,6 +202,22 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 
 		return s.saveCompletionRecap(txCtx, event, chatID, standings, oddsStandings, final, hash)
 	})
+}
+
+func (s *EventCompletionService) completeWithoutPredictions(ctx context.Context, chatID common.ChatID, eventID common.EventID, hash string, previouslyCompleted bool) error {
+	now := s.clock.Now()
+	if previouslyCompleted {
+		if err := s.scoringRepo.AwardMedals(ctx, chatID, eventID, nil, now); err != nil {
+			return err
+		}
+	}
+	if err := s.scoringRepo.MarkEventCompleted(ctx, chatID, eventID, hash, now); err != nil {
+		return err
+	}
+	if store, ok := s.outbox.(eventRecapStore); ok {
+		return store.SaveEventRecap(ctx, eventID, chatID, nil)
+	}
+	return nil
 }
 
 func (s *EventCompletionService) saveCompletionRecap(txCtx context.Context, event competition.Event, chatID common.ChatID,
