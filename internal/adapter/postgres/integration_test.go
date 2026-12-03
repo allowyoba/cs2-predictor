@@ -213,6 +213,16 @@ func TestPredictionIsPersistedScoredAndRankedWithinItsChat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("leaderboard: %v", err)
 	}
+	ranks, err := scoringRepo.SettlementRanks(ctx, chatID, scoring.ForEvent(event.ID))
+	if err != nil || len(ranks) != len(standings) {
+		t.Fatalf("settlement ranks = %+v, %v; want %+v", ranks, err, standings)
+	}
+	for i, rank := range ranks {
+		if want := standings[i]; rank.UserID != want.UserID || rank.Rank != want.Rank || rank.Points != want.Points {
+			t.Fatalf("settlement rank %d = %+v; want %+v", i, rank, want)
+		}
+	}
+
 	if len(standings) != 1 {
 		t.Fatalf("expected 1 standing, got %d: %+v", len(standings), standings)
 	}

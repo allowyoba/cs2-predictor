@@ -120,6 +120,15 @@ func (r *ScoringRepository) chatTimezone(ctx context.Context, chatID common.Chat
 	return chat.ZoneOrDefault(tz), nil
 }
 
+func (r *ScoringRepository) periodTimezone(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod) (*time.Location, error) {
+	switch period.Kind {
+	case scoring.PeriodYear, scoring.PeriodMonth, scoring.PeriodDay:
+		return r.chatTimezone(ctx, chatID)
+	default:
+		return time.UTC, nil
+	}
+}
+
 // periodClause returns the extra SQL predicate and its args for a
 // StatsPeriod: date-range periods are anchored to local midnight in the
 // chat's own timezone, then compared against
@@ -214,7 +223,15 @@ const leaderboardWinsSelect = `
 	  JOIN telegram_user u ON u.id = scoped.user_id`
 
 func (r *ScoringRepository) Leaderboard(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod) ([]scoring.UserStanding, error) {
-	zone, err := r.chatTimezone(ctx, chatID)
+	return r.leaderboard(ctx, chatID, period, true)
+}
+
+func (r *ScoringRepository) SettlementRanks(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod) ([]scoring.UserStanding, error) {
+	return r.leaderboard(ctx, chatID, period, false)
+}
+
+func (r *ScoringRepository) leaderboard(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod, details bool) ([]scoring.UserStanding, error) {
+	zone, err := r.periodTimezone(ctx, chatID, period)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +270,7 @@ func (r *ScoringRepository) Leaderboard(ctx context.Context, chatID common.ChatI
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if period.MajorFinal {
+	if period.MajorFinal || !details {
 		return scoring.DenseRank(out), nil
 	}
 	medals, err := r.periodMedals(ctx, "em.chat_id", args[:len(args)-1], clause)
@@ -284,7 +301,7 @@ func (r *ScoringRepository) Leaderboard(ctx context.Context, chatID common.ChatI
 // as Leaderboard does, so a chart and its leaderboard are always scoped
 // identically.
 func (r *ScoringRepository) PointsProgression(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod) ([]scoring.ProgressionPoint, error) {
-	zone, err := r.chatTimezone(ctx, chatID)
+	zone, err := r.periodTimezone(ctx, chatID, period)
 	if err != nil {
 		return nil, err
 	}

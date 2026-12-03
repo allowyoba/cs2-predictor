@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"time"
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
@@ -44,16 +45,35 @@ func (s *EventCompletionService) finalCompletionBoard(ctx context.Context, event
 	return rows, false, err
 }
 
-func (s *ResultSettlementService) matchBoardsBefore(ctx context.Context, chatID common.ChatID, eventID common.EventID, final bool) ([]scoring.UserStanding, []scoring.UserStanding, error) {
+func (s *ResultSettlementService) matchBoardsBefore(ctx context.Context, chatID common.ChatID, eventID common.EventID, final bool) (_ []scoring.UserStanding, _ []scoring.UserStanding, resultErr error) {
+	start := time.Now()
+	defer func() { s.observeSettlementBoard("settlement_board_before", start, resultErr) }()
 	if final {
 		if err := s.scoringRepo.LockEventCompletion(ctx, chatID, eventID); err != nil {
 			return nil, nil, err
 		}
 	}
-	all, err := s.scoringRepo.Leaderboard(ctx, chatID, scoring.ForEvent(eventID))
+	read := s.scoringRepo.Leaderboard
+	if repo, ok := s.scoringRepo.(interface {
+		SettlementRanks(context.Context, common.ChatID, scoring.StatsPeriod) ([]scoring.UserStanding, error)
+	}); ok {
+		read = repo.SettlementRanks
+	}
+	all, err := read(ctx, chatID, scoring.ForEvent(eventID))
 	if err != nil || !final {
 		return all, nil, err
 	}
-	rows, err := s.scoringRepo.Leaderboard(ctx, chatID, scoring.ForMajorFinal(eventID))
+	rows, err := read(ctx, chatID, scoring.ForMajorFinal(eventID))
 	return all, rows, err
+}
+
+func (s *ResultSettlementService) observeSettlementBoard(operation string, start time.Time, err error) {
+	if s.Metrics == nil {
+		return
+	}
+	result := "success"
+	if err != nil {
+		result = "error"
+	}
+	s.Metrics.RecordBusiness(operation, result, time.Since(start), 0)
 }
