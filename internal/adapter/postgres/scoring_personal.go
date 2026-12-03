@@ -254,33 +254,37 @@ const userBetColumns = `SELECT m.id, COALESCE(m.actual_started_at, m.scheduled_a
 		       g.code, e.id, e.name, COALESCE(e.tier, ''), COALESCE(a.kind, ''),
 		       COALESCE(ms.revision > 1, false)`
 
-const userBetFrom = `
+const userBetBase = `
 		  FROM prediction_vote v
 		  JOIN match_poll p ON p.id = v.poll_id
-		  JOIN telegram_chat c ON c.id = p.chat_id
 		  JOIN poll_option po ON po.poll_id = v.poll_id AND po.option_index = v.option_index
 		  JOIN esport_match m ON m.id = p.match_id
 		  JOIN tournament_event e ON e.id = m.event_id
-		  JOIN game g ON g.id = e.game_id
+		  JOIN game g ON g.id = e.game_id`
+
+const userBetDetails = `
+		  JOIN telegram_chat c ON c.id = p.chat_id
 		  LEFT JOIN match_team mt1 ON mt1.match_id = m.id AND mt1.position = 1
 		  LEFT JOIN match_team mt2 ON mt2.match_id = m.id AND mt2.position = 2
 		  LEFT JOIN team t1 ON t1.id = mt1.team_id
 		  LEFT JOIN team t2 ON t2.id = mt2.team_id
 		  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
-		  LEFT JOIN match_settlement ms ON ms.poll_id = p.id
+		  LEFT JOIN match_settlement ms ON ms.poll_id = p.id`
+
+const userBetFilters = `
 		 WHERE v.user_id = $1
 		   AND m.status = 'FINISHED'
 		   AND m.first_score IS NOT NULL
 		   AND m.second_score IS NOT NULL
-		   AND ($2::bigint IS NULL OR c.id = $2)
-		    AND ($4::text = '' OR g.code = $4)
+		   AND ($2::bigint IS NULL OR p.chat_id = $2)
+		   AND ($4::text = '' OR g.code = $4)
 		   AND ($5::text = '' OR (sign(po.first_score - po.second_score) = sign(m.first_score - m.second_score)) = ($5 = 'correct'))`
 
 func (r *ScoringRepository) ScopedUserBets(ctx context.Context, userID common.UserID, chatID *common.ChatID, game competition.GameCode, result string, limit int) ([]scoring.UserBet, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := executor(ctx, r.pool).Query(ctx, userBetColumns+userBetFrom+` ORDER BY played_at DESC, p.id LIMIT $3`,
+	rows, err := executor(ctx, r.pool).Query(ctx, userBetColumns+userBetBase+userBetDetails+userBetFilters+` ORDER BY played_at DESC, p.id LIMIT $3`,
 		userID.Value, chatValue(chatID), limit, string(game), result)
 	if err != nil {
 		return nil, err
@@ -303,16 +307,22 @@ func (r *ScoringRepository) UserBetsPage(ctx context.Context, userID common.User
 	if limit <= 0 {
 		return nil, nil, nil
 	}
-	// Rank the groups before limiting so the same prediction in several chats stays on one page.
-	query := `SELECT * FROM (` + userBetColumns + `, dense_rank() OVER (
-		ORDER BY COALESCE(m.actual_started_at,m.scheduled_at,m.created_at) DESC, m.id DESC, po.first_score DESC, po.second_score DESC
-	) AS page_rank` + userBetFrom
+	// Rank only the keys, then load the display details for the selected groups.
+	query := `WITH page AS MATERIALIZED (
+		SELECT poll_id, page_rank FROM (
+			SELECT v.poll_id, dense_rank() OVER (
+				ORDER BY COALESCE(m.actual_started_at,m.scheduled_at,m.created_at) DESC, m.id DESC, po.first_score DESC, po.second_score DESC
+			) AS page_rank` + userBetBase + userBetFilters
 	args := []any{userID.Value, chatValue(chatID), limit + 1, string(game), result}
 	if after != nil {
 		query += ` AND (` + userBetPageKey + `) < ($6,$7,$8,$9)`
 		args = append(args, after.PlayedAt, after.MatchID.Value, after.PredictedScore.First, after.PredictedScore.Second)
 	}
-	rows, err := executor(ctx, r.pool).Query(ctx, query+`) bets WHERE page_rank <= $3 ORDER BY page_rank, 3`, args...)
+	query += `) ranked WHERE page_rank <= $3
+	)` + userBetColumns + `, page.page_rank` + userBetBase +
+		` JOIN page ON page.poll_id=v.poll_id` + userBetDetails +
+		` WHERE v.user_id=$1 ORDER BY page.page_rank, c.id`
+	rows, err := executor(ctx, r.pool).Query(ctx, query, args...)
 	if err != nil {
 		return nil, nil, err
 	}
