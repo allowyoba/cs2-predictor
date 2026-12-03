@@ -3,22 +3,31 @@ package postgres
 import (
 	"context"
 	"strconv"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
-	"github.com/google/uuid"
 )
 
 func (r *ScoringRepository) AIComparisons(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod) (*common.AIStandings, error) {
-	return r.aiComparisons(ctx, chatID, period, nil)
-}
-
-func (r *ScoringRepository) aiComparisons(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod, userID *common.UserID) (*common.AIStandings, error) {
 	zone, err := r.chatTimezone(ctx, chatID)
 	if err != nil {
 		return nil, err
 	}
+	query, args := aiComparisonQuery(chatID, period, zone, nil)
+	rows, err := executor(ctx, r.pool).Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return readAIComparisons(rows)
+}
+
+func aiComparisonQuery(chatID common.ChatID, period scoring.StatsPeriod, zone *time.Location, userID *common.UserID) (string, []any) {
 	clause, args := periodClause(period, zone)
 	args = append([]any{chatID.Value}, args...)
 	voteJoin := "v.poll_id=p.id"
@@ -26,21 +35,21 @@ func (r *ScoringRepository) aiComparisons(ctx context.Context, chatID common.Cha
 		args = append(args, userID.Value)
 		voteJoin += " AND v.user_id=$" + strconv.Itoa(len(args))
 	}
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT p.id,v.user_id,COALESCE(a.points,0),f.first_score,f.second_score,
+	return `SELECT p.id,v.user_id,COALESCE(a.points,0),f.first_score,f.second_score,
  m.first_score,m.second_score,m.series_kind,m.series_size,(t1.team_id=f.first_team_id),p.points_mode
  FROM ai_poll_entry x JOIN match_poll p ON p.id=x.poll_id JOIN ai_prediction f ON f.match_id=x.match_id
  JOIN esport_match m ON m.id=x.match_id
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- LEFT JOIN prediction_vote v ON `+voteJoin+`
+ LEFT JOIN prediction_vote v ON ` + voteJoin + `
  LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
  WHERE p.chat_id=$1 AND m.status='FINISHED' AND m.first_score IS NOT NULL AND p.status<>'CANCELLED'
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at) AND x.enrolled_at<COALESCE(m.actual_started_at,m.scheduled_at)
  AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
- AND `+aiOptedIn+clause, args...)
-	if err != nil {
-		return nil, err
-	}
+ AND ` + aiOptedIn + clause, args
+}
+
+func readAIComparisons(rows pgx.Rows) (*common.AIStandings, error) {
 	defer rows.Close()
 	comparisons := map[common.UserID]*common.AIComparison{}
 	summary := common.AIComparison{}
@@ -138,19 +147,25 @@ func (r *ScoringRepository) UserAIComparison(ctx context.Context, user common.Us
 }
 
 func (r *ScoringRepository) UserAIComparisonsByChat(ctx context.Context, user common.UserID, period scoring.StatsPeriod) (common.AIComparisonsByChat, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT p.chat_id FROM prediction_vote v JOIN match_poll p ON p.id=v.poll_id
+	ex := executor(ctx, r.pool)
+	rows, err := ex.Query(ctx, `SELECT DISTINCT p.chat_id, c.timezone
+ FROM prediction_vote v JOIN match_poll p ON p.id=v.poll_id JOIN telegram_chat c ON c.id=p.chat_id
  WHERE v.user_id=$1 AND ($2::bigint IS NULL OR p.chat_id=$2) AND `+aiOptedIn, user.Value, chatValue(period.ChatID))
 	if err != nil {
 		return nil, err
 	}
 	var chats []common.ChatID
+	batch := &pgx.Batch{}
 	for rows.Next() {
-		var chat common.ChatID
-		if err := rows.Scan(&chat.Value); err != nil {
+		var chatID common.ChatID
+		var zone string
+		if err := rows.Scan(&chatID.Value, &zone); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		chats = append(chats, chat)
+		chats = append(chats, chatID)
+		query, args := aiComparisonQuery(chatID, period, chat.ZoneOrDefault(zone), &user)
+		batch.Queue(query, args...)
 	}
 	err = rows.Err()
 	rows.Close()
@@ -158,14 +173,26 @@ func (r *ScoringRepository) UserAIComparisonsByChat(ctx context.Context, user co
 		return nil, err
 	}
 	byChat := make(common.AIComparisonsByChat, len(chats))
-	for _, chat := range chats {
-		comparisons, err := r.aiComparisons(ctx, chat, period, &user)
+	if len(chats) == 0 {
+		return byChat, nil
+	}
+	results := ex.SendBatch(ctx, batch)
+	defer func() { _ = results.Close() }()
+	for _, chatID := range chats {
+		rows, err := results.Query()
+		if err != nil {
+			return nil, err
+		}
+		comparisons, err := readAIComparisons(rows)
 		if err != nil {
 			return nil, err
 		}
 		if comparison := comparisons.Users[user]; comparison != nil {
-			byChat[chat] = comparison
+			byChat[chatID] = comparison
 		}
+	}
+	if err := results.Close(); err != nil {
+		return nil, err
 	}
 	return byChat, nil
 }
