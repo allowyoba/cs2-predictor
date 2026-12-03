@@ -111,7 +111,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if _, err := catalog.SaveMatch(ctx, match); err != nil {
 			t.Fatal(err)
 		}
-		if err := catalog.QueueOpenPollSettlement(ctx, match.ID); err != nil {
+		if err := catalog.QueueMatchSettlement(ctx, match.ID, false); err != nil {
 			t.Fatal(err)
 		}
 		clock.now = actualStart.Add(time.Second)
@@ -145,11 +145,39 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		}
 		// With no subscribed events, the retry must use the persisted score.
 		sync.SynchronizeMatches(ctx)
-		if _, settled, err := settlements.ResultHash(ctx, poll.ID); err != nil || !settled {
+		originalHash, settled, err := settlements.ResultHash(ctx, poll.ID)
+		if err != nil || !settled {
 			t.Fatalf("pending match settled=%v, error=%v", settled, err)
 		}
 		if err := pool.QueryRow(ctx, "SELECT count(*) FROM pending_match_settlement").Scan(&pending); err != nil || pending != 0 {
 			t.Fatalf("settlement left %d pending matches, error %v", pending, err)
+		}
+		if err := catalog.QueueMatchSettlement(ctx, match.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		if ids, err := catalog.ClaimPendingSettlements(ctx); err != nil || len(ids) != 0 {
+			t.Fatalf("unchanged closed poll was queued: %v, %v", ids, err)
+		}
+		corrected, _ := competition.NewMatchScore(1, 2)
+		match.Score = &corrected
+		if _, err := catalog.SaveMatch(ctx, match); err != nil {
+			t.Fatal(err)
+		}
+		if err := catalog.QueueMatchSettlement(ctx, match.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		sync.SynchronizeMatches(ctx)
+		if hash, settled, err := settlements.ResultHash(ctx, poll.ID); err != nil || !settled || hash == originalHash {
+			t.Fatalf("closed poll correction did not settle: hash=%s, settled=%v, error=%v", hash, settled, err)
+		}
+		if _, err := pool.Exec(ctx, "DELETE FROM match_settlement WHERE poll_id=$1", poll.ID.Value); err != nil {
+			t.Fatal(err)
+		}
+		if err := catalog.QueueMatchSettlement(ctx, match.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		if ids, err := catalog.ClaimPendingSettlements(ctx); err != nil || len(ids) != 1 || ids[0] != match.ID {
+			t.Fatalf("closed poll without settlement was not queued: %v, %v", ids, err)
 		}
 	}
 

@@ -6,12 +6,16 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-func (r *CompetitionRepository) QueueOpenPollSettlement(ctx context.Context, id common.MatchID) error {
+func (r *CompetitionRepository) QueueMatchSettlement(ctx context.Context, id common.MatchID, resultChanged bool) error {
 	_, err := executor(ctx, r.pool).Exec(ctx, `
 		INSERT INTO pending_match_settlement(match_id)
 		SELECT $1::uuid WHERE EXISTS (
-			SELECT 1 FROM match_poll WHERE match_id=$1 AND status='OPEN'
-		) ON CONFLICT DO NOTHING`, id.Value)
+			SELECT 1 FROM match_poll p
+			WHERE p.match_id=$1 AND p.status<>'CANCELLED'
+			  AND ($2 OR p.status='OPEN' OR NOT EXISTS (
+			      SELECT 1 FROM match_settlement s WHERE s.poll_id=p.id
+			  ))
+		) ON CONFLICT DO NOTHING`, id.Value, resultChanged)
 	return err
 }
 

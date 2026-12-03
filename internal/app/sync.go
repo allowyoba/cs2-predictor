@@ -508,7 +508,7 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 	}
 	incoming = reconcileTeamOrder(previous, incoming)
 	incoming = reconcileMapScores(previous, incoming)
-	incoming, err = s.saveMatchSnapshot(ctx, incoming)
+	incoming, err = s.saveMatchSnapshot(ctx, previous, incoming)
 	if err != nil {
 		return err
 	}
@@ -558,7 +558,7 @@ func (s *CompetitionSynchronization) settleFinishedMatch(ctx context.Context, ma
 	return s.EventCompletion.Complete(ctx, *event)
 }
 
-func (s *CompetitionSynchronization) saveMatchSnapshot(ctx context.Context, incoming competition.Match) (competition.Match, error) {
+func (s *CompetitionSynchronization) saveMatchSnapshot(ctx context.Context, previous *competition.Match, incoming competition.Match) (competition.Match, error) {
 	err := inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
 		saved, err := s.Catalog.SaveMatch(ctx, incoming)
 		if err != nil {
@@ -566,7 +566,7 @@ func (s *CompetitionSynchronization) saveMatchSnapshot(ctx context.Context, inco
 		}
 		incoming = saved
 		if store, ok := s.Catalog.(pendingSettlementStore); ok && incoming.Status == competition.MatchFinished && incoming.Score != nil {
-			return store.QueueOpenPollSettlement(ctx, incoming.ID)
+			return store.QueueMatchSettlement(ctx, incoming.ID, settlementChanged(previous, incoming))
 		}
 		if s.hasPollSchedule(incoming) {
 			if _, err := s.Predictions.Reschedule(ctx, incoming.ID, *incoming.ScheduledAt); err != nil {
