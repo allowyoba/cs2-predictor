@@ -138,8 +138,7 @@ ansible-test: ## Run the Ansible role test suite in Docker (backup, rollback, mi
 .PHONY: node-check
 node-check: ## Install release tooling and confirm release.config.mjs loads
 	npm ci --ignore-scripts
-	npm exec --no -- semantic-release --version
-	node -e "import('./release.config.mjs').then(m => { if (!m.default) throw new Error('no default export') })"
+	node --input-type=module -e 'import { getLogger, resolveConfig } from "@semantic-release/core"; const { env, stdout, stderr } = process; await resolveConfig({ cwd: process.cwd(), env, stdout, stderr, logger: getLogger({ stdout, stderr }) }, {}, { buildPlugins: true })'
 
 .PHONY: lint-actions
 lint-actions: ## Validate GitHub Actions workflow syntax (shellcheck included)
