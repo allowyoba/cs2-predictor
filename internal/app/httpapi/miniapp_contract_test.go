@@ -93,7 +93,7 @@ func sampleDashboard() dashboardDTO {
 }
 
 func sampleHistory() historyDTO {
-	return historyDTO{Count: 1, Entries: []historyEntryDTO{{
+	return historyDTO{Count: 1, NextCursor: "fixture-cursor", Entries: []historyEntryDTO{{
 		PlayedAt: time.Now(), Game: "CS2", Event: "IEM", Tier: "s", Chat: "Прогнозы",
 		First: "G2", Second: "NAVI", Predicted: "2:0", Actual: "2:1",
 		Correct: true, Points: 1, Chats: 1,

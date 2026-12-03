@@ -1672,33 +1672,47 @@
     }
   }
 
-  async function loadHistory() {
+  async function loadHistory(cursor = '') {
     const revision = (loadVersions.get('history') || 0) + 1; loadVersions.set('history', revision);
     const feed = document.querySelector('#historyFeed');
     if (!feed) return;
-    feed.replaceChildren(emptyLine(t('ui.loading')));
+    if (!cursor) {
+      feed.replaceChildren();
+      delete feed.dataset.lastDay;
+    } else {
+      feed.querySelector('.history-page-action')?.remove();
+    }
+    const loading = emptyLine(t('ui.loading'));
+    feed.append(loading);
     try {
-      const body = await fetchJSON(`/api/miniapp/v1/me/history${scopeQuery({ result: historyResult })}`, { signed: true, requestKey: 'history' });
+      const body = await fetchJSON(`/api/miniapp/v1/me/history${scopeQuery({ result: historyResult, cursor })}`, { signed: true, requestKey: 'history' });
       if (revision !== loadVersions.get('history')) return;
-      renderHistory(body.entries || []);
-
+      loading.remove();
+      renderHistory(body.entries || [], cursor !== '');
+      if (body.next_cursor) {
+        const more = el('button', 'text-action history-page-action', t('ui.load_older_predictions'));
+        more.addEventListener('click', () => void loadHistory(body.next_cursor));
+        feed.append(more);
+      }
     } catch (error) {
       if (revision !== loadVersions.get('history')) return;
       if (error instanceof ForbiddenError) showAccessNotice('forbidden');
       else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
-      feed.replaceChildren(failedLine(describeFailure(error, t('ui.history')), loadHistory));
+      const retry = failedLine(describeFailure(error, t('ui.history')), () => loadHistory(cursor));
+      retry.classList.add('history-page-action');
+      loading.replaceWith(retry);
     }
   }
 
-  function renderHistory(entries) {
+  function renderHistory(entries, append = false) {
     const feed = document.querySelector('#historyFeed');
     if (!feed) return;
-    if (entries.length === 0) {
+    if (!append && entries.length === 0) {
       feed.replaceChildren(emptyLine(t('ui.your_predictions_appear_here_after_the_first_finished_matches')));
       return;
     }
     const nodes = [];
-    let lastDay = '';
+    let lastDay = feed.dataset.lastDay || '';
     for (const entry of entries) {
       const day = new Date(entry.played_at).toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' });
       if (day !== lastDay) {
@@ -1707,7 +1721,9 @@
       }
       nodes.push(historyCard(entry));
     }
-    feed.replaceChildren(...nodes);
+    feed.dataset.lastDay = lastDay;
+    if (append) feed.append(...nodes);
+    else feed.replaceChildren(...nodes);
   }
 
   function historyCard(entry) {

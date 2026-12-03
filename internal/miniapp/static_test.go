@@ -98,13 +98,16 @@ func TestFailedScreensOfferARetry(t *testing.T) {
 	}
 	// The three causes have to read differently: only one of them is
 	// worth retrying.
-	for _, loader := range []string{"loadHistory", "loadActive", "loadChats", "loadSettings"} {
+	for _, loader := range []string{"loadActive", "loadChats", "loadSettings"} {
 		if !strings.Contains(script, "failedLine(describeFailure(error, ") {
 			t.Fatal("failures are not described by cause")
 		}
 		if !strings.Contains(script, "), "+loader+"))") {
 			t.Errorf("%s does not pass itself as the retry", loader)
 		}
+	}
+	if !strings.Contains(script, "failedLine(describeFailure(error, t('ui.history')), () => loadHistory(cursor))") {
+		t.Error("history retry must preserve the page cursor")
 	}
 }
 

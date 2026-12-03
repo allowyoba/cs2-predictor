@@ -245,23 +245,16 @@ func (r *ScoringRepository) UserBets(ctx context.Context, userID common.UserID, 
 	return r.ScopedUserBets(ctx, userID, chatID, "", "", limit)
 }
 
-func (r *ScoringRepository) ScopedUserBets(ctx context.Context, userID common.UserID, chatID *common.ChatID, game competition.GameCode, result string, limit int) ([]scoring.UserBet, error) {
-	if limit <= 0 {
-		return nil, nil
-	}
-	var chatFilter any
-	if chatID != nil {
-		chatFilter = chatID.Value
-	}
-	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT m.id, COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
+const userBetColumns = `SELECT m.id, COALESCE(m.actual_started_at, m.scheduled_at, m.created_at) AS played_at,
 		       c.id, c.title,
 		       COALESCE(t1.name, ''), COALESCE(t2.name, ''),
 		       po.first_score, po.second_score,
 		       m.first_score, m.second_score,
 		       COALESCE(a.points, 0),
 		       g.code, e.name, COALESCE(e.tier, ''), COALESCE(a.kind, ''),
-		       COALESCE(ms.revision > 1, false)
+		       COALESCE(ms.revision > 1, false)`
+
+const userBetFrom = `
 		  FROM prediction_vote v
 		  JOIN match_poll p ON p.id = v.poll_id
 		  JOIN telegram_chat c ON c.id = p.chat_id
@@ -281,29 +274,73 @@ func (r *ScoringRepository) ScopedUserBets(ctx context.Context, userID common.Us
 		   AND m.second_score IS NOT NULL
 		   AND ($2::bigint IS NULL OR c.id = $2)
 		    AND ($4::text = '' OR g.code = $4)
-		   AND ($5::text = '' OR (sign(po.first_score - po.second_score) = sign(m.first_score - m.second_score)) = ($5 = 'correct'))
-		 ORDER BY played_at DESC, p.id
-		 LIMIT $3`, userID.Value, chatFilter, limit, string(game), result)
+		   AND ($5::text = '' OR (sign(po.first_score - po.second_score) = sign(m.first_score - m.second_score)) = ($5 = 'correct'))`
+
+func (r *ScoringRepository) ScopedUserBets(ctx context.Context, userID common.UserID, chatID *common.ChatID, game competition.GameCode, result string, limit int) ([]scoring.UserBet, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, userBetColumns+userBetFrom+` ORDER BY played_at DESC, p.id LIMIT $3`,
+		userID.Value, chatValue(chatID), limit, string(game), result)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	var out []scoring.UserBet
 	for rows.Next() {
-		var b scoring.UserBet
-		var predictedFirst, predictedSecond, actualFirst, actualSecond int
-		if err := rows.Scan(&b.MatchID.Value, &b.PlayedAt, &b.ChatID.Value, &b.ChatTitle, &b.FirstTeamName, &b.SecondTeamName,
-			&predictedFirst, &predictedSecond, &actualFirst, &actualSecond, &b.Points,
-			&b.Game, &b.EventName, &b.EventTier, &b.AwardKind, &b.Recalculated); err != nil {
+		bet, err := scanUserBet(rows)
+		if err != nil {
 			return nil, err
 		}
-		b.PredictedScore = competition.MatchScore{First: predictedFirst, Second: predictedSecond}
-		b.ActualScore = competition.MatchScore{First: actualFirst, Second: actualSecond}
-		b.Correct = b.PredictedScore.Outcome() == b.ActualScore.Outcome()
-		out = append(out, b)
+		out = append(out, bet)
 	}
 	return out, rows.Err()
+}
+
+const userBetPageKey = `COALESCE(m.actual_started_at,m.scheduled_at,m.created_at), m.id, po.first_score, po.second_score`
+
+func (r *ScoringRepository) UserBetsPage(ctx context.Context, userID common.UserID, chatID *common.ChatID, game competition.GameCode, result string, limit int, after *scoring.UserBetCursor) ([]scoring.UserBet, *scoring.UserBetCursor, error) {
+	if limit <= 0 {
+		return nil, nil, nil
+	}
+	// Rank the groups before limiting so the same prediction in several chats stays on one page.
+	query := `SELECT * FROM (` + userBetColumns + `, dense_rank() OVER (
+		ORDER BY COALESCE(m.actual_started_at,m.scheduled_at,m.created_at) DESC, m.id DESC, po.first_score DESC, po.second_score DESC
+	) AS page_rank` + userBetFrom
+	args := []any{userID.Value, chatValue(chatID), limit + 1, string(game), result}
+	if after != nil {
+		query += ` AND (` + userBetPageKey + `) < ($6,$7,$8,$9)`
+		args = append(args, after.PlayedAt, after.MatchID.Value, after.PredictedScore.First, after.PredictedScore.Second)
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, query+`) bets WHERE page_rank <= $3 ORDER BY page_rank, 3`, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var bets []scoring.UserBet
+	for rows.Next() {
+		var rank int
+		bet, err := scanUserBet(rows, &rank)
+		if err != nil {
+			return nil, nil, err
+		}
+		if rank > limit {
+			last := bets[len(bets)-1]
+			return bets, &scoring.UserBetCursor{PlayedAt: last.PlayedAt, MatchID: last.MatchID, PredictedScore: last.PredictedScore}, nil
+		}
+		bets = append(bets, bet)
+	}
+	return bets, nil, rows.Err()
+}
+
+func scanUserBet(row pgx.Row, trailing ...any) (scoring.UserBet, error) {
+	var b scoring.UserBet
+	fields := []any{&b.MatchID.Value, &b.PlayedAt, &b.ChatID.Value, &b.ChatTitle, &b.FirstTeamName, &b.SecondTeamName,
+		&b.PredictedScore.First, &b.PredictedScore.Second, &b.ActualScore.First, &b.ActualScore.Second, &b.Points,
+		&b.Game, &b.EventName, &b.EventTier, &b.AwardKind, &b.Recalculated}
+	err := row.Scan(append(fields, trailing...)...)
+	b.Correct = b.PredictedScore.Outcome() == b.ActualScore.Outcome()
+	return b, err
 }
 
 // UserBetsForEvent is UserBets narrowed to one chat and one tournament, and
