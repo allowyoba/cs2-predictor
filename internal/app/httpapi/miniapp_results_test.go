@@ -41,6 +41,18 @@ func (s *summaryMiniAppStats) UserAIComparison(_ context.Context, _ common.UserI
 	return &common.AIComparison{Delta: 1}, nil
 }
 
+func (s *summaryMiniAppStats) UserAIComparisonsByChat(_ context.Context, _ common.UserID, period scoring.StatsPeriod) (common.AIComparisonsByChat, error) {
+	s.aiPeriods = append(s.aiPeriods, period)
+	return common.AIComparisonsByChat{{Value: 1}: {Delta: 1}, {Value: 2}: {Delta: 2}}, nil
+}
+
+func (s *summaryMiniAppStats) UserChatStatsForPeriod(context.Context, common.UserID, scoring.StatsPeriod) ([]scoring.UserChatStanding, error) {
+	return []scoring.UserChatStanding{
+		{ChatID: common.ChatID{Value: 1}, ChatTitle: "Alpha", Predictions: 3, Points: 8},
+		{ChatID: common.ChatID{Value: 2}, ChatTitle: "Beta", Predictions: 2, Points: 4},
+	}, nil
+}
+
 // A month is round-tripped as the same key the client sent, so the picker
 // can tell which button is active, and its label reads in Russian like the
 // rest of the app.
@@ -84,6 +96,10 @@ func TestMiniappResults_RendersTheRequestedMonth(t *testing.T) {
 	if len(reader.aiPeriods) != 1 || reader.aiPeriods[0].Month != time.March || body.Summary.AI == nil ||
 		body.Previous == nil || body.Previous.AI != nil {
 		t.Fatalf("want AI only for the current period, got calls %+v and body %+v", reader.aiPeriods, body)
+	}
+	if body.Summary.AI.Delta != 3 || len(body.Chats) != 2 || body.Chats[0].AI == nil ||
+		body.Chats[1].AI == nil || body.Chats[0].AI.Delta != 1 || body.Chats[1].AI.Delta != 2 {
+		t.Fatalf("want summary and chat AI from the same read, got %+v and %+v", body.Summary.AI, body.Chats)
 	}
 }
 
