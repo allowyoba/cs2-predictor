@@ -51,7 +51,7 @@ try {
       const count = Number(url.searchParams.get('limit'));
       return route.fulfill({ json: {
         entries: Array.from({ length: count }, (_, index) => ({ game: 'CS2', first_team: 'Alpha', second_team: 'Beta',
-          event: 'Analytics Cup', played_at: new Date(Date.UTC(2026, 11, 3 - index)).toISOString(),
+          event: 'Analytics Cup', event_id: index < count / 2 ? 'cup-a' : 'cup-b', played_at: new Date(Date.UTC(2026, 11, 3 - index)).toISOString(),
           actual: '2:0', predicted: '2:0', correct: index % 2 === 0, points: 2 })),
         next_cursor: count === 100 ? 'analytics-fixture' : undefined,
       } });
@@ -106,6 +106,7 @@ try {
   await hundred.and(page.locator('[aria-pressed="true"]')).waitFor();
   await page.locator('#rollingChart svg').waitFor();
   await page.locator('#rollingLegend').getByText('100% all time', { exact: true }).waitFor();
+  assert.equal(await page.locator('#tournamentTable .tournament-row').count(), 2);
   const dotaForm = page.locator('#crossGame .multiple').filter({ hasText: 'Dota 2' }).locator('.spark-mark');
   assert.deepEqual(await dotaForm.evaluateAll((marks) => marks.map((mark) => mark.classList.contains('won'))), [false, true]);
   assert.ok(requests.some((value) => value.includes('limit=4&cursor=analytics-fixture')), requests.join('\n'));

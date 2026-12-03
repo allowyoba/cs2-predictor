@@ -251,7 +251,7 @@ const userBetColumns = `SELECT m.id, COALESCE(m.actual_started_at, m.scheduled_a
 		       po.first_score, po.second_score,
 		       m.first_score, m.second_score,
 		       COALESCE(a.points, 0),
-		       g.code, e.name, COALESCE(e.tier, ''), COALESCE(a.kind, ''),
+		       g.code, e.id, e.name, COALESCE(e.tier, ''), COALESCE(a.kind, ''),
 		       COALESCE(ms.revision > 1, false)`
 
 const userBetFrom = `
@@ -337,7 +337,7 @@ func scanUserBet(row pgx.Row, trailing ...any) (scoring.UserBet, error) {
 	var b scoring.UserBet
 	fields := []any{&b.MatchID.Value, &b.PlayedAt, &b.ChatID.Value, &b.ChatTitle, &b.FirstTeamName, &b.SecondTeamName,
 		&b.PredictedScore.First, &b.PredictedScore.Second, &b.ActualScore.First, &b.ActualScore.Second, &b.Points,
-		&b.Game, &b.EventName, &b.EventTier, &b.AwardKind, &b.Recalculated}
+		&b.Game, &b.EventID.Value, &b.EventName, &b.EventTier, &b.AwardKind, &b.Recalculated}
 	err := row.Scan(append(fields, trailing...)...)
 	b.Correct = b.PredictedScore.Outcome() == b.ActualScore.Outcome()
 	return b, err

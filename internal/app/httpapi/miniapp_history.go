@@ -42,6 +42,7 @@ type historyEntryDTO struct {
 	PlayedAt time.Time `json:"played_at"`
 	Game     string    `json:"game"`
 	Event    string    `json:"event"`
+	EventID  string    `json:"event_id,omitempty"`
 	// Tier is the tournament's own tier, so a Major and a qualifier don't
 	// read as the same row.
 	Tier         string `json:"tier,omitempty"`
@@ -220,8 +221,12 @@ func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 			continue
 		}
 		seen[key] = len(body.Entries)
+		eventID := ""
+		if bet.EventID != (common.EventID{}) {
+			eventID = bet.EventID.Value.String()
+		}
 		body.Entries = append(body.Entries, historyEntryDTO{
-			PlayedAt: bet.PlayedAt, Game: string(bet.Game), Event: bet.EventName, Tier: bet.EventTier, Chat: bet.ChatTitle,
+			PlayedAt: bet.PlayedAt, Game: string(bet.Game), Event: bet.EventName, EventID: eventID, Tier: bet.EventTier, Chat: bet.ChatTitle,
 			First: bet.FirstTeamName, Second: bet.SecondTeamName,
 			Predicted: bet.PredictedScore.String(), Actual: bet.ActualScore.String(),
 			Correct: bet.Correct, Points: bet.Points, Chats: 1, AwardKind: bet.AwardKind, Recalculated: bet.Recalculated,
