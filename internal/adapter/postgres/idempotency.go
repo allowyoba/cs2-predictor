@@ -3,6 +3,9 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
+
+	"cs2predictor/internal/platform/common"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -31,38 +34,51 @@ func (d *UpdateDeduplicator) Release(ctx context.Context, updateID int64) error 
 	return err
 }
 
-func (d *UpdateDeduplicator) Begin(ctx context.Context, updateID int64) (uuid.UUID, bool, error) {
-	lease := uuid.New()
-	var claimed uuid.UUID
+func (d *UpdateDeduplicator) Begin(ctx context.Context, updateID int64, receivedAt *time.Time) (common.UpdateLease, error) {
+	var claim common.UpdateLease
 	err := d.pool.QueryRow(ctx, `
-		INSERT INTO processed_telegram_update(update_id, lease_token, lease_until)
-		VALUES ($1, $2, now() + interval '1 minute')
+		INSERT INTO processed_telegram_update(update_id, lease_token, lease_until, first_received_at)
+		VALUES ($1, $2, now() + interval '1 minute', $3)
 		ON CONFLICT (update_id) DO UPDATE SET lease_token = excluded.lease_token,
-			lease_until = excluded.lease_until, processed_at = now()
+			lease_until = excluded.lease_until, processed_at = now(),
+			first_received_at = COALESCE(processed_telegram_update.first_received_at, excluded.first_received_at)
 		WHERE processed_telegram_update.lease_until <= now()
-		RETURNING lease_token`, updateID, lease).Scan(&claimed)
-	if err == nil {
-		return claimed, false, nil
-	}
+		RETURNING lease_token, first_received_at`, updateID, uuid.New(), receivedAt).Scan(&claim.Token, &claim.FirstReceivedAt)
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, false, err
+		return claim, err
 	}
-	var completed bool
-	err = d.pool.QueryRow(ctx, `SELECT lease_until IS NULL FROM processed_telegram_update WHERE update_id=$1`, updateID).Scan(&completed)
+	err = d.pool.QueryRow(ctx, `SELECT lease_until IS NULL FROM processed_telegram_update WHERE update_id=$1`, updateID).Scan(&claim.Completed)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, false, nil
+		return common.UpdateLease{}, nil
 	}
-	return uuid.Nil, completed, err
+	return claim, err
 }
 
 func (d *UpdateDeduplicator) Finish(ctx context.Context, updateID int64, lease uuid.UUID, success bool) error {
-	query := `DELETE FROM processed_telegram_update WHERE update_id=$1 AND lease_token=$2`
-	if success {
-		query = `UPDATE processed_telegram_update SET lease_token=NULL, lease_until=NULL, processed_at=now()
-			WHERE update_id=$1 AND lease_token=$2`
+	if !success {
+		return d.releaseFailedUpdate(ctx, updateID, lease)
 	}
-	tag, err := d.pool.Exec(ctx, query, updateID, lease)
+	tag, err := d.pool.Exec(ctx, `
+		UPDATE processed_telegram_update SET lease_token=NULL, lease_until=NULL, processed_at=now()
+		WHERE update_id=$1 AND lease_token=$2`, updateID, lease)
 	if err == nil && tag.RowsAffected() == 0 {
+		return errors.New("telegram update lease lost")
+	}
+	return err
+}
+
+func (d *UpdateDeduplicator) releaseFailedUpdate(ctx context.Context, updateID int64, lease uuid.UUID) error {
+	var released bool
+	err := d.pool.QueryRow(ctx, `
+		WITH vote AS (
+			UPDATE processed_telegram_update SET lease_token=$3, lease_until=now()
+			WHERE update_id=$1 AND lease_token=$2 AND first_received_at IS NOT NULL RETURNING 1
+		), other AS (
+			DELETE FROM processed_telegram_update
+			WHERE update_id=$1 AND lease_token=$2 AND first_received_at IS NULL RETURNING 1
+		)
+		SELECT EXISTS(SELECT 1 FROM vote) OR EXISTS(SELECT 1 FROM other)`, updateID, lease, uuid.New()).Scan(&released)
+	if err == nil && !released {
 		return errors.New("telegram update lease lost")
 	}
 	return err

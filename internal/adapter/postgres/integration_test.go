@@ -452,28 +452,39 @@ func TestUpdateDeduplicator_ClaimIsExclusiveThenReleasable(t *testing.T) {
 func TestTelegramUpdateLeaseRecoversAndFencesOldWorkers(t *testing.T) {
 	pool, ctx := newTestPool(t)
 	dedup := pg.NewUpdateDeduplicator(pool)
-	first, completed, err := dedup.Begin(ctx, 43)
-	if err != nil || completed || first == uuid.Nil {
-		t.Fatalf("initial lease = %v, %v, %v", first, completed, err)
+	first, err := dedup.Begin(ctx, 43, nil)
+	if err != nil || first.Completed || first.Token == uuid.Nil {
+		t.Fatalf("initial lease = %+v, %v", first, err)
 	}
-	if lease, completed, err := dedup.Begin(ctx, 43); err != nil || completed || lease != uuid.Nil {
-		t.Fatalf("active duplicate = %v, %v, %v", lease, completed, err)
+	if lease, err := dedup.Begin(ctx, 43, nil); err != nil || lease.Completed || lease.Token != uuid.Nil {
+		t.Fatalf("active duplicate = %+v, %v", lease, err)
 	}
 	if _, err := pool.Exec(ctx, "UPDATE processed_telegram_update SET lease_until=now() WHERE update_id=43"); err != nil {
 		t.Fatal(err)
 	}
-	second, completed, err := dedup.Begin(ctx, 43)
-	if err != nil || completed || second == uuid.Nil || second == first {
-		t.Fatalf("recovered lease = %v, %v, %v", second, completed, err)
+	second, err := dedup.Begin(ctx, 43, nil)
+	if err != nil || second.Completed || second.Token == uuid.Nil || second.Token == first.Token {
+		t.Fatalf("recovered lease = %+v, %v", second, err)
 	}
-	if err := dedup.Finish(ctx, 43, first, false); err == nil {
+	if err := dedup.Finish(ctx, 43, first.Token, false); err == nil {
 		t.Fatal("expired owner released the replacement lease")
 	}
-	if err := dedup.Finish(ctx, 43, second, true); err != nil {
+	if err := dedup.Finish(ctx, 43, second.Token, true); err != nil {
 		t.Fatal(err)
 	}
-	if lease, completed, err := dedup.Begin(ctx, 43); err != nil || !completed || lease != uuid.Nil {
-		t.Fatalf("completed duplicate = %v, %v, %v", lease, completed, err)
+	if lease, err := dedup.Begin(ctx, 43, nil); err != nil || !lease.Completed || lease.Token != uuid.Nil {
+		t.Fatalf("completed duplicate = %+v, %v", lease, err)
+	}
+	command, err := dedup.Begin(ctx, 44, nil)
+	if err != nil || command.Token == uuid.Nil || command.FirstReceivedAt != nil {
+		t.Fatalf("initial command lease = %+v, %v", command, err)
+	}
+	if err := dedup.Finish(ctx, 44, command.Token, false); err != nil {
+		t.Fatal(err)
+	}
+	var saved bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM processed_telegram_update WHERE update_id=44)").Scan(&saved); err != nil || saved {
+		t.Fatalf("failed command claim was retained: %v, %v", saved, err)
 	}
 }
 
