@@ -104,6 +104,37 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Check out the migration baseline
+        uses: actions/checkout@v7
+        with:
+          ref: 49a507f125b955b05d18b43f0cc5e7dde7dafb64
+          path: .smoke-baseline
+          persist-credentials: false
+
+      - name: Build the v1.60.0 migration baseline
+        uses: docker/build-push-action@v7
+        with:
+          context: .smoke-baseline
+          file: .smoke-baseline/docker/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: cs2predictor:ci-predecessor
+          build-args: |
+            VERSION=v1.60.0
+            COMMIT=49a507f125b955b05d18b43f0cc5e7dde7dafb64
+          cache-from: type=gha
+
+      - name: Smoke-test upgrade and rollback on native amd64
+        env:
+          CANDIDATE_COMMIT: ${{ github.sha }}
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(docker info --format '{{.Architecture}}')" = x86_64
+          python3 scripts/release-image-smoke.py \
+            --baseline cs2predictor:ci-predecessor --baseline-commit 49a507f125b955b05d18b43f0cc5e7dde7dafb64 \
+            --candidate cs2predictor:ci-scan --commit "$CANDIDATE_COMMIT"
+
       - name: Scan the image for known vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
         with:
