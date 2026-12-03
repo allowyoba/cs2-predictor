@@ -131,3 +131,34 @@ func TestOutboxReservesSlotsForRecipientsBehindABusyDestination(t *testing.T) {
 		}
 	}
 }
+
+func TestOutboxRecipientHoldCoversNewMessagesAndExpires(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	outbox := pg.NewOutbox(pool)
+	until := time.Now().Add(time.Hour)
+	if err := outbox.HoldRecipient(ctx, 42, until); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.HoldRecipient(ctx, 42, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	held, err := outbox.Enqueue(ctx, "EVENT_CHAT", "hold", "telegram.event-recap-personal", `{"userId":42}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, err := outbox.Enqueue(ctx, "EVENT_CHAT", "hold", "telegram.event-finished", `{"chatId":-42,"userId":42}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := outbox.Pending(ctx, 10)
+	if err != nil || len(batch) != 1 || batch[0].ID != ready {
+		t.Fatalf("want only unrelated delivery, got %+v: %v", batch, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE outbox_recipient_hold SET until_at=now() WHERE destination='42'"); err != nil {
+		t.Fatal(err)
+	}
+	batch, err = outbox.Pending(ctx, 10)
+	if err != nil || len(batch) != 2 || batch[0].ID != held || batch[0].Attempts != 0 {
+		t.Fatalf("want released delivery with no spent attempts, got %+v: %v", batch, err)
+	}
+}
