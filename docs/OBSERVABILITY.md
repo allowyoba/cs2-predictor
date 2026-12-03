@@ -188,3 +188,37 @@ original [OddsPapi historical-odds response](https://oddspapi.io/en/docs/get-his
 The tool preserves the most recent state of each required outcome at T−15.
 A suspended or missing outcome excludes the market. The oldest active
 outcome supplies the freshness timestamp for the reconstructed board.
+
+## Сравнение производительности перед релизом
+
+Снимайте базу и кандидат на одном заполненном снимке БД с одинаковым набором
+запросов. Для Mini App зафиксируйте загрузку dashboard, смену игры и чата,
+открытие истории и число запросов к API до появления первого экрана. Отдельно
+проверьте пользователя с более чем 500 прогнозами, включая чат с редкими матчами.
+
+```promql
+histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_bucket{route=~"miniapp_.*"}[30m])))
+rate(database_pool_acquire_wait_seconds_total[5m])
+bot_database_state{state="outbox_oldest_due_age_seconds"}
+```
+
+Сравните планы SQL для годового рейтинга крупного чата, истории отдельного
+пользователя и выборки готовой пачки outbox. При установленном
+`pg_stat_statements` сортируйте верхние запросы по `total_exec_time`, затем
+проверяйте `mean_exec_time`, `calls`, буферы и типичные параметры. Запускайте
+`EXPLAIN (ANALYZE, BUFFERS)` для обновлений outbox на изолированной копии внутри
+транзакции с `ROLLBACK`. Сверьте число затронутых строк и время запроса при
+пустой очереди, нормальной работе и накопившейся доставке.
+
+Команда `/match_diagnostics <UUID матча>` в ЛС использует выбранный чат
+управления. Она показывает дедлайн, состояние опроса и последнюю ошибку
+доставки по матчу. Подробный текст ошибки доступен оператору. Команда
+только читает состояние очереди.
+
+Для браузерной проверки Mini App запустите
+`node scripts/miniapp-browser-smoke.mjs` в среде с Playwright и Chromium.
+Если Playwright установлен вне репозитория, задайте
+`MINIAPP_PLAYWRIGHT_PATH` абсолютным путём к его `index.mjs`.
+`MINIAPP_CHROMIUM` позволяет указать путь к готовому Chromium. Проверка
+использует синтетические ответы API и проверяет фильтры, повтор после ошибки,
+отказ в доступе, расписание, плей-офф и скачивание календаря.

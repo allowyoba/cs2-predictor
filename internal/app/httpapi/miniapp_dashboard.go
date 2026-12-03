@@ -37,6 +37,14 @@ type MiniAppStats interface {
 	UserChatStats(ctx context.Context, userID common.UserID) ([]scoring.UserChatStanding, error)
 }
 
+type scopedMiniAppPredictions interface {
+	ScopedUserPredictions(context.Context, common.UserID, competition.GameCode, *common.ChatID, int) ([]scoring.UserPrediction, error)
+}
+
+type personalBestStreakReader interface {
+	PersonalBestStreak(context.Context, common.UserID, competition.GameCode, *common.ChatID) (int, error)
+}
+
 // MiniAppNames resolves the name this person is known by inside the bot.
 //
 // The Mini App sits next to leaderboards that call somebody by their chosen
@@ -222,7 +230,7 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		all, err := deps.Stats.UserPredictions(r.Context(), user.ID, scoring.InsightsMaxPredictions)
+		rail, scoped, err := loadDashboardPredictions(r.Context(), deps.Stats, user.ID, selected)
 		if err != nil {
 			miniAppError(w, deps.Log, "prediction history unavailable", err)
 			return
@@ -234,8 +242,17 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		}
 
 		now := deps.Clock.Now()
-		scoped := selected.filterPredictions(all)
 		insights := scoring.BuildPersonalInsights(scoped, now)
+		if len(scoped) == scoring.InsightsMaxPredictions {
+			if repo, ok := deps.Stats.(personalBestStreakReader); ok {
+				longest, err := repo.PersonalBestStreak(r.Context(), user.ID, selected.Game, selected.ChatID)
+				if err != nil {
+					miniAppError(w, deps.Log, "best streak unavailable", err)
+					return
+				}
+				insights.LongestStreak = longest
+			}
+		}
 
 		var body dashboardDTO
 		body.User.ID = user.ID.Value
@@ -260,7 +277,7 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 			Recent: insights.RecentForm,
 		}
 		body.Trend = trendOf(insights)
-		body.Games = gameBreakdown(all, selected, now)
+		body.Games = gameBreakdown(rail, selected, now)
 		if active != nil {
 			attachGameLogos(r.Context(), deps, body.Games)
 		}
@@ -276,6 +293,23 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		}
 		writeJSON(w, body)
 	})
+}
+
+func loadDashboardPredictions(ctx context.Context, stats MiniAppStats, userID common.UserID, selected scope) (rail, scoped []scoring.UserPrediction, err error) {
+	if repo, ok := stats.(scopedMiniAppPredictions); ok {
+		rail, err = repo.ScopedUserPredictions(ctx, userID, "", selected.ChatID, scoring.InsightsMaxPredictions)
+		if err != nil || selected.Game == "" {
+			return rail, rail, err
+		}
+		// A short rail already contains the complete chat history.
+		if len(rail) < scoring.InsightsMaxPredictions {
+			return rail, selected.filterPredictions(rail), nil
+		}
+		scoped, err = repo.ScopedUserPredictions(ctx, userID, selected.Game, selected.ChatID, scoring.InsightsMaxPredictions)
+		return rail, scoped, err
+	}
+	rail, err = stats.UserPredictions(ctx, userID, scoring.InsightsMaxPredictions)
+	return rail, selected.filterPredictions(rail), err
 }
 
 // gameBreakdown is the rail: every discipline this person plays, whatever

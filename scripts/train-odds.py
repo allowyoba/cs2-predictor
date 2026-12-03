@@ -154,6 +154,19 @@ def market_comparison(matched):
     }
 
 
+def format_comparison(rows, candidate, baseline):
+    by_format = defaultdict(list)
+    for row, estimate, reference in zip(rows, candidate, baseline, strict=True):
+        by_format[f"{row['format']}:{row['size']}"].append((estimate, reference))
+    return {
+        label: {
+            "catboost": metrics([estimate for estimate, _ in paired]),
+            "rating": metrics([reference for _, reference in paired]),
+        }
+        for label, paired in sorted(by_format.items())
+    }
+
+
 def date(value):
     return datetime.fromisoformat(value).astimezone(timezone.utc)
 
@@ -201,6 +214,9 @@ def main():
     print(json.dumps({
         "model_version": "catboost-map-v2", "logit_scale": scale,
         "train_matches": len(train), "calibration_matches": len(validation),
+        "holdout_starts_at": args.test_from.isoformat(),
+        "forecast_horizon_minutes": int(HORIZON.total_seconds() // 60),
+        "test_by_format": format_comparison(test, candidate, baseline),
         "all_test": {"catboost": metrics(candidate), "rating": metrics(baseline)},
         "paired_test": market_comparison(matched),
         "fresh_paired_test": market_comparison([record for record in matched if record[0].get("fresh_market")]),

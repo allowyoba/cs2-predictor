@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
@@ -78,6 +79,10 @@ type segmentsDTO struct {
 	Ranked    int          `json:"ranked"`
 }
 
+type scopedMiniAppFacts interface {
+	ScopedUserPredictionFacts(context.Context, common.UserID, competition.GameCode, *common.ChatID, int) ([]scoring.PredictionFact, error)
+}
+
 // segmentsHandler serves GET /api/miniapp/v1/me/segments.
 func segmentsHandler(deps MiniAppDeps, facts MiniAppFacts) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
@@ -90,7 +95,12 @@ func segmentsHandler(deps MiniAppDeps, facts MiniAppFacts) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		all, err := facts.UserPredictionFacts(r.Context(), user.ID, scoring.PredictionFactsMax)
+		var all []scoring.PredictionFact
+		if repo, ok := facts.(scopedMiniAppFacts); ok {
+			all, err = repo.ScopedUserPredictionFacts(r.Context(), user.ID, selected.Game, selected.ChatID, scoring.PredictionFactsMax)
+		} else {
+			all, err = facts.UserPredictionFacts(r.Context(), user.ID, scoring.PredictionFactsMax)
+		}
 		if err != nil {
 			miniAppError(w, deps.Log, "segments unavailable", err)
 			return

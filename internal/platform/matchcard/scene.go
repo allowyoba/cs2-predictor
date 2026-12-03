@@ -141,15 +141,30 @@ func (r *Renderer) Render(ctx context.Context, s Scene, motion bool) (Media, err
 func (r *Renderer) remember(key [32]byte, media Media) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.cache) >= 16 || r.retainedBytes+len(media.Data) > 24<<20 {
-		clear(r.cache)
-		r.retainedBytes = 0
+	const maxEntries, maxBytes = 16, 24 << 20
+	if len(media.Data) > maxBytes {
+		return
 	}
-	if old, exists := r.cache[key]; exists {
-		r.retainedBytes -= len(old.media.Data)
+	now := time.Now()
+	for existingKey, entry := range r.cache {
+		if existingKey == key || !now.Before(entry.until) {
+			delete(r.cache, existingKey)
+			r.retainedBytes -= len(entry.media.Data)
+		}
+	}
+	for len(r.cache) >= maxEntries || r.retainedBytes+len(media.Data) > maxBytes {
+		var oldestKey [32]byte
+		var oldest time.Time
+		for existingKey, entry := range r.cache {
+			if oldest.IsZero() || entry.until.Before(oldest) {
+				oldestKey, oldest = existingKey, entry.until
+			}
+		}
+		r.retainedBytes -= len(r.cache[oldestKey].media.Data)
+		delete(r.cache, oldestKey)
 	}
 	r.retainedBytes += len(media.Data)
-	r.cache[key] = cachedMedia{media, time.Now().Add(5 * time.Minute)}
+	r.cache[key] = cachedMedia{media, now.Add(5 * time.Minute)}
 }
 
 func encodeScene(ctx context.Context, s Scene, motion bool) (Media, error) {

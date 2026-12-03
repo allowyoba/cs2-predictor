@@ -368,14 +368,24 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 	log := h.Log.With("telegramUpdateId", update.UpdateID)
 	ctx = withLogger(ctx, log)
 
-	claimed, err := h.Dedup.Claim(ctx, update.UpdateID)
-	if err != nil {
+	lease, completed, err := h.Dedup.Begin(ctx, update.UpdateID)
+	if err != nil || completed {
 		return err
 	}
-	if !claimed {
-		log.Debug("duplicate telegram update, skipping")
-		return nil
+	if lease == uuid.Nil {
+		return errors.New("telegram update is already in progress")
 	}
+
+	workCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	err = h.handleClaimedUpdate(workCtx, update)
+	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer finishCancel()
+	return errors.Join(err, h.Dedup.Finish(finishCtx, update.UpdateID, lease, err == nil))
+}
+
+func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update) error {
+	log := loggerFrom(ctx, h.Log)
 
 	if actor, ok := updateActor(update); ok && update.PreCheckoutQuery == nil && (update.Message == nil || update.Message.SuccessfulPayment == nil) && !h.InboundLimiter.Allow(actor) {
 		log.Debug("inbound rate limit exceeded, dropping update", "userId", actor)
@@ -392,18 +402,7 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 		return nil
 	}
 
-	if err := h.dispatch(ctx, update); err != nil {
-		log.Error("telegram update processing failed", "error", err)
-		// Release the claim so Telegram can retry an unexpected handler failure. Expected
-		// validation and access errors already become a reply plus nil.
-		//
-		// Handlers should finish mutations before sending their final reply. A later failure
-		// can still replay an already-sent reply; full protection would require idempotent
-		// side effects in every handler.
-		_ = h.Dedup.Release(ctx, update.UpdateID)
-		return err
-	}
-	return nil
+	return h.dispatch(ctx, update)
 }
 
 func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
@@ -425,7 +424,7 @@ func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
 	}
 	if update.PollAnswer != nil {
 		a := update.PollAnswer
-		if err := h.Predictions.RecordVote(ctx, a.PollID, common.UserID{Value: a.User.ID}, a.OptionIDs, a.User.Username, a.User.DisplayName()); err != nil {
+		if err := h.Predictions.RecordTelegramVote(ctx, a.PollID, common.UserID{Value: a.User.ID}, a.OptionIDs, a.User.Username, a.User.DisplayName(), update.UpdateID); err != nil {
 			return err
 		}
 	}
@@ -583,105 +582,6 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 		}
 	}
 	return h.handleCommandError(ctx, settings, msg.MessageThreadID, text, cmdErr)
-}
-
-//nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
-func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) error {
-	if msg.From == nil {
-		return newValidationError("message.from is required")
-	}
-	if msg.Text == nil {
-		return nil
-	}
-
-	text := strings.TrimSpace(*msg.Text)
-	chatID := common.ChatID{Value: msg.Chat.ID}
-	userID := common.UserID{Value: msg.From.ID}
-	locale := h.resolveUserLocale(ctx, userID, msg.From)
-	h.markDMReachable(ctx, userID)
-
-	switch {
-	case strings.HasPrefix(text, "/start "):
-		if targetChatID, ok := parseAdminDeepLink(text); ok {
-			return h.openManagedChat(ctx, sendTarget(chatID, nil), userID, locale, targetChatID)
-		}
-		if statsChatID, ok := parseStatsDeepLink(text); ok {
-			return h.openGroupStatsInDM(ctx, sendTarget(chatID, nil), userID, locale, statsChatID)
-		}
-		if eventChatID, eventID, ok := parsePersonalStatsDeepLink(text); ok {
-			return h.openPersonalEventStats(ctx, sendTarget(chatID, nil), userID, locale, eventChatID, eventID)
-		}
-		if token, ok := parseInvitationDeepLink(text); ok {
-			return h.openInvitationAccept(ctx, sendTarget(chatID, nil), userID, locale, token)
-		}
-		return h.startLanding(ctx, sendTarget(chatID, nil), userID, locale)
-	case strings.HasPrefix(text, "/start"), strings.HasPrefix(text, "/menu"):
-		return h.startLanding(ctx, sendTarget(chatID, nil), userID, locale)
-	case strings.HasPrefix(text, "/stats"):
-		return h.privateResultsMenu(ctx, sendTarget(chatID, nil), userID, locale)
-	case text == "/settings":
-		return h.privateSettingsMenu(ctx, sendTarget(chatID, nil), userID, locale)
-	case strings.HasPrefix(text, "/bets"):
-		return h.renderPersonalBets(ctx, sendTarget(chatID, nil), userID, locale, "", nil, "", 0)
-	case strings.HasPrefix(text, "/team_match_admin"):
-		return h.handleCommandError(ctx, chat.Settings{ChatID: chatID, Locale: locale}, nil, text,
-			h.handleTeamMatchAdminCommand(ctx, chatID, userID, locale, strings.TrimSpace(strings.TrimPrefix(text, "/team_match_admin"))))
-	case strings.HasPrefix(text, "/team_matches"):
-		return h.teamMatchQueueMenu(ctx, sendTarget(chatID, nil), userID, locale, 0)
-	case strings.HasPrefix(text, "/paysupport"):
-		return h.sendText(ctx, chatID, h.Texts.Get("donation.support", locale), nil)
-	case strings.HasPrefix(text, "/provider_status"):
-		return h.providerStatusView(ctx, sendTarget(chatID, nil), userID, locale)
-	case strings.HasPrefix(text, "/help"):
-		back, err := h.personalRootBack(ctx, userID)
-		if err != nil {
-			return err
-		}
-		return h.helpView(ctx, sendTarget(chatID, nil), locale, back, true)
-	case !strings.HasPrefix(text, "/") && h.isSuggestion(msg, locale):
-		// Same reasoning as the rename reply below: user-scoped, so it
-		// must work in every DM rather than only with a managed-chat
-		// session open.
-		return h.handleCommandError(ctx, chat.Settings{ChatID: chatID, Locale: locale}, nil, text,
-			h.applySuggestionReply(ctx, msg, msg.From, locale, text))
-	case !strings.HasPrefix(text, "/") && isRenameReply(msg, locale, h.Texts):
-		// User-scoped, not chat-scoped — unlike the events-search reply
-		// below, this must work for every DM, not only someone with an
-		// active managed-chat session, so it's checked before that gate.
-		return h.handleCommandError(ctx, chat.Settings{ChatID: chatID, Locale: locale}, nil, text, h.applyNicknameReply(ctx, msg, userID, locale, text))
-	}
-
-	// Everything below operates on the chat the user's DM session
-	// (chat.Repository.DMSession) currently points at: the DM side of the
-	// group command surface handed off here by tryRedirectToDMAdmin
-	// (/events, /timezone), plus the "reply with a tournament name"
-	// continuation of the events:search button (see requestEventSearch).
-	// No active session falls through to the personal dashboard, same as
-	// any other free text.
-	settings, ok, err := h.currentManagedChat(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return h.privateStatsMenu(ctx, sendTarget(chatID, nil), userID, locale)
-	}
-	switch {
-	case !strings.HasPrefix(text, "/") && isEventSearchReply(msg, settings.Locale, h.Texts):
-		return h.handleCommandError(ctx, settings, nil, text, h.searchEvents(ctx, msg, settings, text))
-	case !strings.HasPrefix(text, "/") && isTargetSearchReply(msg, settings.Locale, h.Texts):
-		return h.handleCommandError(ctx, settings, nil, text, h.searchTargets(ctx, msg, settings, text))
-	case !strings.HasPrefix(text, "/") && isPlayerSearchReply(msg, settings.Locale, h.Texts):
-		return h.handleCommandError(ctx, settings, nil, text, h.searchPlayers(ctx, msg, settings, text))
-	case strings.HasPrefix(text, "/events"):
-		return h.handleCommandError(ctx, settings, nil, text, h.searchEvents(ctx, msg, settings, strings.TrimSpace(strings.TrimPrefix(text, "/events"))))
-	case strings.HasPrefix(text, "/timezone "):
-		return h.handleCommandError(ctx, settings, nil, text, h.changeTimezone(ctx, msg, settings, strings.TrimSpace(strings.TrimPrefix(text, "/timezone "))))
-	default:
-		// In a 1:1 chat, free-form text with no more specific meaning is most
-		// useful as a shortcut back to the personal dashboard instead of the
-		// old "groups only" dead end.
-		return h.privateStatsMenu(ctx, sendTarget(chatID, nil), userID, locale)
-	}
 }
 
 // isSuggestion reports whether this message answers the Ideas prompt,
