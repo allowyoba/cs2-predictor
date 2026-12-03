@@ -37,6 +37,7 @@ try {
         chats: [{ id: '-555', title: 'Test Chat', chat: 'Test Chat' }, { id: '-556', title: 'Other Chat', chat: 'Other Chat' }],
       } });
     }
+    if (routePath.endsWith('/results') && !url.searchParams.has('game')) return;
     if (routePath.endsWith('/history') && !url.searchParams.has('limit') && !failedHistory) {
       failedHistory = true;
       return route.fulfill({ status: 503 });
@@ -52,9 +53,17 @@ try {
   await page.goto('https://app.test/app/');
   await page.locator('#app[data-state="ready"]').waitFor();
   assert.ok(!requests.some((value) => /\/me\/(history|segments|settings|results)(?:\?|$)/.test(value) && !value.includes('limit=5')), requests.join('\n'));
+  const firstResults = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/results'));
+  await page.locator('[data-target="results"]').click();
+  const oldResults = await firstResults;
+  const abortedResults = page.waitForEvent('requestfailed', { predicate: (request) => request === oldResults });
+  const newResults = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/results') && new URL(response.url()).searchParams.get('game') === 'DOTA2');
   const dota = page.waitForResponse((response) => response.url().includes('/dashboard?game=DOTA2'));
   await page.locator('#gameRail button').filter({ hasText: 'Dota 2' }).click();
   await dota;
+  await abortedResults;
+  assert.equal((await newResults).status(), 200);
+  await page.locator('[data-target="dashboard"]').click();
   await page.locator('[data-go="schedule"]').click();
   await page.getByText('Alpha · Beta').waitFor();
   const download = page.waitForEvent('download');

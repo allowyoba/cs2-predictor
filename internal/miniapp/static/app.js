@@ -52,7 +52,7 @@
   }
 
   const params = new URLSearchParams(location.search);
-  const { fetchJSON, RequestError, UnauthenticatedError, ForbiddenError } = window.PredictorNetwork;
+  const { fetchJSON, cancelRequest, RequestError, UnauthenticatedError, ForbiddenError } = window.PredictorNetwork;
   /** Which crest set to ask for; mirrors the chat setting of the same name. */
   /**
    * logoSource is which crests this person asked for, as the dashboard
@@ -2064,10 +2064,22 @@
     await refresh();
   }
 
-  /** refresh reloads every screen under the current filter. */
+  let refreshRevision = 0;
+  /** Refresh invalidates requests from the previous filter before loading the new dashboard. */
   async function refresh() {
-    const key = scopeQuery(); const filters = document.querySelector('#filterBar'); filters?.setAttribute('aria-busy', 'true');
-    try { await loadDashboard(); } finally { if (scopeQuery() === key) filters?.removeAttribute('aria-busy'); }
+    const revision = ++refreshRevision;
+    for (const [key, version] of loadVersions) {
+      if (key === 'settings') continue;
+      loadVersions.set(key, version + 1);
+      cancelRequest(key);
+    }
+    const filters = document.querySelector('#filterBar');
+    filters?.setAttribute('aria-busy', 'true');
+    try {
+      await loadDashboard();
+    } finally {
+      if (revision === refreshRevision) filters?.removeAttribute('aria-busy');
+    }
   }
 
 

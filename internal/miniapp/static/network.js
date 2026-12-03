@@ -10,6 +10,10 @@
    * carry Telegram's signed launch data; there's no separate stored token.
    */
   const requestsInFlight = new Map();
+  function cancelRequest(requestKey) {
+    requestsInFlight.get(requestKey)?.abort();
+  }
+
   async function fetchJSON(path, { timeoutMs = 6000, signed = false, method = 'GET', body, requestKey, download = false } = {}) {
     const headers = { Accept: download ? 'text/calendar' : 'application/json' };
     if (signed) {
@@ -19,7 +23,7 @@
     }
     const controller = new AbortController();
     if (requestKey) {
-      requestsInFlight.get(requestKey)?.abort();
+      cancelRequest(requestKey);
       requestsInFlight.set(requestKey, controller);
     }
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -30,6 +34,7 @@
     }
     try {
       const response = await fetch(`${API_BASE}${path}`, options);
+      if (controller.signal.aborted) throw new DOMException('Request aborted', 'AbortError');
       if (signed && response.headers.get('Content-Language')) i18n.setLocale(response.headers.get('Content-Language'));
       if (response.status === 401) throw new UnauthenticatedError();
       if (response.status === 403) throw new ForbiddenError(await response.json().catch(() => ({})));
@@ -51,5 +56,5 @@
     }
   }
 
-  window.PredictorNetwork = { fetchJSON, RequestError, UnauthenticatedError, ForbiddenError };
+  window.PredictorNetwork = { fetchJSON, cancelRequest, RequestError, UnauthenticatedError, ForbiddenError };
 })();
