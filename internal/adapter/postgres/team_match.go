@@ -29,16 +29,25 @@ func (r *EnrichmentRepository) SaveSnapshot(ctx context.Context, ranked []enrich
 			continue
 		}
 		if _, err := ex.Exec(ctx, `
-			INSERT INTO ranking_snapshot(source, normalized_name, external_name, global_rank, points, updated_at)
-			VALUES ($1, $2, $3, $4, $5, now())
+			INSERT INTO ranking_snapshot(source, normalized_name, external_name, global_rank, points, updated_at, published_at)
+			VALUES ($1, $2, $3, $4, $5, now(), $6)
 			ON CONFLICT (source, normalized_name) DO UPDATE SET
 			  external_name = excluded.external_name, global_rank = excluded.global_rank,
-			  points = excluded.points, updated_at = now()`,
-			string(rt.Source), normalized, rt.Identity.Name, rt.GlobalRank, rt.Points); err != nil {
+			  points = excluded.points, updated_at = now(), published_at = excluded.published_at
+			  WHERE ranking_snapshot.published_at IS NULL
+			     OR excluded.published_at >= ranking_snapshot.published_at`,
+			string(rt.Source), normalized, rt.Identity.Name, rt.GlobalRank, rt.Points, snapshotPublishedAt(rt.PublishedAt)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func snapshotPublishedAt(published time.Time) *time.Time {
+	if published.IsZero() {
+		return nil
+	}
+	return &published
 }
 
 func (r *EnrichmentRepository) AllSnapshot(ctx context.Context, source enrichment.Source) ([]enrichment.RankedTeam, error) {

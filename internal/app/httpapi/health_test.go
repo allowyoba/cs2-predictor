@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -127,5 +129,29 @@ func TestNewRouter_RegistersAllExpectedRoutes(t *testing.T) {
 		if rec.Code == 404 {
 			t.Errorf("route %s not registered (404)", path)
 		}
+	}
+}
+
+type readinessSyncState struct {
+	enrichment.SyncStateRepository
+	state enrichment.SyncState
+}
+
+func (s readinessSyncState) State(context.Context, enrichment.Source) (*enrichment.SyncState, error) {
+	return &s.state, nil
+}
+
+func TestReadinessOmitsRawDependencyErrors(t *testing.T) {
+	st := readinessSyncState{state: enrichment.SyncState{
+		LastError:     "provider private diagnostic",
+		Channels:      []enrichment.RankingChannel{{Channel: "APIFY", LastError: "channel private diagnostic"}},
+		ActiveChannel: "APIFY",
+	}}
+	rec := httptest.NewRecorder()
+	readinessHandler(newTestGateway(t), fakePinger{err: errors.New("db private diagnostic")}, st,
+		[]enrichment.Source{enrichment.SourceHLTV})(rec, httptest.NewRequest(http.MethodGet, "/healthz/ready", nil))
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "private diagnostic") ||
+		!strings.Contains(rec.Body.String(), "APIFY") || st.state.Channels[0].LastError == "" {
+		t.Fatalf("unexpected readiness response: %d %s", rec.Code, rec.Body.String())
 	}
 }

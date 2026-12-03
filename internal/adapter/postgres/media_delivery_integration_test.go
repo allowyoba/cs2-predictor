@@ -71,7 +71,7 @@ func TestNormalizedMediaSettingsAndChannelState(t *testing.T) {
 	if err := channels.RecordRankingChannel(ctx, enrichment.SourceValveVRS, "APIFY", nil, "unavailable"); err != nil {
 		t.Fatal(err)
 	}
-	if err := channels.UseRankingChannel(ctx, enrichment.SourceValveVRS, "GITHUB"); err != nil {
+	if err := channels.UseRankingChannel(ctx, enrichment.SourceValveVRS, "GITHUB", &published); err != nil {
 		t.Fatal(err)
 	}
 	if err := channels.RecordSuccess(ctx, enrichment.SourceValveVRS); err != nil {
@@ -81,6 +81,31 @@ func TestNormalizedMediaSettingsAndChannelState(t *testing.T) {
 	if err != nil || len(state.Channels) != 2 || state.ActiveChannel != "GITHUB" || state.ConsecutiveFailures != 0 || state.Channels[0].Failures != 1 {
 		t.Fatalf("channel state lost: %+v %v", state, err)
 	}
+	older := published.Add(-24 * time.Hour)
+	if err := channels.RecordRankingChannel(ctx, enrichment.SourceValveVRS, "APIFY", &older, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := channels.UseRankingChannel(ctx, enrichment.SourceValveVRS, "APIFY", &older); err != nil {
+		t.Fatal(err)
+	}
+	state, err = channels.State(ctx, enrichment.SourceValveVRS)
+	if err != nil || state.ActiveChannel != "GITHUB" {
+		t.Fatalf("older channel displaced the active channel: %+v, %v", state, err)
+	}
+	for i, at := range []time.Time{published, older, {}} {
+		rank := 10 + i
+		if err := channels.SaveSnapshot(ctx, []enrichment.RankedTeam{{
+			Identity: enrichment.TeamIdentity{Name: "Fixture"}, Source: enrichment.SourceValveVRS,
+			GlobalRank: &rank, PublishedAt: at,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := channels.AllSnapshot(ctx, enrichment.SourceValveVRS)
+	if err != nil || len(snapshot) != 1 || snapshot[0].GlobalRank == nil || *snapshot[0].GlobalRank != 10 {
+		t.Fatalf("snapshot rank was overwritten by older or undated data: %+v, %v", snapshot, err)
+	}
+
 	if err := pg.NewRetentionRepository(pool).DeleteUnusedMedia(ctx); err != nil {
 		t.Fatal(err)
 	}
