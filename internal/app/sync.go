@@ -193,10 +193,17 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		// this batch from being processed too.
 		observedAfter := s.Clock.Now()
 		loaded, err := s.Gateway.Matches(ctx, activeEvents)
+		incomplete := incompleteMatchSnapshots(activeEvents, err)
+		if markErr := s.setMatchSnapshotsIncomplete(ctx, incomplete, true); markErr != nil {
+			return errors.Join(err, markErr)
+		}
 		observedCtx := context.WithValue(ctx, matchSnapshotStartKey{}, observedAfter)
 		report, processErr := s.applyMatchSnapshot(observedCtx, loaded, err)
 		if processErr != nil {
 			return processErr
+		}
+		if clearErr := s.clearCompleteMatchSnapshots(ctx, activeEvents, incomplete, report); clearErr != nil {
+			return errors.Join(err, clearErr)
 		}
 		// One combined operator ping for however many team-match requests
 		// this whole run created, not one per request — see
@@ -219,6 +226,43 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		s.Log.Info("global match snapshot synchronized", "events", len(activeEvents), "matches", len(loaded), "failed", report.failed)
 		return err
 	})
+}
+
+func incompleteMatchSnapshots(events []competition.Event, fetchErr error) []common.EventID {
+	if fetchErr == nil {
+		return nil
+	}
+	if partial, ok := errors.AsType[*competition.PartialMatchFetchError](fetchErr); ok {
+		return partial.FailedEventIDs
+	}
+	ids := make([]common.EventID, 0, len(events))
+	for _, event := range events {
+		ids = append(ids, event.ID)
+	}
+	return ids
+}
+
+func (s *CompetitionSynchronization) setMatchSnapshotsIncomplete(ctx context.Context, ids []common.EventID, incomplete bool) error {
+	if store, ok := s.Catalog.(interface {
+		SetMatchSnapshotIncomplete(context.Context, []common.EventID, bool) error
+	}); ok && len(ids) > 0 {
+		return store.SetMatchSnapshotIncomplete(ctx, ids, incomplete)
+	}
+	return nil
+}
+
+func (s *CompetitionSynchronization) clearCompleteMatchSnapshots(ctx context.Context, events []competition.Event, incomplete []common.EventID, report matchSyncReport) error {
+	blocked := make(map[common.EventID]bool, len(incomplete))
+	for _, id := range incomplete {
+		blocked[id] = true
+	}
+	var complete []common.EventID
+	for _, event := range events {
+		if _, failed := report.retries[event.ID]; !failed && !blocked[event.ID] {
+			complete = append(complete, event.ID)
+		}
+	}
+	return s.setMatchSnapshotsIncomplete(ctx, complete, false)
 }
 
 func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, matches []competition.Match, fetchErr error) (matchSyncReport, error) {

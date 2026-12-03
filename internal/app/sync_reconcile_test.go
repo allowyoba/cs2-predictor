@@ -18,8 +18,13 @@ import (
 // fakeSyncCatalog (no matches) or fakeCatalogForCompletion (no FindEvent).
 type reconcileCatalog struct {
 	fakeCatalogForCompletion
-	events    map[common.EventID]competition.Event
-	failEvent common.EventID
+	events     map[common.EventID]competition.Event
+	failEvent  common.EventID
+	incomplete bool
+}
+
+func (c *reconcileCatalog) MatchSnapshotIncomplete(context.Context, common.EventID) (bool, error) {
+	return c.incomplete, nil
 }
 
 func (c *reconcileCatalog) FindTeam(context.Context, common.TeamID) (*competition.Team, error) {
@@ -110,8 +115,17 @@ func TestReconcileEventCompletions_SecondRunIsANoOp(t *testing.T) {
 		Metrics: newTestMetrics(), Log: slog.Default(),
 	}
 
+	catalog.incomplete = true
+	sync.ReconcileEventCompletions(context.Background())
+	if len(outbox.enqueued) != 0 {
+		t.Fatal("incomplete match snapshot must block recap")
+	}
+	catalog.incomplete = false
 	sync.ReconcileEventCompletions(context.Background())
 	first := len(outbox.enqueued)
+	if first == 0 {
+		t.Fatal("completed match snapshot must release recap")
+	}
 	sync.ReconcileEventCompletions(context.Background())
 
 	if len(outbox.enqueued) != first {

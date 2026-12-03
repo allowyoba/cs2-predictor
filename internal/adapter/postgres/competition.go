@@ -596,6 +596,27 @@ func (r *CompetitionRepository) FindPlayableMatchesForEvents(ctx context.Context
 		values, []string{string(competition.MatchNotStarted), string(competition.MatchRunning)})
 }
 
+func (r *CompetitionRepository) SetMatchSnapshotIncomplete(ctx context.Context, ids []common.EventID, incomplete bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	values := make([]uuid.UUID, len(ids))
+	for i, id := range ids {
+		values[i] = id.Value
+	}
+	_, err := executor(ctx, r.pool).Exec(ctx, `
+		UPDATE tournament_event SET match_snapshot_incomplete=$2
+		WHERE id=ANY($1) AND match_snapshot_incomplete<>$2`, values, incomplete)
+	return err
+}
+
+func (r *CompetitionRepository) MatchSnapshotIncomplete(ctx context.Context, id common.EventID) (bool, error) {
+	var incomplete bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM tournament_event WHERE id=$1 AND match_snapshot_incomplete)`, id.Value).Scan(&incomplete)
+	return incomplete, err
+}
+
 // MatchSyncActivity reports live and near-term activity for events with relevant matches.
 func (r *CompetitionRepository) MatchSyncActivity(ctx context.Context, eventIDs []common.EventID, hotBefore time.Time) (map[common.EventID]bool, error) {
 	if len(eventIDs) == 0 {
@@ -606,10 +627,13 @@ func (r *CompetitionRepository) MatchSyncActivity(ctx context.Context, eventIDs 
 		values[i] = id.Value
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT event_id, bool_or(status='RUNNING' OR scheduled_at IS NULL OR scheduled_at <= $2)
-		FROM esport_match
-		WHERE event_id=ANY($1) AND status IN ('RUNNING','NOT_STARTED')
-		GROUP BY event_id`, values, hotBefore)
+		SELECT event_id, bool_or(hot)
+		FROM (
+			SELECT event_id, status='RUNNING' OR scheduled_at IS NULL OR scheduled_at <= $2 AS hot
+			FROM esport_match WHERE event_id=ANY($1) AND status IN ('RUNNING','NOT_STARTED')
+			UNION ALL
+			SELECT id, true FROM tournament_event WHERE id=ANY($1) AND match_snapshot_incomplete
+		) activity GROUP BY event_id`, values, hotBefore)
 	if err != nil {
 		return nil, err
 	}
