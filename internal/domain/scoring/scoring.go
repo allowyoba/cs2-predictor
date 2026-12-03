@@ -254,8 +254,8 @@ type Repository interface {
 	Leaderboard(ctx context.Context, chatID common.ChatID, period StatsPeriod) ([]UserStanding, error)
 	MedalCounts(ctx context.Context, chatID common.ChatID) (map[common.UserID]MedalCount, error)
 	AwardMedals(ctx context.Context, chatID common.ChatID, eventID common.EventID, standings []UserStanding, at time.Time) error
-	EventCompletionHash(ctx context.Context, chatID common.ChatID, eventID common.EventID) (string, bool, error)
-	MarkEventCompleted(ctx context.Context, chatID common.ChatID, eventID common.EventID, resultHash string, at time.Time) error
+	EventCompletion(ctx context.Context, chatID common.ChatID, eventID common.EventID) (EventCompletion, bool, error)
+	MarkEventCompleted(ctx context.Context, chatID common.ChatID, eventID common.EventID, result EventCompletion, at time.Time) error
 	// LockEventCompletion serializes concurrent event-completion attempts
 	// for the same (chatID, eventID) pair via a transaction-scoped
 	// database lock: it must be called as the very first statement inside
@@ -264,10 +264,15 @@ type Repository interface {
 	// committed or rolled back. Two different scheduled jobs
 	// (DiscoverEvents and SynchronizeMatches) can both reach event
 	// completion for the same event, guarded by different cluster locks —
-	// without this, both could pass the EventCompletionHash idempotency
+	// without this, both could pass the EventCompletion idempotency
 	// check before either commits, double-awarding medals and enqueuing
 	// two "event finished" notifications.
 	LockEventCompletion(ctx context.Context, chatID common.ChatID, eventID common.EventID) error
+}
+
+type EventCompletion struct {
+	ResultHash string
+	StatsHash  string
 }
 
 type SettlementResult struct {

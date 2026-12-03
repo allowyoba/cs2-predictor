@@ -214,10 +214,10 @@ func (s *dataScoring) MedalCounts(context.Context, common.ChatID) (map[common.Us
 func (s *dataScoring) AwardMedals(context.Context, common.ChatID, common.EventID, []scoring.UserStanding, time.Time) error {
 	return nil
 }
-func (s *dataScoring) EventCompletionHash(context.Context, common.ChatID, common.EventID) (string, bool, error) {
-	return "", false, nil
+func (s *dataScoring) EventCompletion(context.Context, common.ChatID, common.EventID) (scoring.EventCompletion, bool, error) {
+	return scoring.EventCompletion{}, false, nil
 }
-func (s *dataScoring) MarkEventCompleted(context.Context, common.ChatID, common.EventID, string, time.Time) error {
+func (s *dataScoring) MarkEventCompleted(context.Context, common.ChatID, common.EventID, scoring.EventCompletion, time.Time) error {
 	return nil
 }
 func (s *dataScoring) LockEventCompletion(context.Context, common.ChatID, common.EventID) error {

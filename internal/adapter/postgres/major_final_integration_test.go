@@ -181,6 +181,52 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		t.Fatalf("correction moved the medal to a different award date: %v, %v", awardedAt, err)
 	}
 
+	if err := pg.MigrateDownTo(ctx, sharedDSN, 114); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.Migrate(ctx, sharedDSN); err != nil {
+		t.Fatal(err)
+	}
+	if err := completion.Complete(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	before, ok, err := scores.EventCompletion(ctx, chatID, event.ID)
+	if err != nil || !ok || before.StatsHash == "" {
+		t.Fatalf("legacy completion was not upgraded: %+v, %v", before, err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM outbox_event WHERE aggregate_id=$1 AND event_type='telegram.event-finished'", event.ID.Value.String()).Scan(&recapCount); err != nil || recapCount != 2 {
+		t.Fatalf("legacy upgrade repeated a recap: %d, %v", recapCount, err)
+	}
+
+	if err := predictions.RemoveVote(ctx, pollIDs[0], player); err != nil {
+		t.Fatal(err)
+	}
+	if err := scores.ReplaceAwards(ctx, pollIDs[0], nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := scores.ReplaceAwards(ctx, pollIDs[1], []scoring.Award{{PollID: pollIDs[1], UserID: player, Points: 3, Kind: scoring.AwardExactScore, AwardedAt: now}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := completion.Complete(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, ok, err := scores.EventCompletion(ctx, chatID, event.ID)
+	if err != nil || !ok || after.ResultHash != before.ResultHash || after.StatsHash == before.StatsHash {
+		t.Fatalf("vote count change did not update only the stats digest: before=%+v after=%+v error=%v", before, after, err)
+	}
+	raw, err = outbox.EventRecap(ctx, event.ID, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &recap); err != nil || len(recap.Standings) != 1 || recap.Standings[0].Predictions != 3 || recap.Standings[0].Points != 8 {
+		t.Fatalf("vote count correction missing from recap: %+v, %v", recap.Standings, err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM outbox_event WHERE aggregate_id=$1 AND event_type='telegram.event-finished'", event.ID.Value.String()).Scan(&recapCount); err != nil || recapCount != 3 {
+		t.Fatalf("vote count correction should publish exactly once: %d, %v", recapCount, err)
+	}
+
 	for _, pollID := range pollIDs {
 		if err := predictions.RemoveVote(ctx, pollID, player); err != nil {
 			t.Fatal(err)
