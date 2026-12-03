@@ -523,7 +523,10 @@ func run() error {
 		// Off unless an owner for the emoji sets is configured.
 		runBackground("crest-emoji", cfg.WatchdogInterval, emojiSync.Dispatch)
 	}
-	defer backgroundJobs.Wait()
+	defer func() {
+		stop()
+		backgroundJobs.Wait()
+	}()
 
 	mux := httpapi.NewRouter(httpapi.RouterDeps{
 		Webhook: webhookHandler, Gateway: gateway, Registry: registry, Pool: pool,
@@ -548,12 +551,15 @@ func run() error {
 		ReadHeaderTimeout: 10 * time.Second, // guards against a slow/malicious client trickling headers (Slowloris)
 	}
 
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			log.Error("graceful shutdown failed", "error", err)
+			_ = server.Close()
 		}
 	}()
 
@@ -589,6 +595,7 @@ func run() error {
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}
+	<-shutdownDone
 	return nil
 }
 

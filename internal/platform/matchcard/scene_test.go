@@ -139,3 +139,28 @@ func TestCachedRenderDoesNotWaitForEncoder(t *testing.T) {
 		t.Fatalf("cached render blocked: %v", err)
 	}
 }
+
+func TestRendererEvictsOnlyOldestEntries(t *testing.T) {
+	r := NewRenderer()
+	for i := range 17 {
+		r.remember([32]byte{byte(i)}, Media{Data: []byte{1}})
+	}
+	if len(r.cache) != 16 || r.retainedBytes != 16 {
+		t.Fatalf("cache entries = %d, bytes = %d", len(r.cache), r.retainedBytes)
+	}
+	if _, ok := r.cache[[32]byte{0}]; ok {
+		t.Fatal("oldest entry was retained")
+	}
+	r.remember([32]byte{10}, Media{Data: []byte{1, 2}})
+	if len(r.cache) != 16 || r.retainedBytes != 17 {
+		t.Fatalf("replacement evicted another entry: entries = %d, bytes = %d", len(r.cache), r.retainedBytes)
+	}
+	r.remember([32]byte{17}, Media{Data: make([]byte, 24<<20)})
+	if len(r.cache) != 1 || r.retainedBytes != 24<<20 {
+		t.Fatalf("byte budget not enforced: entries = %d, bytes = %d", len(r.cache), r.retainedBytes)
+	}
+	r.remember([32]byte{18}, Media{Data: make([]byte, 24<<20+1)})
+	if _, ok := r.cache[[32]byte{17}]; !ok || len(r.cache) != 1 {
+		t.Fatal("oversized entry disturbed cache")
+	}
+}

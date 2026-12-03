@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+
+const playwright = process.env.MINIAPP_PLAYWRIGHT_PATH
+  ? pathToFileURL(process.env.MINIAPP_PLAYWRIGHT_PATH)
+  : 'playwright';
+const { chromium } = await import(playwright);
+const staticRoot = new URL('../internal/miniapp/static/', import.meta.url);
+
+const browser = await chromium.launch({ executablePath: process.env.MINIAPP_CHROMIUM });
+try {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  const requests = [];
+  let failedHistory = false;
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => { window.Telegram = { WebApp: { initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark' } }; });
+  await page.route('https://telegram.org/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
+  await page.route('https://app.test/**', async (route) => {
+    const url = new URL(route.request().url());
+    const routePath = url.pathname;
+    if (routePath.startsWith('/app/')) {
+      const file = routePath === '/app/' ? 'index.html' : routePath.slice('/app/'.length);
+      const contentType = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', svg: 'image/svg+xml' }[file.split('.').at(-1)];
+      return route.fulfill({ contentType, body: await readFile(new URL(file, staticRoot)) });
+    }
+    requests.push(routePath + url.search);
+    if (routePath.endsWith('/dashboard')) {
+      if (url.searchParams.get('chat') === '-555') return route.fulfill({status:403, json:{status:'PENDING'}});
+      return route.fulfill({ json: {
+        user: { display_name: 'Tester', locale: 'EN' },
+        summary: { predictions: 1, accuracy: 100, correct: 1, exact: 1, points: 2, tournaments: 1 },
+        form: { recent: [true], current_streak: 1, best_streak: 1 },
+        games: [{ game: 'CS2', predictions: 1, accuracy: 100 }, { game: 'DOTA2', predictions: 1, accuracy: 100 }],
+        chats: [{ id: '-555', title: 'Test Chat', chat: 'Test Chat' }, { id: '-556', title: 'Other Chat', chat: 'Other Chat' }],
+      } });
+    }
+    if (routePath.endsWith('/history') && !url.searchParams.has('limit') && !failedHistory) {
+      failedHistory = true;
+      return route.fulfill({ status: 503 });
+    }
+    if (routePath.endsWith('/schedule/ics')) return route.fulfill({contentType:'text/calendar', body:'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'});
+    if (routePath.endsWith('/schedule')) return route.fulfill({json:{entries:[{game:'CS2',event:'Cup',first_team:'Alpha',second_team:'Beta',starts_at:'2026-12-04T20:00:00Z'}]}});
+    if (routePath.endsWith('/playoffs')) return route.fulfill({ json: { entries: [
+      { stage: 'Semifinal', event: 'Cup', first_team: 'Alpha', second_team: 'Beta', predicted: '2:0', actual: '2:0', points: 2 },
+    ] } });
+    if (routePath.endsWith('/year-awards')) return route.fulfill({ json: [] });
+    return route.fulfill({ json: { entries: [], chats: [], awards: [], teams: [], games: [] } });
+  });
+  await page.goto('https://app.test/app/');
+  await page.locator('#app[data-state="ready"]').waitFor();
+  assert.ok(!requests.some((value) => /\/me\/(history|segments|settings|results)(?:\?|$)/.test(value) && !value.includes('limit=5')), requests.join('\n'));
+  const dota = page.waitForResponse((response) => response.url().includes('/dashboard?game=DOTA2'));
+  await page.locator('#gameRail button').filter({ hasText: 'Dota 2' }).click();
+  await dota;
+  await page.locator('[data-go="schedule"]').click();
+  await page.getByText('Alpha · Beta').waitFor();
+  const download = page.waitForEvent('download');
+  await page.locator('#exportSchedule').click();
+  assert.equal((await download).suggestedFilename(), 'cs2-predictor.ics');
+  await page.locator('[data-target="results"]').click();
+  await page.locator('[data-go="playoffs"]').click();
+  await page.getByText('Semifinal').waitFor();
+  await page.locator('[data-target="results"]').click();
+  await page.locator('section[data-screen="results"] [data-go="history"]').click();
+  const retry = page.locator('#historyFeed button');
+  await retry.click();
+  await page.waitForFunction(() => !document.querySelector('#historyFeed button'));
+  const scopedChat = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/dashboard') && url.searchParams.get('chat') === '-556';
+  });
+  await page.locator('#chatRail button').filter({ hasText: 'Other Chat' }).click();
+  assert.equal((await scopedChat).status(), 200);
+  await page.locator('#chatRail button').filter({hasText:'Test Chat'}).click();
+  await page.locator('#accessNotice').waitFor({state:'visible'});
+  assert.deepEqual(errors, []);
+  console.log('Mini App browser smoke passed');
+} finally {
+  await browser.close();
+}

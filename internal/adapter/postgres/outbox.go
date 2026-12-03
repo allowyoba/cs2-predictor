@@ -152,3 +152,35 @@ func (o *Outbox) discardInactiveChats(ctx context.Context) error {
  AND o.event_type IN ('telegram.ai-forecast','telegram.poll-gif','telegram.poll-stream','telegram.poll-pin','telegram.poll-unpin','telegram.match-result','telegram.event-finished','telegram.monthly-digest','telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed','telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone')`)
 	return err
 }
+
+func (o *Outbox) MatchDelivery(ctx context.Context, chatID common.ChatID, matchID common.MatchID) ([]common.MatchDelivery, error) {
+	rows, err := executor(ctx, o.pool).Query(ctx, `
+		SELECT p.status, p.telegram_message_id IS NOT NULL, m.scheduled_at, p.closes_at,
+		       err.next_attempt, COALESCE(err.last_error, ''), err.last_error IS NOT NULL
+		FROM match_poll p
+		JOIN esport_match m ON m.id=p.match_id
+		LEFT JOIN LATERAL (
+		  SELECT last_error,
+		         CASE WHEN published_at IS NULL AND discarded_at IS NULL AND attempts < $3 THEN next_attempt_at END AS next_attempt
+		  FROM outbox_event
+		  WHERE aggregate_type='MATCH_POLL' AND aggregate_id=p.id::text
+		    AND COALESCE(payload->>'chatId', payload->>'chat_id')=p.chat_id::text
+		    AND last_error IS NOT NULL AND COALESCE(payload->>'userId', payload->>'user_id') IS NULL
+		  ORDER BY occurred_at DESC, id LIMIT 1
+		) err ON true
+		WHERE p.chat_id=$1 AND p.match_id=$2
+		ORDER BY p.closes_at DESC, p.id LIMIT 5`, chatID.Value, matchID.Value, common.OutboxMaxAttempts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []common.MatchDelivery
+	for rows.Next() {
+		var poll common.MatchDelivery
+		if err := rows.Scan(&poll.Status, &poll.Published, &poll.ScheduledAt, &poll.ClosesAt, &poll.RetryAt, &poll.LastError, &poll.Failed); err != nil {
+			return nil, err
+		}
+		out = append(out, poll)
+	}
+	return out, rows.Err()
+}

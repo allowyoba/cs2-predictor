@@ -145,4 +145,87 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	if err != nil || len(votes) != 1 || votes[0].UserID != voter || votes[0].OptionIndex != 0 {
 		t.Fatalf("votes at actual start: %+v, %v", votes, err)
 	}
+
+	semis, final := "Semifinal", "Grand Final"
+	match.Stage = &semis
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	finalAt := deadline.Add(time.Hour)
+	if _, err := catalog.SaveMatch(ctx, competition.Match{
+		ID: common.NewMatchID(), EventID: event.ID, ExternalID: "final-74815", Stage: &final,
+		ScheduledAt: &finalAt, Status: competition.MatchNotStarted, Format: format,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stat := pg.NewScoringRepository(pool)
+	if got, err := stat.PersonalPlayoffs(ctx, voter, competition.GameCS2, &poll.ChatID); err != nil ||
+		len(got) != 2 || got[0].Stage != semis || got[0].Predicted == nil || got[1].Stage != final {
+		t.Fatalf("playoff rounds: %+v, %v", got, err)
+	}
+	if streak, err := stat.PersonalBestStreak(ctx, voter, competition.GameCS2, &poll.ChatID); err != nil || streak != 0 {
+		t.Fatalf("best streak with no settled votes = %d, %v", streak, err)
+	}
+
+	service := prediction.NewService(polls, nil, common.FixedClock(now))
+	for _, update := range []struct {
+		id      int64
+		options []int
+	}{
+		{10, []int{0}}, {12, []int{1}}, {11, []int{0}}, {13, nil}, {12, []int{1}},
+	} {
+		if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, update.options, nil, "Voter", update.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	votes, err = polls.Votes(ctx, poll.ID)
+	if err != nil || len(votes) != 0 {
+		t.Fatalf("out-of-order event restored a withdrawn vote: %+v, %v", votes, err)
+	}
+}
+
+func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	catalog := pg.NewCompetitionRepository(pool)
+	chats := pg.NewChatRepository(pool)
+	scoringRepo := pg.NewScoringRepository(pool)
+	user := common.UserID{Value: 478}
+	other := common.UserID{Value: 479}
+	for _, id := range []common.UserID{user, other} {
+		if _, err := chats.Save(ctx, chat.Settings{
+			ChatID: common.ChatID{Value: id.Value}, Locale: common.LocaleEN, Timezone: "UTC", Active: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO chat_enabled_game(chat_id,game_id)
+			SELECT $1,id FROM game WHERE code='CS2' ON CONFLICT DO NOTHING`, id.Value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	event, err := catalog.SaveEvent(ctx, competition.Event{
+		ID: common.NewEventID(), ExternalID: "schedule-fixture", Name: "Cup",
+		Game: competition.GameCS2, Provider: "PANDASCORE", Status: competition.EventRunning,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO event_subscription(chat_id,event_id,subscribed_at) VALUES ($1,$2,now())", user.Value, event.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	starts := now.Add(time.Hour)
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	match, err := catalog.SaveMatch(ctx, competition.Match{
+		ID: common.NewMatchID(), EventID: event.ID, ExternalID: "schedule-match",
+		ScheduledAt: &starts, Status: competition.MatchNotStarted, Format: format,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: user.Value}, competition.GameCS2, now); err != nil || len(got) != 1 || got[0].MatchID != match.ID {
+		t.Fatalf("personal schedule = %+v, %v", got, err)
+	}
+	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: other.Value}, competition.GameCS2, now); err != nil || len(got) != 0 {
+		t.Fatalf("another user's schedule = %+v, %v", got, err)
+	}
 }

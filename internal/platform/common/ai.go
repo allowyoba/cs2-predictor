@@ -1,5 +1,7 @@
 package common
 
+import "time"
+
 // AIComparison uses only settled matches predicted by both participants.
 type AIComparison struct {
 	Delta       int `json:"delta"`
@@ -10,13 +12,14 @@ type AIComparison struct {
 	Predictions int `json:"predictions"`
 }
 type AIForecast struct {
-	Confidence *int     `json:"confidence,omitempty"`
-	ReasonEN   string   `json:"reason_en,omitempty"`
-	Facts      []string `json:"facts,omitempty"`
-	Missing    []string `json:"missing,omitempty"`
-	Model      string   `json:"model"`
-	Score      string   `json:"score"`
-	Reason     string   `json:"reason"`
+	PredictedAt *time.Time `json:"predicted_at,omitempty"`
+	Confidence  *int       `json:"confidence,omitempty"`
+	ReasonEN    string     `json:"reason_en,omitempty"`
+	Facts       []string   `json:"facts,omitempty"`
+	Missing     []string   `json:"missing,omitempty"`
+	Model       string     `json:"model"`
+	Score       string     `json:"score"`
+	Reason      string     `json:"reason"`
 }
 
 // AIStandings keeps the benchmark outside the human leaderboard.
@@ -44,7 +47,14 @@ type AIConfidenceBin struct {
 	Count int `json:"count"`
 	Exact int `json:"exact"`
 }
+type AIQualityHorizon struct {
+	Window string `json:"window"`
+	Count  int    `json:"count"`
+	Exact  int    `json:"exact"`
+}
+
 type AIQuality struct {
-	Groups     []AIQualityGroup  `json:"groups"`
-	Confidence []AIConfidenceBin `json:"confidence"`
+	Horizons   []AIQualityHorizon `json:"horizons"`
+	Groups     []AIQualityGroup   `json:"groups"`
+	Confidence []AIConfidenceBin  `json:"confidence"`
 }

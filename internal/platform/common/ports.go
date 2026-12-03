@@ -13,11 +13,10 @@ type ClusterLock interface {
 	Execute(ctx context.Context, name string, action func(ctx context.Context) error) (acquired bool, err error)
 }
 
-// UpdateDeduplicator atomically claims Telegram update IDs. Release a failed claim
-// so Telegram can retry the handler.
+// UpdateDeduplicator tracks in-flight and completed Telegram updates.
 type UpdateDeduplicator interface {
-	Claim(ctx context.Context, updateID int64) (bool, error)
-	Release(ctx context.Context, updateID int64) error
+	Begin(ctx context.Context, updateID int64) (lease uuid.UUID, completed bool, err error)
+	Finish(ctx context.Context, updateID int64, lease uuid.UUID, success bool) error
 }
 
 // OutboxMessage is a row in the transactional outbox.
@@ -628,4 +627,15 @@ func (e *DiscardedError) Error() string { return e.Reason }
 
 type OutboxDiscarder interface {
 	Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time, reason string) error
+}
+
+// MatchDelivery is a chat-scoped snapshot of one poll and its latest failure.
+type MatchDelivery struct {
+	Status      string
+	Published   bool
+	Failed      bool
+	ScheduledAt *time.Time
+	ClosesAt    time.Time
+	RetryAt     *time.Time
+	LastError   string
 }

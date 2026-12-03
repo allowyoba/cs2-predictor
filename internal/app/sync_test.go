@@ -54,8 +54,14 @@ func (f *fakeSyncCatalog) FindEvent(_ context.Context, id common.EventID) (*comp
 	}
 	return nil, nil
 }
-func (f *fakeSyncCatalog) FindEvents(context.Context, []common.EventID) ([]competition.Event, error) {
-	return nil, nil
+func (f *fakeSyncCatalog) FindEvents(_ context.Context, ids []common.EventID) ([]competition.Event, error) {
+	var events []competition.Event
+	for i := len(ids) - 1; i >= 0; i-- {
+		if event, ok := f.events[ids[i]]; ok {
+			events = append(events, event)
+		}
+	}
+	return events, nil
 }
 func (f *fakeSyncCatalog) FindMatch(_ context.Context, id common.MatchID) (*competition.Match, error) {
 	if m, ok := f.matches[id]; ok {
@@ -673,5 +679,17 @@ func TestMatchBatchStopsAfterCancellation(t *testing.T) {
 	}
 	if len(catalog.matches) != 0 {
 		t.Fatal("canceled batch saved a match")
+	}
+}
+
+func TestLoadSyncEventsPreservesOrderAndSkipsMissing(t *testing.T) {
+	catalog := newFakeSyncCatalog()
+	first, second := common.NewEventID(), common.NewEventID()
+	catalog.events[first] = competition.Event{ID: first}
+	catalog.events[second] = competition.Event{ID: second}
+	syncer := CompetitionSynchronization{Catalog: catalog}
+	got, err := syncer.loadSyncEvents(context.Background(), []common.EventID{first, common.NewEventID(), second, first})
+	if err != nil || len(got) != 2 || got[0].ID != first || got[1].ID != second {
+		t.Fatalf("loaded events = %+v, %v", got, err)
 	}
 }

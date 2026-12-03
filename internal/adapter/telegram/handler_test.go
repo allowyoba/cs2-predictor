@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
@@ -24,14 +26,19 @@ import (
 type fakeDedup struct{ claimed map[int64]bool }
 
 func newFakeDedup() *fakeDedup { return &fakeDedup{claimed: map[int64]bool{}} }
-func (d *fakeDedup) Claim(_ context.Context, id int64) (bool, error) {
+func (d *fakeDedup) Begin(_ context.Context, id int64) (uuid.UUID, bool, error) {
 	if d.claimed[id] {
-		return false, nil
+		return uuid.Nil, true, nil
 	}
 	d.claimed[id] = true
-	return true, nil
+	return uuid.New(), false, nil
 }
-func (d *fakeDedup) Release(_ context.Context, id int64) error { delete(d.claimed, id); return nil }
+func (d *fakeDedup) Finish(_ context.Context, id int64, _ uuid.UUID, success bool) error {
+	if !success {
+		delete(d.claimed, id)
+	}
+	return nil
+}
 
 type fakeChats struct {
 	settings      map[int64]chat.Settings
@@ -471,6 +478,17 @@ func TestWebhook_RejectsMissingOrWrongSecret(t *testing.T) {
 	webhook.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusUnauthorized {
 		t.Fatalf("wrong secret: status = %d, want 401", rec2.Code)
+	}
+}
+
+func TestWebhookRejectsOversizedUpdate(t *testing.T) {
+	webhook := NewWebhookHandler(Config{WebhookSecret: "secret"}, nil)
+	req := httptest.NewRequest(http.MethodPost, "/telegram/webhook", strings.NewReader(strings.Repeat("x", 1<<20+1)))
+	req.Header.Set("X-Telegram-Bot-Api-Secret-Token", "secret")
+	rec := httptest.NewRecorder()
+	webhook.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized update status = %d", rec.Code)
 	}
 }
 

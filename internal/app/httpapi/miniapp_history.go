@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
@@ -25,6 +26,10 @@ type MiniAppHistory interface {
 	UserBets(ctx context.Context, userID common.UserID, chatID *common.ChatID, limit int) ([]scoring.UserBet, error)
 }
 
+type scopedMiniAppBets interface {
+	ScopedUserBets(context.Context, common.UserID, *common.ChatID, competition.GameCode, string, int) ([]scoring.UserBet, error)
+}
+
 // historyEntryDTO is one row as the app renders it.
 type historyEntryDTO struct {
 	PlayedAt time.Time `json:"played_at"`
@@ -32,14 +37,16 @@ type historyEntryDTO struct {
 	Event    string    `json:"event"`
 	// Tier is the tournament's own tier, so a Major and a qualifier don't
 	// read as the same row.
-	Tier      string `json:"tier,omitempty"`
-	Chat      string `json:"chat"`
-	First     string `json:"first_team"`
-	Second    string `json:"second_team"`
-	Predicted string `json:"predicted"`
-	Actual    string `json:"actual"`
-	Correct   bool   `json:"correct"`
-	Points    int    `json:"points"`
+	Tier         string `json:"tier,omitempty"`
+	Chat         string `json:"chat"`
+	First        string `json:"first_team"`
+	Second       string `json:"second_team"`
+	Predicted    string `json:"predicted"`
+	Actual       string `json:"actual"`
+	Correct      bool   `json:"correct"`
+	Points       int    `json:"points"`
+	AwardKind    string `json:"award_kind"`
+	Recalculated bool   `json:"recalculated"`
 	// Chats is how many chats this same prediction was made in. Somebody
 	// in two groups following the same tournament predicts the same match
 	// twice, and two identical rows in a feed read as a bug — so they
@@ -57,11 +64,6 @@ type historyDTO struct {
 const miniappHistoryLimit = 100
 
 // historyHandler serves GET /api/miniapp/v1/me/history.
-//
-// Filtering happens here rather than in SQL because the underlying read is
-// already capped and already sorted: narrowing 300 rows in memory costs
-// nothing, while a filtered query per combination would multiply the
-// indexes this table needs for a screen somebody scrolls twice.
 func historyHandler(deps MiniAppDeps, history MiniAppHistory) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		if history == nil {
@@ -73,7 +75,12 @@ func historyHandler(deps MiniAppDeps, history MiniAppHistory) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		bets, err := history.UserBets(r.Context(), user.ID, nil, scoring.UserBetsMaxRows)
+		var bets []scoring.UserBet
+		if repo, ok := history.(scopedMiniAppBets); ok {
+			bets, err = repo.ScopedUserBets(r.Context(), user.ID, filter.scope.ChatID, filter.scope.Game, filter.result, scoring.UserBetsMaxRows)
+		} else {
+			bets, err = history.UserBets(r.Context(), user.ID, filter.scope.ChatID, scoring.UserBetsMaxRows)
+		}
 		if err != nil {
 			miniAppError(w, deps.Log, "history unavailable", err)
 			return
@@ -117,10 +124,7 @@ func parseHistoryFilter(r *http.Request) (historyFilter, error) {
 	return filter, nil
 }
 
-// buildHistory narrows and renders. In memory rather than in SQL because
-// the read is already capped and sorted: filtering 300 rows costs nothing,
-// while a query per combination would multiply the indexes this table
-// needs for a screen somebody scrolls twice.
+// buildHistory renders the filtered bets and collapses identical predictions across chats.
 func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 	body := historyDTO{Entries: make([]historyEntryDTO, 0, min(filter.limit, len(bets)))}
 	// The same match predicted in two chats is one prediction as far as
@@ -141,6 +145,10 @@ func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 		if at, ok := seen[key]; ok {
 			body.Entries[at].Chats++
 			body.Entries[at].Points += bet.Points
+			body.Entries[at].Recalculated = body.Entries[at].Recalculated || bet.Recalculated
+			if body.Entries[at].AwardKind != bet.AwardKind {
+				body.Entries[at].AwardKind = ""
+			}
 			continue
 		}
 		if len(body.Entries) == filter.limit {
@@ -151,7 +159,7 @@ func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 			PlayedAt: bet.PlayedAt, Game: string(bet.Game), Event: bet.EventName, Tier: bet.EventTier, Chat: bet.ChatTitle,
 			First: bet.FirstTeamName, Second: bet.SecondTeamName,
 			Predicted: bet.PredictedScore.String(), Actual: bet.ActualScore.String(),
-			Correct: bet.Correct, Points: bet.Points, Chats: 1,
+			Correct: bet.Correct, Points: bet.Points, Chats: 1, AwardKind: bet.AwardKind, Recalculated: bet.Recalculated,
 		})
 	}
 	body.Count = len(body.Entries)
