@@ -662,8 +662,8 @@ func TestMatchBatchChecksCompletionOncePerTournament(t *testing.T) {
 		matches = append(matches, competition.Match{ID: common.NewMatchID(), EventID: event.ID, Status: competition.MatchFinished})
 	}
 	syncer := &CompetitionSynchronization{Catalog: catalog, Predictions: prediction.NewService(&memPolls{}, &recordingGateway{}, common.SystemUTCClock()), Settlement: &ResultSettlementService{}, EventCompletion: &EventCompletionService{catalog: catalog}, Log: slog.Default()}
-	if failed, err := syncer.processMatches(context.Background(), matches); err != nil || failed != 0 {
-		t.Fatalf("failed=%d err=%v", failed, err)
+	if report, err := syncer.processMatches(context.Background(), matches); err != nil || report.failed != 0 {
+		t.Fatalf("failed=%d err=%v", report.failed, err)
 	}
 	if catalog.completionReads != 1 {
 		t.Fatalf("completion reads=%d", catalog.completionReads)
