@@ -365,6 +365,10 @@ func (h *UpdateHandler) resolveUserLocale(ctx context.Context, userID common.Use
 }
 
 func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
+	var receivedAt time.Time
+	if update.PollAnswer != nil {
+		receivedAt = h.Clock.Now()
+	}
 	log := h.Log.With("telegramUpdateId", update.UpdateID)
 	ctx = withLogger(ctx, log)
 
@@ -378,13 +382,13 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 
 	workCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	err = h.handleClaimedUpdate(workCtx, update)
+	err = h.handleClaimedUpdate(workCtx, update, receivedAt)
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer finishCancel()
 	return errors.Join(err, h.Dedup.Finish(finishCtx, update.UpdateID, lease, err == nil))
 }
 
-func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update) error {
+func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update, receivedAt time.Time) error {
 	log := loggerFrom(ctx, h.Log)
 
 	if actor, ok := updateActor(update); ok && update.PreCheckoutQuery == nil && (update.Message == nil || update.Message.SuccessfulPayment == nil) && !h.InboundLimiter.Allow(actor) {
@@ -402,10 +406,10 @@ func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update) 
 		return nil
 	}
 
-	return h.dispatch(ctx, update)
+	return h.dispatch(ctx, update, receivedAt)
 }
 
-func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
+func (h *UpdateHandler) dispatch(ctx context.Context, update Update, receivedAt time.Time) error {
 	if update.WidgetQuery != nil {
 		return h.widgetQuery(ctx, update.WidgetQuery)
 	}
@@ -423,7 +427,7 @@ func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
 		return h.donationPaid(ctx, update.Message)
 	}
 	if update.PollAnswer != nil {
-		if err := h.recordPollAnswer(ctx, update.UpdateID, update.PollAnswer); err != nil {
+		if err := h.recordPollAnswer(ctx, update.UpdateID, update.PollAnswer, receivedAt); err != nil {
 			return err
 		}
 	}
@@ -942,12 +946,12 @@ func (h *UpdateHandler) sendTextWithKeyboard(ctx context.Context, chatID common.
 	return h.send(ctx, chatID, text, &keyboard, topicID)
 }
 
-func (h *UpdateHandler) recordPollAnswer(ctx context.Context, updateID int64, answer *PollAnswer) error {
+func (h *UpdateHandler) recordPollAnswer(ctx context.Context, updateID int64, answer *PollAnswer, receivedAt time.Time) error {
 	if answer.User.ID <= 0 {
 		return nil
 	}
 	return h.Predictions.RecordTelegramVote(ctx, answer.PollID, common.UserID{Value: answer.User.ID},
-		answer.OptionIDs, answer.User.Username, answer.User.DisplayName(), updateID)
+		answer.OptionIDs, answer.User.Username, answer.User.DisplayName(), updateID, receivedAt)
 }
 
 func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) error {

@@ -189,7 +189,7 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	}{
 		{10, []int{0}}, {12, []int{1}}, {11, []int{0}}, {13, nil}, {12, []int{1}},
 	} {
-		if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, update.options, nil, "Voter", update.id); err != nil {
+		if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, update.options, nil, "Voter", update.id, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -201,13 +201,26 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 		SET observed_at=now()-interval '8 days' WHERE poll_id=$1 AND user_id=$2`, poll.ID.Value, voter.Value); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{1}, nil, "Voter", 1); err != nil {
+	if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{1}, nil, "Voter", 1, now); err != nil {
 		t.Fatal(err)
 	}
 	votes, err = polls.Votes(ctx, poll.ID)
 	if err != nil || len(votes) != 1 || votes[0].OptionIndex != 1 {
 		t.Fatalf("new sequence vote = %+v, %v", votes, err)
 	}
+	afterCutoff := prediction.NewService(polls, nil, common.FixedClock(deadline.Add(time.Second)))
+	arrival := deadline.Add(-time.Millisecond)
+	if err := afterCutoff.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{0}, nil, "Voter", 2, arrival); err != nil {
+		t.Fatal(err)
+	}
+	if err := afterCutoff.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{1}, nil, "Voter", 3, deadline); err != nil {
+		t.Fatal(err)
+	}
+	votes, err = polls.Votes(ctx, poll.ID)
+	if err != nil || len(votes) != 1 || votes[0].OptionIndex != 0 || !votes[0].VotedAt.Equal(arrival) {
+		t.Fatalf("vote arrival did not govern the cutoff: %+v, %v", votes, err)
+	}
+
 	newDeadline := deadline.Add(time.Minute)
 	nextCheckAt := newDeadline.Add(-15 * time.Second)
 	if _, err := pool.Exec(ctx, "UPDATE match_poll SET closes_at=$2 WHERE match_id=$1", match.ID.Value, newDeadline); err != nil {

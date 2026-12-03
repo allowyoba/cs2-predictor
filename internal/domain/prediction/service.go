@@ -230,18 +230,18 @@ func retryMatches(p Poll, m competition.Match) bool {
 // Both "poll not found" and "poll not open / already past closesAt" are
 // silent no-ops.
 func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string) (resultErr error) {
-	return s.recordVote(ctx, telegramPollID, userID, optionIDs, username, displayName, nil)
+	return s.recordVote(ctx, telegramPollID, userID, optionIDs, username, displayName, s.clock.Now(), nil)
 }
 
-func (s *Service) RecordTelegramVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string, updateID int64) error {
-	return s.recordVote(ctx, telegramPollID, userID, optionIDs, username, displayName, &updateID)
+func (s *Service) RecordTelegramVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string, updateID int64, receivedAt time.Time) error {
+	return s.recordVote(ctx, telegramPollID, userID, optionIDs, username, displayName, receivedAt, &updateID)
 }
 
 type telegramVoteOrderRepository interface {
 	AcceptTelegramVote(context.Context, common.PollID, common.UserID, int64) (bool, error)
 }
 
-func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string, updateID *int64) (resultErr error) {
+func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string, receivedAt time.Time, updateID *int64) (resultErr error) {
 	start := time.Now()
 	result := "accepted"
 	defer func() {
@@ -254,7 +254,6 @@ func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID 
 		}
 		s.observe("vote", result, start, count)
 	}()
-	receivedAt := s.clock.Now()
 	poll, err := s.repo.FindByTelegramPollID(ctx, telegramPollID)
 	if err != nil {
 		return err
@@ -286,7 +285,7 @@ func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID 
 		if err := s.applyEarlyVotes(ctx, poll); err != nil {
 			return err
 		}
-		return s.applyOpenVote(ctx, poll, userID, optionIDs, username, displayName, s.clock.Now(), &result, updateID)
+		return s.applyOpenVote(ctx, poll, userID, optionIDs, username, displayName, receivedAt, &result, updateID)
 	})
 }
 
