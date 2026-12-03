@@ -182,6 +182,17 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	if err != nil || len(votes) != 0 {
 		t.Fatalf("out-of-order event restored a withdrawn vote: %+v, %v", votes, err)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE telegram_vote_watermark
+		SET observed_at=now()-interval '8 days' WHERE poll_id=$1 AND user_id=$2`, poll.ID.Value, voter.Value); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{1}, nil, "Voter", 1); err != nil {
+		t.Fatal(err)
+	}
+	votes, err = polls.Votes(ctx, poll.ID)
+	if err != nil || len(votes) != 1 || votes[0].OptionIndex != 1 {
+		t.Fatalf("new sequence vote = %+v, %v", votes, err)
+	}
 }
 
 func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {

@@ -331,11 +331,14 @@ func (r *PredictionRepository) Votes(ctx context.Context, pollID common.PollID) 
 	return out, rows.Err()
 }
 
+// A lower ID can restart voting once older deliveries can no longer be replayed by Telegram.
 func (r *PredictionRepository) AcceptTelegramVote(ctx context.Context, pollID common.PollID, userID common.UserID, updateID int64) (bool, error) {
 	return claimOnce(ctx, executor(ctx, r.pool), `
 		INSERT INTO telegram_vote_watermark(poll_id, user_id, update_id) VALUES ($1, $2, $3)
 		ON CONFLICT (poll_id, user_id) DO UPDATE SET update_id=excluded.update_id
-		WHERE telegram_vote_watermark.update_id < excluded.update_id`, pollID.Value, userID.Value, updateID)
+		WHERE telegram_vote_watermark.update_id < excluded.update_id
+		   OR (telegram_vote_watermark.update_id > excluded.update_id
+		       AND telegram_vote_watermark.observed_at <= now() - interval '48 hours')`, pollID.Value, userID.Value, updateID)
 }
 
 func (r *PredictionRepository) SaveVote(ctx context.Context, v prediction.Vote) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/enrichment"
@@ -41,7 +42,7 @@ func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, en
 	return func(w http.ResponseWriter, r *http.Request) {
 		status, details := gateway.Health()
 		components := map[string]any{
-			"competitionProviders": map[string]any{"status": string(status), "details": details},
+			"competitionProviders": map[string]any{"status": string(status), "details": map[string]any{"configured": details["configured"], "lastSuccess": details["lastSuccess"]}},
 		}
 
 		overall := "UP"
@@ -55,7 +56,6 @@ func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, en
 			if err := pool.Ping(r.Context()); err != nil {
 				dbStatus = "DOWN"
 				overall = "DOWN"
-				dbDetails["error"] = err.Error()
 			}
 			components["database"] = map[string]any{"status": dbStatus, "details": dbDetails}
 		}
@@ -65,7 +65,7 @@ func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, en
 			for _, source := range enrichmentSources {
 				st, err := enrichmentState.State(r.Context(), source)
 				if err != nil {
-					enrichmentComponents[string(source)] = map[string]any{"status": "UNKNOWN", "details": map[string]any{"error": err.Error()}}
+					enrichmentComponents[string(source)] = map[string]any{"status": "UNKNOWN", "details": map[string]any{}}
 					continue
 				}
 				sourceStatus := "UP"
@@ -75,11 +75,15 @@ func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, en
 				if st.ConsecutiveFailures > 0 {
 					sourceStatus = "DOWN"
 				}
+				channels := slices.Clone(st.Channels)
+				for i := range channels {
+					channels[i].LastError = ""
+				}
 				enrichmentComponents[string(source)] = map[string]any{"status": sourceStatus, "details": map[string]any{
-					"lastSuccessAt": st.LastSuccessAt,
-					"channels":      st.Channels, "activeChannel": st.ActiveChannel,
+					"lastSuccessAt":      st.LastSuccessAt,
+					"appliedPublishedAt": st.AppliedPublishedAt,
+					"channels":           channels, "activeChannel": st.ActiveChannel,
 					"lastErrorAt":         st.LastErrorAt,
-					"lastError":           st.LastError,
 					"consecutiveFailures": st.ConsecutiveFailures,
 				}}
 			}
