@@ -84,12 +84,9 @@ var terminalMatchStatuses = map[competition.MatchStatus]bool{
 
 func (s *EventCompletionService) matchSnapshotReady(ctx context.Context, id common.EventID) (bool, error) {
 	if store, ok := s.catalog.(interface {
-		MatchSnapshotIncomplete(context.Context, common.EventID) (bool, error)
+		MatchSnapshotReady(context.Context, common.EventID) (bool, error)
 	}); ok {
-		incomplete, err := store.MatchSnapshotIncomplete(ctx, id)
-		if err != nil || incomplete {
-			return false, err
-		}
+		return store.MatchSnapshotReady(ctx, id)
 	}
 	matches, err := s.catalog.FindMatches(ctx, id)
 	if err != nil {

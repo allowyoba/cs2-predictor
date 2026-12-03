@@ -23,8 +23,8 @@ type reconcileCatalog struct {
 	incomplete bool
 }
 
-func (c *reconcileCatalog) MatchSnapshotIncomplete(context.Context, common.EventID) (bool, error) {
-	return c.incomplete, nil
+func (c *reconcileCatalog) MatchSnapshotReady(_ context.Context, id common.EventID) (bool, error) {
+	return !c.incomplete && len(c.matches[id]) > 0, nil
 }
 
 func (c *reconcileCatalog) FindTeam(context.Context, common.TeamID) (*competition.Team, error) {
