@@ -85,6 +85,12 @@ func (r *ScoringRepository) UserStats(ctx context.Context, userID common.UserID,
 // the bot. Only chats where the user voted on a finished match are
 // returned, newest activity first.
 func (r *ScoringRepository) UserChatStats(ctx context.Context, userID common.UserID) ([]scoring.UserChatStanding, error) {
+	return r.UserChatStatsForPeriod(ctx, userID, scoring.StatsPeriod{})
+}
+
+func (r *ScoringRepository) UserChatStatsForPeriod(ctx context.Context, userID common.UserID, period scoring.StatsPeriod) ([]scoring.UserChatStanding, error) {
+	clause, extraArgs := userPeriodClause(period)
+	args := append([]any{userID.Value}, extraArgs...)
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT c.id, c.title,
 		       COALESCE(SUM(a.points), 0) AS points,
@@ -97,9 +103,9 @@ func (r *ScoringRepository) UserChatStats(ctx context.Context, userID common.Use
 		  JOIN esport_match m ON m.id = p.match_id
 		  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
 		 WHERE v.user_id = $1
-		   AND m.status = 'FINISHED'
+		   AND m.status = 'FINISHED'`+clause+`
 		 GROUP BY c.id, c.title
-		 ORDER BY MAX(COALESCE(m.actual_started_at, m.scheduled_at)) DESC NULLS LAST, c.title`, userID.Value)
+		 ORDER BY MAX(COALESCE(m.actual_started_at, m.scheduled_at)) DESC NULLS LAST, c.title, c.id`, args...)
 	if err != nil {
 		return nil, err
 	}
