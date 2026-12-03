@@ -127,7 +127,7 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 		return
 	}
 
-	if err := publisher.Publish(ctx, message); err != nil {
+	if err := publisher.Publish(common.WithQueuedDelivery(ctx), message); err != nil {
 		// "Not now" isn't a failure: the message is fine, the moment is
 		// not (a chat's quiet hours). Counting it as an attempt would let
 		// a long enough night exhaust the retry budget and lose the
