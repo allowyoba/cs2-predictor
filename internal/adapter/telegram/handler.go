@@ -365,27 +365,32 @@ func (h *UpdateHandler) resolveUserLocale(ctx context.Context, userID common.Use
 }
 
 func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
-	var receivedAt time.Time
+	var receivedAt *time.Time
 	if update.PollAnswer != nil {
-		receivedAt = h.Clock.Now()
+		at := h.Clock.Now()
+		receivedAt = &at
 	}
 	log := h.Log.With("telegramUpdateId", update.UpdateID)
 	ctx = withLogger(ctx, log)
 
-	lease, completed, err := h.Dedup.Begin(ctx, update.UpdateID)
-	if err != nil || completed {
+	claim, err := h.Dedup.Begin(ctx, update.UpdateID, receivedAt)
+	if err != nil || claim.Completed {
 		return err
 	}
-	if lease == uuid.Nil {
+	if claim.Token == uuid.Nil {
 		return errors.New("telegram update is already in progress")
 	}
 
 	workCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	err = h.handleClaimedUpdate(workCtx, update, receivedAt)
+	var firstReceivedAt time.Time
+	if claim.FirstReceivedAt != nil {
+		firstReceivedAt = *claim.FirstReceivedAt
+	}
+	err = h.handleClaimedUpdate(workCtx, update, firstReceivedAt)
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer finishCancel()
-	return errors.Join(err, h.Dedup.Finish(finishCtx, update.UpdateID, lease, err == nil))
+	return errors.Join(err, h.Dedup.Finish(finishCtx, update.UpdateID, claim.Token, err == nil))
 }
 
 func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update, receivedAt time.Time) error {

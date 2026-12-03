@@ -13,9 +13,15 @@ type ClusterLock interface {
 	Execute(ctx context.Context, name string, action func(ctx context.Context) error) (acquired bool, err error)
 }
 
+type UpdateLease struct {
+	Token           uuid.UUID
+	Completed       bool
+	FirstReceivedAt *time.Time
+}
+
 // UpdateDeduplicator tracks in-flight and completed Telegram updates.
 type UpdateDeduplicator interface {
-	Begin(ctx context.Context, updateID int64) (lease uuid.UUID, completed bool, err error)
+	Begin(ctx context.Context, updateID int64, receivedAt *time.Time) (UpdateLease, error)
 	Finish(ctx context.Context, updateID int64, lease uuid.UUID, success bool) error
 }
 

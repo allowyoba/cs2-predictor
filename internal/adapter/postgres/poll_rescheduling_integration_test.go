@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"fmt"
+	"github.com/google/uuid"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -210,7 +211,26 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	}
 	afterCutoff := prediction.NewService(polls, nil, common.FixedClock(deadline.Add(time.Second)))
 	arrival := deadline.Add(-time.Millisecond)
-	if err := afterCutoff.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{0}, nil, "Voter", 2, arrival); err != nil {
+	dedup := pg.NewUpdateDeduplicator(pool)
+	first, err := dedup.Begin(ctx, 2, &arrival)
+	if err != nil || first.Token == uuid.Nil || first.FirstReceivedAt == nil || !first.FirstReceivedAt.Equal(arrival) {
+		t.Fatalf("initial vote claim = %+v, %v", first, err)
+	}
+	if err := dedup.Finish(ctx, 2, first.Token, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := dedup.Finish(ctx, 2, first.Token, true); err == nil {
+		t.Fatal("released vote owner completed the update")
+	}
+	retriedAt := deadline.Add(time.Second)
+	retry, err := dedup.Begin(ctx, 2, &retriedAt)
+	if err != nil || retry.Token == uuid.Nil || retry.Token == first.Token || retry.FirstReceivedAt == nil || !retry.FirstReceivedAt.Equal(arrival) {
+		t.Fatalf("retried vote claim = %+v, %v", retry, err)
+	}
+	if err := afterCutoff.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{0}, nil, "Voter", 2, *retry.FirstReceivedAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := dedup.Finish(ctx, 2, retry.Token, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := afterCutoff.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{1}, nil, "Voter", 3, deadline); err != nil {
