@@ -65,27 +65,29 @@ func (d *OutboxDispatcher) Dispatch(ctx context.Context) {
 	}
 }
 
-func (d *OutboxDispatcher) shouldDeliverRecap(ctx context.Context, message common.OutboxMessage) bool {
-	if message.Type != "telegram.event-finished" && message.Type != "telegram.event-recap-personal" {
+func (d *OutboxDispatcher) shouldDeliverResult(ctx context.Context, message common.OutboxMessage) bool {
+	switch message.Type {
+	case "telegram.event-finished", "telegram.event-recap-personal", "telegram.match-result", "telegram.result-recap":
+	default:
 		return true
 	}
 	store, ok := d.Outbox.(interface {
-		RecapDeliveryPending(context.Context, uuid.UUID, time.Time) (bool, error)
+		ResultDeliveryPending(context.Context, uuid.UUID, time.Time) (bool, error)
 	})
 	if !ok {
 		return true
 	}
-	pending, err := store.RecapDeliveryPending(ctx, message.ID, message.OccurredAt)
+	pending, err := store.ResultDeliveryPending(ctx, message.ID, message.OccurredAt)
 	if err != nil {
 		d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
-		d.Log.Error("could not check recap delivery eligibility", "eventId", message.ID, "error", err)
+		d.Log.Error("could not check result delivery eligibility", "eventId", message.ID, "error", err)
 		return false
 	}
 	return pending
 }
 
 func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.OutboxMessage) {
-	if !d.shouldDeliverRecap(ctx, message) {
+	if !d.shouldDeliverResult(ctx, message) {
 		return
 	}
 	var publisher common.OutboxPublisher

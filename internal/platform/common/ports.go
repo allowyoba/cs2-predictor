@@ -139,9 +139,22 @@ type StandingNotification struct {
 	Predictions        int `json:"predictions"`
 }
 
+type ResultStandingBaseline struct {
+	Rank   int `json:"rank"`
+	Points int `json:"points"`
+}
+
+// MatchResultBaseline retains the comparison point for a result that is still queued.
+type MatchResultBaseline struct {
+	Awards         map[int64]int                    `json:"awards"`
+	Standings      map[int64]ResultStandingBaseline `json:"standings"`
+	FinalStandings map[int64]ResultStandingBaseline `json:"finalStandings,omitempty"`
+}
+
 // MatchResultNotification is the payload for the "telegram.match-result"
 // outbox event type.
 type MatchResultNotification struct {
+	Baseline         *MatchResultBaseline   `json:"baseline,omitempty"`
 	MajorFinal       bool                   `json:"majorFinal,omitempty"`
 	FinalStandings   []StandingNotification `json:"finalStandings,omitempty"`
 	AIBenchmark      *AIComparison          `json:"aiBenchmark,omitempty"`

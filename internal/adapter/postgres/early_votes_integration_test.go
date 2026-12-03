@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"testing"
@@ -197,6 +198,22 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		err = pool.QueryRow(ctx, "SELECT points FROM score_award WHERE poll_id=$1 AND user_id=$2", poll.ID.Value, voter.Value).Scan(&delayedPoints)
 		if err != nil || delayedPoints != 1 {
 			t.Fatalf("late processing did not correct points: %d, %v", delayedPoints, err)
+		}
+		var payload []byte
+		err = pool.QueryRow(ctx, `SELECT payload FROM outbox_event WHERE aggregate_id=$1
+			AND event_type='telegram.match-result' AND discarded_at IS NULL`, poll.ID.Value.String()).Scan(&payload)
+		var notice common.MatchResultNotification
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(payload, &notice); err != nil || len(notice.Standings) != 1 || notice.Standings[0].PointsDelta != 1 {
+			t.Fatalf("replacement lost the original point baseline: %+v, %v", notice.Standings, err)
+		}
+		var activeNotices int
+		err = pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE aggregate_id=$1
+			AND event_type='telegram.match-result' AND discarded_at IS NULL`, poll.ID.Value.String()).Scan(&activeNotices)
+		if err != nil || activeNotices != 1 {
+			t.Fatalf("corrected match result has %d active notices, error %v", activeNotices, err)
 		}
 		if err := inbound.RecordTelegramVote(ctx, telegramPoll, voter, []int{1}, nil, "Voter", 16, actualStart); err != nil {
 			t.Fatal(err)
