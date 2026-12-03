@@ -472,6 +472,7 @@ func run() error {
 		runBackground("menu-cleanup", 10*time.Minute, menuCleanup.Dispatch)
 		runBackground("discover-events", cfg.SyncEventsDelay, synchronizer.DiscoverEvents)
 		runBackground("synchronize-matches", cfg.SyncMatchesDelay, synchronizer.SynchronizeMatches)
+		runBackground("retry-match-settlements", time.Minute, synchronizer.RetryPendingSettlements)
 		// Reuses the event-discovery cadence: this is a cheap DB-only sweep,
 		// not another provider call, so it needs no config of its own.
 		runBackground("reconcile-event-completions", cfg.SyncEventsDelay, synchronizer.ReconcileEventCompletions)

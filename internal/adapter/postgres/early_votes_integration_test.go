@@ -29,6 +29,12 @@ func (g earlyVoteGateway) Send(context.Context, prediction.Poll) (prediction.Sen
 
 func (g earlyVoteGateway) Close(context.Context, prediction.Poll) error { return nil }
 
+type pendingDeadlineCheck struct{ app.DeadlineCheckStore }
+
+func (pendingDeadlineCheck) PollDeadlineCheckPending(context.Context, time.Time, time.Time) (bool, error) {
+	return true, nil
+}
+
 func TestEarlyTelegramVotesReplayWhenPollIsPublished(t *testing.T) {
 	t.Run("during publication", func(t *testing.T) { testEarlyTelegramVoteReplay(t, false) })
 	t.Run("after transient replay failure", func(t *testing.T) { testEarlyTelegramVoteReplay(t, true) })
@@ -133,7 +139,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if deleted, err := pg.NewRetentionRepository(pool).DeleteEarlyVotesBefore(ctx, clock.now); err != nil || deleted != 0 {
 			t.Fatalf("retention deleted %d votes for the open poll, error %v", deleted, err)
 		}
-		sync.SynchronizeMatches(ctx)
+		sync.RetryPendingSettlements(ctx)
 		if _, settled, err := settlements.Result(ctx, poll.ID); err != nil || settled {
 			t.Fatalf("retry with failing replay settled=%v, error=%v", settled, err)
 		}
@@ -143,8 +149,23 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if _, err := pool.Exec(ctx, "UPDATE pending_match_settlement SET retry_at=now()"); err != nil {
 			t.Fatal(err)
 		}
+		sync.DeadlineChecks = pendingDeadlineCheck{}
+		sync.RetryPendingSettlements(ctx)
+		sync.DeadlineChecks = nil
+		acquired, err := sync.Lock.Execute(ctx, "cs2predictor:synchronize-matches", func(ctx context.Context) error {
+			sync.RetryPendingSettlements(ctx)
+			return nil
+		})
+		if err != nil || !acquired {
+			t.Fatalf("could not hold snapshot lock: acquired=%v, error=%v", acquired, err)
+		}
+		var retryDue bool
+		err = pool.QueryRow(ctx, "SELECT retry_at <= now() FROM pending_match_settlement WHERE match_id=$1", match.ID.Value).Scan(&retryDue)
+		if err != nil || !retryDue {
+			t.Fatalf("retry was claimed despite deadline priority or lock contention: due=%v, error=%v", retryDue, err)
+		}
 		// With no subscribed events, the retry must use the persisted score.
-		sync.SynchronizeMatches(ctx)
+		sync.RetryPendingSettlements(ctx)
 		originalResult, settled, err := settlements.Result(ctx, poll.ID)
 		if err != nil || !settled {
 			t.Fatalf("pending match settled=%v, error=%v", settled, err)
@@ -155,7 +176,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err := catalog.QueueMatchSettlement(ctx, match.ID, false); err != nil {
 			t.Fatal(err)
 		}
-		if ids, err := catalog.ClaimPendingSettlements(ctx); err != nil || len(ids) != 0 {
+		if ids, err := catalog.ClaimPendingSettlements(ctx, 1); err != nil || len(ids) != 0 {
 			t.Fatalf("unchanged closed poll was queued: %v, %v", ids, err)
 		}
 		if err := pg.MigrateDownTo(ctx, sharedDSN, 110); err != nil {
@@ -175,7 +196,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err := catalog.QueueMatchSettlement(ctx, match.ID, true); err != nil {
 			t.Fatal(err)
 		}
-		sync.SynchronizeMatches(ctx)
+		sync.RetryPendingSettlements(ctx)
 		result, settled, err := settlements.Result(ctx, poll.ID)
 		if err != nil || !settled || result.Hash != originalResult.Hash || result.ExactPoints != 3 {
 			t.Fatalf("format correction did not settle: result=%+v, settled=%v, error=%v", result, settled, err)
@@ -198,7 +219,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err := catalog.QueueMatchSettlement(ctx, match.ID, true); err != nil {
 			t.Fatal(err)
 		}
-		sync.SynchronizeMatches(ctx)
+		sync.RetryPendingSettlements(ctx)
 		if hash, settled, err := settlements.Result(ctx, poll.ID); err != nil || !settled || hash == originalResult {
 			t.Fatalf("closed poll correction did not settle: result=%+v, settled=%v, error=%v", hash, settled, err)
 		}
@@ -208,7 +229,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err := catalog.QueueMatchSettlement(ctx, match.ID, false); err != nil {
 			t.Fatal(err)
 		}
-		if ids, err := catalog.ClaimPendingSettlements(ctx); err != nil || len(ids) != 1 || ids[0] != match.ID {
+		if ids, err := catalog.ClaimPendingSettlements(ctx, 1); err != nil || len(ids) != 1 || ids[0] != match.ID {
 			t.Fatalf("closed poll without settlement was not queued: %v, %v", ids, err)
 		}
 	}

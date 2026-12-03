@@ -19,15 +19,15 @@ func (r *CompetitionRepository) QueueMatchSettlement(ctx context.Context, id com
 	return err
 }
 
-func (r *CompetitionRepository) ClaimPendingSettlements(ctx context.Context) ([]common.MatchID, error) {
+func (r *CompetitionRepository) ClaimPendingSettlements(ctx context.Context, limit int) ([]common.MatchID, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		WITH due AS (
 			SELECT match_id FROM pending_match_settlement
-			WHERE retry_at <= now() ORDER BY retry_at, match_id LIMIT 32
+			WHERE retry_at <= now() ORDER BY retry_at, match_id LIMIT $1
 			FOR UPDATE SKIP LOCKED
 		)
 		UPDATE pending_match_settlement p SET retry_at=now()+interval '1 minute'
-		FROM due WHERE p.match_id=due.match_id RETURNING p.match_id`)
+		FROM due WHERE p.match_id=due.match_id RETURNING p.match_id`, limit)
 	if err != nil {
 		return nil, err
 	}

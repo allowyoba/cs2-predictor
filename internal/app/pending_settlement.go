@@ -12,7 +12,7 @@ import (
 
 type pendingSettlementStore interface {
 	QueueMatchSettlement(context.Context, common.MatchID, bool) error
-	ClaimPendingSettlements(context.Context) ([]common.MatchID, error)
+	ClaimPendingSettlements(context.Context, int) ([]common.MatchID, error)
 	ClearPendingSettlement(context.Context, common.MatchID) error
 }
 
@@ -34,21 +34,46 @@ func sameSettlementStart(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
-func (s *CompetitionSynchronization) retryPendingSettlements(ctx context.Context) {
+const pendingSettlementBatch = 32
+
+func (s *CompetitionSynchronization) RetryPendingSettlements(ctx context.Context) {
 	store, ok := s.Catalog.(pendingSettlementStore)
 	if !ok {
 		return
 	}
-	ids, err := store.ClaimPendingSettlements(ctx)
-	if err != nil {
-		s.Log.Error("claiming pending match settlements failed", "error", err)
-		return
-	}
-	for _, id := range ids {
-		if err := s.retryMatchSettlement(ctx, store, id); err != nil {
-			s.Log.Warn("retrying match settlement failed", "matchId", id.Value, "error", err)
+	for i := 0; i < pendingSettlementBatch && ctx.Err() == nil; i++ {
+		claimed := false
+		// Hold the snapshot lock for a single match so the stored result stays current.
+		s.guarded(ctx, matchSyncLock, func(ctx context.Context) error {
+			id, err := s.claimSettlementRetry(ctx, store)
+			if err != nil || id == nil {
+				return err
+			}
+			claimed = true
+			if err := s.retryMatchSettlement(ctx, store, *id); err != nil {
+				s.Log.Warn("retrying match settlement failed", "matchId", id.Value, "error", err)
+			}
+			return nil
+		})
+		if !claimed {
+			return
 		}
 	}
+}
+
+func (s *CompetitionSynchronization) claimSettlementRetry(ctx context.Context, store pendingSettlementStore) (*common.MatchID, error) {
+	if s.DeadlineChecks != nil {
+		now := s.Clock.Now()
+		pending, err := s.DeadlineChecks.PollDeadlineCheckPending(ctx, now, now.Add(deadlineCheckLead))
+		if err != nil || pending {
+			return nil, err
+		}
+	}
+	ids, err := store.ClaimPendingSettlements(ctx, 1)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	return &ids[0], nil
 }
 
 func (s *CompetitionSynchronization) retryMatchSettlement(ctx context.Context, store pendingSettlementStore, id common.MatchID) error {
