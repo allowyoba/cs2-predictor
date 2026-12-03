@@ -152,7 +152,7 @@ const matchSyncLock = "synchronize-matches"
 // only after persistence, never a second external call per chat.
 func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 	ctx = withPublicationReads(ctx)
-	s.guarded(ctx, matchSyncLock, func(ctx context.Context) error {
+	s.guarded(ctx, "fetch-match-snapshots", func(ctx context.Context) error {
 		eventIDs, err := s.Subscriptions.ActiveEventIDs(ctx)
 		if err != nil {
 			return err
@@ -194,7 +194,7 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		observedAfter := s.Clock.Now()
 		loaded, err := s.Gateway.Matches(ctx, activeEvents)
 		observedCtx := context.WithValue(ctx, matchSnapshotStartKey{}, observedAfter)
-		report, processErr := s.processMatches(observedCtx, loaded)
+		report, processErr := s.applyMatchSnapshot(observedCtx, loaded)
 		if processErr != nil {
 			return processErr
 		}
@@ -219,6 +219,30 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		s.Log.Info("global match snapshot synchronized", "events", len(activeEvents), "matches", len(loaded), "failed", report.failed)
 		return err
 	})
+}
+
+func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, matches []competition.Match) (matchSyncReport, error) {
+	var report matchSyncReport
+	if len(matches) == 0 {
+		return report, ctx.Err()
+	}
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		acquired, err := s.Lock.Execute(ctx, "cs2predictor:"+matchSyncLock, func(ctx context.Context) error {
+			var err error
+			report, err = s.processMatches(ctx, matches)
+			return err
+		})
+		if acquired || err != nil {
+			return report, err
+		}
+		select {
+		case <-ctx.Done():
+			return report, ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 func (s *CompetitionSynchronization) recordMatchSyncProgress(observedAt time.Time, fullSweep bool, report *matchSyncReport, err error) bool {
@@ -538,6 +562,10 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 	previous, err := s.Catalog.FindMatch(ctx, incoming.ID)
 	if err != nil {
 		return err
+	}
+	if observedAt, ok := ctx.Value(matchSnapshotStartKey{}).(time.Time); ok &&
+		previous != nil && previous.PollScheduleObservedAt != nil && previous.PollScheduleObservedAt.After(observedAt) {
+		return nil
 	}
 	incoming = reconcileTeamOrder(previous, incoming)
 	incoming = reconcileMapScores(previous, incoming)
