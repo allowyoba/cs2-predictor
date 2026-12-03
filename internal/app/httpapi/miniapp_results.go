@@ -78,7 +78,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 			return
 		}
 
-		stats, err := deps.Stats.UserStats(r.Context(), user.ID, selected.period(period))
+		stats, err := readResultsStats(r.Context(), deps.Stats, user.ID, selected.period(period), true)
 		if err != nil {
 			miniAppError(w, deps.Log, "statistics unavailable", err)
 			return
@@ -104,7 +104,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 			}
 		}
 		if previous, ok := previousPeriod(period); ok {
-			if prevStats, err := deps.Stats.UserStats(r.Context(), user.ID, selected.period(previous)); err == nil && prevStats != nil && prevStats.Predictions > 0 {
+			if prevStats, err := readResultsStats(r.Context(), deps.Stats, user.ID, selected.period(previous), false); err == nil && prevStats != nil && prevStats.Predictions > 0 {
 				summary := summaryDTO{
 					Predictions: prevStats.Predictions, Correct: prevStats.CorrectPredictions,
 					Exact: prevStats.ExactPredictions, Accuracy: prevStats.AccuracyPercent(),
@@ -124,6 +124,22 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 		}
 		writeJSON(w, body)
 	})
+}
+
+func readResultsStats(ctx context.Context, stats scoring.PersonalRepository, userID common.UserID, period scoring.StatsPeriod, current bool) (*scoring.UserStanding, error) {
+	reader, ok := stats.(interface {
+		UserStatsSummary(context.Context, common.UserID, scoring.StatsPeriod) (*scoring.UserStanding, error)
+		UserAIComparison(context.Context, common.UserID, scoring.StatsPeriod) (*common.AIComparison, error)
+	})
+	if !ok {
+		return stats.UserStats(ctx, userID, period)
+	}
+	summary, err := reader.UserStatsSummary(ctx, userID, period)
+	if err != nil || summary == nil || !current {
+		return summary, err
+	}
+	summary.AI, err = reader.UserAIComparison(ctx, userID, period)
+	return summary, err
 }
 
 // resultsChatBreakdown reads every chat the person plays in and narrows

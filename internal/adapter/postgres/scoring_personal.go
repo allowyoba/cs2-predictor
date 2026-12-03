@@ -53,6 +53,26 @@ func userPeriodClause(period scoring.StatsPeriod) (string, []any) {
 // because those are two separate poll participations; tournament_count stays
 // deduplicated by event ID across chats.
 func (r *ScoringRepository) UserStats(ctx context.Context, userID common.UserID, period scoring.StatsPeriod) (*scoring.UserStanding, error) {
+	s, err := r.UserStatsSummary(ctx, userID, period)
+	if err != nil || s == nil {
+		return s, err
+	}
+	clause, extraArgs := userPeriodClause(period)
+	args := append([]any{userID.Value}, extraArgs...)
+	medals, err := r.periodMedals(ctx, "em.user_id", args, clause)
+	if err != nil {
+		return nil, err
+	}
+	mc := medals[s.UserID]
+	s.GoldMedals, s.SilverMedals, s.BronzeMedals = mc.Gold, mc.Silver, mc.Bronze
+	s.AI, err = r.UserAIComparison(ctx, userID, period)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (r *ScoringRepository) UserStatsSummary(ctx context.Context, userID common.UserID, period scoring.StatsPeriod) (*scoring.UserStanding, error) {
 	clause, extraArgs := userPeriodClause(period)
 	args := append([]any{userID.Value}, extraArgs...)
 
@@ -68,16 +88,6 @@ func (r *ScoringRepository) UserStats(ctx context.Context, userID common.UserID,
 		return nil, err
 	}
 	s.UserID = common.UserID{Value: userVal}
-	medals, err := r.periodMedals(ctx, "em.user_id", args, clause)
-	if err != nil {
-		return nil, err
-	}
-	mc := medals[s.UserID]
-	s.GoldMedals, s.SilverMedals, s.BronzeMedals = mc.Gold, mc.Silver, mc.Bronze
-	s.AI, err = r.UserAIComparison(ctx, userID, period)
-	if err != nil {
-		return nil, err
-	}
 	return &s, nil
 }
 

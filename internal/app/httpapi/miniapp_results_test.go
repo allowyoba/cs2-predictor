@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
@@ -26,6 +27,20 @@ func TestMiniappResults_RefusesAnUnsignedLaunch(t *testing.T) {
 	}
 }
 
+type summaryMiniAppStats struct {
+	*stubMiniAppStats
+	aiPeriods []scoring.StatsPeriod
+}
+
+func (s *summaryMiniAppStats) UserStatsSummary(ctx context.Context, id common.UserID, period scoring.StatsPeriod) (*scoring.UserStanding, error) {
+	return s.UserStats(ctx, id, period)
+}
+
+func (s *summaryMiniAppStats) UserAIComparison(_ context.Context, _ common.UserID, period scoring.StatsPeriod) (*common.AIComparison, error) {
+	s.aiPeriods = append(s.aiPeriods, period)
+	return &common.AIComparison{Delta: 1}, nil
+}
+
 // A month is round-tripped as the same key the client sent, so the picker
 // can tell which button is active, and its label reads in Russian like the
 // rest of the app.
@@ -35,7 +50,10 @@ func TestMiniappResults_RendersTheRequestedMonth(t *testing.T) {
 		months:   []scoring.StatsMonth{{Year: 2026, Month: time.March}, {Year: 2025, Month: time.December}},
 	}
 	access := &stubAccess{access: map[int64]chat.MiniAppStatus{42: chat.MiniAppGranted}}
-	handler := resultsHandler(miniAppTestDeps(access, stats))
+	deps := miniAppTestDeps(access, stats)
+	reader := &summaryMiniAppStats{stubMiniAppStats: stats}
+	deps.Stats = reader
+	handler := resultsHandler(deps)
 	initData := signInitData(t, `{"id":42,"first_name":"A"}`, time.Now())
 
 	recorder := httptest.NewRecorder()
@@ -62,6 +80,10 @@ func TestMiniappResults_RendersTheRequestedMonth(t *testing.T) {
 	}
 	if stats.askedFor.Value != 42 {
 		t.Fatalf("read statistics for %d, want the signed user 42", stats.askedFor.Value)
+	}
+	if len(reader.aiPeriods) != 1 || reader.aiPeriods[0].Month != time.March || body.Summary.AI == nil ||
+		body.Previous == nil || body.Previous.AI != nil {
+		t.Fatalf("want AI only for the current period, got calls %+v and body %+v", reader.aiPeriods, body)
 	}
 }
 
