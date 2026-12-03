@@ -168,7 +168,14 @@ func (s *Service) send(ctx context.Context, stored Poll) (delivered Poll, err er
 		poll.TelegramMessageID = &sent.MessageID
 		poll.TopicID = sent.TopicID
 		delivered, err = s.repo.SavePoll(ctx, poll)
-		return err
+		if err != nil {
+			return err
+		}
+		start := time.Now()
+		if err := s.applyEarlyVotes(ctx, delivered); err != nil {
+			s.observe("early_vote_replay", "deferred", start, 0)
+		}
+		return nil
 	})
 	return delivered, err
 }
@@ -247,27 +254,53 @@ func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID 
 		}
 		s.observe("vote", result, start, count)
 	}()
+	receivedAt := s.clock.Now()
 	poll, err := s.repo.FindByTelegramPollID(ctx, telegramPollID)
 	if err != nil {
 		return err
+	}
+	if poll == nil && updateID != nil {
+		if repo, ok := s.repo.(earlyTelegramVoteRepository); ok {
+			buffered, err := repo.BufferEarlyVote(ctx, telegramPollID, EarlyTelegramVote{
+				UserID: userID, UpdateID: *updateID, OptionIDs: optionIDs,
+				Username: username, DisplayName: displayName, ReceivedAt: receivedAt,
+			})
+			if err != nil {
+				return err
+			}
+			if buffered {
+				result = "buffered"
+				return nil
+			}
+			poll, err = s.repo.FindByTelegramPollID(ctx, telegramPollID)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	if poll == nil {
 		result = "unknown_poll"
 		return nil
 	}
 	return s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, poll Poll) error {
-		now := s.clock.Now()
-		if poll.Status != PollOpen || !now.Before(poll.ClosesAt) {
-			result = "closed"
-			return nil
-		}
-		allowed, err := s.matchAllowsVoting(ctx, poll, now)
-		if err != nil || !allowed {
-			result = "closed"
+		if err := s.applyEarlyVotes(ctx, poll); err != nil {
 			return err
 		}
-		return s.applyVote(ctx, poll, userID, optionIDs, username, displayName, now, &result, updateID)
+		return s.applyOpenVote(ctx, poll, userID, optionIDs, username, displayName, s.clock.Now(), &result, updateID)
 	})
+}
+
+func (s *Service) applyOpenVote(ctx context.Context, poll Poll, userID common.UserID, optionIDs []int, username *string, displayName string, at time.Time, result *string, updateID *int64) error {
+	if poll.Status != PollOpen || !at.Before(poll.ClosesAt) {
+		*result = "closed"
+		return nil
+	}
+	allowed, err := s.matchAllowsVoting(ctx, poll, at)
+	if err != nil || !allowed {
+		*result = "closed"
+		return err
+	}
+	return s.applyVote(ctx, poll, userID, optionIDs, username, displayName, at, result, updateID)
 }
 
 func (s *Service) applyVote(ctx context.Context, poll Poll, userID common.UserID, optionIDs []int, username *string, displayName string, now time.Time, result *string, updateID *int64) error {
@@ -363,11 +396,16 @@ func (s *Service) CloseDue(ctx context.Context, at time.Time) (handled int, resu
 	return count, errors.Join(errs...)
 }
 
+// ErrEarlyVoteReplay leaves a poll unclosed until its buffered votes can be applied.
+var ErrEarlyVoteReplay = errors.New("could not replay early Telegram votes")
+
 // closeAs persists the state after Telegram confirms closure.
 func (s *Service) closeAs(ctx context.Context, poll Poll, status PollStatus) error {
 	action := s.gateway.Close
 	if status == PollCancelled {
 		action = s.gateway.Cancel
+	} else if err := s.applyEarlyVotes(ctx, poll); err != nil {
+		return errors.Join(ErrEarlyVoteReplay, err)
 	}
 	if err := action(ctx, poll); err != nil && !errors.Is(err, ErrPollMissingTelegramMessage) {
 		return err

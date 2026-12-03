@@ -136,3 +136,8 @@ func (r *RetentionRepository) DeleteUnusedMedia(ctx context.Context) error {
 	_, err := executor(ctx, r.pool).Exec(ctx, `DELETE FROM telegram_media_file WHERE last_used_at<now()-interval '90 days'; DELETE FROM telegram_delivery_receipt WHERE created_at<now()-interval '90 days'`)
 	return err
 }
+
+func (r *RetentionRepository) DeleteEarlyVotesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	tag, err := executor(ctx, r.pool).Exec(ctx, "DELETE FROM early_telegram_vote WHERE received_at < $1", cutoff)
+	return tag.RowsAffected(), err
+}

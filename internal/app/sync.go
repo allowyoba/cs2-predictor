@@ -342,6 +342,9 @@ func (s *CompetitionSynchronization) ReconcileEventCompletions(ctx context.Conte
 
 func (s *CompetitionSynchronization) CloseDuePolls(ctx context.Context) {
 	s.guarded(ctx, "close-due-polls", func(ctx context.Context) error {
+		if err := s.Predictions.RecoverEarlyVotes(ctx); err != nil {
+			s.Log.Warn("early Telegram vote recovery failed", "error", err)
+		}
 		count, err := s.Predictions.CloseDue(ctx, s.Clock.Now())
 		if err != nil {
 			if count == 0 {
@@ -520,6 +523,9 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 		}
 	case incoming.Status == competition.MatchFinished:
 		_, closeErr := s.Predictions.CloseForRunningMatch(ctx, incoming.ID)
+		if errors.Is(closeErr, prediction.ErrEarlyVoteReplay) {
+			return closeErr
+		}
 		return errors.Join(closeErr, s.settleFinishedMatch(ctx, incoming))
 	}
 

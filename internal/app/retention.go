@@ -76,6 +76,12 @@ func (s *RetentionSweep) sweep(ctx context.Context) {
 	}); ok {
 		targets = append(targets, target{"donation_invoice", 7 * 24 * time.Hour, store.DeleteUnpaidInvoicesBefore})
 	}
+	if store, ok := s.Store.(interface {
+		DeleteEarlyVotesBefore(context.Context, time.Time) (int64, error)
+	}); ok {
+		targets = append(targets, target{"early_telegram_vote", 24 * time.Hour, store.DeleteEarlyVotesBefore})
+	}
+
 	total := int64(0)
 	for _, t := range targets {
 		if t.ttl <= 0 {
