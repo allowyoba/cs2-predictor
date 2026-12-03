@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 
+	"cs2predictor/internal/domain/scoring"
+
 	"cs2predictor/internal/platform/common"
 )
 
@@ -19,7 +21,7 @@ func (r *CompetitionRepository) QueueMatchSettlement(ctx context.Context, id com
 	return err
 }
 
-func (r *CompetitionRepository) ClaimPendingSettlements(ctx context.Context, limit int) ([]common.MatchID, error) {
+func (r *CompetitionRepository) ClaimPendingSettlements(ctx context.Context, limit int) ([]scoring.PendingSettlement, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		WITH due AS (
 			SELECT match_id FROM pending_match_settlement
@@ -27,23 +29,35 @@ func (r *CompetitionRepository) ClaimPendingSettlements(ctx context.Context, lim
 			FOR UPDATE SKIP LOCKED
 		)
 		UPDATE pending_match_settlement p SET retry_at=now()+interval '1 minute'
-		FROM due WHERE p.match_id=due.match_id RETURNING p.match_id`, limit)
+		FROM due WHERE p.match_id=due.match_id RETURNING p.match_id, p.generation`, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []common.MatchID
+	var pending []scoring.PendingSettlement
 	for rows.Next() {
-		var id common.MatchID
-		if err := rows.Scan(&id.Value); err != nil {
+		var item scoring.PendingSettlement
+		if err := rows.Scan(&item.MatchID.Value, &item.Generation); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		pending = append(pending, item)
 	}
-	return ids, rows.Err()
+	return pending, rows.Err()
 }
 
-func (r *CompetitionRepository) ClearPendingSettlement(ctx context.Context, id common.MatchID) error {
-	_, err := executor(ctx, r.pool).Exec(ctx, "DELETE FROM pending_match_settlement WHERE match_id=$1", id.Value)
+func (r *CompetitionRepository) ClearPendingSettlement(ctx context.Context, item scoring.PendingSettlement) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, "DELETE FROM pending_match_settlement WHERE match_id=$1 AND generation=$2", item.MatchID.Value, item.Generation)
+	return err
+}
+
+func (r *PredictionRepository) QueueVoteRecount(ctx context.Context, id common.PollID) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `
+		WITH dirty AS (
+			UPDATE match_settlement SET needs_vote_recount=true
+			WHERE poll_id=$1 AND NOT needs_vote_recount RETURNING poll_id
+		)
+		INSERT INTO pending_match_settlement(match_id)
+		SELECT p.match_id FROM dirty d JOIN match_poll p ON p.id=d.poll_id
+		ON CONFLICT (match_id) DO UPDATE SET generation=pending_match_settlement.generation+1, retry_at=now()`, id.Value)
 	return err
 }

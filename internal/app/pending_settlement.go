@@ -7,13 +7,14 @@ import (
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
+	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
 
 type pendingSettlementStore interface {
 	QueueMatchSettlement(context.Context, common.MatchID, bool) error
-	ClaimPendingSettlements(context.Context, int) ([]common.MatchID, error)
-	ClearPendingSettlement(context.Context, common.MatchID) error
+	ClaimPendingSettlements(context.Context, int) ([]scoring.PendingSettlement, error)
+	ClearPendingSettlement(context.Context, scoring.PendingSettlement) error
 }
 
 func settlementChanged(previous *competition.Match, current competition.Match) bool {
@@ -45,13 +46,13 @@ func (s *CompetitionSynchronization) RetryPendingSettlements(ctx context.Context
 		claimed := false
 		// Hold the snapshot lock for a single match so the stored result stays current.
 		s.guarded(ctx, matchSyncLock, func(ctx context.Context) error {
-			id, err := s.claimSettlementRetry(ctx, store)
-			if err != nil || id == nil {
+			item, err := s.claimSettlementRetry(ctx, store)
+			if err != nil || item == nil {
 				return err
 			}
 			claimed = true
-			if err := s.retryMatchSettlement(ctx, store, *id); err != nil {
-				s.Log.Warn("retrying match settlement failed", "matchId", id.Value, "error", err)
+			if err := s.retryMatchSettlement(ctx, store, *item); err != nil {
+				s.Log.Warn("retrying match settlement failed", "matchId", item.MatchID.Value, "error", err)
 			}
 			return nil
 		})
@@ -61,7 +62,7 @@ func (s *CompetitionSynchronization) RetryPendingSettlements(ctx context.Context
 	}
 }
 
-func (s *CompetitionSynchronization) claimSettlementRetry(ctx context.Context, store pendingSettlementStore) (*common.MatchID, error) {
+func (s *CompetitionSynchronization) claimSettlementRetry(ctx context.Context, store pendingSettlementStore) (*scoring.PendingSettlement, error) {
 	if s.DeadlineChecks != nil {
 		now := s.Clock.Now()
 		pending, err := s.DeadlineChecks.PollDeadlineCheckPending(ctx, now, now.Add(deadlineCheckLead))
@@ -69,15 +70,15 @@ func (s *CompetitionSynchronization) claimSettlementRetry(ctx context.Context, s
 			return nil, err
 		}
 	}
-	ids, err := store.ClaimPendingSettlements(ctx, 1)
-	if err != nil || len(ids) == 0 {
+	items, err := store.ClaimPendingSettlements(ctx, 1)
+	if err != nil || len(items) == 0 {
 		return nil, err
 	}
-	return &ids[0], nil
+	return &items[0], nil
 }
 
-func (s *CompetitionSynchronization) retryMatchSettlement(ctx context.Context, store pendingSettlementStore, id common.MatchID) error {
-	match, err := s.Catalog.FindMatch(ctx, id)
+func (s *CompetitionSynchronization) retryMatchSettlement(ctx context.Context, store pendingSettlementStore, item scoring.PendingSettlement) error {
+	match, err := s.Catalog.FindMatch(ctx, item.MatchID)
 	if err != nil {
 		return err
 	}
@@ -86,7 +87,7 @@ func (s *CompetitionSynchronization) retryMatchSettlement(ctx context.Context, s
 			return err
 		}
 	}
-	return store.ClearPendingSettlement(ctx, id)
+	return store.ClearPendingSettlement(ctx, item)
 }
 
 func (s *CompetitionSynchronization) closeAndSettleMatch(ctx context.Context, match competition.Match) error {

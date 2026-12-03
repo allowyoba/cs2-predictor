@@ -271,8 +271,14 @@ type Repository interface {
 }
 
 type SettlementResult struct {
-	Hash        string
-	ExactPoints int
+	Hash             string
+	ExactPoints      int
+	NeedsVoteRecount bool
+}
+
+type PendingSettlement struct {
+	MatchID    common.MatchID
+	Generation int64
 }
 
 // SettlementRepository is the per-poll settlement idempotency port.

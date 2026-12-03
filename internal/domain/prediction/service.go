@@ -285,21 +285,47 @@ func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID 
 		if err := s.applyEarlyVotes(ctx, poll); err != nil {
 			return err
 		}
-		return s.applyOpenVote(ctx, poll, userID, optionIDs, username, displayName, receivedAt, &result, updateID)
+		return s.applyReceivedVote(ctx, poll, userID, optionIDs, username, displayName, receivedAt, &result, updateID)
 	})
 }
 
-func (s *Service) applyOpenVote(ctx context.Context, poll Poll, userID common.UserID, optionIDs []int, username *string, displayName string, at time.Time, result *string, updateID *int64) error {
-	if poll.Status != PollOpen || !at.Before(poll.ClosesAt) {
+type delayedVoteRepository interface {
+	EarlyVoteAllowed(context.Context, common.MatchID, time.Time) (bool, error)
+	QueueVoteRecount(context.Context, common.PollID) error
+}
+
+func (s *Service) applyReceivedVote(ctx context.Context, poll Poll, userID common.UserID, optionIDs []int, username *string, displayName string, at time.Time, result *string, updateID *int64) error {
+	if poll.Status == PollCancelled || !at.Before(poll.ClosesAt) {
 		*result = "closed"
 		return nil
 	}
-	allowed, err := s.matchAllowsVoting(ctx, poll, at)
+	if poll.Status == PollOpen {
+		allowed, err := s.matchAllowsVoting(ctx, poll, at)
+		if err != nil {
+			return err
+		}
+		if allowed {
+			return s.applyVote(ctx, poll, userID, optionIDs, username, displayName, at, result, updateID)
+		}
+	}
+
+	repo, ok := s.repo.(delayedVoteRepository)
+	if !ok || updateID == nil || !poll.BotManagedDeadline {
+		*result = "closed"
+		return nil
+	}
+	allowed, err := repo.EarlyVoteAllowed(ctx, poll.MatchID, at)
 	if err != nil || !allowed {
 		*result = "closed"
 		return err
 	}
-	return s.applyVote(ctx, poll, userID, optionIDs, username, displayName, at, result, updateID)
+	if err := s.applyVote(ctx, poll, userID, optionIDs, username, displayName, at, result, updateID); err != nil {
+		return err
+	}
+	if *result == "accepted" || *result == "withdrawn" {
+		return repo.QueueVoteRecount(ctx, poll.ID)
+	}
+	return nil
 }
 
 func (s *Service) applyVote(ctx context.Context, poll Poll, userID common.UserID, optionIDs []int, username *string, displayName string, now time.Time, result *string, updateID *int64) error {
