@@ -336,6 +336,11 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if c.Users[user] == nil || c.Users[user].Delta != 3 || c.Users[user].Common != 2 || c.Users[user].Predictions != 3 || c.Users[user].Points != 2 {
 		t.Fatalf("cumulative common matches: %+v", c.Users[user])
 	}
+	personal, err := stats.UserAIComparison(ctx, user, scoring.ForEvent(event.ID).ForChat(&chatID))
+	if err != nil || personal == nil || *personal != *c.Users[user] {
+		t.Fatalf("personal comparison must retain the full AI totals: %+v, want %+v: %v", personal, c.Users[user], err)
+	}
+
 	f, err := stats.AIForecast(ctx, savedPolls[0].ID)
 	if err != nil || f == nil || f.Score != "2:1" {
 		t.Fatalf("immutable forecast: %+v %v", f, err)
