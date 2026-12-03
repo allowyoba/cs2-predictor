@@ -54,7 +54,30 @@ request = urllib.request.Request(
 for _ in range(int(sys.argv[2])):
     with urllib.request.urlopen(request, timeout=8) as response:
         summary = json.load(response)["summary"]
-        assert summary["points"] == 2 and summary["predictions"] == 1, summary
+        assert summary["points"] == 3 and summary["predictions"] == 2, summary
+"""
+
+HISTORY_REQUESTS = """
+import json
+import sys
+import urllib.parse
+import urllib.request
+
+def page(**params):
+    request = urllib.request.Request(
+        "http://bot:8080/api/miniapp/v1/me/history?" + urllib.parse.urlencode({"limit": 1, **params}),
+        headers={"Authorization": sys.argv[1]},
+    )
+    with urllib.request.urlopen(request, timeout=8) as response:
+        return json.load(response)
+
+first = page()
+assert first["count"] == 1 and first["entries"][0]["points"] == 2, first
+second = page(cursor=first["next_cursor"])
+assert second["count"] == 1 and second["entries"][0]["points"] == 1, second
+assert first["entries"][0]["played_at"] > second["entries"][0]["played_at"], (first, second)
+assert first["entries"][0]["event_id"] == second["entries"][0]["event_id"], (first, second)
+assert "next_cursor" not in second, second
 """
 
 FIXTURE = f"""
@@ -72,15 +95,22 @@ INSERT INTO esport_match(id,event_id,provider_id,external_id,status,series_kind,
 SELECT '00000000-0000-0000-0000-000000000122','00000000-0000-0000-0000-000000000111',id,
        'audit-open','NOT_STARTED','BEST_OF',3,now()+interval '1 hour'
 FROM data_provider WHERE code='PANDASCORE';
+INSERT INTO esport_match(id,event_id,provider_id,external_id,status,series_kind,series_size,scheduled_at,first_score,second_score)
+SELECT '00000000-0000-0000-0000-000000000123','00000000-0000-0000-0000-000000000111',id,
+       'audit-older','FINISHED','BEST_OF',3,now()-interval '3 hours',2,0
+FROM data_provider WHERE code='PANDASCORE';
 INSERT INTO match_poll(id,chat_id,match_id,status,closes_at,telegram_poll_id,telegram_message_id,bot_managed_deadline) VALUES
   ('{FINISHED_POLL}',-90123,'00000000-0000-0000-0000-000000000121','CLOSED',now()-interval '1 hour','fixture-finished',1,true),
-  ('{OPEN_POLL}',-90123,'00000000-0000-0000-0000-000000000122','OPEN',now()+interval '1 hour','fixture-open',2,true);
+  ('{OPEN_POLL}',-90123,'00000000-0000-0000-0000-000000000122','OPEN',now()+interval '1 hour','fixture-open',2,true),
+  ('00000000-0000-0000-0000-000000000223',-90123,'00000000-0000-0000-0000-000000000123','CLOSED',now()-interval '3 hours','fixture-older',3,true);
 INSERT INTO poll_option(poll_id,option_index,first_score,second_score) VALUES
-  ('{FINISHED_POLL}',0,2,0),('{OPEN_POLL}',0,2,0),('{OPEN_POLL}',1,2,1);
+  ('{FINISHED_POLL}',0,2,0),('{OPEN_POLL}',0,2,0),('{OPEN_POLL}',1,2,1),('00000000-0000-0000-0000-000000000223',0,2,1);
 INSERT INTO prediction_vote(poll_id,user_id,option_index,voted_at) VALUES
-  ('{FINISHED_POLL}',{USER_ID},0,now()-interval '2 hours');
+  ('{FINISHED_POLL}',{USER_ID},0,now()-interval '2 hours'),
+  ('00000000-0000-0000-0000-000000000223',{USER_ID},0,now()-interval '4 hours');
 INSERT INTO score_award(poll_id,user_id,points,kind,awarded_at) VALUES
-  ('{FINISHED_POLL}',{USER_ID},2,'EXACT_SCORE',now());
+  ('{FINISHED_POLL}',{USER_ID},2,'EXACT_SCORE',now()),
+  ('00000000-0000-0000-0000-000000000223',{USER_ID},1,'OUTCOME',now()-interval '2 hours');
 INSERT INTO match_settlement(poll_id,result_hash,settled_at) VALUES ('{FINISHED_POLL}','baseline-settlement',now());
 """
 
@@ -176,6 +206,7 @@ def smoke(args):
         assert_schema(expected)
         assert sql(f"SELECT exact_points FROM match_settlement WHERE poll_id='{FINISHED_POLL}';") == "2"
         requests(args.requests)
+        docker("exec", mock, "python", "-c", HISTORY_REQUESTS, init_data())
         payload = json.dumps({"update_id": 1001, "poll_answer": {
             "poll_id": "fixture-open", "user": {"id": USER_ID, "first_name": "Fixture"}, "option_ids": [1],
         }})
@@ -191,7 +222,7 @@ def smoke(args):
         requests(1)
         assert sql(f"SELECT option_index FROM prediction_vote WHERE poll_id='{OPEN_POLL}' AND user_id={USER_ID};") == "1"
         print(f"Schema {max(baseline_versions)} → {max(expected)}; "
-              f"{args.requests} authenticated requests, webhook deduplication and application rollback passed.")
+              f"{args.requests} authenticated requests, history pagination, webhook deduplication and application rollback passed.")
     except (subprocess.CalledProcessError, RuntimeError, AssertionError) as err:
         if isinstance(err, subprocess.CalledProcessError):
             print(err.stderr[-5000:])
