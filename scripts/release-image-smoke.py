@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import hmac
 import json
+from pathlib import Path
 import subprocess
 import time
 import urllib.parse
@@ -127,6 +128,17 @@ def smoke(args):
         return docker("exec", "-i", db, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
                       "-U", "fixture", "-d", "fixture", data=statement).stdout.strip()
 
+    def schema_versions():
+        applied = sql("SELECT version_id FROM goose_db_version WHERE is_applied AND version_id > 0;")
+        return {int(version) for version in applied.splitlines()}
+
+    def assert_schema(expected):
+        applied = schema_versions()
+        assert applied == expected, {
+            "missing_migrations": sorted(expected - applied),
+            "unexpected_migrations": sorted(applied - expected),
+        }
+
     def launch(image, commit):
         start(
             bot, "bot",
@@ -143,6 +155,10 @@ def smoke(args):
     def requests(count):
         docker("exec", mock, "python", "-c", REQUESTS, init_data(), str(count))
 
+    migrations = Path(__file__).resolve().parents[1] / "internal/adapter/postgres/migrations"
+    expected = {int(path.name.split("_", 1)[0]) for path in migrations.glob("[0-9]*_*.sql")}
+    assert expected, f"No migrations found in {migrations}"
+
     docker("network", "create", "--internal", network)
     try:
         start(db, "db", "-e", "POSTGRES_DB=fixture", "-e", "POSTGRES_USER=fixture",
@@ -150,11 +166,14 @@ def smoke(args):
         wait_for("exec", db, "pg_isready", "-h", "127.0.0.1", "-U", "fixture", "-d", "fixture")
         start(mock, "mock", "python:3.12-alpine", "python", "-c", MOCK)
         launch(args.baseline, args.baseline_commit)
+        baseline_versions = schema_versions()
+        assert baseline_versions, "Baseline did not apply any migrations"
         sql(FIXTURE)
         requests(1)
         stop(bot)
 
         launch(args.candidate, args.commit)
+        assert_schema(expected)
         assert sql(f"SELECT exact_points FROM match_settlement WHERE poll_id='{FINISHED_POLL}';") == "2"
         requests(args.requests)
         payload = json.dumps({"update_id": 1001, "poll_answer": {
@@ -168,9 +187,11 @@ def smoke(args):
         stop(bot)
 
         launch(args.baseline, args.baseline_commit)
+        assert_schema(expected)
         requests(1)
         assert sql(f"SELECT option_index FROM prediction_vote WHERE poll_id='{OPEN_POLL}' AND user_id={USER_ID};") == "1"
-        print(f"Upgrade, {args.requests} authenticated requests, webhook deduplication and rollback passed.")
+        print(f"Schema {max(baseline_versions)} → {max(expected)}; "
+              f"{args.requests} authenticated requests, webhook deduplication and application rollback passed.")
     except (subprocess.CalledProcessError, RuntimeError, AssertionError) as err:
         if isinstance(err, subprocess.CalledProcessError):
             print(err.stderr[-5000:])
