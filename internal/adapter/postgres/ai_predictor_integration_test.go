@@ -341,6 +341,17 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		t.Fatalf("personal comparison must retain the full AI totals: %+v, want %+v: %v", personal, c.Users[user], err)
 	}
 
+	const zone = "Asia/Tokyo"
+	if _, err := pool.Exec(ctx, "UPDATE telegram_chat SET timezone=$1 WHERE id=$2", zone, chatID.Value); err != nil {
+		t.Fatal(err)
+	}
+	localStart := start.In(chat.ZoneOrDefault(zone))
+	month := scoring.ForMonth(localStart.Year(), localStart.Month())
+	monthly, err := stats.UserAIComparisonsByChat(ctx, user, month)
+	if err != nil || monthly[chatID] == nil || *monthly[chatID] != *c.Users[user] {
+		t.Fatalf("monthly batch comparison must use the chat timezone: %+v: %v", monthly, err)
+	}
+
 	f, err := stats.AIForecast(ctx, savedPolls[0].ID)
 	if err != nil || f == nil || f.Score != "2:1" {
 		t.Fatalf("immutable forecast: %+v %v", f, err)
