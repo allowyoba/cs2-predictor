@@ -270,10 +270,15 @@ type Repository interface {
 	LockEventCompletion(ctx context.Context, chatID common.ChatID, eventID common.EventID) error
 }
 
+type SettlementResult struct {
+	Hash        string
+	ExactPoints int
+}
+
 // SettlementRepository is the per-poll settlement idempotency port.
 type SettlementRepository interface {
-	ResultHash(ctx context.Context, pollID common.PollID) (string, bool, error)
-	MarkSettled(ctx context.Context, pollID common.PollID, resultHash string, at time.Time) error
+	Result(ctx context.Context, pollID common.PollID) (SettlementResult, bool, error)
+	MarkSettled(ctx context.Context, pollID common.PollID, result SettlementResult, at time.Time) error
 }
 
 // DenseRank sorts rows by points desc, exactPredictions desc, predictions

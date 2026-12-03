@@ -9,6 +9,7 @@ import (
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
+	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 	"io"
 	"log/slog"
@@ -178,7 +179,7 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 	}
 	// The separate prediction may differ from any standard prediction.
 	for _, poll := range []prediction.Poll{separate, info} {
-		if err := pg.NewSettlementRepository(pool).MarkSettled(ctx, poll.ID, "2:0", clock.now); err != nil {
+		if err := pg.NewSettlementRepository(pool).MarkSettled(ctx, poll.ID, scoring.SettlementResult{Hash: "2:0"}, clock.now); err != nil {
 			t.Fatal(err)
 		}
 	}

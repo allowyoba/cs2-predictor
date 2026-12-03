@@ -94,7 +94,7 @@ func TestOddsModeFreezeAndImmutablePrices(t *testing.T) {
 		t.Fatal(err)
 	}
 	settlements := pg.NewSettlementRepository(pool)
-	if err := settlements.MarkSettled(ctx, p.ID, "2:0", now); err != nil {
+	if err := settlements.MarkSettled(ctx, p.ID, scoring.SettlementResult{Hash: "2:0"}, now); err != nil {
 		t.Fatal(err)
 	}
 	// A standard poll must contribute neither a stake nor an odds participant.
@@ -121,7 +121,7 @@ func TestOddsModeFreezeAndImmutablePrices(t *testing.T) {
 	if _, err := svc.Settle(ctx, event, other, regular); err != nil {
 		t.Fatal(err)
 	}
-	if err := settlements.MarkSettled(ctx, regular.ID, "2:0", now); err != nil {
+	if err := settlements.MarkSettled(ctx, regular.ID, scoring.SettlementResult{Hash: "2:0"}, now); err != nil {
 		t.Fatal(err)
 	}
 	standings, err := odds.OddsLeaderboard(ctx, chatID, event.ID)

@@ -98,19 +98,19 @@ func (f *fakeScoringForSettlement) LockEventCompletion(context.Context, common.C
 }
 
 type fakeSettlementRepo struct {
-	hashes map[common.PollID]string
+	hashes map[common.PollID]scoring.SettlementResult
 	marked int
 }
 
-func (f *fakeSettlementRepo) ResultHash(_ context.Context, pollID common.PollID) (string, bool, error) {
+func (f *fakeSettlementRepo) Result(_ context.Context, pollID common.PollID) (scoring.SettlementResult, bool, error) {
 	h, ok := f.hashes[pollID]
 	return h, ok, nil
 }
-func (f *fakeSettlementRepo) MarkSettled(_ context.Context, pollID common.PollID, hash string, _ time.Time) error {
+func (f *fakeSettlementRepo) MarkSettled(_ context.Context, pollID common.PollID, result scoring.SettlementResult, _ time.Time) error {
 	if f.hashes == nil {
-		f.hashes = map[common.PollID]string{}
+		f.hashes = map[common.PollID]scoring.SettlementResult{}
 	}
-	f.hashes[pollID] = hash
+	f.hashes[pollID] = result
 	f.marked++
 	return nil
 }
