@@ -145,11 +145,17 @@ func TestMiniappHistory_RequiresASignedLaunchAndAccess(t *testing.T) {
 func TestMiniappHistory_MergesTheSamePredictionMadeInSeveralChats(t *testing.T) {
 	now := time.Now()
 	same := historyBet(competition.GameCS2, "IEM Katowice", true, now)
+	same.MatchID = common.NewMatchID()
 	inAnotherChat := same
 	inAnotherChat.ChatTitle = "Второй чат"
-	other := historyBet(competition.GameCS2, "IEM Katowice", true, now.Add(-time.Hour))
+	other := same
+	other.MatchID = common.NewMatchID()
 
-	history := &stubHistory{bets: []scoring.UserBet{same, inAnotherChat, other}}
+	history := &stubHistory{bets: []scoring.UserBet{same, other, inAnotherChat}}
+	limited := buildHistory(history.bets, historyFilter{limit: 1})
+	if limited.Count != 1 || limited.Entries[0].Chats != 2 || limited.Entries[0].Points != 2*same.Points {
+		t.Fatalf("entry at the response limit lost a matching chat: %+v", limited)
+	}
 	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), history)
 
 	recorder := httptest.NewRecorder()

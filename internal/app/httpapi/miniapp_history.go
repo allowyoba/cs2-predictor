@@ -124,6 +124,23 @@ func parseHistoryFilter(r *http.Request) (historyFilter, error) {
 	return filter, nil
 }
 
+type historyPredictionKey struct {
+	match                common.MatchID
+	prediction, result   competition.MatchScore
+	playedAt             time.Time
+	game                 competition.GameCode
+	event, first, second string
+}
+
+func historyKey(bet scoring.UserBet) historyPredictionKey {
+	key := historyPredictionKey{match: bet.MatchID, prediction: bet.PredictedScore, result: bet.ActualScore}
+	if bet.MatchID == (common.MatchID{}) {
+		key.playedAt, key.game, key.event = bet.PlayedAt.UTC(), bet.Game, bet.EventName
+		key.first, key.second = bet.FirstTeamName, bet.SecondTeamName
+	}
+	return key
+}
+
 // buildHistory renders the filtered bets and collapses identical predictions across chats.
 func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 	body := historyDTO{Entries: make([]historyEntryDTO, 0, min(filter.limit, len(bets)))}
@@ -131,17 +148,12 @@ func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 	// this feed is concerned: identical teams, identical call, identical
 	// result. Merged, with the points added up and the count kept, rather
 	// than shown twice as if the person had predicted twice.
-	seen := map[string]int{}
+	seen := map[historyPredictionKey]int{}
 	for _, bet := range bets {
 		if !filter.matches(bet) {
 			continue
 		}
-		// The same match, the same call, the same result: everything that
-		// would make two rows indistinguishable on screen. Anything that
-		// differs — a different call, a different outcome — is a different
-		// row and stays one.
-		key := bet.PlayedAt.UTC().Format(time.RFC3339) + "|" + bet.FirstTeamName + "|" + bet.SecondTeamName +
-			"|" + bet.PredictedScore.String() + "|" + bet.ActualScore.String()
+		key := historyKey(bet)
 		if at, ok := seen[key]; ok {
 			body.Entries[at].Chats++
 			body.Entries[at].Points += bet.Points
@@ -152,7 +164,7 @@ func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 			continue
 		}
 		if len(body.Entries) == filter.limit {
-			break
+			continue
 		}
 		seen[key] = len(body.Entries)
 		body.Entries = append(body.Entries, historyEntryDTO{

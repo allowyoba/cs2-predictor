@@ -254,7 +254,7 @@ func (r *ScoringRepository) ScopedUserBets(ctx context.Context, userID common.Us
 		chatFilter = chatID.Value
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
+		SELECT m.id, COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
 		       c.id, c.title,
 		       COALESCE(t1.name, ''), COALESCE(t2.name, ''),
 		       po.first_score, po.second_score,
@@ -293,7 +293,7 @@ func (r *ScoringRepository) ScopedUserBets(ctx context.Context, userID common.Us
 	for rows.Next() {
 		var b scoring.UserBet
 		var predictedFirst, predictedSecond, actualFirst, actualSecond int
-		if err := rows.Scan(&b.PlayedAt, &b.ChatID.Value, &b.ChatTitle, &b.FirstTeamName, &b.SecondTeamName,
+		if err := rows.Scan(&b.MatchID.Value, &b.PlayedAt, &b.ChatID.Value, &b.ChatTitle, &b.FirstTeamName, &b.SecondTeamName,
 			&predictedFirst, &predictedSecond, &actualFirst, &actualSecond, &b.Points,
 			&b.Game, &b.EventName, &b.EventTier, &b.AwardKind, &b.Recalculated); err != nil {
 			return nil, err

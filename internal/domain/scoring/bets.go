@@ -15,6 +15,7 @@ import (
 // both sides and the points it earned, so a single row can stand on its own
 // on a "my bets" screen.
 type UserBet struct {
+	MatchID        common.MatchID
 	PlayedAt       time.Time
 	ChatID         common.ChatID
 	ChatTitle      string

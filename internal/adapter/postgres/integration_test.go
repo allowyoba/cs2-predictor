@@ -2421,6 +2421,10 @@ func TestScoringRepository_UserBetsReportsScorelinesAndFiltersByChat(t *testing.
 	if len(all) != 2 {
 		t.Fatalf("got %d bets across both chats, want 2: %+v", len(all), all)
 	}
+	if all[0].MatchID == (common.MatchID{}) || all[1].MatchID == (common.MatchID{}) || all[0].MatchID == all[1].MatchID {
+		t.Fatalf("expected two distinct match identities: %+v", all)
+	}
+
 	if !all[0].PlayedAt.After(all[1].PlayedAt) {
 		t.Fatalf("bets are not newest-first: %+v", all)
 	}
