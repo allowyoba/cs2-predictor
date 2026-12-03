@@ -217,13 +217,6 @@ func (o *Outbox) Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time
 
 const pendingTelegramDelivery = `o.published_at IS NULL AND o.discarded_at IS NULL AND o.event_type LIKE 'telegram.%'`
 
-func discardPendingDM(ctx context.Context, ex dbtx, userID common.UserID) error {
-	_, err := ex.Exec(ctx, `
-		UPDATE outbox_event o SET discarded_at=now()
-		WHERE `+pendingTelegramDelivery+` AND `+outboxDestination+`=$1`, userID.String())
-	return err
-}
-
 func (o *Outbox) discardUnavailableDestinations(ctx context.Context) error {
 	_, err := executor(ctx, o.pool).Exec(ctx, `
 		WITH unavailable AS (
