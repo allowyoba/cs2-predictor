@@ -127,6 +127,38 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(common.ChatNotifyEventFinished), true); err != nil {
 		t.Fatal(err)
 	}
+	readyChat := common.ChatID{Value: -83010}
+	if _, err := chats.Save(ctx, chat.Settings{ChatID: readyChat, Locale: common.LocaleEN, Timezone: "UTC", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	lastPoll, err := predictions.FindPoll(ctx, last)
+	if err != nil || lastPoll == nil {
+		t.Fatalf("find last poll: %+v, %v", lastPoll, err)
+	}
+	readyPoll, err := predictions.SavePoll(ctx, prediction.Poll{
+		ID: common.NewPollID(), ChatID: readyChat, MatchID: lastPoll.MatchID, Options: options,
+		Status: prediction.PollClosed, ClosesAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := predictions.SaveVote(ctx, prediction.Vote{PollID: readyPoll.ID, UserID: player, OptionIndex: 0, DisplayName: "Player", VotedAt: now.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := settlements.MarkSettled(ctx, readyPoll.ID, scoring.SettlementResult{Hash: "settled"}, now); err != nil {
+		t.Fatal(err)
+	}
+	completion.MajorFinal = nil
+	if err := completion.Complete(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	if _, completed, err := scores.EventCompletion(ctx, chatID, event.ID); err != nil || completed {
+		t.Fatalf("ordinary recap was finalized before the last match settled: completed=%v, error=%v", completed, err)
+	}
+	if _, completed, err := scores.EventCompletion(ctx, readyChat, event.ID); err != nil || !completed {
+		t.Fatalf("another chat's pending result held the ready recap: completed=%v, error=%v", completed, err)
+	}
+	completion.MajorFinal = chats
 	if err := completion.Complete(ctx, event); err != nil {
 		t.Fatal(err)
 	}
@@ -205,6 +237,18 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := scores.ReplaceAwards(ctx, pollIDs[1], []scoring.Award{{PollID: pollIDs[1], UserID: player, Points: 3, Kind: scoring.AwardExactScore, AwardedAt: now}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_settlement SET needs_vote_recount=true WHERE poll_id=$1", last.Value); err != nil {
+		t.Fatal(err)
+	}
+	if err := completion.Complete(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	if result, _, err := scores.EventCompletion(ctx, chatID, event.ID); err != nil || result != before {
+		t.Fatalf("recap updated before a pending recount: %+v, %v", result, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_settlement SET needs_vote_recount=false WHERE poll_id=$1", last.Value); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
