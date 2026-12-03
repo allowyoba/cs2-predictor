@@ -51,7 +51,7 @@ type pendingOutboxEntry struct {
 }
 
 func (o *Outbox) Pending(ctx context.Context, limit int) ([]common.OutboxMessage, error) {
-	if err := o.discardInactiveChats(ctx); err != nil {
+	if err := o.discardUnavailableDestinations(ctx); err != nil {
 		return nil, err
 	}
 	batch, err := o.pendingEntries(ctx, limit, nil)
@@ -168,7 +168,7 @@ func (o *Outbox) Defer(ctx context.Context, id uuid.UUID, occurredAt time.Time, 
 // messages Pending has given up on: attempts at the ceiling, never
 // published, and invisible to every other query here.
 func (o *Outbox) DeadLetters(ctx context.Context) ([]common.DeadLetterGroup, error) {
-	if err := o.discardInactiveChats(ctx); err != nil {
+	if err := o.discardUnavailableDestinations(ctx); err != nil {
 		return nil, err
 	}
 	rows, err := executor(ctx, o.pool).Query(ctx,
@@ -198,7 +198,7 @@ func (o *Outbox) DeadLetters(ctx context.Context) ([]common.DeadLetterGroup, err
 // rather than staying at whatever the last backoff computed, so a replay
 // asked for by a human happens immediately.
 func (o *Outbox) ReplayDeadLetters(ctx context.Context) (int, error) {
-	if err := o.discardInactiveChats(ctx); err != nil {
+	if err := o.discardUnavailableDestinations(ctx); err != nil {
 		return 0, err
 	}
 	tag, err := executor(ctx, o.pool).Exec(ctx,
@@ -215,18 +215,32 @@ func (o *Outbox) Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time
 	return err
 }
 
-// Retire queued group messages without affecting personal notifications about that group.
-func (o *Outbox) discardInactiveChats(ctx context.Context) error {
-	if _, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event o SET discarded_at=now() FROM telegram_user u
- WHERE u.dm_unavailable_since IS NOT NULL AND o.payload->>'chatId'=u.id::text AND o.event_type LIKE 'telegram.%'
- AND o.published_at IS NULL AND o.discarded_at IS NULL`); err != nil {
-		return err
-	}
+const pendingTelegramDelivery = `o.published_at IS NULL AND o.discarded_at IS NULL AND o.event_type LIKE 'telegram.%'`
 
-	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event o SET discarded_at = now()
- FROM telegram_chat c WHERE c.active = false AND c.id < 0 AND o.payload->>'chatId' = c.id::text
- AND o.published_at IS NULL AND o.discarded_at IS NULL AND o.event_type LIKE 'telegram.%'
- AND o.event_type IN ('telegram.ai-forecast','telegram.poll-gif','telegram.poll-stream','telegram.poll-pin','telegram.poll-unpin','telegram.match-result','telegram.event-finished','telegram.monthly-digest','telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed','telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone')`)
+func discardPendingDM(ctx context.Context, ex dbtx, userID common.UserID) error {
+	_, err := ex.Exec(ctx, `
+		UPDATE outbox_event o SET discarded_at=now()
+		WHERE `+pendingTelegramDelivery+` AND `+outboxDestination+`=$1`, userID.String())
+	return err
+}
+
+func (o *Outbox) discardUnavailableDestinations(ctx context.Context) error {
+	_, err := executor(ctx, o.pool).Exec(ctx, `
+		WITH unavailable AS (
+			SELECT id::text AS destination, true AS personal
+			FROM telegram_user WHERE id>0 AND dm_unavailable_since IS NOT NULL
+			UNION ALL
+			SELECT id::text AS destination, false AS personal
+			FROM telegram_chat WHERE id<0 AND NOT active
+		)
+		UPDATE outbox_event o SET discarded_at=now()
+		FROM unavailable d WHERE `+pendingTelegramDelivery+` AND `+outboxDestination+`=d.destination
+			AND (d.personal OR o.event_type IN (
+				'telegram.ai-forecast','telegram.poll-gif','telegram.poll-stream','telegram.poll-pin',
+				'telegram.poll-unpin','telegram.match-result','telegram.event-finished','telegram.monthly-digest',
+				'telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed',
+				'telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone'
+			))`)
 	return err
 }
 

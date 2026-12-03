@@ -231,35 +231,48 @@ func TestBlockedDMQueueIsDiscardedAndUnblockAllowsNewMessages(t *testing.T) {
 	chats := pg.NewChatRepository(pool)
 	outbox := pg.NewOutbox(pool)
 	id := common.UserID{Value: 709}
-	if err := chats.SetDMReachable(ctx, id, true); err != nil {
-		t.Fatal(err)
+
+	enqueue := func(payload string) {
+		t.Helper()
+		if _, err := outbox.Enqueue(ctx, "MINIAPP_ACCESS", "709", "telegram.miniapp-access-request", payload); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := outbox.Enqueue(ctx, "MINIAPP_ACCESS", "709", "telegram.miniapp-access-request", `{"chatId":709,"userId":42}`); err != nil {
-		t.Fatal(err)
+	setReachable := func(reachable bool) {
+		t.Helper()
+		if err := chats.SetDMReachable(ctx, id, reachable); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := chats.SetDMReachable(ctx, id, false); err != nil {
-		t.Fatal(err)
+	assertPending := func(count int) {
+		t.Helper()
+		pending, err := outbox.Pending(ctx, 10)
+		if err != nil || len(pending) != count {
+			t.Fatalf("want %d pending messages, got %+v: %v", count, pending, err)
+		}
 	}
-	pending, err := outbox.Pending(ctx, 10)
-	if err != nil || len(pending) != 0 {
-		t.Fatalf("pending after block: %+v %v", pending, err)
-	}
+
+	setReachable(true)
+	enqueue(`{"chatId":709,"userId":42}`)
+	enqueue(`{"userId":709}`)
+	enqueue(`{"user_id":709}`)
+	enqueue(`{"chatId":710,"userId":709}`)
+	setReachable(false)
+	setReachable(true)
+	assertPending(1)
+
+	setReachable(false)
+	enqueue(`{"userId":709}`)
+	assertPending(1)
 	dead, err := outbox.DeadLetters(ctx)
 	if err != nil || len(dead) != 0 {
 		t.Fatalf("dead letters after block: %+v %v", dead, err)
 	}
-	if err := chats.SetDMReachable(ctx, id, true); err != nil {
-		t.Fatal(err)
-	}
+	setReachable(true)
 	blocked, err := chats.DMUnavailable(ctx, id)
 	if err != nil || blocked {
 		t.Fatalf("unblock marker: %v %v", blocked, err)
 	}
-	if _, err := outbox.Enqueue(ctx, "MINIAPP_ACCESS", "709", "telegram.miniapp-access-request", `{"chatId":709,"userId":42}`); err != nil {
-		t.Fatal(err)
-	}
-	pending, err = outbox.Pending(ctx, 10)
-	if err != nil || len(pending) != 1 {
-		t.Fatalf("new message after unblock: %+v %v", pending, err)
-	}
+	enqueue(`{"userId":709}`)
+	assertPending(2)
 }

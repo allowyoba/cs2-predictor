@@ -463,12 +463,22 @@ func (r *ChatRepository) SetUserTimezone(ctx context.Context, userID common.User
 }
 
 func (r *ChatRepository) SetDMReachable(ctx context.Context, userID common.UserID, reachable bool) error {
-	if err := r.ensureUser(ctx, userID); err != nil {
-		return err
-	}
-	_, err := executor(ctx, r.pool).Exec(ctx,
-		`UPDATE telegram_user SET dm_reachable = $2, dm_unavailable_since = CASE WHEN $2 THEN NULL ELSE now() END, updated_at = now() WHERE id = $1`, userID.Value, reachable)
-	return err
+	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		if err := r.ensureUser(ctx, userID); err != nil {
+			return err
+		}
+		ex := executor(ctx, r.pool)
+		if _, err := ex.Exec(ctx, `
+			UPDATE telegram_user SET dm_reachable=$2,
+				dm_unavailable_since=CASE WHEN $2 THEN NULL ELSE now() END, updated_at=now()
+			WHERE id=$1`, userID.Value, reachable); err != nil {
+			return err
+		}
+		if !reachable && userID.Value > 0 {
+			return discardPendingDM(ctx, ex, userID)
+		}
+		return nil
+	})
 }
 
 func (r *ChatRepository) FilterDMReachable(ctx context.Context, userIDs []common.UserID) ([]common.UserID, error) {
