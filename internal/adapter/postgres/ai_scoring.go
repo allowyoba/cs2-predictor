@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"strconv"
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
@@ -10,18 +11,27 @@ import (
 )
 
 func (r *ScoringRepository) AIComparisons(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod) (*common.AIStandings, error) {
+	return r.aiComparisons(ctx, chatID, period, nil)
+}
+
+func (r *ScoringRepository) aiComparisons(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod, userID *common.UserID) (*common.AIStandings, error) {
 	zone, err := r.chatTimezone(ctx, chatID)
 	if err != nil {
 		return nil, err
 	}
 	clause, args := periodClause(period, zone)
 	args = append([]any{chatID.Value}, args...)
+	voteJoin := "v.poll_id=p.id"
+	if userID != nil {
+		args = append(args, userID.Value)
+		voteJoin += " AND v.user_id=$" + strconv.Itoa(len(args))
+	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT p.id,v.user_id,COALESCE(a.points,0),f.first_score,f.second_score,
  m.first_score,m.second_score,m.series_kind,m.series_size,(t1.team_id=f.first_team_id),p.points_mode
  FROM ai_poll_entry x JOIN match_poll p ON p.id=x.poll_id JOIN ai_prediction f ON f.match_id=x.match_id
  JOIN esport_match m ON m.id=x.match_id
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- LEFT JOIN prediction_vote v ON v.poll_id=p.id
+ LEFT JOIN prediction_vote v ON `+voteJoin+`
  LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
  WHERE p.chat_id=$1 AND m.status='FINISHED' AND m.first_score IS NOT NULL AND p.status<>'CANCELLED'
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
@@ -144,7 +154,7 @@ func (r *ScoringRepository) UserAIComparison(ctx context.Context, user common.Us
 	}
 	var total *common.AIComparison
 	for _, chat := range chats {
-		comparisons, err := r.AIComparisons(ctx, chat, period)
+		comparisons, err := r.aiComparisons(ctx, chat, period, &user)
 		if err != nil {
 			return nil, err
 		}
