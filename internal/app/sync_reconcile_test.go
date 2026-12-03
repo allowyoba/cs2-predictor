@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
@@ -15,7 +18,8 @@ import (
 // fakeSyncCatalog (no matches) or fakeCatalogForCompletion (no FindEvent).
 type reconcileCatalog struct {
 	fakeCatalogForCompletion
-	events map[common.EventID]competition.Event
+	events    map[common.EventID]competition.Event
+	failEvent common.EventID
 }
 
 func (c *reconcileCatalog) FindTeam(context.Context, common.TeamID) (*competition.Team, error) {
@@ -23,6 +27,9 @@ func (c *reconcileCatalog) FindTeam(context.Context, common.TeamID) (*competitio
 }
 
 func (c *reconcileCatalog) FindEvent(_ context.Context, id common.EventID) (*competition.Event, error) {
+	if id == c.failEvent {
+		return nil, errors.New("event read failed")
+	}
 	if e, ok := c.events[id]; ok {
 		return &e, nil
 	}
@@ -37,8 +44,10 @@ func (c *reconcileCatalog) FindEvent(_ context.Context, id common.EventID) (*com
 // "is this over" from the matches themselves, not from event.Status.
 func TestReconcileEventCompletions_CompletesAnEventStuckOnANeverUpdatedStatus(t *testing.T) {
 	eventID := common.NewEventID()
+	failedEventID := common.NewEventID()
 	chatID := common.ChatID{Value: -1}
 	catalog := &reconcileCatalog{
+		failEvent: failedEventID,
 		fakeCatalogForCompletion: fakeCatalogForCompletion{matches: map[common.EventID][]competition.Match{
 			eventID: {newMatch(competition.MatchFinished), newMatch(competition.MatchFinished)},
 		}},
@@ -47,7 +56,7 @@ func TestReconcileEventCompletions_CompletesAnEventStuckOnANeverUpdatedStatus(t 
 		},
 	}
 	subs := &fakeSyncSubs{
-		activeEvents:      []common.EventID{eventID},
+		activeEvents:      []common.EventID{failedEventID, eventID},
 		subscribedByEvent: map[common.EventID][]common.ChatID{eventID: {chatID}},
 	}
 	scoringRepo := &fakeScoringForCompletion{leaderboard: []scoring.UserStanding{
@@ -67,6 +76,10 @@ func TestReconcileEventCompletions_CompletesAnEventStuckOnANeverUpdatedStatus(t 
 
 	if len(outbox.enqueued) == 0 {
 		t.Fatal("expected the sweep to send the completion recap for an event whose matches are all terminal, regardless of event.Status")
+	}
+
+	if got := testutil.ToFloat64(sync.Metrics.SyncRuns.WithLabelValues("event-completions", "partial")); got != 1 {
+		t.Fatalf("want one partial run after a catalog read error, got %v", got)
 	}
 }
 
