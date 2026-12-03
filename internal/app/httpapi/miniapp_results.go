@@ -78,7 +78,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 			return
 		}
 
-		stats, err := readResultsStats(r.Context(), deps.Stats, user.ID, selected.period(period), true)
+		stats, comparisons, err := readCurrentResultsStats(r.Context(), deps.Stats, user.ID, selected.period(period))
 		if err != nil {
 			miniAppError(w, deps.Log, "statistics unavailable", err)
 			return
@@ -115,7 +115,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 				body.DeltaPP = &delta
 			}
 		}
-		body.Chats = resultsChatBreakdown(r.Context(), deps, user.ID, selected, period, stats)
+		body.Chats = resultsChatBreakdown(r.Context(), deps, user.ID, selected, period, stats, comparisons)
 		months, err := deps.Stats.AvailableUserMonths(r.Context(), user.ID)
 		if err == nil {
 			body.AvailableMonths, body.AvailableYears = availablePeriods(months, user.Locale)
@@ -124,6 +124,22 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 		}
 		writeJSON(w, body)
 	})
+}
+
+func readCurrentResultsStats(ctx context.Context, stats scoring.PersonalRepository, userID common.UserID, period scoring.StatsPeriod) (*scoring.UserStanding, common.AIComparisonsByChat, error) {
+	if reader, ok := stats.(interface {
+		UserAIComparisonsByChat(context.Context, common.UserID, scoring.StatsPeriod) (common.AIComparisonsByChat, error)
+	}); ok {
+		summary, err := readResultsStats(ctx, stats, userID, period, false)
+		if err != nil || summary == nil {
+			return summary, nil, err
+		}
+		comparisons, err := reader.UserAIComparisonsByChat(ctx, userID, period)
+		summary.AI = comparisons.Total()
+		return summary, comparisons, err
+	}
+	summary, err := readResultsStats(ctx, stats, userID, period, true)
+	return summary, nil, err
 }
 
 func readResultsStats(ctx context.Context, stats scoring.PersonalRepository, userID common.UserID, period scoring.StatsPeriod, current bool) (*scoring.UserStanding, error) {
@@ -145,9 +161,9 @@ func readResultsStats(ctx context.Context, stats scoring.PersonalRepository, use
 // resultsChatBreakdown reads every chat the person plays in and narrows
 // each to the selected period, dropping any chat with nothing in it — a
 // chat is only ever shown for a window it has data in.
-func resultsChatBreakdown(ctx context.Context, deps MiniAppDeps, userID common.UserID, selected scope, period scoring.StatsPeriod, stats *scoring.UserStanding) []resultsChatDTO {
+func resultsChatBreakdown(ctx context.Context, deps MiniAppDeps, userID common.UserID, selected scope, period scoring.StatsPeriod, stats *scoring.UserStanding, comparisons common.AIComparisonsByChat) []resultsChatDTO {
 	if reader, ok := deps.Stats.(periodChatStatsReader); ok {
-		return groupedResultsChats(ctx, deps, reader, userID, selected.period(period), stats)
+		return groupedResultsChats(ctx, deps, reader, userID, selected.period(period), stats, comparisons)
 	}
 	chats, err := deps.Stats.UserChatStats(ctx, userID)
 	if err != nil {
@@ -179,7 +195,7 @@ type periodChatStatsReader interface {
 	UserAIComparison(context.Context, common.UserID, scoring.StatsPeriod) (*common.AIComparison, error)
 }
 
-func groupedResultsChats(ctx context.Context, deps MiniAppDeps, reader periodChatStatsReader, userID common.UserID, period scoring.StatsPeriod, stats *scoring.UserStanding) []resultsChatDTO {
+func groupedResultsChats(ctx context.Context, deps MiniAppDeps, reader periodChatStatsReader, userID common.UserID, period scoring.StatsPeriod, stats *scoring.UserStanding, comparisons common.AIComparisonsByChat) []resultsChatDTO {
 	chats, err := reader.UserChatStatsForPeriod(ctx, userID, period)
 	if err != nil {
 		if deps.Log != nil {
@@ -190,7 +206,9 @@ func groupedResultsChats(ctx context.Context, deps MiniAppDeps, reader periodCha
 	out := make([]resultsChatDTO, 0, len(chats))
 	for _, c := range chats {
 		var ai *common.AIComparison
-		if period.ChatID != nil && stats != nil {
+		if comparisons != nil {
+			ai = comparisons[c.ChatID]
+		} else if period.ChatID != nil && stats != nil {
 			ai = stats.AI
 		} else {
 			ai, err = reader.UserAIComparison(ctx, userID, period.ForChat(&c.ChatID))

@@ -133,6 +133,11 @@ func (r *ScoringRepository) AIForecasts(ctx context.Context, ids []common.PollID
 }
 
 func (r *ScoringRepository) UserAIComparison(ctx context.Context, user common.UserID, period scoring.StatsPeriod) (*common.AIComparison, error) {
+	comparisons, err := r.UserAIComparisonsByChat(ctx, user, period)
+	return comparisons.Total(), err
+}
+
+func (r *ScoringRepository) UserAIComparisonsByChat(ctx context.Context, user common.UserID, period scoring.StatsPeriod) (common.AIComparisonsByChat, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT p.chat_id FROM prediction_vote v JOIN match_poll p ON p.id=v.poll_id
  WHERE v.user_id=$1 AND ($2::bigint IS NULL OR p.chat_id=$2) AND `+aiOptedIn, user.Value, chatValue(period.ChatID))
 	if err != nil {
@@ -152,27 +157,17 @@ func (r *ScoringRepository) UserAIComparison(ctx context.Context, user common.Us
 	if err != nil {
 		return nil, err
 	}
-	var total *common.AIComparison
+	byChat := make(common.AIComparisonsByChat, len(chats))
 	for _, chat := range chats {
 		comparisons, err := r.aiComparisons(ctx, chat, period, &user)
 		if err != nil {
 			return nil, err
 		}
-		c := comparisons.Users[user]
-		if c == nil {
-			continue
+		if comparison := comparisons.Users[user]; comparison != nil {
+			byChat[chat] = comparison
 		}
-		if total == nil {
-			total = &common.AIComparison{}
-		}
-		total.Delta += c.Delta
-		total.Common += c.Common
-		total.Points += c.Points
-		total.Predictions += c.Predictions
-		total.Correct += c.Correct
-		total.Exact += c.Exact
 	}
-	return total, nil
+	return byChat, nil
 }
 func chatValue(id *common.ChatID) any {
 	if id == nil {

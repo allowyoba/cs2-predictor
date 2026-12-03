@@ -11,6 +11,24 @@ type AIComparison struct {
 	Correct     int `json:"correct"`
 	Predictions int `json:"predictions"`
 }
+type AIComparisonsByChat map[ChatID]*AIComparison
+
+func (comparisons AIComparisonsByChat) Total() *AIComparison {
+	var total *AIComparison
+	for _, comparison := range comparisons {
+		if total == nil {
+			total = &AIComparison{}
+		}
+		total.Delta += comparison.Delta
+		total.Common += comparison.Common
+		total.Points += comparison.Points
+		total.Predictions += comparison.Predictions
+		total.Correct += comparison.Correct
+		total.Exact += comparison.Exact
+	}
+	return total
+}
+
 type AIForecast struct {
 	PredictedAt *time.Time `json:"predicted_at,omitempty"`
 	Confidence  *int       `json:"confidence,omitempty"`
