@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -294,5 +295,54 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 	}
 	if raw, err := outbox.EventRecap(ctx, event.ID, chatID); err != nil || len(raw) != 0 {
 		t.Fatalf("obsolete recap could still be replayed: %q, %v", raw, err)
+	}
+
+	if err := predictions.SaveVote(ctx, prediction.Vote{PollID: last, UserID: player, OptionIndex: 0, DisplayName: "Player", VotedAt: now.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := scores.ReplaceAwards(ctx, last, []scoring.Award{{PollID: last, UserID: player, Points: 2, Kind: scoring.AwardExactScore, AwardedAt: now}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.SetDMReachable(ctx, player, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.SetNotifyEnabled(ctx, common.ScopeUser, player.Value, string(common.NotifyEventRecaps), true); err != nil {
+		t.Fatal(err)
+	}
+	completion.WithPersonalRecaps(chats)
+
+	other := common.UserID{Value: 83011}
+	if err := predictions.RemoveVote(ctx, readyPoll.ID, player); err != nil {
+		t.Fatal(err)
+	}
+	if err := predictions.SaveVote(ctx, prediction.Vote{PollID: readyPoll.ID, UserID: other, OptionIndex: 0, DisplayName: "Other", VotedAt: now.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := pool.Exec(ctx, "ALTER TABLE outbox_event ADD CONSTRAINT fixture_reject_event_dm CHECK (event_type <> 'telegram.event-recap-personal')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := completion.Complete(ctx, event); err == nil || !strings.Contains(err.Error(), "fixture_reject_event_dm") {
+		t.Fatalf("personal recap failure was not returned for retry: %v", err)
+	}
+	if medals, err := scores.MedalCounts(ctx, chatID); err != nil || len(medals) != 0 {
+		t.Fatalf("failed recap transaction committed medals: %+v, %v", medals, err)
+	}
+	if medals, err := scores.MedalCounts(ctx, readyChat); err != nil || medals[other].Gold != 1 {
+		t.Fatalf("failure prevented another chat from completing: %+v, %v", medals, err)
+	}
+	if _, err := pool.Exec(ctx, "ALTER TABLE outbox_event DROP CONSTRAINT fixture_reject_event_dm"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := completion.Complete(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var roomRecaps, personalRecaps int
+	err = pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE event_type='telegram.event-finished'),
+		count(*) FILTER(WHERE event_type='telegram.event-recap-personal') FROM outbox_event`).Scan(&roomRecaps, &personalRecaps)
+	if err != nil || roomRecaps != 4 || personalRecaps != 1 {
+		t.Fatalf("retry should publish each recap once: room=%d, personal=%d, error=%v", roomRecaps, personalRecaps, err)
 	}
 }

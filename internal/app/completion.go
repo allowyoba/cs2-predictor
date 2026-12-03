@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -125,16 +126,17 @@ func (s *EventCompletionService) Complete(ctx context.Context, event competition
 	// chat is independent and individually idempotency-guarded (the
 	// EventCompletion check in completeForChat), so a retried next run
 	// safely picks up wherever this one left off.
+	var failures []error
 	for _, chatID := range chatIDs {
 		if err := s.completeForChat(ctx, event, chatID); err != nil {
 			if s.log != nil {
 				s.log.Error("event completion failed for one chat, continuing with the rest",
 					"chatId", chatID.Value, "eventId", event.ID.Value, "error", err)
 			}
-			continue
+			failures = append(failures, fmt.Errorf("chat %d: %w", chatID.Value, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 type eventSettlementReadiness interface {
@@ -264,7 +266,9 @@ func (s *EventCompletionService) saveCompletionRecap(txCtx context.Context, even
 	if err := s.enqueueChatRecap(txCtx, event, chatID, payload); err != nil {
 		return err
 	}
-	s.fanOutPersonalRecaps(txCtx, event, chatID, standings, awards)
+	if err := s.fanOutPersonalRecaps(txCtx, event, chatID, standings, awards); err != nil {
+		return err
+	}
 
 	if err := s.scoringRepo.MarkEventCompleted(txCtx, chatID, event.ID, current, s.clock.Now()); err != nil {
 		return err
@@ -361,28 +365,22 @@ func (s *EventCompletionService) enqueueChatRecap(ctx context.Context, event com
 // gets a leaderboard, which is everyone's result and nobody's in
 // particular.
 //
-// It has its own opt-in, separate from the per-match recap: one arrives
-// when a match you predicted is settled, the other once a whole tournament
-// closes, and someone who wants the second every few weeks may well not
-// want the first several times a day. Best effort throughout: the tournament is
-// already closed and the chat already told, and failing that over a
-// personal note would undo both.
+// Each chat commits its tournament recaps together for safe retries.
 func (s *EventCompletionService) fanOutPersonalRecaps(ctx context.Context, event competition.Event, chatID common.ChatID,
-	standings []scoring.UserStanding, awards []common.EventAwardNotification) {
+	standings []scoring.UserStanding, awards []common.EventAwardNotification) error {
 	if s.audience == nil || len(standings) == 0 {
-		return
+		return nil
 	}
 	players := participantsAmong(standings)
 	if len(players) == 0 {
-		return
+		return nil
 	}
 	recipients, err := s.audience.Recipients(ctx, common.NotifyEventRecaps, players)
 	if err != nil {
-		s.log.Error("personal recap audience lookup failed", "chatId", chatID.Value, "eventId", event.ID.Value, "error", err)
-		return
+		return fmt.Errorf("load personal recap recipients: %w", err)
 	}
 	if len(recipients) == 0 {
-		return
+		return nil
 	}
 	wants := make(map[common.UserID]bool, len(recipients))
 	for _, id := range recipients {
@@ -395,7 +393,11 @@ func (s *EventCompletionService) fanOutPersonalRecaps(ctx context.Context, event
 		awardByName[a.DisplayName] = a.Kind
 	}
 	chatTitle := ""
-	if settings, err := s.chats.Find(ctx, chatID); err == nil && settings != nil {
+	settings, err := s.chats.Find(ctx, chatID)
+	if err != nil {
+		return fmt.Errorf("load personal recap chat title: %w", err)
+	}
+	if settings != nil {
 		chatTitle = settings.Title
 	}
 
@@ -403,13 +405,16 @@ func (s *EventCompletionService) fanOutPersonalRecaps(ctx context.Context, event
 		if st.Predictions == 0 || !wants[st.UserID] {
 			continue
 		}
-		s.enqueuePersonalRecap(ctx, event, common.EventRecapNotification{
+		if err := s.enqueuePersonalRecap(ctx, event, common.EventRecapNotification{
 			UserID: st.UserID.Value, ChatTitle: chatTitle, EventName: event.Name,
 			Rank: st.Rank, Participants: len(players), Points: st.Points,
 			Predictions: st.Predictions, ExactPredictions: st.ExactPredictions,
 			CorrectPredictions: st.CorrectPredictions, Award: awardByName[st.DisplayName],
-		})
+		}); err != nil {
+			return fmt.Errorf("queue personal recap for %d: %w", st.UserID.Value, err)
+		}
 	}
+	return nil
 }
 
 // participantsAmong lists everybody who predicted something —
@@ -425,19 +430,14 @@ func participantsAmong(standings []scoring.UserStanding) []common.UserID {
 	return players
 }
 
-// enqueuePersonalRecap queues one person's note. Best effort: the
-// tournament is already closed and the chat already told, and failing that
-// over a personal message would undo both.
-func (s *EventCompletionService) enqueuePersonalRecap(ctx context.Context, event competition.Event, n common.EventRecapNotification) {
+func (s *EventCompletionService) enqueuePersonalRecap(ctx context.Context, event competition.Event, n common.EventRecapNotification) error {
 	payload, err := json.Marshal(n)
 	if err != nil {
-		s.log.Error("personal recap marshal failed", "userId", n.UserID, "error", err)
-		return
+		return err
 	}
 	aggregateID := event.ID.Value.String() + ":" + common.UserID{Value: n.UserID}.String()
-	if _, err := s.outbox.Enqueue(ctx, "EVENT", aggregateID, "telegram.event-recap-personal", string(payload)); err != nil {
-		s.log.Error("personal recap enqueue failed", "userId", n.UserID, "error", err)
-	}
+	_, err = s.outbox.Enqueue(ctx, "EVENT", aggregateID, "telegram.event-recap-personal", string(payload))
+	return err
 }
 
 // awards picks this tournament's nominations. Best effort: a recap without
