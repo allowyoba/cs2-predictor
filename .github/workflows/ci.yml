@@ -61,6 +61,11 @@ jobs:
       - name: Release tooling installs and its config loads
         run: make node-check
 
+      - name: Check Mini App user flows in Chromium
+        run: |
+          npm exec --no -- playwright install --with-deps chromium
+          node scripts/miniapp-browser-smoke.mjs
+
       - name: Validate workflows
         run: make lint-actions
 

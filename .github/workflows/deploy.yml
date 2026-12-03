@@ -138,6 +138,19 @@ jobs:
           ANSIBLE_HOST_KEY_CHECKING: 'True'
         run: make deploy
 
+      - name: Verify the deployed release from outside the host
+        env:
+          EXPECTED_TAG: ${{ inputs.tag }}
+          CADDY_DOMAIN: ${{ vars.CADDY_DOMAIN }}
+        run: |
+          set -euo pipefail
+          expected_commit=$(git -C release rev-parse HEAD)
+          endpoint="https://$CADDY_DOMAIN"
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 4 --max-time 10 "$endpoint/version" |
+            jq -e --arg tag "$EXPECTED_TAG" --arg commit "$expected_commit"               '.version == $tag and .commit == $commit' >/dev/null
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 4 --max-time 10 "$endpoint/healthz/ready" |
+            jq -e '.status == "UP" and .components.database.status == "UP"' >/dev/null
+
       - name: Notify the bot's administrators of the failed deploy
         # No-op unless the DEPLOY_NOTIFY_CHAT_IDS variable is set — see ansible/README.md.
         if: failure()
