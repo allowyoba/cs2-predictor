@@ -238,6 +238,11 @@ func (r *PredictionRepository) SavePoll(ctx context.Context, p prediction.Poll) 
 		if err := r.savePoll(ctx, &p); err != nil {
 			return err
 		}
+		if p.TelegramPollID != nil {
+			if err := lockTelegramPollID(ctx, executor(ctx, r.pool), *p.TelegramPollID); err != nil {
+				return err
+			}
+		}
 		if r.OnSaved != nil {
 			return r.OnSaved(ctx, p)
 		}

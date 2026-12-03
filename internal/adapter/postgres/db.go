@@ -69,6 +69,10 @@ func RunInTx(ctx context.Context, pool *pgxpool.Pool, fn func(ctx context.Contex
 	if err != nil {
 		return err
 	}
+	return runTransaction(ctx, tx, fn)
+}
+
+func runTransaction(ctx context.Context, tx pgx.Tx, fn func(context.Context) error) error {
 	committed := false
 	defer func() {
 		if committed {
@@ -81,7 +85,7 @@ func RunInTx(ctx context.Context, pool *pgxpool.Pool, fn func(ctx context.Contex
 	if err := fn(WithTx(ctx, tx)); err != nil {
 		return err
 	}
-	err = tx.Commit(ctx)
+	err := tx.Commit(ctx)
 	committed = err == nil
 	return err
 }
