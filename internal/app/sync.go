@@ -194,7 +194,7 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		observedAfter := s.Clock.Now()
 		loaded, err := s.Gateway.Matches(ctx, activeEvents)
 		observedCtx := context.WithValue(ctx, matchSnapshotStartKey{}, observedAfter)
-		report, processErr := s.applyMatchSnapshot(observedCtx, loaded)
+		report, processErr := s.applyMatchSnapshot(observedCtx, loaded, err)
 		if processErr != nil {
 			return processErr
 		}
@@ -221,17 +221,23 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 	})
 }
 
-func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, matches []competition.Match) (matchSyncReport, error) {
+func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, matches []competition.Match, fetchErr error) (matchSyncReport, error) {
 	var report matchSyncReport
 	if len(matches) == 0 {
 		return report, ctx.Err()
+	}
+	incomplete := make(map[common.EventID]bool)
+	if partial, ok := errors.AsType[*competition.PartialMatchFetchError](fetchErr); ok {
+		for _, id := range partial.FailedEventIDs {
+			incomplete[id] = true
+		}
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		acquired, err := s.Lock.Execute(ctx, "cs2predictor:"+matchSyncLock, func(ctx context.Context) error {
 			var err error
-			report, err = s.processMatches(ctx, matches)
+			report, err = s.processMatches(ctx, matches, incomplete)
 			return err
 		})
 		if acquired || err != nil {
@@ -313,7 +319,7 @@ func (r *matchSyncReport) addFailure(id common.EventID) {
 	r.retries[id] = struct{}{}
 }
 
-func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches []competition.Match) (matchSyncReport, error) {
+func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches []competition.Match, incomplete map[common.EventID]bool) (matchSyncReport, error) {
 	completions := map[common.EventID]competition.Event{}
 	offers := map[common.EventID]struct{}{}
 	ctx = context.WithValue(ctx, completionBatchKey{}, completions)
@@ -335,6 +341,10 @@ func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches
 		s.offerTargetCrossSellForEvent(ctx, eventID)
 	}
 	for _, event := range completions {
+		_, failed := report.retries[event.ID]
+		if incomplete[event.ID] || failed {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}

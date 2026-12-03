@@ -429,7 +429,7 @@ func TestMatchBatchOffersEachTournamentOnceAfterSavingItsWholeField(t *testing.T
 	offers := &fakeCrossSellOffers{isNew: true}
 	service := &TargetCrossSellService{Catalog: catalog, Subs: &fakeSubsForCompletion{}, Targets: targets, Offers: offers, Outbox: outbox, Gate: NotifyGate{Switches: alwaysOnSwitchboard{}}, Clock: fixedClock{now: crossSellNow}}
 	syncer := &CompetitionSynchronization{Catalog: catalog, Clock: fixedClock{now: crossSellNow}, TargetCrossSell: service, Predictions: prediction.NewService(&memPolls{}, &recordingGateway{}, common.FixedClock(crossSellNow))}
-	if report, err := syncer.processMatches(context.Background(), matches); err != nil || report.failed != 0 {
+	if report, err := syncer.processMatches(context.Background(), matches, nil); err != nil || report.failed != 0 {
 		t.Fatalf("failed=%d err=%v", report.failed, err)
 	}
 	if catalog.reads != 1 || len(outbox.payloads) != 1 {
@@ -437,7 +437,7 @@ func TestMatchBatchOffersEachTournamentOnceAfterSavingItsWholeField(t *testing.T
 	}
 	// A follower arriving between passes must still be discovered.
 	targets.subsByTarget["TEAM:"+first.Value.String()] = followedBy(common.ChatID{Value: -200}, first)
-	if report, err := syncer.processMatches(context.Background(), matches); err != nil || report.failed != 0 {
+	if report, err := syncer.processMatches(context.Background(), matches, nil); err != nil || report.failed != 0 {
 		t.Fatalf("second pass failed=%d err=%v", report.failed, err)
 	}
 	if catalog.reads != 2 || len(outbox.payloads) != 3 {

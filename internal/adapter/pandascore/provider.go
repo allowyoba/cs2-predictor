@@ -234,7 +234,7 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 		}
 	}
 
-	results := make([][]competition.Match, len(batches))
+	results := make([]matchBatchResult, len(batches))
 	var g errgroup.Group
 	g.SetLimit(concurrency)
 	for i, gb := range batches {
@@ -248,16 +248,16 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 			}
 			path := p.matchesPath(gb.game, ids)
 			dtos, err := fetchPages[matchDTO](ctx, p, path, -1)
-			if err != nil {
-				return fmt.Errorf("%s matches batch %d: %w", gb.game.code, i+1, err)
-			}
 			batchMatches := make([]competition.Match, 0, len(dtos))
 			for _, dto := range dtos {
 				mapped := mapMatch(dto, gb.game.code)
 				mapped.Maps = p.optionalMapScores(ctx, mapped, gb.game.code)
 				batchMatches = append(batchMatches, mapped)
 			}
-			results[i] = batchMatches
+			results[i] = matchBatchResult{matches: batchMatches, complete: err == nil}
+			if err != nil {
+				return fmt.Errorf("%s matches batch %d: %w", gb.game.code, i+1, err)
+			}
 			return nil
 		})
 	}
@@ -266,21 +266,26 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 	return matches, err
 }
 
-func mergeMatchBatches(batches []gameBatch, results [][]competition.Match, err error) ([]competition.Match, error) {
+type matchBatchResult struct {
+	matches  []competition.Match
+	complete bool
+}
+
+func mergeMatchBatches(batches []gameBatch, results []matchBatchResult, err error) ([]competition.Match, error) {
 	var matches []competition.Match
 	var failed []common.EventID
 	completed := 0
-	for i, batchMatches := range results {
-		if batchMatches == nil {
+	for i, batch := range results {
+		matches = append(matches, batch.matches...)
+		if !batch.complete {
 			for _, event := range batches[i].batch {
 				failed = append(failed, event.ID)
 			}
 			continue
 		}
 		completed++
-		matches = append(matches, batchMatches...)
 	}
-	if err != nil && completed > 0 {
+	if err != nil && (completed > 0 || len(matches) > 0) {
 		err = &competition.PartialMatchFetchError{FailedEventIDs: failed, Cause: err}
 	}
 	return matches, err
