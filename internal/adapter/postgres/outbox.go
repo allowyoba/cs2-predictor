@@ -256,18 +256,23 @@ func (o *Outbox) discardUnavailableDestinations(ctx context.Context) error {
 func (o *Outbox) MatchDelivery(ctx context.Context, chatID common.ChatID, matchID common.MatchID) ([]common.MatchDelivery, error) {
 	rows, err := executor(ctx, o.pool).Query(ctx, `
 		SELECT p.status, p.telegram_message_id IS NOT NULL, m.scheduled_at, p.closes_at,
-		       err.next_attempt, COALESCE(err.last_error, ''), err.last_error IS NOT NULL
+		       delivery.next_attempt, COALESCE(delivery.last_error, ''), delivery.last_error IS NOT NULL
 		FROM match_poll p
 		JOIN esport_match m ON m.id=p.match_id
+		LEFT JOIN outbox_recipient_hold h ON h.destination=p.chat_id::text AND h.until_at > now()
 		LEFT JOIN LATERAL (
 		  SELECT last_error,
-		         CASE WHEN published_at IS NULL AND discarded_at IS NULL AND attempts < $3 THEN next_attempt_at END AS next_attempt
+		         CASE WHEN discarded_at IS NULL AND attempts < $3
+		              THEN GREATEST(next_attempt_at, h.until_at) END AS next_attempt
 		  FROM outbox_event
 		  WHERE aggregate_type='MATCH_POLL' AND aggregate_id=p.id::text
 		    AND COALESCE(payload->>'chatId', payload->>'chat_id')=p.chat_id::text
-		    AND published_at IS NULL AND last_error IS NOT NULL AND COALESCE(payload->>'userId', payload->>'user_id') IS NULL
+		    AND published_at IS NULL AND COALESCE(payload->>'userId', payload->>'user_id') IS NULL
+		    AND (last_error IS NOT NULL OR (
+		      discarded_at IS NULL AND attempts < $3 AND GREATEST(next_attempt_at, h.until_at) > now()
+		    ))
 		  ORDER BY occurred_at DESC, id LIMIT 1
-		) err ON true
+		) delivery ON true
 		WHERE p.chat_id=$1 AND p.match_id=$2
 		ORDER BY p.closes_at DESC, p.id LIMIT 5`, chatID.Value, matchID.Value, common.OutboxMaxAttempts)
 	if err != nil {
