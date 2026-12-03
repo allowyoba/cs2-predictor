@@ -2,10 +2,12 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -70,8 +72,8 @@ func TestUpdateActor(t *testing.T) {
 	if id, ok := updateActor(Update{CallbackQuery: &CallbackQuery{From: User{ID: 8}}}); !ok || id != 8 {
 		t.Fatalf("callback actor = %v, %v, want 8, true", id, ok)
 	}
-	if id, ok := updateActor(Update{PollAnswer: &PollAnswer{User: User{ID: 9}}}); !ok || id != 9 {
-		t.Fatalf("poll answer actor = %v, %v, want 9, true", id, ok)
+	if id, ok := updateActor(Update{PollAnswer: &PollAnswer{User: User{ID: 9}}}); ok {
+		t.Fatalf("poll answer unexpectedly entered the interaction limiter for user %d", id)
 	}
 }
 
@@ -117,5 +119,48 @@ func TestHandle_DropsUpdatesOverTheInboundLimit(t *testing.T) {
 	}
 	if sends != 2 {
 		t.Fatalf("expected a different user's request to go through independently, got %d total sends", sends)
+	}
+}
+
+type inboundVoteProbe struct {
+	prediction.Repository
+	pollIDs []string
+}
+
+func (p *inboundVoteProbe) FindByTelegramPollID(_ context.Context, id string) (*prediction.Poll, error) {
+	p.pollIDs = append(p.pollIDs, id)
+	return nil, nil
+}
+
+func TestPollAnswersReachPredictionServiceWithEmptyInteractionBucket(t *testing.T) {
+	server, _ := newRecordingServer(t)
+	defer server.Close()
+	handler, _ := newTestHandler(t, server)
+	now := time.Now()
+	handler.InboundLimiter = NewInboundLimiter(1, 1)
+	handler.InboundLimiter.now = func() time.Time { return now }
+	if !handler.InboundLimiter.Allow(9) {
+		t.Fatal("could not consume the interaction token")
+	}
+	probe := &inboundVoteProbe{}
+	handler.Predictions = prediction.NewService(probe, nil, common.FixedClock(now))
+	for i, options := range [][]int{{0}, {1}, nil} {
+		update := Update{UpdateID: int64(i + 1), PollAnswer: &PollAnswer{
+			PollID: "test-poll", User: User{ID: 9}, OptionIDs: options,
+		}}
+		if err := handler.Handle(context.Background(), update); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var anonymous Update
+	if err := json.Unmarshal([]byte(`{"update_id":4,"poll_answer":{"poll_id":"test-poll","voter_chat":{"id":-5},"option_ids":[0]}}`), &anonymous); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.Handle(context.Background(), anonymous); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(probe.pollIDs) != 3 {
+		t.Fatalf("prediction service received %d updates, want initial vote, change and withdrawal", len(probe.pollIDs))
 	}
 }
