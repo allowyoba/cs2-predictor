@@ -8,6 +8,10 @@ import (
 )
 
 func (o *Outbox) SaveEventRecap(ctx context.Context, event common.EventID, chat common.ChatID, payload []byte) error {
+	if payload == nil {
+		// JSON null prevents replay from falling back to an obsolete published recap.
+		payload = []byte("null")
+	}
 	_, err := executor(ctx, o.pool).Exec(ctx,
 		"UPDATE event_chat_completion SET recap=$3::jsonb WHERE event_id=$1 AND chat_id=$2",
 		event.Value, chat.Value, string(payload))
@@ -17,10 +21,10 @@ func (o *Outbox) SaveEventRecap(ctx context.Context, event common.EventID, chat 
 func (o *Outbox) EventRecap(ctx context.Context, event common.EventID, chat common.ChatID) ([]byte, error) {
 	var result []byte
 	err := executor(ctx, o.pool).QueryRow(ctx,
-		"SELECT COALESCE(recap,(SELECT payload FROM outbox_event WHERE aggregate_type='EVENT' AND aggregate_id=$1::uuid::text AND event_type='telegram.event-finished' AND payload->>'chatId'=$2::bigint::text AND published_at IS NOT NULL ORDER BY occurred_at LIMIT 1)) FROM event_chat_completion WHERE event_id=$1 AND chat_id=$2",
+		"SELECT COALESCE(recap,(SELECT payload FROM outbox_event WHERE aggregate_type='EVENT' AND aggregate_id=$1::uuid::text AND event_type='telegram.event-finished' AND payload->>'chatId'=$2::bigint::text AND published_at IS NOT NULL ORDER BY occurred_at DESC, id DESC LIMIT 1)) FROM event_chat_completion WHERE event_id=$1 AND chat_id=$2",
 		event.Value, chat.Value).Scan(&result)
-	if err != nil || len(result) == 0 {
-		return result, err
+	if err != nil || len(result) == 0 || string(result) == "null" {
+		return nil, err
 	}
 	var recap common.EventFinishedNotification
 	if err := json.Unmarshal(result, &recap); err != nil {
