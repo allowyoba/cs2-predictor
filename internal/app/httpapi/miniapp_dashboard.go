@@ -140,6 +140,7 @@ type gameDTO struct {
 	Predictions   int       `json:"predictions"`
 	Accuracy      int       `json:"accuracy"`
 	CurrentStreak int       `json:"current_streak"`
+	Recent        []bool    `json:"recent,omitempty"`
 	Trend         *trendDTO `json:"trend,omitempty"`
 }
 
@@ -322,6 +323,7 @@ func gameBreakdown(all []scoring.UserPrediction, selected scope, now time.Time) 
 		game := gameDTO{
 			Game:          string(entry.Game),
 			CurrentStreak: entry.Insights.CurrentStreak,
+			Recent:        entry.Insights.RecentForm,
 			Trend:         trendOf(entry.Insights),
 		}
 		game.Predictions, game.Accuracy = recordOf(entry.Insights)

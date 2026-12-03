@@ -388,7 +388,7 @@
 
     renderScatter(data.teams || []);
     renderBias(data.bias || []);
-    renderCrossGame(all, recentEntries);
+    renderCrossGame(all);
     renderTeamTable('#analyticsTeams', data.best_teams || []);
     renderTeamTable('#analyticsWorstTeams', data.worst_teams || []);
     // Two tables with nothing in either is one empty state, not two.
@@ -703,7 +703,7 @@
    * "in which game am I improving", which is the question somebody with
    * two games has.
    */
-  function renderCrossGame(games, entries) {
+  function renderCrossGame(games) {
     const card = document.querySelector('#crossGameCard');
     const root = document.querySelector('#crossGame');
     if (!card || !root) return;
@@ -719,11 +719,7 @@
       cell.append(el('div', 'eyebrow', gameLabel(game.game)));
       cell.append(el('strong', null, percentText(game.accuracy)));
 
-      const recent = (entries || [])
-        .filter((e) => e.game === game.game)
-        .slice(0, SPARK_LENGTH)
-        .reverse();
-      cell.append(sparkline(recent));
+      cell.append(sparkline(game.recent || []));
 
       const trend = game.trend;
       const delta = trend ? trend.delta_pp : 0;
@@ -733,8 +729,6 @@
     }));
   }
 
-  const SPARK_LENGTH = 12;
-
   /** sparkline draws a run of results as a shape, not a number. */
   function sparkline(entries) {
     const strip = el('div', 'spark');
@@ -742,7 +736,7 @@
       strip.append(el('i', 'spark-mark empty'));
       return strip;
     }
-    strip.append(...entries.map((entry) => el('i', 'spark-mark ' + (entry.correct ? 'won' : 'lost'))));
+    strip.append(...entries.map((won) => el('i', 'spark-mark ' + (won ? 'won' : 'lost'))));
     return strip;
   }
 
@@ -822,7 +816,6 @@
     renderStreakTimeline(ordered);
     renderCalendar(ordered);
     renderTournaments(entries);
-    if (dashboard) renderCrossGame(dashboard.games || [], entries);
   }
 
   /**

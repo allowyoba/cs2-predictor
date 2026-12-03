@@ -33,7 +33,8 @@ try {
         user: { display_name: 'Tester', locale: 'EN' },
         summary: { predictions: 1, accuracy: 100, correct: 1, exact: 1, points: 2, tournaments: 1 },
         form: { recent: [true], current_streak: 1, best_streak: 1 },
-        games: [{ game: 'CS2', predictions: 1, accuracy: 100 }, { game: 'DOTA2', predictions: 1, accuracy: 100 }],
+        games: [{ game: 'CS2', predictions: 2, accuracy: 50, recent: [true, false] },
+          { game: 'DOTA2', predictions: 2, accuracy: 50, recent: [false, true] }],
         chats: [{ id: '-555', title: 'Test Chat', chat: 'Test Chat' }, { id: '-556', title: 'Other Chat', chat: 'Other Chat' }],
       } });
     }
@@ -105,6 +106,8 @@ try {
   await hundred.and(page.locator('[aria-pressed="true"]')).waitFor();
   await page.locator('#rollingChart svg').waitFor();
   await page.locator('#rollingLegend').getByText('100% all time', { exact: true }).waitFor();
+  const dotaForm = page.locator('#crossGame .multiple').filter({ hasText: 'Dota 2' }).locator('.spark-mark');
+  assert.deepEqual(await dotaForm.evaluateAll((marks) => marks.map((mark) => mark.classList.contains('won'))), [false, true]);
   assert.ok(requests.some((value) => value.includes('limit=4&cursor=analytics-fixture')), requests.join('\n'));
   await page.locator('[data-target="dashboard"]').click();
   await page.locator('[data-go="schedule"]').click();
