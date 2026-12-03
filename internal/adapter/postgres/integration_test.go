@@ -5198,6 +5198,15 @@ func TestCompetitionRepositoryMatchSyncActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	incompleteID := ids[5]
+	if err := catalog.SetMatchSnapshotIncomplete(ctx, []common.EventID{incompleteID}, true); err != nil {
+		t.Fatal(err)
+	}
+	if incomplete, err := catalog.MatchSnapshotIncomplete(ctx, incompleteID); err != nil || !incomplete {
+		t.Fatalf("want incomplete snapshot marker, got %v: %v", incomplete, err)
+	}
+	cases[5].known, cases[5].hot = true, true
+
 	activity, err := catalog.MatchSyncActivity(ctx, ids, cutoff)
 	if err != nil {
 		t.Fatal(err)

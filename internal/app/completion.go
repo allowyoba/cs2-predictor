@@ -82,21 +82,37 @@ var terminalMatchStatuses = map[competition.MatchStatus]bool{
 	competition.MatchForfeit:   true,
 }
 
+func (s *EventCompletionService) matchSnapshotReady(ctx context.Context, id common.EventID) (bool, error) {
+	if store, ok := s.catalog.(interface {
+		MatchSnapshotIncomplete(context.Context, common.EventID) (bool, error)
+	}); ok {
+		incomplete, err := store.MatchSnapshotIncomplete(ctx, id)
+		if err != nil || incomplete {
+			return false, err
+		}
+	}
+	matches, err := s.catalog.FindMatches(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if len(matches) == 0 {
+		return false, nil
+	}
+	for _, m := range matches {
+		if !terminalMatchStatuses[m.Status] {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // Complete defers (does nothing) until every match in event has reached a
 // terminal state (FINISHED/CANCELLED/FORFEIT) — event completion only fires
 // once, not per-match.
 func (s *EventCompletionService) Complete(ctx context.Context, event competition.Event) error {
-	matches, err := s.catalog.FindMatches(ctx, event.ID)
-	if err != nil {
+	ready, err := s.matchSnapshotReady(ctx, event.ID)
+	if err != nil || !ready {
 		return err
-	}
-	if len(matches) == 0 {
-		return nil
-	}
-	for _, m := range matches {
-		if !terminalMatchStatuses[m.Status] {
-			return nil
-		}
 	}
 
 	chatIDs, err := s.subscriptions.SubscribedChats(ctx, event.ID)
