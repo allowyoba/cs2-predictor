@@ -293,6 +293,15 @@ func TestPredictionIsPersistedScoredAndRankedWithinItsChat(t *testing.T) {
 	if len(months) != 1 || months[0].Year != 2026 || months[0].Month != time.September {
 		t.Fatalf("unexpected personal months: %+v", months)
 	}
+	scopedMonths, err := scoringRepo.AvailableUserMonthsForPeriod(ctx, voter, scoring.AllTime().ForGame(competition.GameCS2).ForChat(&chatID))
+	if err != nil || len(scopedMonths) != 1 || scopedMonths[0] != months[0] {
+		t.Fatalf("unexpected months in the selected CS2 chat: %+v: %v", scopedMonths, err)
+	}
+	dotaMonths, err := scoringRepo.AvailableUserMonthsForPeriod(ctx, voter, scoring.AllTime().ForGame(competition.GameDota2))
+	if err != nil || len(dotaMonths) != 0 {
+		t.Fatalf("want no months for a game without settled votes, got %+v: %v", dotaMonths, err)
+	}
+
 	chatStats, err := scoringRepo.UserChatStats(ctx, voter)
 	if err != nil {
 		t.Fatalf("personal per-chat stats: %v", err)

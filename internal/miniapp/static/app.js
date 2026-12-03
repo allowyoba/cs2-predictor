@@ -1525,6 +1525,11 @@
     try {
       const data = await fetchJSON(`/api/miniapp/v1/me/results${scopeQuery({ period: resultsPeriod })}`, { signed: true, requestKey: 'results' });
       if (revision !== loadVersions.get('results')) return;
+      if (resultsPeriod !== 'all' && Array.isArray(data.available_months) && Array.isArray(data.available_years) &&
+          !data.available_months.concat(data.available_years).some((option) => option.key === resultsPeriod)) {
+        resultsPeriod = 'all';
+        return loadResults();
+      }
       renderResults(data);
     } catch (error) {
       if (revision !== loadVersions.get('results')) return;
