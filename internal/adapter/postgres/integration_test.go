@@ -306,6 +306,15 @@ func TestPredictionIsPersistedScoredAndRankedWithinItsChat(t *testing.T) {
 		}
 	}
 
+	scoped, err := scoringRepo.UserChatStatsForPeriod(ctx, voter, scoring.ForMonth(2026, time.September).ForChat(&chatID))
+	if err != nil || len(scoped) != 1 || scoped[0].ChatID != chatID || scoped[0].Points != 2 || scoped[0].AccuracyPercent() != 100 {
+		t.Fatalf("unexpected scoped chat results: %+v: %v", scoped, err)
+	}
+	outside, err := scoringRepo.UserChatStatsForPeriod(ctx, voter, scoring.ForMonth(2026, time.August))
+	if err != nil || len(outside) != 0 {
+		t.Fatalf("want no chat results outside the match month, got %+v: %v", outside, err)
+	}
+
 	if err := scoringRepo.AwardMedals(ctx, chatID, event.ID, standings, now); err != nil {
 		t.Fatalf("award medals: %v", err)
 	}

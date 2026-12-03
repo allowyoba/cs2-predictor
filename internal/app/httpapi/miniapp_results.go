@@ -55,9 +55,7 @@ type resultsDTO struct {
 	// the person had no earlier one to compare against.
 	Previous *summaryDTO `json:"previous,omitempty"`
 	DeltaPP  *int        `json:"delta_pp,omitempty"`
-	// Chats is this same period narrowed to each chat the person plays in,
-	// one call to UserStats per chat — cheap, since nobody plays in more
-	// than a handful. A chat absent here had no activity in this window.
+	// Chats lists the chats with activity in the selected window.
 	Chats []resultsChatDTO `json:"chats"`
 	// AvailablePeriods lists every month with at least one vote, most
 	// recent first, plus the distinct years derived from them — the same
@@ -117,7 +115,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 				body.DeltaPP = &delta
 			}
 		}
-		body.Chats = resultsChatBreakdown(r.Context(), deps, user.ID, selected, period)
+		body.Chats = resultsChatBreakdown(r.Context(), deps, user.ID, selected, period, stats)
 		months, err := deps.Stats.AvailableUserMonths(r.Context(), user.ID)
 		if err == nil {
 			body.AvailableMonths, body.AvailableYears = availablePeriods(months, user.Locale)
@@ -131,7 +129,10 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 // resultsChatBreakdown reads every chat the person plays in and narrows
 // each to the selected period, dropping any chat with nothing in it — a
 // chat is only ever shown for a window it has data in.
-func resultsChatBreakdown(ctx context.Context, deps MiniAppDeps, userID common.UserID, selected scope, period scoring.StatsPeriod) []resultsChatDTO {
+func resultsChatBreakdown(ctx context.Context, deps MiniAppDeps, userID common.UserID, selected scope, period scoring.StatsPeriod, stats *scoring.UserStanding) []resultsChatDTO {
+	if reader, ok := deps.Stats.(periodChatStatsReader); ok {
+		return groupedResultsChats(ctx, deps, reader, userID, selected.period(period), stats)
+	}
 	chats, err := deps.Stats.UserChatStats(ctx, userID)
 	if err != nil {
 		if deps.Log != nil {
@@ -152,6 +153,37 @@ func resultsChatBreakdown(ctx context.Context, deps MiniAppDeps, userID common.U
 			AI: stats.AI, ID: c.ChatID.Value, Title: c.ChatTitle,
 			Predictions: stats.Predictions, Accuracy: stats.AccuracyPercent(), Points: stats.Points,
 		})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Points > out[j].Points })
+	return out
+}
+
+type periodChatStatsReader interface {
+	UserChatStatsForPeriod(context.Context, common.UserID, scoring.StatsPeriod) ([]scoring.UserChatStanding, error)
+	UserAIComparison(context.Context, common.UserID, scoring.StatsPeriod) (*common.AIComparison, error)
+}
+
+func groupedResultsChats(ctx context.Context, deps MiniAppDeps, reader periodChatStatsReader, userID common.UserID, period scoring.StatsPeriod, stats *scoring.UserStanding) []resultsChatDTO {
+	chats, err := reader.UserChatStatsForPeriod(ctx, userID, period)
+	if err != nil {
+		if deps.Log != nil {
+			deps.Log.Warn("chat breakdown unavailable", "error", err)
+		}
+		return nil
+	}
+	out := make([]resultsChatDTO, 0, len(chats))
+	for _, c := range chats {
+		var ai *common.AIComparison
+		if period.ChatID != nil && stats != nil {
+			ai = stats.AI
+		} else {
+			ai, err = reader.UserAIComparison(ctx, userID, period.ForChat(&c.ChatID))
+			if err != nil {
+				continue
+			}
+		}
+		out = append(out, resultsChatDTO{AI: ai, ID: c.ChatID.Value, Title: c.ChatTitle,
+			Predictions: c.Predictions, Accuracy: c.AccuracyPercent(), Points: c.Points})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Points > out[j].Points })
 	return out
