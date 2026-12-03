@@ -103,6 +103,15 @@ type DataProvider interface {
 	Matches(ctx context.Context, events []Event) ([]Match, error)
 }
 
+// PartialMatchFetchError identifies the failed events when other events were fetched.
+type PartialMatchFetchError struct {
+	FailedEventIDs []common.EventID
+	Cause          error
+}
+
+func (e *PartialMatchFetchError) Error() string { return e.Cause.Error() }
+func (e *PartialMatchFetchError) Unwrap() error { return e.Cause }
+
 // AvailableEventsCatalog excludes active subscriptions before pagination.
 type AvailableEventsCatalog interface {
 	SearchAvailableEvents(context.Context, common.ChatID, string, int, bool, []GameCode) ([]Event, error)

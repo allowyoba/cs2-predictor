@@ -200,3 +200,38 @@ func TestSynchronizeMatchesRetriesFullSweepAfterFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestSynchronizeMatchesRetriesOnlyEventsFromFailedProviderBatches(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	healthy, broken := topTierEvent("Healthy tournament"), topTierEvent("Broken tournament")
+	base := newFakeSyncCatalog()
+	base.events[healthy.ID], base.events[broken.ID] = healthy, broken
+	provider := &fixedProvider{
+		name: "PANDASCORE",
+		matchErr: &competition.PartialMatchFetchError{
+			FailedEventIDs: []common.EventID{broken.ID},
+			Cause:          context.DeadlineExceeded,
+		},
+	}
+	sync := newTestSync(t, provider, base, &fakeSyncSubs{activeEvents: []common.EventID{healthy.ID, broken.ID}}, &fakeSyncChats{}, &fakeSyncOutbox{})
+	sync.Catalog = &liveCatalog{fakeSyncCatalog: base, unstarted: []competition.Match{
+		scheduledMatch(healthy.ID, now.Add(72*time.Hour)),
+		scheduledMatch(broken.ID, now.Add(72*time.Hour)),
+	}}
+	sync.MatchSyncColdInterval = time.Hour
+	sync.Clock = common.FixedClock(now)
+
+	// A completed batch can legitimately contain no matches.
+	sync.SynchronizeMatches(ctx)
+	selected, full := sync.selectEventsToSync(ctx, []competition.Event{healthy, broken})
+	if full || len(selected) != 1 || selected[0].ID != broken.ID {
+		t.Fatalf("expected only failed event to be retried: full=%v, selected=%v", full, selected)
+	}
+	provider.matchErr = nil
+	sync.SynchronizeMatches(ctx)
+	selected, full = sync.selectEventsToSync(ctx, []competition.Event{healthy, broken})
+	if full || len(selected) != 0 || provider.matchCalls != 2 {
+		t.Fatalf("retry was not cleared: full=%v, selected=%v, calls=%d", full, selected, provider.matchCalls)
+	}
+}

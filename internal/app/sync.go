@@ -203,17 +203,8 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		if s.TeamMatch != nil {
 			s.TeamMatch.FlushOperatorPings(ctx)
 		}
-		if err != nil {
-			if s.matchSyncRetries == nil {
-				s.matchSyncRetries = report.retries
-			} else {
-				maps.Copy(s.matchSyncRetries, report.retries)
-			}
+		if !s.recordMatchSyncProgress(observedAfter, fullSweep, &report, err) {
 			return err
-		}
-		s.matchSyncRetries = report.retries
-		if fullSweep {
-			s.lastFullMatchSync = observedAfter
 		}
 		// "partial" (rather than always "success") makes a run that silently
 		// dropped some matches visible in metrics — see the identical
@@ -225,8 +216,30 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		s.Metrics.SyncRuns.WithLabelValues("matches", result).Inc()
 		s.Metrics.SyncEntities.WithLabelValues("matches").Observe(float64(len(loaded)))
 		s.Log.Info("global match snapshot synchronized", "events", len(activeEvents), "matches", len(loaded), "failed", report.failed)
-		return nil
+		return err
 	})
+}
+
+func (s *CompetitionSynchronization) recordMatchSyncProgress(observedAt time.Time, fullSweep bool, report *matchSyncReport, err error) bool {
+	partial, canRetryEvents := errors.AsType[*competition.PartialMatchFetchError](err)
+	if err != nil && !canRetryEvents {
+		if s.matchSyncRetries == nil {
+			s.matchSyncRetries = report.retries
+		} else {
+			maps.Copy(s.matchSyncRetries, report.retries)
+		}
+		return false
+	}
+	if canRetryEvents {
+		for _, id := range partial.FailedEventIDs {
+			report.addFailure(id)
+		}
+	}
+	s.matchSyncRetries = report.retries
+	if fullSweep {
+		s.lastFullMatchSync = observedAt
+	}
+	return true
 }
 
 func (s *CompetitionSynchronization) loadSyncEvents(ctx context.Context, ids []common.EventID) ([]competition.Event, error) {
