@@ -255,6 +255,7 @@
   // — the screen says so instead of showing a number that means nothing.
 
   let dashboard = null;
+  let dashboardScope = null;
   /**
    * scope is shared by every screen and request. Empty game means all disciplines;
    * null chat means all chats.
@@ -306,6 +307,7 @@
   /** applyDashboard overwrites the headline figures with real ones. */
   function applyDashboard(data) {
     dashboard = data;
+    dashboardScope = scopeQuery();
     // Applied before any crest is fetched: asking for the wrong source and
     // correcting it afterwards would be two requests and a visible flicker.
     if (data.user?.logo_source === 'hltv' || data.user?.logo_source === 'provider') {
@@ -875,7 +877,10 @@
       }
       if (i >= size - 1) series.push(Math.round((hits / size) * 100));
     }
-    const overall = Math.round((ordered.filter((e) => e.correct).length / ordered.length) * 100);
+    const allTime = dashboardScope === scopeQuery() && dashboard?.summary?.predictions > 0
+      && Number.isFinite(dashboard.summary.accuracy);
+    const overall = allTime ? dashboard.summary.accuracy
+      : Math.round((ordered.filter((e) => e.correct).length / ordered.length) * 100);
 
     chart.replaceChildren(rollingSvg(series, overall));
 
@@ -884,7 +889,7 @@
     const delta = latest - earliest;
     legend.replaceChildren(
       legendItem('accent', t('ui.now', latest)),
-      legendItem('muted', t('ui.all_time', overall)),
+      legendItem('muted', t(allTime ? 'ui.all_time' : 'ui.history_sample_accuracy', overall)),
       legendItem(delta >= 0 ? 'up' : 'down',
         t('ui.pp_over', delta >= 0 ? '+' : '−', Math.abs(delta), series.length, plural(series.length, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4')))),
     );
