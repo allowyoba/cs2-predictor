@@ -52,6 +52,17 @@ type Outbox interface {
 	Defer(ctx context.Context, id uuid.UUID, occurredAt time.Time, until time.Time) error
 }
 
+type queuedDeliveryKey struct{}
+
+func WithQueuedDelivery(ctx context.Context) context.Context {
+	return context.WithValue(ctx, queuedDeliveryKey{}, true)
+}
+
+func IsQueuedDelivery(ctx context.Context) bool {
+	queued, _ := ctx.Value(queuedDeliveryKey{}).(bool)
+	return queued
+}
+
 // DeferredError is what a publisher returns to say "not now, try at this
 // time". The dispatcher reschedules the message instead of counting a
 // failed attempt.
