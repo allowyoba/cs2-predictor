@@ -137,6 +137,10 @@ func (s *EventCompletionService) Complete(ctx context.Context, event competition
 	return nil
 }
 
+type eventSettlementReadiness interface {
+	EventSettlementsReady(context.Context, common.ChatID, common.EventID) (bool, error)
+}
+
 // completeForChat's entire body runs inside one transaction, starting with
 // LockEventCompletion as its very first statement: DiscoverEvents and
 // SynchronizeMatches are two different scheduled jobs, guarded by two
@@ -155,6 +159,14 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 	return s.runTx(ctx, func(txCtx context.Context) error {
 		if err := s.scoringRepo.LockEventCompletion(txCtx, chatID, event.ID); err != nil {
 			return err
+		}
+
+		if store, ok := s.scoringRepo.(eventSettlementReadiness); ok {
+			ready, err := store.EventSettlementsReady(txCtx, chatID, event.ID)
+			if err != nil || !ready {
+				result = "pending"
+				return err
+			}
 		}
 
 		standings, oddsStandings, err := s.completionBoards(txCtx, chatID, event.ID)
