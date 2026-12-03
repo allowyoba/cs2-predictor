@@ -610,11 +610,19 @@ func (r *CompetitionRepository) SetMatchSnapshotIncomplete(ctx context.Context, 
 	return err
 }
 
-func (r *CompetitionRepository) MatchSnapshotIncomplete(ctx context.Context, id common.EventID) (bool, error) {
-	var incomplete bool
+func (r *CompetitionRepository) MatchSnapshotReady(ctx context.Context, id common.EventID) (bool, error) {
+	var ready bool
 	err := executor(ctx, r.pool).QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM tournament_event WHERE id=$1 AND match_snapshot_incomplete)`, id.Value).Scan(&incomplete)
-	return incomplete, err
+		SELECT EXISTS (
+			SELECT 1 FROM tournament_event e
+			WHERE e.id=$1 AND NOT e.match_snapshot_incomplete
+			  AND EXISTS (SELECT 1 FROM esport_match m WHERE m.event_id=e.id)
+			  AND NOT EXISTS (
+			    SELECT 1 FROM esport_match m
+			    WHERE m.event_id=e.id AND m.status NOT IN ('FINISHED','CANCELLED','FORFEIT')
+			  )
+		)`, id.Value).Scan(&ready)
+	return ready, err
 }
 
 // MatchSyncActivity reports live and near-term activity for events with relevant matches.
