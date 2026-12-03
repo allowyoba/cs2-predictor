@@ -149,6 +149,7 @@ func (s *CompetitionSynchronization) discoverOneEvent(ctx context.Context, event
 func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 	ctx = withPublicationReads(ctx)
 	s.guarded(ctx, "synchronize-matches", func(ctx context.Context) error {
+		s.retryPendingSettlements(ctx)
 		eventIDs, err := s.Subscriptions.ActiveEventIDs(ctx)
 		if err != nil {
 			return err
@@ -522,11 +523,7 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 			return err
 		}
 	case incoming.Status == competition.MatchFinished:
-		_, closeErr := s.Predictions.CloseForRunningMatch(ctx, incoming.ID)
-		if errors.Is(closeErr, prediction.ErrEarlyVoteReplay) {
-			return closeErr
-		}
-		return errors.Join(closeErr, s.settleFinishedMatch(ctx, incoming))
+		return s.closeAndSettleMatch(ctx, incoming)
 	}
 
 	if incoming.Status == competition.MatchNotStarted && incoming.ParticipantsKnown() &&
@@ -568,6 +565,9 @@ func (s *CompetitionSynchronization) saveMatchSnapshot(ctx context.Context, inco
 			return err
 		}
 		incoming = saved
+		if store, ok := s.Catalog.(pendingSettlementStore); ok && incoming.Status == competition.MatchFinished && incoming.Score != nil {
+			return store.QueueOpenPollSettlement(ctx, incoming.ID)
+		}
 		if s.hasPollSchedule(incoming) {
 			if _, err := s.Predictions.Reschedule(ctx, incoming.ID, *incoming.ScheduledAt); err != nil {
 				return err

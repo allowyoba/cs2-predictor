@@ -4,13 +4,17 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
 	pg "cs2predictor/internal/adapter/postgres"
+	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
+	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -22,6 +26,8 @@ type earlyVoteGateway struct {
 func (g earlyVoteGateway) Send(context.Context, prediction.Poll) (prediction.SentPoll, error) {
 	return g.send()
 }
+
+func (g earlyVoteGateway) Close(context.Context, prediction.Poll) error { return nil }
 
 func TestEarlyTelegramVotesReplayWhenPollIsPublished(t *testing.T) {
 	t.Run("during publication", func(t *testing.T) { testEarlyTelegramVoteReplay(t, false) })
@@ -99,17 +105,51 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err := pool.QueryRow(ctx, "SELECT count(*) FROM early_telegram_vote").Scan(&pending); err != nil || pending != 5 {
 			t.Fatalf("failed replay left %d pending votes, error %v", pending, err)
 		}
-		if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote DROP CONSTRAINT reject_fixture_vote"); err != nil {
-			t.Fatal(err)
-		}
 		actualStart := clock.now.Add(time.Second)
-		match.Status, match.ActualStartedAt = competition.MatchRunning, &actualStart
+		score, _ := competition.NewMatchScore(2, 1)
+		match.Status, match.ActualStartedAt, match.Score = competition.MatchFinished, &actualStart, &score
 		if _, err := catalog.SaveMatch(ctx, match); err != nil {
 			t.Fatal(err)
 		}
-		clock.now = actualStart.Add(time.Second)
-		if err := service.RecoverEarlyVotes(ctx); err != nil {
+		if err := catalog.QueueOpenPollSettlement(ctx, match.ID); err != nil {
 			t.Fatal(err)
+		}
+		clock.now = actualStart.Add(time.Second)
+		tx := func(ctx context.Context, work func(context.Context) error) error {
+			return pg.RunInTx(ctx, pool, work)
+		}
+		settlements, scores := pg.NewSettlementRepository(pool), pg.NewScoringRepository(pool)
+		outbox, subscriptions := pg.NewOutbox(pool), pg.NewSubscriptionRepository(pool)
+		settlement := app.NewResultSettlementService(polls, scores, settlements, scoring.NewService(polls, scores, clock), outbox, clock, tx)
+		if count, err := settlement.Settle(ctx, event, match); count != 0 || !errors.Is(err, prediction.ErrEarlyVoteReplay) {
+			t.Fatalf("settled with pending votes: count=%d, error=%v", count, err)
+		}
+
+		sync := app.CompetitionSynchronization{
+			Catalog: catalog, Predictions: service, Settlement: settlement, Subscriptions: subscriptions,
+			EventCompletion: app.NewEventCompletionService(catalog, subscriptions, chats, scores, nil, outbox, clock, tx, nil),
+			Clock:           clock, Lock: pg.NewClusterLock(pool), Log: slog.Default(),
+		}
+		if deleted, err := pg.NewRetentionRepository(pool).DeleteEarlyVotesBefore(ctx, clock.now); err != nil || deleted != 0 {
+			t.Fatalf("retention deleted %d votes for the open poll, error %v", deleted, err)
+		}
+		sync.SynchronizeMatches(ctx)
+		if _, settled, err := settlements.ResultHash(ctx, poll.ID); err != nil || settled {
+			t.Fatalf("retry with failing replay settled=%v, error=%v", settled, err)
+		}
+		if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote DROP CONSTRAINT reject_fixture_vote"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "UPDATE pending_match_settlement SET retry_at=now()"); err != nil {
+			t.Fatal(err)
+		}
+		// With no subscribed events, the retry must use the persisted score.
+		sync.SynchronizeMatches(ctx)
+		if _, settled, err := settlements.ResultHash(ctx, poll.ID); err != nil || !settled {
+			t.Fatalf("pending match settled=%v, error=%v", settled, err)
+		}
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM pending_match_settlement").Scan(&pending); err != nil || pending != 0 {
+			t.Fatalf("settlement left %d pending matches, error %v", pending, err)
 		}
 	}
 

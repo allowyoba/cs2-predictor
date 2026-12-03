@@ -120,3 +120,13 @@ func (r *PredictionRepository) takeEarlyVotes(ctx context.Context, telegramPollI
 	}
 	return out, rows.Err()
 }
+
+func (r *PredictionRepository) HasPendingEarlyVotes(ctx context.Context, id common.PollID) (bool, error) {
+	var pending bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM match_poll p JOIN early_telegram_vote v ON v.telegram_poll_id=p.telegram_poll_id
+			WHERE p.id=$1 AND p.status<>'CANCELLED'
+		)`, id.Value).Scan(&pending)
+	return pending, err
+}
