@@ -107,6 +107,11 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	if err := catalog.NotePollScheduleObserved(ctx, match.ID, now.Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	observed, err := catalog.FindMatch(ctx, match.ID)
+	if err != nil || observed == nil || observed.PollScheduleObservedAt == nil ||
+		!observed.PollScheduleObservedAt.Equal(now.Add(-time.Second)) {
+		t.Fatalf("schedule observation not loaded: %+v, %v", observed, err)
+	}
 	pending, err := catalog.PollDeadlineCheckPending(ctx, now, now.Add(20*time.Second))
 	if err != nil || pending {
 		t.Fatalf("fresh bulk snapshot should defer a point check: %v, %v", pending, err)

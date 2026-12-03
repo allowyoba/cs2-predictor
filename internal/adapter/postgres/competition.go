@@ -478,7 +478,7 @@ func teamFrom(id *[16]byte, name, externalID, location, logo, hltvLogo, hltvLoca
 
 const matchSelect = `
 	SELECT m.id, m.event_id, m.external_id, m.status, m.series_kind, m.series_size,
-	       m.scheduled_at, m.actual_started_at, m.finished_at, m.first_score, m.second_score,
+	       m.scheduled_at, m.actual_started_at, m.finished_at, m.first_score, m.second_score, m.poll_schedule_observed_at,
  (SELECT jsonb_agg(jsonb_build_object('position',s.position,'name',s.name,'first',s.first_score,'second',s.second_score) ORDER BY s.position) FROM match_map_score s WHERE s.match_id=m.id),
 	       -- Stored as rows (match_stream); assembled back into one value
 	       -- here so listing N matches still costs one round trip. The
@@ -510,7 +510,7 @@ func scanMatch(row interface {
 	var t2Name, t2ExternalID, t2Location, t2Logo, t2HLTVLogo, t2HLTVLocation *string
 
 	if err := row.Scan(&m.ID.Value, &m.EventID.Value, &m.ExternalID, &m.Status, &m.Format.Kind, &m.Format.Size,
-		&m.ScheduledAt, &m.ActualStartedAt, &m.FinishedAt, &firstScore, &secondScore, &mapsRaw, &streamsRaw,
+		&m.ScheduledAt, &m.ActualStartedAt, &m.FinishedAt, &firstScore, &secondScore, &m.PollScheduleObservedAt, &mapsRaw, &streamsRaw,
 		&stageName, &stageExternalID,
 		&t1ID, &t1Name, &t1ExternalID, &t1Location, &t1Logo, &t1HLTVLogo, &t1HLTVLocation,
 		&t2ID, &t2Name, &t2ExternalID, &t2Location, &t2Logo, &t2HLTVLogo, &t2HLTVLocation); err != nil {

@@ -37,8 +37,7 @@ func (s *CompetitionSynchronization) CheckPollDeadlines(ctx context.Context) {
 	if !pending {
 		return
 	}
-	// Share the match sync lock so an older bulk snapshot cannot overwrite a
-	// more recent point lookup. Closing polls runs on its own schedule.
+	// Serialize deadline checks with snapshot writes, while bulk reads can run alongside them.
 	s.guarded(ctx, matchSyncLock, func(ctx context.Context) error {
 		now := s.Clock.Now()
 		checks, err := s.DeadlineChecks.ClaimPollDeadlineChecks(ctx, now, now.Add(deadlineCheckLead), deadlineCheckBatch)
@@ -47,6 +46,7 @@ func (s *CompetitionSynchronization) CheckPollDeadlines(ctx context.Context) {
 		}
 
 		results := make([]competition.Match, len(checks))
+		observedAt := s.Clock.Now()
 		var pending sync.WaitGroup
 		for i, check := range checks {
 			pending.Go(func() {
@@ -62,6 +62,10 @@ func (s *CompetitionSynchronization) CheckPollDeadlines(ctx context.Context) {
 
 		for i, match := range results {
 			if match.ExternalID == "" {
+				continue
+			}
+			if err := s.DeadlineChecks.NotePollScheduleObserved(ctx, match.ID, observedAt); err != nil {
+				s.Log.Warn("could not record poll deadline observation", "matchId", match.ID.Value, "error", err)
 				continue
 			}
 			if err := s.applyDeadlineCheck(ctx, checks[i], match); err != nil {
