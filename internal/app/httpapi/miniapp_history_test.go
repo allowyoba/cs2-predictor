@@ -180,3 +180,46 @@ func TestMiniappHistory_MergesTheSamePredictionMadeInSeveralChats(t *testing.T) 
 		t.Fatalf("a single prediction stays a single one, got %d", body.Entries[1].Chats)
 	}
 }
+
+type pagedHistoryStub struct {
+	stubHistory
+	after *scoring.UserBetCursor
+}
+
+func (s *pagedHistoryStub) UserBetsPage(_ context.Context, _ common.UserID, _ *common.ChatID, _ competition.GameCode, _ string, _ int, after *scoring.UserBetCursor) ([]scoring.UserBet, *scoring.UserBetCursor, error) {
+	s.after = after
+	if after != nil {
+		return nil, nil, nil
+	}
+	bet := s.bets[0]
+	return s.bets, &scoring.UserBetCursor{PlayedAt: bet.PlayedAt, MatchID: bet.MatchID, PredictedScore: bet.PredictedScore}, nil
+}
+
+func TestMiniappHistoryRoundTripsPageCursor(t *testing.T) {
+	now := time.Now().UTC()
+	bet := historyBet(competition.GameCS2, "Cup", true, now)
+	bet.MatchID = common.NewMatchID()
+	history := &pagedHistoryStub{stubHistory: stubHistory{bets: []scoring.UserBet{bet}}}
+	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), history)
+	initData := signInitData(t, `{"id":7,"first_name":"Root"}`, now)
+
+	get := func(query string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, miniAppRequest(t, "/api/miniapp/v1/me/history"+query, initData))
+		return w
+	}
+	first := get("")
+	var body historyDTO
+	if err := json.Unmarshal(first.Body.Bytes(), &body); err != nil || first.Code != http.StatusOK || body.NextCursor == "" {
+		t.Fatalf("want first page with cursor, got %d: %s (%v)", first.Code, first.Body, err)
+	}
+	second := get("?cursor=" + body.NextCursor)
+	if second.Code != http.StatusOK || history.after == nil || history.after.MatchID != bet.MatchID ||
+		!history.after.PlayedAt.Equal(bet.PlayedAt) || history.after.PredictedScore != bet.PredictedScore {
+		t.Fatalf("cursor did not round-trip: %+v (%d)", history.after, second.Code)
+	}
+	if invalid := get("?cursor=malformed"); invalid.Code != http.StatusBadRequest {
+		t.Fatalf("malformed cursor status=%d, want 400", invalid.Code)
+	}
+}

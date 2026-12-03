@@ -46,9 +46,18 @@ try {
         available_years: [],
       } });
     }
-    if (routePath.endsWith('/history') && !url.searchParams.has('limit') && !failedHistory) {
-      failedHistory = true;
-      return route.fulfill({ status: 503 });
+    if (routePath.endsWith('/history') && !url.searchParams.has('limit')) {
+      if (!failedHistory) {
+        failedHistory = true;
+        return route.fulfill({ status: 503 });
+      }
+      const older = url.searchParams.get('cursor') === 'older-fixture';
+      return route.fulfill({ json: {
+        entries: [{ game: 'CS2', first_team: 'Alpha', second_team: 'Beta',
+          event: older ? 'Older Cup' : 'Recent Cup', played_at: '2026-12-03T20:00:00Z',
+          actual: '2:0', predicted: '2:0', correct: true, points: 2 }],
+        next_cursor: older ? undefined : 'older-fixture',
+      } });
     }
     if (routePath.endsWith('/schedule/ics')) return route.fulfill({contentType:'text/calendar', body:'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'});
     if (routePath.endsWith('/schedule')) return route.fulfill({json:{entries:[{game:'CS2',event:'Cup',first_team:'Alpha',second_team:'Beta',starts_at:'2026-12-04T20:00:00Z'}]}});
@@ -92,9 +101,12 @@ try {
   await page.getByText('Semifinal').waitFor();
   await page.locator('[data-target="results"]').click();
   await page.locator('section[data-screen="results"] [data-go="history"]').click();
-  const retry = page.locator('#historyFeed button');
-  await retry.click();
-  await page.waitForFunction(() => !document.querySelector('#historyFeed button'));
+  await page.locator('#historyFeed').getByRole('button', { name: 'Try again' }).click();
+  await page.getByText('Recent Cup').waitFor();
+  await page.getByRole('button', { name: 'Load older predictions' }).click();
+  await page.getByText('Older Cup').waitFor();
+  assert.equal(await page.locator('#historyFeed .history-card').count(), 2);
+  assert.equal(await page.locator('#historyFeed .date-label').count(), 1);
   const scopedChat = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return url.pathname.endsWith('/dashboard') && url.searchParams.get('chat') === '-556';

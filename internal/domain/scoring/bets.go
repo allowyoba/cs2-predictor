@@ -39,6 +39,12 @@ type UserBet struct {
 	EventTier string
 }
 
+type UserBetCursor struct {
+	PlayedAt       time.Time
+	MatchID        common.MatchID
+	PredictedScore competition.MatchScore
+}
+
 // BetResultKind classifies how a settled bet turned out, for filtering the
 // "my bets" screen: exact-score hit, winner-only hit, or miss. Both hit kinds
 // count as Correct, but calling the winner is worth a point while calling the

@@ -2457,6 +2457,27 @@ func TestScoringRepository_UserBetsReportsScorelinesAndFiltersByChat(t *testing.
 	if onlyB[0].Correct || onlyB[0].Points != 0 {
 		t.Fatalf("chat B's bet correct/points = %v/%d, want false/0", onlyB[0].Correct, onlyB[0].Points)
 	}
+	duplicate, err := predictions.SavePoll(ctx, prediction.Poll{
+		ID: common.NewPollID(), ChatID: chatB, MatchID: all[0].MatchID,
+		Options: options, Status: prediction.PollClosed, ClosesAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := predictions.SaveVote(ctx, prediction.Vote{
+		PollID: duplicate.ID, UserID: voter, OptionIndex: 0, VotedAt: now.Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	firstPage, next, err := scoringRepo.UserBetsPage(ctx, voter, nil, competition.GameCS2, "", 1, nil)
+	if err != nil || len(firstPage) != 2 || next == nil || firstPage[0].MatchID != firstPage[1].MatchID {
+		t.Fatalf("want combined prediction on page one, got %+v cursor=%+v: %v", firstPage, next, err)
+	}
+	secondPage, end, err := scoringRepo.UserBetsPage(ctx, voter, nil, competition.GameCS2, "", 1, next)
+	if err != nil || len(secondPage) != 1 || end != nil || secondPage[0].MatchID != all[1].MatchID {
+		t.Fatalf("want only the older match on page two, got %+v cursor=%+v: %v", secondPage, end, err)
+	}
+
 }
 
 // TestScoringRepository_UserBetsForEventFiltersByTournamentAndOrdersOldestFirst
