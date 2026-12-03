@@ -179,6 +179,38 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if ids, err := catalog.ClaimPendingSettlements(ctx, 1); err != nil || len(ids) != 0 {
 			t.Fatalf("unchanged closed poll was queued: %v, %v", ids, err)
 		}
+		if err := catalog.QueueMatchSettlement(ctx, match.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := catalog.ClaimPendingSettlements(ctx, 1)
+		if err != nil || len(claimed) != 1 {
+			t.Fatalf("initial settlement claim: %+v, %v", claimed, err)
+		}
+		if err := inbound.RecordTelegramVote(ctx, telegramPoll, voter, []int{0}, nil, "Voter", 15, actualStart.Add(-2*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		if err := catalog.ClearPendingSettlement(ctx, claimed[0]); err != nil {
+			t.Fatal(err)
+		}
+		sync.RetryPendingSettlements(ctx)
+		var delayedPoints int
+		err = pool.QueryRow(ctx, "SELECT points FROM score_award WHERE poll_id=$1 AND user_id=$2", poll.ID.Value, voter.Value).Scan(&delayedPoints)
+		if err != nil || delayedPoints != 1 {
+			t.Fatalf("late processing did not correct points: %d, %v", delayedPoints, err)
+		}
+		if err := inbound.RecordTelegramVote(ctx, telegramPoll, voter, []int{1}, nil, "Voter", 16, actualStart); err != nil {
+			t.Fatal(err)
+		}
+		if result, _, err := settlements.Result(ctx, poll.ID); err != nil || result.NeedsVoteRecount {
+			t.Fatalf("vote at kickoff changed settlement: %+v, %v", result, err)
+		}
+		if err := inbound.RecordTelegramVote(ctx, telegramPoll, voter, []int{1}, nil, "Voter", 16, actualStart.Add(-time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		sync.RetryPendingSettlements(ctx)
+		if result, _, err := settlements.Result(ctx, poll.ID); err != nil || result != originalResult {
+			t.Fatalf("recount did not clear the corrected settlement: %+v, %v", result, err)
+		}
 		if err := pg.MigrateDownTo(ctx, sharedDSN, 110); err != nil {
 			t.Fatal(err)
 		}
@@ -204,7 +236,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		var points, revision int
 		err = pool.QueryRow(ctx, `SELECT a.points, s.revision FROM score_award a JOIN match_settlement s USING(poll_id)
 			WHERE a.poll_id=$1 AND a.user_id=$2`, poll.ID.Value, voter.Value).Scan(&points, &revision)
-		if err != nil || points != 3 || revision != 2 {
+		if err != nil || points != 3 || revision != 4 {
 			t.Fatalf("format correction points=%d, revision=%d, error=%v", points, revision, err)
 		}
 		if count, err := settlement.Settle(ctx, event, match); err != nil || count != 0 {
@@ -229,7 +261,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err := catalog.QueueMatchSettlement(ctx, match.ID, false); err != nil {
 			t.Fatal(err)
 		}
-		if ids, err := catalog.ClaimPendingSettlements(ctx, 1); err != nil || len(ids) != 1 || ids[0] != match.ID {
+		if ids, err := catalog.ClaimPendingSettlements(ctx, 1); err != nil || len(ids) != 1 || ids[0].MatchID != match.ID {
 			t.Fatalf("closed poll without settlement was not queued: %v, %v", ids, err)
 		}
 	}
