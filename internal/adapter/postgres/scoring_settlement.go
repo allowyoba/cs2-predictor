@@ -22,21 +22,24 @@ func NewSettlementRepository(pool *pgxpool.Pool) *SettlementRepository {
 	return &SettlementRepository{pool: pool}
 }
 
-func (r *SettlementRepository) ResultHash(ctx context.Context, pollID common.PollID) (string, bool, error) {
-	var hash string
-	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT result_hash FROM match_settlement WHERE poll_id = $1`, pollID.Value).Scan(&hash)
+func (r *SettlementRepository) Result(ctx context.Context, pollID common.PollID) (scoring.SettlementResult, bool, error) {
+	var result scoring.SettlementResult
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT result_hash, exact_points FROM match_settlement WHERE poll_id = $1`, pollID.Value).
+		Scan(&result.Hash, &result.ExactPoints)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
+		return scoring.SettlementResult{}, false, nil
 	}
-	return hash, err == nil, err
+	return result, err == nil, err
 }
 
-func (r *SettlementRepository) MarkSettled(ctx context.Context, pollID common.PollID, resultHash string, at time.Time) error {
+func (r *SettlementRepository) MarkSettled(ctx context.Context, pollID common.PollID, result scoring.SettlementResult, at time.Time) error {
 	_, err := executor(ctx, r.pool).Exec(ctx,
-		`INSERT INTO match_settlement(poll_id, result_hash, settled_at) VALUES ($1, $2, $3)
-		 ON CONFLICT (poll_id) DO UPDATE SET result_hash = excluded.result_hash, settled_at = excluded.settled_at,
-        revision = match_settlement.revision + (match_settlement.result_hash <> excluded.result_hash)::integer`,
-		pollID.Value, resultHash, at)
+		`INSERT INTO match_settlement(poll_id, result_hash, exact_points, settled_at) VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (poll_id) DO UPDATE SET result_hash = excluded.result_hash, exact_points = excluded.exact_points,
+		    settled_at = excluded.settled_at, revision = match_settlement.revision +
+		    ((match_settlement.result_hash, match_settlement.exact_points) <>
+		     (excluded.result_hash, excluded.exact_points))::integer`,
+		pollID.Value, result.Hash, result.ExactPoints, at)
 	return err
 }
 

@@ -119,7 +119,7 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 		if poll.BotManagedDeadline {
 			hash = fmt.Sprintf("%x", sha256.Sum256([]byte(hash+":"+voteCutoff(aligned, poll).UTC().Format(time.RFC3339Nano))))
 		}
-		changed, err := s.settleChangedPoll(ctx, event, aligned, poll, hash)
+		changed, err := s.settleChangedPoll(ctx, event, aligned, poll, scoring.SettlementResult{Hash: hash, ExactPoints: aligned.Format.ExactPoints()})
 		if err != nil {
 			failures = append(failures, fmt.Errorf("poll %s: %w", poll.ID.Value, err))
 			continue
@@ -156,7 +156,7 @@ func (s *ResultSettlementService) restoreVotesAtCutoff(ctx context.Context, matc
 	return nil
 }
 
-func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, hash string) (bool, error) {
+func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, result scoring.SettlementResult) (bool, error) {
 	var changed bool
 	err := s.runTx(ctx, func(txCtx context.Context) error {
 		if locks, ok := s.settlements.(interface {
@@ -177,12 +177,12 @@ func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event c
 				return prediction.ErrEarlyVoteReplay
 			}
 		}
-		previous, exists, err := s.settlements.ResultHash(txCtx, poll.ID)
-		if err != nil || (exists && previous == hash) {
+		previous, exists, err := s.settlements.Result(txCtx, poll.ID)
+		if err != nil || (exists && previous == result) {
 			return err
 		}
 		changed = true
-		return s.settleOne(txCtx, event, match, poll, hash)
+		return s.settleOne(txCtx, event, match, poll, result)
 	})
 	return changed, err
 }
@@ -196,7 +196,7 @@ func teamBadge(team *competition.Team) common.TeamBadge {
 	return common.TeamBadge{TeamID: team.ID.Value.String(), Location: team.Location, HLTVLocation: team.HLTVLocation}
 }
 
-func (s *ResultSettlementService) settleOne(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, hash string) error {
+func (s *ResultSettlementService) settleOne(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, result scoring.SettlementResult) error {
 	majorFinal, err := majorFinalEnabled(ctx, s.MajorFinal, poll.ChatID, event.ID)
 	if err != nil {
 		return err
@@ -230,7 +230,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	}
 
 	standings := resultStandings(after, standingsByUser(before), previousAwards, deltas)
-	if err := s.settlements.MarkSettled(ctx, poll.ID, hash, s.clock.Now()); err != nil {
+	if err := s.settlements.MarkSettled(ctx, poll.ID, result, s.clock.Now()); err != nil {
 		return err
 	}
 	var finalAfter []scoring.UserStanding

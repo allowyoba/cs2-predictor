@@ -92,7 +92,7 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		}
 		last = poll.ID
 		if stage != "Playoffs" {
-			if err := settlements.MarkSettled(ctx, poll.ID, "settled", now); err != nil {
+			if err := settlements.MarkSettled(ctx, poll.ID, scoring.SettlementResult{Hash: "settled"}, now); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -130,7 +130,7 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 	if awards, err := chats.FinalMVPs(ctx, player); err != nil || len(awards) != 0 {
 		t.Fatalf("award before all polls were settled: %+v, %v", awards, err)
 	}
-	if err := settlements.MarkSettled(ctx, last, "settled", now); err != nil {
+	if err := settlements.MarkSettled(ctx, last, scoring.SettlementResult{Hash: "settled"}, now); err != nil {
 		t.Fatal(err)
 	}
 	checkBoard(scoring.ForMajorFinal(event.ID), 7, 2)

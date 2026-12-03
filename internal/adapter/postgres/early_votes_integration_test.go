@@ -134,7 +134,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 			t.Fatalf("retention deleted %d votes for the open poll, error %v", deleted, err)
 		}
 		sync.SynchronizeMatches(ctx)
-		if _, settled, err := settlements.ResultHash(ctx, poll.ID); err != nil || settled {
+		if _, settled, err := settlements.Result(ctx, poll.ID); err != nil || settled {
 			t.Fatalf("retry with failing replay settled=%v, error=%v", settled, err)
 		}
 		if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote DROP CONSTRAINT reject_fixture_vote"); err != nil {
@@ -145,7 +145,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		}
 		// With no subscribed events, the retry must use the persisted score.
 		sync.SynchronizeMatches(ctx)
-		originalHash, settled, err := settlements.ResultHash(ctx, poll.ID)
+		originalResult, settled, err := settlements.Result(ctx, poll.ID)
 		if err != nil || !settled {
 			t.Fatalf("pending match settled=%v, error=%v", settled, err)
 		}
@@ -158,6 +158,38 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if ids, err := catalog.ClaimPendingSettlements(ctx); err != nil || len(ids) != 0 {
 			t.Fatalf("unchanged closed poll was queued: %v, %v", ids, err)
 		}
+		if err := pg.MigrateDownTo(ctx, sharedDSN, 110); err != nil {
+			t.Fatal(err)
+		}
+		if err := pg.Migrate(ctx, sharedDSN); err != nil {
+			t.Fatal(err)
+		}
+		if count, err := settlement.Settle(ctx, event, match); err != nil || count != 0 {
+			t.Fatalf("migration replayed an unchanged result: count=%d, error=%v", count, err)
+		}
+		originalMatch := match
+		match.Format, _ = competition.NewSeriesFormat(competition.FixedMaps, 3)
+		if _, err := catalog.SaveMatch(ctx, match); err != nil {
+			t.Fatal(err)
+		}
+		if err := catalog.QueueMatchSettlement(ctx, match.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		sync.SynchronizeMatches(ctx)
+		result, settled, err := settlements.Result(ctx, poll.ID)
+		if err != nil || !settled || result.Hash != originalResult.Hash || result.ExactPoints != 3 {
+			t.Fatalf("format correction did not settle: result=%+v, settled=%v, error=%v", result, settled, err)
+		}
+		var points, revision int
+		err = pool.QueryRow(ctx, `SELECT a.points, s.revision FROM score_award a JOIN match_settlement s USING(poll_id)
+			WHERE a.poll_id=$1 AND a.user_id=$2`, poll.ID.Value, voter.Value).Scan(&points, &revision)
+		if err != nil || points != 3 || revision != 2 {
+			t.Fatalf("format correction points=%d, revision=%d, error=%v", points, revision, err)
+		}
+		if count, err := settlement.Settle(ctx, event, match); err != nil || count != 0 {
+			t.Fatalf("format correction repeated: count=%d, error=%v", count, err)
+		}
+		match = originalMatch
 		corrected, _ := competition.NewMatchScore(1, 2)
 		match.Score = &corrected
 		if _, err := catalog.SaveMatch(ctx, match); err != nil {
@@ -167,8 +199,8 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 			t.Fatal(err)
 		}
 		sync.SynchronizeMatches(ctx)
-		if hash, settled, err := settlements.ResultHash(ctx, poll.ID); err != nil || !settled || hash == originalHash {
-			t.Fatalf("closed poll correction did not settle: hash=%s, settled=%v, error=%v", hash, settled, err)
+		if hash, settled, err := settlements.Result(ctx, poll.ID); err != nil || !settled || hash == originalResult {
+			t.Fatalf("closed poll correction did not settle: result=%+v, settled=%v, error=%v", hash, settled, err)
 		}
 		if _, err := pool.Exec(ctx, "DELETE FROM match_settlement WHERE poll_id=$1", poll.ID.Value); err != nil {
 			t.Fatal(err)
