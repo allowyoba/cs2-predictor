@@ -81,7 +81,7 @@ func sampleDashboard() dashboardDTO {
 	body.Summary = summaryDTO{Predictions: 10, Correct: 7, Exact: 3, Accuracy: 70, Points: 12, Tournaments: 2}
 	body.Form = formDTO{CurrentStreak: 2, BestStreak: 5, Recent: []bool{true, false}}
 	body.Trend = &trendDTO{CurrentAccuracy: 70, PreviousAccuracy: 60, DeltaPP: 10, CurrentSample: 10, PreviousSample: 9}
-	body.Games = []gameDTO{{Game: "CS2", Predictions: 8, Accuracy: 75, CurrentStreak: 2, Trend: body.Trend}}
+	body.Games = []gameDTO{{Game: "CS2", Predictions: 8, Accuracy: 75, CurrentStreak: 2, Recent: []bool{false, true}, Trend: body.Trend}}
 	body.Chats = []chatRefDTO{{ID: -100, Title: "Прогнозы", Predictions: 8}}
 	body.Best = []teamDTO{{Team: "G2", Game: "CS2", Accuracy: 80, Predictions: 5}}
 	body.Worst = []teamDTO{{Team: "NAVI", Game: "CS2", Accuracy: 20, Predictions: 5}}
