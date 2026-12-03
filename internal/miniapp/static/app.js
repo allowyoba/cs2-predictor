@@ -52,12 +52,7 @@
   }
 
   const params = new URLSearchParams(location.search);
-  /**
-   * The API lives on the same origin in production (Caddy proxies
-   * /api/miniapp/*). `?api=` exists so the page can be opened from a
-   * laptop against a deployed bot.
-   */
-  const API_BASE = params.get('api') || '';
+  const { fetchJSON, RequestError, UnauthenticatedError, ForbiddenError } = window.PredictorNetwork;
   /** Which crest set to ask for; mirrors the chat setting of the same name. */
   /**
    * logoSource is which crests this person asked for, as the dashboard
@@ -79,46 +74,6 @@
    * cached images; unmeasured crests use the neutral fallback.
    */
   const chips = new Map();
-
-  /**
-   * fetchJSON bounds requests and returns failures to the caller. Personal requests
-   * carry Telegram's signed launch data; there's no separate stored token.
-   */
-  async function fetchJSON(path, { timeoutMs = 6000, signed = false, method = 'GET', body } = {}) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const headers = { Accept: 'application/json' };
-    if (signed) {
-      const initData = tg?.initData || '';
-      if (!initData) throw new UnauthenticatedError();
-      headers.Authorization = `tma ${initData}`;
-    }
-    const options = { method, signal: controller.signal, headers };
-    if (body !== undefined) {
-      headers['Content-Type'] = 'application/json';
-      options.body = JSON.stringify(body);
-    }
-    try {
-      const response = await fetch(`${API_BASE}${path}`, options);
-      if (signed && response.headers.get('Content-Language')) i18n.setLocale(response.headers.get('Content-Language'));
-      if (response.status === 401) throw new UnauthenticatedError();
-      if (response.status === 403) throw new ForbiddenError(await response.json().catch(() => ({})));
-      if (!response.ok) throw new RequestError(response.status);
-      return await response.json();
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  /** The two refusals the API can return, told apart so the screen can. */
-  class RequestError extends Error { constructor(status) { super('request failed'); this.status = status; } }
-  class UnauthenticatedError extends Error {}
-  class ForbiddenError extends Error {
-    constructor(body) {
-      super('forbidden');
-      this.access = body || {};
-    }
-  }
 
   /**
    * loadLogos fills the crest map for one game. A failure isn't an error
@@ -259,8 +214,10 @@
     const details = el('details', 'score-details');
     details.append(el('summary', null, t('ui.score_details')));
     details.append(el('p', null, t('ui.score_explanation', entry.predicted || '—', entry.actual || '—', entry.points ?? 0)));
-    const reasonKey = {exact:'ui.score_reason_exact',correct:'ui.score_reason_correct',wrong:'ui.score_reason_wrong'}[resultOf(entry)];
+    const awardReason = {EXACT_SCORE:'ui.score_reason_exact',OUTCOME:'ui.score_reason_correct',DISTANCE:'ui.score_reason_distance'}[entry.award_kind];
+    const reasonKey = awardReason || {exact:'ui.score_reason_exact',correct:'ui.score_reason_correct',wrong:'ui.score_reason_wrong'}[resultOf(entry)];
     details.append(el('p', 'field-hint', t(reasonKey)));
+    if (entry.recalculated) details.append(el('p', 'field-hint', t('ui.score_recalculated')));
     if (entry.chats > 1) details.append(el('p', 'field-hint', t('ui.score_multiple', entry.chats)));
     return details;
   }
@@ -380,7 +337,6 @@
       : t('ui.not_enough_data'));
     renderGameRail(data.games || []);
     renderAnalytics(data);
-    loadYearAwards();
     renderAchievements(data);
     renderProfile(data);
   }
@@ -492,7 +448,7 @@
   async function loadSegments() {
     const revision = (loadVersions.get('segments') || 0) + 1; loadVersions.set('segments', revision);
     try {
-      const body = await fetchJSON(`/api/miniapp/v1/me/segments${scopeQuery()}`, { signed: true });
+      const body = await fetchJSON(`/api/miniapp/v1/me/segments${scopeQuery()}`, { signed: true, requestKey: 'segments' });
       if (revision !== loadVersions.get('segments')) return;
       renderHeatmap(body);
       renderMistakes(body);
@@ -1099,7 +1055,7 @@
     const root = document.querySelector('#activeList');
     if (!root) return;
     try {
-      const body = await fetchJSON(`/api/miniapp/v1/me/active${scopeQuery()}`, { signed: true });
+      const body = await fetchJSON(`/api/miniapp/v1/me/active${scopeQuery()}`, { signed: true, requestKey: 'active' });
       if (revision !== loadVersions.get('active')) return;
       renderActive(body.entries || []);
       setText('#activeCount', body.count ? `${body.count}` : '');
@@ -1129,6 +1085,7 @@
     details.append(el('summary', null, t('ui.ai_forecast', forecast.score)));
     const reason = i18n.locale === 'EN' && forecast.reason_en ? forecast.reason_en : forecast.reason;
     details.append(el('p', null, reason));
+    if (forecast.predicted_at) details.append(el('p', 'field-hint', t('ui.ai_forecast_timestamp', new Date(forecast.predicted_at).toLocaleString(i18n.tag))));
     if (forecast.confidence !== undefined && forecast.confidence !== null) {
       details.append(el('p', 'field-hint', t('ui.ai_confidence', forecast.confidence)));
     }
@@ -1198,7 +1155,7 @@
     const root = document.querySelector('#chatStandings');
     if (!root) return;
     try {
-      const body = await fetchJSON(`/api/miniapp/v1/me/chats${scopeQuery()}`, { signed: true });
+      const body = await fetchJSON(`/api/miniapp/v1/me/chats${scopeQuery()}`, { signed: true, requestKey: 'chats' });
       if (revision !== loadVersions.get('chats')) return;
       renderChats(body.chats || []);
       renderMedals(body.medals || []);
@@ -1345,7 +1302,9 @@
     if (yearAwardsLoaded || yearAwardsBusy) return;
     yearAwardsBusy = true;
     try {
-      yearAwards = await fetchJSON('/api/miniapp/v1/me/year-awards', {signed: true});
+      const response = await fetchJSON('/api/miniapp/v1/me/year-awards', {signed: true});
+      if (!Array.isArray(response)) throw new Error('invalid awards response');
+      yearAwards = response;
       yearAwardsLoaded = true;
       yearAwardsError = false;
     } catch (_) {
@@ -1564,7 +1523,7 @@
     const revision = (loadVersions.get('results') || 0) + 1; loadVersions.set('results', revision);
     const root = document.querySelector('#resultsChats');
     try {
-      const data = await fetchJSON(`/api/miniapp/v1/me/results${scopeQuery({ period: resultsPeriod })}`, { signed: true });
+      const data = await fetchJSON(`/api/miniapp/v1/me/results${scopeQuery({ period: resultsPeriod })}`, { signed: true, requestKey: 'results' });
       if (revision !== loadVersions.get('results')) return;
       renderResults(data);
     } catch (error) {
@@ -1650,6 +1609,12 @@
       details.append(el('p', null, `${gameLabel(group.game)} · ${group.format} · n=${group.predictions}`),
         el('p', 'field-hint', t('ui.ai_quality_rates', accuracy, exact, group.points)));
     }
+    const horizonLabels = {under_15m: 'ui.ai_horizon_under_15m', '15m_1h': 'ui.ai_horizon_15m_1h', '1h_plus': 'ui.ai_horizon_1h_plus'};
+    for (const horizon of quality.horizons || []) {
+      const label = horizonLabels[horizon.window];
+      if (!horizon.count || !label) continue;
+      details.append(el('p', 'field-hint', t('ui.ai_horizon_result', t(label), horizon.count, Math.round(horizon.exact * 100 / horizon.count))));
+    }
     for (const bin of quality.confidence || []) {
       details.append(el('p', 'field-hint', t('ui.ai_quality_bin', bin.from, bin.to, bin.count, Math.round(bin.exact * 100 / bin.count))));
     }
@@ -1682,24 +1647,36 @@
     return row;
   }
 
+  async function loadOverviewHistory(showForm = false) {
+    const key = showForm ? 'form-history' : 'recent-history';
+    const revision = (loadVersions.get(key) || 0) + 1;
+    loadVersions.set(key, revision);
+    const query = scopeQuery(showForm ? {} : { limit: RECENT_ON_DASHBOARD });
+    try {
+      const body = await fetchJSON('/api/miniapp/v1/me/history' + query, { signed: true, requestKey: key });
+      if (revision !== loadVersions.get(key)) return;
+      if (showForm) {
+        renderForm(body.entries || []);
+      } else {
+        recentEntries = body.entries || [];
+        renderRecent();
+      }
+    } catch (error) {
+      if (revision !== loadVersions.get(key) || error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
+      if (!showForm) document.querySelector('#recentMatches')?.replaceChildren(failedLine(describeFailure(error, t('ui.history_2')), () => loadOverviewHistory()));
+    }
+  }
+
   async function loadHistory() {
     const revision = (loadVersions.get('history') || 0) + 1; loadVersions.set('history', revision);
     const feed = document.querySelector('#historyFeed');
     if (!feed) return;
     feed.replaceChildren(emptyLine(t('ui.loading')));
     try {
-      const body = await fetchJSON(`/api/miniapp/v1/me/history${scopeQuery({ result: historyResult })}`, { signed: true });
+      const body = await fetchJSON(`/api/miniapp/v1/me/history${scopeQuery({ result: historyResult })}`, { signed: true, requestKey: 'history' });
       if (revision !== loadVersions.get('history')) return;
       renderHistory(body.entries || []);
-      // The dashboard's "latest" strip is this same feed under the same
-      // filter, so it is filled here rather than fetched a second time.
-      // Only when no result narrowing is on: "your last five" must not
-      // quietly become "your last five correct ones".
-      if (!historyResult) {
-        recentEntries = body.entries || [];
-        renderRecent();
-        renderForm(recentEntries);
-      }
+
     } catch (error) {
       if (revision !== loadVersions.get('history')) return;
       if (error instanceof ForbiddenError) showAccessNotice('forbidden');
@@ -1859,7 +1836,7 @@
   }
 
   function renderChatRail(chats) {
- annualChats=chats.filter((chat)=>Number(chat.id)<0); renderYearElection();
+ annualChats=chats.filter((chat)=>Number(chat.id)<0);
     const rail = document.querySelector('#chatRail');
     const row = document.querySelector('#chatRailRow');
     if (!rail || !row) return;
@@ -1940,20 +1917,113 @@
     updateContextFilters();
   }
 
+  async function loadPlayoffs() {
+    const root = document.querySelector('#playoffRounds');
+    const revision = (loadVersions.get('playoffs') || 0) + 1;
+    loadVersions.set('playoffs', revision);
+    try {
+      const body = await fetchJSON('/api/miniapp/v1/me/playoffs' + scopeQuery(), { signed: true, requestKey: 'playoffs' });
+      if (revision !== loadVersions.get('playoffs')) return;
+      const matches = body.entries;
+      if (!matches.length) {
+        root.replaceChildren(emptyLine(t('ui.playoffs_empty')));
+        return;
+      }
+      const nodes = [el('h2', 'date-label', matches[0].event)];
+      let stage = '';
+      for (const match of matches) {
+        if (match.stage !== stage) {
+          stage = match.stage;
+          nodes.push(el('h3', 'date-label', stage));
+        }
+        const row = el('article', 'match-row');
+        const text = el('div', 'match-main');
+        text.append(el('strong', null, `${match.first_team || '—'} · ${match.second_team || '—'}`),
+          el('p', 'match-meta', match.actual || startsAtText(match.starts_at)));
+        if (match.predicted) text.append(el('p', 'field-hint', t('ui.prediction_3', match.predicted)));
+        if (match.points != null) text.append(el('p', 'field-hint', t('ui.playoffs_points', match.points)));
+        row.append(text);
+        nodes.push(row);
+      }
+      root.replaceChildren(...nodes);
+    } catch (error) {
+      if (revision === loadVersions.get('playoffs')) root.replaceChildren(failedLine(describeFailure(error, t('ui.playoff_rounds')), loadPlayoffs));
+    }
+  }
+
+  async function loadSchedule() {
+    const root = document.querySelector('#scheduleList');
+    const revision = (loadVersions.get('schedule') || 0) + 1;
+    loadVersions.set('schedule', revision);
+    try {
+      const body = await fetchJSON('/api/miniapp/v1/me/schedule' + scopeQuery(), { signed: true, requestKey: 'schedule' });
+      if (revision !== loadVersions.get('schedule')) return;
+      const rows = body.entries.map((entry) => {
+        const row = el('article', 'match-row');
+        const main = el('div', 'match-main');
+        main.append(el('strong', null, `${entry.first_team || '—'} · ${entry.second_team || '—'}`),
+          el('p', 'match-meta', `${entry.event} · ${gameLabel(entry.game)} · ${startsAtText(entry.starts_at)}`));
+        if (entry.poll_url) {
+          const link = el('a', 'stream-link', t('ui.open_poll'));
+          link.href = entry.poll_url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          main.append(link);
+        }
+        row.append(main);
+        return row;
+      });
+      root.replaceChildren(...(rows.length ? rows : [emptyLine(t('ui.schedule_empty'))]));
+    } catch (error) {
+      if (revision === loadVersions.get('schedule')) root.replaceChildren(failedLine(describeFailure(error, t('ui.personal_schedule')), loadSchedule));
+    }
+  }
+
+  async function downloadSchedule() {
+    const button = document.querySelector('#exportSchedule');
+    button.disabled = true;
+    try {
+      const data = await fetchJSON('/api/miniapp/v1/me/schedule/ics' + scopeQuery(), { signed: true, download: true });
+      const url = URL.createObjectURL(data);
+      const link = el('a');
+      link.href = url;
+      link.download = 'cs2-predictor.ics';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      document.querySelector('#scheduleList').prepend(failedLine(describeFailure(error, t('ui.schedule_export')), downloadSchedule));
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function loadScreenData(name) {
+    switch (name) {
+      case 'dashboard': void loadActive(); void loadOverviewHistory(); break;
+      case 'schedule': void loadSchedule(); break;
+      case 'playoffs': void loadPlayoffs(); break;
+      case 'analytics': void loadSegments(); void loadOverviewHistory(true); break;
+      case 'history': void loadHistory(); break;
+      case 'results': void loadResults(); break;
+      case 'achievements': void loadChats(); void loadYearAwards(); void renderYearElection(); break;
+      case 'settings':
+        if (settings) renderSettings(settings);
+        else void loadSettings();
+        break;
+    }
+  }
+
   async function loadDashboard() {
     const revision = (loadVersions.get('dashboard') || 0) + 1; loadVersions.set('dashboard', revision);
     try {
-      const data = await fetchJSON(`/api/miniapp/v1/me/dashboard${scopeQuery()}`, { signed: true });
+      const data = await fetchJSON(`/api/miniapp/v1/me/dashboard${scopeQuery()}`, { signed: true, requestKey: 'dashboard' });
       if (revision !== loadVersions.get('dashboard')) return;
       i18n.setLocale(data.user.locale);
       applyDashboard(data);
       renderFilterBar((data.games || []).filter((g) => g.predictions > 0), data.chats || []);
-      void loadHistory();
-      void loadActive();
-      void loadChats();
-      void loadSettings();
-      void loadSegments();
-      void loadResults();
+      loadScreenData(activeScreen());
       const notice = document.querySelector('#accessNotice');
       if (notice) notice.hidden = true;
       document.querySelector('main').hidden = false; document.querySelector('.bottom-nav').hidden = false;
@@ -2740,7 +2810,7 @@
   const navButtons = [...document.querySelectorAll('.bottom-nav button')];
   const screenStack = [];
   const screenScroll = new Map();
-  const parentTab = { history: 'results', achievements: 'profile', settings: 'profile', help: 'profile' };
+  const parentTab = { schedule: 'dashboard', playoffs: 'results', history: 'results', achievements: 'profile', settings: 'profile', help: 'profile' };
 
   function activeScreen() { return screens.find((screen) => screen.classList.contains('is-active'))?.dataset.screen || 'dashboard'; }
 
@@ -2754,7 +2824,7 @@
     const current = activeScreen();
     const hasChat = !document.querySelector('#chatRailRow')?.hidden;
     const hasGame = !document.querySelector('#gameRailRow')?.hidden;
-    const scoped = ['dashboard', 'analytics', 'results', 'history', 'achievements', 'profile'].includes(current);
+    const scoped = ['dashboard', 'analytics', 'schedule', 'results', 'playoffs', 'history', 'achievements', 'profile'].includes(current);
     wrap.hidden = document.querySelector('main').hidden || !(scoped && (hasChat || hasGame) || current === 'settings' && hasChat && settings?.chats.length);
   }
 
@@ -2788,6 +2858,7 @@
       haptic();
     }
     syncBackButton(name);
+    if (current !== name && document.querySelector('#app').dataset.state === 'ready') loadScreenData(name);
     if (name === 'menu' && !document.querySelector('#menuSurface').childNodes.length) void loadMenu();
   }
 
@@ -2800,6 +2871,8 @@
   }
 
   // --- filters and sheet ----------------------------------------------
+
+  document.querySelector('#exportSchedule')?.addEventListener('click', downloadSchedule);
 
   function initFilters() {
     for (const chip of document.querySelectorAll('.filter-rail .chip')) {

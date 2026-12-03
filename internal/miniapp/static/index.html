@@ -78,6 +78,7 @@
         <section class="section-block">
           <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.now_2">СЕЙЧАС</div><h2 data-i18n="ui.active_predictions_2">Активные прогнозы</h2></div><span class="sample-chip" id="activeCount"></span></div>
           <div class="match-list" id="activeList"></div>
+          <button class="wide-link" data-go="schedule" data-i18n="ui.personal_schedule">Расписание подписок</button>
         </section>
 
         <section class="section-block">
@@ -87,6 +88,14 @@
 
         <button class="wide-link" data-go="achievements" data-i18n="ui.awards">Награды</button>
         <button class="wide-link" data-go="analytics" data-i18n="ui.breakdown_by_games_and_teams">Разбор по играм и командам <span>→</span></button>
+      </section>
+
+      <section class="screen" data-screen="schedule" aria-labelledby="schedule-title">
+        <div class="section-heading">
+          <h1 id="schedule-title" data-i18n="ui.personal_schedule">Расписание подписок</h1>
+          <button class="filter-button" id="exportSchedule" data-i18n="ui.schedule_export">Скачать .ics</button>
+        </div>
+        <div class="match-list" id="scheduleList"></div>
       </section>
 
       <section class="screen" data-screen="analytics" aria-labelledby="analytics-title">
@@ -239,6 +248,7 @@
       </section>
 
       <section class="screen" data-screen="results" aria-labelledby="results-title">
+        <button class="wide-link" data-go="playoffs" data-i18n="ui.playoff_rounds">Раунды плей-офф</button>
         <button class="wide-link" data-go="history" data-i18n="ui.full_history">Вся история</button>
         <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.period">ПЕРИОД</div><h1 id="results-title" data-i18n="ui.results_2">Результаты</h1></div></div>
 
@@ -275,6 +285,11 @@
           <div class="segment-list" id="resultsChats"></div>
           <p class="legal-note" data-i18n="ui.a_chat_appears_only_if_it_has_at_least_one_settled_prediction_in_this_pe">Чат появляется здесь только если в этом периоде в нём есть хотя бы один завершённый прогноз.</p>
         </section>
+      </section>
+
+      <section class="screen" data-screen="playoffs" aria-labelledby="playoffs-title">
+        <div class="section-heading"><h1 id="playoffs-title" data-i18n="ui.playoff_rounds">Раунды плей-офф</h1></div>
+        <div class="match-list" id="playoffRounds"></div>
       </section>
 
       <section class="screen" data-screen="history" aria-labelledby="history-title">
@@ -417,6 +432,7 @@
   </div>
   <script src="translations.js"></script>
   <script src="i18n.js"></script>
+  <script src="network.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

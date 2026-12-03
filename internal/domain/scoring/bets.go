@@ -24,6 +24,8 @@ type UserBet struct {
 	ActualScore    competition.MatchScore
 	Correct        bool
 	Points         int
+	AwardKind      string
+	Recalculated   bool
 	// Game and EventName say what this bet was about. The bot's own bets
 	// screen is already scoped to one chat, but a cross-chat list — the
 	// Mini App's history — is unreadable without them: two rows of team

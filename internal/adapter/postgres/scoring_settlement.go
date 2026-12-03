@@ -1,0 +1,90 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"github.com/jackc/pgx/v5"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/platform/common"
+)
+
+// SettlementRepository implements scoring.SettlementRepository against
+// match_settlement.
+type SettlementRepository struct {
+	pool *pgxpool.Pool
+}
+
+func NewSettlementRepository(pool *pgxpool.Pool) *SettlementRepository {
+	return &SettlementRepository{pool: pool}
+}
+
+func (r *SettlementRepository) ResultHash(ctx context.Context, pollID common.PollID) (string, bool, error) {
+	var hash string
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT result_hash FROM match_settlement WHERE poll_id = $1`, pollID.Value).Scan(&hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return hash, err == nil, err
+}
+
+func (r *SettlementRepository) MarkSettled(ctx context.Context, pollID common.PollID, resultHash string, at time.Time) error {
+	_, err := executor(ctx, r.pool).Exec(ctx,
+		`INSERT INTO match_settlement(poll_id, result_hash, settled_at) VALUES ($1, $2, $3)
+		 ON CONFLICT (poll_id) DO UPDATE SET result_hash = excluded.result_hash, settled_at = excluded.settled_at,
+        revision = match_settlement.revision + (match_settlement.result_hash <> excluded.result_hash)::integer`,
+		pollID.Value, resultHash, at)
+	return err
+}
+
+func (r *SettlementRepository) LockPollSettlement(ctx context.Context, poll common.PollID) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, "SELECT id FROM match_poll WHERE id=$1 FOR UPDATE", poll.Value)
+	return err
+}
+
+func (r *ScoringRepository) PollAwardPoints(ctx context.Context, poll common.PollID) (map[common.UserID]int, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, "SELECT user_id,points FROM score_award WHERE poll_id=$1", poll.Value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	points := make(map[common.UserID]int)
+	for rows.Next() {
+		var user common.UserID
+		var value int
+		if err := rows.Scan(&user.Value, &value); err != nil {
+			return nil, err
+		}
+		points[user] = value
+	}
+	return points, rows.Err()
+}
+func (r *ScoringRepository) ReplaceAwards(ctx context.Context, pollID common.PollID, awards []scoring.Award) error {
+	ex := executor(ctx, r.pool)
+	if _, err := ex.Exec(ctx, `DELETE FROM score_award WHERE poll_id = $1`, pollID.Value); err != nil {
+		return err
+	}
+	for _, a := range awards {
+		if _, err := ex.Exec(ctx,
+			// The chat, the event, the match and when it started all hang
+			// off the poll — see migration 0049 for why they are no longer
+			// written here as well.
+			`INSERT INTO score_award(poll_id, user_id, points, kind, awarded_at)
+			 VALUES ($1, $2, $3, $4, $5)`,
+			a.PollID.Value, a.UserID.Value, a.Points, a.Kind, a.AwardedAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// chatTimezone resolves a chat's IANA zone, falling back to
+// chat.DefaultTimezone ("Europe/Moscow") if the chat is missing or its
+// stored zone string doesn't parse. A missing row is expected (the chat may
+// not have been seen by this repository yet) and silently takes the
+// fallback; any other error — a lost connection, a broken query — is
+// propagated instead of being indistinguishable from "chat not found",
+// since callers have a logger and this package deliberately doesn't.

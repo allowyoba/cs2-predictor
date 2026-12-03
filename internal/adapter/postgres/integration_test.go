@@ -439,6 +439,34 @@ func TestUpdateDeduplicator_ClaimIsExclusiveThenReleasable(t *testing.T) {
 	}
 }
 
+func TestTelegramUpdateLeaseRecoversAndFencesOldWorkers(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	dedup := pg.NewUpdateDeduplicator(pool)
+	first, completed, err := dedup.Begin(ctx, 43)
+	if err != nil || completed || first == uuid.Nil {
+		t.Fatalf("initial lease = %v, %v, %v", first, completed, err)
+	}
+	if lease, completed, err := dedup.Begin(ctx, 43); err != nil || completed || lease != uuid.Nil {
+		t.Fatalf("active duplicate = %v, %v, %v", lease, completed, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE processed_telegram_update SET lease_until=now() WHERE update_id=43"); err != nil {
+		t.Fatal(err)
+	}
+	second, completed, err := dedup.Begin(ctx, 43)
+	if err != nil || completed || second == uuid.Nil || second == first {
+		t.Fatalf("recovered lease = %v, %v, %v", second, completed, err)
+	}
+	if err := dedup.Finish(ctx, 43, first, false); err == nil {
+		t.Fatal("expired owner released the replacement lease")
+	}
+	if err := dedup.Finish(ctx, 43, second, true); err != nil {
+		t.Fatal(err)
+	}
+	if lease, completed, err := dedup.Begin(ctx, 43); err != nil || !completed || lease != uuid.Nil {
+		t.Fatalf("completed duplicate = %v, %v, %v", lease, completed, err)
+	}
+}
+
 // TestSubscriptionRepository_UnsubscribeSoftDeletes verifies Unsubscribe
 // sets active=false rather than deleting the row — SubscribedChats and
 // Subscriptions must both stop returning it, but the subscription history
