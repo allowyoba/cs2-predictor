@@ -91,6 +91,7 @@ func buildEnrichment(
 			providerConfig.MaxTeams = cfg.ApifyMaxTeams
 			daily := providerConfig.RankingType == "valve"
 			providerConfig.Daily = daily
+			providerConfig.ConfirmApply = true
 			if daily {
 				providerConfig.MaxTeams = apifyhltv.MaxSupportedTeams
 				providerConfig.MaxRunsPerPeriod = 1
