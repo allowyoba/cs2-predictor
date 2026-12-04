@@ -332,6 +332,14 @@ func (s *RankingSync) newerThanRecorded(ctx context.Context, ranked []enrichment
 	if state.AppliedPublishedAt != nil {
 		return published.After(*state.AppliedPublishedAt), nil
 	}
+	// Reapply the recorded active snapshot once to establish its publication date.
+	if s.ChannelState != nil && s.Channel != "" && state.ActiveChannel == s.Channel {
+		for _, channel := range state.Channels {
+			if channel.Channel == s.Channel && channel.PublishedAt != nil {
+				return !published.Before(*channel.PublishedAt), nil
+			}
+		}
+	}
 	return state.LastSuccessAt == nil || published.After(*state.LastSuccessAt), nil
 }
 
