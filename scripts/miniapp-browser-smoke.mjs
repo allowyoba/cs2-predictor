@@ -17,6 +17,7 @@ try {
   let failedHistory = false;
   let accessRequests = 0;
   let accessStatus = 'NONE';
+  let autoSubscribe = true;
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => { window.Telegram = { WebApp: { initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark' } }; });
   await page.route('https://telegram.org/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
@@ -50,7 +51,14 @@ try {
         form: { recent: [true], current_streak: 1, best_streak: 1 },
         games: [{ game: 'CS2', predictions: 2, accuracy: 50, recent: [true, false] },
           { game: 'DOTA2', predictions: url.searchParams.has('game') ? 2 : 0, accuracy: 50, recent: [false, true] }],
-        chats: [{ id: '-555', title: 'Test Chat', chat: 'Test Chat' }, { id: '-556', title: 'Other Chat', chat: 'Other Chat' }],
+        chats: [{ id: -555, title: 'Test Chat', chat: 'Test Chat' }, { id: -556, title: 'Other Chat', chat: 'Other Chat' }],
+      } });
+    }
+    if (routePath.endsWith('/me/settings')) {
+      return route.fulfill({ json: {
+        personal: { locale: 'EN', notify: [] },
+        chats: [{ id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [],
+          games: [{ game: 'DOTA2', enabled: true, auto_subscribe: autoSubscribe }] }],
       } });
     }
     if (routePath.endsWith('/results')) {
@@ -163,6 +171,15 @@ try {
   });
   await page.locator('#chatRail button').filter({ hasText: 'Other Chat' }).click();
   assert.equal((await scopedChat).status(), 200);
+  await page.locator('[data-target="profile"]').click();
+  await page.locator('[data-go="settings"]').click();
+  const auto = page.locator('#chatSettings').getByRole('switch', { name: 'Dota 2: auto-subscribe to top-tier tournaments', includeHidden: true });
+  await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
+  await page.locator('[data-target="profile"]').click();
+  autoSubscribe = false;
+  await page.locator('[data-go="settings"]').click();
+  await auto.and(page.locator('[aria-checked="false"]')).waitFor({ state: 'attached' });
+  await page.locator('[data-target="results"]').click();
   await page.locator('#chatRail button').filter({hasText:'Test Chat'}).click();
   await page.locator('#accessNotice').waitFor({state:'visible'});
   const access = page.locator('#accessNotice');
