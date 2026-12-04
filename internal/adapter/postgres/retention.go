@@ -58,16 +58,17 @@ func (r *RetentionRepository) DeleteResolvedUnsubscribesBefore(ctx context.Conte
 	return tag.RowsAffected(), nil
 }
 
-// DeleteProcessedUpdatesExceeding trims older dedup rows while preserving active leases.
+// DeleteProcessedUpdatesExceeding caps completed updates and leaves recovery rows to the time-based sweep.
 func (r *RetentionRepository) DeleteProcessedUpdatesExceeding(ctx context.Context, maxRows int) (int64, error) {
 	if maxRows <= 0 {
 		return 0, nil
 	}
 	tag, err := executor(ctx, r.pool).Exec(ctx, `
 		DELETE FROM processed_telegram_update
-		 WHERE (lease_until IS NULL OR lease_until <= now())
+		 WHERE lease_until IS NULL
 		   AND (processed_at, update_id) < (
 		     SELECT processed_at, update_id FROM processed_telegram_update
+		     WHERE lease_until IS NULL
 		     ORDER BY processed_at DESC, update_id DESC OFFSET ($1 - 1) LIMIT 1)`, maxRows)
 	if err != nil {
 		return 0, err
