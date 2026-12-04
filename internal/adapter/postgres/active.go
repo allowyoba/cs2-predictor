@@ -17,6 +17,10 @@ import (
 // not scheduled, and putting it first would push the matches somebody can
 // plan around off the screen.
 func (r *ScoringRepository) ActivePredictions(ctx context.Context, userID common.UserID, limit int) ([]scoring.ActivePrediction, error) {
+	return r.ScopedActivePredictions(ctx, userID, "", nil, limit)
+}
+
+func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID common.UserID, game competition.GameCode, chatID *common.ChatID, limit int) ([]scoring.ActivePrediction, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -44,6 +48,8 @@ func (r *ScoringRepository) ActivePredictions(ctx context.Context, userID common
 		  LEFT JOIN team t1 ON t1.id = mt1.team_id
 		  LEFT JOIN team t2 ON t2.id = mt2.team_id
 		 WHERE v.user_id = $1
+		   AND ($3::text = '' OR g.code = $3)
+		   AND ($4::bigint IS NULL OR p.chat_id = $4)
 		   AND m.status IN ('NOT_STARTED', 'RUNNING')
 		   -- A prediction on a tournament the chat has since dropped, or in
 		   -- a game it has switched off, is not something anybody is still
@@ -53,8 +59,8 @@ func (r *ScoringRepository) ActivePredictions(ctx context.Context, userID common
 		                WHERE es.chat_id = p.chat_id AND es.event_id = m.event_id AND es.active)
 		   AND EXISTS (SELECT 1 FROM chat_enabled_game ceg
 		                WHERE ceg.chat_id = p.chat_id AND ceg.game_id = e.game_id)
-		 ORDER BY m.scheduled_at ASC NULLS LAST
-		 LIMIT $2`, userID.Value, limit)
+		 ORDER BY m.scheduled_at ASC NULLS LAST, p.id
+		 LIMIT $2`, userID.Value, limit, string(game), chatValue(chatID))
 	if err != nil {
 		return nil, err
 	}

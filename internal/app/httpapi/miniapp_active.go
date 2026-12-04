@@ -3,8 +3,10 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
@@ -93,7 +95,7 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		rows, err := active.ActivePredictions(r.Context(), user.ID, scoring.ActivePredictionsMax)
+		rows, err := readActivePredictions(r.Context(), active, user.ID, selected)
 		if err != nil {
 			miniAppError(w, deps.Log, "active predictions unavailable", err)
 			return
@@ -115,9 +117,6 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		}
 		forecasts := activeForecasts(r.Context(), active, rows, deps)
 		for _, row := range rows {
-			if !selected.keepsActive(row) {
-				continue
-			}
 			state, hasState := states[row.PollID]
 			var statePtr *common.AIState
 			if hasState {
@@ -136,6 +135,21 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		body.Count = len(body.Entries)
 		writeJSON(w, body)
 	})
+}
+
+func readActivePredictions(ctx context.Context, active MiniAppActive, userID common.UserID, selected scope) ([]scoring.ActivePrediction, error) {
+	if reader, ok := active.(interface {
+		ScopedActivePredictions(context.Context, common.UserID, competition.GameCode, *common.ChatID, int) ([]scoring.ActivePrediction, error)
+	}); ok {
+		return reader.ScopedActivePredictions(ctx, userID, selected.Game, selected.ChatID, scoring.ActivePredictionsMax)
+	}
+	rows, err := active.ActivePredictions(ctx, userID, scoring.ActivePredictionsMax)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(rows), func(row scoring.ActivePrediction) bool {
+		return !selected.keepsActive(row)
+	}), nil
 }
 
 // chatsHandler serves GET /api/miniapp/v1/me/chats: the per-chat record,
