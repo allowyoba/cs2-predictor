@@ -73,14 +73,33 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
 	return out, rows.Err()
 }
 func (r *AIPredictionRepository) BeginAttempt(ctx context.Context, id common.MatchID, now time.Time) (bool, error) {
+	return r.beginAttempt(ctx, id, now, nil)
+}
+
+func (r *AIPredictionRepository) BeginAttemptForMatch(ctx context.Context, match competition.Match, now time.Time) (bool, error) {
+	if match.ScheduledAt == nil || !match.ParticipantsKnown() {
+		return false, nil
+	}
+	return r.beginAttempt(ctx, match.ID, now, &match)
+}
+
+func (r *AIPredictionRepository) beginAttempt(ctx context.Context, id common.MatchID, now time.Time, snapshot *competition.Match) (bool, error) {
+	eligibility := aiCandidateEligible
+	args := []any{now, id.Value}
+	if snapshot != nil {
+		eligibility += `
+ AND m.scheduled_at=$3 AND m.series_kind=$4 AND m.series_size=$5
+ AND ((t1.team_id=$6 AND t2.team_id=$7) OR (t1.team_id=$7 AND t2.team_id=$6))`
+		args = append(args, snapshot.ScheduledAt, string(snapshot.Format.Kind), snapshot.Format.Size, snapshot.FirstTeam.ID.Value, snapshot.SecondTeam.ID.Value)
+	}
 	var claimed bool
 	quotaUnavailable := errors.New("AI quota unavailable")
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_attempt AS a(match_id,attempted_at)
- SELECT $2::uuid,$1::timestamptz WHERE EXISTS(SELECT 1 `+aiCandidateFrom+` WHERE m.id=$2 AND `+aiCandidateEligible+`)
+ SELECT $2::uuid,$1::timestamptz WHERE EXISTS(SELECT 1 `+aiCandidateFrom+` WHERE m.id=$2 AND `+eligibility+`)
  ON CONFLICT(match_id) DO UPDATE SET attempted_at=EXCLUDED.attempted_at, status='REQUESTED',
  finished_at=NULL,error_code=NULL,attempts=a.attempts+1
- WHERE `+aiRetryEligible+` AND a.finished_at <= EXCLUDED.attempted_at-interval '1 minute'`, now, id.Value)
+ WHERE `+aiRetryEligible+` AND a.finished_at <= EXCLUDED.attempted_at-interval '1 minute'`, args...)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}

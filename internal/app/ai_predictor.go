@@ -81,7 +81,15 @@ func (s *AIPredictor) requestPrediction(ctx context.Context, in aipredictor.Inpu
 	now := s.Clock.Now()
 	match := in.Match
 	in.AttemptedAt = now
-	ok, err := s.Store.BeginAttempt(ctx, id, now)
+	var ok bool
+	var err error
+	if store, supportsSnapshot := s.Store.(interface {
+		BeginAttemptForMatch(context.Context, competition.Match, time.Time) (bool, error)
+	}); supportsSnapshot {
+		ok, err = store.BeginAttemptForMatch(ctx, match, now)
+	} else {
+		ok, err = s.Store.BeginAttempt(ctx, id, now)
+	}
 	if err != nil || !ok {
 		return err
 	}
