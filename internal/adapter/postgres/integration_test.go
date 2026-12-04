@@ -1770,6 +1770,11 @@ func TestCompetitionRepository_FindMatchesBatchFetchesStageAndBothTeams(t *testi
 		t.Fatalf("expected 2 matches for the event, got %d", len(all))
 	}
 
+	byIDs, err := catalog.FindMatchesByIDs(ctx, []common.MatchID{notStarted.ID, common.NewMatchID(), notStarted.ID})
+	if err != nil || len(byIDs) != 1 || byIDs[0].ID != notStarted.ID {
+		t.Fatalf("batch lookup returned %+v, %v", byIDs, err)
+	}
+
 	unstarted, err := catalog.FindUnstartedMatches(ctx, event.ID)
 	if err != nil {
 		t.Fatal(err)

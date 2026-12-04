@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -716,6 +717,55 @@ func TestMatchBatchPrioritizesRecentFinalResultBeforeDeadline(t *testing.T) {
 	}
 	if catalog.first != recent.ID || matches[3].ID != recent.ID {
 		t.Fatalf("first attempted match = %v; want recent result %v without modifying provider order", catalog.first, recent.ID)
+	}
+}
+
+type batchReadMatchCatalog struct {
+	*fakeSyncCatalog
+	batchReads  int
+	singleReads []common.MatchID
+	batchError  error
+}
+
+func (c *batchReadMatchCatalog) FindMatchesByIDs(ctx context.Context, ids []common.MatchID) ([]competition.Match, error) {
+	c.batchReads++
+	var matches []competition.Match
+	for _, id := range ids {
+		match, _ := c.fakeSyncCatalog.FindMatch(ctx, id)
+		if match != nil {
+			matches = append(matches, *match)
+		}
+	}
+	return matches, c.batchError
+}
+
+func (c *batchReadMatchCatalog) FindMatch(ctx context.Context, id common.MatchID) (*competition.Match, error) {
+	c.singleReads = append(c.singleReads, id)
+	return c.fakeSyncCatalog.FindMatch(ctx, id)
+}
+
+func TestMatchBatchLookupPreservesPerMatchFallback(t *testing.T) {
+	first := competition.Match{ID: common.NewMatchID(), Status: competition.MatchNotStarted}
+	second := competition.Match{ID: common.NewMatchID(), Status: competition.MatchNotStarted}
+	for _, tc := range []struct {
+		name       string
+		batchError error
+		wantReads  []common.MatchID
+	}{
+		{name: "duplicate reads first write", wantReads: []common.MatchID{first.ID}},
+		{name: "failed batch falls back", batchError: errors.New("batch read failed"), wantReads: []common.MatchID{first.ID, second.ID, first.ID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := &batchReadMatchCatalog{fakeSyncCatalog: newFakeSyncCatalog(), batchError: tc.batchError}
+			syncer := &CompetitionSynchronization{Catalog: catalog, Log: slog.Default()}
+			report, err := syncer.processMatches(context.Background(), []competition.Match{first, second, first}, nil)
+			if err != nil || report.failed != 0 || len(catalog.matches) != 2 {
+				t.Fatalf("processing failed: report=%+v err=%v saved=%d", report, err, len(catalog.matches))
+			}
+			if catalog.batchReads != 1 || !slices.Equal(catalog.singleReads, tc.wantReads) {
+				t.Fatalf("reads: batches=%d singles=%v want=%v", catalog.batchReads, catalog.singleReads, tc.wantReads)
+			}
+		})
 	}
 }
 
