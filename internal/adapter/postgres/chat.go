@@ -55,27 +55,33 @@ func (r *ChatRepository) ListActive(ctx context.Context) ([]chat.Settings, error
 	defer rows.Close()
 
 	var out []chat.Settings
-	var ids []int64
 	for rows.Next() {
 		var s chat.Settings
 		if err := rows.Scan(&s.ChatID.Value, &s.Title, &s.Locale, &s.Timezone, &s.DefaultTopicID, &s.Active, &s.DefaultTopTierOnly, &s.PreferHLTVFlags, &s.StreamLanguage, &s.QuietFromMinute, &s.QuietToMinute, &s.PublishMatchesImmediately, &s.ResultLeaderboardSize, &s.ResultPlainText, &s.MatchUpdatesImmediate, &s.AIBenchmarkRanked, &s.ResultListVisibility, &s.PointsMode); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
-		ids = append(ids, s.ChatID.Value)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	return r.attachChatGames(ctx, out, rows.Err())
+}
+
+func (r *ChatRepository) attachChatGames(ctx context.Context, chats []chat.Settings, readErr error) ([]chat.Settings, error) {
+	if readErr != nil {
+		return nil, readErr
+	}
+	ids := make([]int64, len(chats))
+	for i := range chats {
+		ids[i] = chats[i].ChatID.Value
 	}
 	games, autoSubscribed, err := r.enabledGames(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	for i := range out {
-		out[i].EnabledGames = games[out[i].ChatID.Value]
-		out[i].AutoSubscribeGames = autoSubscribed[out[i].ChatID.Value]
+	for i, id := range ids {
+		chats[i].EnabledGames = games[id]
+		chats[i].AutoSubscribeGames = autoSubscribed[id]
 	}
-	return out, nil
+	return chats, nil
 }
 
 // enabledGames batch-resolves each chat id's enabled games in one round
@@ -683,7 +689,7 @@ func (r *ChatRepository) ManagedChats(ctx context.Context, userID common.UserID)
 		}
 		out = append(out, s)
 	}
-	return out, rows.Err()
+	return r.attachChatGames(ctx, out, rows.Err())
 }
 
 func (r *ChatRepository) SetDMSession(ctx context.Context, userID common.UserID, chatID common.ChatID) error {

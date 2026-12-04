@@ -829,6 +829,16 @@ func TestChatRepository_ManagedChatsIndexRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := chats.SetEnabledGames(ctx, chatA, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.SetEnabledGames(ctx, chatB, []competition.GameCode{competition.GameDota2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.SetAutoSubscribeGame(ctx, chatB, competition.GameDota2, true); err != nil {
+		t.Fatal(err)
+	}
+
 	empty, err := chats.ManagedChats(ctx, userID)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("ManagedChats before any RecordManaged = %v, %v, want empty", empty, err)
@@ -847,6 +857,15 @@ func TestChatRepository_ManagedChatsIndexRoundTrips(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Fatalf("ManagedChats = %+v, want 2 entries", got)
+	}
+
+	for _, settings := range got {
+		dota := settings.ChatID == chatB
+		if settings.GameEnabled(competition.GameDota2) != dota ||
+			settings.AutoSubscribesTo(competition.GameDota2) != dota ||
+			settings.GameEnabled(competition.GameCS2) == dota {
+			t.Fatalf("managed chat game settings = %+v", settings)
+		}
 	}
 
 	// Recording again (e.g. a second admin action) must upsert, not
