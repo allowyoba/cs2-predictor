@@ -5824,3 +5824,37 @@ func TestPollReminderDeliversToOptedInParticipantInTheirLanguage(t *testing.T) {
 		t.Fatalf("delivery marked published = %v (error: %v)", published, err)
 	}
 }
+
+func TestPollPreviewMatchUsesOpenPollsAndActiveSubscriptions(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	repo := pg.NewChatRepository(pool)
+	chatID := common.ChatID{Value: -883}
+	assertMatch := func(want *common.MatchID) {
+		t.Helper()
+		got, err := repo.PollPreviewMatch(ctx, chatID)
+		if err != nil || (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Fatalf("preview match = %v, want %v (error: %v)", got, want, err)
+		}
+	}
+	assertMatch(nil)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO match_poll(id,chat_id,match_id,status,closes_at) VALUES($1,$2,$3,'OPEN',now())
+	`, common.NewPollID().Value, chatID.Value, match.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	assertMatch(&match.ID)
+	if _, err := pool.Exec(ctx, `UPDATE match_poll SET status='CLOSED'`); err != nil {
+		t.Fatal(err)
+	}
+	assertMatch(nil)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO event_subscription(chat_id,event_id,subscribed_at,active) VALUES($1,$2,now(),true)
+	`, chatID.Value, match.EventID.Value); err != nil {
+		t.Fatal(err)
+	}
+	assertMatch(&match.ID)
+	if _, err := pool.Exec(ctx, `DELETE FROM match_team WHERE match_id=$1 AND position=2`, match.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	assertMatch(nil)
+}
