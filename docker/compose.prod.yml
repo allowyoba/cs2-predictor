@@ -30,6 +30,8 @@ services:
     # bytes that were verified, not whatever the tag points at by then.
     image: ${APP_IMAGE:?required}
     restart: unless-stopped
+    # Allow the bot's 20-second HTTP shutdown to finish before SIGKILL.
+    stop_grace_period: 25s
     depends_on:
       postgres:
         condition: service_healthy
