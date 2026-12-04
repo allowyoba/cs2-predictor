@@ -112,6 +112,13 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err := pool.QueryRow(ctx, "SELECT count(*) FROM early_telegram_vote").Scan(&pending); err != nil || pending != 5 {
 			t.Fatalf("failed replay left %d pending votes, error %v", pending, err)
 		}
+		if err := service.ObserveClosed(ctx, *poll.TelegramPollID); err == nil {
+			t.Fatal("Telegram closure must wait for buffered votes")
+		}
+		current, err := polls.FindByTelegramPollID(ctx, *poll.TelegramPollID)
+		if err != nil || current == nil || current.Status != prediction.PollOpen {
+			t.Fatalf("failed replay left poll in unexpected state: %+v, error %v", current, err)
+		}
 		actualStart := clock.now.Add(time.Second)
 		score, _ := competition.NewMatchScore(2, 1)
 		match.Status, match.ActualStartedAt, match.Score = competition.MatchFinished, &actualStart, &score

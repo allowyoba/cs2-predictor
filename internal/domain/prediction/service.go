@@ -622,6 +622,9 @@ func (s *Service) ObserveClosed(ctx context.Context, telegramPollID string) erro
 		if poll.Status != PollOpen {
 			return nil
 		}
+		if err := s.applyEarlyVotes(ctx, poll); err != nil {
+			return err
+		}
 		poll.Status = PollClosed
 		_, err := s.repo.SavePoll(ctx, poll)
 		return err
