@@ -65,12 +65,6 @@ func (r *inMemoryPredictions) Votes(context.Context, common.PollID) ([]predictio
 	return nil, nil
 }
 func (r *inMemoryPredictions) SaveVote(context.Context, prediction.Vote) error { return nil }
-func (r *inMemoryPredictions) PollsAwaitingReminder(context.Context, time.Time, time.Time, int) ([]prediction.Poll, error) {
-	return nil, nil
-}
-func (r *inMemoryPredictions) ClaimReminder(context.Context, common.PollID, time.Time, time.Time) (bool, error) {
-	return false, nil
-}
 func (r *inMemoryPredictions) ChatParticipants(context.Context, common.ChatID, time.Time) ([]common.UserID, error) {
 	return r.participants, nil
 }

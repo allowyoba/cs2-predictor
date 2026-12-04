@@ -277,11 +277,22 @@ func (r *PredictionRepository) PollReminderDeadline(ctx context.Context, pollID 
 // given time. Telegram gives a bot no member list, so recent participation
 // is the only available notion of "the people who play here".
 func (r *PredictionRepository) ChatParticipants(ctx context.Context, chatID common.ChatID, since time.Time) ([]common.UserID, error) {
+	return r.queryChatParticipants(ctx, "", chatID.Value, since)
+}
+
+func (r *PredictionRepository) PendingReminderParticipants(ctx context.Context, chatID common.ChatID, pollID common.PollID, since time.Time) ([]common.UserID, error) {
+	return r.queryChatParticipants(ctx, `
+		AND NOT EXISTS (SELECT 1 FROM prediction_vote current_vote WHERE current_vote.poll_id = $3 AND current_vote.user_id = v.user_id)
+		AND NOT EXISTS (SELECT 1 FROM early_telegram_vote ev JOIN match_poll current_poll ON current_poll.telegram_poll_id = ev.telegram_poll_id
+			WHERE current_poll.id = $3 AND ev.user_id = v.user_id)`, chatID.Value, since, pollID.Value)
+}
+
+func (r *PredictionRepository) queryChatParticipants(ctx context.Context, condition string, args ...any) ([]common.UserID, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT DISTINCT v.user_id
 		  FROM prediction_vote v
 		  JOIN match_poll p ON p.id = v.poll_id
-		 WHERE p.chat_id = $1 AND v.voted_at >= $2`, chatID.Value, since)
+		 WHERE p.chat_id = $1 AND v.voted_at >= $2`+condition, args...)
 	if err != nil {
 		return nil, err
 	}
