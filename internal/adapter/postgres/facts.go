@@ -39,18 +39,12 @@ picks AS (
            COALESCE(e.tier, '') AS tier,
            COALESCE(es.name, '') AS stage,
            m.series_kind, m.series_size,
-           CASE
-             WHEN po.first_score > po.second_score THEN COALESCE(p.first_team_id, mt1.team_id)
-             WHEN po.second_score > po.first_score THEN COALESCE(p.second_team_id, mt2.team_id)
-           END AS picked_id,
+           `+predictedWinnerTeamSQL+` AS picked_id,
            CASE
              WHEN po.first_score > po.second_score THEN COALESCE(p.second_team_id, mt2.team_id)
              WHEN po.second_score > po.first_score THEN COALESCE(p.first_team_id, mt1.team_id)
            END AS other_id,
-           CASE
-             WHEN m.first_score > m.second_score THEN COALESCE(p.first_team_id, mt1.team_id)
-             WHEN m.second_score > m.first_score THEN COALESCE(p.second_team_id, mt2.team_id)
-           END AS winner_id
+           `+actualWinnerTeamSQL+` AS winner_id
       FROM prediction_vote v
       JOIN match_poll p ON p.id = v.poll_id
       JOIN poll_option po ON po.poll_id = v.poll_id AND po.option_index = v.option_index

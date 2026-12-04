@@ -181,19 +181,23 @@ func (r *ScoringRepository) UserPredictions(ctx context.Context, userID common.U
 	return r.ScopedUserPredictions(ctx, userID, "", nil, limit)
 }
 
+const predictedWinnerTeamSQL = `CASE
+	WHEN po.first_score > po.second_score THEN COALESCE(p.first_team_id, mt1.team_id)
+	WHEN po.second_score > po.first_score THEN COALESCE(p.second_team_id, mt2.team_id)
+END`
+
+const actualWinnerTeamSQL = `CASE
+	WHEN m.first_score > m.second_score THEN mt1.team_id
+	WHEN m.second_score > m.first_score THEN mt2.team_id
+END`
+
 const personalPredictionPicks = `
 WITH picks AS (
     SELECT COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
            g.code AS game,
            p.chat_id AS chat_id, p.id AS poll_id,
-           CASE
-             WHEN po.first_score > po.second_score THEN mt1.team_id
-             WHEN po.second_score > po.first_score THEN mt2.team_id
-           END AS predicted_team_id,
-           CASE
-             WHEN m.first_score > m.second_score THEN mt1.team_id
-             WHEN m.second_score > m.first_score THEN mt2.team_id
-           END AS actual_team_id
+           ` + predictedWinnerTeamSQL + ` AS predicted_team_id,
+           ` + actualWinnerTeamSQL + ` AS actual_team_id
       FROM prediction_vote v
       JOIN match_poll p ON p.id = v.poll_id
       JOIN poll_option po ON po.poll_id = v.poll_id AND po.option_index = v.option_index

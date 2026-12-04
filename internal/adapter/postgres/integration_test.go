@@ -2410,6 +2410,7 @@ func TestScoringRepository_UserPredictionsReportsTheTeamBackedAndWhetherItWon(t 
 		messageID := s.message
 		poll := prediction.Poll{
 			ID: common.NewPollID(), ChatID: chatID, MatchID: match.ID,
+			FirstTeamID: spirit.ID, SecondTeamID: navi.ID,
 			TelegramPollID: &telegramPollID, TelegramMessageID: &messageID,
 			Options: options, Status: prediction.PollClosed, ClosesAt: playedAt,
 		}
@@ -2421,6 +2422,13 @@ func TestScoringRepository_UserPredictionsReportsTheTeamBackedAndWhetherItWon(t 
 			PollID: poll.ID, UserID: voter, OptionIndex: 0, DisplayName: "Alex", VotedAt: playedAt.Add(-time.Minute),
 		}); err != nil {
 			t.Fatal(err)
+		}
+		if i == 0 {
+			match.FirstTeam, match.SecondTeam = match.SecondTeam, match.FirstTeam
+			match.Score = &competition.MatchScore{First: score.Second, Second: score.First}
+			if _, err := catalog.SaveMatch(ctx, match); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 
@@ -2451,6 +2459,19 @@ func TestScoringRepository_UserPredictionsReportsTheTeamBackedAndWhetherItWon(t 
 	insights := scoring.BuildPersonalInsights(got, now)
 	if insights.CurrentStreak != 1 || insights.LongestStreak != 1 {
 		t.Fatalf("streaks = %d/%d, want 1/1", insights.CurrentStreak, insights.LongestStreak)
+	}
+	facts, err := scoringRepo.UserPredictionFacts(ctx, voter, 10)
+	if err != nil || len(facts) != 2 || facts[0].PickedTeam != "Spirit" || !facts[0].Correct || facts[1].Correct {
+		t.Fatalf("reordered match changed the analytics facts: %+v, %v", facts, err)
+	}
+	biases, err := scoringRepo.UserTeamBias(ctx, voter, 10)
+	if err != nil || len(biases) != 2 {
+		t.Fatalf("team bias: %+v, %v", biases, err)
+	}
+	for _, bias := range biases {
+		if bias.Wins != 1 || bias.Correct != 1 || (bias.TeamID == spirit.ID && bias.Picks != 2) {
+			t.Fatalf("reordered match changed team bias: %+v", bias)
+		}
 	}
 }
 
