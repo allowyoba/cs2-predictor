@@ -113,7 +113,10 @@ func (s *AIPredictor) requestPrediction(ctx context.Context, in aipredictor.Inpu
 		s.finish(ctx, id, now, "FAILED", "invalid_answer")
 		return err
 	}
-	err = s.Store.Save(ctx, in, answer, s.Clock.Now())
+	// Keep a completed response when the scheduler stops between prediction and persistence.
+	writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	err = s.Store.Save(writeCtx, in, answer, s.Clock.Now())
+	cancelWrite()
 	if errors.Is(err, aipredictor.ErrStale) {
 		s.finish(ctx, id, now, "STALE", "match_changed")
 	} else if err != nil {
