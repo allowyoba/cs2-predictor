@@ -113,6 +113,9 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 			continue
 		}
 		if !ok {
+			if poll.TelegramMessageID != nil {
+				failures = append(failures, fmt.Errorf("poll %s: published teams do not match result teams for match %s; verify provider team IDs", poll.ID.Value, match.ID.Value))
+			}
 			continue
 		}
 		hash := settlementHash(aligned)
