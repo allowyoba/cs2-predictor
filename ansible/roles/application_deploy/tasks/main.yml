@@ -262,16 +262,11 @@
             group: "{{ app_user }}"
             mode: '0640'
       rescue:
-        # Still within the same block, so DOCKER_CONFIG from the login
-        # above applies here too — the rollback pull needs no re-auth.
+        # Compose uses the cached rollback image when present. Its fallback
+        # pull reuses the registry credentials from this block.
         - name: Attempt to roll back to the previously running release
           when: application_deploy_previous_image is defined
           block:
-            - name: Re-pull the previously running image
-              ansible.builtin.command:
-                argv: [docker, pull, "{{ application_deploy_previous_image }}"]
-              changed_when: true
-
             - name: Restore the previous deployment files
               ansible.builtin.copy:
                 dest: "{{ app_dir }}/{{ item.item }}"
