@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -5668,6 +5669,26 @@ func TestPollReminderDeadlineUsesCurrentVoteAndSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertDeadline(newClaimAt, newClaimAt, time.Time{})
+}
+
+func TestUserLocaleDistinguishesMissingPreferenceFromReadFailure(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	chats := pg.NewChatRepository(pool)
+	user := common.UserID{Value: 9981}
+	if locale, err := chats.UserLocale(ctx, user); err != nil || locale != nil {
+		t.Fatalf("unknown user's locale = %v (error: %v)", locale, err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO telegram_user(id,display_name) VALUES($1,'Unset locale')", user.Value); err != nil {
+		t.Fatal(err)
+	}
+	if locale, err := chats.UserLocale(ctx, user); err != nil || locale != nil {
+		t.Fatalf("unset locale = %v (error: %v)", locale, err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if locale, err := chats.UserLocale(canceled, user); !errors.Is(err, context.Canceled) || locale != nil {
+		t.Fatalf("canceled locale lookup = %v (error: %v)", locale, err)
+	}
 }
 
 func TestPollReminderDeliversToOptedInParticipantInTheirLanguage(t *testing.T) {
