@@ -37,10 +37,7 @@ func eventSettlementsReady(ctx context.Context, ex dbtx, chatID common.ChatID, e
 					EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id) OR
 					(s.poll_id IS NULL AND EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id=p.id))
 				)
-				AND (p.first_team_id IS NULL OR p.second_team_id IS NULL OR EXISTS (
-					SELECT 1 FROM match_team a JOIN match_team b ON b.match_id=a.match_id AND b.position<>a.position
-					WHERE a.match_id=m.id AND a.team_id=p.first_team_id AND b.team_id=p.second_team_id
-				))
+				AND `+pollMatchesResultTeams+`
 		)`, chatID.Value, eventID.Value).Scan(&ready)
 	return ready, err
 }
