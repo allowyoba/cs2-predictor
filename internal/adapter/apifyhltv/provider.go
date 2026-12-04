@@ -82,6 +82,7 @@ type Config struct {
 	// defaultMaxRunsPerPeriod.
 	MaxRunsPerPeriod int
 	Daily            bool
+	ConfirmApply     bool
 	// Source is the enrichment.Source every RankedTeam this Provider
 	// returns is tagged with — SourceHLTV for RankingType "hltv",
 	// SourceValveVRS for RankingType "valve" (the two constructors below
@@ -343,6 +344,9 @@ func (p *Provider) collectStartedRun(ctx context.Context, runID string, state *e
 			}
 			return nil, true, err
 		}
+		if state.Status == enrichment.RunStatusAwaitingApply {
+			period = state.PeriodStart
+		}
 		return teams, true, p.markCollected(ctx, run, period, state.Attempts)
 	default:
 		return nil, false, nil
@@ -432,11 +436,24 @@ func (p *Provider) markCollected(ctx context.Context, run runInfo, period time.T
 		period = run.FinishedAt.UTC().Truncate(24 * time.Hour)
 	}
 
+	status := enrichment.RunStatusCollected
+	if p.config.ConfirmApply {
+		status = enrichment.RunStatusAwaitingApply
+	}
 	return p.runs.SaveRun(ctx, enrichment.ProviderRun{
 		Provider: p.config.Source, Key: p.config.RankingType, RunID: run.ID,
-		Status: enrichment.RunStatusCollected, Attempts: attempts,
+		Status: status, Attempts: attempts,
 		PeriodStart: period, StartedAt: p.clock.Now().UTC(),
 	})
+}
+
+func (p *Provider) ConfirmRankingsApplied(ctx context.Context) error {
+	run, err := p.runs.Run(ctx, p.config.Source, p.config.RankingType)
+	if err != nil || run == nil || run.Status != enrichment.RunStatusAwaitingApply {
+		return err
+	}
+	run.Status = enrichment.RunStatusCollected
+	return p.runs.SaveRun(ctx, *run)
 }
 
 func (p *Provider) runInfo(ctx context.Context, runID string) (runInfo, error) {
