@@ -2473,6 +2473,20 @@ func TestScoringRepository_UserPredictionsReportsTheTeamBackedAndWhetherItWon(t 
 			t.Fatalf("reordered match changed team bias: %+v", bias)
 		}
 	}
+	for _, tc := range []struct {
+		game competition.GameCode
+		chat common.ChatID
+		want int
+	}{
+		{competition.GameCS2, chatID, 2},
+		{competition.GameDota2, chatID, 0},
+		{competition.GameCS2, common.ChatID{Value: chatID.Value - 1}, 0},
+	} {
+		got, err := scoringRepo.ScopedUserTeamBias(ctx, voter, tc.game, &tc.chat, 10)
+		if err != nil || len(got) != tc.want {
+			t.Fatalf("team bias for %s/%v: %+v, %v", tc.game, tc.chat, got, err)
+		}
+	}
 }
 
 // UserBets backs the "my bets" DM screen: it must report the exact

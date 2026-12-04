@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
@@ -13,6 +14,10 @@ import (
 // Use the poll's captured team order for the picked side; the provider can reorder
 // match opponents later.
 func (r *ScoringRepository) UserTeamBias(ctx context.Context, userID common.UserID, limit int) ([]scoring.TeamBias, error) {
+	return r.ScopedUserTeamBias(ctx, userID, "", nil, limit)
+}
+
+func (r *ScoringRepository) ScopedUserTeamBias(ctx context.Context, userID common.UserID, game competition.GameCode, chatID *common.ChatID, limit int) ([]scoring.TeamBias, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -32,6 +37,8 @@ WITH picks AS (
       LEFT JOIN match_team mt1 ON mt1.match_id = m.id AND mt1.position = 1
       LEFT JOIN match_team mt2 ON mt2.match_id = m.id AND mt2.position = 2
      WHERE v.user_id = $1
+       AND ($3::text = '' OR g.code = $3)
+       AND ($4::bigint IS NULL OR p.chat_id = $4)
        AND m.status = 'FINISHED'
        AND m.first_score IS NOT NULL
        AND m.second_score IS NOT NULL
@@ -53,7 +60,7 @@ SELECT s.team, COALESCE(t.name, ''), s.game,
    AND s.winner IS NOT NULL
  GROUP BY s.team, t.name, s.game
  ORDER BY COUNT(*) DESC, t.name
- LIMIT $2`, userID.Value, limit)
+ LIMIT $2`, userID.Value, limit, string(game), chatValue(chatID))
 	if err != nil {
 		return nil, err
 	}
