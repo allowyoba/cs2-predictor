@@ -234,12 +234,15 @@ func execute[T any](g *CompetitionProviderGateway, operation, preferred string, 
 		}
 		_, partialBatch := errors.AsType[*competition.PartialMatchFetchError](err)
 		hasPartial := partialBatch || len(result) > 0
+		quotaExhausted := errors.Is(err, competition.ErrProviderQuota)
 		if hasPartial {
 			if partialErr == nil {
 				partial, partialErr = result, err
 			}
 			g.record(name, operation, "partial", duration)
 			g.recordSuccess(name)
+		} else if quotaExhausted {
+			g.record(name, operation, "quota_exhausted", duration)
 		} else {
 			g.record(name, operation, "failure", duration)
 		}
@@ -247,7 +250,7 @@ func execute[T any](g *CompetitionProviderGateway, operation, preferred string, 
 		g.mu.Lock()
 		g.lastFailure = fmt.Sprintf("%s: %v", name, err)
 		g.mu.Unlock()
-		if !hasPartial {
+		if !hasPartial && !quotaExhausted {
 			g.recordFailure(name)
 		}
 	}
