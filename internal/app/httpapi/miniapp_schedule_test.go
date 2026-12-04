@@ -42,6 +42,19 @@ func TestPersonalScheduleCalendarEscapingAndFolding(t *testing.T) {
 	}
 }
 
+func TestCalendarLabelsUnconfirmedTeams(t *testing.T) {
+	now := time.Now()
+	calendar := scheduleCalendar([]scoring.ScheduledPrediction{
+		{MatchID: common.NewMatchID(), Event: "Cup", First: "A", StartsAt: now},
+		{MatchID: common.NewMatchID(), Event: "Cup", StartsAt: now},
+	}, now)
+	for _, want := range []string{"SUMMARY:A vs TBD", "SUMMARY:Cup · TBD vs TBD"} {
+		if !strings.Contains(calendar, want+"\r\n") {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
 type testScheduleMembership struct {
 	calls   int
 	allowed bool
