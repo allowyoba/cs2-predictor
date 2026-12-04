@@ -12,6 +12,12 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+type pollReminderPredictions interface {
+	PollsAwaitingReminder(context.Context, time.Time, time.Time, int) ([]prediction.Poll, error)
+	ClaimReminder(context.Context, common.PollID, time.Time, time.Time) (bool, error)
+	PendingReminderParticipants(context.Context, common.ChatID, common.PollID, time.Time) ([]common.UserID, error)
+}
+
 // PollReminderScheduler nudges people who play in a chat but haven't voted
 // on a poll that is about to close. The nudge is private and strictly
 // opt-in (common.NotifyPollReminders): a poll's own message is already in
@@ -24,7 +30,7 @@ import (
 // right shape anyway — someone who has never predicted in this chat has
 // not asked to be reminded about it.
 type PollReminderScheduler struct {
-	Predictions prediction.Repository
+	Predictions pollReminderPredictions
 	Catalog     competition.Catalog
 	Audience    common.NotificationAudience
 	ChatTitles  ChatTitleLookup
@@ -104,26 +110,9 @@ func (s *PollReminderScheduler) remind(ctx context.Context, poll prediction.Poll
 	if window <= 0 {
 		window = DefaultParticipantWindow
 	}
-	participants, err := s.Predictions.ChatParticipants(ctx, poll.ChatID, now.Add(-window))
+	pending, err := s.Predictions.PendingReminderParticipants(ctx, poll.ChatID, poll.ID, now.Add(-window))
 	if err != nil {
 		return err
-	}
-	if len(participants) == 0 {
-		return nil
-	}
-	votes, err := s.Predictions.Votes(ctx, poll.ID)
-	if err != nil {
-		return err
-	}
-	voted := make(map[common.UserID]bool, len(votes))
-	for _, v := range votes {
-		voted[v.UserID] = true
-	}
-	pending := make([]common.UserID, 0, len(participants))
-	for _, id := range participants {
-		if !voted[id] {
-			pending = append(pending, id)
-		}
 	}
 	if len(pending) == 0 {
 		return nil

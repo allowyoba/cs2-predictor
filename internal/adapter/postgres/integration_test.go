@@ -5660,3 +5660,37 @@ func TestPollReminderDeadlineUsesCurrentVoteAndSchedule(t *testing.T) {
 	}
 	assertDeadline(newClaimAt, newClaimAt, time.Time{})
 }
+
+func TestPendingReminderParticipantsSkipsStoredAndBufferedVotes(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	prior := match
+	prior.ID = common.NewMatchID()
+	prior.ExternalID = "prior-reminder-match"
+	if _, err := pg.NewCompetitionRepository(pool).SaveMatch(ctx, prior); err != nil {
+		t.Fatal(err)
+	}
+	pollID, priorID := common.NewPollID(), common.NewPollID()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,status,closes_at)
+		VALUES($1,-883,$2,'current-reminder','OPEN',now()),
+		      ($3,-883,$4,'prior-reminder','CLOSED',now())
+	`, pollID.Value, match.ID.Value, priorID.Value, prior.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO telegram_user(id,display_name) VALUES(101,'Pending'),(102,'Voted'),(103,'Buffered');
+		INSERT INTO poll_option(poll_id,option_index,first_score,second_score)
+		SELECT id,0,2,0 FROM match_poll;
+		INSERT INTO prediction_vote(poll_id,user_id,option_index,voted_at)
+		SELECT id,u,0,now() FROM match_poll CROSS JOIN generate_series(101,103) u
+		WHERE telegram_poll_id='prior-reminder' OR (telegram_poll_id='current-reminder' AND u=102);
+		INSERT INTO early_telegram_vote(telegram_poll_id,update_id,user_id,option_index,display_name,received_at)
+		VALUES('current-reminder',1,103,0,'Buffered',now())
+	`); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pg.NewPredictionRepository(pool).PendingReminderParticipants(ctx, common.ChatID{Value: -883}, pollID, time.Now().Add(-time.Hour))
+	if err != nil || len(ids) != 1 || ids[0].Value != 101 {
+		t.Fatalf("pending participants = %v (error: %v)", ids, err)
+	}
+}

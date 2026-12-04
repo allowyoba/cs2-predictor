@@ -47,7 +47,6 @@ func (o *recordingOutbox) reminders() []common.PollReminderNotification {
 }
 
 type reminderPredictions struct {
-	prediction.Repository
 	polls        []prediction.Poll
 	votes        map[common.PollID][]prediction.Vote
 	participants []common.UserID
@@ -65,11 +64,18 @@ func (r *reminderPredictions) ClaimReminder(_ context.Context, id common.PollID,
 	r.marked = append(r.marked, id)
 	return true, nil
 }
-func (r *reminderPredictions) ChatParticipants(context.Context, common.ChatID, time.Time) ([]common.UserID, error) {
-	return r.participants, nil
-}
-func (r *reminderPredictions) Votes(_ context.Context, id common.PollID) ([]prediction.Vote, error) {
-	return r.votes[id], nil
+func (r *reminderPredictions) PendingReminderParticipants(_ context.Context, _ common.ChatID, id common.PollID, _ time.Time) ([]common.UserID, error) {
+	voted := make(map[common.UserID]bool, len(r.votes[id]))
+	for _, vote := range r.votes[id] {
+		voted[vote.UserID] = true
+	}
+	var pending []common.UserID
+	for _, user := range r.participants {
+		if !voted[user] {
+			pending = append(pending, user)
+		}
+	}
+	return pending, nil
 }
 
 type reminderCatalog struct {

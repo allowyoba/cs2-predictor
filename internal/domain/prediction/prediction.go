@@ -81,10 +81,6 @@ type Repository interface {
 	PollIDsForMatchClosure(ctx context.Context, matchID common.MatchID, includeClosed bool) ([]common.PollID, error)
 	OpenPollIDsDue(ctx context.Context, at time.Time) ([]common.PollID, error)
 	Votes(ctx context.Context, pollID common.PollID) ([]Vote, error)
-	// PollsAwaitingReminder returns published polls closing within the given window.
-	PollsAwaitingReminder(ctx context.Context, now, closingBefore time.Time, limit int) ([]Poll, error)
-	// ClaimReminder commits with the queued messages and rejects stale candidates.
-	ClaimReminder(ctx context.Context, pollID common.PollID, closesAt, now time.Time) (bool, error)
 	// ChatParticipants lists everyone who has voted in this chat since the
 	// given time — the people a reminder could plausibly be for. It is
 	// deliberately activity-based: Telegram gives a bot no member list.
