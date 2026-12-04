@@ -47,25 +47,35 @@ func (o *recordingOutbox) reminders() []common.PollReminderNotification {
 }
 
 type reminderPredictions struct {
-	prediction.Repository
-	polls        []prediction.Poll
+	polls        []prediction.ReminderPoll
 	votes        map[common.PollID][]prediction.Vote
 	participants []common.UserID
 	marked       []common.PollID
+	skipClaim    bool
 }
 
-func (r *reminderPredictions) PollsAwaitingReminder(_ context.Context, _ time.Time, _ int) ([]prediction.Poll, error) {
+func (r *reminderPredictions) PollsAwaitingReminder(_ context.Context, _, _ time.Time, _ int) ([]prediction.ReminderPoll, error) {
 	return r.polls, nil
 }
-func (r *reminderPredictions) MarkReminded(_ context.Context, id common.PollID, _ time.Time) error {
+func (r *reminderPredictions) ClaimReminder(_ context.Context, id common.PollID, _, _ time.Time) (bool, error) {
+	if r.skipClaim {
+		return false, nil
+	}
 	r.marked = append(r.marked, id)
-	return nil
+	return true, nil
 }
-func (r *reminderPredictions) ChatParticipants(context.Context, common.ChatID, time.Time) ([]common.UserID, error) {
-	return r.participants, nil
-}
-func (r *reminderPredictions) Votes(_ context.Context, id common.PollID) ([]prediction.Vote, error) {
-	return r.votes[id], nil
+func (r *reminderPredictions) PendingReminderParticipants(_ context.Context, _ common.ChatID, id common.PollID, _ time.Time) ([]common.UserID, error) {
+	voted := make(map[common.UserID]bool, len(r.votes[id]))
+	for _, vote := range r.votes[id] {
+		voted[vote.UserID] = true
+	}
+	var pending []common.UserID
+	for _, user := range r.participants {
+		if !voted[user] {
+			pending = append(pending, user)
+		}
+	}
+	return pending, nil
 }
 
 type reminderCatalog struct {
@@ -110,9 +120,9 @@ func setupReminderTest(t *testing.T, participants, optIns []common.UserID, voter
 		votes = append(votes, prediction.Vote{PollID: pollID, UserID: v})
 	}
 	predictions := &reminderPredictions{
-		polls: []prediction.Poll{{
+		polls: []prediction.ReminderPoll{{
 			ID: pollID, ChatID: common.ChatID{Value: -1}, MatchID: matchID,
-			Status: prediction.PollOpen, ClosesAt: now.Add(20 * time.Minute),
+			ClosesAt: now.Add(20 * time.Minute),
 		}},
 		votes:        map[common.PollID][]prediction.Vote{pollID: votes},
 		participants: participants,
@@ -192,5 +202,15 @@ func TestPollReminder_ZeroLeadDisablesTheJob(t *testing.T) {
 
 	if len(predictions.marked) != 0 || len(outbox.enqueued) != 0 {
 		t.Fatal("the job ran despite being disabled")
+	}
+}
+
+func TestPollReminder_SkipsStaleCandidate(t *testing.T) {
+	user := common.UserID{Value: 1}
+	scheduler, predictions, outbox := setupReminderTest(t, []common.UserID{user}, []common.UserID{user}, nil)
+	predictions.skipClaim = true
+	scheduler.Dispatch(t.Context())
+	if len(outbox.enqueued) != 0 || len(predictions.marked) != 0 {
+		t.Fatal("stale candidate was marked or enqueued")
 	}
 }

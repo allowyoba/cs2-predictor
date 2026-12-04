@@ -171,6 +171,7 @@ type RankingChannel struct {
 }
 
 type SyncState struct {
+	AppliedPublishedAt  *time.Time
 	Channels            []RankingChannel
 	ActiveChannel       string
 	Provider            Source

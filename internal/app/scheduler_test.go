@@ -7,6 +7,14 @@ import (
 	"time"
 )
 
+func TestRunFixedDelay_SkipsJobWhenAlreadyCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	RunFixedDelay(ctx, time.Hour, func(context.Context) {
+		t.Error("job ran after scheduler was canceled")
+	})
+}
+
 func TestRunFixedDelay_RunsImmediatelyThenRespectsDelay(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var runs atomic.Int32

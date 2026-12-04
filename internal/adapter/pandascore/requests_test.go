@@ -2,6 +2,7 @@ package pandascore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -57,5 +58,49 @@ func TestMatchForDeadlineUsesScheduleAndRecordsQuota(t *testing.T) {
 	}
 	if _, err := provider.MatchForDeadline(context.Background(), competition.GameCS2, "42"); err != ErrRequestBudget || calls != 1 {
 		t.Fatalf("request should be blocked before HTTP; err=%v requests=%d", err, calls)
+	}
+}
+
+func TestObserveQuotaHonorsZeroAndExpiredRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		header string
+		want   time.Time
+	}{
+		{" 0 ", now},
+		{now.Add(-time.Second).Format(http.TimeFormat), now},
+		{"invalid", now.Add(time.Hour)},
+	} {
+		budget := &testRequestBudget{}
+		provider := &Provider{Budget: budget, now: func() time.Time { return now }}
+		resp := &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {tc.header}}}
+		if err := provider.observeQuota(context.Background(), "test", resp); err != nil || !budget.until.Equal(tc.want) {
+			t.Fatalf("Retry-After %q: until=%v, want %v, error=%v", tc.header, budget.until, tc.want, err)
+		}
+	}
+}
+
+func TestPandaScoreReportsQuotaAndRejectsOversizedResponses(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/matches/42" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		chunk := strings.Repeat("x", 1<<20)
+		for range 17 {
+			if _, err := fmt.Fprint(w, chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	config := DefaultConfig()
+	config.BaseURL, config.Token = server.URL, "test-token"
+	provider := NewProvider(config, server.Client())
+	if _, err := provider.MatchForDeadline(context.Background(), competition.GameCS2, "42"); !errors.Is(err, ErrRequestBudget) {
+		t.Fatalf("provider quota result: %v", err)
+	}
+	if _, err := provider.MatchForDeadline(context.Background(), competition.GameCS2, "43"); err == nil || !strings.Contains(err.Error(), "response exceeded") {
+		t.Fatalf("oversized response result: %v", err)
 	}
 }

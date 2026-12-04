@@ -316,3 +316,50 @@ func TestRosters_WorksForAGameWithNoFilter(t *testing.T) {
 		t.Fatalf("expected one Dota 2 roster, got %+v", rosters)
 	}
 }
+
+func TestUpcomingEventsKeepsRunningTournamentsWhenUpcomingFails(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/csgo/tournaments/running":
+			_, _ = w.Write([]byte(`[{"id":1,"serie_id":1,"serie":{"id":1,"name":"Running CS2"}}]`))
+		case "/csgo/tournaments/upcoming":
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		case "/csgo/tournaments/past":
+			t.Error("past statuses are ambiguous without the upcoming list")
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	defer server.Close()
+	config := DefaultConfig()
+	config.BaseURL, config.Token = server.URL, "t"
+	events, err := NewProvider(config, server.Client()).UpcomingEvents(context.Background())
+	if err == nil || len(events) != 1 || events[0].Status != competition.EventRunning {
+		t.Fatalf("want running event and partial error, got %+v: %v", events, err)
+	}
+}
+
+func TestUpcomingEventsKeepsCompletedPagesWhenPaginationFails(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/csgo/tournaments/running":
+			if r.URL.Query().Get("page") == "1" {
+				_, _ = w.Write([]byte(`[{"id":1,"serie_id":1,"serie":{"id":1,"name":"Running CS2"}}]`))
+				return
+			}
+			_, _ = w.Write([]byte(`invalid json`))
+		case "/csgo/tournaments/upcoming", "/csgo/tournaments/past":
+			t.Error("lower-priority lists must be skipped when running is incomplete")
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	defer server.Close()
+	config := DefaultConfig()
+	config.BaseURL, config.Token, config.PageSize = server.URL, "t", 1
+	events, err := NewProvider(config, server.Client()).UpcomingEvents(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "page 2") ||
+		len(events) != 1 || events[0].Status != competition.EventRunning {
+		t.Fatalf("want running event and page 2 error, got %+v: %v", events, err)
+	}
+}

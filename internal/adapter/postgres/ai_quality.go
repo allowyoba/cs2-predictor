@@ -13,16 +13,11 @@ func (r *ScoringRepository) AIQuality(ctx context.Context, user common.UserID, p
 	args := append([]any{user.Value}, extra...)
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT m.id,g.code,m.series_kind,m.series_size,
  f.first_score,f.second_score,m.first_score,m.second_score,t1.team_id=f.first_team_id,f.confidence,
- CAST(EXTRACT(EPOCH FROM (COALESCE(m.actual_started_at,m.scheduled_at) - f.predicted_at)) AS bigint)
- FROM ai_poll_entry x JOIN match_poll p ON p.id=x.poll_id JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1
- JOIN telegram_chat c ON c.id=p.chat_id JOIN ai_prediction f ON f.match_id=x.match_id
- JOIN esport_match m ON m.id=f.match_id JOIN tournament_event e ON e.id=m.event_id JOIN game g ON g.id=e.game_id
- JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- WHERE m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL AND p.status<>'CANCELLED'
- AND m.series_kind=f.series_kind AND m.series_size=f.series_size
- AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t1.team_id=f.second_team_id AND t2.team_id=f.first_team_id))
- AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at) AND x.enrolled_at<COALESCE(m.actual_started_at,m.scheduled_at)
- AND `+aiOptedIn+clause, args...)
+ floor(EXTRACT(EPOCH FROM (COALESCE(m.actual_started_at,m.scheduled_at) - f.predicted_at)))::bigint`+aiForecastMatchFrom+`
+ JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1
+ JOIN telegram_chat c ON c.id=p.chat_id
+ JOIN tournament_event e ON e.id=m.event_id JOIN game g ON g.id=e.game_id
+ WHERE `+aiSettledForecastEligible+clause, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -20,8 +20,9 @@ import (
 // that poll id), never updates them on subsequent saves.
 type PredictionRepository struct {
 	// OnSaved runs inside the poll transaction.
-	OnSaved func(context.Context, prediction.Poll) error
-	pool    *pgxpool.Pool
+	OnSaved      func(context.Context, prediction.Poll) error
+	ReminderLead time.Duration
+	pool         *pgxpool.Pool
 }
 
 func NewPredictionRepository(pool *pgxpool.Pool) *PredictionRepository {
@@ -102,11 +103,37 @@ func (r *PredictionRepository) FindByMatchAndChat(ctx context.Context, matchID c
 	return r.scanPoll(ctx, executor(ctx, r.pool).QueryRow(ctx, pollSelect+` WHERE match_id = $1 AND chat_id = $2`, matchID.Value, chatID.Value))
 }
 
+func (r *PredictionRepository) PublishedPollLinksForChat(ctx context.Context, matchIDs []common.MatchID, chatID common.ChatID) ([]prediction.PublishedPollLink, error) {
+	if len(matchIDs) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, len(matchIDs))
+	for i, id := range matchIDs {
+		ids[i] = id.Value
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT match_id,status,closes_at,telegram_message_id,topic_id
+		FROM match_poll WHERE match_id=ANY($1) AND chat_id=$2
+		AND telegram_message_id IS NOT NULL AND status<>'CANCELLED'`, ids, chatID.Value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []prediction.PublishedPollLink
+	for rows.Next() {
+		var poll prediction.PublishedPollLink
+		if err := rows.Scan(&poll.MatchID.Value, &poll.Status, &poll.ClosesAt, &poll.MessageID, &poll.TopicID); err != nil {
+			return nil, err
+		}
+		out = append(out, poll)
+	}
+	return out, rows.Err()
+}
+
 // queryPolls fetches every matching poll row in one query, then every
 // option for all of them in a second query (WHERE poll_id = ANY(...)) and
 // merges them in Go: two round trips total regardless of how many polls
-// match. This runs on the hottest scheduled path in the app (OpenPollsDue,
-// every few seconds), so the query count matters.
+// match.
 func (r *PredictionRepository) queryPolls(ctx context.Context, query string, args ...any) ([]prediction.Poll, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, pollSelect+query, args...)
 	if err != nil {
@@ -171,45 +198,109 @@ func (r *PredictionRepository) queryPolls(ctx context.Context, query string, arg
 	return polls, nil
 }
 
-func (r *PredictionRepository) OpenPollsForMatch(ctx context.Context, matchID common.MatchID) ([]prediction.Poll, error) {
-	return r.queryPolls(ctx, ` WHERE match_id = $1 AND status = $2`, matchID.Value, prediction.PollOpen)
+func (r *PredictionRepository) PollIDsForReschedule(ctx context.Context, matchID common.MatchID, closesAt, now time.Time) ([]common.PollID, error) {
+	return r.queryPollIDs(ctx, `
+		WHERE match_id = $1 AND status = 'OPEN' AND closes_at <> $2
+		AND ((telegram_poll_id IS NULL AND telegram_message_id IS NULL) OR (bot_managed_deadline AND closes_at > $3))
+		ORDER BY id`, matchID.Value, closesAt, now)
 }
 
 func (r *PredictionRepository) PollsForMatch(ctx context.Context, matchID common.MatchID) ([]prediction.Poll, error) {
 	return r.queryPolls(ctx, ` WHERE match_id = $1`, matchID.Value)
 }
 
-func (r *PredictionRepository) OpenPollsDue(ctx context.Context, at time.Time) ([]prediction.Poll, error) {
-	return r.queryPolls(ctx, ` WHERE status = 'OPEN' AND closes_at <= $1`, at)
+func (r *PredictionRepository) PollIDsForMatchClosure(ctx context.Context, matchID common.MatchID, includeClosed bool) ([]common.PollID, error) {
+	return r.queryPollIDs(ctx, `WHERE match_id = $1 AND (status = 'OPEN' OR ($2 AND status = 'CLOSED')) ORDER BY id`,
+		matchID.Value, includeClosed)
 }
 
-// PollsAwaitingReminder finds open polls closing within the caller's
-// window that haven't been reminded about. reminded_at is the marker, so
-// a poll is only ever picked up once however often the job runs.
-func (r *PredictionRepository) PollsAwaitingReminder(ctx context.Context, closingBefore time.Time, limit int) ([]prediction.Poll, error) {
+func (r *PredictionRepository) OpenPollIDsDue(ctx context.Context, at time.Time) ([]common.PollID, error) {
+	return r.queryPollIDs(ctx, `WHERE status = 'OPEN' AND closes_at <= $1 ORDER BY closes_at, id`, at)
+}
+
+func (r *PredictionRepository) queryPollIDs(ctx context.Context, clause string, args ...any) ([]common.PollID, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT id FROM match_poll `+clause, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []common.PollID
+	for rows.Next() {
+		var id common.PollID
+		if err := rows.Scan(&id.Value); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (r *PredictionRepository) PollsAwaitingReminder(ctx context.Context, now, closingBefore time.Time, limit int) ([]prediction.ReminderPoll, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	return r.queryPolls(ctx,
-		` WHERE status = 'OPEN' AND reminded_at IS NULL AND closes_at <= $1 ORDER BY closes_at LIMIT $2`,
-		closingBefore, limit)
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT id, chat_id, match_id, closes_at FROM match_poll
+		WHERE status = 'OPEN' AND reminded_at IS NULL AND telegram_poll_id IS NOT NULL
+		AND closes_at > $1 AND closes_at <= $2 ORDER BY closes_at, id LIMIT $3`,
+		now, closingBefore, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (prediction.ReminderPoll, error) {
+		var poll prediction.ReminderPoll
+		err := row.Scan(&poll.ID.Value, &poll.ChatID.Value, &poll.MatchID.Value, &poll.ClosesAt)
+		return poll, err
+	})
 }
 
-func (r *PredictionRepository) MarkReminded(ctx context.Context, pollID common.PollID, at time.Time) error {
-	_, err := executor(ctx, r.pool).Exec(ctx,
-		`UPDATE match_poll SET reminded_at = $2 WHERE id = $1 AND reminded_at IS NULL`, pollID.Value, at)
-	return err
+func (r *PredictionRepository) ClaimReminder(ctx context.Context, pollID common.PollID, closesAt, now time.Time) (bool, error) {
+	tag, err := executor(ctx, r.pool).Exec(ctx, `
+		UPDATE match_poll SET reminded_at = $3
+		WHERE id = $1 AND closes_at = $2 AND closes_at > $3 AND status = 'OPEN'
+		AND reminded_at IS NULL AND telegram_poll_id IS NOT NULL`, pollID.Value, closesAt, now)
+	return tag.RowsAffected() == 1, err
+}
+
+// PollReminderDeadline returns the current deadline only while the recipient can still vote.
+func (r *PredictionRepository) PollReminderDeadline(ctx context.Context, pollID common.PollID, user common.UserID, now, latest, queuedAt time.Time) (time.Time, error) {
+	var closesAt time.Time
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+		SELECT p.closes_at FROM match_poll p
+		JOIN esport_match m ON m.id = p.match_id
+		JOIN notification_preference np ON np.scope = 'user' AND np.subject_id = $2 AND np.kind = $5 AND np.enabled
+		WHERE p.id = $1 AND p.status = 'OPEN' AND p.telegram_poll_id IS NOT NULL
+		AND p.closes_at > $3 AND p.closes_at <= $4 AND p.reminded_at <= $6
+		AND m.status IN ('NOT_STARTED','POSTPONED') AND (m.actual_started_at IS NULL OR m.actual_started_at > $3)
+		AND NOT EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id = p.id AND v.user_id = $2)
+		AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id = p.telegram_poll_id AND v.user_id = $2)
+	`, pollID.Value, user.Value, now, latest, string(common.NotifyPollReminders), queuedAt).Scan(&closesAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return closesAt, err
 }
 
 // ChatParticipants lists everyone who has voted in this chat since the
 // given time. Telegram gives a bot no member list, so recent participation
 // is the only available notion of "the people who play here".
 func (r *PredictionRepository) ChatParticipants(ctx context.Context, chatID common.ChatID, since time.Time) ([]common.UserID, error) {
+	return r.queryChatParticipants(ctx, "", chatID.Value, since)
+}
+
+func (r *PredictionRepository) PendingReminderParticipants(ctx context.Context, chatID common.ChatID, pollID common.PollID, since time.Time) ([]common.UserID, error) {
+	return r.queryChatParticipants(ctx, `
+		AND NOT EXISTS (SELECT 1 FROM prediction_vote current_vote WHERE current_vote.poll_id = $3 AND current_vote.user_id = v.user_id)
+		AND NOT EXISTS (SELECT 1 FROM early_telegram_vote ev JOIN match_poll current_poll ON current_poll.telegram_poll_id = ev.telegram_poll_id
+			WHERE current_poll.id = $3 AND ev.user_id = v.user_id)`, chatID.Value, since, pollID.Value)
+}
+
+func (r *PredictionRepository) queryChatParticipants(ctx context.Context, condition string, args ...any) ([]common.UserID, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT DISTINCT v.user_id
 		  FROM prediction_vote v
 		  JOIN match_poll p ON p.id = v.poll_id
-		 WHERE p.chat_id = $1 AND v.voted_at >= $2`, chatID.Value, since)
+		 WHERE p.chat_id = $1 AND v.voted_at >= $2`+condition, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -238,6 +329,11 @@ func (r *PredictionRepository) SavePoll(ctx context.Context, p prediction.Poll) 
 		if err := r.savePoll(ctx, &p); err != nil {
 			return err
 		}
+		if p.TelegramPollID != nil {
+			if err := lockTelegramPollID(ctx, executor(ctx, r.pool), *p.TelegramPollID); err != nil {
+				return err
+			}
+		}
 		if r.OnSaved != nil {
 			return r.OnSaved(ctx, p)
 		}
@@ -263,10 +359,13 @@ func (r *PredictionRepository) savePoll(ctx context.Context, p *prediction.Poll)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, (SELECT points_mode FROM telegram_chat WHERE id=$2), $12, now(), now())
 		 ON CONFLICT (id) DO UPDATE SET topic_id=excluded.topic_id, telegram_poll_id=excluded.telegram_poll_id,
 		   telegram_message_id=excluded.telegram_message_id, status=excluded.status, closes_at=excluded.closes_at,
-		   stream_url=COALESCE(excluded.stream_url,match_poll.stream_url), bot_managed_deadline=excluded.bot_managed_deadline, updated_at=now()
+		   stream_url=COALESCE(excluded.stream_url,match_poll.stream_url), bot_managed_deadline=excluded.bot_managed_deadline,
+		   reminded_at=CASE WHEN $13::bigint > 0 AND excluded.status='OPEN' AND excluded.closes_at > match_poll.closes_at
+		       AND excluded.closes_at > match_poll.reminded_at + ($13 * interval '1 microsecond')
+		       THEN NULL ELSE match_poll.reminded_at END, updated_at=now()
 		 RETURNING points_mode`,
 		p.ID.Value, p.ChatID.Value, p.MatchID.Value, p.TopicID, p.TelegramPollID, p.TelegramMessageID, p.Status, p.ClosesAt,
-		firstTeamVal, secondTeamVal, nullIfEmpty(p.StreamURL), p.BotManagedDeadline).Scan(&p.PointsMode)
+		firstTeamVal, secondTeamVal, nullIfEmpty(p.StreamURL), p.BotManagedDeadline, r.ReminderLead.Microseconds()*2).Scan(&p.PointsMode)
 	if err != nil {
 		return err
 	}
@@ -331,11 +430,14 @@ func (r *PredictionRepository) Votes(ctx context.Context, pollID common.PollID) 
 	return out, rows.Err()
 }
 
+// A lower ID can restart voting once older deliveries can no longer be replayed by Telegram.
 func (r *PredictionRepository) AcceptTelegramVote(ctx context.Context, pollID common.PollID, userID common.UserID, updateID int64) (bool, error) {
 	return claimOnce(ctx, executor(ctx, r.pool), `
 		INSERT INTO telegram_vote_watermark(poll_id, user_id, update_id) VALUES ($1, $2, $3)
 		ON CONFLICT (poll_id, user_id) DO UPDATE SET update_id=excluded.update_id
-		WHERE telegram_vote_watermark.update_id < excluded.update_id`, pollID.Value, userID.Value, updateID)
+		WHERE telegram_vote_watermark.update_id < excluded.update_id
+		   OR (telegram_vote_watermark.update_id > excluded.update_id
+		       AND telegram_vote_watermark.observed_at <= now() - interval '48 hours')`, pollID.Value, userID.Value, updateID)
 }
 
 func (r *PredictionRepository) SaveVote(ctx context.Context, v prediction.Vote) error {

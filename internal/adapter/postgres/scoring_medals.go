@@ -52,39 +52,45 @@ func (r *ScoringRepository) periodMedals(ctx context.Context, scope string, args
 }
 
 func (r *ScoringRepository) AwardMedals(ctx context.Context, chatID common.ChatID, eventID common.EventID, standings []scoring.UserStanding, at time.Time) error {
-	ex := executor(ctx, r.pool)
-	if _, err := ex.Exec(ctx, `DELETE FROM event_medal WHERE chat_id = $1 AND event_id = $2`, chatID.Value, eventID.Value); err != nil {
-		return err
-	}
+	users := make([]int64, 0, len(standings))
+	places := make([]int16, 0, len(standings))
 	for _, s := range standings {
-		if s.Rank < 1 || s.Rank > 3 {
-			continue
-		}
-		if _, err := ex.Exec(ctx,
-			`INSERT INTO event_medal(chat_id, event_id, user_id, place, awarded_at) VALUES ($1, $2, $3, $4, $5)
-			 ON CONFLICT (chat_id, event_id, user_id) DO UPDATE SET place = excluded.place, awarded_at = excluded.awarded_at`,
-			chatID.Value, eventID.Value, s.UserID.Value, s.Rank, at); err != nil {
-			return err
+		if s.Rank >= 1 && s.Rank <= 3 {
+			users = append(users, s.UserID.Value)
+			places = append(places, int16(s.Rank))
 		}
 	}
-	return nil
+	_, err := executor(ctx, r.pool).Exec(ctx, `
+		WITH desired AS (SELECT * FROM unnest($4::bigint[], $5::smallint[]) AS d(user_id, place)),
+		removed AS (
+			DELETE FROM event_medal e WHERE e.chat_id=$1 AND e.event_id=$2
+				AND NOT EXISTS (SELECT 1 FROM desired d WHERE d.user_id=e.user_id)
+		)
+		INSERT INTO event_medal(chat_id, event_id, user_id, place, awarded_at)
+		SELECT $1, $2, d.user_id, d.place, COALESCE((
+			SELECT completed_at FROM event_chat_completion WHERE chat_id=$1 AND event_id=$2
+		), $3) FROM desired d
+		ON CONFLICT (chat_id, event_id, user_id) DO UPDATE SET place=excluded.place
+			WHERE event_medal.place IS DISTINCT FROM excluded.place`, chatID.Value, eventID.Value, at, users, places)
+	return err
 }
 
-func (r *ScoringRepository) EventCompletionHash(ctx context.Context, chatID common.ChatID, eventID common.EventID) (string, bool, error) {
-	var hash string
+func (r *ScoringRepository) EventCompletion(ctx context.Context, chatID common.ChatID, eventID common.EventID) (scoring.EventCompletion, bool, error) {
+	var result scoring.EventCompletion
 	err := executor(ctx, r.pool).QueryRow(ctx,
-		`SELECT result_hash FROM event_chat_completion WHERE chat_id = $1 AND event_id = $2`, chatID.Value, eventID.Value).Scan(&hash)
+		`SELECT result_hash, COALESCE(stats_hash, '') FROM event_chat_completion WHERE chat_id = $1 AND event_id = $2`, chatID.Value, eventID.Value).
+		Scan(&result.ResultHash, &result.StatsHash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
+		return scoring.EventCompletion{}, false, nil
 	}
-	return hash, err == nil, err
+	return result, err == nil, err
 }
 
-func (r *ScoringRepository) MarkEventCompleted(ctx context.Context, chatID common.ChatID, eventID common.EventID, resultHash string, at time.Time) error {
+func (r *ScoringRepository) MarkEventCompleted(ctx context.Context, chatID common.ChatID, eventID common.EventID, result scoring.EventCompletion, at time.Time) error {
 	_, err := executor(ctx, r.pool).Exec(ctx,
-		`INSERT INTO event_chat_completion(chat_id, event_id, result_hash, completed_at) VALUES ($1, $2, $3, $4)
-		 ON CONFLICT (chat_id, event_id) DO UPDATE SET result_hash = excluded.result_hash, completed_at = excluded.completed_at`,
-		chatID.Value, eventID.Value, resultHash, at)
+		`INSERT INTO event_chat_completion(chat_id, event_id, result_hash, stats_hash, completed_at) VALUES ($1, $2, $3, $4, $5)
+		 ON CONFLICT (chat_id, event_id) DO UPDATE SET result_hash=excluded.result_hash, stats_hash=excluded.stats_hash`,
+		chatID.Value, eventID.Value, result.ResultHash, result.StatsHash, at)
 	return err
 }
 

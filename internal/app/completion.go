@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -81,21 +82,34 @@ var terminalMatchStatuses = map[competition.MatchStatus]bool{
 	competition.MatchForfeit:   true,
 }
 
+func (s *EventCompletionService) matchSnapshotReady(ctx context.Context, id common.EventID) (bool, error) {
+	if store, ok := s.catalog.(interface {
+		MatchSnapshotReady(context.Context, common.EventID) (bool, error)
+	}); ok {
+		return store.MatchSnapshotReady(ctx, id)
+	}
+	matches, err := s.catalog.FindMatches(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if len(matches) == 0 {
+		return false, nil
+	}
+	for _, m := range matches {
+		if !terminalMatchStatuses[m.Status] {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // Complete defers (does nothing) until every match in event has reached a
 // terminal state (FINISHED/CANCELLED/FORFEIT) — event completion only fires
 // once, not per-match.
 func (s *EventCompletionService) Complete(ctx context.Context, event competition.Event) error {
-	matches, err := s.catalog.FindMatches(ctx, event.ID)
-	if err != nil {
+	ready, err := s.matchSnapshotReady(ctx, event.ID)
+	if err != nil || !ready {
 		return err
-	}
-	if len(matches) == 0 {
-		return nil
-	}
-	for _, m := range matches {
-		if !terminalMatchStatuses[m.Status] {
-			return nil
-		}
 	}
 
 	chatIDs, err := s.subscriptions.SubscribedChats(ctx, event.ID)
@@ -123,18 +137,23 @@ func (s *EventCompletionService) Complete(ctx context.Context, event competition
 	// completion from running — same per-item resilience as
 	// CompetitionSynchronization's announceBigEvent/fanOutNewPolls. Each
 	// chat is independent and individually idempotency-guarded (the
-	// EventCompletionHash check in completeForChat), so a retried next run
+	// EventCompletion check in completeForChat), so a retried next run
 	// safely picks up wherever this one left off.
+	var failures []error
 	for _, chatID := range chatIDs {
 		if err := s.completeForChat(ctx, event, chatID); err != nil {
 			if s.log != nil {
 				s.log.Error("event completion failed for one chat, continuing with the rest",
 					"chatId", chatID.Value, "eventId", event.ID.Value, "error", err)
 			}
-			continue
+			failures = append(failures, fmt.Errorf("chat %d: %w", chatID.Value, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
+}
+
+type eventSettlementReadiness interface {
+	EventSettlementsReady(context.Context, common.ChatID, common.EventID) (bool, error)
 }
 
 // completeForChat's entire body runs inside one transaction, starting with
@@ -142,7 +161,7 @@ func (s *EventCompletionService) Complete(ctx context.Context, event competition
 // SynchronizeMatches are two different scheduled jobs, guarded by two
 // different cluster locks, that can both reach event completion for the
 // same event around the same time. Without a lock scoped to this exact
-// (chat, event) pair, both could read EventCompletionHash before either
+// (chat, event) pair, both could read EventCompletion before either
 // had written it, both see "not completed yet", and both award medals and
 // enqueue an "event finished" notification. The lock forces the second
 // caller to wait for the first transaction to commit (or roll back) before
@@ -157,7 +176,15 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 			return err
 		}
 
-		standings, oddsStandings, hash, err := s.completionBoards(txCtx, chatID, event.ID)
+		if store, ok := s.scoringRepo.(eventSettlementReadiness); ok {
+			ready, err := store.EventSettlementsReady(txCtx, chatID, event.ID)
+			if err != nil || !ready {
+				result = "pending"
+				return err
+			}
+		}
+
+		standings, oddsStandings, err := s.completionBoards(txCtx, chatID, event.ID)
 		if err != nil {
 			return err
 		}
@@ -169,47 +196,99 @@ func (s *EventCompletionService) completeForChat(ctx context.Context, event comp
 		if pending {
 			return nil
 		}
-		if final != nil {
-			hash = standingsDigest(hash + ":" + completionHash(final))
-		}
-
-		existing, ok, err := s.scoringRepo.EventCompletionHash(txCtx, chatID, event.ID)
+		current := completionDigests(standings, oddsStandings, final)
+		existing, ok, err := s.scoringRepo.EventCompletion(txCtx, chatID, event.ID)
 		if err != nil {
 			return err
 		}
-		if ok && completionHashMatches(existing, hash) {
+		if ok && existing == current {
 			result = "unchanged"
-			return nil // idempotency guard: nothing changed since last completion pass (also the path a racer takes after waiting out the lock above)
+			return nil
+		}
+		if ok && existing.StatsHash == "" && completionHashMatches(existing.ResultHash, current.ResultHash) {
+			result = "unchanged"
+			return s.upgradeCompletionRecap(txCtx, event, chatID, standings, oddsStandings, final, current)
 		}
 
-		if final != nil {
-			if err := s.MajorFinal.ReplaceFinalMVPs(txCtx, chatID, event.ID, finalMVPs(final)); err != nil {
-				return err
-			}
-		}
-
-		// A chat that never voted on this tournament has no result to be
-		// told about: the recap would be a leaderboard with nobody in it.
-		// The completion is still recorded, so this stays a one-time
-		// decision rather than a check re-run on every sync.
-		if !anyPredictions(standings) && !anyPredictions(oddsStandings) {
-			return s.scoringRepo.MarkEventCompleted(txCtx, chatID, event.ID, hash, s.clock.Now())
-		}
-
-		if err := s.scoringRepo.AwardMedals(txCtx, chatID, event.ID, standings, s.clock.Now()); err != nil {
-			return err
-		}
-
-		if err := s.recordGoldMilestones(txCtx, chatID, standings); err != nil {
-			return err
-		}
-
-		return s.saveCompletionRecap(txCtx, event, chatID, standings, oddsStandings, final, hash)
+		return s.updateCompletion(txCtx, event, chatID, standings, oddsStandings, final, current, ok)
 	})
 }
 
+func (s *EventCompletionService) updateCompletion(txCtx context.Context, event competition.Event, chatID common.ChatID,
+	standings, oddsStandings, final []scoring.UserStanding, current scoring.EventCompletion, previouslyCompleted bool) error {
+	if previouslyCompleted {
+		if err := s.discardPendingRecaps(txCtx, event.ID, chatID); err != nil {
+			return err
+		}
+	}
+	if final != nil {
+		if err := s.MajorFinal.ReplaceFinalMVPs(txCtx, chatID, event.ID, finalMVPs(final)); err != nil {
+			return err
+		}
+	}
+
+	if !anyPredictions(standings) && !anyPredictions(oddsStandings) {
+		return s.completeWithoutPredictions(txCtx, chatID, event.ID, current, previouslyCompleted)
+	}
+
+	if err := s.scoringRepo.AwardMedals(txCtx, chatID, event.ID, standings, s.clock.Now()); err != nil {
+		return err
+	}
+
+	if err := s.recordGoldMilestones(txCtx, chatID, standings); err != nil {
+		return err
+	}
+
+	return s.saveCompletionRecap(txCtx, event, chatID, standings, oddsStandings, final, current)
+}
+
+func (s *EventCompletionService) completeWithoutPredictions(ctx context.Context, chatID common.ChatID, eventID common.EventID, current scoring.EventCompletion, previouslyCompleted bool) error {
+	now := s.clock.Now()
+	if previouslyCompleted {
+		if err := s.scoringRepo.AwardMedals(ctx, chatID, eventID, nil, now); err != nil {
+			return err
+		}
+	}
+	if err := s.scoringRepo.MarkEventCompleted(ctx, chatID, eventID, current, now); err != nil {
+		return err
+	}
+	if store, ok := s.outbox.(eventRecapStore); ok {
+		return store.SaveEventRecap(ctx, eventID, chatID, nil)
+	}
+	return nil
+}
+
+func (s *EventCompletionService) upgradeCompletionRecap(ctx context.Context, event competition.Event, chatID common.ChatID,
+	standings, odds, final []scoring.UserStanding, current scoring.EventCompletion) error {
+	if !anyPredictions(standings) && !anyPredictions(odds) {
+		if err := s.discardPendingRecaps(ctx, event.ID, chatID); err != nil {
+			return err
+		}
+		return s.completeWithoutPredictions(ctx, chatID, event.ID, current, true)
+	}
+	if store, ok := s.outbox.(eventRecapStore); ok {
+		payload, _, err := s.chatRecap(ctx, event, chatID, standings, odds, final)
+		if err != nil {
+			return err
+		}
+		if err := store.SaveEventRecap(ctx, event.ID, chatID, payload); err != nil {
+			return err
+		}
+	}
+	return s.scoringRepo.MarkEventCompleted(ctx, chatID, event.ID, current, s.clock.Now())
+}
+
+func (s *EventCompletionService) discardPendingRecaps(ctx context.Context, eventID common.EventID, chatID common.ChatID) error {
+	if store, ok := s.outbox.(interface {
+		DiscardPendingEventRecaps(context.Context, common.EventID, common.ChatID) error
+	}); ok {
+		return store.DiscardPendingEventRecaps(ctx, eventID, chatID)
+	}
+	return nil
+}
+
 func (s *EventCompletionService) saveCompletionRecap(txCtx context.Context, event competition.Event, chatID common.ChatID,
-	standings, oddsStandings, final []scoring.UserStanding, hash string) error {
+	standings, oddsStandings, final []scoring.UserStanding, current scoring.EventCompletion) error {
 	payload, awards, err := s.chatRecap(txCtx, event, chatID, standings, oddsStandings, final)
 	if err != nil {
 		return err
@@ -217,9 +296,11 @@ func (s *EventCompletionService) saveCompletionRecap(txCtx context.Context, even
 	if err := s.enqueueChatRecap(txCtx, event, chatID, payload); err != nil {
 		return err
 	}
-	s.fanOutPersonalRecaps(txCtx, event, chatID, standings, awards)
+	if err := s.fanOutPersonalRecaps(txCtx, event, chatID, standings, awards); err != nil {
+		return err
+	}
 
-	if err := s.scoringRepo.MarkEventCompleted(txCtx, chatID, event.ID, hash, s.clock.Now()); err != nil {
+	if err := s.scoringRepo.MarkEventCompleted(txCtx, chatID, event.ID, current, s.clock.Now()); err != nil {
 		return err
 	}
 	if store, ok := s.outbox.(eventRecapStore); ok {
@@ -265,7 +346,7 @@ func (s *EventCompletionService) ReplayChatRecap(ctx context.Context, eventID co
 }
 
 func (s *EventCompletionService) chatRecap(txCtx context.Context, event competition.Event, chatID common.ChatID,
-	standings, oddsStandings, final []scoring.UserStanding) ([]byte, []common.EventAwardNotification, error) {
+	standings, oddsStandings, final []scoring.UserStanding) ([]byte, []scoring.EventAward, error) {
 	topicID, err := s.completionTopic(txCtx, chatID, event.ID)
 	if err != nil {
 		return nil, nil, err
@@ -281,9 +362,15 @@ func (s *EventCompletionService) chatRecap(txCtx context.Context, event competit
 		}
 	}
 	awards := s.awards(txCtx, chatID, event.ID, standings)
+	awardNotifications := make([]common.EventAwardNotification, 0, len(awards))
+	for _, a := range awards {
+		awardNotifications = append(awardNotifications, common.EventAwardNotification{
+			Kind: a.Kind, DisplayName: a.DisplayName, Value: a.Value, Detail: a.Detail,
+		})
+	}
 	notification := common.EventFinishedNotification{
 		ChatID: chatID.Value, TopicID: topicID, EventID: event.ID.Value.String(), EventName: event.Name, MedalsVerified: true, MajorFinal: final != nil,
-		Standings: notificationStandings, Awards: awards,
+		Standings: notificationStandings, Awards: awardNotifications,
 		OddsStandings:  oddsNotifications(oddsStandings),
 		FinalStandings: resultStandings(final, standingsByUser(final), nil, nil),
 	}
@@ -314,41 +401,37 @@ func (s *EventCompletionService) enqueueChatRecap(ctx context.Context, event com
 // gets a leaderboard, which is everyone's result and nobody's in
 // particular.
 //
-// It has its own opt-in, separate from the per-match recap: one arrives
-// when a match you predicted is settled, the other once a whole tournament
-// closes, and someone who wants the second every few weeks may well not
-// want the first several times a day. Best effort throughout: the tournament is
-// already closed and the chat already told, and failing that over a
-// personal note would undo both.
+// Each chat commits its tournament recaps together for safe retries.
 func (s *EventCompletionService) fanOutPersonalRecaps(ctx context.Context, event competition.Event, chatID common.ChatID,
-	standings []scoring.UserStanding, awards []common.EventAwardNotification) {
+	standings []scoring.UserStanding, awards []scoring.EventAward) error {
 	if s.audience == nil || len(standings) == 0 {
-		return
+		return nil
 	}
 	players := participantsAmong(standings)
 	if len(players) == 0 {
-		return
+		return nil
 	}
 	recipients, err := s.audience.Recipients(ctx, common.NotifyEventRecaps, players)
 	if err != nil {
-		s.log.Error("personal recap audience lookup failed", "chatId", chatID.Value, "eventId", event.ID.Value, "error", err)
-		return
+		return fmt.Errorf("load personal recap recipients: %w", err)
 	}
 	if len(recipients) == 0 {
-		return
+		return nil
 	}
 	wants := make(map[common.UserID]bool, len(recipients))
 	for _, id := range recipients {
 		wants[id] = true
 	}
-	// A nomination is the part of a recap people screenshot, so it travels
-	// with the person who won it.
-	awardByName := make(map[string]string, len(awards))
+	awardByUser := make(map[common.UserID]string, len(awards))
 	for _, a := range awards {
-		awardByName[a.DisplayName] = a.Kind
+		awardByUser[a.UserID] = a.Kind
 	}
 	chatTitle := ""
-	if settings, err := s.chats.Find(ctx, chatID); err == nil && settings != nil {
+	settings, err := s.chats.Find(ctx, chatID)
+	if err != nil {
+		return fmt.Errorf("load personal recap chat title: %w", err)
+	}
+	if settings != nil {
 		chatTitle = settings.Title
 	}
 
@@ -356,13 +439,16 @@ func (s *EventCompletionService) fanOutPersonalRecaps(ctx context.Context, event
 		if st.Predictions == 0 || !wants[st.UserID] {
 			continue
 		}
-		s.enqueuePersonalRecap(ctx, event, common.EventRecapNotification{
+		if err := s.enqueuePersonalRecap(ctx, event, chatID, common.EventRecapNotification{
 			UserID: st.UserID.Value, ChatTitle: chatTitle, EventName: event.Name,
 			Rank: st.Rank, Participants: len(players), Points: st.Points,
 			Predictions: st.Predictions, ExactPredictions: st.ExactPredictions,
-			CorrectPredictions: st.CorrectPredictions, Award: awardByName[st.DisplayName],
-		})
+			CorrectPredictions: st.CorrectPredictions, Award: awardByUser[st.UserID],
+		}); err != nil {
+			return fmt.Errorf("queue personal recap for %d: %w", st.UserID.Value, err)
+		}
 	}
+	return nil
 }
 
 // participantsAmong lists everybody who predicted something —
@@ -378,26 +464,21 @@ func participantsAmong(standings []scoring.UserStanding) []common.UserID {
 	return players
 }
 
-// enqueuePersonalRecap queues one person's note. Best effort: the
-// tournament is already closed and the chat already told, and failing that
-// over a personal message would undo both.
-func (s *EventCompletionService) enqueuePersonalRecap(ctx context.Context, event competition.Event, n common.EventRecapNotification) {
+func (s *EventCompletionService) enqueuePersonalRecap(ctx context.Context, event competition.Event, chatID common.ChatID, n common.EventRecapNotification) error {
 	payload, err := json.Marshal(n)
 	if err != nil {
-		s.log.Error("personal recap marshal failed", "userId", n.UserID, "error", err)
-		return
+		return err
 	}
-	aggregateID := event.ID.Value.String() + ":" + common.UserID{Value: n.UserID}.String()
-	if _, err := s.outbox.Enqueue(ctx, "EVENT", aggregateID, "telegram.event-recap-personal", string(payload)); err != nil {
-		s.log.Error("personal recap enqueue failed", "userId", n.UserID, "error", err)
-	}
+	aggregateID := event.ID.Value.String() + ":" + chatID.String()
+	_, err = s.outbox.Enqueue(ctx, "EVENT_CHAT", aggregateID, "telegram.event-recap-personal", string(payload))
+	return err
 }
 
 // awards picks this tournament's nominations. Best effort: a recap without
 // its nominations is still a recap, whereas failing the whole completion —
 // and with it the medals — over a decorative section wouldn't be.
 func (s *EventCompletionService) awards(ctx context.Context, chatID common.ChatID, eventID common.EventID,
-	standings []scoring.UserStanding) []common.EventAwardNotification {
+	standings []scoring.UserStanding) []scoring.EventAward {
 	if s.specials == nil {
 		return nil
 	}
@@ -406,14 +487,7 @@ func (s *EventCompletionService) awards(ctx context.Context, chatID common.ChatI
 		s.log.Error("event awards lookup failed", "chatId", chatID.Value, "eventId", eventID.Value, "error", err)
 		return nil
 	}
-	picked := scoring.PickEventAwards(standings, specials, scoring.DefaultAwardsShown)
-	out := make([]common.EventAwardNotification, 0, len(picked))
-	for _, a := range picked {
-		out = append(out, common.EventAwardNotification{
-			Kind: a.Kind, DisplayName: a.DisplayName, Value: a.Value, Detail: a.Detail,
-		})
-	}
-	return out
+	return scoring.PickEventAwards(standings, specials, scoring.DefaultAwardsShown)
 }
 
 // anyPredictions reports whether anybody in the chat predicted
@@ -429,13 +503,31 @@ func anyPredictions(standings []scoring.UserStanding) bool {
 	return false
 }
 
-// completionHash is a cheap content hash of the final standings
-// ("<userId>:<rank>:<points>" rows joined by "|"), used only to detect
-// whether anything changed since the last completion pass.
-func completionHash(standings []scoring.UserStanding) string {
+func completionDigests(standings, odds, final []scoring.UserStanding) scoring.EventCompletion {
+	legacy := completionBoard(standings, false)
+	if len(odds) > 0 {
+		legacy += ":" + completionBoard(odds, false)
+	}
+	legacy = standingsDigest(legacy)
+	if final != nil {
+		legacy = standingsDigest(legacy + ":" + completionBoard(final, false))
+	}
+	return scoring.EventCompletion{
+		ResultHash: legacy,
+		StatsHash: standingsDigest(completionBoard(standings, true) + "/" +
+			completionBoard(odds, true) + "/" + completionBoard(final, true)),
+	}
+}
+
+func completionBoard(standings []scoring.UserStanding, detailed bool) string {
 	parts := make([]string, len(standings))
 	for i, s := range standings {
-		parts[i] = fmt.Sprintf("%d:%d:%d", s.UserID.Value, s.Rank, s.Points)
+		if detailed {
+			parts[i] = fmt.Sprintf("%d:%d:%d:%d:%d:%d", s.UserID.Value, s.Rank, s.Points,
+				s.ExactPredictions, s.CorrectPredictions, s.Predictions)
+		} else {
+			parts[i] = fmt.Sprintf("%d:%d:%d", s.UserID.Value, s.Rank, s.Points)
+		}
 	}
 	return strings.Join(parts, "|")
 }
@@ -457,23 +549,19 @@ func oddsNotifications(standings []scoring.UserStanding) []common.StandingNotifi
 	return out
 }
 
-func (s *EventCompletionService) completionBoards(ctx context.Context, chat common.ChatID, event common.EventID) ([]scoring.UserStanding, []scoring.UserStanding, string, error) {
+func (s *EventCompletionService) completionBoards(ctx context.Context, chat common.ChatID, event common.EventID) ([]scoring.UserStanding, []scoring.UserStanding, error) {
 	standings, err := s.scoringRepo.Leaderboard(ctx, chat, scoring.ForEvent(event))
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, err
 	}
 	var odds []scoring.UserStanding
-	hash := completionHash(standings)
 	if s.Odds != nil {
 		odds, err = s.Odds.OddsLeaderboard(ctx, chat, event)
 		if err != nil {
-			return nil, nil, "", err
-		}
-		if len(odds) > 0 {
-			hash += ":" + completionHash(odds)
+			return nil, nil, err
 		}
 	}
-	return standings, odds, standingsDigest(hash), nil
+	return standings, odds, nil
 }
 
 func (s *EventCompletionService) observeCompletion(start time.Time, result *string, resultErr *error) {

@@ -55,27 +55,33 @@ func (r *ChatRepository) ListActive(ctx context.Context) ([]chat.Settings, error
 	defer rows.Close()
 
 	var out []chat.Settings
-	var ids []int64
 	for rows.Next() {
 		var s chat.Settings
 		if err := rows.Scan(&s.ChatID.Value, &s.Title, &s.Locale, &s.Timezone, &s.DefaultTopicID, &s.Active, &s.DefaultTopTierOnly, &s.PreferHLTVFlags, &s.StreamLanguage, &s.QuietFromMinute, &s.QuietToMinute, &s.PublishMatchesImmediately, &s.ResultLeaderboardSize, &s.ResultPlainText, &s.MatchUpdatesImmediate, &s.AIBenchmarkRanked, &s.ResultListVisibility, &s.PointsMode); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
-		ids = append(ids, s.ChatID.Value)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	return r.attachChatGames(ctx, out, rows.Err())
+}
+
+func (r *ChatRepository) attachChatGames(ctx context.Context, chats []chat.Settings, readErr error) ([]chat.Settings, error) {
+	if readErr != nil {
+		return nil, readErr
+	}
+	ids := make([]int64, len(chats))
+	for i := range chats {
+		ids[i] = chats[i].ChatID.Value
 	}
 	games, autoSubscribed, err := r.enabledGames(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	for i := range out {
-		out[i].EnabledGames = games[out[i].ChatID.Value]
-		out[i].AutoSubscribeGames = autoSubscribed[out[i].ChatID.Value]
+	for i, id := range ids {
+		chats[i].EnabledGames = games[id]
+		chats[i].AutoSubscribeGames = autoSubscribed[id]
 	}
-	return out, nil
+	return chats, nil
 }
 
 // enabledGames batch-resolves each chat id's enabled games in one round
@@ -427,11 +433,14 @@ func (r *ChatRepository) UserLocale(ctx context.Context, userID common.UserID) (
 	var raw *string
 	err := executor(ctx, r.pool).QueryRow(ctx,
 		`SELECT locale FROM telegram_user WHERE id = $1`, userID.Value).Scan(&raw)
-	if errors.Is(err, pgx.ErrNoRows) || raw == nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if raw == nil {
+		return nil, nil
 	}
 	locale := common.LocaleFrom(*raw)
 	return &locale, nil
@@ -463,11 +472,18 @@ func (r *ChatRepository) SetUserTimezone(ctx context.Context, userID common.User
 }
 
 func (r *ChatRepository) SetDMReachable(ctx context.Context, userID common.UserID, reachable bool) error {
-	if err := r.ensureUser(ctx, userID); err != nil {
-		return err
+	const upsert = `
+		INSERT INTO telegram_user(id, display_name, dm_reachable, dm_unavailable_since)
+		VALUES ($1, $2, $3, CASE WHEN $3 THEN NULL ELSE now() END)
+		ON CONFLICT (id) DO UPDATE SET dm_reachable=EXCLUDED.dm_reachable,
+			dm_unavailable_since=EXCLUDED.dm_unavailable_since, updated_at=now()`
+	query := upsert
+	if !reachable && userID.Value > 0 {
+		query = `WITH blocked AS (` + upsert + ` RETURNING id)
+			UPDATE outbox_event o SET discarded_at=now()
+			FROM blocked WHERE ` + pendingTelegramDelivery + ` AND ` + outboxDestination + `=blocked.id::text`
 	}
-	_, err := executor(ctx, r.pool).Exec(ctx,
-		`UPDATE telegram_user SET dm_reachable = $2, dm_unavailable_since = CASE WHEN $2 THEN NULL ELSE now() END, updated_at = now() WHERE id = $1`, userID.Value, reachable)
+	_, err := executor(ctx, r.pool).Exec(ctx, query, userID.Value, "Telegram user "+userID.String(), reachable)
 	return err
 }
 
@@ -673,7 +689,7 @@ func (r *ChatRepository) ManagedChats(ctx context.Context, userID common.UserID)
 		}
 		out = append(out, s)
 	}
-	return out, rows.Err()
+	return r.attachChatGames(ctx, out, rows.Err())
 }
 
 func (r *ChatRepository) SetDMSession(ctx context.Context, userID common.UserID, chatID common.ChatID) error {

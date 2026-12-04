@@ -9,7 +9,10 @@
 {$CADDY_DOMAIN} {
 	@public path /telegram/webhook /healthz/ready /version /api/miniapp/* /app /app/*
 
+	@miniapp path /app /app/* /api/miniapp/*
+
 	route {
+		encode @miniapp zstd gzip
 		reverse_proxy @public bot:8080
 		respond 404
 	}

@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -423,22 +424,36 @@ func TestUnsubscribeConfirmationPublisher_SendsConfirmAndRejectButtons(t *testin
 // Telegram refusing to deliver is the expected outcome for a manager who
 // never started a chat with the bot: it must not be retried forever, and it
 // must stop future requests from counting on them.
+type dmAvailabilityChats struct{ *fakeChats }
+
+func (c dmAvailabilityChats) DMUnavailable(_ context.Context, id common.UserID) (bool, error) {
+	reachable, known := c.reachable[id.Value]
+	return known && !reachable, nil
+}
+
 func TestUnsubscribeConfirmationPublisher_MarksUnreachableInsteadOfFailing(t *testing.T) {
-	server, _ := newSelectiveServer(t, map[int64]bool{2: true})
+	server, calls := newSelectiveServer(t, map[int64]bool{2: true})
 	defer server.Close()
 	texts, err := LoadTexts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	chats := newFakeChats()
+	chats := dmAvailabilityChats{newFakeChats()}
 	_ = chats.SetDMReachable(context.Background(), common.UserID{Value: 2}, true)
 	pub := NewUnsubscribeConfirmationPublisher(NewClient(Config{BaseURL: server.URL, Token: "test-token"}, server.Client()), chats, texts, nil)
 
 	payload, _ := json.Marshal(common.UnsubscribeConfirmationNotification{
 		UserID: 2, RequestID: common.NewRequestID().String(), ChatTitle: "Test Chat", EventName: "Major",
 	})
-	if err := pub.Publish(context.Background(), common.OutboxMessage{Payload: string(payload)}); err != nil {
-		t.Fatalf("an undeliverable DM must not fail the outbox message: %v", err)
+	for range 2 {
+		err := pub.Publish(context.Background(), common.OutboxMessage{Payload: string(payload)})
+		var discarded *common.DiscardedError
+		if !errors.As(err, &discarded) {
+			t.Fatalf("want discarded delivery, got %v", err)
+		}
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("want one send before the destination is blocked, got %d", len(*calls))
 	}
 	if chats.reachable[2] {
 		t.Fatal("the recipient should have been marked unreachable so future requests don't count on them")

@@ -79,6 +79,14 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 	if _, err := targets.SubscribeTarget(ctx, sub); err != nil {
 		t.Fatal(err)
 	}
+	checkSchedule := func(want int) {
+		t.Helper()
+		scheduled, err := pg.NewScoringRepository(pool).SubscriptionSchedule(ctx, cid, competition.GameCS2, now.Add(-time.Hour), 100, true)
+		if err != nil || len(scheduled) != want || (want > 0 && scheduled[0].MatchID != match.ID) {
+			t.Fatalf("want %d followed matches in schedule, got %+v: %v", want, scheduled, err)
+		}
+	}
+	checkSchedule(1)
 	ids, err := targets.CandidateEventIDs(ctx)
 	if err != nil || len(ids) != 1 || ids[0] != event.ID {
 		t.Fatalf("discovery without tournament subscription: %v %v", ids, err)
@@ -112,6 +120,7 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 	if err := rosters.ReplaceRoster(ctx, a.ID, nil); err != nil {
 		t.Fatal(err)
 	}
+	checkSchedule(0)
 	checkOddsAudience(0)
 	teamFollow, err := targets.SubscribeTarget(ctx, subscription.TargetSubscription{
 		ChatID: cid, Kind: subscription.TargetTeam, TargetID: a.ID.Value.String(), SubscribedAt: now,
@@ -128,6 +137,16 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 	}
 	checkOddsAudience(0)
 	if err := chats.SetEnabledGames(ctx, cid, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
+	checkSchedule(1)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO event_subscription(chat_id,event_id,subscribed_at,active) VALUES($1,$2,$3,true)
+	`, cid.Value, event.ID.Value, now); err != nil {
+		t.Fatal(err)
+	}
+	checkSchedule(1)
+	if _, err := pool.Exec(ctx, `DELETE FROM event_subscription WHERE chat_id=$1 AND event_id=$2`, cid.Value, event.ID.Value); err != nil {
 		t.Fatal(err)
 	}
 	if err := targets.UnsubscribeTarget(ctx, cid, teamFollow.Kind, teamFollow.TargetID); err != nil {

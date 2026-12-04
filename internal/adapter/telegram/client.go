@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"strconv"
@@ -271,7 +272,7 @@ type apiEnvelope struct {
 }
 
 // Call POSTs payload as JSON to {baseUrl}/bot{token}/{method} and returns
-// the raw "result" field. A 429 response is retried automatically, honoring
+// the raw "result" field. Queued calls defer on 429. Interactive calls retry, honoring
 // Telegram's own retry_after (capped at maxRetryWait, up to maxRetryAttempts
 // times) — safe to retry because a 429 means Telegram rejected the request
 // before processing it, unlike a transport-level timeout where the call may
@@ -292,6 +293,10 @@ func (c *Client) Call(ctx context.Context, method string, payload any) (json.Raw
 	// bot crosses them exactly when it's busiest.
 	if err := c.limiter.wait(ctx, chatIDFromPayload(payload)); err != nil {
 		return nil, err
+	}
+
+	if common.IsQueuedDelivery(ctx) {
+		return c.callQueued(ctx, method, payload)
 	}
 
 	var lastErr error
@@ -315,6 +320,20 @@ func (c *Client) Call(ctx context.Context, method string, payload any) (json.Raw
 		}
 	}
 	return nil, lastErr
+}
+
+func (c *Client) callQueued(ctx context.Context, method string, payload any) (json.RawMessage, error) {
+	result, err := c.doCall(ctx, method, payload)
+	apiErr, ok := err.(*APIError)
+	if !ok || !apiErr.IsRateLimited() {
+		return result, err
+	}
+	seconds := int64(apiErr.RetryAfter)
+	if seconds <= 0 {
+		seconds = int64(maxRetryWait / time.Second)
+	}
+	wait := time.Duration(min(seconds, math.MaxInt64/int64(time.Second))) * time.Second
+	return nil, &common.DeferredError{Until: time.Now().Add(wait), Reason: "Telegram rate limit", HoldRecipient: true}
 }
 
 // doCallTimeout bounds a single HTTP round trip to Telegram so a stalled

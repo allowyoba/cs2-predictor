@@ -21,15 +21,16 @@ func (r *ScoringRepository) PersonalPlayoffs(ctx context.Context, userID common.
 		    JOIN esport_match m ON m.id=p.match_id
 		    WHERE v.user_id=$1 AND ($3::bigint IS NULL OR p.chat_id=$3)
 		), rounds AS (
-		    SELECT m.id, m.event_id, s.name, m.scheduled_at,
+		    SELECT m.id, m.event_id, es.name, m.scheduled_at,
 		           CASE
-		             WHEN lower(s.name) ~ 'quarter[- ]?final' THEN 1
-		             WHEN lower(s.name) ~ 'semi[- ]?final' THEN 2
-		             WHEN lower(s.name) IN ('final','finals','grand final','grand finals') THEN 3
+		             WHEN stage.key LIKE '%quarterfinal%' THEN 1
+		             WHEN stage.key LIKE '%semifinal%' THEN 2
+		             WHEN stage.key IN ('final','finals','grandfinal','grandfinals') THEN 3
 		           END AS stage_order
 		    FROM voted_events v
-		    JOIN esport_match m ON m.event_id=v.event_id
-		    JOIN event_stage s ON s.id=m.stage_id AND s.event_id=m.event_id
+		    JOIN esport_match m ON m.event_id=v.event_id AND m.status NOT IN ('CANCELLED','FORFEIT')
+		    JOIN event_stage es ON es.id=m.stage_id AND es.event_id=m.event_id
+		    CROSS JOIN LATERAL (SELECT `+majorStageName+` AS key) stage
 		    JOIN tournament_event e ON e.id=m.event_id
 		    JOIN game g ON g.id=e.game_id
 		    WHERE ($2::text='' OR g.code=$2)
@@ -44,7 +45,7 @@ func (r *ScoringRepository) PersonalPlayoffs(ctx context.Context, userID common.
 		SELECT e.name, x.name, COALESCE(t1.name,''), COALESCE(t2.name,''), x.scheduled_at,
 		       pick.first_score, pick.second_score, m.first_score, m.second_score, pick.points
 		FROM selected y JOIN rounds x ON x.event_id=y.event_id AND x.stage_order IS NOT NULL
-		JOIN esport_match m ON m.id=x.id AND m.status NOT IN ('CANCELLED','FORFEIT')
+		JOIN esport_match m ON m.id=x.id
 		JOIN tournament_event e ON e.id=x.event_id
 		LEFT JOIN match_team mt1 ON mt1.match_id=m.id AND mt1.position=1
 		LEFT JOIN match_team mt2 ON mt2.match_id=m.id AND mt2.position=2

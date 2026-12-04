@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ type DeadlineCheckStore interface {
 	PollDeadlineCheckPending(ctx context.Context, now, horizon time.Time) (bool, error)
 	NotePollScheduleObserved(ctx context.Context, id common.MatchID, observedAfter time.Time) error
 	ClaimPollDeadlineChecks(ctx context.Context, now, horizon time.Time, limit int) ([]competition.MatchDeadlineCheck, error)
+	CompletePollDeadlineCheck(ctx context.Context, id common.MatchID, deadline time.Time) error
 }
 
 type MatchDeadlineProvider interface {
@@ -37,9 +39,8 @@ func (s *CompetitionSynchronization) CheckPollDeadlines(ctx context.Context) {
 	if !pending {
 		return
 	}
-	// Share the match sync lock so an older bulk snapshot cannot overwrite a
-	// more recent point lookup. Closing polls runs on its own schedule.
-	s.guarded(ctx, "synchronize-matches", func(ctx context.Context) error {
+	// Serialize deadline checks with snapshot writes, while bulk reads can run alongside them.
+	s.guarded(ctx, matchSyncLock, func(ctx context.Context) error {
 		now := s.Clock.Now()
 		checks, err := s.DeadlineChecks.ClaimPollDeadlineChecks(ctx, now, now.Add(deadlineCheckLead), deadlineCheckBatch)
 		if err != nil {
@@ -47,6 +48,7 @@ func (s *CompetitionSynchronization) CheckPollDeadlines(ctx context.Context) {
 		}
 
 		results := make([]competition.Match, len(checks))
+		observedAt := s.Clock.Now()
 		var pending sync.WaitGroup
 		for i, check := range checks {
 			pending.Go(func() {
@@ -64,8 +66,16 @@ func (s *CompetitionSynchronization) CheckPollDeadlines(ctx context.Context) {
 			if match.ExternalID == "" {
 				continue
 			}
+			if err := s.DeadlineChecks.NotePollScheduleObserved(ctx, match.ID, observedAt); err != nil {
+				s.Log.Warn("could not record poll deadline observation", "matchId", match.ID.Value, "error", err)
+				continue
+			}
 			if err := s.applyDeadlineCheck(ctx, checks[i], match); err != nil {
 				s.Log.Warn("could not apply poll deadline check", "matchId", match.ID.Value, "error", err)
+				continue
+			}
+			if err := s.DeadlineChecks.CompletePollDeadlineCheck(ctx, match.ID, checks[i].Deadline); err != nil {
+				s.Log.Warn("could not complete poll deadline check", "matchId", match.ID.Value, "error", err)
 			}
 		}
 		return nil
@@ -76,7 +86,9 @@ func (s *CompetitionSynchronization) checkPollDeadline(ctx context.Context, chec
 	start := time.Now()
 	defer func() {
 		result := "success"
-		if resultErr != nil {
+		if errors.Is(resultErr, competition.ErrProviderQuota) {
+			result = "quota_exhausted"
+		} else if resultErr != nil {
 			result = "error"
 		}
 		s.Metrics.RecordCall("PANDASCORE", "poll_deadline", result, time.Since(start))
@@ -109,7 +121,7 @@ func (s *CompetitionSynchronization) applyDeadlineCheck(ctx context.Context, che
 		// The deadline lookup changes scheduling only. Catalog enrichment and
 		// participant corrections belong to the full match sync.
 		previous.ScheduledAt, previous.Status = match.ScheduledAt, match.Status
-		_, err = s.saveMatchSnapshot(ctx, *previous)
+		_, err = s.saveMatchSnapshot(ctx, nil, *previous)
 		return err
 	}
 	return s.processMatch(ctx, match)

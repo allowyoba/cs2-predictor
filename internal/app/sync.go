@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"time"
 
 	"cs2predictor/internal/domain/chat"
@@ -63,6 +64,7 @@ type CompetitionSynchronization struct {
 	// cluster lock serializes.
 	MatchSyncColdInterval time.Duration
 	lastFullMatchSync     time.Time
+	matchSyncRetries      map[common.EventID]struct{}
 }
 
 func (s *CompetitionSynchronization) guarded(ctx context.Context, name string, action func(ctx context.Context) error) {
@@ -79,9 +81,9 @@ func (s *CompetitionSynchronization) guarded(ctx context.Context, name string, a
 
 func (s *CompetitionSynchronization) DiscoverEvents(ctx context.Context) {
 	s.guarded(ctx, "discover-events", func(ctx context.Context) error {
-		loaded, err := s.Gateway.UpcomingEvents(ctx)
-		if err != nil {
-			return err
+		loaded, fetchErr := s.Gateway.UpcomingEvents(ctx)
+		if fetchErr != nil && len(loaded) == 0 {
+			return fetchErr
 		}
 		// One event's processing failing (a transient DB blip, or bad data
 		// for that one event) must not stop every event ordered after it in
@@ -102,12 +104,12 @@ func (s *CompetitionSynchronization) DiscoverEvents(ctx context.Context) {
 		// matter how many individual events failed, since the run itself
 		// always returns nil to guarded().
 		result := "success"
-		if failed > 0 {
+		if failed > 0 || fetchErr != nil {
 			result = "partial"
 		}
 		s.Metrics.SyncRuns.WithLabelValues("events", result).Inc()
 		s.Metrics.SyncEntities.WithLabelValues("events").Observe(float64(len(loaded)))
-		s.Log.Info("event catalog synchronized", "count", len(loaded), "failed", failed)
+		s.Log.Info("event catalog synchronized", "count", len(loaded), "failed", failed, "fetchError", fetchErr)
 		return nil
 	})
 }
@@ -143,12 +145,14 @@ func (s *CompetitionSynchronization) discoverOneEvent(ctx context.Context, event
 	return nil
 }
 
+const matchSyncLock = "synchronize-matches"
+
 // SynchronizeMatches fetches a single global, distinct match snapshot for
 // the union of every actively-subscribed event — fan-out to chats happens
 // only after persistence, never a second external call per chat.
 func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 	ctx = withPublicationReads(ctx)
-	s.guarded(ctx, "synchronize-matches", func(ctx context.Context) error {
+	s.guarded(ctx, "fetch-match-snapshots", func(ctx context.Context) error {
 		eventIDs, err := s.Subscriptions.ActiveEventIDs(ctx)
 		if err != nil {
 			return err
@@ -173,7 +177,7 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		// now changes every round. Splitting the two is what keeps the
 		// provider's request budget spent on the matches people are
 		// watching — see selectEventsToSync.
-		activeEvents = s.selectEventsToSync(ctx, activeEvents)
+		activeEvents, fullSweep := s.selectEventsToSync(ctx, activeEvents)
 		if len(activeEvents) == 0 {
 			return nil
 		}
@@ -189,10 +193,17 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		// this batch from being processed too.
 		observedAfter := s.Clock.Now()
 		loaded, err := s.Gateway.Matches(ctx, activeEvents)
+		incomplete := incompleteMatchSnapshots(activeEvents, err)
+		if markErr := s.setMatchSnapshotsIncomplete(ctx, incomplete, true); markErr != nil {
+			return errors.Join(err, markErr)
+		}
 		observedCtx := context.WithValue(ctx, matchSnapshotStartKey{}, observedAfter)
-		failed, processErr := s.processMatches(observedCtx, loaded)
+		report, processErr := s.applyMatchSnapshot(observedCtx, loaded, err)
 		if processErr != nil {
 			return processErr
+		}
+		if clearErr := s.clearCompleteMatchSnapshots(ctx, activeEvents, incomplete, report); clearErr != nil {
+			return errors.Join(err, clearErr)
 		}
 		// One combined operator ping for however many team-match requests
 		// this whole run created, not one per request — see
@@ -200,21 +211,110 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		if s.TeamMatch != nil {
 			s.TeamMatch.FlushOperatorPings(ctx)
 		}
-		if err != nil {
+		if !s.recordMatchSyncProgress(observedAfter, fullSweep, &report, err) {
 			return err
 		}
 		// "partial" (rather than always "success") makes a run that silently
 		// dropped some matches visible in metrics — see the identical
 		// comment in DiscoverEvents above.
 		result := "success"
-		if failed > 0 {
+		if report.failed > 0 {
 			result = "partial"
 		}
 		s.Metrics.SyncRuns.WithLabelValues("matches", result).Inc()
 		s.Metrics.SyncEntities.WithLabelValues("matches").Observe(float64(len(loaded)))
-		s.Log.Info("global match snapshot synchronized", "events", len(activeEvents), "matches", len(loaded), "failed", failed)
-		return nil
+		s.Log.Info("global match snapshot synchronized", "events", len(activeEvents), "matches", len(loaded), "failed", report.failed)
+		return err
 	})
+}
+
+func incompleteMatchSnapshots(events []competition.Event, fetchErr error) []common.EventID {
+	if fetchErr == nil {
+		return nil
+	}
+	if partial, ok := errors.AsType[*competition.PartialMatchFetchError](fetchErr); ok {
+		return partial.FailedEventIDs
+	}
+	ids := make([]common.EventID, 0, len(events))
+	for _, event := range events {
+		ids = append(ids, event.ID)
+	}
+	return ids
+}
+
+func (s *CompetitionSynchronization) setMatchSnapshotsIncomplete(ctx context.Context, ids []common.EventID, incomplete bool) error {
+	if store, ok := s.Catalog.(interface {
+		SetMatchSnapshotIncomplete(context.Context, []common.EventID, bool) error
+	}); ok && len(ids) > 0 {
+		return store.SetMatchSnapshotIncomplete(ctx, ids, incomplete)
+	}
+	return nil
+}
+
+func (s *CompetitionSynchronization) clearCompleteMatchSnapshots(ctx context.Context, events []competition.Event, incomplete []common.EventID, report matchSyncReport) error {
+	blocked := make(map[common.EventID]bool, len(incomplete))
+	for _, id := range incomplete {
+		blocked[id] = true
+	}
+	var complete []common.EventID
+	for _, event := range events {
+		if _, failed := report.retries[event.ID]; !failed && !blocked[event.ID] {
+			complete = append(complete, event.ID)
+		}
+	}
+	return s.setMatchSnapshotsIncomplete(ctx, complete, false)
+}
+
+func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, matches []competition.Match, fetchErr error) (matchSyncReport, error) {
+	var report matchSyncReport
+	if len(matches) == 0 {
+		return report, ctx.Err()
+	}
+	incomplete := make(map[common.EventID]bool)
+	if partial, ok := errors.AsType[*competition.PartialMatchFetchError](fetchErr); ok {
+		for _, id := range partial.FailedEventIDs {
+			incomplete[id] = true
+		}
+	}
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		acquired, err := s.Lock.Execute(ctx, "cs2predictor:"+matchSyncLock, func(ctx context.Context) error {
+			var err error
+			report, err = s.processMatches(ctx, matches, incomplete)
+			return err
+		})
+		if acquired || err != nil {
+			return report, err
+		}
+		select {
+		case <-ctx.Done():
+			return report, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *CompetitionSynchronization) recordMatchSyncProgress(observedAt time.Time, fullSweep bool, report *matchSyncReport, err error) bool {
+	partial, canRetryEvents := errors.AsType[*competition.PartialMatchFetchError](err)
+	if err != nil && !canRetryEvents {
+		if s.matchSyncRetries == nil {
+			s.matchSyncRetries = report.retries
+		} else {
+			maps.Copy(s.matchSyncRetries, report.retries)
+		}
+		return false
+	}
+	if canRetryEvents {
+		for _, id := range partial.FailedEventIDs {
+			report.addFailure(id)
+		}
+	}
+	s.matchSyncRetries = report.retries
+	if fullSweep {
+		s.lastFullMatchSync = observedAt
+	}
+	return true
 }
 
 func (s *CompetitionSynchronization) loadSyncEvents(ctx context.Context, ids []common.EventID) ([]competition.Event, error) {
@@ -250,37 +350,54 @@ type matchSnapshotStartKey struct{}
 type completionBatchKey struct{}
 type crossSellBatchKey struct{}
 
-func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches []competition.Match) (int, error) {
+type matchSyncReport struct {
+	failed  int
+	retries map[common.EventID]struct{}
+}
+
+func (r *matchSyncReport) addFailure(id common.EventID) {
+	r.failed++
+	if r.retries == nil {
+		r.retries = make(map[common.EventID]struct{})
+	}
+	r.retries[id] = struct{}{}
+}
+
+func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches []competition.Match, incomplete map[common.EventID]bool) (matchSyncReport, error) {
 	completions := map[common.EventID]competition.Event{}
 	offers := map[common.EventID]struct{}{}
 	ctx = context.WithValue(ctx, completionBatchKey{}, completions)
 	ctx = context.WithValue(ctx, crossSellBatchKey{}, offers)
-	failed := 0
+	report := matchSyncReport{}
 	for _, m := range matches {
 		if err := ctx.Err(); err != nil {
-			return failed, err
+			return report, err
 		}
 		if err := s.processMatch(ctx, m); err != nil {
 			s.Log.Error("match processing failed for one match, continuing with the rest", "matchId", m.ID.Value, "error", err)
-			failed++
+			report.addFailure(m.EventID)
 		}
 	}
 	for eventID := range offers {
 		if err := ctx.Err(); err != nil {
-			return failed, err
+			return report, err
 		}
 		s.offerTargetCrossSellForEvent(ctx, eventID)
 	}
 	for _, event := range completions {
+		_, failed := report.retries[event.ID]
+		if incomplete[event.ID] || failed {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
-			return failed, err
+			return report, err
 		}
 		if err := s.EventCompletion.Complete(ctx, event); err != nil {
 			s.Log.Error("event completion failed after match synchronization", "eventId", event.ID.Value, "error", err)
-			failed++
+			report.addFailure(event.ID)
 		}
 	}
-	return failed, nil
+	return report, nil
 }
 
 // ReconcileEventCompletions is the self-healing sweep for the "the
@@ -308,16 +425,20 @@ func (s *CompetitionSynchronization) ReconcileEventCompletions(ctx context.Conte
 			eventIDs = append(eventIDs, ids...)
 		}
 		checked, failed := 0, 0
-		seen := map[string]bool{}
+		seen := make(map[common.EventID]bool, len(eventIDs))
 		for _, id := range eventIDs {
-			key := id.Value.String()
-			if seen[key] {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if seen[id] {
 				continue
 			}
-			seen[key] = true
+			seen[id] = true
 			event, err := s.Catalog.FindEvent(ctx, id)
 			if err != nil {
-				return err
+				s.Log.Error("event completion reconciliation could not load event", "eventId", id.Value, "error", err)
+				failed++
+				continue
 			}
 			if event == nil {
 				continue
@@ -327,8 +448,10 @@ func (s *CompetitionSynchronization) ReconcileEventCompletions(ctx context.Conte
 				s.Log.Error("event completion reconciliation failed for one event, continuing with the rest",
 					"eventId", event.ID.Value, "error", err)
 				failed++
-				continue
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		result := "success"
 		if failed > 0 {
@@ -342,6 +465,9 @@ func (s *CompetitionSynchronization) ReconcileEventCompletions(ctx context.Conte
 
 func (s *CompetitionSynchronization) CloseDuePolls(ctx context.Context) {
 	s.guarded(ctx, "close-due-polls", func(ctx context.Context) error {
+		if err := s.Predictions.RecoverEarlyVotes(ctx); err != nil {
+			s.Log.Warn("early Telegram vote recovery failed", "error", err)
+		}
 		count, err := s.Predictions.CloseDue(ctx, s.Clock.Now())
 		if err != nil {
 			if count == 0 {
@@ -375,17 +501,16 @@ const MatchSyncHotLead = 90 * time.Minute
 //
 // An event with no local matches is always hot, since its first fetch creates the
 // polls.
-func (s *CompetitionSynchronization) selectEventsToSync(ctx context.Context, events []competition.Event) []competition.Event {
+func (s *CompetitionSynchronization) selectEventsToSync(ctx context.Context, events []competition.Event) ([]competition.Event, bool) {
 	now := s.Clock.Now()
 	if s.MatchSyncColdInterval <= 0 || now.Sub(s.lastFullMatchSync) >= s.MatchSyncColdInterval {
-		s.lastFullMatchSync = now
-		return events
+		return events, true
 	}
 
-	hot, known, ok := s.classifyEvents(ctx, events, now)
-	if !ok {
-		// Without the local picture there is no safe way to skip anything.
-		return events
+	activity, err := s.classifyEvents(ctx, events, now.Add(MatchSyncHotLead))
+	if err != nil {
+		s.Log.Error("could not classify events for the match sync, fetching all of them", "error", err)
+		return events, true
 	}
 	selected := make([]competition.Event, 0, len(events))
 	for _, e := range events {
@@ -393,59 +518,55 @@ func (s *CompetitionSynchronization) selectEventsToSync(ctx context.Context, eve
 		// local matches there is nothing to decide from, and that first
 		// fetch is what creates its polls. A finished one is exempt —
 		// there is nothing left to learn about it between sweeps.
-		if hot[e.ID] || (!known[e.ID] && e.Status != competition.EventFinished) {
+		hot, known := activity[e.ID]
+		_, retry := s.matchSyncRetries[e.ID]
+		if retry || hot || (!known && e.Status != competition.EventFinished) {
 			selected = append(selected, e)
 		}
 	}
-	return selected
+	return selected, false
 }
 
-// classifyEvents answers, per event, "can anything about this change in
-// the next few minutes" (hot) and "do we know anything about it at all"
-// (known). ok is false when the local picture couldn't be read, which the
-// caller treats as "fetch everything" rather than risking a silent skip.
+type matchSyncCatalog interface {
+	MatchSyncActivity(context.Context, []common.EventID, time.Time) (map[common.EventID]bool, error)
+}
+
+// classifyEvents maps known events to whether they need frequent synchronization.
 func (s *CompetitionSynchronization) classifyEvents(ctx context.Context, events []competition.Event,
-	now time.Time) (hot, known map[common.EventID]bool, ok bool) {
+	hotBefore time.Time) (map[common.EventID]bool, error) {
 	ids := make([]common.EventID, 0, len(events))
 	for _, e := range events {
 		ids = append(ids, e.ID)
 	}
+	if catalog, supported := s.Catalog.(matchSyncCatalog); supported {
+		return catalog.MatchSyncActivity(ctx, ids, hotBefore)
+	}
 	unstarted, err := s.Catalog.FindUnstartedMatchesForEvents(ctx, ids)
 	if err != nil {
-		s.Log.Error("could not classify events for the match sync, fetching all of them", "error", err)
-		return nil, nil, false
+		return nil, err
 	}
-	hot, known = map[common.EventID]bool{}, map[common.EventID]bool{}
+	activity := make(map[common.EventID]bool, len(events))
 	for _, m := range unstarted {
-		known[m.EventID] = true
-		// A match with no published time could start at any moment, and
-		// one whose time has passed is either about to start or already
-		// over and owed a result.
-		if m.ScheduledAt == nil || !m.ScheduledAt.After(now.Add(MatchSyncHotLead)) {
-			hot[m.EventID] = true
-		}
+		activity[m.EventID] = activity[m.EventID] || m.ScheduledAt == nil || !m.ScheduledAt.After(hotBefore)
 	}
 
 	live, isLiveCatalog := s.Catalog.(competition.LiveMatchCatalog)
 	if !isLiveCatalog {
-		// No way to ask which matches are in play: a running tournament
-		// has to be assumed live rather than silently under-polled.
 		for _, e := range events {
 			if e.Status == competition.EventRunning {
-				hot[e.ID] = true
+				activity[e.ID] = true
 			}
 		}
-		return hot, known, true
+		return activity, nil
 	}
 	running, err := live.EventsWithLiveMatches(ctx, ids)
 	if err != nil {
-		s.Log.Error("could not check for live matches, fetching all events", "error", err)
-		return nil, nil, false
+		return nil, err
 	}
 	for _, id := range running {
-		known[id], hot[id] = true, true
+		activity[id] = true
 	}
-	return hot, known, true
+	return activity, nil
 }
 
 // reconcileTeamOrder keeps participants and score aligned with the first persisted team
@@ -502,9 +623,13 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 	if err != nil {
 		return err
 	}
+	if observedAt, ok := ctx.Value(matchSnapshotStartKey{}).(time.Time); ok &&
+		previous != nil && previous.PollScheduleObservedAt != nil && previous.PollScheduleObservedAt.After(observedAt) {
+		return nil
+	}
 	incoming = reconcileTeamOrder(previous, incoming)
 	incoming = reconcileMapScores(previous, incoming)
-	incoming, err = s.saveMatchSnapshot(ctx, incoming)
+	incoming, err = s.saveMatchSnapshot(ctx, previous, incoming)
 	if err != nil {
 		return err
 	}
@@ -519,8 +644,7 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 			return err
 		}
 	case incoming.Status == competition.MatchFinished:
-		_, closeErr := s.Predictions.CloseForRunningMatch(ctx, incoming.ID)
-		return errors.Join(closeErr, s.settleFinishedMatch(ctx, incoming))
+		return s.closeAndSettleMatch(ctx, incoming)
 	}
 
 	if incoming.Status == competition.MatchNotStarted && incoming.ParticipantsKnown() &&
@@ -555,13 +679,16 @@ func (s *CompetitionSynchronization) settleFinishedMatch(ctx context.Context, ma
 	return s.EventCompletion.Complete(ctx, *event)
 }
 
-func (s *CompetitionSynchronization) saveMatchSnapshot(ctx context.Context, incoming competition.Match) (competition.Match, error) {
+func (s *CompetitionSynchronization) saveMatchSnapshot(ctx context.Context, previous *competition.Match, incoming competition.Match) (competition.Match, error) {
 	err := inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
 		saved, err := s.Catalog.SaveMatch(ctx, incoming)
 		if err != nil {
 			return err
 		}
 		incoming = saved
+		if store, ok := s.Catalog.(pendingSettlementStore); ok && incoming.Status == competition.MatchFinished && incoming.Score != nil {
+			return store.QueueMatchSettlement(ctx, incoming.ID, settlementChanged(previous, incoming))
+		}
 		if s.hasPollSchedule(incoming) {
 			if _, err := s.Predictions.Reschedule(ctx, incoming.ID, *incoming.ScheduledAt); err != nil {
 				return err

@@ -12,6 +12,12 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+type pollReminderPredictions interface {
+	PollsAwaitingReminder(context.Context, time.Time, time.Time, int) ([]prediction.ReminderPoll, error)
+	ClaimReminder(context.Context, common.PollID, time.Time, time.Time) (bool, error)
+	PendingReminderParticipants(context.Context, common.ChatID, common.PollID, time.Time) ([]common.UserID, error)
+}
+
 // PollReminderScheduler nudges people who play in a chat but haven't voted
 // on a poll that is about to close. The nudge is private and strictly
 // opt-in (common.NotifyPollReminders): a poll's own message is already in
@@ -24,7 +30,7 @@ import (
 // right shape anyway — someone who has never predicted in this chat has
 // not asked to be reminded about it.
 type PollReminderScheduler struct {
-	Predictions prediction.Repository
+	Predictions pollReminderPredictions
 	Catalog     competition.Catalog
 	Audience    common.NotificationAudience
 	ChatTitles  ChatTitleLookup
@@ -74,7 +80,7 @@ func (s *PollReminderScheduler) run(ctx context.Context) error {
 		batch = defaultReminderBatch
 	}
 	now := s.Clock.Now()
-	polls, err := s.Predictions.PollsAwaitingReminder(ctx, now.Add(s.Lead), batch)
+	polls, err := s.Predictions.PollsAwaitingReminder(ctx, now, now.Add(s.Lead), batch)
 	if err != nil {
 		return err
 	}
@@ -83,7 +89,7 @@ func (s *PollReminderScheduler) run(ctx context.Context) error {
 		// not undo another's, and marking must commit with the enqueue that
 		// justifies it, or the next run would send it twice.
 		if err := s.RunTx(ctx, func(txCtx context.Context) error {
-			return s.remind(txCtx, poll, now)
+			return s.remind(txCtx, poll, s.Clock.Now())
 		}); err != nil {
 			s.Log.Warn("poll reminder failed", "pollId", poll.ID.Value, "error", err)
 		}
@@ -92,10 +98,11 @@ func (s *PollReminderScheduler) run(ctx context.Context) error {
 }
 
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
-func (s *PollReminderScheduler) remind(ctx context.Context, poll prediction.Poll, now time.Time) error {
+func (s *PollReminderScheduler) remind(ctx context.Context, poll prediction.ReminderPoll, now time.Time) error {
 	// Marked first, and unconditionally: a poll nobody needs reminding
 	// about must not be re-examined every minute until it closes.
-	if err := s.Predictions.MarkReminded(ctx, poll.ID, now); err != nil {
+	claimed, err := s.Predictions.ClaimReminder(ctx, poll.ID, poll.ClosesAt, now)
+	if err != nil || !claimed {
 		return err
 	}
 
@@ -103,26 +110,9 @@ func (s *PollReminderScheduler) remind(ctx context.Context, poll prediction.Poll
 	if window <= 0 {
 		window = DefaultParticipantWindow
 	}
-	participants, err := s.Predictions.ChatParticipants(ctx, poll.ChatID, now.Add(-window))
+	pending, err := s.Predictions.PendingReminderParticipants(ctx, poll.ChatID, poll.ID, now.Add(-window))
 	if err != nil {
 		return err
-	}
-	if len(participants) == 0 {
-		return nil
-	}
-	votes, err := s.Predictions.Votes(ctx, poll.ID)
-	if err != nil {
-		return err
-	}
-	voted := make(map[common.UserID]bool, len(votes))
-	for _, v := range votes {
-		voted[v.UserID] = true
-	}
-	pending := make([]common.UserID, 0, len(participants))
-	for _, id := range participants {
-		if !voted[id] {
-			pending = append(pending, id)
-		}
 	}
 	if len(pending) == 0 {
 		return nil
@@ -161,7 +151,7 @@ func (s *PollReminderScheduler) remind(ctx context.Context, poll prediction.Poll
 	for _, userID := range recipients {
 		payload, err := json.Marshal(common.PollReminderNotification{
 			UserID: userID.Value, ChatTitle: chatTitle,
-			FirstTeam: first, SecondTeam: second, MinutesLeft: minutes,
+			FirstTeam: first, SecondTeam: second, MinutesLeft: minutes, ClaimedAt: &now,
 		})
 		if err != nil {
 			return err

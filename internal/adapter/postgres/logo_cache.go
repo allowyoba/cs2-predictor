@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"cs2predictor/internal/domain/enrichment"
@@ -176,53 +177,32 @@ func (r *EnrichmentRepository) SetLogoLightness(ctx context.Context, teamID comm
 	return err
 }
 
-// LogoChips reports which marks are light, for the chip behind them. Only
-// the measured ones appear: an absent entry means "not measured", which
-// the app renders as it always did rather than as a guess.
-func (r *EnrichmentRepository) LogoChips(ctx context.Context) (map[common.TeamID]map[enrichment.Source]bool, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT team_id, source, is_light FROM team_logo_cache WHERE is_light IS NOT NULL`)
+func (r *EnrichmentRepository) LogoMetadata(ctx context.Context, ids []common.TeamID) (map[common.TeamID]map[enrichment.Source]enrichment.TeamLogoMetadata, error) {
+	out := map[common.TeamID]map[enrichment.Source]enrichment.TeamLogoMetadata{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	keys := make([]uuid.UUID, len(ids))
+	for i, id := range ids {
+		keys[i] = id.Value
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT team_id, source, digest, is_light FROM team_logo_cache WHERE team_id = ANY($1)`, keys)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	out := map[common.TeamID]map[enrichment.Source]bool{}
 	for rows.Next() {
 		var teamID common.TeamID
-		var source string
-		var light bool
-		if err := rows.Scan(&teamID.Value, &source, &light); err != nil {
+		var source enrichment.Source
+		var metadata enrichment.TeamLogoMetadata
+		if err := rows.Scan(&teamID.Value, &source, &metadata.Digest, &metadata.IsLight); err != nil {
 			return nil, err
 		}
 		if out[teamID] == nil {
-			out[teamID] = map[enrichment.Source]bool{}
+			out[teamID] = map[enrichment.Source]enrichment.TeamLogoMetadata{}
 		}
-		out[teamID][enrichment.Source(source)] = light
-	}
-	return out, rows.Err()
-}
-
-// LogoDigests reads every digest without the bytes behind them: the teams
-// endpoint needs to build one URL per team, not to serve the images.
-func (r *EnrichmentRepository) LogoDigests(ctx context.Context) (map[common.TeamID]map[enrichment.Source]string, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT team_id, source, digest FROM team_logo_cache`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	out := map[common.TeamID]map[enrichment.Source]string{}
-	for rows.Next() {
-		var teamID common.TeamID
-		var source, digest string
-		if err := rows.Scan(&teamID.Value, &source, &digest); err != nil {
-			return nil, err
-		}
-		if out[teamID] == nil {
-			out[teamID] = map[enrichment.Source]string{}
-		}
-		out[teamID][enrichment.Source(source)] = digest
+		out[teamID][source] = metadata
 	}
 	return out, rows.Err()
 }

@@ -128,8 +128,8 @@ type UpdateHandler struct {
 	// says before anybody has earned one.
 	Milestones scoring.MilestoneRepository
 	Elections  election.Store
-	// InboundLimiter caps how often a single Telegram user may trigger the
-	// bot to do any work at all — a lightweight defense against one account
+	// InboundLimiter caps how often a single Telegram user may trigger
+	// interactive commands — a lightweight defense against one account
 	// flooding the bot with commands or callback taps. Nil disables
 	// throttling entirely (every test today).
 	InboundLimiter *InboundLimiter
@@ -365,26 +365,35 @@ func (h *UpdateHandler) resolveUserLocale(ctx context.Context, userID common.Use
 }
 
 func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
+	var receivedAt *time.Time
+	if update.PollAnswer != nil {
+		at := h.Clock.Now()
+		receivedAt = &at
+	}
 	log := h.Log.With("telegramUpdateId", update.UpdateID)
 	ctx = withLogger(ctx, log)
 
-	lease, completed, err := h.Dedup.Begin(ctx, update.UpdateID)
-	if err != nil || completed {
+	claim, err := h.Dedup.Begin(ctx, update.UpdateID, receivedAt)
+	if err != nil || claim.Completed {
 		return err
 	}
-	if lease == uuid.Nil {
+	if claim.Token == uuid.Nil {
 		return errors.New("telegram update is already in progress")
 	}
 
 	workCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	err = h.handleClaimedUpdate(workCtx, update)
+	var firstReceivedAt time.Time
+	if claim.FirstReceivedAt != nil {
+		firstReceivedAt = *claim.FirstReceivedAt
+	}
+	err = h.handleClaimedUpdate(workCtx, update, firstReceivedAt)
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer finishCancel()
-	return errors.Join(err, h.Dedup.Finish(finishCtx, update.UpdateID, lease, err == nil))
+	return errors.Join(err, h.Dedup.Finish(finishCtx, update.UpdateID, claim.Token, err == nil))
 }
 
-func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update) error {
+func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update, receivedAt time.Time) error {
 	log := loggerFrom(ctx, h.Log)
 
 	if actor, ok := updateActor(update); ok && update.PreCheckoutQuery == nil && (update.Message == nil || update.Message.SuccessfulPayment == nil) && !h.InboundLimiter.Allow(actor) {
@@ -402,10 +411,10 @@ func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update) 
 		return nil
 	}
 
-	return h.dispatch(ctx, update)
+	return h.dispatch(ctx, update, receivedAt)
 }
 
-func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
+func (h *UpdateHandler) dispatch(ctx context.Context, update Update, receivedAt time.Time) error {
 	if update.WidgetQuery != nil {
 		return h.widgetQuery(ctx, update.WidgetQuery)
 	}
@@ -423,8 +432,7 @@ func (h *UpdateHandler) dispatch(ctx context.Context, update Update) error {
 		return h.donationPaid(ctx, update.Message)
 	}
 	if update.PollAnswer != nil {
-		a := update.PollAnswer
-		if err := h.Predictions.RecordTelegramVote(ctx, a.PollID, common.UserID{Value: a.User.ID}, a.OptionIDs, a.User.Username, a.User.DisplayName(), update.UpdateID); err != nil {
+		if err := h.recordPollAnswer(ctx, update.UpdateID, update.PollAnswer, receivedAt); err != nil {
 			return err
 		}
 	}
@@ -941,6 +949,14 @@ func (h *UpdateHandler) sendText(ctx context.Context, chatID common.ChatID, text
 
 func (h *UpdateHandler) sendTextWithKeyboard(ctx context.Context, chatID common.ChatID, text string, keyboard InlineKeyboard, topicID *int64) error {
 	return h.send(ctx, chatID, text, &keyboard, topicID)
+}
+
+func (h *UpdateHandler) recordPollAnswer(ctx context.Context, updateID int64, answer *PollAnswer, receivedAt time.Time) error {
+	if answer.User.ID <= 0 {
+		return nil
+	}
+	return h.Predictions.RecordTelegramVote(ctx, answer.PollID, common.UserID{Value: answer.User.ID},
+		answer.OptionIDs, answer.User.Username, answer.User.DisplayName(), updateID, receivedAt)
 }
 
 func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) error {

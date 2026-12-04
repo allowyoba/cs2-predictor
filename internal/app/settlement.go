@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -101,6 +102,7 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 	}
 
 	count := 0
+	var failures []error
 	for _, poll := range polls {
 		if poll.Status == prediction.PollCancelled {
 			continue
@@ -117,15 +119,16 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 		if poll.BotManagedDeadline {
 			hash = fmt.Sprintf("%x", sha256.Sum256([]byte(hash+":"+voteCutoff(aligned, poll).UTC().Format(time.RFC3339Nano))))
 		}
-		changed, err := s.settleChangedPoll(ctx, event, aligned, poll, hash)
+		changed, err := s.settleChangedPoll(ctx, event, aligned, poll, scoring.SettlementResult{Hash: hash, ExactPoints: aligned.Format.ExactPoints()})
 		if err != nil {
-			return count, err
+			failures = append(failures, fmt.Errorf("poll %s: %w", poll.ID.Value, err))
+			continue
 		}
 		if changed {
 			count++
 		}
 	}
-	return count, nil
+	return count, errors.Join(failures...)
 }
 
 func settlementHash(match competition.Match) string {
@@ -153,7 +156,7 @@ func (s *ResultSettlementService) restoreVotesAtCutoff(ctx context.Context, matc
 	return nil
 }
 
-func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, hash string) (bool, error) {
+func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, result scoring.SettlementResult) (bool, error) {
 	var changed bool
 	err := s.runTx(ctx, func(txCtx context.Context) error {
 		if locks, ok := s.settlements.(interface {
@@ -163,12 +166,23 @@ func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event c
 				return err
 			}
 		}
-		previous, exists, err := s.settlements.ResultHash(txCtx, poll.ID)
-		if err != nil || (exists && previous == hash) {
+		if repo, ok := s.predictions.(interface {
+			HasPendingEarlyVotes(context.Context, common.PollID) (bool, error)
+		}); ok {
+			pending, err := repo.HasPendingEarlyVotes(txCtx, poll.ID)
+			if err != nil {
+				return err
+			}
+			if pending {
+				return prediction.ErrEarlyVoteReplay
+			}
+		}
+		previous, exists, err := s.settlements.Result(txCtx, poll.ID)
+		if err != nil || (exists && previous == result) {
 			return err
 		}
 		changed = true
-		return s.settleOne(txCtx, event, match, poll, hash)
+		return s.settleOne(txCtx, event, match, poll, result, exists)
 	})
 	return changed, err
 }
@@ -182,7 +196,7 @@ func teamBadge(team *competition.Team) common.TeamBadge {
 	return common.TeamBadge{TeamID: team.ID.Value.String(), Location: team.Location, HLTVLocation: team.HLTVLocation}
 }
 
-func (s *ResultSettlementService) settleOne(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, hash string) error {
+func (s *ResultSettlementService) settleOne(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, result scoring.SettlementResult, revising bool) error {
 	majorFinal, err := majorFinalEnabled(ctx, s.MajorFinal, poll.ChatID, event.ID)
 	if err != nil {
 		return err
@@ -208,6 +222,10 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 		deltas[a.UserID] = a.Points
 	}
 
+	if err := s.settlements.MarkSettled(ctx, poll.ID, result, s.clock.Now()); err != nil {
+		return err
+	}
+
 	boardStart := time.Now()
 	after, err := s.scoringRepo.Leaderboard(ctx, poll.ChatID, scoring.ForEvent(event.ID))
 	s.observeSettlementBoard("settlement_board_after", boardStart, err)
@@ -215,10 +233,11 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 		return err
 	}
 
-	standings := resultStandings(after, standingsByUser(before), previousAwards, deltas)
-	if err := s.settlements.MarkSettled(ctx, poll.ID, hash, s.clock.Now()); err != nil {
+	baseline, err := s.matchResultBaseline(ctx, poll.ID, before, finalBefore, previousAwards, revising)
+	if err != nil {
 		return err
 	}
+	standings := resultStandings(after, baseline.Standings, baseline.Awards, deltas)
 	var finalAfter []scoring.UserStanding
 	if majorFinal {
 		boardStart = time.Now()
@@ -228,9 +247,9 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 			return err
 		}
 	}
-	finalStandings := resultStandings(finalAfter, standingsByUser(finalBefore), nil, nil)
+	finalStandings := resultStandings(finalAfter, baseline.FinalStandings, nil, nil)
 
-	if err := s.enqueueMatchResult(ctx, event, match, poll, standings, finalStandings, majorFinal); err != nil {
+	if err := s.enqueueMatchResult(ctx, event, match, poll, standings, finalStandings, majorFinal, baseline); err != nil {
 		return err
 	}
 	if err := s.enqueueRecaps(ctx, poll, match, event, match.Score.String(), deltas); err != nil {
@@ -245,7 +264,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	return nil
 }
 
-func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, standings, finalStandings []common.StandingNotification, majorFinal bool) error {
+func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, standings, finalStandings []common.StandingNotification, majorFinal bool, baseline *common.MatchResultBaseline) error {
 	var firstName, secondName string
 	if match.FirstTeam != nil {
 		firstName = match.FirstTeam.Name
@@ -254,7 +273,8 @@ func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event 
 		secondName = match.SecondTeam.Name
 	}
 	notification := common.MatchResultNotification{
-		ChatID: poll.ChatID.Value, TopicID: poll.TopicID, ReplyToMessageID: poll.TelegramMessageID,
+		Baseline: baseline,
+		ChatID:   poll.ChatID.Value, TopicID: poll.TopicID, ReplyToMessageID: poll.TelegramMessageID,
 		EventID: event.ID.Value.String(), EventName: event.Name, Stage: match.Stage, Format: match.Format.Label(),
 		FirstTeam: firstName, SecondTeam: secondName, Score: match.Score.String(), Standings: standings, MajorFinal: majorFinal, FinalStandings: finalStandings, MapScores: mapScoreLines(match.Maps),
 		Game: string(event.Game), FirstSide: teamBadge(match.FirstTeam), SecondSide: teamBadge(match.SecondTeam),
@@ -270,28 +290,47 @@ func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event 
 	return err
 }
 
-func standingsByUser(standings []scoring.UserStanding) map[common.UserID]scoring.UserStanding {
-	out := make(map[common.UserID]scoring.UserStanding, len(standings))
+func (s *ResultSettlementService) matchResultBaseline(ctx context.Context, pollID common.PollID,
+	before, finalBefore []scoring.UserStanding, awards map[common.UserID]int, revising bool) (*common.MatchResultBaseline, error) {
+	if store, ok := s.outbox.(interface {
+		DiscardPendingMatchResults(context.Context, common.PollID) (*common.MatchResultBaseline, error)
+	}); ok && revising {
+		baseline, err := store.DiscardPendingMatchResults(ctx, pollID)
+		if err != nil || baseline != nil {
+			return baseline, err
+		}
+	}
+	byUser := make(map[int64]int, len(awards))
+	for user, points := range awards {
+		byUser[user.Value] = points
+	}
+	return &common.MatchResultBaseline{
+		Awards: byUser, Standings: standingsByUser(before), FinalStandings: standingsByUser(finalBefore),
+	}, nil
+}
+
+func standingsByUser(standings []scoring.UserStanding) map[int64]common.ResultStandingBaseline {
+	out := make(map[int64]common.ResultStandingBaseline, len(standings))
 	for _, standing := range standings {
-		out[standing.UserID] = standing
+		out[standing.UserID.Value] = common.ResultStandingBaseline{Rank: standing.Rank, Points: standing.Points}
 	}
 	return out
 }
 
-func resultStandings(after []scoring.UserStanding, before map[common.UserID]scoring.UserStanding,
-	previousAwards, currentAwards map[common.UserID]int,
+func resultStandings(after []scoring.UserStanding, before map[int64]common.ResultStandingBaseline,
+	previousAwards map[int64]int, currentAwards map[common.UserID]int,
 ) []common.StandingNotification {
 	standings := make([]common.StandingNotification, 0, len(after))
 	for _, st := range after {
 		var previousRank *int
 		delta := st.Points
-		if b, ok := before[st.UserID]; ok {
+		if b, ok := before[st.UserID.Value]; ok {
 			r := b.Rank
 			previousRank = &r
 			delta -= b.Points
 		}
 		if previousAwards != nil {
-			delta = currentAwards[st.UserID] - previousAwards[st.UserID]
+			delta = currentAwards[st.UserID] - previousAwards[st.UserID.Value]
 		}
 		standings = append(standings, common.StandingNotification{
 			AI: st.AI, UserID: st.UserID.Value, DisplayName: st.DisplayName, Rank: st.Rank,

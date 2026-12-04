@@ -22,7 +22,7 @@ type RequestBudget interface {
 	Cooldown(ctx context.Context, tokenHash string, until time.Time) error
 }
 
-var ErrRequestBudget = errors.New("pandascore request budget unavailable")
+var ErrRequestBudget = competition.ErrProviderQuota
 
 func (p *Provider) MatchForDeadline(ctx context.Context, game competition.GameCode, externalID string) (competition.Match, error) {
 	if _, err := strconv.ParseUint(externalID, 10, 64); err != nil {
@@ -59,7 +59,7 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	if p.Budget != nil {
 		ok, err := p.Budget.Reserve(ctx, tokenHash, deadlineCheck)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %w", ErrRequestBudget, err)
+			return nil, nil, fmt.Errorf("reserve PandaScore request budget: %w", err)
 		}
 		if !ok {
 			return nil, nil, ErrRequestBudget
@@ -76,12 +76,20 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	if err := p.observeQuota(ctx, tokenHash, resp); err != nil {
 		return nil, nil, err
 	}
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, nil, fmt.Errorf("%w: HTTP %d", ErrRequestBudget, resp.StatusCode)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return nil, nil, fmt.Errorf("pandascore returned HTTP %d for %s: %s", resp.StatusCode, req.URL.Path, common.TruncateForLog(body))
+	}
+	const maxResponse = 16 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
 		return nil, nil, err
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, nil, fmt.Errorf("pandascore returned HTTP %d for %s: %s", resp.StatusCode, req.URL.Path, common.TruncateForLog(body))
+	if len(body) > maxResponse {
+		return nil, nil, fmt.Errorf("pandascore response exceeded %d bytes for %s", maxResponse, req.URL.Path)
 	}
 	return body, resp.Header, nil
 }
@@ -92,10 +100,14 @@ func (p *Provider) observeQuota(ctx context.Context, tokenHash string, resp *htt
 	}
 	now := p.now()
 	until := now.Add(time.Hour)
-	if seconds, err := strconv.ParseInt(resp.Header.Get("Retry-After"), 10, 32); err == nil && seconds > 0 {
+	retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if seconds, err := strconv.ParseUint(retryAfter, 10, 32); err == nil {
 		until = now.Add(time.Duration(seconds) * time.Second)
-	} else if reset, err := http.ParseTime(resp.Header.Get("Retry-After")); err == nil && reset.After(now) {
+	} else if reset, err := http.ParseTime(retryAfter); err == nil {
 		until = reset
+		if until.Before(now) {
+			until = now
+		}
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()

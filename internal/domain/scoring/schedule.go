@@ -9,7 +9,9 @@ import (
 
 type ScheduledPrediction struct {
 	MatchID   common.MatchID
+	Version   int64
 	Game      competition.GameCode
+	Status    competition.MatchStatus
 	Event     string
 	First     string
 	Second    string

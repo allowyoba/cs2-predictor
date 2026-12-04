@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"cs2predictor/internal/platform/common"
 )
 
 // The request path is exactly /bot<token>/<method>, and the success
@@ -172,6 +175,29 @@ func TestCall_RetriesOn429ThenSucceeds(t *testing.T) {
 	}
 	if !strings.Contains(string(result), `"message_id":1`) {
 		t.Fatalf("result = %s", result)
+	}
+}
+
+func TestCall_DefersQueuedDeliveryForTelegramRetryAfter(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":429,"parameters":{"retry_after":90}}`))
+	}))
+	defer server.Close()
+	client := NewClient(Config{BaseURL: server.URL, Token: "t"}, server.Client())
+	client.sleep = func(context.Context, time.Duration) error {
+		t.Fatal("queued delivery must return without sleeping")
+		return nil
+	}
+
+	start := time.Now()
+	_, err := client.Call(common.WithQueuedDelivery(context.Background()), "sendMessage", map[string]any{})
+	var deferred *common.DeferredError
+	if !errors.As(err, &deferred) {
+		t.Fatalf("want deferred delivery, got %v", err)
+	}
+	if deferred.Until.Before(start.Add(90*time.Second)) || deferred.Until.After(time.Now().Add(90*time.Second)) {
+		t.Fatalf("unexpected retry time: %v", deferred.Until)
 	}
 }
 

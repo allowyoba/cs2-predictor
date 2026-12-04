@@ -1,6 +1,7 @@
 package scoring
 
 import (
+	"bytes"
 	"context"
 	"sort"
 	"time"
@@ -15,6 +16,7 @@ import (
 // unrelated teams.
 type UserPrediction struct {
 	PlayedAt time.Time
+	PollID   common.PollID
 	TeamID   common.TeamID
 	TeamName string
 	Correct  bool
@@ -184,9 +186,7 @@ func BuildPersonalInsights(predictions []UserPrediction, now time.Time) Personal
 	if len(predictions) == 0 {
 		return PersonalInsights{}
 	}
-	ordered := make([]UserPrediction, len(predictions))
-	copy(ordered, predictions)
-	sort.SliceStable(ordered, func(a, b int) bool { return ordered[a].PlayedAt.Before(ordered[b].PlayedAt) })
+	ordered := sortedByPlayedAt(predictions)
 
 	insights := PersonalInsights{
 		CurrentStreak: currentStreak(ordered),
@@ -284,13 +284,19 @@ func TeamAccuracyOf(ordered []UserPrediction) []TeamAccuracy {
 		}
 	}
 	sort.Slice(teams, func(a, b int) bool {
-		if pa, pb := teams[a].AccuracyPercent(), teams[b].AccuracyPercent(); pa != pb {
-			return pa > pb
+		left, right := teams[a], teams[b]
+		leftScaled := int64(left.Correct) * int64(right.Predictions)
+		rightScaled := int64(right.Correct) * int64(left.Predictions)
+		if leftScaled != rightScaled {
+			return leftScaled > rightScaled
 		}
 		if teams[a].Predictions != teams[b].Predictions {
 			return teams[a].Predictions > teams[b].Predictions
 		}
-		return teams[a].TeamName < teams[b].TeamName
+		if teams[a].TeamName != teams[b].TeamName {
+			return teams[a].TeamName < teams[b].TeamName
+		}
+		return bytes.Compare(teams[a].TeamID.Value[:], teams[b].TeamID.Value[:]) < 0
 	})
 	return teams
 }

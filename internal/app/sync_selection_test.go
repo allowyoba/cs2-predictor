@@ -70,10 +70,10 @@ func TestSelectEventsToSync_AsksOnlyAboutTournamentsWithSomethingHappening(t *te
 		live: []common.EventID{playing.ID},
 	}
 	sync := syncWithCatalog(t, catalog, time.Hour)
-	// Claim the cold sweep so this run is an ordinary one.
-	sync.selectEventsToSync(context.Background(), nil)
+	sync.lastFullMatchSync = sync.Clock.Now()
 
-	selected := selectedIDs(sync.selectEventsToSync(context.Background(), []competition.Event{soon, later, playing}))
+	events, _ := sync.selectEventsToSync(context.Background(), []competition.Event{soon, later, playing})
+	selected := selectedIDs(events)
 
 	if !selected[soon.ID] {
 		t.Fatal("a match starting within the hour must be polled at the full rate")
@@ -92,9 +92,10 @@ func TestSelectEventsToSync_AlwaysAsksAboutATournamentItHasNoMatchesFor(t *testi
 	fresh := topTierEvent("Just subscribed")
 	catalog := &liveCatalog{fakeSyncCatalog: newFakeSyncCatalog()}
 	sync := syncWithCatalog(t, catalog, time.Hour)
-	sync.selectEventsToSync(context.Background(), nil)
+	sync.lastFullMatchSync = sync.Clock.Now()
 
-	selected := selectedIDs(sync.selectEventsToSync(context.Background(), []competition.Event{fresh}))
+	events, _ := sync.selectEventsToSync(context.Background(), []competition.Event{fresh})
+	selected := selectedIDs(events)
 
 	if !selected[fresh.ID] {
 		t.Fatal("with no local matches there is nothing to decide from — it has to be fetched")
@@ -113,16 +114,17 @@ func TestSelectEventsToSync_SweepsEverythingOnTheColdTimer(t *testing.T) {
 	sync := syncWithCatalog(t, catalog, time.Hour)
 
 	// The very first run of a process is a full sweep...
-	if len(sync.selectEventsToSync(context.Background(), []competition.Event{later})) != 1 {
+	if events, full := sync.selectEventsToSync(context.Background(), []competition.Event{later}); len(events) != 1 || !full {
 		t.Fatal("the first run must fetch everything")
 	}
 	// ...the next one isn't...
-	if len(sync.selectEventsToSync(context.Background(), []competition.Event{later})) != 0 {
+	sync.lastFullMatchSync = sync.Clock.Now()
+	if events, full := sync.selectEventsToSync(context.Background(), []competition.Event{later}); len(events) != 0 || full {
 		t.Fatal("expected the quiet tournament to be skipped between sweeps")
 	}
 	// ...and once the timer comes round, everything is swept again.
 	sync.lastFullMatchSync = now.Add(-2 * time.Hour)
-	if len(sync.selectEventsToSync(context.Background(), []competition.Event{later})) != 1 {
+	if events, full := sync.selectEventsToSync(context.Background(), []competition.Event{later}); len(events) != 1 || !full {
 		t.Fatal("expected the cold sweep to fetch everything again")
 	}
 }
@@ -138,7 +140,7 @@ func TestSelectEventsToSync_FetchesEverythingWhenTheSplitIsDisabled(t *testing.T
 	sync := syncWithCatalog(t, catalog, 0)
 
 	for i := 0; i < 3; i++ {
-		if len(sync.selectEventsToSync(context.Background(), []competition.Event{quiet})) != 1 {
+		if events, full := sync.selectEventsToSync(context.Background(), []competition.Event{quiet}); len(events) != 1 || !full {
 			t.Fatal("with the split disabled every run fetches every tournament")
 		}
 	}
@@ -148,4 +150,88 @@ func TestSelectEventsToSync_FetchesEverythingWhenTheSplitIsDisabled(t *testing.T
 // tests here only ever seed unstarted matches, so it answers the same way.
 func (c *liveCatalog) FindPlayableMatchesForEvents(ctx context.Context, ids []common.EventID) ([]competition.Match, error) {
 	return c.FindUnstartedMatchesForEvents(ctx, ids)
+}
+
+func TestSynchronizeMatchesRetriesFullSweepAfterFailure(t *testing.T) {
+	for _, failure := range []string{"provider", "persistence"} {
+		t.Run(failure, func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Now()
+			event := topTierEvent("Cold tournament")
+			base := newFakeSyncCatalog()
+			base.events[event.ID] = event
+			match := competition.Match{ID: common.NewMatchID(), EventID: event.ID, Status: competition.MatchNotStarted}
+			provider := &fixedProvider{name: "PANDASCORE", matches: []competition.Match{match}}
+			sync := newTestSync(t, provider, base, &fakeSyncSubs{activeEvents: []common.EventID{event.ID}}, &fakeSyncChats{}, &fakeSyncOutbox{})
+			sync.Catalog = &liveCatalog{fakeSyncCatalog: base, unstarted: []competition.Match{scheduledMatch(event.ID, now.Add(72*time.Hour))}}
+			sync.MatchSyncColdInterval = time.Hour
+			sync.Clock = common.FixedClock(now)
+
+			if failure == "provider" {
+				provider.fail = true
+			} else {
+				base.failSaveMatchFor = &match.ID
+			}
+			sync.SynchronizeMatches(ctx)
+			if provider.matchCalls != 1 {
+				t.Fatalf("initial sweep calls=%d", provider.matchCalls)
+			}
+			if failure == "provider" && !sync.lastFullMatchSync.IsZero() {
+				t.Fatalf("failed fetch advanced the full sweep timestamp: %v", sync.lastFullMatchSync)
+			}
+			if failure == "persistence" {
+				other := topTierEvent("Healthy cold tournament")
+				sync.Catalog.(*liveCatalog).unstarted = append(sync.Catalog.(*liveCatalog).unstarted, scheduledMatch(other.ID, now.Add(72*time.Hour)))
+				selected, full := sync.selectEventsToSync(ctx, []competition.Event{event, other})
+				if full || len(selected) != 1 || selected[0].ID != event.ID {
+					t.Fatalf("expected only the event with a local failure to be retried, got full=%v, events=%v", full, selected)
+				}
+			}
+			provider.fail = false
+			base.failSaveMatchFor = nil
+			sync.SynchronizeMatches(ctx)
+			if provider.matchCalls != 2 || !sync.lastFullMatchSync.Equal(now) {
+				t.Fatalf("full sweep was not retried: calls=%d, timestamp=%v", provider.matchCalls, sync.lastFullMatchSync)
+			}
+			sync.SynchronizeMatches(ctx)
+			if provider.matchCalls != 2 {
+				t.Fatalf("cold event was fetched after a successful sweep: calls=%d", provider.matchCalls)
+			}
+		})
+	}
+}
+
+func TestSynchronizeMatchesRetriesOnlyEventsFromFailedProviderBatches(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	healthy, broken := topTierEvent("Healthy tournament"), topTierEvent("Broken tournament")
+	base := newFakeSyncCatalog()
+	base.events[healthy.ID], base.events[broken.ID] = healthy, broken
+	provider := &fixedProvider{
+		name: "PANDASCORE",
+		matchErr: &competition.PartialMatchFetchError{
+			FailedEventIDs: []common.EventID{broken.ID},
+			Cause:          context.DeadlineExceeded,
+		},
+	}
+	sync := newTestSync(t, provider, base, &fakeSyncSubs{activeEvents: []common.EventID{healthy.ID, broken.ID}}, &fakeSyncChats{}, &fakeSyncOutbox{})
+	sync.Catalog = &liveCatalog{fakeSyncCatalog: base, unstarted: []competition.Match{
+		scheduledMatch(healthy.ID, now.Add(72*time.Hour)),
+		scheduledMatch(broken.ID, now.Add(72*time.Hour)),
+	}}
+	sync.MatchSyncColdInterval = time.Hour
+	sync.Clock = common.FixedClock(now)
+
+	// A completed batch can legitimately contain no matches.
+	sync.SynchronizeMatches(ctx)
+	selected, full := sync.selectEventsToSync(ctx, []competition.Event{healthy, broken})
+	if full || len(selected) != 1 || selected[0].ID != broken.ID {
+		t.Fatalf("expected only failed event to be retried: full=%v, selected=%v", full, selected)
+	}
+	provider.matchErr = nil
+	sync.SynchronizeMatches(ctx)
+	selected, full = sync.selectEventsToSync(ctx, []competition.Event{healthy, broken})
+	if full || len(selected) != 0 || provider.matchCalls != 2 {
+		t.Fatalf("retry was not cleared: full=%v, selected=%v, calls=%d", full, selected, provider.matchCalls)
+	}
 }

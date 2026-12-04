@@ -1,8 +1,13 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,7 +20,7 @@ import (
 //
 // Pending returns due, undelivered rows below OutboxMaxAttempts. Failed delays retries
 // by min(300, 2^attempts) seconds using the pre-increment attempt count, and truncates
-// last_error to 4000 characters.
+// last_error to 4000 bytes.
 //
 // Published and Failed use (id, occurred_at) so PostgreSQL can prune updates to the
 // right daily partition.
@@ -36,44 +41,135 @@ func (o *Outbox) Enqueue(ctx context.Context, aggregateType, aggregateID, eventT
 	return id, err
 }
 
+const outboxDestination = `COALESCE(
+	NULLIF(NULLIF(payload->>'chatId', '0'), ''),
+	NULLIF(NULLIF(payload->>'chat_id', '0'), ''),
+	NULLIF(NULLIF(payload->>'userId', '0'), ''),
+	NULLIF(NULLIF(payload->>'user_id', '0'), ''), '')`
+
+// outboxRecipientReadySQL is shared by dispatch and backlog sampling.
+const outboxRecipientReadySQL = `(event_type NOT LIKE 'telegram.%' OR NOT EXISTS (
+	SELECT 1 FROM outbox_recipient_hold h WHERE h.destination = ` + outboxDestination + ` AND h.until_at > now()
+))`
+
+type pendingOutboxEntry struct {
+	message     common.OutboxMessage
+	destination string
+}
+
 func (o *Outbox) Pending(ctx context.Context, limit int) ([]common.OutboxMessage, error) {
-	if err := o.discardInactiveChats(ctx); err != nil {
+	if err := o.discardUnavailableDestinations(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := executor(ctx, o.pool).Query(ctx,
-		`SELECT id, event_type, payload::text, occurred_at, attempts FROM outbox_event
-		 WHERE published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()
-		 ORDER BY occurred_at LIMIT $2`, common.OutboxMaxAttempts, limit)
+	batch, err := o.pendingEntries(ctx, limit, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(batch) == limit && limit > 1 {
+		batch, err = o.rebalancePending(ctx, batch, limit)
+		if err != nil {
+			return nil, err
+		}
+	}
+	messages := make([]common.OutboxMessage, 0, len(batch))
+	for _, entry := range batch {
+		messages = append(messages, entry.message)
+	}
+	return messages, nil
+}
+
+func (o *Outbox) pendingEntries(ctx context.Context, limit int, excluded *string) ([]pendingOutboxEntry, error) {
+	query := `SELECT id, aggregate_id, event_type, payload::text, occurred_at, attempts, ` + outboxDestination + `
+		FROM outbox_event
+		WHERE published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()
+		  AND ` + outboxRecipientReadySQL
+	args := []any{common.OutboxMaxAttempts, limit}
+	if excluded != nil {
+		query += ` AND (` + outboxDestination + ` < $3 OR ` + outboxDestination + ` > $3)`
+		args = append(args, *excluded)
+	}
+	rows, err := executor(ctx, o.pool).Query(ctx, query+` ORDER BY occurred_at,id LIMIT $2`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var out []common.OutboxMessage
+	var entries []pendingOutboxEntry
 	for rows.Next() {
-		var m common.OutboxMessage
-		if err := rows.Scan(&m.ID, &m.Type, &m.Payload, &m.OccurredAt, &m.Attempts); err != nil {
+		var entry pendingOutboxEntry
+		m := &entry.message
+		if err := rows.Scan(&m.ID, &m.AggregateID, &m.Type, &m.Payload, &m.OccurredAt, &m.Attempts, &entry.destination); err != nil {
 			return nil, err
 		}
-		out = append(out, m)
+		entries = append(entries, entry)
 	}
-	return out, rows.Err()
+	return entries, rows.Err()
+}
+
+func (o *Outbox) rebalancePending(ctx context.Context, batch []pendingOutboxEntry, limit int) ([]pendingOutboxEntry, error) {
+	counts := make(map[string]int)
+	for _, entry := range batch {
+		counts[entry.destination]++
+	}
+	for destination, count := range counts {
+		if count > limit/2 {
+			return o.reserveOtherDestinations(ctx, batch, limit, destination)
+		}
+	}
+	return batch, nil
+}
+
+func (o *Outbox) reserveOtherDestinations(ctx context.Context, batch []pendingOutboxEntry, limit int, dominant string) ([]pendingOutboxEntry, error) {
+	others, err := o.pendingEntries(ctx, limit/2, &dominant)
+	if err != nil || len(others) == 0 {
+		return batch, err
+	}
+	// Keep the oldest entries for the dominant recipient and merge the reserved slots.
+	merged := make([]pendingOutboxEntry, 0, limit)
+	merged = append(merged, others...)
+	for _, entry := range batch {
+		if len(merged) == limit {
+			break
+		}
+		if entry.destination == dominant {
+			merged = append(merged, entry)
+		}
+	}
+	sort.Slice(merged, func(i, j int) bool {
+		a, b := merged[i].message, merged[j].message
+		if !a.OccurredAt.Equal(b.OccurredAt) {
+			return a.OccurredAt.Before(b.OccurredAt)
+		}
+		return bytes.Compare(a.ID[:], b.ID[:]) < 0
+	})
+	return merged, nil
 }
 
 func (o *Outbox) Published(ctx context.Context, id uuid.UUID, occurredAt time.Time) error {
 	_, err := executor(ctx, o.pool).Exec(ctx,
-		`UPDATE outbox_event SET published_at = now() WHERE id = $1 AND occurred_at = $2`, id, occurredAt)
+		`UPDATE outbox_event SET published_at = now(), discarded_at = NULL, last_error = NULL
+		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL`, id, occurredAt)
 	return err
 }
 
-func (o *Outbox) Failed(ctx context.Context, id uuid.UUID, occurredAt time.Time, errText string) error {
-	if len(errText) > 4000 {
-		errText = errText[:4000]
+func outboxErrorText(message string) string {
+	message = strings.ToValidUTF8(strings.ReplaceAll(message, "\x00", "�"), "�")
+	const maxBytes = 4000
+	if len(message) <= maxBytes {
+		return message
 	}
+	end := maxBytes
+	for !utf8.RuneStart(message[end]) {
+		end--
+	}
+	return message[:end]
+}
+
+func (o *Outbox) Failed(ctx context.Context, id uuid.UUID, occurredAt time.Time, errText string) error {
 	_, err := executor(ctx, o.pool).Exec(ctx,
 		`UPDATE outbox_event SET attempts = attempts + 1, last_error = $3,
 		 next_attempt_at = now() + make_interval(secs => least(300, power(2, attempts)::int))
-		 WHERE id = $1 AND occurred_at = $2`, id, occurredAt, errText)
+		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, outboxErrorText(errText))
 	return err
 }
 
@@ -82,7 +178,8 @@ func (o *Outbox) Failed(ctx context.Context, id uuid.UUID, occurredAt time.Time,
 // different things.
 func (o *Outbox) Defer(ctx context.Context, id uuid.UUID, occurredAt time.Time, until time.Time) error {
 	_, err := executor(ctx, o.pool).Exec(ctx,
-		`UPDATE outbox_event SET next_attempt_at = $3 WHERE id = $1 AND occurred_at = $2`,
+		`UPDATE outbox_event SET next_attempt_at = $3
+		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`,
 		id, occurredAt, until)
 	return err
 }
@@ -91,7 +188,7 @@ func (o *Outbox) Defer(ctx context.Context, id uuid.UUID, occurredAt time.Time, 
 // messages Pending has given up on: attempts at the ceiling, never
 // published, and invisible to every other query here.
 func (o *Outbox) DeadLetters(ctx context.Context) ([]common.DeadLetterGroup, error) {
-	if err := o.discardInactiveChats(ctx); err != nil {
+	if err := o.discardUnavailableDestinations(ctx); err != nil {
 		return nil, err
 	}
 	rows, err := executor(ctx, o.pool).Query(ctx,
@@ -121,7 +218,7 @@ func (o *Outbox) DeadLetters(ctx context.Context) ([]common.DeadLetterGroup, err
 // rather than staying at whatever the last backoff computed, so a replay
 // asked for by a human happens immediately.
 func (o *Outbox) ReplayDeadLetters(ctx context.Context) (int, error) {
-	if err := o.discardInactiveChats(ctx); err != nil {
+	if err := o.discardUnavailableDestinations(ctx); err != nil {
 		return 0, err
 	}
 	tag, err := executor(ctx, o.pool).Exec(ctx,
@@ -134,42 +231,72 @@ func (o *Outbox) ReplayDeadLetters(ctx context.Context) (int, error) {
 }
 
 func (o *Outbox) Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time, reason string) error {
-	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event SET discarded_at = now(), last_error = $3 WHERE id = $1 AND occurred_at = $2`, id, occurredAt, reason)
+	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event SET discarded_at = now(), last_error = $3
+		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, outboxErrorText(reason))
 	return err
 }
 
-// Retire queued group messages without affecting personal notifications about that group.
-func (o *Outbox) discardInactiveChats(ctx context.Context) error {
-	if _, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event o SET discarded_at=now() FROM telegram_user u
- WHERE u.dm_unavailable_since IS NOT NULL AND o.payload->>'chatId'=u.id::text AND o.event_type LIKE 'telegram.%'
- AND o.published_at IS NULL AND o.discarded_at IS NULL`); err != nil {
-		return err
-	}
+const pendingTelegramDelivery = `o.published_at IS NULL AND o.discarded_at IS NULL AND o.event_type LIKE 'telegram.%'`
 
-	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event o SET discarded_at = now()
- FROM telegram_chat c WHERE c.active = false AND c.id < 0 AND o.payload->>'chatId' = c.id::text
- AND o.published_at IS NULL AND o.discarded_at IS NULL AND o.event_type LIKE 'telegram.%'
- AND o.event_type IN ('telegram.ai-forecast','telegram.poll-gif','telegram.poll-stream','telegram.poll-pin','telegram.poll-unpin','telegram.match-result','telegram.event-finished','telegram.monthly-digest','telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed','telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone')`)
+func (o *Outbox) HoldRecipient(ctx context.Context, destination int64, until time.Time) error {
+	_, err := executor(ctx, o.pool).Exec(ctx, `
+		INSERT INTO outbox_recipient_hold(destination, until_at) VALUES ($1::bigint::text, $2)
+		ON CONFLICT (destination) DO UPDATE SET until_at=GREATEST(outbox_recipient_hold.until_at, EXCLUDED.until_at)`,
+		destination, until)
 	return err
 }
+
+const unavailableOutboxRecipients = `
+	SELECT id::text AS destination, true AS personal
+	FROM telegram_user WHERE id>0 AND dm_unavailable_since IS NOT NULL
+	UNION ALL
+	SELECT id::text AS destination, false AS personal
+	FROM telegram_chat WHERE id<0 AND NOT active
+`
+
+const unavailableOutboxDelivery = outboxDestination + `=d.destination
+	AND (d.personal OR o.event_type IN (
+		'telegram.ai-forecast','telegram.poll-gif','telegram.poll-stream','telegram.poll-pin',
+		'telegram.poll-unpin','telegram.match-result','telegram.event-finished','telegram.monthly-digest',
+		'telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed',
+		'telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone'
+	))`
+
+func (o *Outbox) discardUnavailableDestinations(ctx context.Context) error {
+	_, err := executor(ctx, o.pool).Exec(ctx, `
+		WITH expired_holds AS (
+			DELETE FROM outbox_recipient_hold WHERE until_at <= now()
+		), unavailable AS (`+unavailableOutboxRecipients+`)
+		UPDATE outbox_event o SET discarded_at=now()
+		FROM unavailable d WHERE `+pendingTelegramDelivery+` AND `+unavailableOutboxDelivery)
+	return err
+}
+
+const supersededMatchResult = "superseded match result"
 
 func (o *Outbox) MatchDelivery(ctx context.Context, chatID common.ChatID, matchID common.MatchID) ([]common.MatchDelivery, error) {
 	rows, err := executor(ctx, o.pool).Query(ctx, `
 		SELECT p.status, p.telegram_message_id IS NOT NULL, m.scheduled_at, p.closes_at,
-		       err.next_attempt, COALESCE(err.last_error, ''), err.last_error IS NOT NULL
+		       delivery.next_attempt, COALESCE(delivery.last_error, ''), delivery.last_error IS NOT NULL
 		FROM match_poll p
 		JOIN esport_match m ON m.id=p.match_id
+		LEFT JOIN outbox_recipient_hold h ON h.destination=p.chat_id::text AND h.until_at > now()
 		LEFT JOIN LATERAL (
 		  SELECT last_error,
-		         CASE WHEN published_at IS NULL AND discarded_at IS NULL AND attempts < $3 THEN next_attempt_at END AS next_attempt
+		         CASE WHEN discarded_at IS NULL AND attempts < $3
+		              THEN GREATEST(next_attempt_at, h.until_at) END AS next_attempt
 		  FROM outbox_event
 		  WHERE aggregate_type='MATCH_POLL' AND aggregate_id=p.id::text
 		    AND COALESCE(payload->>'chatId', payload->>'chat_id')=p.chat_id::text
-		    AND last_error IS NOT NULL AND COALESCE(payload->>'userId', payload->>'user_id') IS NULL
+		    AND published_at IS NULL AND COALESCE(payload->>'userId', payload->>'user_id') IS NULL
+		    AND (discarded_at IS NULL OR last_error IS DISTINCT FROM $4)
+		    AND (last_error IS NOT NULL OR (
+		      discarded_at IS NULL AND attempts < $3 AND GREATEST(next_attempt_at, h.until_at) > now()
+		    ))
 		  ORDER BY occurred_at DESC, id LIMIT 1
-		) err ON true
+		) delivery ON true
 		WHERE p.chat_id=$1 AND p.match_id=$2
-		ORDER BY p.closes_at DESC, p.id LIMIT 5`, chatID.Value, matchID.Value, common.OutboxMaxAttempts)
+		ORDER BY p.closes_at DESC, p.id LIMIT 5`, chatID.Value, matchID.Value, common.OutboxMaxAttempts, supersededMatchResult)
 	if err != nil {
 		return nil, err
 	}
@@ -183,4 +310,35 @@ func (o *Outbox) MatchDelivery(ctx context.Context, chatID common.ChatID, matchI
 		out = append(out, poll)
 	}
 	return out, rows.Err()
+}
+
+func (o *Outbox) ResultDeliveryPending(ctx context.Context, id uuid.UUID, occurredAt time.Time) (bool, error) {
+	var pending bool
+	err := executor(ctx, o.pool).QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM outbox_event WHERE id=$1 AND occurred_at=$2 AND published_at IS NULL AND discarded_at IS NULL
+	)`, id, occurredAt).Scan(&pending)
+	return pending, err
+}
+
+func (o *Outbox) DiscardPendingMatchResults(ctx context.Context, pollID common.PollID) (*common.MatchResultBaseline, error) {
+	var raw []byte
+	err := executor(ctx, o.pool).QueryRow(ctx, `
+		WITH discarded AS (
+			UPDATE outbox_event SET discarded_at=now(), last_error=$2
+			WHERE aggregate_type='MATCH_POLL' AND aggregate_id=$1 AND published_at IS NULL AND discarded_at IS NULL
+				AND (event_type='telegram.result-recap' OR (
+					event_type='telegram.match-result' AND payload ? 'baseline' AND NOT EXISTS (
+						SELECT 1 FROM telegram_delivery_receipt r WHERE r.delivery_key=outbox_event.id::text
+					)
+				))
+			RETURNING event_type, payload, occurred_at, id
+		)
+		SELECT (SELECT payload->'baseline' FROM discarded WHERE event_type='telegram.match-result'
+			ORDER BY occurred_at DESC, id DESC LIMIT 1)`, pollID.Value.String(), supersededMatchResult).Scan(&raw)
+	if err != nil || len(raw) == 0 {
+		return nil, err
+	}
+	var baseline *common.MatchResultBaseline
+	err = json.Unmarshal(raw, &baseline)
+	return baseline, err
 }

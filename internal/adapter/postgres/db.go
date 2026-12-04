@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -19,6 +20,7 @@ type dbtx interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults
 }
 
 type txKey struct{}
@@ -68,10 +70,23 @@ func RunInTx(ctx context.Context, pool *pgxpool.Pool, fn func(ctx context.Contex
 	if err != nil {
 		return err
 	}
-	txCtx := WithTx(ctx, tx)
-	if err := fn(txCtx); err != nil {
-		_ = tx.Rollback(ctx)
+	return runTransaction(ctx, tx, fn)
+}
+
+func runTransaction(ctx context.Context, tx pgx.Tx, fn func(context.Context) error) error {
+	committed := false
+	defer func() {
+		if committed {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		_ = tx.Rollback(cleanup)
+	}()
+	if err := fn(WithTx(ctx, tx)); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	err := tx.Commit(ctx)
+	committed = err == nil
+	return err
 }

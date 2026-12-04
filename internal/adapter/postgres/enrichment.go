@@ -345,11 +345,11 @@ func (r *EnrichmentRepository) State(ctx context.Context, provider enrichment.So
 	st.Provider = provider
 	var lastSuccess, lastError *time.Time
 	var lastErrText *string
-	channels, active, err := r.RankingChannels(ctx, provider)
+	channels, active, applied, err := r.RankingChannels(ctx, provider)
 	if err != nil {
 		return nil, err
 	}
-	st.Channels, st.ActiveChannel = channels, active
+	st.Channels, st.ActiveChannel, st.AppliedPublishedAt = channels, active, applied
 	err = executor(ctx, r.pool).QueryRow(ctx,
 		`SELECT last_success_at, last_error_at, last_error, consecutive_failures FROM provider_sync_state WHERE provider = $1`,
 		string(provider)).Scan(&lastSuccess, &lastError, &lastErrText, &st.ConsecutiveFailures)

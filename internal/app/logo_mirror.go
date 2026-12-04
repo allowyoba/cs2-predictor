@@ -241,22 +241,44 @@ func (m *LogoMirror) measureStored(ctx context.Context) {
 	}
 }
 
+func validateLogoRequest(req *http.Request) error {
+	if req.URL.Scheme != "https" || req.URL.Hostname() == "" || req.URL.User != nil {
+		return fmt.Errorf("crest requires a valid HTTPS URL without credentials")
+	}
+	return nil
+}
+
+func logoHTTPClient(base *http.Client) *http.Client {
+	client := *base
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := validateLogoRequest(req); err != nil {
+			return err
+		}
+		if base.CheckRedirect != nil {
+			return base.CheckRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("too many crest redirects")
+		}
+		return nil
+	}
+	return &client
+}
+
 // fetch performs exactly one request, and refuses anything that doesn't
 // look like the small image it asked for.
 //
 // Returns (nil, nil) when the far end says the picture hasn't changed —
 // the politest possible outcome, and the usual one for a revalidation.
 func (m *LogoMirror) fetch(ctx context.Context, need enrichment.TeamLogoNeed) (*enrichment.TeamLogo, error) {
-	if !strings.HasPrefix(need.SourceURL, "https://") {
-		// Only ever https, and only ever a URL a provider published. A
-		// plain-http crest isn't worth the downgrade.
-		return nil, fmt.Errorf("refusing non-https crest url")
-	}
 	ctx, cancel := context.WithTimeout(ctx, LogoMirrorTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, need.SourceURL, nil)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateLogoRequest(req); err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", LogoMirrorUserAgent)
@@ -270,7 +292,7 @@ func (m *LogoMirror) fetch(ctx context.Context, need enrichment.TeamLogoNeed) (*
 		req.Header.Set("If-Modified-Since", need.LastModified)
 	}
 
-	resp, err := m.Client.Do(req)
+	resp, err := logoHTTPClient(m.Client).Do(req)
 	if err != nil {
 		return nil, err
 	}

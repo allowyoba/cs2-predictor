@@ -8,7 +8,7 @@ import (
 )
 
 // DefaultInboundPerSecond/DefaultInboundBurst bound how often a single
-// Telegram user may trigger the bot to do any work at all — independent of
+// Telegram user may trigger interactive commands — independent of
 // rateLimiter, which paces this bot's own outbound Bot API calls.
 // InboundLimiter instead protects the bot (and the database behind it) from
 // one account mashing buttons or scripting a flood of commands: 2 actions
@@ -90,18 +90,14 @@ func (l *InboundLimiter) gcLocked(now time.Time) {
 	}
 }
 
-// updateActor names whose bucket an update counts against: a message
-// sender, a callback tapper, or a poll voter. ok is false for an update
-// with no attributable person (shouldn't happen for the three kinds this
-// bot subscribes to, but left explicit rather than assumed).
+// updateActor identifies interaction updates eligible for silent throttling.
+// Acknowledging a dropped poll answer would permanently lose the vote change.
 func updateActor(update Update) (userID int64, ok bool) {
 	switch {
 	case update.Message != nil && update.Message.From != nil:
 		return update.Message.From.ID, true
 	case update.CallbackQuery != nil:
 		return update.CallbackQuery.From.ID, true
-	case update.PollAnswer != nil:
-		return update.PollAnswer.User.ID, true
 	default:
 		return 0, false
 	}

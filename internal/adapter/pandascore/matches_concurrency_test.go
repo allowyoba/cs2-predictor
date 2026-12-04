@@ -2,6 +2,7 @@ package pandascore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/platform/common"
 )
 
 // TestMatches_BatchesAndMergesAcrossConcurrentRequests exercises the
@@ -90,13 +92,13 @@ func TestMatches_BatchesAndMergesAcrossConcurrentRequests(t *testing.T) {
 	}
 }
 
-// TestMatches_OneFailingBatchFailsTheWholeCall verifies a batch's HTTP error
-// surfaces as the overall Matches error (errgroup semantics), rather than
-// being silently dropped from the merged result.
-func TestMatches_OneFailingBatchFailsTheWholeCall(t *testing.T) {
+func TestMatchesReturnsCompletedBatchesAlongsideError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error":"boom"}`))
+		if r.URL.Query().Get("filter[serie_id]") == "1" {
+			http.Error(w, "failed batch", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":200,"status":"not_started","serie":{"id":2,"name":"S"}}]`))
 	}))
 	defer server.Close()
 
@@ -104,15 +106,41 @@ func TestMatches_OneFailingBatchFailsTheWholeCall(t *testing.T) {
 	config.BaseURL = server.URL
 	config.Token = "t"
 	config.EventBatchSize = 1
-	config.MaxConcurrency = 4
+	config.MaxConcurrency = 1
 	provider := NewProvider(config, server.Client())
 
 	events := []competition.Event{
-		{ExternalID: "1", Game: competition.GameCS2},
-		{ExternalID: "2", Game: competition.GameCS2},
-		{ExternalID: "3", Game: competition.GameCS2},
+		{ID: common.NewEventID(), ExternalID: "1", Game: competition.GameCS2},
+		{ID: common.NewEventID(), ExternalID: "2", Game: competition.GameCS2},
 	}
-	if _, err := provider.Matches(context.Background(), events); err == nil {
-		t.Fatal("expected an error when one batch's request fails")
+	matches, err := provider.Matches(context.Background(), events)
+	if err == nil || len(matches) != 1 || matches[0].ExternalID != "200" {
+		t.Fatalf("want surviving match and a batch error, got matches=%+v error=%v", matches, err)
+	}
+	partial, ok := errors.AsType[*competition.PartialMatchFetchError](err)
+	if !ok || len(partial.FailedEventIDs) != 1 || partial.FailedEventIDs[0] != events[0].ID {
+		t.Fatalf("expected only the failed event in partial error: %v", err)
+	}
+}
+
+func TestMatchesRetainsEarlierPagesAndRetriesIncompleteEvents(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "1" {
+			_, _ = w.Write([]byte(`[{"id":100,"status":"not_started","serie":{"id":1,"name":"S"}}]`))
+			return
+		}
+		http.Error(w, "failed page", http.StatusBadRequest)
+	}))
+	defer server.Close()
+	config := DefaultConfig()
+	config.BaseURL, config.Token, config.PageSize = server.URL, "t", 1
+	event := competition.Event{ID: common.NewEventID(), ExternalID: "1", Game: competition.GameCS2}
+	matches, err := NewProvider(config, server.Client()).Matches(context.Background(), []competition.Event{event})
+	if len(matches) != 1 || matches[0].ExternalID != "100" {
+		t.Fatalf("want match from first page, got %+v: %v", matches, err)
+	}
+	partial, ok := errors.AsType[*competition.PartialMatchFetchError](err)
+	if !ok || len(partial.FailedEventIDs) != 1 || partial.FailedEventIDs[0] != event.ID {
+		t.Fatalf("want event to be retried after incomplete pagination, got %v", err)
 	}
 }

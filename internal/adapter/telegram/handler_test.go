@@ -26,12 +26,12 @@ import (
 type fakeDedup struct{ claimed map[int64]bool }
 
 func newFakeDedup() *fakeDedup { return &fakeDedup{claimed: map[int64]bool{}} }
-func (d *fakeDedup) Begin(_ context.Context, id int64) (uuid.UUID, bool, error) {
+func (d *fakeDedup) Begin(_ context.Context, id int64, receivedAt *time.Time) (common.UpdateLease, error) {
 	if d.claimed[id] {
-		return uuid.Nil, true, nil
+		return common.UpdateLease{Completed: true}, nil
 	}
 	d.claimed[id] = true
-	return uuid.New(), false, nil
+	return common.UpdateLease{Token: uuid.New(), FirstReceivedAt: receivedAt}, nil
 }
 func (d *fakeDedup) Finish(_ context.Context, id int64, _ uuid.UUID, success bool) error {
 	if !success {
@@ -376,10 +376,10 @@ func (fakeScoring) MedalCounts(context.Context, common.ChatID) (map[common.UserI
 func (fakeScoring) AwardMedals(context.Context, common.ChatID, common.EventID, []scoring.UserStanding, time.Time) error {
 	return nil
 }
-func (fakeScoring) EventCompletionHash(context.Context, common.ChatID, common.EventID) (string, bool, error) {
-	return "", false, nil
+func (fakeScoring) EventCompletion(context.Context, common.ChatID, common.EventID) (scoring.EventCompletion, bool, error) {
+	return scoring.EventCompletion{}, false, nil
 }
-func (fakeScoring) MarkEventCompleted(context.Context, common.ChatID, common.EventID, string, time.Time) error {
+func (fakeScoring) MarkEventCompleted(context.Context, common.ChatID, common.EventID, scoring.EventCompletion, time.Time) error {
 	return nil
 }
 func (fakeScoring) LockEventCompletion(context.Context, common.ChatID, common.EventID) error {

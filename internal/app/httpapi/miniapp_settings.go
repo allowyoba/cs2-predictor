@@ -127,16 +127,31 @@ func settingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.No
 func readSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, userID common.UserID, locale common.LocaleCode) (settingsDTO, error) {
 	var body settingsDTO
 	body.Personal.Locale = string(locale)
-	if locale, err := store.UserLocale(ctx, userID); err == nil && locale != nil {
-		body.Personal.Locale = string(*locale)
+	savedLocale, err := store.UserLocale(ctx, userID)
+	if err != nil {
+		return settingsDTO{}, err
 	}
-	if zone, err := store.UserTimezone(ctx, userID); err == nil && zone != nil {
+	if savedLocale != nil {
+		body.Personal.Locale = string(*savedLocale)
+	}
+	zone, err := store.UserTimezone(ctx, userID)
+	if err != nil {
+		return settingsDTO{}, err
+	}
+	if zone != nil {
 		body.Personal.Timezone = *zone
 	}
-	if nickname, err := store.Nickname(ctx, userID); err == nil && nickname != nil {
+	nickname, err := store.Nickname(ctx, userID)
+	if err != nil {
+		return settingsDTO{}, err
+	}
+	if nickname != nil {
 		body.Personal.Nickname = *nickname
 	}
-	body.Personal.Notify = readSwitches(ctx, switches, common.ScopeUser, userID.Value, personalNotifyKinds())
+	body.Personal.Notify, err = readSwitches(ctx, switches, common.ScopeUser, userID.Value, personalNotifyKinds())
+	if err != nil {
+		return settingsDTO{}, err
+	}
 
 	chats, err := store.ManagedChats(ctx, userID)
 	if err != nil {
@@ -144,12 +159,16 @@ func readSettings(ctx context.Context, store MiniAppSettings, switches common.No
 	}
 	body.Chats = make([]chatSettingsDTO, 0, len(chats))
 	for _, settings := range chats {
-		body.Chats = append(body.Chats, chatSettingsView(ctx, switches, settings))
+		view, err := chatSettingsView(ctx, switches, settings)
+		if err != nil {
+			return settingsDTO{}, err
+		}
+		body.Chats = append(body.Chats, view)
 	}
 	return body, nil
 }
 
-func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, settings chat.Settings) chatSettingsDTO {
+func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, settings chat.Settings) (chatSettingsDTO, error) {
 	view := chatSettingsDTO{
 		OddsPolicy: prediction.DefaultOddsPolicy(),
 		ID:         settings.ChatID.Value, Title: settings.Title,
@@ -168,9 +187,11 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 		AIBenchmarkRanked:     settings.AIBenchmarkRanked,
 	}
 	if policies, ok := switches.(prediction.OddsPolicyStore); ok {
-		if p, err := policies.OddsPolicy(ctx, settings.ChatID); err == nil {
-			view.OddsPolicy = p
+		policy, err := policies.OddsPolicy(ctx, settings.ChatID)
+		if err != nil {
+			return chatSettingsDTO{}, err
 		}
+		view.OddsPolicy = policy
 	}
 	if !view.PointsMode.Valid() {
 		view.PointsMode = competition.PointsCurrent
@@ -184,15 +205,21 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 	if modes, ok := switches.(interface {
 		PollMediaMode(context.Context, common.ChatID) (string, error)
 	}); ok {
-		if mode, err := modes.PollMediaMode(ctx, settings.ChatID); err == nil {
-			view.PollMediaMode = mode
+		mode, err := modes.PollMediaMode(ctx, settings.ChatID)
+		if err != nil {
+			return chatSettingsDTO{}, err
 		}
+		view.PollMediaMode = mode
 	}
 
 	if previews, ok := switches.(interface {
 		PollPreviewMatch(context.Context, common.ChatID) (*common.MatchID, error)
 	}); ok {
-		if id, err := previews.PollPreviewMatch(ctx, settings.ChatID); err == nil && id != nil {
+		id, err := previews.PollPreviewMatch(ctx, settings.ChatID)
+		if err != nil {
+			return chatSettingsDTO{}, err
+		}
+		if id != nil {
 			view.PreviewMatchID = id.Value.String()
 		}
 	}
@@ -202,13 +229,17 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 			AutoSubscribe: settings.AutoSubscribesTo(game),
 		})
 	}
-	view.Notify = readSwitches(ctx, switches, common.ScopeChat, settings.ChatID.Value, chatNotifyKinds())
+	var err error
+	view.Notify, err = readSwitches(ctx, switches, common.ScopeChat, settings.ChatID.Value, chatNotifyKinds())
+	if err != nil {
+		return chatSettingsDTO{}, err
+	}
 	prefs := map[string]bool{}
 	for _, entry := range view.Notify {
 		prefs[entry.Kind] = entry.On
 	}
 	view.NotifyPreset = common.NotificationPresetName(prefs)
-	return view
+	return view, nil
 }
 
 func personalNotifyKinds() []string {
@@ -229,13 +260,15 @@ func chatNotifyKinds() []string {
 
 // readSwitches renders a switchboard scope in the catalogue's own order, so
 // the switches never swap places between two views of the same screen.
-func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope common.NotifyScope, subject int64, kinds []string) []switchDTO {
+func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope common.NotifyScope, subject int64, kinds []string) ([]switchDTO, error) {
 	out := make([]switchDTO, 0, len(kinds))
 	stored := map[string]bool{}
 	if switches != nil {
-		if found, err := switches.NotifySettings(ctx, scope, subject); err == nil {
-			stored = found
+		found, err := switches.NotifySettings(ctx, scope, subject)
+		if err != nil {
+			return nil, err
 		}
+		stored = found
 	}
 	for _, kind := range kinds {
 		on := stored[kind]
@@ -244,7 +277,7 @@ func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope 
 		}
 		out = append(out, switchDTO{Category: common.PreferenceCategory(scope, kind), Kind: kind, On: on})
 	}
-	return out
+	return out, nil
 }
 
 // personalPatch is the writable half of a person's own settings. Every
@@ -273,17 +306,27 @@ func patchSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches comm
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
-		if err := applyPersonalPatch(r.Context(), store, switches, user.ID, patch); err != nil {
-			if err == errInvalidSetting {
+		var body settingsDTO
+		update := func(ctx context.Context) error {
+			if err := applyPersonalPatch(ctx, store, switches, user.ID, patch); err != nil {
+				return err
+			}
+			var err error
+			body, err = readSettings(ctx, store, switches, user.ID, user.Locale)
+			return err
+		}
+		var err error
+		if deps.RunTx != nil {
+			err = deps.RunTx(r.Context(), update)
+		} else {
+			err = update(r.Context())
+		}
+		if err != nil {
+			if errors.Is(err, errInvalidSetting) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
 			miniAppError(w, deps.Log, "could not save the setting", err)
-			return
-		}
-		body, err := readSettings(r.Context(), store, switches, user.ID, user.Locale)
-		if err != nil {
-			miniAppError(w, deps.Log, "settings unavailable", err)
 			return
 		}
 		w.Header().Set("Content-Language", common.LocaleFrom(body.Personal.Locale).Language())
@@ -405,7 +448,8 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
-		if err := updateManagedChatSettings(r.Context(), store, switches, id, patch); err != nil {
+		view, err := updateManagedChatSettings(r.Context(), store, switches, id, patch)
+		if err != nil {
 			switch {
 			case errors.Is(err, errChatSettingsNotFound):
 				http.Error(w, "chat not found", http.StatusNotFound)
@@ -416,19 +460,15 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 			}
 			return
 		}
-		updated, err := store.Find(r.Context(), id)
-		if err != nil || updated == nil {
-			miniAppError(w, deps.Log, "settings unavailable", err)
-			return
-		}
-		writeJSON(w, chatSettingsView(r.Context(), switches, *updated))
+		writeJSON(w, view)
 	})
 }
 
 var errChatSettingsNotFound = errors.New("chat settings not found")
 
-func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, id common.ChatID, patch chatPatch) error {
-	update := func(txCtx context.Context) error {
+func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, id common.ChatID, patch chatPatch) (chatSettingsDTO, error) {
+	var view chatSettingsDTO
+	err := chat.WithSettingsTransaction(ctx, store, id, func(txCtx context.Context) error {
 		settings, err := store.Find(txCtx, id)
 		if err != nil {
 			return err
@@ -436,9 +476,20 @@ func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switc
 		if settings == nil {
 			return errChatSettingsNotFound
 		}
-		return applyChatPatch(txCtx, store, switches, *settings, patch)
-	}
-	return chat.WithSettingsTransaction(ctx, store, id, update)
+		if err := applyChatPatch(txCtx, store, switches, *settings, patch); err != nil {
+			return err
+		}
+		updated, err := store.Find(txCtx, id)
+		if err != nil {
+			return err
+		}
+		if updated == nil {
+			return errChatSettingsNotFound
+		}
+		view, err = chatSettingsView(txCtx, switches, *updated)
+		return err
+	})
+	return view, err
 }
 
 //nolint:gocyclo // a patch of N independent optional fields is N independent branches; splitting it would only move the same count into helpers that each read worse

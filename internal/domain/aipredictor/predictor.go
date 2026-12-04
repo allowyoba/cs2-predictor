@@ -15,6 +15,8 @@ import (
 var ErrStale = errors.New("match changed before AI forecast was saved")
 
 var ErrIncompleteResponse = errors.New("incomplete model response")
+var ErrProviderRejected = errors.New("AI provider refused the request")
+var ErrInvalidAnswer = errors.New("invalid model answer")
 
 const Model = "nvidia/nemotron-3.5-super-vl:free"
 const Profile = "prematch-v3"
@@ -23,6 +25,7 @@ type Candidate struct{ MatchID common.MatchID }
 type Input struct {
 	Profile       string                   `json:"profile"`
 	ObservedAt    time.Time                `json:"observed_at"`
+	AttemptedAt   time.Time                `json:"-"`
 	Match         competition.Match        `json:"match"`
 	Event         competition.Event        `json:"event"`
 	Allowed       []competition.MatchScore `json:"allowed_scores"`

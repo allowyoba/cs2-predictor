@@ -35,6 +35,14 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if provider, ok := s.Provider.(interface{ Prepare(context.Context) error }); ok && len(candidates) > 0 {
+		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := provider.Prepare(checkCtx)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
 	var tasks errgroup.Group
 	tasks.SetLimit(3)
 	for _, candidate := range candidates {
@@ -80,7 +88,16 @@ func (s *AIPredictor) requestPrediction(ctx context.Context, in aipredictor.Inpu
 	id := in.Match.ID
 	now := s.Clock.Now()
 	match := in.Match
-	ok, err := s.Store.BeginAttempt(ctx, id, now)
+	in.AttemptedAt = now
+	var ok bool
+	var err error
+	if store, supportsSnapshot := s.Store.(interface {
+		BeginAttemptForMatch(context.Context, competition.Match, time.Time) (bool, error)
+	}); supportsSnapshot {
+		ok, err = store.BeginAttemptForMatch(ctx, match, now)
+	} else {
+		ok, err = s.Store.BeginAttempt(ctx, id, now)
+	}
 	if err != nil || !ok {
 		return err
 	}
@@ -96,33 +113,45 @@ func (s *AIPredictor) requestPrediction(ctx context.Context, in aipredictor.Inpu
 			code = "timeout"
 		case errors.Is(err, aipredictor.ErrIncompleteResponse):
 			code = "incomplete_response"
+		case errors.Is(err, aipredictor.ErrProviderRejected):
+			code = "provider_rejected"
+		case errors.Is(err, aipredictor.ErrInvalidAnswer):
+			code = "invalid_answer"
 		}
-		s.finish(ctx, id, "FAILED", code)
+		s.finish(ctx, id, now, "FAILED", code)
 		return err
 	}
 	if err := answer.Validate(in); err != nil {
-		s.finish(ctx, id, "FAILED", "invalid_answer")
+		s.finish(ctx, id, now, "FAILED", "invalid_answer")
 		return err
 	}
-	err = s.Store.Save(ctx, in, answer, s.Clock.Now())
+	// Keep a completed response when the scheduler stops between prediction and persistence.
+	writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	err = s.Store.Save(writeCtx, in, answer, s.Clock.Now())
+	cancelWrite()
 	if errors.Is(err, aipredictor.ErrStale) {
-		s.finish(ctx, id, "STALE", "match_changed")
+		s.finish(ctx, id, now, "STALE", "match_changed")
 	} else if err != nil {
-		s.finish(ctx, id, "FAILED", "save_error")
+		s.finish(ctx, id, now, "FAILED", "save_error")
 	}
 	return err
 }
 
-func (s *AIPredictor) finish(ctx context.Context, id common.MatchID, status, code string) {
-	store, ok := s.Store.(interface {
-		FinishAttempt(context.Context, common.MatchID, string, string, time.Time) error
-	})
-	if !ok {
-		return
-	}
+func (s *AIPredictor) finish(ctx context.Context, id common.MatchID, startedAt time.Time, status, code string) {
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	if err := store.FinishAttempt(writeCtx, id, status, code, s.Clock.Now()); err != nil {
+	finishedAt := s.Clock.Now()
+	var err error
+	if store, ok := s.Store.(interface {
+		FinishAttemptForStart(context.Context, common.MatchID, time.Time, string, string, time.Time) error
+	}); ok {
+		err = store.FinishAttemptForStart(writeCtx, id, startedAt, status, code, finishedAt)
+	} else if store, ok := s.Store.(interface {
+		FinishAttempt(context.Context, common.MatchID, string, string, time.Time) error
+	}); ok {
+		err = store.FinishAttempt(writeCtx, id, status, code, finishedAt)
+	}
+	if err != nil {
 		s.Log.Warn("AI attempt state unavailable", "matchId", id.Value, "error", err)
 	}
 }
