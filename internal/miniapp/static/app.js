@@ -1997,6 +1997,7 @@
     const root = document.querySelector('#scheduleList');
     const revision = (loadVersions.get('schedule') || 0) + 1;
     loadVersions.set('schedule', revision);
+    root.replaceChildren(emptyLine(t('ui.loading')));
     try {
       const body = await fetchJSON('/api/miniapp/v1/me/schedule' + scopeQuery(), { signed: true, requestKey: 'schedule' });
       if (revision !== loadVersions.get('schedule')) return;
@@ -2116,6 +2117,7 @@
   async function refresh() {
     const revision = ++refreshRevision;
     cancelRequest('schedule-export');
+    document.querySelector('#scheduleList')?.replaceChildren(emptyLine(t('ui.loading')));
     for (const [key, version] of loadVersions) {
       if (key === 'settings') continue;
       loadVersions.set(key, version + 1);
