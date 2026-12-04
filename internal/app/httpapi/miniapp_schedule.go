@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -117,6 +119,7 @@ func scheduleCalendar(items []scoring.ScheduledPrediction, now time.Time) string
 		line("BEGIN:VEVENT")
 		line("UID:" + item.MatchID.Value.String() + "@cs2predictor")
 		line("DTSTAMP:" + now.UTC().Format(date))
+		line("SEQUENCE:" + strconv.FormatInt(max(0, min(item.Version, math.MaxInt32)), 10))
 		line("DTSTART:" + item.StartsAt.UTC().Format(date))
 		line("SUMMARY:" + escape.Replace(item.First+" vs "+item.Second))
 		line("DESCRIPTION:" + escape.Replace(item.Event))
