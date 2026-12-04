@@ -30,7 +30,7 @@ func (r *CompetitionRepository) ClaimPendingSettlements(ctx context.Context, lim
 			WHERE retry_at <= now() ORDER BY retry_at, match_id LIMIT $1
 			FOR UPDATE SKIP LOCKED
 		)
-		UPDATE pending_match_settlement p SET retry_at=now()+interval '1 minute'
+		UPDATE pending_match_settlement p SET retry_at=now()+interval '1 minute', generation=p.generation+1
 		FROM due WHERE p.match_id=due.match_id RETURNING p.match_id, p.generation`, limit)
 	if err != nil {
 		return nil, err
