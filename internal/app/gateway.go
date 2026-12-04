@@ -97,6 +97,8 @@ func (e *ErrProvidersUnavailable) Error() string {
 	return fmt.Sprintf("all competition providers failed for %s: %v", e.Operation, e.Errors)
 }
 
+func (e *ErrProvidersUnavailable) Unwrap() []error { return e.Errors }
+
 // NewCompetitionProviderGateway validates that every provider named in
 // config.Order is present in providers and that there are no duplicate
 // provider names.
@@ -126,7 +128,7 @@ func NewCompetitionProviderGateway(providers []competition.DataProvider, config 
 }
 
 func (g *CompetitionProviderGateway) UpcomingEvents(ctx context.Context) ([]competition.Event, error) {
-	return execute(g, "events", "", func(p competition.DataProvider) ([]competition.Event, error) {
+	return execute(ctx, g, "events", "", func(p competition.DataProvider) ([]competition.Event, error) {
 		return p.UpcomingEvents(ctx)
 	})
 }
@@ -160,7 +162,7 @@ func (g *CompetitionProviderGateway) Matches(ctx context.Context, events []compe
 	someFetched := false
 	for _, preferred := range order {
 		group := byProvider[preferred]
-		matches, err := execute(g, "matches", preferred, func(p competition.DataProvider) ([]competition.Match, error) {
+		matches, err := execute(ctx, g, "matches", preferred, func(p competition.DataProvider) ([]competition.Match, error) {
 			return p.Matches(ctx, group)
 		})
 		all = append(all, matches...)
@@ -212,11 +214,15 @@ func (g *CompetitionProviderGateway) orderedProviders(preferred string) []compet
 	return out
 }
 
-func execute[T any](g *CompetitionProviderGateway, operation, preferred string, call func(competition.DataProvider) ([]T, error)) ([]T, error) {
+func execute[T any](ctx context.Context, g *CompetitionProviderGateway, operation, preferred string, call func(competition.DataProvider) ([]T, error)) ([]T, error) {
 	var partial []T
 	var partialErr error
 	var errs []error
 	for _, provider := range g.orderedProviders(preferred) {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			break
+		}
 		name := provider.ProviderName()
 		if until, open := g.circuitOpen(name); open {
 			g.record(name, operation, "circuit_open", 0)
@@ -234,6 +240,14 @@ func execute[T any](g *CompetitionProviderGateway, operation, preferred string, 
 		}
 		_, partialBatch := errors.AsType[*competition.PartialMatchFetchError](err)
 		hasPartial := partialBatch || len(result) > 0
+		if canceled := ctx.Err(); canceled != nil {
+			if hasPartial && partialErr == nil {
+				partial, partialErr = result, err
+			}
+			g.record(name, operation, "canceled", duration)
+			errs = append(errs, errors.Join(err, canceled))
+			break
+		}
 		quotaExhausted := errors.Is(err, competition.ErrProviderQuota)
 		if hasPartial {
 			if partialErr == nil {
