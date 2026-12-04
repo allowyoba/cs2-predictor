@@ -81,7 +81,7 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 	}
 	checkSchedule := func(want int) {
 		t.Helper()
-		scheduled, err := pg.NewScoringRepository(pool).SubscriptionSchedule(ctx, cid, competition.GameCS2, now.Add(-time.Hour))
+		scheduled, err := pg.NewScoringRepository(pool).SubscriptionSchedule(ctx, cid, competition.GameCS2, now.Add(-time.Hour), 100)
 		if err != nil || len(scheduled) != want || (want > 0 && scheduled[0].MatchID != match.ID) {
 			t.Fatalf("want %d followed matches in schedule, got %+v: %v", want, scheduled, err)
 		}

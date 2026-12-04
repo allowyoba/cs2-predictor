@@ -14,8 +14,13 @@ import (
 )
 
 type personalScheduleReader interface {
-	SubscriptionSchedule(context.Context, common.ChatID, competition.GameCode, time.Time) ([]scoring.ScheduledPrediction, error)
+	SubscriptionSchedule(context.Context, common.ChatID, competition.GameCode, time.Time, int) ([]scoring.ScheduledPrediction, error)
 }
+
+const (
+	schedulePreviewLimit = 100
+	scheduleExportLimit  = 1000
+)
 
 type scheduleEntryDTO struct {
 	Game     string    `json:"game"`
@@ -25,6 +30,11 @@ type scheduleEntryDTO struct {
 	StartsAt time.Time `json:"starts_at"`
 	Status   string    `json:"status"`
 	PollURL  string    `json:"poll_url,omitempty"`
+}
+
+type scheduleDTO struct {
+	Entries   []scheduleEntryDTO `json:"entries"`
+	Truncated bool               `json:"truncated"`
 }
 
 type scheduleMembership interface {
@@ -58,17 +68,28 @@ func scheduleHandler(deps MiniAppDeps, authz MiniAppAuthorizer) http.Handler {
 			return
 		}
 		now := deps.Clock.Now()
-		items, err := reader.SubscriptionSchedule(r.Context(), *chatID, selected.Game, now)
+		export := r.PathValue("format") == "ics"
+		limit := schedulePreviewLimit
+		if export {
+			limit = scheduleExportLimit
+		}
+		items, err := reader.SubscriptionSchedule(r.Context(), *chatID, selected.Game, now, limit+1)
 		if err != nil {
 			miniAppError(w, deps.Log, "schedule unavailable", err)
 			return
 		}
-		if r.PathValue("format") == "ics" {
+		truncated := len(items) > limit
+		if export {
+			if truncated {
+				http.Error(w, "calendar is too large; select a game", http.StatusUnprocessableEntity)
+				return
+			}
 			w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
 			w.Header().Set("Content-Disposition", `attachment; filename="cs2-predictor.ics"`)
 			_, _ = w.Write([]byte(scheduleCalendar(items, now)))
 			return
 		}
+		items = items[:min(len(items), limit)]
 		entries := make([]scheduleEntryDTO, 0, len(items))
 		for _, item := range items {
 			entries = append(entries, scheduleEntryDTO{
@@ -76,9 +97,7 @@ func scheduleHandler(deps MiniAppDeps, authz MiniAppAuthorizer) http.Handler {
 				StartsAt: item.StartsAt, Status: string(item.Status), PollURL: common.TelegramMessageURL(chatID.Value, item.MessageID, item.TopicID),
 			})
 		}
-		writeJSON(w, struct {
-			Entries []scheduleEntryDTO `json:"entries"`
-		}{entries})
+		writeJSON(w, scheduleDTO{Entries: entries, Truncated: truncated})
 	})
 }
 

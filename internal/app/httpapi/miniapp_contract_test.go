@@ -212,6 +212,10 @@ func TestMiniappContract_ThePageOnlyReadsFieldsTheAPIEmits(t *testing.T) {
 		emitted[key] = true
 	}
 
+	for key := range jsonKeys(t, scheduleDTO{Entries: []scheduleEntryDTO{{StartsAt: startsAt, PollURL: "u"}}, Truncated: true}) {
+		emitted[key] = true
+	}
+
 	// Access is the one payload the page reads before it has anything else.
 	for key := range jsonKeys(t, accessDTO{Status: "PENDING", Operator: false}) {
 		emitted[key] = true
