@@ -17,7 +17,13 @@ func (s *ResultSettlementService) enrichAIResult(ctx context.Context, poll predi
 	if !ok {
 		return nil
 	}
-	forecast, err := reader.AIForecast(ctx, poll.ID)
+	readForecast := reader.AIForecast
+	if aligned, ok := s.scoringRepo.(interface {
+		AIForecastForPollOrder(context.Context, common.PollID) (*common.AIForecast, error)
+	}); ok {
+		readForecast = aligned.AIForecastForPollOrder
+	}
+	forecast, err := readForecast(ctx, poll.ID)
 	if err != nil {
 		return err
 	}
