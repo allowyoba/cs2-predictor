@@ -269,6 +269,40 @@ func TestMiniappSettings_RefusesValuesItDoesNotUnderstand(t *testing.T) {
 	}
 }
 
+func TestPersonalSettingsPatchRollsBackOnFailure(t *testing.T) {
+	store := newStubSettings()
+	deps := grantedDeps()
+	deps.RunTx = func(ctx context.Context, write func(context.Context) error) error {
+		before := *store
+		err := write(ctx)
+		if err != nil {
+			*store = before
+		}
+		return err
+	}
+	handler := patchSettingsHandler(deps, store, nil)
+	initData := signInitData(t, `{"id":42,"first_name":"Tester"}`, time.Now())
+	for _, tc := range []struct {
+		name    string
+		zone    string
+		readErr error
+		status  int
+	}{
+		{name: "invalid timezone", zone: "Invalid/Zone", status: http.StatusBadRequest},
+		{name: "readback failure", zone: "UTC", readErr: errors.New("read failed"), status: http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store.zoneErr = tc.readErr
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/me/settings",
+				initData, map[string]any{"locale": "EN", "timezone": tc.zone}))
+			if rec.Code != tc.status || store.locale != nil || store.zone != nil {
+				t.Fatalf("status=%d, locale=%v, zone=%v, response=%s", rec.Code, store.locale, store.zone, rec.Body)
+			}
+		})
+	}
+}
+
 type fakeSwitchboard struct {
 	set     map[string]bool
 	readErr error

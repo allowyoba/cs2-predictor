@@ -298,17 +298,27 @@ func patchSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches comm
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
-		if err := applyPersonalPatch(r.Context(), store, switches, user.ID, patch); err != nil {
-			if err == errInvalidSetting {
+		var body settingsDTO
+		update := func(ctx context.Context) error {
+			if err := applyPersonalPatch(ctx, store, switches, user.ID, patch); err != nil {
+				return err
+			}
+			var err error
+			body, err = readSettings(ctx, store, switches, user.ID, user.Locale)
+			return err
+		}
+		var err error
+		if deps.RunTx != nil {
+			err = deps.RunTx(r.Context(), update)
+		} else {
+			err = update(r.Context())
+		}
+		if err != nil {
+			if errors.Is(err, errInvalidSetting) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
 			miniAppError(w, deps.Log, "could not save the setting", err)
-			return
-		}
-		body, err := readSettings(r.Context(), store, switches, user.ID, user.Locale)
-		if err != nil {
-			miniAppError(w, deps.Log, "settings unavailable", err)
 			return
 		}
 		w.Header().Set("Content-Language", common.LocaleFrom(body.Personal.Locale).Language())
