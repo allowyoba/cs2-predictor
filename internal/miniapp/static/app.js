@@ -2122,7 +2122,9 @@
   async function refresh() {
     const revision = ++refreshRevision;
     cancelRequest('schedule-export');
-    document.querySelector('#scheduleList')?.replaceChildren(emptyLine(t('ui.loading')));
+    for (const selector of ['#scheduleList', '#historyFeed']) {
+      document.querySelector(selector)?.replaceChildren(emptyLine(t('ui.loading')));
+    }
     for (const [key, version] of loadVersions) {
       if (key === 'settings') continue;
       loadVersions.set(key, version + 1);
