@@ -1761,7 +1761,11 @@ func TestCompetitionRepository_PlayableMatchesKeepTheOnesInPlay(t *testing.T) {
 		Status: competition.MatchRunning, Format: format, ScheduledAt: &started, ActualStartedAt: &started}
 	finished := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "m-done",
 		Status: competition.MatchFinished, Format: format, ScheduledAt: &started, ActualStartedAt: &started}
-	for _, m := range []competition.Match{upcoming, running, finished} {
+	rescheduled := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "m-rescheduled",
+		Status: competition.MatchPostponed, Format: format, ScheduledAt: &soon}
+	undated := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "m-undated",
+		Status: competition.MatchPostponed, Format: format}
+	for _, m := range []competition.Match{upcoming, running, finished, rescheduled, undated} {
 		if _, err := catalog.SaveMatch(ctx, m); err != nil {
 			t.Fatal(err)
 		}
@@ -1775,8 +1779,8 @@ func TestCompetitionRepository_PlayableMatchesKeepTheOnesInPlay(t *testing.T) {
 	for _, m := range playable {
 		seen[m.ID] = true
 	}
-	if !seen[upcoming.ID] || !seen[running.ID] {
-		t.Fatalf("expected the upcoming and the running match, got %+v", playable)
+	if !seen[upcoming.ID] || !seen[running.ID] || !seen[rescheduled.ID] || seen[undated.ID] {
+		t.Fatalf("expected upcoming, running and rescheduled matches, got %+v", playable)
 	}
 	if seen[finished.ID] {
 		t.Fatal("a finished match is history, not something still on")

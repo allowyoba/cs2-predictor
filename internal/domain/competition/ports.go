@@ -67,8 +67,8 @@ type Catalog interface {
 	// several events in a single round trip, for the same N+1-avoidance
 	// reason as FindEvents.
 	FindUnstartedMatchesForEvents(ctx context.Context, eventIDs []common.EventID) ([]Match, error)
-	// FindPlayableMatchesForEvents is the same batch widened by one status:
-	// matches already under way as well as ones still to come.
+	// FindPlayableMatchesForEvents includes matches under way and postponed
+	// matches with a future start time.
 	//
 	// A match doesn't stop existing when it kicks off. It is at its most
 	// interesting between the poll closing and the result landing, and a
