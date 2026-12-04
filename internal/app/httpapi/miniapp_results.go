@@ -104,7 +104,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 			}
 		}
 		if previous, ok := previousPeriod(period); ok {
-			if prevStats, err := readResultsStats(r.Context(), deps.Stats, user.ID, selected.period(previous), false); err == nil && prevStats != nil && prevStats.Predictions > 0 {
+			if prevStats, err := readUserStatsSummary(r.Context(), deps.Stats, user.ID, selected.period(previous)); err == nil && prevStats != nil && prevStats.Predictions > 0 {
 				summary := summaryDTO{
 					Predictions: prevStats.Predictions, Correct: prevStats.CorrectPredictions,
 					Exact: prevStats.ExactPredictions, Accuracy: prevStats.AccuracyPercent(),
@@ -139,7 +139,7 @@ func readCurrentResultsStats(ctx context.Context, stats scoring.PersonalReposito
 	if reader, ok := stats.(interface {
 		UserAIComparisonsByChat(context.Context, common.UserID, scoring.StatsPeriod) (common.AIComparisonsByChat, error)
 	}); ok {
-		summary, err := readResultsStats(ctx, stats, userID, period, false)
+		summary, err := readUserStatsSummary(ctx, stats, userID, period)
 		if err != nil || summary == nil {
 			return summary, nil, err
 		}
@@ -147,20 +147,20 @@ func readCurrentResultsStats(ctx context.Context, stats scoring.PersonalReposito
 		summary.AI = comparisons.Total()
 		return summary, comparisons, err
 	}
-	summary, err := readResultsStats(ctx, stats, userID, period, true)
+	summary, err := readResultsStats(ctx, stats, userID, period)
 	return summary, nil, err
 }
 
-func readResultsStats(ctx context.Context, stats scoring.PersonalRepository, userID common.UserID, period scoring.StatsPeriod, current bool) (*scoring.UserStanding, error) {
+func readResultsStats(ctx context.Context, stats scoring.PersonalRepository, userID common.UserID, period scoring.StatsPeriod) (*scoring.UserStanding, error) {
 	reader, ok := stats.(interface {
-		UserStatsSummary(context.Context, common.UserID, scoring.StatsPeriod) (*scoring.UserStanding, error)
+		userStatsSummaryReader
 		UserAIComparison(context.Context, common.UserID, scoring.StatsPeriod) (*common.AIComparison, error)
 	})
 	if !ok {
 		return stats.UserStats(ctx, userID, period)
 	}
 	summary, err := reader.UserStatsSummary(ctx, userID, period)
-	if err != nil || summary == nil || !current {
+	if err != nil || summary == nil {
 		return summary, err
 	}
 	summary.AI, err = reader.UserAIComparison(ctx, userID, period)

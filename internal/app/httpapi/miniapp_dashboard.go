@@ -236,7 +236,7 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 			miniAppError(w, deps.Log, "prediction history unavailable", err)
 			return
 		}
-		overall, err := deps.Stats.UserStats(r.Context(), user.ID, selected.period(scoring.AllTime()))
+		overall, err := readUserStatsSummary(r.Context(), deps.Stats, user.ID, selected.period(scoring.AllTime()))
 		if err != nil {
 			miniAppError(w, deps.Log, "statistics unavailable", err)
 			return
@@ -294,6 +294,17 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		}
 		writeJSON(w, body)
 	})
+}
+
+type userStatsSummaryReader interface {
+	UserStatsSummary(context.Context, common.UserID, scoring.StatsPeriod) (*scoring.UserStanding, error)
+}
+
+func readUserStatsSummary(ctx context.Context, stats scoring.PersonalRepository, userID common.UserID, period scoring.StatsPeriod) (*scoring.UserStanding, error) {
+	if reader, ok := stats.(userStatsSummaryReader); ok {
+		return reader.UserStatsSummary(ctx, userID, period)
+	}
+	return stats.UserStats(ctx, userID, period)
 }
 
 func loadDashboardPredictions(ctx context.Context, stats MiniAppStats, userID common.UserID, selected scope) (rail, scoped []scoring.UserPrediction, err error) {
