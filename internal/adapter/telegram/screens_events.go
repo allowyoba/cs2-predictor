@@ -890,7 +890,11 @@ func upcomingWidgetView(upcoming []upcomingMatch, settings chat.Settings, title 
 		if item.match.SecondTeam != nil {
 			second = item.match.SecondTeam.Name
 		}
-		rowsForWidget = append(rowsForWidget, widget.Row{Name: first + " — " + second, Note: item.when.Format("02.01 15:04") + " · " + item.match.Format.Label(), Link: upcomingWidgetLink(item, settings)})
+		note := item.when.Format("02.01 15:04") + " · " + item.match.Format.Label()
+		if item.match.Status == competition.MatchRunning || item.match.Status == competition.MatchPostponed {
+			note = matchStatusIcon(item.match.Status) + " " + note
+		}
+		rowsForWidget = append(rowsForWidget, widget.Row{Name: first + " — " + second, Note: note, Link: upcomingWidgetLink(item, settings)})
 	}
 	return widget.View{Kind: "upcoming", Title: stripHTML(title), Locale: string(settings.Locale), Period: scoring.AllTime(), Panels: []widget.Panel{{Title: stripHTML(title), Rows: rowsForWidget}}}
 }
