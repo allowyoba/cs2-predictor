@@ -207,7 +207,10 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 		d.recordExhausted(message)
 		return nil
 	}
-	if err := d.Outbox.Published(ctx, message.ID, message.OccurredAt); err != nil {
+	// A completed send still needs acknowledgment during shutdown.
+	ackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if err := d.Outbox.Published(ackCtx, message.ID, message.OccurredAt); err != nil {
 		d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
 		d.Log.Error("failed to mark outbox message published", "eventId", message.ID, "error", err)
 		return nil
