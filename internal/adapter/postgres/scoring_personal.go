@@ -352,21 +352,37 @@ func (r *ScoringRepository) UserBetsPage(ctx context.Context, userID common.User
 	if limit <= 0 {
 		return nil, nil, nil
 	}
-	// Rank only the keys, then load the display details for the selected groups.
+	// Carry the selected keys and scores forward so display joins only hydrate the page.
 	query := `WITH page AS MATERIALIZED (
-		SELECT poll_id, page_rank FROM (
-			SELECT v.poll_id, dense_rank() OVER (
-				ORDER BY COALESCE(m.actual_started_at,m.scheduled_at,m.created_at) DESC, m.id DESC, (` + userBetFirstScore + `) DESC, (` + userBetSecondScore + `) DESC
-			) AS page_rank` + userBetBase + userBetFilters
+		SELECT * FROM (
+			SELECT v.poll_id, p.chat_id, m.id AS match_id, m.event_id, g.code AS game_code,
+				COALESCE(m.actual_started_at,m.scheduled_at,m.created_at) AS played_at,
+				mt1.team_id AS first_team_id, mt2.team_id AS second_team_id,
+				` + userBetFirstScore + ` AS predicted_first, ` + userBetSecondScore + ` AS predicted_second,
+				m.first_score, m.second_score,
+				dense_rank() OVER (
+					ORDER BY COALESCE(m.actual_started_at,m.scheduled_at,m.created_at) DESC, m.id DESC,
+						(` + userBetFirstScore + `) DESC, (` + userBetSecondScore + `) DESC
+				) AS page_rank` + userBetBase + userBetFilters
 	args := []any{userID.Value, chatValue(chatID), limit + 1, string(game), result}
 	if after != nil {
 		query += ` AND (` + userBetPageKey + `) < ($6,$7,$8,$9)`
 		args = append(args, after.PlayedAt, after.MatchID.Value, after.PredictedScore.First, after.PredictedScore.Second)
 	}
 	query += `) ranked WHERE page_rank <= $3
-	)` + userBetColumns + `, page.page_rank` + userBetBase +
-		` JOIN page ON page.poll_id=v.poll_id` + userBetDetails +
-		` WHERE v.user_id=$1 ORDER BY page.page_rank, c.id`
+	)
+	SELECT page.match_id, page.played_at, c.id, c.title, COALESCE(t1.name,''), COALESCE(t2.name,''),
+		page.predicted_first, page.predicted_second, page.first_score, page.second_score, COALESCE(a.points,0),
+		page.game_code, e.id, e.name, COALESCE(e.tier,''), COALESCE(a.kind,''), COALESCE(ms.revision > 1,false),
+		page.page_rank
+	FROM page
+	JOIN telegram_chat c ON c.id=page.chat_id
+	JOIN tournament_event e ON e.id=page.event_id
+	LEFT JOIN team t1 ON t1.id=page.first_team_id
+	LEFT JOIN team t2 ON t2.id=page.second_team_id
+	LEFT JOIN score_award a ON a.poll_id=page.poll_id AND a.user_id=$1
+	LEFT JOIN match_settlement ms ON ms.poll_id=page.poll_id
+	ORDER BY page.page_rank, c.id`
 	rows, err := executor(ctx, r.pool).Query(ctx, query, args...)
 	if err != nil {
 		return nil, nil, err
