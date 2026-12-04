@@ -331,8 +331,23 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err := catalog.QueueMatchSettlement(ctx, match.ID, false); err != nil {
 			t.Fatal(err)
 		}
-		if ids, err := catalog.ClaimPendingSettlements(ctx, 1); err != nil || len(ids) != 1 || ids[0].MatchID != match.ID {
-			t.Fatalf("poll requiring a recount was not queued: %v, %v", ids, err)
+		reclaimed, err := catalog.ClaimPendingSettlements(ctx, 1)
+		if err != nil || len(reclaimed) != 1 || reclaimed[0].MatchID != match.ID {
+			t.Fatalf("poll requiring a recount was not queued: %v, %v", reclaimed, err)
+		}
+		if _, err := pool.Exec(ctx, "UPDATE pending_match_settlement SET retry_at=now() WHERE match_id=$1", match.ID.Value); err != nil {
+			t.Fatal(err)
+		}
+		active, err := catalog.ClaimPendingSettlements(ctx, 1)
+		if err != nil || len(active) != 1 {
+			t.Fatalf("could not reclaim expired task: %v, %v", active, err)
+		}
+		if err := catalog.ClearPendingSettlement(ctx, reclaimed[0]); err != nil {
+			t.Fatal(err)
+		}
+		var currentGeneration int64
+		if err := pool.QueryRow(ctx, "SELECT generation FROM pending_match_settlement WHERE match_id=$1", match.ID.Value).Scan(&currentGeneration); err != nil || currentGeneration != active[0].Generation {
+			t.Fatalf("expired claim removed or changed active generation: %d, %v", currentGeneration, err)
 		}
 	}
 
