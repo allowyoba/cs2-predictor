@@ -133,7 +133,13 @@ func (r *RetentionRepository) DeleteUnusedMedia(ctx context.Context) error {
 	if err := NewRenderedCards(r.pool).DeleteUnused(ctx); err != nil {
 		return err
 	}
-	_, err := executor(ctx, r.pool).Exec(ctx, `DELETE FROM telegram_media_file WHERE last_used_at<now()-interval '90 days'; DELETE FROM telegram_delivery_receipt WHERE created_at<now()-interval '90 days'`)
+	_, err := executor(ctx, r.pool).Exec(ctx, `DELETE FROM telegram_media_file WHERE last_used_at<now()-interval '90 days'; DELETE FROM telegram_delivery_receipt r WHERE r.created_at<now()-interval '90 days'
+		AND NOT EXISTS (
+			SELECT 1 FROM outbox_event o
+			WHERE o.published_at IS NULL AND o.discarded_at IS NULL
+				AND o.aggregate_type='MATCH_POLL' AND o.event_type='telegram.match-result'
+				AND o.id::text=r.delivery_key
+		)`)
 	return err
 }
 

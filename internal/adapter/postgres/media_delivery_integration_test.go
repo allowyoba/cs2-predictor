@@ -110,3 +110,30 @@ func TestNormalizedMediaSettingsAndChannelState(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRetentionKeepsReceiptsForReplayableResults(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	if _, err := pool.Exec(ctx, `
+		WITH events AS (
+			INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,published_at,attempts)
+			VALUES ('00000000-0000-0000-0000-000000000001','MATCH_POLL','1','telegram.match-result','{}',now(),NULL,$1),
+			       ('00000000-0000-0000-0000-000000000002','MATCH_POLL','2','telegram.match-result','{}',now(),now(),0)
+			RETURNING id
+		)
+		INSERT INTO telegram_delivery_receipt(delivery_key,response,created_at)
+		SELECT id::text,'{}'::jsonb,now()-interval '91 days' FROM events
+		UNION ALL SELECT 'orphan','{}',now()-interval '91 days'`, common.OutboxMaxAttempts); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.NewRetentionRepository(pool).DeleteUnusedMedia(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	var key string
+	if err := pool.QueryRow(ctx, "SELECT count(*), coalesce(min(delivery_key),'') FROM telegram_delivery_receipt").Scan(&count, &key); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || key != "00000000-0000-0000-0000-000000000001" {
+		t.Fatalf("remaining receipts: count=%d, first key=%q", count, key)
+	}
+}
