@@ -276,7 +276,7 @@ func (s *RankingSync) RefreshFromCache(ctx context.Context) {
 	if len(ranked) == 0 {
 		return
 	}
-	_, err = s.Lock.Execute(ctx, s.lockKey()+":startup-refresh", func(ctx context.Context) error {
+	_, err = s.Lock.Execute(ctx, s.lockKey(), func(ctx context.Context) error {
 		fresher, err := s.newerThanRecorded(ctx, ranked)
 		if err != nil {
 			return err
