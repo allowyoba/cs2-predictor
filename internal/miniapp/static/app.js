@@ -2058,6 +2058,9 @@
       case 'history': void loadHistory(); break;
       case 'results': void loadResults(); break;
       case 'achievements': void loadChats(); void loadYearAwards(); void renderYearElection(); break;
+      case 'menu':
+        if (!document.querySelector('#menuSurface').childNodes.length) void loadMenu();
+        break;
       case 'settings':
         if (settings) renderSettings(settings);
         else void loadSettings();
@@ -2924,7 +2927,6 @@
     }
     syncBackButton(name);
     if (current !== name && document.querySelector('#app').dataset.state === 'ready') loadScreenData(name);
-    if (name === 'menu' && !document.querySelector('#menuSurface').childNodes.length) void loadMenu();
   }
 
   function syncBackButton(name) {
