@@ -241,7 +241,7 @@ func execute[T any](ctx context.Context, g *CompetitionProviderGateway, operatio
 		duration := g.clock.Now().Sub(start)
 		if err == nil {
 			g.record(name, operation, "success", duration)
-			g.recordSuccess(name, epoch)
+			g.recordSuccess(ctx, name, epoch)
 			return result, nil
 		}
 		_, partialBatch := errors.AsType[*competition.PartialMatchFetchError](err)
@@ -260,14 +260,14 @@ func execute[T any](ctx context.Context, g *CompetitionProviderGateway, operatio
 				partial, partialErr = result, err
 			}
 			g.record(name, operation, "partial", duration)
-			g.recordSuccess(name, epoch)
+			g.recordSuccess(ctx, name, epoch)
 		} else if quotaExhausted {
 			g.record(name, operation, "quota_exhausted", duration)
 		} else {
 			g.record(name, operation, "failure", duration)
 		}
 		errs = append(errs, err)
-		g.recordProviderError(name, epoch, err, !hasPartial && !quotaExhausted)
+		g.recordProviderError(ctx, name, epoch, err, !hasPartial && !quotaExhausted)
 	}
 	return partial, &ErrProvidersUnavailable{Operation: operation, Errors: errs, partialErr: partialErr}
 }
@@ -302,7 +302,7 @@ func (g *CompetitionProviderGateway) beginProviderCall(provider string) (epoch u
 }
 
 // recordSuccess resets the failure streak and closes the circuit.
-func (g *CompetitionProviderGateway) recordSuccess(provider string, epoch uint64) {
+func (g *CompetitionProviderGateway) recordSuccess(ctx context.Context, provider string, epoch uint64) {
 	g.mu.Lock()
 	if g.circuitEpoch[provider] != epoch {
 		g.mu.Unlock()
@@ -318,7 +318,9 @@ func (g *CompetitionProviderGateway) recordSuccess(provider string, epoch uint64
 	// Reported outside the lock: an observer enqueues into the outbox, and
 	// nothing that touches the database belongs under this mutex.
 	if wasOpen && g.health != nil {
-		g.health.ProviderRecovered(context.Background(), provider)
+		alertCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		g.health.ProviderRecovered(alertCtx, provider)
 	}
 }
 
@@ -326,7 +328,7 @@ func (g *CompetitionProviderGateway) recordSuccess(provider string, epoch uint64
 // it reaches CircuitBreakerThreshold, opens (or re-opens, doubling the
 // delay each additional failure, capped at CircuitBreakerMaxDelay) its
 // circuit.
-func (g *CompetitionProviderGateway) recordProviderError(provider string, epoch uint64, err error, countFailure bool) {
+func (g *CompetitionProviderGateway) recordProviderError(ctx context.Context, provider string, epoch uint64, err error, countFailure bool) {
 	g.mu.Lock()
 	if g.circuitEpoch[provider] != epoch {
 		g.mu.Unlock()
@@ -362,7 +364,9 @@ func (g *CompetitionProviderGateway) recordProviderError(provider string, epoch 
 	// circuit re-opening on the next retry is the same outage, not a new
 	// one, and an observer writes to the database.
 	if !alreadyOpen && g.health != nil {
-		g.health.ProviderDown(context.Background(), provider, streak, lastFailure)
+		alertCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		g.health.ProviderDown(alertCtx, provider, streak, lastFailure)
 	}
 }
 
