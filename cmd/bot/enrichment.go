@@ -127,7 +127,12 @@ func buildEnrichment(
 		// restarts it, most of all. Reading that finished run costs
 		// nothing, so it happens at startup rather than waiting for the
 		// weekly window to come round again.
-		b.StartupTasks = append(b.StartupTasks, hltvSync.RefreshFromCache, vrsApifySync.RefreshFromCache)
+		b.StartupTasks = append(b.StartupTasks, func(ctx context.Context) {
+			if err := repo.RecoverHLTVPublication(ctx); err != nil {
+				log.WarnContext(ctx, "recover stored HLTV publication date", "error", err)
+			}
+			hltvSync.RefreshFromCache(ctx)
+		}, vrsApifySync.RefreshFromCache)
 	}
 
 	// SourceValveVRS is registered once here, covering either or both of

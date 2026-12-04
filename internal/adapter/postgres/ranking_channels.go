@@ -23,3 +23,26 @@ func (r *EnrichmentRepository) UseRankingChannel(ctx context.Context, source enr
     OR excluded.applied_published_at > ranking_source_channel.applied_published_at`, source, channel, published)
 	return err
 }
+
+// RecoverHLTVPublication restores missing metadata from a recorded successful import.
+func (r *EnrichmentRepository) RecoverHLTVPublication(ctx context.Context) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `
+		UPDATE ranking_source_channel AS active
+		   SET applied_published_at = fetched.published_at
+		  FROM ranking_channel_state AS fetched
+		  JOIN provider_sync_state AS applied ON applied.provider = fetched.source
+		 WHERE active.source = 'HLTV' AND active.channel = 'APIFY'
+		   AND active.applied_published_at IS NULL
+		   AND fetched.source = active.source AND fetched.channel = active.channel
+		   AND applied.last_success_at >= fetched.last_success_at
+		   AND EXISTS (
+		       SELECT 1 FROM team_ranking AS ranking
+		        WHERE ranking.source = active.source AND ranking.published_at = fetched.published_at
+		          AND ranking.fetched_at BETWEEN fetched.last_success_at AND applied.last_success_at
+		   )
+		   AND NOT EXISTS (
+		       SELECT 1 FROM team_ranking AS ranking
+		        WHERE ranking.source = active.source AND ranking.published_at > fetched.published_at
+		   )`)
+	return err
+}
