@@ -20,7 +20,7 @@ const partitionLockTimeout = "2s"
 // DropOutboxPartitionIfEmpty identifies a partition by name alone, not by
 // its declared range.
 func outboxPartitionName(day time.Time) string {
-	return "outbox_event_" + day.Format("20060102")
+	return "outbox_event_" + day.UTC().Format("20060102")
 }
 
 // isLockTimeout reports whether err is PostgreSQL's lock_not_available
@@ -88,25 +88,29 @@ func (r *RetentionRepository) DropOutboxPartitionIfEmpty(ctx context.Context, da
 		return false, nil
 	}
 
-	var empty bool
-	if err := r.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM `+ident+` LIMIT 1)`).Scan(&empty); err != nil {
-		return false, err
-	}
-	if !empty {
-		return false, nil
-	}
-
+	dropped := false
 	err := r.withLockTimeout(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `LOCK TABLE ONLY outbox_event IN ACCESS EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&exists); err != nil || !exists {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `LOCK TABLE `+ident+` IN ACCESS EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		var empty bool
+		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM `+ident+` LIMIT 1)`).Scan(&empty); err != nil || !empty {
+			return err
+		}
 		_, err := tx.Exec(ctx, `DROP TABLE `+ident)
+		dropped = err == nil
 		return err
 	})
 	if isLockTimeout(err) {
-		return false, nil // somebody is reading it right now; next sweep will do it
+		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
+	return dropped && err == nil, err
 }
 
 // withLockTimeout runs fn in a transaction that won't queue for a lock
