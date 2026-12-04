@@ -4658,6 +4658,9 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 		if row.PredictedScore.String() == "" {
 			t.Fatalf("a prediction without its call is not worth showing: %+v", row)
 		}
+		if row.Live && row.VotingOpen {
+			t.Fatalf("live match still accepts votes: %+v", row)
+		}
 		switch row.StreamURL {
 		case "https://twitch.tv/major_ru":
 			withStream++
@@ -4757,7 +4760,7 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 		t.Fatalf("want earlier CS2 match in the unfiltered first result, got %+v: %v", one, err)
 	}
 	one, err = scoringRepo.ScopedActivePredictions(ctx, player, competition.GameDota2, &chatID, 1)
-	if err != nil || len(one) != 1 || one[0].Game != competition.GameDota2 {
+	if err != nil || len(one) != 1 || one[0].Game != competition.GameDota2 || one[0].Status != competition.MatchPostponed {
 		t.Fatalf("game filter must run before limit, got %+v: %v", one, err)
 	}
 	if _, err := pool.Exec(ctx, "UPDATE esport_match SET scheduled_at=NULL WHERE external_id='active-dota-match'"); err != nil {
