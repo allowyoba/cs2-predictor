@@ -727,23 +727,16 @@ func (r *CompetitionRepository) FindMatches(ctx context.Context, eventID common.
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
 func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Match) (competition.Match, error) {
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
-		event, err := r.FindEvent(ctx, m.EventID)
-		if err != nil {
-			return err
-		}
-		if event == nil {
+		ex := executor(ctx, r.pool)
+		var providerID, gameID int16
+		err := ex.QueryRow(ctx, `SELECT provider_id, game_id FROM tournament_event WHERE id=$1`, m.EventID.Value).
+			Scan(&providerID, &gameID)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: %s", competition.ErrEventNotFound, m.EventID.Value)
 		}
-		providerID, err := r.providerID(ctx, event.Provider)
 		if err != nil {
 			return err
 		}
-		gameID, err := r.gameID(ctx, event.Game)
-		if err != nil {
-			return err
-		}
-
-		ex := executor(ctx, r.pool)
 
 		if m.FirstTeam != nil {
 			team, err := r.canonicalTeam(ctx, gameID, providerID, *m.FirstTeam)
