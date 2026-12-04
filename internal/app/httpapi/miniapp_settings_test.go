@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,6 +21,7 @@ type stubSettings struct {
 	managed  []chat.Settings
 	locale   *common.LocaleCode
 	zone     *string
+	zoneErr  error
 	nickname *string
 	games    map[int64][]competition.GameCode
 	auto     map[[2]string]bool
@@ -70,7 +72,7 @@ func (s *stubSettings) SetUserLocale(_ context.Context, _ common.UserID, locale 
 }
 
 func (s *stubSettings) UserTimezone(context.Context, common.UserID) (*string, error) {
-	return s.zone, nil
+	return s.zone, s.zoneErr
 }
 
 func (s *stubSettings) SetUserTimezone(_ context.Context, _ common.UserID, zone string) error {
@@ -124,6 +126,20 @@ func grantedDeps() MiniAppDeps {
 // A person's own settings and a chat's are two different things with two
 // different owners, and the payload keeps them apart — which is what stops
 // somebody muting a chat when they meant to mute themselves.
+func TestReadSettingsRejectsIncompletePersonalData(t *testing.T) {
+	failure := errors.New("settings read failed")
+	store := newStubSettings()
+	store.zoneErr = failure
+	userID := common.UserID{Value: 1}
+	if _, err := readSettings(t.Context(), store, nil, userID, common.LocaleEN); !errors.Is(err, failure) {
+		t.Fatalf("timezone read error = %v, want %v", err, failure)
+	}
+	store.zoneErr = nil
+	if _, err := readSettings(t.Context(), store, &fakeSwitchboard{readErr: failure}, userID, common.LocaleEN); !errors.Is(err, failure) {
+		t.Fatalf("notification read error = %v, want %v", err, failure)
+	}
+}
+
 func TestMiniappSettings_SeparatesWhatIsYoursFromWhatIsTheChats(t *testing.T) {
 	store := newStubSettings()
 	quietFrom, quietTo := 60, 480
@@ -253,14 +269,17 @@ func TestMiniappSettings_RefusesValuesItDoesNotUnderstand(t *testing.T) {
 	}
 }
 
-type fakeSwitchboard struct{ set map[string]bool }
+type fakeSwitchboard struct {
+	set     map[string]bool
+	readErr error
+}
 
 func (f *fakeSwitchboard) NotifyEnabled(context.Context, common.NotifyScope, int64, string) (bool, error) {
 	return false, nil
 }
 
 func (f *fakeSwitchboard) NotifySettings(context.Context, common.NotifyScope, int64) (map[string]bool, error) {
-	return f.set, nil
+	return f.set, f.readErr
 }
 
 func (f *fakeSwitchboard) SetNotifyEnabled(_ context.Context, _ common.NotifyScope, _ int64, kind string, on bool) error {
