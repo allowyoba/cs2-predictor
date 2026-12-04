@@ -4386,6 +4386,15 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 		t.Fatalf("expected one match with a broadcast and one without, got %d/%d", withStream, withoutStream)
 	}
 
+	scoped, err := scoringRepo.ScopedActivePredictions(ctx, player, competition.GameCS2, &chatID, 1)
+	if err != nil || len(scoped) != 1 || scoped[0].ChatID != chatID || scoped[0].Game != competition.GameCS2 {
+		t.Fatalf("want scoped CS2 row at limit 1, got %+v: %v", scoped, err)
+	}
+	dota, err := scoringRepo.ScopedActivePredictions(ctx, player, competition.GameDota2, &chatID, 1)
+	if err != nil || len(dota) != 0 {
+		t.Fatalf("CS2 forecasts leaked into Dota scope: %+v: %v", dota, err)
+	}
+
 	// The chat drops the tournament. Nobody in that room is waiting on
 	// these polls any more — they will never be settled there or talked
 	// about again — so they stop being "what you have riding right now".
@@ -4415,6 +4424,29 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 	if len(offGame) != 0 {
 		t.Fatalf("a switched-off discipline still shows %d pending predictions", len(offGame))
 	}
+	if err := chats.SetEnabledGames(ctx, chatID, []competition.GameCode{competition.GameCS2, competition.GameDota2}); err != nil {
+		t.Fatal(err)
+	}
+	event = competition.Event{ID: common.NewEventID(), Game: competition.GameDota2, Name: "Dota Cup",
+		ExternalID: "active-dota-event", Status: competition.EventRunning, Provider: "PANDASCORE"}
+	if _, err := catalog.SaveEvent(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := subs.Subscribe(ctx, subscription.EventSubscription{ChatID: chatID, EventID: event.ID,
+		SubscribedAt: time.Now(), Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	soon = soon.Add(time.Hour)
+	seed("active-dota-match", competition.MatchNotStarted, nil)
+	one, err := scoringRepo.ActivePredictions(ctx, player, 1)
+	if err != nil || len(one) != 1 || one[0].Game != competition.GameCS2 {
+		t.Fatalf("want earlier CS2 match in the unfiltered first result, got %+v: %v", one, err)
+	}
+	one, err = scoringRepo.ScopedActivePredictions(ctx, player, competition.GameDota2, &chatID, 1)
+	if err != nil || len(one) != 1 || one[0].Game != competition.GameDota2 {
+		t.Fatalf("game filter must run before limit, got %+v: %v", one, err)
+	}
+
 }
 
 // Both ranks in a comparison have to come from the same feed.
