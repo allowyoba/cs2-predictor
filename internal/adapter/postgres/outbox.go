@@ -265,6 +265,8 @@ func (o *Outbox) discardUnavailableDestinations(ctx context.Context) error {
 	return err
 }
 
+const supersededMatchResult = "superseded match result"
+
 func (o *Outbox) MatchDelivery(ctx context.Context, chatID common.ChatID, matchID common.MatchID) ([]common.MatchDelivery, error) {
 	rows, err := executor(ctx, o.pool).Query(ctx, `
 		SELECT p.status, p.telegram_message_id IS NOT NULL, m.scheduled_at, p.closes_at,
@@ -280,13 +282,14 @@ func (o *Outbox) MatchDelivery(ctx context.Context, chatID common.ChatID, matchI
 		  WHERE aggregate_type='MATCH_POLL' AND aggregate_id=p.id::text
 		    AND COALESCE(payload->>'chatId', payload->>'chat_id')=p.chat_id::text
 		    AND published_at IS NULL AND COALESCE(payload->>'userId', payload->>'user_id') IS NULL
+		    AND (discarded_at IS NULL OR last_error IS DISTINCT FROM $4)
 		    AND (last_error IS NOT NULL OR (
 		      discarded_at IS NULL AND attempts < $3 AND GREATEST(next_attempt_at, h.until_at) > now()
 		    ))
 		  ORDER BY occurred_at DESC, id LIMIT 1
 		) delivery ON true
 		WHERE p.chat_id=$1 AND p.match_id=$2
-		ORDER BY p.closes_at DESC, p.id LIMIT 5`, chatID.Value, matchID.Value, common.OutboxMaxAttempts)
+		ORDER BY p.closes_at DESC, p.id LIMIT 5`, chatID.Value, matchID.Value, common.OutboxMaxAttempts, supersededMatchResult)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +317,7 @@ func (o *Outbox) DiscardPendingMatchResults(ctx context.Context, pollID common.P
 	var raw []byte
 	err := executor(ctx, o.pool).QueryRow(ctx, `
 		WITH discarded AS (
-			UPDATE outbox_event SET discarded_at=now(), last_error='superseded match result'
+			UPDATE outbox_event SET discarded_at=now(), last_error=$2
 			WHERE aggregate_type='MATCH_POLL' AND aggregate_id=$1 AND published_at IS NULL AND discarded_at IS NULL
 				AND (event_type='telegram.result-recap' OR (
 					event_type='telegram.match-result' AND payload ? 'baseline' AND NOT EXISTS (
@@ -324,7 +327,7 @@ func (o *Outbox) DiscardPendingMatchResults(ctx context.Context, pollID common.P
 			RETURNING event_type, payload, occurred_at, id
 		)
 		SELECT (SELECT payload->'baseline' FROM discarded WHERE event_type='telegram.match-result'
-			ORDER BY occurred_at DESC, id DESC LIMIT 1)`, pollID.Value.String()).Scan(&raw)
+			ORDER BY occurred_at DESC, id DESC LIMIT 1)`, pollID.Value.String(), supersededMatchResult).Scan(&raw)
 	if err != nil || len(raw) == 0 {
 		return nil, err
 	}
