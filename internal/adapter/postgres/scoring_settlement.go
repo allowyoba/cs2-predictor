@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
@@ -20,6 +22,51 @@ type SettlementRepository struct {
 
 func NewSettlementRepository(pool *pgxpool.Pool) *SettlementRepository {
 	return &SettlementRepository{pool: pool}
+}
+
+const pollMatchesResultTeams = `(p.first_team_id IS NULL OR p.second_team_id IS NULL OR EXISTS (
+	SELECT 1 FROM match_team a JOIN match_team b ON b.match_id=a.match_id AND b.position=2
+	WHERE a.match_id=p.match_id AND a.position=1 AND CASE
+		WHEN (a.team_id=p.first_team_id AND b.team_id=p.second_team_id)
+		  OR (a.team_id=p.second_team_id AND b.team_id=p.first_team_id) THEN true
+		ELSE verified_result_team_order(a.team_id,b.team_id,p.first_team_id,p.second_team_id)<>0
+	END
+))`
+
+func (r *SettlementRepository) AlignVerifiedTeamAliases(ctx context.Context, match competition.Match, first, second common.TeamID) (competition.Match, bool, error) {
+	if match.FirstTeam == nil || match.SecondTeam == nil {
+		return match, false, nil
+	}
+	var order int
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT COALESCE(verified_result_team_order($1,$2,$3,$4),0)`,
+		match.FirstTeam.ID.Value, match.SecondTeam.ID.Value, first.Value, second.Value).Scan(&order)
+	if err != nil {
+		return match, false, err
+	}
+	switch order {
+	case 1:
+		return match, true, nil
+	case -1:
+		aligned, ok := match.InTeamOrder(match.SecondTeam.ID, match.FirstTeam.ID)
+		return aligned, ok, nil
+	default:
+		return match, false, nil
+	}
+}
+
+func (r *SettlementRepository) RebindVerifiedTeamAliases(ctx context.Context, poll prediction.Poll, match competition.Match) error {
+	tag, err := executor(ctx, r.pool).Exec(ctx, `
+		UPDATE match_poll SET first_team_id=$4, second_team_id=$5, updated_at=now()
+		WHERE id=$1 AND first_team_id=$2 AND second_team_id=$3
+		  AND verified_result_team_order($4,$5,$2,$3)=1`,
+		poll.ID.Value, poll.FirstTeamID.Value, poll.SecondTeamID.Value, match.FirstTeam.ID.Value, match.SecondTeam.ID.Value)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("poll teams changed during verified alias settlement")
+	}
+	return nil
 }
 
 func (r *SettlementRepository) Result(ctx context.Context, pollID common.PollID) (scoring.SettlementResult, bool, error) {
