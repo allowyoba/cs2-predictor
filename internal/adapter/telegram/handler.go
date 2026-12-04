@@ -374,8 +374,11 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 	ctx = withLogger(ctx, log)
 
 	claim, err := h.Dedup.Begin(ctx, update.UpdateID, receivedAt)
-	if err != nil || claim.Completed {
-		return err
+	if err != nil {
+		return fmt.Errorf("claim update: %w", err)
+	}
+	if claim.Completed {
+		return nil
 	}
 	if claim.Token == uuid.Nil {
 		return errors.New("telegram update is already in progress")
@@ -390,7 +393,14 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 	err = h.handleClaimedUpdate(workCtx, update, firstReceivedAt)
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer finishCancel()
-	return errors.Join(err, h.Dedup.Finish(finishCtx, update.UpdateID, claim.Token, err == nil))
+	finishErr := h.Dedup.Finish(finishCtx, update.UpdateID, claim.Token, err == nil)
+	if err != nil {
+		err = fmt.Errorf("handle update: %w", err)
+	}
+	if finishErr != nil {
+		finishErr = fmt.Errorf("finalize update: %w", finishErr)
+	}
+	return errors.Join(err, finishErr)
 }
 
 func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update, receivedAt time.Time) error {
