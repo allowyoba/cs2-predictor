@@ -172,9 +172,13 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		if err := ai.FinishAttemptForStart(txCtx, m.ID, now, "FAILED", "timeout", retryAt.Add(time.Second)); err != nil {
 			return err
 		}
+		m.FirstTeam, m.SecondTeam = m.SecondTeam, m.FirstTeam
+		if _, err := catalog.SaveMatch(txCtx, m); err != nil {
+			return err
+		}
 		input.AttemptedAt = retryAt
 		if err := ai.Save(txCtx, input, answer, retryAt.Add(time.Second)); err != nil {
-			return fmt.Errorf("expired attempt interfered with the replacement: %w", err)
+			return fmt.Errorf("current attempt could not save after team reordering: %w", err)
 		}
 		return rollbackAttemptFixture
 	})
