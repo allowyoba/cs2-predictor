@@ -154,6 +154,18 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	rollbackAttemptFixture := errors.New("rollback attempt fixture")
 	err = pg.RunInTx(ctx, pool, func(txCtx context.Context) error {
 		m := matches[2]
+		poll := savedPolls[2]
+		poll.Status = prediction.PollClosed
+		if _, err := polls.SavePoll(txCtx, poll); err != nil {
+			return err
+		}
+		if ok, err := ai.BeginAttempt(txCtx, m.ID, now); err != nil || ok {
+			return fmt.Errorf("closed poll claimed after candidate selection: claimed=%v, error=%v", ok, err)
+		}
+		poll.Status = prediction.PollOpen
+		if _, err := polls.SavePoll(txCtx, poll); err != nil {
+			return err
+		}
 		if ok, err := ai.BeginAttempt(txCtx, m.ID, now); err != nil || !ok {
 			return fmt.Errorf("initial attempt: claimed=%v, error=%v", ok, err)
 		}

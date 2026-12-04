@@ -26,24 +26,28 @@ const aiRetryEligible = `a.attempts < 2 AND (a.status IN ('STALE','INTERRUPTED')
 
 const aiOptedIn = `EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='ai_participant' AND n.enabled)`
 
+const aiCandidateFrom = `FROM esport_match m JOIN match_poll p ON p.match_id=m.id
+ JOIN telegram_chat c ON c.id=p.chat_id
+ JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
+ JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2`
+
+// The first parameter is the selection or claim time.
+const aiCandidateEligible = `c.active AND m.status='NOT_STARTED' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL
+ AND (m.actual_started_at IS NULL OR m.actual_started_at>$1)
+ AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '15 minutes'
+ AND ((p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id)
+   OR (p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))
+ AND p.closes_at>$1 AND NOT EXISTS (SELECT 1 FROM ai_prediction f WHERE f.match_id=m.id)
+ AND ` + aiOptedIn
+
 func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) ([]aipredictor.Candidate, error) {
 	if _, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status='INTERRUPTED',finished_at=$1,error_code='interrupted' WHERE status='REQUESTED' AND attempted_at<$1::timestamptz-interval '2 minutes'`, now); err != nil {
 		return nil, err
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `WITH eligible AS (
- SELECT DISTINCT m.id,m.scheduled_at FROM esport_match m JOIN match_poll p ON p.match_id=m.id
- JOIN telegram_chat c ON c.id=p.chat_id
- JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
- JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- LEFT JOIN ai_prediction f ON f.match_id=m.id
+ SELECT DISTINCT m.id,m.scheduled_at `+aiCandidateFrom+`
  LEFT JOIN ai_prediction_attempt a ON a.match_id=m.id
- WHERE c.active AND m.status='NOT_STARTED' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL
- AND (m.actual_started_at IS NULL OR m.actual_started_at>$1)
- AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '15 minutes'
- AND ((p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id)
-   OR (p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))
- AND p.closes_at>$1 AND f.match_id IS NULL AND (a.match_id IS NULL OR (`+aiRetryEligible+` AND a.finished_at <= $1::timestamptz-interval '1 minute'))
- AND `+aiOptedIn+`
+ WHERE `+aiCandidateEligible+` AND (a.match_id IS NULL OR (`+aiRetryEligible+` AND a.finished_at <= $1::timestamptz-interval '1 minute'))
  ), selected AS (
  SELECT id,scheduled_at FROM eligible ORDER BY scheduled_at,id LIMIT 8
  ), observed AS (
@@ -73,10 +77,10 @@ func (r *AIPredictionRepository) BeginAttempt(ctx context.Context, id common.Mat
 	quotaUnavailable := errors.New("AI quota unavailable")
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_attempt AS a(match_id,attempted_at)
- SELECT $1,$2 WHERE NOT EXISTS(SELECT 1 FROM ai_prediction WHERE match_id=$1)
+ SELECT $2::uuid,$1::timestamptz WHERE EXISTS(SELECT 1 `+aiCandidateFrom+` WHERE m.id=$2 AND `+aiCandidateEligible+`)
  ON CONFLICT(match_id) DO UPDATE SET attempted_at=EXCLUDED.attempted_at, status='REQUESTED',
  finished_at=NULL,error_code=NULL,attempts=a.attempts+1
- WHERE `+aiRetryEligible+` AND a.finished_at <= EXCLUDED.attempted_at-interval '1 minute'`, id.Value, now)
+ WHERE `+aiRetryEligible+` AND a.finished_at <= EXCLUDED.attempted_at-interval '1 minute'`, now, id.Value)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
