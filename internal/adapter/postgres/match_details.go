@@ -6,9 +6,28 @@ import (
 
 	"cs2predictor/internal/domain/competition"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func (r *CompetitionRepository) saveMapScores(ctx context.Context, m competition.Match) error {
+func (r *CompetitionRepository) saveMatchDetails(ctx context.Context, m competition.Match) (bool, error) {
+	batch := &pgx.Batch{}
+	if err := queueMapScores(batch, m); err != nil {
+		return false, err
+	}
+	if err := queueMatchStreams(batch, m); err != nil {
+		return false, err
+	}
+	var teamsChanged bool
+	queueMatchTeams(batch, m, func(tag pgconn.CommandTag) error {
+		teamsChanged = teamsChanged || tag.RowsAffected() > 0
+		return nil
+	})
+	err := executor(ctx, r.pool).SendBatch(ctx, batch).Close()
+	return teamsChanged, err
+}
+
+func queueMapScores(batch *pgx.Batch, m competition.Match) error {
 	if m.Maps == nil {
 		return nil
 	}
@@ -16,19 +35,16 @@ func (r *CompetitionRepository) saveMapScores(ctx context.Context, m competition
 	if err != nil {
 		return err
 	}
-	ex := executor(ctx, r.pool)
-	if _, err := ex.Exec(ctx, `DELETE FROM match_map_score s WHERE match_id=$1
- AND NOT EXISTS(SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS n(position integer) WHERE n.position=s.position)`, m.ID.Value, raw); err != nil {
-		return err
-	}
-	_, err = ex.Exec(ctx, `INSERT INTO match_map_score(match_id,position,name,first_score,second_score,observed_at)
+	batch.Queue(`DELETE FROM match_map_score s WHERE match_id=$1
+ AND NOT EXISTS(SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS n(position integer) WHERE n.position=s.position)`, m.ID.Value, raw)
+	batch.Queue(`INSERT INTO match_map_score(match_id,position,name,first_score,second_score,observed_at)
  SELECT $1,position,name,"first","second",now() FROM jsonb_to_recordset($2::jsonb) AS n(position integer,name text,"first" integer,"second" integer)
  ON CONFLICT(match_id,position) DO UPDATE SET name=excluded.name,first_score=excluded.first_score,second_score=excluded.second_score,observed_at=excluded.observed_at
  WHERE (match_map_score.name,match_map_score.first_score,match_map_score.second_score) IS DISTINCT FROM (excluded.name,excluded.first_score,excluded.second_score)`, m.ID.Value, raw)
-	return err
+	return nil
 }
 
-func (r *CompetitionRepository) saveStreams(ctx context.Context, m competition.Match) error {
+func queueMatchStreams(batch *pgx.Batch, m competition.Match) error {
 	// A provider may repeat a URL; the last occurrence is its final value.
 	byURL := map[string]competition.Stream{}
 	for _, stream := range m.Streams {
@@ -44,19 +60,16 @@ func (r *CompetitionRepository) saveStreams(ctx context.Context, m competition.M
 	if err != nil {
 		return err
 	}
-	ex := executor(ctx, r.pool)
-	if _, err := ex.Exec(ctx, `DELETE FROM match_stream s WHERE match_id=$1
- AND NOT EXISTS(SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS n(url text) WHERE n.url=s.url)`, m.ID.Value, raw); err != nil {
-		return err
-	}
-	_, err = ex.Exec(ctx, `INSERT INTO match_stream(match_id,url,language,main,official)
+	batch.Queue(`DELETE FROM match_stream s WHERE match_id=$1
+ AND NOT EXISTS(SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS n(url text) WHERE n.url=s.url)`, m.ID.Value, raw)
+	batch.Queue(`INSERT INTO match_stream(match_id,url,language,main,official)
  SELECT $1,url,language,main,official FROM jsonb_to_recordset($2::jsonb) AS n(url text,language text,main boolean,official boolean)
  ON CONFLICT(match_id,url) DO UPDATE SET language=excluded.language,main=excluded.main,official=excluded.official
  WHERE (match_stream.language,match_stream.main,match_stream.official) IS DISTINCT FROM (excluded.language,excluded.main,excluded.official)`, m.ID.Value, raw)
-	return err
+	return nil
 }
 
-func (r *CompetitionRepository) saveMatchTeams(ctx context.Context, m competition.Match) (bool, error) {
+func queueMatchTeams(batch *pgx.Batch, m competition.Match, recordChange func(pgconn.CommandTag) error) {
 	ids := []uuid.UUID{}
 	positions := []int32{}
 	for i, team := range []*competition.Team{m.FirstTeam, m.SecondTeam} {
@@ -65,14 +78,9 @@ func (r *CompetitionRepository) saveMatchTeams(ctx context.Context, m competitio
 			positions = append(positions, int32(i+1))
 		}
 	}
-	ex := executor(ctx, r.pool)
 	// Delete changed pairs first so a reversed team order cannot violate the team key.
-	removed, err := ex.Exec(ctx, `DELETE FROM match_team t WHERE match_id=$1 AND NOT EXISTS(
- SELECT 1 FROM unnest($2::integer[],$3::uuid[]) AS n(position,team_id) WHERE n.position=t.position AND n.team_id=t.team_id)`, m.ID.Value, positions, ids)
-	if err != nil {
-		return false, err
-	}
-	added, err := ex.Exec(ctx, `INSERT INTO match_team(match_id,position,team_id)
- SELECT $1,position,team_id FROM unnest($2::integer[],$3::uuid[]) AS n(position,team_id) ON CONFLICT(match_id,position) DO NOTHING`, m.ID.Value, positions, ids)
-	return removed.RowsAffected() > 0 || added.RowsAffected() > 0, err
+	batch.Queue(`DELETE FROM match_team t WHERE match_id=$1 AND NOT EXISTS(
+ SELECT 1 FROM unnest($2::integer[],$3::uuid[]) AS n(position,team_id) WHERE n.position=t.position AND n.team_id=t.team_id)`, m.ID.Value, positions, ids).Exec(recordChange)
+	batch.Queue(`INSERT INTO match_team(match_id,position,team_id)
+ SELECT $1,position,team_id FROM unnest($2::integer[],$3::uuid[]) AS n(position,team_id) ON CONFLICT(match_id,position) DO NOTHING`, m.ID.Value, positions, ids).Exec(recordChange)
 }
