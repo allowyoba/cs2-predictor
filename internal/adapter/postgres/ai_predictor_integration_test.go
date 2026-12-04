@@ -360,6 +360,10 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if err != nil || swapped == nil || swapped.Score != "1:2" {
 		t.Fatalf("swapped display: %+v %v", swapped, err)
 	}
+	anchored, err := stats.AIForecastForPollOrder(ctx, savedPolls[1].ID)
+	if err != nil || anchored == nil || anchored.Score != "2:1" {
+		t.Fatalf("poll result forecast lost its original team order: %+v %v", anchored, err)
+	}
 	standing, err := stats.UserStats(ctx, user, scoring.AllTime())
 	if err != nil || standing.AI == nil || standing.AI.Delta != 3 {
 		t.Fatalf("personal comparison %+v %v", standing, err)

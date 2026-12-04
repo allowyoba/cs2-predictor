@@ -27,6 +27,10 @@ func (r *ScoringRepository) AIComparisons(ctx context.Context, chatID common.Cha
 	return readAIComparisons(rows)
 }
 
+const aiPollTeamsMatch = `(p.first_team_id IS NULL OR p.second_team_id IS NULL OR
+	(p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id) OR
+	(p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))`
+
 func aiComparisonQuery(chatID common.ChatID, period scoring.StatsPeriod, zone *time.Location, userID *common.UserID) (string, []any) {
 	clause, args := periodClause(period, zone)
 	args = append([]any{chatID.Value}, args...)
@@ -46,7 +50,7 @@ func aiComparisonQuery(chatID common.ChatID, period scoring.StatsPeriod, zone *t
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at) AND x.enrolled_at<COALESCE(m.actual_started_at,m.scheduled_at)
  AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
- AND ` + aiOptedIn + clause, args
+ AND ` + aiPollTeamsMatch + ` AND ` + aiOptedIn + clause, args
 }
 
 func readAIComparisons(rows pgx.Rows) (*common.AIStandings, error) {
@@ -108,6 +112,15 @@ func (r *ScoringRepository) AIForecast(ctx context.Context, id common.PollID) (*
 	return found[id], nil
 }
 func (r *ScoringRepository) AIForecasts(ctx context.Context, ids []common.PollID) (map[common.PollID]*common.AIForecast, error) {
+	return r.aiForecasts(ctx, ids, false)
+}
+
+func (r *ScoringRepository) AIForecastForPollOrder(ctx context.Context, id common.PollID) (*common.AIForecast, error) {
+	found, err := r.aiForecasts(ctx, []common.PollID{id}, true)
+	return found[id], err
+}
+
+func (r *ScoringRepository) aiForecasts(ctx context.Context, ids []common.PollID, pollOrder bool) (map[common.PollID]*common.AIForecast, error) {
 	found := map[common.PollID]*common.AIForecast{}
 	if len(ids) == 0 {
 		return found, nil
@@ -117,7 +130,7 @@ func (r *ScoringRepository) AIForecasts(ctx context.Context, ids []common.PollID
 		values[i] = id.Value
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT p.id,f.model,f.predicted_at,
- CASE WHEN t1.team_id=f.first_team_id THEN f.first_score::text||':'||f.second_score::text ELSE f.second_score::text||':'||f.first_score::text END,
+ CASE WHEN (CASE WHEN $2 AND p.first_team_id IS NOT NULL AND p.second_team_id IS NOT NULL THEN p.first_team_id ELSE t1.team_id END)=f.first_team_id THEN f.first_score::text||':'||f.second_score::text ELSE f.second_score::text||':'||f.first_score::text END,
  f.confidence,f.reason,f.reason_en,COALESCE((SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='FACT'),'{}'::text[]),COALESCE((SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='MISSING'),'{}'::text[]) FROM ai_poll_entry x JOIN ai_prediction f ON f.match_id=x.match_id JOIN match_poll p ON p.id=x.poll_id
  JOIN esport_match m ON m.id=x.match_id
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
@@ -125,7 +138,7 @@ func (r *ScoringRepository) AIForecasts(ctx context.Context, ids []common.PollID
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
  AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at)
- AND (p.status<>'OPEN' OR p.closes_at<=now()) AND `+aiOptedIn, values)
+ AND (p.status<>'OPEN' OR p.closes_at<=now()) AND `+aiPollTeamsMatch+` AND `+aiOptedIn, values, pollOrder)
 	if err != nil {
 		return nil, err
 	}
