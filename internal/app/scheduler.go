@@ -5,11 +5,16 @@ import (
 	"time"
 )
 
-// RunFixedDelay runs job immediately, then repeatedly after delay has
-// elapsed since the PREVIOUS run finished (fixed-delay, not fixed-rate: a
-// slow run pushes the next one back, it doesn't get skipped or double up).
-// Returns once ctx is cancelled.
-func RunFixedDelay(ctx context.Context, delay time.Duration, job func(ctx context.Context)) {
+// RunFixedDelay waits for the initial delay, then waits between completed runs.
+// A zero initial delay starts the first run immediately.
+func RunFixedDelay(ctx context.Context, delay, initialDelay time.Duration, job func(ctx context.Context)) {
+	if initialDelay > 0 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(initialDelay):
+		}
+	}
 	for ctx.Err() == nil {
 		job(ctx)
 		select {

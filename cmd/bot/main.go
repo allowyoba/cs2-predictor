@@ -449,7 +449,7 @@ func run() error {
 	// name is what the job's heartbeat gauge is labelled with: a job that
 	// silently stops being scheduled produces no error and no missing
 	// counter — only a timestamp that stops moving.
-	runBackground := func(name string, delay time.Duration, job func(ctx context.Context)) {
+	runBackgroundAfter := func(name string, delay, initialDelay time.Duration, job func(ctx context.Context)) {
 		backgroundJobs.Add(1)
 		go func() {
 			defer backgroundJobs.Done()
@@ -459,30 +459,34 @@ func run() error {
 			// unresponsive provider) could hold its goroutine — and
 			// whatever pool connection it's using — indefinitely, since
 			// RunFixedDelay would otherwise just wait for it to return.
-			app.RunFixedDelay(ctx, delay, func(ctx context.Context) {
+			app.RunFixedDelay(ctx, delay, initialDelay, func(ctx context.Context) {
 				jobCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
 				defer cancel()
 				metrics.ObserveJob(jobCtx, name, job)
 			})
 		}()
 	}
+	runBackground := func(name string, delay time.Duration, job func(context.Context)) {
+		runBackgroundAfter(name, delay, 0, job)
+	}
+
 	stateSampler := pg.NewStateSampler(registry, pool)
 	runBackground("database-state", time.Minute, stateSampler.Sample)
 	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
 	if cfg.SchedulingEnabled {
-		runBackground("menu-cleanup", 10*time.Minute, menuCleanup.Dispatch)
+		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
 		runBackground("discover-events", cfg.SyncEventsDelay, synchronizer.DiscoverEvents)
 		runBackground("synchronize-matches", cfg.SyncMatchesDelay, synchronizer.SynchronizeMatches)
 		runBackground("retry-match-settlements", time.Minute, synchronizer.RetryPendingSettlements)
 		// Reuses the event-discovery cadence: this is a cheap DB-only sweep,
 		// not another provider call, so it needs no config of its own.
-		runBackground("reconcile-event-completions", cfg.SyncEventsDelay, synchronizer.ReconcileEventCompletions)
+		runBackgroundAfter("reconcile-event-completions", cfg.SyncEventsDelay, min(cfg.SyncEventsDelay, 20*time.Second), synchronizer.ReconcileEventCompletions)
 		// Same reasoning, same cadence: a DB-only sweep that re-asks the
 		// tournament offer for whatever the discovery-time path missed.
-		runBackground("reconcile-event-offers", cfg.SyncEventsDelay, eventOffers.Dispatch)
+		runBackgroundAfter("reconcile-event-offers", cfg.SyncEventsDelay, min(cfg.SyncEventsDelay, 35*time.Second), eventOffers.Dispatch)
 		// Rosters change on a transfer, not on a tick, so this rides the
 		// slow watchdog cadence rather than the match sync's.
-		runBackground("roster-sync", cfg.WatchdogInterval, rosters.Dispatch)
+		runBackgroundAfter("roster-sync", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 75*time.Second), rosters.Dispatch)
 		oddsLifecycle := &app.OddsLifecycle{Predictions: predictionService, Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
 		runBackground("check-poll-deadlines", 5*time.Second, synchronizer.CheckPollDeadlines)
@@ -501,14 +505,16 @@ func run() error {
 			runBackground("event-eve", cfg.DigestCheckDelay, eve.Dispatch)
 		}
 		runBackground("outbox", cfg.OutboxDelay, dispatcher.Dispatch)
-		for _, job := range enrichmentBuilt.Jobs {
-			runBackground("enrichment-"+job.name, job.interval, job.dispatch)
+		// Defer recurring enrichment to let match synchronization start first.
+		for i, job := range enrichmentBuilt.Jobs {
+			initialDelay := min(job.interval, 3*time.Minute+time.Duration(i)*15*time.Second)
+			runBackgroundAfter("enrichment-"+job.name, job.interval, initialDelay, job.dispatch)
 		}
 		if cfg.PollReminderLead > 0 {
 			runBackground("poll-reminders", cfg.PollReminderCheckDelay, reminders.Dispatch)
 		}
 		if cfg.Retention.Interval > 0 {
-			runBackground("retention", cfg.Retention.Interval, retention.Dispatch)
+			runBackgroundAfter("retention", cfg.Retention.Interval, min(cfg.Retention.Interval, 150*time.Second), retention.Dispatch)
 		}
 		// The two watchdogs: one asks Telegram whether it can still reach
 		// this bot, the other reports messages the outbox has given up on.
@@ -520,10 +526,10 @@ func run() error {
 		// Copies team crests here so no viewer's browser ever fetches one
 		// from HLTV or PandaScore. Runs on the slow watchdog cadence and
 		// does nothing at all once it has them — see app.LogoMirror.
-		runBackground("logo-mirror", cfg.WatchdogInterval, logoMirror.Dispatch)
+		runBackgroundAfter("logo-mirror", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 100*time.Second), logoMirror.Dispatch)
 		// Turns those mirrored crests into custom emoji, a few per pass.
 		// Off unless an owner for the emoji sets is configured.
-		runBackground("crest-emoji", cfg.WatchdogInterval, emojiSync.Dispatch)
+		runBackgroundAfter("crest-emoji", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 125*time.Second), emojiSync.Dispatch)
 	}
 	defer func() {
 		stop()
