@@ -6,6 +6,8 @@ import (
 	"context"
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/app"
+	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/platform/common"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"testing"
@@ -156,4 +158,45 @@ func TestDatabaseMenuBacklogReportsOldestPrivateMenu(t *testing.T) {
 		}
 	}
 	t.Fatal("missing menu age metric")
+}
+
+func TestDatabaseBacklogExcludesUnavailableChatBeforeCleanup(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	settings := chat.Settings{ChatID: common.ChatID{Value: -42}, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone}
+	if _, err := pg.NewChatRepository(pool).Save(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempts)
+ VALUES (gen_random_uuid(),'TEST','1','telegram.match-result','{"chatId":-42}',now()-interval '1 hour',0),
+        (gen_random_uuid(),'TEST','2','telegram.match-result','{"chatId":-42}',now()-interval '1 hour',$1),
+        (gen_random_uuid(),'TEST','3','telegram.admin-alert','{"chatId":-42}',now(),0)`, common.OutboxMaxAttempts); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := prometheus.NewRegistry()
+	pg.NewStateSampler(reg, pool).Sample(ctx)
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]float64{"outbox_due": 1, "outbox_deferred": 0, "outbox_exhausted": 0}
+	for _, family := range families {
+		if family.GetName() != "bot_database_state" {
+			continue
+		}
+		for _, metric := range family.Metric {
+			for _, label := range metric.Label {
+				state := label.GetValue()
+				if expected, ok := want[state]; ok && label.GetName() == "state" {
+					if got := metric.GetGauge().GetValue(); got != expected {
+						t.Errorf("%s = %v, want %v", state, got, expected)
+					}
+					delete(want, state)
+				}
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing metrics: %v", want)
+	}
 }
