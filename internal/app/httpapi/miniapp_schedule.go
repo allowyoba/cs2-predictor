@@ -14,7 +14,7 @@ import (
 )
 
 type personalScheduleReader interface {
-	SubscriptionSchedule(context.Context, common.ChatID, competition.GameCode, time.Time, int) ([]scoring.ScheduledPrediction, error)
+	SubscriptionSchedule(context.Context, common.ChatID, competition.GameCode, time.Time, int, bool) ([]scoring.ScheduledPrediction, error)
 }
 
 const (
@@ -73,7 +73,7 @@ func scheduleHandler(deps MiniAppDeps, authz MiniAppAuthorizer) http.Handler {
 		if export {
 			limit = scheduleExportLimit
 		}
-		items, err := reader.SubscriptionSchedule(r.Context(), *chatID, selected.Game, now, limit+1)
+		items, err := reader.SubscriptionSchedule(r.Context(), *chatID, selected.Game, now, limit+1, !export)
 		if err != nil {
 			miniAppError(w, deps.Log, "schedule unavailable", err)
 			return

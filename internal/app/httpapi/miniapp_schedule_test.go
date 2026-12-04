@@ -99,7 +99,7 @@ type rangedScheduleStub struct {
 	asked int
 }
 
-func (s *rangedScheduleStub) SubscriptionSchedule(_ context.Context, _ common.ChatID, _ competition.GameCode, from time.Time, limit int) ([]scoring.ScheduledPrediction, error) {
+func (s *rangedScheduleStub) SubscriptionSchedule(_ context.Context, _ common.ChatID, _ competition.GameCode, from time.Time, limit int, _ bool) ([]scoring.ScheduledPrediction, error) {
 	s.asked = limit
 	items := make([]scoring.ScheduledPrediction, min(s.total, limit))
 	for i := range items {

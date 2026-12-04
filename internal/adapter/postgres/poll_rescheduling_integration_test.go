@@ -321,7 +321,7 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := common.ChatID{Value: user.Value}
-	before, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100)
+	before, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true)
 	if err != nil || len(before) != 1 || before[0].MatchID != match.ID {
 		t.Fatalf("personal schedule = %+v, %v", before, err)
 	}
@@ -330,7 +330,7 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
-	withTeams, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100)
+	withTeams, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true)
 	if err != nil || len(withTeams) != 1 || withTeams[0].Version != before[0].Version+1 ||
 		withTeams[0].First != "Team A" || withTeams[0].Second != "Team B" {
 		t.Fatalf("team confirmation did not update the calendar version: %+v, %v", withTeams, err)
@@ -338,7 +338,7 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
-	unchanged, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100)
+	unchanged, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true)
 	if err != nil || len(unchanged) != 1 || unchanged[0].Version != withTeams[0].Version {
 		t.Fatalf("unchanged participants advanced the calendar version: %+v, %v", unchanged, err)
 	}
@@ -348,19 +348,19 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
-	after, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100)
+	after, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true)
 	if err != nil || len(after) != 1 || after[0].MatchID != before[0].MatchID ||
 		after[0].Version <= withTeams[0].Version || after[0].Status != competition.MatchPostponed || !after[0].StartsAt.Equal(postponed) {
 		t.Fatalf("rescheduled calendar event must keep identity and advance version: before=%+v after=%+v: %v", before, after, err)
 	}
-	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: other.Value}, competition.GameCS2, now, 100); err != nil || len(got) != 0 {
+	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: other.Value}, competition.GameCS2, now, 100, true); err != nil || len(got) != 0 {
 		t.Fatalf("another user's schedule = %+v, %v", got, err)
 	}
 	match.ScheduledAt = nil
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100); err != nil || len(got) != 0 {
+	if got, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true); err != nil || len(got) != 0 {
 		t.Fatalf("postponed match without a new date must stay out of the schedule: %+v, %v", got, err)
 	}
 }
@@ -393,14 +393,29 @@ func TestSubscriptionScheduleExportReadsBeyondPreviewWithinThirtyDays(t *testing
 		t.Fatal(err)
 	}
 	repo := pg.NewScoringRepository(pool)
-	preview, err := repo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100)
+	preview, err := repo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true)
 	if err != nil || len(preview) != 100 || !preview[99].StartsAt.Equal(now.Add(100*time.Minute)) {
 		t.Fatalf("preview entries=%d (error: %v)", len(preview), err)
 	}
-	export, err := repo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 1001)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO match_poll(id,chat_id,match_id,status,closes_at,telegram_message_id)
+		VALUES($1,$2,$3,'OPEN',$4,42)
+	`, common.NewPollID().Value, owner.Value, preview[0].MatchID.Value, preview[0].StartsAt); err != nil {
+		t.Fatal(err)
+	}
+	withLink, err := repo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 1, true)
+	if err != nil || len(withLink) != 1 || withLink[0].MessageID == nil || *withLink[0].MessageID != 42 {
+		t.Fatalf("preview poll link = %+v (error: %v)", withLink, err)
+	}
+
+	export, err := repo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 1001, false)
 	if err != nil || len(export) != 120 {
 		t.Fatalf("export entries=%d (error: %v)", len(export), err)
 	}
+	if export[0].MessageID != nil {
+		t.Fatalf("calendar loaded an unused poll link: %v", *export[0].MessageID)
+	}
+
 	for i, entry := range export {
 		if want := now.Add(time.Duration(i+1) * time.Minute); !entry.StartsAt.Equal(want) {
 			t.Fatalf("entry %d starts at %v, want %v", i, entry.StartsAt, want)
