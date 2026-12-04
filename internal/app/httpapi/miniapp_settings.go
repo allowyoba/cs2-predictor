@@ -440,7 +440,8 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 			http.Error(w, "invalid body", http.StatusBadRequest)
 			return
 		}
-		if err := updateManagedChatSettings(r.Context(), store, switches, id, patch); err != nil {
+		view, err := updateManagedChatSettings(r.Context(), store, switches, id, patch)
+		if err != nil {
 			switch {
 			case errors.Is(err, errChatSettingsNotFound):
 				http.Error(w, "chat not found", http.StatusNotFound)
@@ -451,24 +452,15 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 			}
 			return
 		}
-		updated, err := store.Find(r.Context(), id)
-		if err != nil || updated == nil {
-			miniAppError(w, deps.Log, "settings unavailable", err)
-			return
-		}
-		view, err := chatSettingsView(r.Context(), switches, *updated)
-		if err != nil {
-			miniAppError(w, deps.Log, "chat settings unavailable", err)
-			return
-		}
 		writeJSON(w, view)
 	})
 }
 
 var errChatSettingsNotFound = errors.New("chat settings not found")
 
-func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, id common.ChatID, patch chatPatch) error {
-	update := func(txCtx context.Context) error {
+func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, id common.ChatID, patch chatPatch) (chatSettingsDTO, error) {
+	var view chatSettingsDTO
+	err := chat.WithSettingsTransaction(ctx, store, id, func(txCtx context.Context) error {
 		settings, err := store.Find(txCtx, id)
 		if err != nil {
 			return err
@@ -476,9 +468,20 @@ func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switc
 		if settings == nil {
 			return errChatSettingsNotFound
 		}
-		return applyChatPatch(txCtx, store, switches, *settings, patch)
-	}
-	return chat.WithSettingsTransaction(ctx, store, id, update)
+		if err := applyChatPatch(txCtx, store, switches, *settings, patch); err != nil {
+			return err
+		}
+		updated, err := store.Find(txCtx, id)
+		if err != nil {
+			return err
+		}
+		if updated == nil {
+			return errChatSettingsNotFound
+		}
+		view, err = chatSettingsView(txCtx, switches, *updated)
+		return err
+	})
+	return view, err
 }
 
 //nolint:gocyclo // a patch of N independent optional fields is N independent branches; splitting it would only move the same count into helpers that each read worse
