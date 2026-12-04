@@ -280,10 +280,14 @@ func (r *ScoringRepository) UserBets(ctx context.Context, userID common.UserID, 
 	return r.ScopedUserBets(ctx, userID, chatID, "", "", limit)
 }
 
+const userBetTeamsReversed = `p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id`
+const userBetFirstScore = `CASE WHEN ` + userBetTeamsReversed + ` THEN po.second_score ELSE po.first_score END`
+const userBetSecondScore = `CASE WHEN ` + userBetTeamsReversed + ` THEN po.first_score ELSE po.second_score END`
+
 const userBetColumns = `SELECT m.id, COALESCE(m.actual_started_at, m.scheduled_at, m.created_at) AS played_at,
 		       c.id, c.title,
 		       COALESCE(t1.name, ''), COALESCE(t2.name, ''),
-		       po.first_score, po.second_score,
+		       ` + userBetFirstScore + `, ` + userBetSecondScore + `,
 		       m.first_score, m.second_score,
 		       COALESCE(a.points, 0),
 		       g.code, e.id, e.name, COALESCE(e.tier, ''), COALESCE(a.kind, ''),
@@ -295,12 +299,14 @@ const userBetBase = `
 		  JOIN poll_option po ON po.poll_id = v.poll_id AND po.option_index = v.option_index
 		  JOIN esport_match m ON m.id = p.match_id
 		  JOIN tournament_event e ON e.id = m.event_id
-		  JOIN game g ON g.id = e.game_id`
+		  JOIN game g ON g.id = e.game_id` + userBetParticipants
+
+const userBetParticipants = `
+		  LEFT JOIN match_team mt1 ON mt1.match_id = m.id AND mt1.position = 1
+		  LEFT JOIN match_team mt2 ON mt2.match_id = m.id AND mt2.position = 2`
 
 const userBetDetails = `
 		  JOIN telegram_chat c ON c.id = p.chat_id
-		  LEFT JOIN match_team mt1 ON mt1.match_id = m.id AND mt1.position = 1
-		  LEFT JOIN match_team mt2 ON mt2.match_id = m.id AND mt2.position = 2
 		  LEFT JOIN team t1 ON t1.id = mt1.team_id
 		  LEFT JOIN team t2 ON t2.id = mt2.team_id
 		  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
@@ -313,7 +319,7 @@ const userBetFilters = `
 		   AND m.second_score IS NOT NULL
 		   AND ($2::bigint IS NULL OR p.chat_id = $2)
 		   AND ($4::text = '' OR g.code = $4)
-		   AND ($5::text = '' OR (sign(po.first_score - po.second_score) = sign(m.first_score - m.second_score)) = ($5 = 'correct'))`
+		   AND ($5::text = '' OR (sign((` + userBetFirstScore + `) - (` + userBetSecondScore + `)) = sign(m.first_score - m.second_score)) = ($5 = 'correct'))`
 
 func (r *ScoringRepository) ScopedUserBets(ctx context.Context, userID common.UserID, chatID *common.ChatID, game competition.GameCode, result string, limit int) ([]scoring.UserBet, error) {
 	if limit <= 0 {
@@ -336,7 +342,7 @@ func (r *ScoringRepository) ScopedUserBets(ctx context.Context, userID common.Us
 	return out, rows.Err()
 }
 
-const userBetPageKey = `COALESCE(m.actual_started_at,m.scheduled_at,m.created_at), m.id, po.first_score, po.second_score`
+const userBetPageKey = `COALESCE(m.actual_started_at,m.scheduled_at,m.created_at), m.id, ` + userBetFirstScore + `, ` + userBetSecondScore
 
 func (r *ScoringRepository) UserBetsPage(ctx context.Context, userID common.UserID, chatID *common.ChatID, game competition.GameCode, result string, limit int, after *scoring.UserBetCursor) ([]scoring.UserBet, *scoring.UserBetCursor, error) {
 	if limit <= 0 {
@@ -346,7 +352,7 @@ func (r *ScoringRepository) UserBetsPage(ctx context.Context, userID common.User
 	query := `WITH page AS MATERIALIZED (
 		SELECT poll_id, page_rank FROM (
 			SELECT v.poll_id, dense_rank() OVER (
-				ORDER BY COALESCE(m.actual_started_at,m.scheduled_at,m.created_at) DESC, m.id DESC, po.first_score DESC, po.second_score DESC
+				ORDER BY COALESCE(m.actual_started_at,m.scheduled_at,m.created_at) DESC, m.id DESC, (` + userBetFirstScore + `) DESC, (` + userBetSecondScore + `) DESC
 			) AS page_rank` + userBetBase + userBetFilters
 	args := []any{userID.Value, chatValue(chatID), limit + 1, string(game), result}
 	if after != nil {
@@ -400,16 +406,14 @@ func (r *ScoringRepository) UserBetsForEvent(ctx context.Context, userID common.
 		SELECT COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
 		       c.id, c.title,
 		       COALESCE(t1.name, ''), COALESCE(t2.name, ''),
-		       po.first_score, po.second_score,
+		       `+userBetFirstScore+`, `+userBetSecondScore+`,
 		       m.first_score, m.second_score,
 		       COALESCE(a.points, 0)
 		  FROM prediction_vote v
 		  JOIN match_poll p ON p.id = v.poll_id
 		  JOIN telegram_chat c ON c.id = p.chat_id
 		  JOIN poll_option po ON po.poll_id = v.poll_id AND po.option_index = v.option_index
-		  JOIN esport_match m ON m.id = p.match_id
-		  LEFT JOIN match_team mt1 ON mt1.match_id = m.id AND mt1.position = 1
-		  LEFT JOIN match_team mt2 ON mt2.match_id = m.id AND mt2.position = 2
+		  JOIN esport_match m ON m.id = p.match_id`+userBetParticipants+`
 		  LEFT JOIN team t1 ON t1.id = mt1.team_id
 		  LEFT JOIN team t2 ON t2.id = mt2.team_id
 		  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
