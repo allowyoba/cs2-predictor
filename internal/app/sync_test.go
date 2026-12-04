@@ -684,6 +684,41 @@ func TestMatchBatchChecksCompletionOncePerTournament(t *testing.T) {
 		t.Fatalf("completion reads=%d", catalog.completionReads)
 	}
 }
+
+type interruptedMatchCatalog struct {
+	*fakeSyncCatalog
+	cancel context.CancelFunc
+	first  common.MatchID
+}
+
+func (c *interruptedMatchCatalog) FindMatch(ctx context.Context, id common.MatchID) (*competition.Match, error) {
+	c.first = id
+	c.cancel()
+	return nil, ctx.Err()
+}
+
+func TestMatchBatchPrioritizesRecentFinalResultBeforeDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	catalog := &interruptedMatchCatalog{fakeSyncCatalog: newFakeSyncCatalog(), cancel: cancel}
+	now := time.Now()
+	older := now.Add(-time.Hour)
+	recent := competition.Match{ID: common.NewMatchID(), Status: competition.MatchFinished, Score: &competition.MatchScore{First: 2}, FinishedAt: &now}
+	matches := []competition.Match{
+		{ID: common.NewMatchID(), Status: competition.MatchRunning},
+		{ID: common.NewMatchID(), Status: competition.MatchFinished, Score: &competition.MatchScore{First: 2}, FinishedAt: &older},
+		{ID: common.NewMatchID(), Status: competition.MatchFinished, FinishedAt: &now},
+		recent,
+	}
+	syncer := &CompetitionSynchronization{Catalog: catalog, Log: slog.Default()}
+	if _, err := syncer.processMatches(ctx, matches, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want cancellation", err)
+	}
+	if catalog.first != recent.ID || matches[3].ID != recent.ID {
+		t.Fatalf("first attempted match = %v; want recent result %v without modifying provider order", catalog.first, recent.ID)
+	}
+}
+
 func TestMatchBatchStopsAfterCancellation(t *testing.T) {
 	catalog := newFakeSyncCatalog()
 	syncer := &CompetitionSynchronization{Catalog: catalog}
