@@ -55,6 +55,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// already caught and replied-to inside Handle) — respond 5xx so
 	// Telegram retries delivery of this update later.
 	if err := h.updates.Handle(r.Context(), update); err != nil {
+		h.updates.Log.ErrorContext(r.Context(), "telegram webhook update failed", "telegramUpdateId", update.UpdateID, "error", err)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
