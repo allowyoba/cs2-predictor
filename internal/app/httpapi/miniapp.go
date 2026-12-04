@@ -62,9 +62,9 @@ const miniappTeamsLimit = 100
 // teamsHandler serves GET /api/miniapp/v1/teams?game=<code>&logos=hltv.
 // teamRow renders one team: which crest to draw, both sources behind it,
 // and which chip belongs behind the chosen one.
-func teamRow(t competition.Team, preferHLTV bool, digests map[enrichment.Source]string, chips map[enrichment.Source]bool) miniappTeam {
-	provider := logoURL(t.ID, "PANDASCORE", digests["PANDASCORE"])
-	hltv := logoURL(t.ID, enrichment.SourceHLTV, digests[enrichment.SourceHLTV])
+func teamRow(t competition.Team, preferHLTV bool, metadata map[enrichment.Source]enrichment.TeamLogoMetadata) miniappTeam {
+	provider := logoURL(t.ID, "PANDASCORE", metadata["PANDASCORE"].Digest)
+	hltv := logoURL(t.ID, enrichment.SourceHLTV, metadata[enrichment.SourceHLTV].Digest)
 
 	chosen, source := provider, enrichment.Source("PANDASCORE")
 	if preferHLTV && hltv != "" {
@@ -76,8 +76,8 @@ func teamRow(t competition.Team, preferHLTV bool, digests map[enrichment.Source]
 	// "dark" means a dark chip behind a light mark. A crest nothing could
 	// measure gets no answer at all rather than a guessed one.
 	chip := ""
-	if light, measured := chips[source]; measured && chosen != "" {
-		chip = ternaryString(light, "dark", "light")
+	if light := metadata[source].IsLight; light != nil && chosen != "" {
+		chip = ternaryString(*light, "dark", "light")
 	}
 	return miniappTeam{
 		ID: t.ID.Value.String(), Name: t.Name, Location: t.LocationFor(preferHLTV),
@@ -139,21 +139,18 @@ func teamsHandler(catalog TeamCatalog, logos MiniAppLogos) http.Handler {
 		// Every crest the app renders points back here, never at the CDN
 		// it came from: the bot fetched these once so that nobody's
 		// browser has to — see enrichment.TeamLogoCache.
-		digests := map[common.TeamID]map[enrichment.Source]string{}
-		// chips say whether each mark is light, so the app can put the
-		// opposite background behind it — there is no one colour that
-		// shows a white wordmark and a black one equally well.
-		chips := map[common.TeamID]map[enrichment.Source]bool{}
-		if logos != nil {
-			if found, err := logos.LogoDigests(r.Context()); err == nil {
-				digests = found
+		var metadata map[common.TeamID]map[enrichment.Source]enrichment.TeamLogoMetadata
+		if logos != nil && len(teams) > 0 {
+			ids := make([]common.TeamID, len(teams))
+			for i, team := range teams {
+				ids[i] = team.ID
 			}
-			if found, err := logos.LogoChips(r.Context()); err == nil {
-				chips = found
+			if found, err := logos.LogoMetadata(r.Context(), ids); err == nil {
+				metadata = found
 			}
 		}
 		for _, t := range teams {
-			body.Teams = append(body.Teams, teamRow(t, preferHLTV, digests[t.ID], chips[t.ID]))
+			body.Teams = append(body.Teams, teamRow(t, preferHLTV, metadata[t.ID]))
 		}
 
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")

@@ -46,14 +46,6 @@ func (f *fakeLogoCache) FindLogo(context.Context, common.TeamID, enrichment.Sour
 	return nil, nil
 }
 
-func (f *fakeLogoCache) LogoDigests(context.Context) (map[common.TeamID]map[enrichment.Source]string, error) {
-	return nil, nil
-}
-
-func (f *fakeLogoCache) LogoChips(context.Context) (map[common.TeamID]map[enrichment.Source]bool, error) {
-	return nil, nil
-}
-
 func (f *fakeLogoCache) UnmeasuredLogos(context.Context, int) ([]enrichment.TeamLogo, error) {
 	return f.unmeasured, nil
 }

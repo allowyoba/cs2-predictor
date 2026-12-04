@@ -5901,3 +5901,29 @@ func TestPollPreviewMatchUsesOpenPollsAndActiveSubscriptions(t *testing.T) {
 	}
 	assertMatch(nil)
 }
+
+func TestLogoMetadataLoadsOnlyRequestedTeams(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	repo := pg.NewEnrichmentRepository(pool)
+	light := true
+	for _, logo := range []enrichment.TeamLogo{
+		{TeamID: match.FirstTeam.ID, Source: "PANDASCORE", Digest: "provider"},
+		{TeamID: match.FirstTeam.ID, Source: enrichment.SourceHLTV, Digest: "hltv", IsLight: &light},
+		{TeamID: match.SecondTeam.ID, Source: "PANDASCORE", Digest: "other"},
+	} {
+		logo.Bytes = []byte("fixture")
+		logo.FetchedAt = time.Now()
+		if err := repo.SaveLogo(ctx, logo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found, err := repo.LogoMetadata(ctx, []common.TeamID{match.FirstTeam.ID})
+	team := found[match.FirstTeam.ID]
+	if err != nil || len(found) != 1 || len(team) != 2 {
+		t.Fatalf("logo metadata = %v (error: %v)", found, err)
+	}
+	if provider, hltv := team["PANDASCORE"], team[enrichment.SourceHLTV]; provider.Digest != "provider" ||
+		provider.IsLight != nil || hltv.Digest != "hltv" || hltv.IsLight == nil || !*hltv.IsLight {
+		t.Fatalf("unexpected metadata: %v", team)
+	}
+}
