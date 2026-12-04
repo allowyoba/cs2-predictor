@@ -17,16 +17,28 @@
   register: backup_directory
 
 - name: Inspect configuration paths without reading secrets
-  ansible.builtin.stat:
-    path: "{{ item }}"
-    get_checksum: false
-    get_mime: false
-  loop: "{{ backup_paths }}"
+  vars:
+    list_existing_paths: |
+      import json
+      import os
+      import sys
+
+      existing = []
+      for path in sys.argv[1:]:
+          try:
+              os.lstat(path)
+          except FileNotFoundError:
+              continue
+          existing.append(path)
+      print(json.dumps(existing))
+  ansible.builtin.command:
+    argv: "{{ ['python3', '-c', list_existing_paths] + backup_paths }}"
   register: backup_sources
+  changed_when: false
 
 - name: Select existing configuration paths
   ansible.builtin.set_fact:
-    existing_backup_paths: "{{ backup_sources.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+    existing_backup_paths: "{{ backup_sources.stdout | from_json }}"
 
 - name: Record backup scope and time
   ansible.builtin.template:
