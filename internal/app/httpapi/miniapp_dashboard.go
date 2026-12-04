@@ -171,9 +171,10 @@ type biasDTO struct {
 // its id because the filter travels back as a query parameter, and a title
 // isn't a key — two chats may well be called the same thing.
 type chatRefDTO struct {
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	Predictions int    `json:"predictions"`
+	ID          int64                  `json:"id"`
+	Title       string                 `json:"title"`
+	Predictions int                    `json:"predictions"`
+	ActiveGames []competition.GameCode `json:"-"`
 }
 
 type dashboardDTO struct {
@@ -279,18 +280,19 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		}
 		body.Trend = trendOf(insights)
 		body.Games = gameBreakdown(rail, selected, now)
-		if active != nil {
-			attachGameLogos(r.Context(), deps, body.Games)
-		}
 		body.Best, body.Worst = teamExtremes(scoped)
 		body.Teams = teamSpread(scoped)
 		body.Bias = teamBias(r.Context(), deps, user.ID, selected)
 		if chats, err := chatRefs(r.Context(), active, user.ID); err == nil {
 			body.Chats = chats
+			body.Games = includeActiveGames(body.Games, chats, selected)
 		} else {
 			// The filter bar losing its chat list isn't worth failing the
 			// whole screen over; the rest of the dashboard is intact.
 			deps.Log.Error("chat list unavailable", "error", err)
+		}
+		if active != nil {
+			attachGameLogos(r.Context(), deps, body.Games)
 		}
 		writeJSON(w, body)
 	})
@@ -341,6 +343,26 @@ func gameBreakdown(all []scoring.UserPrediction, selected scope, now time.Time) 
 		out = append(out, game)
 	}
 	return out
+}
+
+func includeActiveGames(games []gameDTO, chats []chatRefDTO, selected scope) []gameDTO {
+	known := make(map[string]bool, len(games))
+	for _, game := range games {
+		known[game.Game] = true
+	}
+	for _, chat := range chats {
+		if !selected.keepsChat(common.ChatID{Value: chat.ID}) {
+			continue
+		}
+		for _, game := range chat.ActiveGames {
+			code := string(game)
+			if !known[code] {
+				known[code] = true
+				games = append(games, gameDTO{Game: code})
+			}
+		}
+	}
+	return games
 }
 
 // attachGameLogos fills in each discipline's own logo. Best effort: a
@@ -475,7 +497,7 @@ func chatRefs(ctx context.Context, active MiniAppActive, userID common.UserID) (
 	out := make([]chatRefDTO, 0, len(standings))
 	for _, standing := range standings {
 		out = append(out, chatRefDTO{
-			ID: standing.ChatID.Value, Title: standing.ChatTitle, Predictions: standing.Predictions,
+			ID: standing.ChatID.Value, Title: standing.ChatTitle, Predictions: standing.Predictions, ActiveGames: standing.ActiveGames,
 		})
 	}
 	return out, nil

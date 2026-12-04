@@ -409,7 +409,8 @@ func TestUserPredictionChatsIncludesGroupsBeforeFirstSettledVote(t *testing.T) {
 	}
 	repo := pg.NewScoringRepository(pool)
 	chats, err := repo.UserPredictionChats(ctx, user)
-	if err != nil || len(chats) != 1 || chats[0].ChatID != chatID || chats[0].Predictions != 0 {
+	if err != nil || len(chats) != 1 || chats[0].ChatID != chatID || chats[0].Predictions != 0 ||
+		len(chats[0].ActiveGames) != 1 || chats[0].ActiveGames[0] != competition.GameCS2 {
 		t.Fatalf("want group with active vote and zero settled predictions, got %+v: %v", chats, err)
 	}
 	settled, err := repo.UserChatStats(ctx, user)

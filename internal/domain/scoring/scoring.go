@@ -212,6 +212,7 @@ type UserChatStanding struct {
 	CorrectPredictions int
 	Predictions        int
 	Tournaments        int
+	ActiveGames        []competition.GameCode
 }
 
 func (s UserChatStanding) AccuracyPercent() int {

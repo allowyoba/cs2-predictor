@@ -134,11 +134,14 @@ func (r *ScoringRepository) UserChatStatsForPeriod(ctx context.Context, userID c
 
 func (r *ScoringRepository) UserPredictionChats(ctx context.Context, userID common.UserID) ([]scoring.UserChatStanding, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT c.id, c.title, COUNT(*) FILTER (WHERE m.status='FINISHED')
+		SELECT c.id, c.title, COUNT(*) FILTER (WHERE m.status='FINISHED'),
+		       COALESCE(array_agg(DISTINCT g.code::text ORDER BY g.code::text) FILTER (WHERE m.status<>'FINISHED'), '{}')
 		FROM prediction_vote v
 		JOIN match_poll p ON p.id=v.poll_id
 		JOIN telegram_chat c ON c.id=p.chat_id
 		JOIN esport_match m ON m.id=p.match_id
+		JOIN tournament_event e ON e.id=m.event_id
+		JOIN game g ON g.id=e.game_id
 		WHERE v.user_id=$1 AND (
 			m.status='FINISHED' OR
 			(c.active AND p.status<>'CANCELLED' AND m.status NOT IN ('CANCELLED','FORFEIT'))
@@ -152,8 +155,12 @@ func (r *ScoringRepository) UserPredictionChats(ctx context.Context, userID comm
 	var out []scoring.UserChatStanding
 	for rows.Next() {
 		var row scoring.UserChatStanding
-		if err := rows.Scan(&row.ChatID.Value, &row.ChatTitle, &row.Predictions); err != nil {
+		var games []string
+		if err := rows.Scan(&row.ChatID.Value, &row.ChatTitle, &row.Predictions, &games); err != nil {
 			return nil, err
+		}
+		for _, game := range games {
+			row.ActiveGames = append(row.ActiveGames, competition.GameCode(game))
 		}
 		out = append(out, row)
 	}
