@@ -102,11 +102,16 @@
   function saveTeamLogos(game, teams) {
     if (!logos.has(game)) logos.set(game, new Map());
     const byName = logos.get(game);
+    const seen = new Set();
     for (const team of teams) {
       if (!team.name || !team.logo) continue;
       const name = team.name.toLowerCase();
+      if (seen.has(name)) continue;
+      seen.add(name);
       byName.set(name, team.logo);
-      if (team.chip) chips.set(game + ':' + name, team.chip);
+      const key = game + ':' + name;
+      if (team.chip) chips.set(key, team.chip);
+      else chips.delete(key);
     }
     refreshTeamMarks(game);
   }

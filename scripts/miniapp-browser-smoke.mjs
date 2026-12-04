@@ -42,7 +42,8 @@ try {
       if (!url.searchParams.has('name') && ++cs2LogoCatalogRequests === 1) {
         return route.fulfill({ status: 503 });
       }
-      return route.fulfill({ json: { teams: [{ name: 'Alpha', logo: '/app/brand.svg' }] } });
+      return route.fulfill({ json: { teams: [{ name: 'Alpha', logo: '/app/brand.svg' },
+        { name: 'ALPHA', logo: '/app/brand.png', chip: 'dark' }] } });
     }
     if (routePath.endsWith('/active')) {
       if (url.searchParams.get('chat') === '-556' && !failedScopedActive) {
@@ -126,7 +127,9 @@ try {
   await page.goto('https://app.test/app/?api=https://wrong-api.test');
   await page.locator('#app[data-state="ready"]').waitFor();
   await page.locator('#activeList').getByText('Postponed · tentative start', { exact: false }).waitFor();
-  await page.locator('#activeList [data-crest-name="Alpha"] img').waitFor();
+  const alphaCrest = page.locator('#activeList [data-crest-name="Alpha"] img');
+  await alphaCrest.waitFor();
+  assert.equal(await alphaCrest.getAttribute('src'), '/app/brand.svg');
   await page.locator('#chatRail').getByRole('button', { name: 'Other Chat' }).click();
   const retryActive = page.locator('#activeList').getByRole('button', { name: 'Try again' });
   await retryActive.waitFor();
@@ -135,6 +138,7 @@ try {
   assert.equal(await page.locator('#activeList .active-row').count(), 0);
   await retryActive.click();
   await page.locator('#activeList .active-row').waitFor();
+  assert.equal(await alphaCrest.getAttribute('src'), '/app/brand.svg');
   await page.locator('#chatRail').getByRole('button', { name: 'All chats' }).click();
   assert.ok(!requests.some((value) => /\/me\/(history|segments|settings|results)(?:\?|$)/.test(value) && !value.includes('limit=5')), requests.join('\n'));
   const dotaChip = page.locator('#gameRail button[data-game="dota2"]');
