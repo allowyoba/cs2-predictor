@@ -462,7 +462,13 @@ func chatRefs(ctx context.Context, active MiniAppActive, userID common.UserID) (
 	if active == nil {
 		return nil, nil
 	}
-	standings, err := active.UserChatStats(ctx, userID)
+	readChats := active.UserChatStats
+	if reader, ok := active.(interface {
+		UserPredictionChats(context.Context, common.UserID) ([]scoring.UserChatStanding, error)
+	}); ok {
+		readChats = reader.UserPredictionChats
+	}
+	standings, err := readChats(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
