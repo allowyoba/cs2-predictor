@@ -63,7 +63,11 @@ jobs:
 
       - name: Check Mini App user flows in Chromium
         run: |
-          npm exec --no -- playwright install --with-deps chromium
+          if browser=$(command -v google-chrome); then
+            export MINIAPP_CHROMIUM="$browser"
+          else
+            npm exec --no -- playwright install --with-deps chromium
+          fi
           node scripts/miniapp-browser-smoke.mjs
 
       - name: Validate workflows
