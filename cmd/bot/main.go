@@ -551,6 +551,13 @@ func run() error {
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second, // guards against a slow/malicious client trickling headers (Slowloris)
 	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", server.Addr)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return fmt.Errorf("http server: %w", err)
+	}
 
 	shutdownDone := make(chan struct{})
 	go func() {
@@ -576,7 +583,10 @@ func run() error {
 	// path, once, and harmless to lose — a name with no key is still
 	// searchable by its spelling.
 	startupTasks := append([]func(ctx context.Context){}, enrichmentBuilt.StartupTasks...)
-	startupTasks = append(startupTasks, (&app.SearchKeyBackfill{Store: rosterRepo, Lock: clusterLock, Log: log}).Run)
+	startupTasks = append(startupTasks,
+		(&app.SearchKeyBackfill{Store: rosterRepo, Lock: clusterLock, Log: log}).Run,
+		func(ctx context.Context) { adminAlerter.AnnounceRelease(ctx, version, commit) },
+	)
 	for _, task := range startupTasks {
 		backgroundJobs.Add(1)
 		go func(task func(ctx context.Context)) {
@@ -587,13 +597,8 @@ func run() error {
 		}(task)
 	}
 
-	// Announced from here rather than by the deploy pipeline: this reports
-	// the build that is serving, however it got here — a pipeline
-	// deploy, a manual rollback, or a restart onto a hand-changed image.
-	adminAlerter.AnnounceRelease(ctx, version, commit)
-
 	log.Info("starting cs2predictor bot", "port", cfg.Port, "version", version, "commit", commit)
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}
 	<-shutdownDone
