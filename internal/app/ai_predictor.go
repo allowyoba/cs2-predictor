@@ -105,6 +105,10 @@ func (s *AIPredictor) requestPrediction(ctx context.Context, in aipredictor.Inpu
 			code = "timeout"
 		case errors.Is(err, aipredictor.ErrIncompleteResponse):
 			code = "incomplete_response"
+		case errors.Is(err, aipredictor.ErrProviderRejected):
+			code = "provider_rejected"
+		case errors.Is(err, aipredictor.ErrInvalidAnswer):
+			code = "invalid_answer"
 		}
 		s.finish(ctx, id, now, "FAILED", code)
 		return err

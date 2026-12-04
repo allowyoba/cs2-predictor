@@ -37,10 +37,16 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("inference transport failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
+			return fmt.Errorf("%w: HTTP %d", aipredictor.ErrProviderRejected, resp.StatusCode)
+		}
 		return fmt.Errorf("inference HTTP %d", resp.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out)
@@ -76,7 +82,7 @@ func (c *Client) verifyFree(ctx context.Context) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("free model unavailable or pricing changed")
+	return fmt.Errorf("%w: free model unavailable or pricing changed", aipredictor.ErrProviderRejected)
 }
 func (c *Client) Predict(ctx context.Context, in aipredictor.Input) (aipredictor.Answer, error) {
 	if err := c.verifyFree(ctx); err != nil {
@@ -131,14 +137,17 @@ func (c *Client) Predict(ctx context.Context, in aipredictor.Input) (aipredictor
 	decoder := json.NewDecoder(bytes.NewBufferString(response.Choices[0].Message.Content))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&wire); err != nil {
-		return aipredictor.Answer{}, fmt.Errorf("invalid model JSON")
+		return aipredictor.Answer{}, fmt.Errorf("%w: invalid model JSON", aipredictor.ErrInvalidAnswer)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return aipredictor.Answer{}, fmt.Errorf("trailing model JSON")
+		return aipredictor.Answer{}, fmt.Errorf("%w: trailing model JSON", aipredictor.ErrInvalidAnswer)
 	}
 	if wire.First == nil || wire.Second == nil {
-		return aipredictor.Answer{}, fmt.Errorf("missing score fields")
+		return aipredictor.Answer{}, fmt.Errorf("%w: missing score fields", aipredictor.ErrInvalidAnswer)
 	}
 	answer := aipredictor.Answer{Confidence: wire.Confidence, ReasonEN: wire.ReasonEN, First: *wire.First, Second: *wire.Second, Reason: wire.Reason, Facts: wire.Facts, Missing: wire.Missing}
-	return answer, answer.Validate(in)
+	if err := answer.Validate(in); err != nil {
+		return aipredictor.Answer{}, fmt.Errorf("%w: %v", aipredictor.ErrInvalidAnswer, err)
+	}
+	return answer, nil
 }
