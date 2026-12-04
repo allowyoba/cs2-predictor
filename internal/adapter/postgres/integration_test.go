@@ -1525,6 +1525,31 @@ func TestOutbox_StopsBeingPendingOnceItHitsMaxAttempts(t *testing.T) {
 }
 
 // TestOutboxPartitions_EnsureCreatesAndDropOnlyRemovesWhenEmpty covers
+func TestOutboxPartitionRecoversRowsFromDefault(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	day := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 400)
+	id := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempts,last_error)
+		VALUES ($1,'TEST','1','test','{}',$2,3,'retry')`, id, day); err != nil {
+		t.Fatal(err)
+	}
+	retention := pg.NewRetentionRepository(pool)
+	if err := retention.EnsureOutboxPartition(ctx, day); err != nil {
+		t.Fatal(err)
+	}
+	if err := retention.EnsureOutboxPartition(ctx, day); err != nil {
+		t.Fatal(err)
+	}
+	var table, reason string
+	var attempts int
+	if err := pool.QueryRow(ctx, `SELECT tableoid::regclass::text,attempts,last_error FROM outbox_event WHERE id=$1 AND occurred_at=$2`, id, day).Scan(&table, &attempts, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if table != "outbox_event_"+day.Format("20060102") || attempts != 3 || reason != "retry" {
+		t.Fatalf("recovered row: table=%s attempts=%d reason=%q", table, attempts, reason)
+	}
+}
+
 // migration 0031's whole point: EnsureOutboxPartition must make a day's
 // partition available for inserts, and DropOutboxPartitionIfEmpty must
 // refuse to remove one still holding a row — only an empty one, or a day

@@ -36,12 +36,38 @@ func isLockTimeout(err error) bool {
 // never gets created eventually costs writes, so the caller should see it
 // (and will retry on the next sweep).
 func (r *RetentionRepository) EnsureOutboxPartition(ctx context.Context, day time.Time) error {
-	from := day.Format("2006-01-02")
-	to := day.AddDate(0, 0, 1).Format("2006-01-02")
-	sql := `CREATE TABLE IF NOT EXISTS ` + pgx.Identifier{outboxPartitionName(day)}.Sanitize() +
-		` PARTITION OF outbox_event FOR VALUES FROM ('` + from + `') TO ('` + to + `')`
+	day = day.UTC().Truncate(24 * time.Hour)
+	next := day.AddDate(0, 0, 1)
+	name := outboxPartitionName(day)
+	var exists bool
+	if err := r.pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&exists); err != nil || exists {
+		return err
+	}
+
+	ident := pgx.Identifier{name}.Sanitize()
+	from := day.Format(time.RFC3339)
+	to := next.Format(time.RFC3339)
 	return r.withLockTimeout(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, sql)
+		if _, err := tx.Exec(ctx, `LOCK TABLE ONLY outbox_event IN ACCESS EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&exists); err != nil || exists {
+			return err
+		}
+
+		// PostgreSQL cannot attach a new range while the default partition holds its rows.
+		if _, err := tx.Exec(ctx, `CREATE TEMP TABLE outbox_partition_rows ON COMMIT DROP AS
+			WITH moved AS (
+				DELETE FROM outbox_event_default WHERE occurred_at >= $1 AND occurred_at < $2 RETURNING *
+			)
+			SELECT * FROM moved`, day, next); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `CREATE TABLE `+ident+
+			` PARTITION OF outbox_event FOR VALUES FROM ('`+from+`') TO ('`+to+`')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO `+ident+` SELECT * FROM outbox_partition_rows`)
 		return err
 	})
 }
