@@ -69,6 +69,15 @@ func (r *inMemoryRepo) SavePoll(_ context.Context, poll Poll) (Poll, error) {
 	r.polls[poll.ID] = poll
 	return poll, nil
 }
+func (r *inMemoryRepo) PollIDsForMatchClosure(_ context.Context, id common.MatchID, includeClosed bool) ([]common.PollID, error) {
+	var ids []common.PollID
+	for _, p := range r.polls {
+		if p.MatchID == id && (p.Status == PollOpen || (includeClosed && p.Status == PollClosed)) {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids, nil
+}
 func (r *inMemoryRepo) OpenPollIDsDue(_ context.Context, at time.Time) ([]common.PollID, error) {
 	var out []common.PollID
 	for _, p := range r.polls {

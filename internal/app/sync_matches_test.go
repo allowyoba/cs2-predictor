@@ -65,6 +65,15 @@ func (m *memPolls) SavePoll(_ context.Context, p prediction.Poll) (prediction.Po
 	m.polls[p.ID] = p
 	return p, nil
 }
+func (m *memPolls) PollIDsForMatchClosure(_ context.Context, id common.MatchID, includeClosed bool) ([]common.PollID, error) {
+	var ids []common.PollID
+	for _, p := range m.polls {
+		if p.MatchID == id && (p.Status == prediction.PollOpen || (includeClosed && p.Status == prediction.PollClosed)) {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids, nil
+}
 func (m *memPolls) OpenPollIDsDue(_ context.Context, at time.Time) ([]common.PollID, error) {
 	var out []common.PollID
 	for _, p := range m.polls {

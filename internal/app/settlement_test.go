@@ -52,6 +52,9 @@ func (f *fakePredictionsForSettlement) SavePoll(_ context.Context, p prediction.
 	f.polls[p.ID] = p
 	return p, nil
 }
+func (f *fakePredictionsForSettlement) PollIDsForMatchClosure(context.Context, common.MatchID, bool) ([]common.PollID, error) {
+	return nil, nil
+}
 func (f *fakePredictionsForSettlement) OpenPollIDsDue(context.Context, time.Time) ([]common.PollID, error) {
 	return nil, nil
 }
