@@ -2208,15 +2208,14 @@ func TestRetentionRepository_RowCountCapKeepsOnlyTheNewestRows(t *testing.T) {
 	dedup := pg.NewUpdateDeduplicator(pool)
 	outbox := pg.NewOutbox(pool)
 
-	// Five dedup rows, all fresh (well within any TTL), timestamped an hour
-	// apart so their relative order is unambiguous.
+	// Five dedup rows, all fresh (well within any TTL), with a shared timestamp at the cap.
 	for i := int64(1); i <= 5; i++ {
 		if _, err := dedup.Claim(ctx, 2000+i); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := pool.Exec(ctx,
-			`UPDATE processed_telegram_update SET processed_at = now() - ($2 * interval '1 hour') WHERE update_id = $1`,
-			2000+i, 5-i); err != nil {
+			`UPDATE processed_telegram_update SET processed_at = date_trunc('day',now()) - ($2 * interval '1 hour') WHERE update_id = $1`,
+			2000+i, 5-max(i, 3)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2264,8 +2263,8 @@ func TestRetentionRepository_RowCountCapKeepsOnlyTheNewestRows(t *testing.T) {
 	}
 	for i, id := range ids {
 		if _, err := pool.Exec(ctx,
-			`UPDATE outbox_event SET published_at = now() - ($2 * interval '1 hour') WHERE id = $1`,
-			id, len(ids)-i); err != nil {
+			`UPDATE outbox_event SET published_at = date_trunc('day',now()) - ($2 * interval '1 hour') WHERE id = $1`,
+			id, len(ids)-max(i, 2)); err != nil {
 			t.Fatal(err)
 		}
 	}
