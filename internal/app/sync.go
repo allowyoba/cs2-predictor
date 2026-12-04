@@ -66,6 +66,7 @@ type CompetitionSynchronization struct {
 	// cluster lock serializes.
 	MatchSyncColdInterval time.Duration
 	lastFullMatchSync     time.Time
+	fullMatchSyncTimedOut bool
 	matchSyncRetries      map[common.EventID]struct{}
 }
 
@@ -183,6 +184,7 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		if len(activeEvents) == 0 {
 			return nil
 		}
+		defer s.recordFullMatchSyncTimeout(ctx, fullSweep)
 
 		// Matches can return both a non-empty slice AND an error: one
 		// provider group failing (e.g. an open circuit breaker) must not
@@ -236,6 +238,10 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 			"fetchDuration", fetchDuration, "applyDuration", applyDuration)
 		return err
 	})
+}
+
+func (s *CompetitionSynchronization) recordFullMatchSyncTimeout(ctx context.Context, fullSweep bool) {
+	s.fullMatchSyncTimedOut = fullSweep && errors.Is(ctx.Err(), context.DeadlineExceeded)
 }
 
 func matchSyncStageResult(err error, partial bool) string {
@@ -594,7 +600,11 @@ const MatchSyncHotLead = 90 * time.Minute
 // polls.
 func (s *CompetitionSynchronization) selectEventsToSync(ctx context.Context, events []competition.Event) ([]competition.Event, bool) {
 	now := s.Clock.Now()
-	if s.MatchSyncColdInterval <= 0 || now.Sub(s.lastFullMatchSync) >= s.MatchSyncColdInterval {
+	fullDue := now.Sub(s.lastFullMatchSync) >= s.MatchSyncColdInterval
+	// Give hot tournaments one turn before retrying an overdue full sweep.
+	afterTimeout := s.fullMatchSyncTimedOut
+	s.fullMatchSyncTimedOut = false
+	if s.MatchSyncColdInterval <= 0 || (fullDue && !afterTimeout) {
 		return events, true
 	}
 
@@ -614,6 +624,9 @@ func (s *CompetitionSynchronization) selectEventsToSync(ctx context.Context, eve
 		if retry || hot || (!known && e.Status != competition.EventFinished) {
 			selected = append(selected, e)
 		}
+	}
+	if len(selected) == 0 && fullDue {
+		return events, true
 	}
 	return selected, false
 }
