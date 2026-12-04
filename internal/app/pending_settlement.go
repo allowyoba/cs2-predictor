@@ -22,12 +22,12 @@ func settlementChanged(previous *competition.Match, current competition.Match) b
 	}
 	return previous.Format.ExactPoints() != current.Format.ExactPoints() ||
 		settlementHash(*previous) != settlementHash(current) ||
-		!sameSettlementStart(previous.ActualStartedAt, current.ActualStartedAt) ||
+		!sameOptionalTime(previous.ActualStartedAt, current.ActualStartedAt) ||
 		teamBadge(previous.FirstTeam).TeamID != teamBadge(current.FirstTeam).TeamID ||
 		teamBadge(previous.SecondTeam).TeamID != teamBadge(current.SecondTeam).TeamID
 }
 
-func sameSettlementStart(a, b *time.Time) bool {
+func sameOptionalTime(a, b *time.Time) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
