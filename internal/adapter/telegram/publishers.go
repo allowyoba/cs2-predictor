@@ -875,7 +875,7 @@ func NewResultRecapPublisher(client *Client, chats chat.Repository, texts *Texts
 }
 
 type pollReminderStore interface {
-	PollReminderDeadline(context.Context, common.PollID, common.UserID, time.Time, time.Time) (time.Time, error)
+	PollReminderDeadline(context.Context, common.PollID, common.UserID, time.Time, time.Time, time.Time) (time.Time, error)
 }
 
 type pollReminderPublisher struct {
@@ -906,7 +906,11 @@ func (p *pollReminderPublisher) Publish(ctx context.Context, message common.Outb
 		return &common.DiscardedError{Reason: "poll reminder has no valid poll ID"}
 	}
 	now := p.clock.Now()
-	deadline, err := p.store.PollReminderDeadline(ctx, common.PollID{Value: id}, common.UserID{Value: n.UserID}, now, now.Add(p.lead))
+	claimedAt := message.OccurredAt
+	if n.ClaimedAt != nil {
+		claimedAt = *n.ClaimedAt
+	}
+	deadline, err := p.store.PollReminderDeadline(ctx, common.PollID{Value: id}, common.UserID{Value: n.UserID}, now, now.Add(p.lead), claimedAt)
 	if err != nil {
 		return err
 	}

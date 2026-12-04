@@ -5600,6 +5600,7 @@ func TestCompetitionRepositoryMatchSyncActivity(t *testing.T) {
 func TestPollReminderDeadlineUsesCurrentVoteAndSchedule(t *testing.T) {
 	pool, ctx, match := normalizationFixture(t)
 	repo := pg.NewPredictionRepository(pool)
+	repo.ReminderLead = 30 * time.Minute
 	now := time.Now().UTC().Truncate(time.Second)
 	deadline := now.Add(15 * time.Minute)
 	pollID := common.NewPollID()
@@ -5611,37 +5612,51 @@ func TestPollReminderDeadlineUsesCurrentVoteAndSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,status,closes_at)
-		VALUES($1,-1999,$2,'reminder-fixture','OPEN',$3)
-	`, pollID.Value, match.ID.Value, deadline); err != nil {
+		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,status,closes_at,reminded_at)
+		VALUES($1,-1999,$2,'reminder-fixture','OPEN',$3,$4)
+	`, pollID.Value, match.ID.Value, deadline, now); err != nil {
 		t.Fatal(err)
 	}
 	chats := pg.NewChatRepository(pool)
 	if err := chats.SetNotifyEnabled(ctx, common.ScopeUser, userID.Value, string(common.NotifyPollReminders), true); err != nil {
 		t.Fatal(err)
 	}
-	assertDeadline := func(want time.Time) {
+	assertDeadline := func(at, claimedAt, want time.Time) {
 		t.Helper()
-		got, err := repo.PollReminderDeadline(ctx, pollID, userID, now, now.Add(30*time.Minute))
+		got, err := repo.PollReminderDeadline(ctx, pollID, userID, at, at.Add(repo.ReminderLead), claimedAt)
 		if err != nil || !got.Equal(want) {
 			t.Fatalf("deadline = %v, want %v (error: %v)", got, want, err)
 		}
 	}
-	assertDeadline(deadline)
-	if _, err := pool.Exec(ctx, `UPDATE match_poll SET closes_at = $2 WHERE id = $1`, pollID.Value, now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
+	reschedule := func(next time.Time) {
+		t.Helper()
+		poll, err := repo.FindPoll(ctx, pollID)
+		if err != nil || poll == nil {
+			t.Fatalf("poll = %v (error: %v)", poll, err)
+		}
+		poll.ClosesAt = next
+		if _, err := repo.SavePoll(ctx, *poll); err != nil {
+			t.Fatal(err)
+		}
 	}
-	assertDeadline(time.Time{})
-	if _, err := pool.Exec(ctx, `
-		UPDATE match_poll SET closes_at = $2 WHERE id = $1
-	`, pollID.Value, deadline); err != nil {
-		t.Fatal(err)
+	assertDeadline(now, now, deadline)
+	reschedule(deadline.Add(5 * time.Minute))
+	assertDeadline(now, now, deadline.Add(5*time.Minute))
+	newDeadline := now.Add(2 * time.Hour)
+	reschedule(newDeadline)
+	newClaimAt := newDeadline.Add(-10 * time.Minute)
+	assertDeadline(newClaimAt, now, time.Time{})
+	claimed, err := repo.ClaimReminder(ctx, pollID, newDeadline, newClaimAt)
+	if err != nil || !claimed {
+		t.Fatalf("new reminder claimed = %v (error: %v)", claimed, err)
 	}
+	assertDeadline(newClaimAt, now, time.Time{})
+	assertDeadline(newClaimAt, newClaimAt, newDeadline)
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO early_telegram_vote(telegram_poll_id,update_id,user_id,option_index,display_name,received_at)
 		VALUES('reminder-fixture',112,98765,0,'Reminder voter',now())
 	`); err != nil {
 		t.Fatal(err)
 	}
-	assertDeadline(time.Time{})
+	assertDeadline(newClaimAt, newClaimAt, time.Time{})
 }

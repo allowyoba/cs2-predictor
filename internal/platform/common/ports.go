@@ -556,8 +556,9 @@ type PollReminderNotification struct {
 	SecondTeam string `json:"secondTeam"`
 	// MinutesLeft is rounded to whole minutes at enqueue time; the message
 	// says "about N minutes" rather than a deadline it can't guarantee.
-	MinutesLeft int    `json:"minutesLeft"`
-	Locale      string `json:"locale"`
+	MinutesLeft int        `json:"minutesLeft"`
+	ClaimedAt   *time.Time `json:"claimedAt,omitempty"`
+	Locale      string     `json:"locale"`
 }
 
 // EventEveMatchNotification is one of the first matches a tournament opens
