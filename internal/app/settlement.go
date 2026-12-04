@@ -222,6 +222,10 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 		deltas[a.UserID] = a.Points
 	}
 
+	if err := s.settlements.MarkSettled(ctx, poll.ID, result, s.clock.Now()); err != nil {
+		return err
+	}
+
 	boardStart := time.Now()
 	after, err := s.scoringRepo.Leaderboard(ctx, poll.ChatID, scoring.ForEvent(event.ID))
 	s.observeSettlementBoard("settlement_board_after", boardStart, err)
@@ -234,9 +238,6 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 		return err
 	}
 	standings := resultStandings(after, baseline.Standings, baseline.Awards, deltas)
-	if err := s.settlements.MarkSettled(ctx, poll.ID, result, s.clock.Now()); err != nil {
-		return err
-	}
 	var finalAfter []scoring.UserStanding
 	if majorFinal {
 		boardStart = time.Now()

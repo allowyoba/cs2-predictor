@@ -336,6 +336,20 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if c.Users[user] == nil || c.Users[user].Delta != 3 || c.Users[user].Common != 2 || c.Users[user].Predictions != 3 || c.Users[user].Points != 2 {
 		t.Fatalf("cumulative common matches: %+v", c.Users[user])
 	}
+	if err := catalog.QueueMatchSettlement(ctx, matches[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := stats.AIComparisons(ctx, chatID, scoring.AllTime())
+	if err != nil || waiting.Summary.Predictions != 2 || waiting.Users[user] == nil || waiting.Users[user].Common != 1 {
+		t.Fatalf("AI comparison included unresolved human awards: %+v, %v", waiting, err)
+	}
+	items, err := catalog.ClaimPendingSettlements(ctx, 1)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("claim comparison fixture: %+v, %v", items, err)
+	}
+	if err := catalog.ClearPendingSettlement(ctx, items[0]); err != nil {
+		t.Fatal(err)
+	}
 	personal, err := stats.UserAIComparison(ctx, user, scoring.ForEvent(event.ID).ForChat(&chatID))
 	if err != nil || personal == nil || *personal != *c.Users[user] {
 		t.Fatalf("personal comparison must retain the full AI totals: %+v, want %+v: %v", personal, c.Users[user], err)
