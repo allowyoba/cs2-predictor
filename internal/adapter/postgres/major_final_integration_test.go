@@ -248,6 +248,17 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE match_settlement SET needs_vote_recount=true WHERE poll_id=$1", last.Value); err != nil {
 		t.Fatal(err)
 	}
+	queued, err := outbox.Enqueue(ctx, "EVENT_CHAT", event.ID.Value.String()+":"+chatID.String(), "telegram.event-recap-personal", `{"userId":42}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queuedAt time.Time
+	if err := pool.QueryRow(ctx, "SELECT occurred_at FROM outbox_event WHERE id=$1", queued).Scan(&queuedAt); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, err := outbox.EventRecapAwaitingSettlement(ctx, queued, queuedAt); err != nil || !waiting {
+		t.Fatalf("queued personal recap did not wait for its source chat: %v, %v", waiting, err)
+	}
 	if err := completion.Complete(ctx, event); err != nil {
 		t.Fatal(err)
 	}
@@ -255,6 +266,12 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		t.Fatalf("recap updated before a pending recount: %+v, %v", result, err)
 	}
 	if _, err := pool.Exec(ctx, "UPDATE match_settlement SET needs_vote_recount=false WHERE poll_id=$1", last.Value); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, err := outbox.EventRecapAwaitingSettlement(ctx, queued, queuedAt); err != nil || waiting {
+		t.Fatalf("queued personal recap stayed blocked after settlement: %v, %v", waiting, err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM outbox_event WHERE id=$1 AND occurred_at=$2", queued, queuedAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `

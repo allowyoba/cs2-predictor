@@ -20,6 +20,10 @@ func (r *ScoringRepository) EventSettlementsReady(ctx context.Context, chatID co
 		return false, err
 	}
 
+	return eventSettlementsReady(ctx, ex, chatID, eventID)
+}
+
+func eventSettlementsReady(ctx context.Context, ex dbtx, chatID common.ChatID, eventID common.EventID) (bool, error) {
 	var ready bool
 	err := ex.QueryRow(ctx, `
 		SELECT NOT EXISTS (

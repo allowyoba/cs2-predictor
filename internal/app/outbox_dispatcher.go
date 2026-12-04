@@ -163,10 +163,35 @@ func (d *OutboxDispatcher) recordExhausted(message common.OutboxMessage) {
 	}
 }
 
+func (d *OutboxDispatcher) recapAwaitingSettlement(ctx context.Context, message common.OutboxMessage) (bool, error) {
+	if message.Type != "telegram.event-finished" && message.Type != "telegram.event-recap-personal" {
+		return false, nil
+	}
+	if store, ok := d.Outbox.(interface {
+		EventRecapAwaitingSettlement(context.Context, uuid.UUID, time.Time) (bool, error)
+	}); ok {
+		return store.EventRecapAwaitingSettlement(ctx, message.ID, message.OccurredAt)
+	}
+	return false, nil
+}
+
 func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.OutboxMessage) *common.DeferredError {
+	waiting, err := d.recapAwaitingSettlement(ctx, message)
+	if err != nil {
+		d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
+		d.Log.Error("could not check tournament recap readiness", "eventId", message.ID, "error", err)
+		return nil
+	}
+	if waiting {
+		return &common.DeferredError{Until: time.Now().Add(time.Minute), Reason: "tournament settlement pending"}
+	}
 	if !d.shouldDeliverResult(ctx, message) {
 		return nil
 	}
+	return d.publishOne(ctx, message)
+}
+
+func (d *OutboxDispatcher) publishOne(ctx context.Context, message common.OutboxMessage) *common.DeferredError {
 	var publisher common.OutboxPublisher
 	for _, p := range d.Publishers {
 		if p.Supports(message.Type) {
