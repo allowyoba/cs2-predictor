@@ -374,7 +374,7 @@ func (r *ScoringRepository) UserBetsPage(ctx context.Context, userID common.User
 	SELECT page.match_id, page.played_at, c.id, c.title, COALESCE(t1.name,''), COALESCE(t2.name,''),
 		page.predicted_first, page.predicted_second, page.first_score, page.second_score, COALESCE(a.points,0),
 		page.game_code, e.id, e.name, COALESCE(e.tier,''), COALESCE(a.kind,''), COALESCE(ms.revision > 1,false),
-		page.page_rank
+		EXISTS (SELECT 1 FROM page lookahead WHERE lookahead.page_rank=$3)
 	FROM page
 	JOIN telegram_chat c ON c.id=page.chat_id
 	JOIN tournament_event e ON e.id=page.event_id
@@ -382,6 +382,7 @@ func (r *ScoringRepository) UserBetsPage(ctx context.Context, userID common.User
 	LEFT JOIN team t2 ON t2.id=page.second_team_id
 	LEFT JOIN score_award a ON a.poll_id=page.poll_id AND a.user_id=$1
 	LEFT JOIN match_settlement ms ON ms.poll_id=page.poll_id
+	WHERE page.page_rank < $3
 	ORDER BY page.page_rank, c.id`
 	rows, err := executor(ctx, r.pool).Query(ctx, query, args...)
 	if err != nil {
@@ -389,19 +390,22 @@ func (r *ScoringRepository) UserBetsPage(ctx context.Context, userID common.User
 	}
 	defer rows.Close()
 	var bets []scoring.UserBet
+	var hasMore bool
 	for rows.Next() {
-		var rank int
-		bet, err := scanUserBet(rows, &rank)
+		bet, err := scanUserBet(rows, &hasMore)
 		if err != nil {
 			return nil, nil, err
 		}
-		if rank > limit {
-			last := bets[len(bets)-1]
-			return bets, &scoring.UserBetCursor{PlayedAt: last.PlayedAt, MatchID: last.MatchID, PredictedScore: last.PredictedScore}, nil
-		}
 		bets = append(bets, bet)
 	}
-	return bets, nil, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	if hasMore && len(bets) > 0 {
+		last := bets[len(bets)-1]
+		return bets, &scoring.UserBetCursor{PlayedAt: last.PlayedAt, MatchID: last.MatchID, PredictedScore: last.PredictedScore}, nil
+	}
+	return bets, nil, nil
 }
 
 func scanUserBet(row pgx.Row, trailing ...any) (scoring.UserBet, error) {
