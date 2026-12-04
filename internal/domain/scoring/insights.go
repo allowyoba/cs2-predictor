@@ -15,6 +15,7 @@ import (
 // unrelated teams.
 type UserPrediction struct {
 	PlayedAt time.Time
+	PollID   common.PollID
 	TeamID   common.TeamID
 	TeamName string
 	Correct  bool
@@ -184,9 +185,7 @@ func BuildPersonalInsights(predictions []UserPrediction, now time.Time) Personal
 	if len(predictions) == 0 {
 		return PersonalInsights{}
 	}
-	ordered := make([]UserPrediction, len(predictions))
-	copy(ordered, predictions)
-	sort.SliceStable(ordered, func(a, b int) bool { return ordered[a].PlayedAt.Before(ordered[b].PlayedAt) })
+	ordered := sortedByPlayedAt(predictions)
 
 	insights := PersonalInsights{
 		CurrentStreak: currentStreak(ordered),
