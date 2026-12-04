@@ -656,10 +656,22 @@ type failingRankingStore struct{ *fakeEnrichmentStore }
 func (*failingRankingStore) SaveRanking(context.Context, enrichment.TeamRanking) error {
 	return errors.New("write unavailable")
 }
+
+type confirmingRankingProvider struct {
+	*fakeRankingProvider
+	confirmations int
+}
+
+func (p *confirmingRankingProvider) ConfirmRankingsApplied(context.Context) error {
+	p.confirmations++
+	return nil
+}
+
 func TestRankingSyncDoesNotReportSuccessAfterStorageFailure(t *testing.T) {
 	store := newFakeEnrichmentStore()
 	team := competition.Team{ID: common.NewTeamID(), Name: "Spirit"}
-	sync := &RankingSync{Source: enrichment.SourceHLTV, Provider: &fakeRankingProvider{ranked: []enrichment.RankedTeam{{Identity: enrichment.TeamIdentity{Name: "Spirit"}, GlobalRank: intPtr(1), PublishedAt: time.Now(), Source: enrichment.SourceHLTV}}}, Teams: &fakeTeamLister{teams: []competition.Team{team}}, Rankings: &failingRankingStore{store}, Identity: store, State: store, Lock: fakeClusterLock{}, Log: slog.Default()}
+	provider := &confirmingRankingProvider{fakeRankingProvider: &fakeRankingProvider{ranked: []enrichment.RankedTeam{{Identity: enrichment.TeamIdentity{Name: "Spirit"}, GlobalRank: intPtr(1), PublishedAt: time.Now(), Source: enrichment.SourceHLTV}}}}
+	sync := &RankingSync{Source: enrichment.SourceHLTV, Provider: provider, Teams: &fakeTeamLister{teams: []competition.Team{team}}, Rankings: &failingRankingStore{store}, Identity: store, State: store, Lock: fakeClusterLock{}, Log: slog.Default()}
 	sync.Dispatch(context.Background())
 	state, err := store.State(context.Background(), enrichment.SourceHLTV)
 	if err != nil {
@@ -667,6 +679,14 @@ func TestRankingSyncDoesNotReportSuccessAfterStorageFailure(t *testing.T) {
 	}
 	if state.LastSuccessAt != nil || state.LastErrorAt == nil || state.ConsecutiveFailures != 1 {
 		t.Fatalf("misleading state: %+v", state)
+	}
+	if provider.confirmations != 0 {
+		t.Fatal("the failed ranking write confirmed the provider run")
+	}
+	sync.Rankings = store
+	sync.Dispatch(t.Context())
+	if provider.confirmations != 1 {
+		t.Fatalf("successful retry confirmations: %d", provider.confirmations)
 	}
 }
 

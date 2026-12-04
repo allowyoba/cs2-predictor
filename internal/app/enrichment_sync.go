@@ -96,7 +96,8 @@ func (s *RankingSync) Dispatch(ctx context.Context) {
 }
 
 func (s *RankingSync) sync(ctx context.Context) {
-	ranked, err := s.Provider.FetchRankings(ctx)
+	provider := s.Provider
+	ranked, err := provider.FetchRankings(ctx)
 	s.recordChannel(ctx, s.Channel, ranked, err)
 	used := s.Channel
 	if errors.Is(err, enrichment.ErrFetchPending) {
@@ -111,7 +112,8 @@ func (s *RankingSync) sync(ctx context.Context) {
 	if err != nil && s.Fallback != nil {
 		s.Log.WarnContext(ctx, "ranking primary failed, fetching fallback", "source", s.Source, "error", err)
 		var fallbackErr error
-		ranked, fallbackErr = s.Fallback.FetchRankings(ctx)
+		provider = s.Fallback
+		ranked, fallbackErr = provider.FetchRankings(ctx)
 		s.recordChannel(ctx, s.FallbackChannel, ranked, fallbackErr)
 		used = s.FallbackChannel
 		if fallbackErr != nil {
@@ -125,8 +127,16 @@ func (s *RankingSync) sync(ctx context.Context) {
 		return
 	}
 
-	if s.apply(ctx, ranked, "rankings synchronized") && len(ranked) > 0 {
+	if !s.apply(ctx, ranked, "rankings synchronized") {
+		return
+	}
+	if len(ranked) > 0 {
 		s.useChannel(ctx, used, ranked)
+	}
+	if confirmer, ok := provider.(interface{ ConfirmRankingsApplied(context.Context) error }); ok {
+		if err := confirmer.ConfirmRankingsApplied(ctx); err != nil {
+			s.recordFailure(ctx, fmt.Errorf("confirm ranking application: %w", err))
+		}
 	}
 }
 
