@@ -89,6 +89,13 @@ type Repository interface {
 	RemoveVote(ctx context.Context, pollID common.PollID, userID common.UserID) error
 }
 
+type ReminderPoll struct {
+	ID       common.PollID
+	ChatID   common.ChatID
+	MatchID  common.MatchID
+	ClosesAt time.Time
+}
+
 type SentPoll struct {
 	PollID    string
 	MessageID int64

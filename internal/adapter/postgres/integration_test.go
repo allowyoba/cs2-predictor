@@ -1882,19 +1882,12 @@ func TestCompetitionRepository_PlayableMatchesKeepTheOnesInPlay(t *testing.T) {
 	}
 }
 
-// TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll covers the
-// batch poll-fetch path shared by PollsAwaitingReminder and PollsForMatch: two due polls with DIFFERENT option sets must each get
-// back exactly their own options, not a mix-up from the ANY($1) batch join.
-func TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll(t *testing.T) {
+func TestPredictionRepository_PollsForMatchBatchFetchesOptionsPerPoll(t *testing.T) {
 	pool, ctx := newTestPool(t)
 	chats := pg.NewChatRepository(pool)
 	catalog := pg.NewCompetitionRepository(pool)
 	predictions := pg.NewPredictionRepository(pool)
 
-	chatID := common.ChatID{Value: -999}
-	if _, err := chats.Save(ctx, chat.Settings{ChatID: chatID, Title: "C", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}); err != nil {
-		t.Fatal(err)
-	}
 	event := competition.Event{ID: common.NewEventID(), Game: competition.GameCS2, Name: "E", ExternalID: "e1", Status: competition.EventUpcoming, Provider: "PANDASCORE"}
 	if _, err := catalog.SaveEvent(ctx, event); err != nil {
 		t.Fatal(err)
@@ -1904,9 +1897,12 @@ func TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll(t 
 	bo5, _ := competition.NewSeriesFormat(competition.BestOf, 5)
 	now := time.Now().UTC()
 
-	makePoll := func(externalID string, format competition.SeriesFormat) prediction.Poll {
-		match := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: externalID, Status: competition.MatchNotStarted, Format: format}
-		if _, err := catalog.SaveMatch(ctx, match); err != nil {
+	match := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "batch-match", Status: competition.MatchNotStarted, Format: bo3}
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	makePoll := func(chatID common.ChatID, externalID string, format competition.SeriesFormat) prediction.Poll {
+		if _, err := chats.Save(ctx, chat.Settings{ChatID: chatID, Title: "C", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}); err != nil {
 			t.Fatal(err)
 		}
 		var options []prediction.Option
@@ -1920,8 +1916,8 @@ func TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll(t 
 		return poll
 	}
 
-	poll1 := makePoll("m1", bo3) // 4 options
-	poll2 := makePoll("m2", bo5) // 6 options
+	poll1 := makePoll(common.ChatID{Value: -999}, "m1", bo3) // 4 options
+	poll2 := makePoll(common.ChatID{Value: -997}, "m2", bo5) // 6 options
 
 	ids, err := predictions.OpenPollIDsDue(ctx, now.Add(time.Second))
 	if err != nil || len(ids) != 2 || !slices.Contains(ids, poll1.ID) || !slices.Contains(ids, poll2.ID) {
@@ -1936,8 +1932,13 @@ func TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll(t 
 		t.Fatalf("expected 2 due polls, got %d", len(due))
 	}
 
+	polls, err := predictions.PollsForMatch(ctx, match.ID)
+	if err != nil || len(polls) != 2 {
+		t.Fatalf("match polls = %v (error %v)", polls, err)
+	}
+
 	byID := map[string][]prediction.Option{}
-	for _, p := range due {
+	for _, p := range polls {
 		byID[p.ID.Value.String()] = p.Options
 	}
 	if len(byID[poll1.ID.Value.String()]) != 4 {
@@ -1998,7 +1999,7 @@ func TestPollIDsForRescheduleSelectsOnlyEligiblePolls(t *testing.T) {
 // TestPredictionRepository_PollTeamAnchorRoundTripsAndIsWriteOnce covers the
 // fix for a real, repeated production incident: a poll's FirstTeamID/
 // SecondTeamID must survive exactly as saved through every read path
-// (FindPoll and the batch PollsAwaitingReminder path both), and must never change on
+// (FindPoll and the batch PollsForMatch path both), and must never change on
 // a later SavePoll (e.g. the one that fills in TelegramMessageID right
 // after sending) — the whole point of the anchor is that it stays fixed
 // even if the match's own team order drifts afterward.
@@ -2050,12 +2051,12 @@ func TestPredictionRepository_PollTeamAnchorRoundTripsAndIsWriteOnce(t *testing.
 		t.Fatalf("FindPoll did not round-trip the anchor: %+v", found)
 	}
 
-	due, err := predictions.PollsAwaitingReminder(ctx, now.Add(-time.Second), now.Add(time.Second), 10)
+	due, err := predictions.PollsForMatch(ctx, match.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(due) != 1 || due[0].FirstTeamID != g2.ID || due[0].SecondTeamID != betboom.ID {
-		t.Fatalf("PollsAwaitingReminder's batch path did not round-trip the anchor: %+v", due)
+		t.Fatalf("PollsForMatch's batch path did not round-trip the anchor: %+v", due)
 	}
 
 	// Simulate the real "fill in TelegramMessageID after sending" save —

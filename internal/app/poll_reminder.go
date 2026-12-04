@@ -13,7 +13,7 @@ import (
 )
 
 type pollReminderPredictions interface {
-	PollsAwaitingReminder(context.Context, time.Time, time.Time, int) ([]prediction.Poll, error)
+	PollsAwaitingReminder(context.Context, time.Time, time.Time, int) ([]prediction.ReminderPoll, error)
 	ClaimReminder(context.Context, common.PollID, time.Time, time.Time) (bool, error)
 	PendingReminderParticipants(context.Context, common.ChatID, common.PollID, time.Time) ([]common.UserID, error)
 }
@@ -98,7 +98,7 @@ func (s *PollReminderScheduler) run(ctx context.Context) error {
 }
 
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
-func (s *PollReminderScheduler) remind(ctx context.Context, poll prediction.Poll, now time.Time) error {
+func (s *PollReminderScheduler) remind(ctx context.Context, poll prediction.ReminderPoll, now time.Time) error {
 	// Marked first, and unconditionally: a poll nobody needs reminding
 	// about must not be re-examined every minute until it closes.
 	claimed, err := s.Predictions.ClaimReminder(ctx, poll.ID, poll.ClosesAt, now)

@@ -47,14 +47,14 @@ func (o *recordingOutbox) reminders() []common.PollReminderNotification {
 }
 
 type reminderPredictions struct {
-	polls        []prediction.Poll
+	polls        []prediction.ReminderPoll
 	votes        map[common.PollID][]prediction.Vote
 	participants []common.UserID
 	marked       []common.PollID
 	skipClaim    bool
 }
 
-func (r *reminderPredictions) PollsAwaitingReminder(_ context.Context, _, _ time.Time, _ int) ([]prediction.Poll, error) {
+func (r *reminderPredictions) PollsAwaitingReminder(_ context.Context, _, _ time.Time, _ int) ([]prediction.ReminderPoll, error) {
 	return r.polls, nil
 }
 func (r *reminderPredictions) ClaimReminder(_ context.Context, id common.PollID, _, _ time.Time) (bool, error) {
@@ -120,9 +120,9 @@ func setupReminderTest(t *testing.T, participants, optIns []common.UserID, voter
 		votes = append(votes, prediction.Vote{PollID: pollID, UserID: v})
 	}
 	predictions := &reminderPredictions{
-		polls: []prediction.Poll{{
+		polls: []prediction.ReminderPoll{{
 			ID: pollID, ChatID: common.ChatID{Value: -1}, MatchID: matchID,
-			Status: prediction.PollOpen, ClosesAt: now.Add(20 * time.Minute),
+			ClosesAt: now.Add(20 * time.Minute),
 		}},
 		votes:        map[common.PollID][]prediction.Vote{pollID: votes},
 		participants: participants,
