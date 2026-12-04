@@ -2023,6 +2023,7 @@
         row.append(main);
         return row;
       });
+      if (body.truncated) rows.push(emptyLine(t('ui.schedule_preview_limit')));
       root.replaceChildren(...(rows.length ? rows : [emptyLine(t('ui.schedule_empty'))]));
     } catch (error) {
       if (revision === loadVersions.get('schedule')) root.replaceChildren(failedLine(describeFailure(error, t('ui.personal_schedule')), loadSchedule));
@@ -2046,7 +2047,11 @@
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
       if (revision !== refreshRevision) return;
-      document.querySelector('#scheduleList').prepend(failedLine(describeFailure(error, t('ui.schedule_export')), downloadSchedule));
+      if (error instanceof RequestError && error.status === 422) {
+        document.querySelector('#scheduleList').prepend(emptyLine(t('ui.schedule_export_limit')));
+      } else {
+        document.querySelector('#scheduleList').prepend(failedLine(describeFailure(error, t('ui.schedule_export')), downloadSchedule));
+      }
     } finally {
       button.disabled = false;
     }

@@ -9,7 +9,7 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID common.ChatID, game competition.GameCode, from time.Time) ([]scoring.ScheduledPrediction, error) {
+func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID common.ChatID, game competition.GameCode, from time.Time, limit int) ([]scoring.ScheduledPrediction, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		WITH upcoming AS NOT MATERIALIZED (
 			SELECT id, event_id FROM esport_match
@@ -36,7 +36,7 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 			JOIN telegram_chat c ON c.id=$1 AND c.active
 			JOIN chat_enabled_game ceg ON ceg.chat_id=c.id AND ceg.game_id=e.game_id
 			WHERE ($2::text='' OR g.code=$2)
-			ORDER BY m.scheduled_at, m.id LIMIT 100
+			ORDER BY m.scheduled_at, m.id LIMIT $4
 		)
 		SELECT m.id, m.code, m.name, COALESCE(t1.name, ''), COALESCE(t2.name, ''),
 		       m.scheduled_at, m.status, m.version, p.telegram_message_id, p.topic_id
@@ -51,7 +51,7 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 		      AND telegram_message_id IS NOT NULL AND closes_at > $3
 		    ORDER BY closes_at DESC, id LIMIT 1
 		) p ON true
-		ORDER BY m.scheduled_at, m.id`, chatID.Value, string(game), from)
+		ORDER BY m.scheduled_at, m.id`, chatID.Value, string(game), from, limit)
 	if err != nil {
 		return nil, err
 	}

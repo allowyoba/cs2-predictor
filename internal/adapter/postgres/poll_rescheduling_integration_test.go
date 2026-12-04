@@ -321,7 +321,7 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := common.ChatID{Value: user.Value}
-	before, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now)
+	before, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100)
 	if err != nil || len(before) != 1 || before[0].MatchID != match.ID {
 		t.Fatalf("personal schedule = %+v, %v", before, err)
 	}
@@ -330,7 +330,7 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
-	withTeams, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now)
+	withTeams, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100)
 	if err != nil || len(withTeams) != 1 || withTeams[0].Version != before[0].Version+1 ||
 		withTeams[0].First != "Team A" || withTeams[0].Second != "Team B" {
 		t.Fatalf("team confirmation did not update the calendar version: %+v, %v", withTeams, err)
@@ -338,7 +338,7 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
-	unchanged, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now)
+	unchanged, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100)
 	if err != nil || len(unchanged) != 1 || unchanged[0].Version != withTeams[0].Version {
 		t.Fatalf("unchanged participants advanced the calendar version: %+v, %v", unchanged, err)
 	}
@@ -348,19 +348,19 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
-	after, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now)
+	after, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100)
 	if err != nil || len(after) != 1 || after[0].MatchID != before[0].MatchID ||
 		after[0].Version <= withTeams[0].Version || after[0].Status != competition.MatchPostponed || !after[0].StartsAt.Equal(postponed) {
 		t.Fatalf("rescheduled calendar event must keep identity and advance version: before=%+v after=%+v: %v", before, after, err)
 	}
-	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: other.Value}, competition.GameCS2, now); err != nil || len(got) != 0 {
+	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: other.Value}, competition.GameCS2, now, 100); err != nil || len(got) != 0 {
 		t.Fatalf("another user's schedule = %+v, %v", got, err)
 	}
 	match.ScheduledAt = nil
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now); err != nil || len(got) != 0 {
+	if got, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100); err != nil || len(got) != 0 {
 		t.Fatalf("postponed match without a new date must stay out of the schedule: %+v, %v", got, err)
 	}
 }
