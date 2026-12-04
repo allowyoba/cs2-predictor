@@ -14,7 +14,7 @@
 | Scheduler | `scheduled_job_runs_total`, `scheduled_job_duration_seconds`, `scheduled_job_running`, `scheduled_job_last_run_timestamp_seconds` | Callback duration, concurrency, returned/canceled/timeout/panic; **returned does not mean business success** |
 | Odds eligibility | `prediction_odds_preparations_total` | ready, waiting, pending, disabled, unconfigured, event_missing, incomplete, provider_error, error |
 | Odds retrieval | `odds_fetches_total` | cache_hit, cache_invalid, fetched, quota_exhausted, error; cache hits consume no requests |
-| Cached domain state | `bot_database_state` | Due/deferred/exhausted messages, oldest due message age, priced polls, enabled event/chat pairs, UTC daily/monthly OddsPapi attempts |
+| Cached domain state | `bot_database_state` | Due/deferred/exhausted messages, oldest due message age, pending match settlements and their oldest age, priced polls, enabled event/chat pairs, UTC daily/monthly OddsPapi attempts |
 | Snapshot health | `bot_database_sampler_up`, `bot_database_sampler_last_success_timestamp_seconds` | 60-second background sampling, 10-second timeout, previous values retained on failure |
 | Business operations | `bot_business_operations_total`, `bot_business_operation_duration_seconds`, `bot_business_items_total` | Poll creation/reuse, accepted/ignored/withdrawn votes, closing/rescheduling, settlement, completion, follow delivery and roster writes; item counts represent handled operations, not unique users |
 | Ranking import | `ranking_sync_outcomes_total`, `ranking_sync_teams_total`, `ranking_sync_last_success_timestamp_seconds` | Gate skips, remote pending state, failures, imported/matched/unmatched team volumes and in-process successful import time |
@@ -27,6 +27,7 @@ The domain sampler performs one SQL statement for a consistent snapshot. Scrapes
 ## Investigation
 
 - Database snapshot stale: check database connectivity and migration version, SQL error rate and pool saturation. Do not treat retained domain gauges as current until sampling recovers.
+- Match settlement backlog: compare `settlement_pending` and `settlement_oldest_age_seconds` with settlement operation errors and `retry-match-settlements` logs. Age tracks the first enqueue and continues through retry delays. For rows already queued at migration time, age starts when the migration runs.
 - Delivery backlog/dead letters: inspect “Система → Недоставленные сообщения”, then logs for the failure reason. Resolve permanent recipient refusal before replaying. `outbox_dead_letters` now clears vanished groups on a successful refresh.
 - Odds missing: compare eligibility outcomes with cache/fetch outcomes and provider HTTP failures. `incomplete` is an intentional ordinary-scoring fallback. `quota_exhausted` means the local safety budget prevented a call; never bypass it blindly.
 - Provider errors: correlate provider attempt results with existing logical provider-call metrics. HTTP 200 alone does not prove a valid payload or a successful import.
