@@ -1227,42 +1227,24 @@ func TestOutboxPartitionDropPreservesConcurrentInsert(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = writer.Rollback(ctx) }()
-	var writerPID int
-	if err := writer.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&writerPID); err != nil {
-		t.Fatal(err)
-	}
 	id := uuid.New()
 	if _, err := writer.Exec(ctx, `INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at)
 		VALUES ($1,'TEST','1','test','{}',$2)`, id, day); err != nil {
 		t.Fatal(err)
 	}
 
-	result := make(chan error, 1)
-	go func() {
-		dropped, err := retention.DropOutboxPartitionIfEmpty(ctx, day)
-		if dropped {
-			err = fmt.Errorf("dropped partition containing a newly committed event")
-		}
-		result <- err
-	}()
-	for deadline := time.Now().Add(time.Second); ; {
-		var waiting bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, writerPID).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("drop did not wait for the in-flight write")
-		}
-		time.Sleep(10 * time.Millisecond)
+	dropCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	dropped, err := retention.DropOutboxPartitionIfEmpty(dropCtx, day)
+	if err != nil || dropped {
+		t.Fatalf("drop during concurrent insert: dropped=%v, error=%v", dropped, err)
 	}
 	if err := writer.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-result; err != nil {
-		t.Fatal(err)
+	dropped, err = retention.DropOutboxPartitionIfEmpty(ctx, day)
+	if err != nil || dropped {
+		t.Fatalf("drop after concurrent insert: dropped=%v, error=%v", dropped, err)
 	}
 	var exists bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM outbox_event WHERE id=$1 AND occurred_at=$2)`, id, day).Scan(&exists); err != nil || !exists {
