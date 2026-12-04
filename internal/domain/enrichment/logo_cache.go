@@ -55,6 +55,11 @@ type TeamLogoNeed struct {
 	LastModified string
 }
 
+type TeamLogoMetadata struct {
+	Digest  string
+	IsLight *bool
+}
+
 // TeamLogoCache stores the copies.
 type TeamLogoCache interface {
 	// PendingLogos lists what is missing or stale, newest teams first, at
@@ -67,13 +72,6 @@ type TeamLogoCache interface {
 	// falls back to initials, which is what it already does for a team
 	// whose crest nobody published.
 	FindLogo(ctx context.Context, teamID common.TeamID, source Source) (*TeamLogo, error)
-	// LogoDigests returns the digest of every cached crest, so the API can
-	// build immutable URLs without reading the bytes it isn't serving.
-	LogoDigests(ctx context.Context) (map[common.TeamID]map[Source]string, error)
-	// LogoChips reports, per team and source, whether the mark is light.
-	// Read alongside the digests so the teams endpoint can tell the app
-	// which chip to draw without loading a single image.
-	LogoChips(ctx context.Context) (map[common.TeamID]map[Source]bool, error)
 	// StaleLogos lists crests worth re-checking: teams with a match about
 	// to be played whose picture hasn't been checked since notBefore.
 	//

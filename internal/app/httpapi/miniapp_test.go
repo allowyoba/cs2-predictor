@@ -51,10 +51,6 @@ type stubLogos struct {
 	gameDigests map[competition.GameCode]string
 }
 
-func (s *stubLogos) LogoChips(context.Context) (map[common.TeamID]map[enrichment.Source]bool, error) {
-	return s.chips, nil
-}
-
 func (s *stubLogos) FindGameLogo(context.Context, competition.GameCode) (*enrichment.GameLogo, error) {
 	return s.gameLogo, nil
 }
@@ -67,8 +63,19 @@ func (s *stubLogos) FindLogo(context.Context, common.TeamID, enrichment.Source) 
 	return nil, nil
 }
 
-func (s *stubLogos) LogoDigests(context.Context) (map[common.TeamID]map[enrichment.Source]string, error) {
-	return s.digests, nil
+func (s *stubLogos) LogoMetadata(_ context.Context, ids []common.TeamID) (map[common.TeamID]map[enrichment.Source]enrichment.TeamLogoMetadata, error) {
+	out := map[common.TeamID]map[enrichment.Source]enrichment.TeamLogoMetadata{}
+	for _, id := range ids {
+		out[id] = map[enrichment.Source]enrichment.TeamLogoMetadata{}
+		for source, digest := range s.digests[id] {
+			info := enrichment.TeamLogoMetadata{Digest: digest}
+			if light, ok := s.chips[id][source]; ok {
+				info.IsLight = &light
+			}
+			out[id][source] = info
+		}
+	}
+	return out, nil
 }
 
 // Every crest URL the app is handed points back at this bot. The whole

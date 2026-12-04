@@ -18,8 +18,7 @@ import (
 // MiniAppLogos is the read behind the image endpoint.
 type MiniAppLogos interface {
 	FindLogo(ctx context.Context, teamID common.TeamID, source enrichment.Source) (*enrichment.TeamLogo, error)
-	LogoDigests(ctx context.Context) (map[common.TeamID]map[enrichment.Source]string, error)
-	LogoChips(ctx context.Context) (map[common.TeamID]map[enrichment.Source]bool, error)
+	LogoMetadata(context.Context, []common.TeamID) (map[common.TeamID]map[enrichment.Source]enrichment.TeamLogoMetadata, error)
 	FindGameLogo(ctx context.Context, game competition.GameCode) (*enrichment.GameLogo, error)
 	GameLogoDigests(ctx context.Context) (map[competition.GameCode]string, error)
 }
