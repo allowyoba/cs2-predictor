@@ -15,9 +15,11 @@ func (r *CompetitionRepository) QueueMatchSettlement(ctx context.Context, id com
 			SELECT 1 FROM match_poll p
 			WHERE p.match_id=$1 AND p.status<>'CANCELLED'
 			  AND ($2 OR p.status='OPEN' OR NOT EXISTS (
-			      SELECT 1 FROM match_settlement s WHERE s.poll_id=p.id
+			      SELECT 1 FROM match_settlement s WHERE s.poll_id=p.id AND NOT s.needs_vote_recount
 			  ))
-		) ON CONFLICT DO NOTHING`, id.Value, resultChanged)
+		) ON CONFLICT (match_id) DO UPDATE
+		SET generation=pending_match_settlement.generation+1, retry_at=now()
+		WHERE $2`, id.Value, resultChanged)
 	return err
 }
 
