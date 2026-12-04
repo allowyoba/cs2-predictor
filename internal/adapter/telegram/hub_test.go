@@ -23,10 +23,13 @@ func startMsg() *Message {
 func TestStartLanding_NoRolesGoesStraightToPersonalDashboard(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
-	handler, _ := newTestHandler(t, server)
+	handler, chats := newTestHandler(t, server)
 
 	if err := handler.handlePrivateMessage(context.Background(), startMsg()); err != nil {
 		t.Fatal(err)
+	}
+	if chats.managedChatChecks != 1 {
+		t.Fatalf("managed group checks = %d, want 1", chats.managedChatChecks)
 	}
 	body := findSendMessageText(t, *calls)
 	if strings.Contains(body, ru(t, "hub.title")) {
@@ -58,8 +61,15 @@ func TestStartLanding_ManagerSeesHubWithPersonalAndManageOnly(t *testing.T) {
 		t.Fatalf("expected the hub screen, got %q", body)
 	}
 	labels := buttonLabels(t, lastKeyboardCall(t, *calls))
-	if !slicesContainLabel(labels, ru(t, "hub.personal")) || !slicesContainLabel(labels, ru(t, "hub.manage")) {
+	if !slicesContainLabel(labels, ru(t, "hub.personal")) || !slicesContainLabel(labels, ru(t, "hub.admin")) {
 		t.Fatalf("expected personal + manage buttons, got %v", labels)
+	}
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "hub:admin")); err != nil {
+		t.Fatal(err)
+	}
+	labels = buttonLabels(t, lastKeyboardCall(t, *calls))
+	if !slicesContainLabel(labels, ru(t, "hub.manage")) {
+		t.Fatalf("group management missing: %v", labels)
 	}
 	if slicesContainLabel(labels, ru(t, "hub.system")) {
 		t.Fatalf("expected no system-tools button for a non-operator, got %v", labels)
@@ -77,10 +87,16 @@ func TestStartLanding_RootOperatorSeesAllThreePanels(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels := buttonLabels(t, lastKeyboardCall(t, *calls))
-	for _, want := range []string{ru(t, "hub.personal"), ru(t, "hub.system")} {
+	for _, want := range []string{ru(t, "hub.personal"), ru(t, "hub.admin")} {
 		if !slicesContainLabel(labels, want) {
 			t.Fatalf("expected button %q, got %v", want, labels)
 		}
+	}
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "hub:admin")); err != nil {
+		t.Fatal(err)
+	}
+	if labels := buttonLabels(t, lastKeyboardCall(t, *calls)); !slicesContainLabel(labels, ru(t, "hub.system")) {
+		t.Fatalf("system tools missing: %v", labels)
 	}
 }
 

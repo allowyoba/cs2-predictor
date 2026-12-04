@@ -36,6 +36,11 @@ type MiniAppAccess struct {
 	DecidedBy   *common.UserID
 }
 
+type MiniAppRequestCursor struct {
+	RequestedAt time.Time
+	UserID      common.UserID
+}
+
 // MiniAppAccessRepository persists those decisions.
 type MiniAppAccessRepository interface {
 	// MiniAppAccess returns the person's standing, or nil when they have
@@ -48,6 +53,8 @@ type MiniAppAccessRepository interface {
 	// DecideMiniAppAccess records an approval or a refusal, naming who
 	// made it.
 	DecideMiniAppAccess(ctx context.Context, userID common.UserID, status MiniAppStatus, decidedBy common.UserID, at time.Time) error
+	// DecidePendingMiniAppAccess changes a pending request once.
+	DecidePendingMiniAppAccess(ctx context.Context, userID common.UserID, status MiniAppStatus, decidedBy common.UserID, at time.Time) (bool, error)
 	// PendingMiniAppRequests lists the undecided ones, oldest first.
-	PendingMiniAppRequests(ctx context.Context, limit int) ([]MiniAppAccess, error)
+	PendingMiniAppRequests(ctx context.Context, after *MiniAppRequestCursor, limit int) ([]MiniAppAccess, error)
 }

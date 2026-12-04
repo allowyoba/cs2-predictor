@@ -136,6 +136,10 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.startLanding(ctx, target, userID, locale)
 	case data == "hub:personal":
 		err = h.privateStatsMenu(ctx, target, userID, locale)
+	case data == "hub:admin":
+		err = h.adminHub(ctx, target, userID, locale)
+	case data == "hub:admin:groups":
+		err = h.managedChatsMenu(ctx, target, userID, locale, "hub:admin")
 	case data == "hub:manage":
 		err = h.managedChatsMenu(ctx, target, userID, locale, "hub:root")
 	case data == "hub:system":
@@ -146,6 +150,8 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.hostStatusView(ctx, target, userID, locale)
 	case data == "hub:outbox":
 		err = h.outboxStatusView(ctx, target, userID, locale)
+	case data == "hub:outbox:confirm":
+		err = h.confirmOutboxReplay(ctx, target, userID, locale)
 	case data == "hub:outbox:replay":
 		err = h.replayDeadLetters(ctx, cb, target, userID, locale)
 	// Alerts are configured for the chat they arrive in, which is the same
@@ -296,6 +302,16 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 			break
 		}
 		err = h.privateSettingsMenu(ctx, target, userID, next)
+	case data == "hub:access":
+		err = h.miniAppAccessQueue(ctx, target, userID, locale, "")
+	case strings.HasPrefix(data, adminAccessPagePrefix):
+		err = h.miniAppAccessQueue(ctx, target, userID, locale, strings.TrimPrefix(data, adminAccessPagePrefix))
+	case strings.HasPrefix(data, "hub:access:view:"):
+		err = h.miniAppAccessRequest(ctx, target, userID, locale, strings.TrimPrefix(data, "hub:access:view:"))
+	case strings.HasPrefix(data, "hub:access:grant:"):
+		err = h.decideMiniAppAccessFromQueue(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "hub:access:grant:"), chat.MiniAppGranted)
+	case strings.HasPrefix(data, "hub:access:deny:"):
+		err = h.decideMiniAppAccessFromQueue(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "hub:access:deny:"), chat.MiniAppDenied)
 	case data == "hub:miniapp_approval":
 		err = h.toggleMiniAppApproval(ctx, target, userID, locale)
 	case data == "hub:crest_source":
@@ -485,6 +501,12 @@ func (h *UpdateHandler) targetManagedChat(ctx context.Context, userID common.Use
 	if err != nil {
 		return chat.Settings{}, false, err
 	}
+	if p := surfaceFrom(ctx); p != nil && p.menu != nil {
+		if settings == nil {
+			return chat.Settings{}, false, chat.ErrAccessDenied
+		}
+		return *settings, true, nil
+	}
 	if settings == nil {
 		return h.currentManagedChat(ctx, userID)
 	}
@@ -502,7 +524,7 @@ func (h *UpdateHandler) targetManagedChat(ctx context.Context, userID common.Use
 func (h *UpdateHandler) currentManagedChat(ctx context.Context, userID common.UserID) (chat.Settings, bool, error) {
 	var chatID *common.ChatID
 	var err error
-	if p := surfaceFrom(ctx); p != nil && p.menu != nil && p.managedChat != nil {
+	if p := surfaceFrom(ctx); p != nil && p.menu != nil {
 		chatID = p.managedChat
 	} else {
 		chatID, err = h.Chats.DMSession(ctx, userID)

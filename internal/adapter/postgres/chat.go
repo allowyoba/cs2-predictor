@@ -670,13 +670,40 @@ func (r *ChatRepository) RecordManaged(ctx context.Context, chatID common.ChatID
 	return err
 }
 
-func (r *ChatRepository) ManagedChats(ctx context.Context, userID common.UserID) ([]chat.Settings, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT c.id, c.title, c.locale, c.timezone, c.default_topic_id, c.active, c.default_top_tier_only, c.prefer_hltv_flags, c.stream_language, c.quiet_from_minute, c.quiet_to_minute, publish_matches_immediately, result_leaderboard_size, result_plain_text, match_updates_immediate, ai_benchmark_ranked, result_list_visibility, points_mode
+const managedChatSelection = `
 		  FROM chat_manager_seen s
 		  JOIN telegram_chat c ON c.id = s.chat_id
-		 WHERE s.user_id = $1 AND c.active = true
-		 ORDER BY s.last_confirmed_at DESC`, userID.Value)
+		 WHERE s.user_id = $1 AND c.active = true`
+
+const managedChatOrder = ` ORDER BY s.last_confirmed_at DESC`
+
+func (r *ChatRepository) HasManagedChat(ctx context.Context, userID common.UserID) (bool, error) {
+	var exists bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT EXISTS (SELECT 1`+managedChatSelection+`)`, userID.Value).Scan(&exists)
+	return exists, err
+}
+
+func (r *ChatRepository) ManagedChatSummaries(ctx context.Context, userID common.UserID) ([]chat.ManagedChatSummary, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT c.id, c.title`+managedChatSelection+managedChatOrder, userID.Value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var summaries []chat.ManagedChatSummary
+	for rows.Next() {
+		var summary chat.ManagedChatSummary
+		if err := rows.Scan(&summary.ChatID.Value, &summary.Title); err != nil {
+			return nil, err
+		}
+		summaries = append(summaries, summary)
+	}
+	return summaries, rows.Err()
+}
+
+func (r *ChatRepository) ManagedChats(ctx context.Context, userID common.UserID) ([]chat.Settings, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT c.id, c.title, c.locale, c.timezone, c.default_topic_id, c.active, c.default_top_tier_only, c.prefer_hltv_flags, c.stream_language, c.quiet_from_minute, c.quiet_to_minute, publish_matches_immediately, result_leaderboard_size, result_plain_text, match_updates_immediate, ai_benchmark_ranked, result_list_visibility, points_mode`+managedChatSelection+managedChatOrder, userID.Value)
 	if err != nil {
 		return nil, err
 	}

@@ -476,6 +476,14 @@ func (f *fakeSyncChats) ListModerators(context.Context, common.ChatID) ([]chat.M
 func (f *fakeSyncChats) RecordManaged(context.Context, common.ChatID, common.UserID) error {
 	return nil
 }
+func (*fakeSyncChats) HasManagedChat(context.Context, common.UserID) (bool, error) {
+	return false, nil
+}
+
+func (*fakeSyncChats) ManagedChatSummaries(context.Context, common.UserID) ([]chat.ManagedChatSummary, error) {
+	return nil, nil
+}
+
 func (f *fakeSyncChats) ManagedChats(context.Context, common.UserID) ([]chat.Settings, error) {
 	return nil, nil
 }

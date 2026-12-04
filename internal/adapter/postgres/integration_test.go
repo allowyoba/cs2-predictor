@@ -822,6 +822,7 @@ func TestChatRepository_ManagedChatsIndexRoundTrips(t *testing.T) {
 	chatA := common.ChatID{Value: -901}
 	chatB := common.ChatID{Value: -902}
 	userID := common.UserID{Value: 501}
+	otherUser := common.UserID{Value: 502}
 	if _, err := chats.Save(ctx, chat.Settings{ChatID: chatA, Title: "Chat A", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -881,6 +882,27 @@ func TestChatRepository_ManagedChatsIndexRoundTrips(t *testing.T) {
 		t.Fatalf("ManagedChats after re-recording chatA = %+v, want still 2 entries", got2)
 	}
 
+	summaries, err := chats.ManagedChatSummaries(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summaries) != len(got2) {
+		t.Fatalf("managed chat summaries = %+v, want %d entries", summaries, len(got2))
+	}
+	for i, group := range got2 {
+		want := chat.ManagedChatSummary{ChatID: group.ChatID, Title: group.Title}
+		if summaries[i] != want {
+			t.Fatalf("managed chat summary %d = %+v, want %+v", i, summaries[i], want)
+		}
+	}
+
+	if err := chats.RecordManaged(ctx, chatA, otherUser); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := chats.HasManagedChat(ctx, otherUser); err != nil || !exists {
+		t.Fatalf("HasManagedChat for an active group = %v, %v", exists, err)
+	}
+
 	// A deactivated chat must not appear in the picker.
 	settingsA, err := chats.Find(ctx, chatA)
 	if err != nil {
@@ -890,12 +912,19 @@ func TestChatRepository_ManagedChatsIndexRoundTrips(t *testing.T) {
 	if _, err := chats.Save(ctx, *settingsA); err != nil {
 		t.Fatal(err)
 	}
+	if exists, err := chats.HasManagedChat(ctx, otherUser); err != nil || exists {
+		t.Fatalf("HasManagedChat with only an inactive group = %v, %v", exists, err)
+	}
 	got3, err := chats.ManagedChats(ctx, userID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got3) != 1 || got3[0].ChatID != chatB {
 		t.Fatalf("ManagedChats after deactivating chatA = %+v, want only chatB", got3)
+	}
+	summaries, err = chats.ManagedChatSummaries(ctx, userID)
+	if err != nil || len(summaries) != 1 || summaries[0].ChatID != chatB {
+		t.Fatalf("managed chat summaries after deactivating chatA = %+v, %v, want only chatB", summaries, err)
 	}
 }
 
@@ -4513,7 +4542,7 @@ func TestChatRepository_MiniAppAccessLifecycle(t *testing.T) {
 		t.Fatalf("requested at %s, want the first request preserved rather than the later one", access.RequestedAt)
 	}
 
-	pending, err := chats.PendingMiniAppRequests(ctx, 10)
+	pending, err := chats.PendingMiniAppRequests(ctx, nil, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4527,8 +4556,17 @@ func TestChatRepository_MiniAppAccessLifecycle(t *testing.T) {
 		t.Fatalf("expected the request in the pending list, got %+v", pending)
 	}
 
-	if err := chats.DecideMiniAppAccess(ctx, person, chat.MiniAppGranted, operator, now.Add(2*time.Hour)); err != nil {
+	nextPerson := common.UserID{Value: 9004}
+	cursor := &chat.MiniAppRequestCursor{RequestedAt: access.RequestedAt, UserID: person}
+	if err := chats.RequestMiniAppAccess(ctx, nextPerson, cursor.RequestedAt); err != nil {
 		t.Fatal(err)
+	}
+
+	if decided, err := chats.DecidePendingMiniAppAccess(ctx, person, chat.MiniAppGranted, operator, now.Add(2*time.Hour)); err != nil || !decided {
+		t.Fatalf("approve pending request: decided=%v error=%v", decided, err)
+	}
+	if decided, err := chats.DecidePendingMiniAppAccess(ctx, person, chat.MiniAppDenied, common.UserID{Value: 9003}, now.Add(3*time.Hour)); err != nil || decided {
+		t.Fatalf("stale decision: decided=%v error=%v", decided, err)
 	}
 	access, err = chats.MiniAppAccess(ctx, person)
 	if err != nil {
@@ -4537,8 +4575,16 @@ func TestChatRepository_MiniAppAccessLifecycle(t *testing.T) {
 	if access.Status != chat.MiniAppGranted || access.DecidedBy == nil || *access.DecidedBy != operator {
 		t.Fatalf("access = %+v, want granted and signed by the operator", access)
 	}
+	after, err := chats.PendingMiniAppRequests(ctx, cursor, 1)
+	if err != nil || len(after) != 1 || after[0].UserID != nextPerson {
+		t.Fatalf("page after resolved request with a tied timestamp = %+v, %v", after, err)
+	}
+	if err := chats.DecideMiniAppAccess(ctx, nextPerson, chat.MiniAppGranted, operator, now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
 	// A decided request leaves the queue.
-	pending, err = chats.PendingMiniAppRequests(ctx, 10)
+	pending, err = chats.PendingMiniAppRequests(ctx, nil, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
