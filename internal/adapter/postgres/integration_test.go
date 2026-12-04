@@ -4,7 +4,12 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -15,9 +20,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	pg "cs2predictor/internal/adapter/postgres"
+	"cs2predictor/internal/adapter/telegram"
+	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
@@ -5662,7 +5670,7 @@ func TestPollReminderDeadlineUsesCurrentVoteAndSchedule(t *testing.T) {
 	assertDeadline(newClaimAt, newClaimAt, time.Time{})
 }
 
-func TestPendingReminderParticipantsSkipsStoredAndBufferedVotes(t *testing.T) {
+func TestPollReminderDeliversToOptedInParticipantInTheirLanguage(t *testing.T) {
 	pool, ctx, match := normalizationFixture(t)
 	prior := match
 	prior.ID = common.NewMatchID()
@@ -5693,5 +5701,73 @@ func TestPendingReminderParticipantsSkipsStoredAndBufferedVotes(t *testing.T) {
 	ids, err := pg.NewPredictionRepository(pool).PendingReminderParticipants(ctx, common.ChatID{Value: -883}, pollID, time.Now().Add(-time.Hour))
 	if err != nil || len(ids) != 1 || ids[0].Value != 101 {
 		t.Fatalf("pending participants = %v (error: %v)", ids, err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET closes_at = $2 WHERE id = $1", pollID.Value, now.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE telegram_user SET dm_reachable = true WHERE id = 101"); err != nil {
+		t.Fatal(err)
+	}
+	chats := pg.NewChatRepository(pool)
+	if err := chats.SetUserLocale(ctx, common.UserID{Value: 101}, common.LocaleEN); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.SetNotifyEnabled(ctx, common.ScopeUser, 101, string(common.NotifyPollReminders), true); err != nil {
+		t.Fatal(err)
+	}
+	repo, outbox, lock := pg.NewPredictionRepository(pool), pg.NewOutbox(pool), pg.NewClusterLock(pool)
+	scheduler := &app.PollReminderScheduler{
+		Predictions: repo, Catalog: pg.NewCompetitionRepository(pool), Audience: chats, Outbox: outbox,
+		Lock: lock, Clock: common.FixedClock(now), Lead: 30 * time.Minute, Log: slog.Default(),
+		RunTx: func(ctx context.Context, fn func(context.Context) error) error { return pg.RunInTx(ctx, pool, fn) },
+	}
+	scheduler.Dispatch(ctx)
+	messages, err := outbox.Pending(ctx, 10)
+	if err != nil || len(messages) != 1 || messages[0].AggregateID != pollID.Value.String() {
+		t.Fatalf("queued reminders = %v (error: %v)", messages, err)
+	}
+
+	deliveredText := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ChatID int64  `json:"chat_id"`
+			Text   string `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ChatID != 101 || r.URL.Path != "/bot-test/sendMessage" {
+			t.Errorf("unexpected Telegram request: path=%s chat=%d error=%v", r.URL.Path, req.ChatID, err)
+		}
+		select {
+		case deliveredText <- req.Text:
+		default:
+			t.Error("duplicate Telegram reminder")
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":123}}`)
+	}))
+	defer server.Close()
+	client := telegram.NewClient(telegram.Config{BaseURL: server.URL, Token: "-test"}, server.Client())
+	texts, err := telegram.LoadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := telegram.NewPollReminderPublisher(client, chats, texts, nil, repo, common.FixedClock(now.Add(5*time.Minute)), scheduler.Lead)
+	dispatcher := &app.OutboxDispatcher{
+		Outbox: outbox, Lock: lock, BatchSize: 10, Publishers: []common.OutboxPublisher{publisher},
+		Metrics: app.NewMetrics(prometheus.NewRegistry()), Log: slog.Default(),
+	}
+	dispatcher.Dispatch(ctx)
+	select {
+	case text := <-deliveredText:
+		if !strings.Contains(text, "Voting closes in about 15 min") {
+			t.Fatalf("unexpected reminder: %q", text)
+		}
+	default:
+		t.Fatal("no reminder reached Telegram")
+	}
+	var published bool
+	err = pool.QueryRow(ctx, "SELECT published_at IS NOT NULL FROM outbox_event WHERE id=$1 AND occurred_at=$2",
+		messages[0].ID, messages[0].OccurredAt).Scan(&published)
+	if err != nil || !published {
+		t.Fatalf("delivery marked published = %v (error: %v)", published, err)
 	}
 }

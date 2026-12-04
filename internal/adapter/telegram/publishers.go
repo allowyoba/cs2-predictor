@@ -919,6 +919,11 @@ func (p *pollReminderPublisher) Publish(ctx context.Context, message common.Outb
 	}
 	minutes := max(1, int(math.Round(deadline.Sub(now).Minutes())))
 	locale := common.LocaleFrom(n.Locale)
+	if userLocale, err := p.chats.UserLocale(ctx, common.UserID{Value: n.UserID}); err != nil {
+		return err
+	} else if userLocale != nil {
+		locale = *userLocale
+	}
 	text := p.texts.Get("reminder.title", locale, minutes) + "\n" +
 		bold(escapeHTML(n.FirstTeam)) + " — " + bold(escapeHTML(n.SecondTeam))
 	if n.ChatTitle != "" {
