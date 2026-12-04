@@ -12,7 +12,7 @@ import (
 func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID common.ChatID, game competition.GameCode, from time.Time) ([]scoring.ScheduledPrediction, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT m.id, g.code, e.name, COALESCE(t1.name, ''), COALESCE(t2.name, ''),
-		       m.scheduled_at, p.telegram_message_id, p.topic_id
+		       m.scheduled_at, m.version, p.telegram_message_id, p.topic_id
 		FROM esport_match m
 		JOIN tournament_event e ON e.id=m.event_id
 		JOIN game g ON g.id=e.game_id
@@ -48,7 +48,7 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 	var out []scoring.ScheduledPrediction
 	for rows.Next() {
 		var item scoring.ScheduledPrediction
-		if err := rows.Scan(&item.MatchID.Value, &item.Game, &item.Event, &item.First, &item.Second, &item.StartsAt, &item.MessageID, &item.TopicID); err != nil {
+		if err := rows.Scan(&item.MatchID.Value, &item.Game, &item.Event, &item.First, &item.Second, &item.StartsAt, &item.Version, &item.MessageID, &item.TopicID); err != nil {
 			return nil, err
 		}
 		out = append(out, item)

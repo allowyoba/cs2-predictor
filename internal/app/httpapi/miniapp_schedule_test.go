@@ -16,12 +16,13 @@ func TestPersonalScheduleCalendarEscapingAndFolding(t *testing.T) {
 	now := time.Date(2026, 12, 3, 21, 0, 0, 0, time.FixedZone("MSK", 3*3600))
 	matchID := common.NewMatchID()
 	calendar := scheduleCalendar([]scoring.ScheduledPrediction{{
-		MatchID: matchID, Event: "Cup\r\nBEGIN:VEVENT", First: "A,B", Second: strings.Repeat("Б;", 40), StartsAt: now.Add(time.Hour),
+		MatchID: matchID, Version: 2, Event: "Cup\r\nBEGIN:VEVENT", First: "A,B", Second: strings.Repeat("Б;", 40), StartsAt: now.Add(time.Hour),
 	}}, now)
 	for _, want := range []string{
 		"UID:" + matchID.Value.String() + "@cs2predictor",
 		"DTSTAMP:20261203T180000Z",
 		"DTSTART:20261203T190000Z",
+		"SEQUENCE:2",
 		"SUMMARY:A\\,B vs Б\\;",
 		"DESCRIPTION:Cup\\nBEGIN:VEVENT",
 	} {

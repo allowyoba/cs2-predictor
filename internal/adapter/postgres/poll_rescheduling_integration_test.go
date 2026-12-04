@@ -316,8 +316,20 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: user.Value}, competition.GameCS2, now); err != nil || len(got) != 1 || got[0].MatchID != match.ID {
-		t.Fatalf("personal schedule = %+v, %v", got, err)
+	owner := common.ChatID{Value: user.Value}
+	before, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now)
+	if err != nil || len(before) != 1 || before[0].MatchID != match.ID {
+		t.Fatalf("personal schedule = %+v, %v", before, err)
+	}
+	postponed := starts.Add(time.Hour).Truncate(time.Microsecond)
+	match.ScheduledAt = &postponed
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	after, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now)
+	if err != nil || len(after) != 1 || after[0].MatchID != before[0].MatchID ||
+		after[0].Version <= before[0].Version || !after[0].StartsAt.Equal(postponed) {
+		t.Fatalf("rescheduled calendar event must keep identity and advance version: before=%+v after=%+v: %v", before, after, err)
 	}
 	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: other.Value}, competition.GameCS2, now); err != nil || len(got) != 0 {
 		t.Fatalf("another user's schedule = %+v, %v", got, err)
