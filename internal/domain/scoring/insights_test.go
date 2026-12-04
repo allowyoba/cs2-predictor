@@ -107,6 +107,23 @@ func TestBuildPersonalInsights_TeamAccuracyNeedsARealSample(t *testing.T) {
 	}
 }
 
+func TestTeamAccuracyRanksBeforeRounding(t *testing.T) {
+	higher := common.TeamID{Value: [16]byte{1}}
+	larger := common.TeamID{Value: [16]byte{2}}
+	var predictions []UserPrediction
+	for i := range 3 {
+		predictions = append(predictions, UserPrediction{TeamID: higher, TeamName: "Higher", Correct: i < 2})
+	}
+	for i := range 200 {
+		predictions = append(predictions, UserPrediction{TeamID: larger, TeamName: "Larger", Correct: i < 133})
+	}
+	// Both display as 67%, even though 2/3 is higher than 133/200.
+	got := TeamAccuracyOf(predictions)
+	if len(got) != 2 || got[0].TeamID != higher || got[0].AccuracyPercent() != got[1].AccuracyPercent() {
+		t.Fatalf("ranking ignored unrounded accuracy: %+v", got)
+	}
+}
+
 func TestTeamAccuracyBreaksIdenticalNamesByID(t *testing.T) {
 	first := common.TeamID{Value: [16]byte{1}}
 	second := common.TeamID{Value: [16]byte{2}}
