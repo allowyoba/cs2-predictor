@@ -139,6 +139,17 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 			t.Fatalf("settled with pending votes: count=%d, error=%v", count, err)
 		}
 
+		otherPoll := poll
+		otherPoll.ID, otherPoll.ChatID = common.NewPollID(), common.ChatID{Value: -1325}
+		otherTelegramPoll := "ready-to-settle"
+		otherPoll.TelegramPollID = &otherTelegramPoll
+		if _, err := chats.Save(ctx, chat.Settings{ChatID: otherPoll.ChatID, Locale: common.LocaleEN, Active: true, Timezone: "UTC"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := polls.SavePoll(ctx, otherPoll); err != nil {
+			t.Fatal(err)
+		}
+
 		sync := app.CompetitionSynchronization{
 			Catalog: catalog, Predictions: service, Settlement: settlement, Subscriptions: subscriptions,
 			EventCompletion: app.NewEventCompletionService(catalog, subscriptions, chats, scores, nil, outbox, clock, tx, nil),
@@ -150,6 +161,9 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		sync.RetryPendingSettlements(ctx)
 		if _, settled, err := settlements.Result(ctx, poll.ID); err != nil || settled {
 			t.Fatalf("retry with failing replay settled=%v, error=%v", settled, err)
+		}
+		if _, settled, err := settlements.Result(ctx, otherPoll.ID); err != nil || !settled {
+			t.Fatalf("healthy poll settled=%v, error=%v", settled, err)
 		}
 		if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote DROP CONSTRAINT reject_fixture_vote"); err != nil {
 			t.Fatal(err)
