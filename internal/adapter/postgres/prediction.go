@@ -253,6 +253,25 @@ func (r *PredictionRepository) ClaimReminder(ctx context.Context, pollID common.
 	return tag.RowsAffected() == 1, err
 }
 
+// PollReminderDeadline returns the current deadline only while the recipient can still vote.
+func (r *PredictionRepository) PollReminderDeadline(ctx context.Context, pollID common.PollID, user common.UserID, now, latest time.Time) (time.Time, error) {
+	var closesAt time.Time
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+		SELECT p.closes_at FROM match_poll p
+		JOIN esport_match m ON m.id = p.match_id
+		JOIN notification_preference np ON np.scope = 'user' AND np.subject_id = $2 AND np.kind = $5 AND np.enabled
+		WHERE p.id = $1 AND p.status = 'OPEN' AND p.telegram_poll_id IS NOT NULL
+		AND p.closes_at > $3 AND p.closes_at <= $4
+		AND m.status IN ('NOT_STARTED','POSTPONED') AND (m.actual_started_at IS NULL OR m.actual_started_at > $3)
+		AND NOT EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id = p.id AND v.user_id = $2)
+		AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id = p.telegram_poll_id AND v.user_id = $2)
+	`, pollID.Value, user.Value, now, latest, string(common.NotifyPollReminders)).Scan(&closesAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return closesAt, err
+}
+
 // ChatParticipants lists everyone who has voted in this chat since the
 // given time. Telegram gives a bot no member list, so recent participation
 // is the only available notion of "the people who play here".
