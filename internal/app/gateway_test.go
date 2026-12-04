@@ -85,6 +85,44 @@ func TestGateway_CircuitBreakerSkipsCallsUntilBackoffElapses(t *testing.T) {
 	}
 }
 
+type cancelingEventsProvider struct {
+	fixedProvider
+	cancel context.CancelFunc
+}
+
+func (p *cancelingEventsProvider) UpcomingEvents(ctx context.Context) ([]competition.Event, error) {
+	if p.cancel != nil {
+		p.calls++
+		p.cancel()
+		return nil, ctx.Err()
+	}
+	return p.fixedProvider.UpcomingEvents(ctx)
+}
+
+func TestGateway_CancellationDoesNotOpenCircuitOrTryFallback(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	primary := &cancelingEventsProvider{fixedProvider: fixedProvider{name: "PRIMARY"}, cancel: cancel}
+	fallback := &fixedProvider{name: "FALLBACK"}
+	gw, err := NewCompetitionProviderGateway([]competition.DataProvider{primary, fallback},
+		ProviderRoutingConfig{Order: []string{"PRIMARY", "FALLBACK"}, CircuitBreakerThreshold: 1,
+			CircuitBreakerBaseDelay: time.Minute, CircuitBreakerMaxDelay: time.Hour}, nil, common.FixedClock(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gw.UpcomingEvents(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller cancellation was lost: %v", err)
+	}
+	primary.cancel = nil
+	if _, err := gw.UpcomingEvents(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if primary.calls != 2 || fallback.calls != 0 {
+		t.Fatalf("primary calls=%d, fallback calls=%d", primary.calls, fallback.calls)
+	}
+}
+
 func TestGateway_QuotaDoesNotOpenCircuit(t *testing.T) {
 	primary := &fixedProvider{name: "PRIMARY", eventErr: competition.ErrProviderQuota}
 	fallback := &fixedProvider{name: "FALLBACK"}
