@@ -814,14 +814,7 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 			return err
 		}
 
-		if err := r.saveMapScores(ctx, m); err != nil {
-			return err
-		}
-
-		if err := r.saveStreams(ctx, m); err != nil {
-			return err
-		}
-		teamsChanged, err := r.saveMatchTeams(ctx, m)
+		teamsChanged, err := r.saveMatchDetails(ctx, m)
 		if err != nil {
 			return err
 		}
