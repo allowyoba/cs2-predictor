@@ -28,7 +28,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		SELECT p.id,c.id, c.title, COALESCE(c.stream_language, ''), c.locale,
 		       g.code, e.name,
 		       m.scheduled_at, p.closes_at,
- CASE WHEN p.status <> 'CANCELLED' THEN p.telegram_message_id END, p.topic_id,(m.status='RUNNING'), (p.status='OPEN' AND p.closes_at>now()),
+	       p.telegram_message_id, p.topic_id, (m.status='RUNNING'), (p.status='OPEN' AND p.closes_at>now()),
 		       COALESCE(t1.name, ''), COALESCE(t2.name, ''),
 		       CASE WHEN p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id THEN po.second_score ELSE po.first_score END,
  CASE WHEN p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id THEN po.first_score ELSE po.second_score END,
@@ -48,6 +48,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		  LEFT JOIN team t1 ON t1.id = mt1.team_id
 		  LEFT JOIN team t2 ON t2.id = mt2.team_id
 		 WHERE v.user_id = $1
+		   AND p.status <> 'CANCELLED'
 		   AND ($3::text = '' OR g.code = $3)
 		   AND ($4::bigint IS NULL OR p.chat_id = $4)
 		   AND (m.status IN ('NOT_STARTED', 'RUNNING')
