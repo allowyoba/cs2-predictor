@@ -10,7 +10,7 @@ import (
 // slow run pushes the next one back, it doesn't get skipped or double up).
 // Returns once ctx is cancelled.
 func RunFixedDelay(ctx context.Context, delay time.Duration, job func(ctx context.Context)) {
-	for {
+	for ctx.Err() == nil {
 		job(ctx)
 		select {
 		case <-ctx.Done():
