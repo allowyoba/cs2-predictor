@@ -384,7 +384,7 @@ func (s *Service) trackVote(ctx context.Context, poll Poll, user common.UserID, 
 // many were processed. Idempotent: calling it again immediately afterward
 // processes zero, since the repository no longer reports them as open+due.
 // One poll's gateway failure doesn't stop the rest of this batch from
-// being attempted — each poll is independent, and OpenPollsDue will report
+// being attempted — each poll is independent, and OpenPollIDsDue will report
 // whichever ones are still open+due again on the next run — but every
 // failure is preserved (joined) in the returned error so the caller still
 // learns something went wrong rather than a silently partial run.
@@ -397,14 +397,17 @@ func (s *Service) CloseDue(ctx context.Context, at time.Time) (handled int, resu
 		}
 		s.observe("poll_close_due", result, start, handled)
 	}()
-	due, err := s.repo.OpenPollsDue(ctx, at)
+	due, err := s.repo.OpenPollIDsDue(ctx, at)
 	if err != nil {
 		return 0, err
 	}
 	count := 0
 	var errs []error
-	for _, poll := range due {
-		err := s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, current Poll) error {
+	for _, id := range due {
+		if err := ctx.Err(); err != nil {
+			return count, errors.Join(append(errs, err)...)
+		}
+		err := s.withCurrentPoll(ctx, id, func(ctx context.Context, current Poll) error {
 			if current.Status != PollOpen || current.ClosesAt.After(at) {
 				return nil
 			}
@@ -415,7 +418,7 @@ func (s *Service) CloseDue(ctx context.Context, at time.Time) (handled int, resu
 			return nil
 		})
 		if err != nil {
-			errs = append(errs, fmt.Errorf("poll %s: %w", poll.ID.Value, err))
+			errs = append(errs, fmt.Errorf("poll %s: %w", id.Value, err))
 		}
 	}
 	return count, errors.Join(errs...)

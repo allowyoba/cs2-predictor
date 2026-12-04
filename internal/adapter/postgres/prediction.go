@@ -132,7 +132,7 @@ func (r *PredictionRepository) PublishedPollLinksForChat(ctx context.Context, ma
 // queryPolls fetches every matching poll row in one query, then every
 // option for all of them in a second query (WHERE poll_id = ANY(...)) and
 // merges them in Go: two round trips total regardless of how many polls
-// match. This runs on the hottest scheduled path in the app (OpenPollsDue,
+// match. This runs on the hottest scheduled path in the app (PollsAwaitingReminder,
 // every few seconds), so the query count matters.
 func (r *PredictionRepository) queryPolls(ctx context.Context, query string, args ...any) ([]prediction.Poll, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, pollSelect+query, args...)
@@ -206,8 +206,22 @@ func (r *PredictionRepository) PollsForMatch(ctx context.Context, matchID common
 	return r.queryPolls(ctx, ` WHERE match_id = $1`, matchID.Value)
 }
 
-func (r *PredictionRepository) OpenPollsDue(ctx context.Context, at time.Time) ([]prediction.Poll, error) {
-	return r.queryPolls(ctx, ` WHERE status = 'OPEN' AND closes_at <= $1`, at)
+func (r *PredictionRepository) OpenPollIDsDue(ctx context.Context, at time.Time) ([]common.PollID, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx,
+		`SELECT id FROM match_poll WHERE status = 'OPEN' AND closes_at <= $1 ORDER BY closes_at, id`, at)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []common.PollID
+	for rows.Next() {
+		var id common.PollID
+		if err := rows.Scan(&id.Value); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // PollsAwaitingReminder finds open polls closing within the caller's

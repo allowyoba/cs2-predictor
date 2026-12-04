@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1881,11 +1882,11 @@ func TestCompetitionRepository_PlayableMatchesKeepTheOnesInPlay(t *testing.T) {
 	}
 }
 
-// TestPredictionRepository_OpenPollsDueBatchFetchesOptionsPerPoll covers the
-// batch poll-fetch path (queryPolls, backing OpenPollsDue/OpenPollsForMatch/
+// TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll covers the
+// batch poll-fetch path (queryPolls, backing PollsAwaitingReminder/OpenPollsForMatch/
 // PollsForMatch): two due polls with DIFFERENT option sets must each get
 // back exactly their own options, not a mix-up from the ANY($1) batch join.
-func TestPredictionRepository_OpenPollsDueBatchFetchesOptionsPerPoll(t *testing.T) {
+func TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll(t *testing.T) {
 	pool, ctx := newTestPool(t)
 	chats := pg.NewChatRepository(pool)
 	catalog := pg.NewCompetitionRepository(pool)
@@ -1923,7 +1924,12 @@ func TestPredictionRepository_OpenPollsDueBatchFetchesOptionsPerPoll(t *testing.
 	poll1 := makePoll("m1", bo3) // 4 options
 	poll2 := makePoll("m2", bo5) // 6 options
 
-	due, err := predictions.OpenPollsDue(ctx, now.Add(time.Second))
+	ids, err := predictions.OpenPollIDsDue(ctx, now.Add(time.Second))
+	if err != nil || len(ids) != 2 || !slices.Contains(ids, poll1.ID) || !slices.Contains(ids, poll2.ID) {
+		t.Fatalf("due poll IDs = %v, error %v", ids, err)
+	}
+
+	due, err := predictions.PollsAwaitingReminder(ctx, now.Add(time.Second), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1946,7 +1952,7 @@ func TestPredictionRepository_OpenPollsDueBatchFetchesOptionsPerPoll(t *testing.
 // TestPredictionRepository_PollTeamAnchorRoundTripsAndIsWriteOnce covers the
 // fix for a real, repeated production incident: a poll's FirstTeamID/
 // SecondTeamID must survive exactly as saved through every read path
-// (FindPoll and the batch OpenPollsDue path both), and must never change on
+// (FindPoll and the batch PollsAwaitingReminder path both), and must never change on
 // a later SavePoll (e.g. the one that fills in TelegramMessageID right
 // after sending) — the whole point of the anchor is that it stays fixed
 // even if the match's own team order drifts afterward.
@@ -1997,12 +2003,12 @@ func TestPredictionRepository_PollTeamAnchorRoundTripsAndIsWriteOnce(t *testing.
 		t.Fatalf("FindPoll did not round-trip the anchor: %+v", found)
 	}
 
-	due, err := predictions.OpenPollsDue(ctx, now.Add(time.Second))
+	due, err := predictions.PollsAwaitingReminder(ctx, now.Add(time.Second), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(due) != 1 || due[0].FirstTeamID != g2.ID || due[0].SecondTeamID != betboom.ID {
-		t.Fatalf("OpenPollsDue's batch path did not round-trip the anchor: %+v", due)
+		t.Fatalf("PollsAwaitingReminder's batch path did not round-trip the anchor: %+v", due)
 	}
 
 	// Simulate the real "fill in TelegramMessageID after sending" save —
