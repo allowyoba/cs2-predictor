@@ -90,4 +90,22 @@ func TestSettlementAlignsOnlyVerifiedProviderAliases(t *testing.T) {
 	if anchored != alias.ID || award != "EXACT_SCORE" || notifications != 1 {
 		t.Fatalf("team=%v award=%s notifications=%d", anchored, award, notifications)
 	}
+
+	poll.FirstTeamID = alias.ID
+	result, exists, err := settlements.Result(ctx, poll.ID)
+	if err != nil || !exists {
+		t.Fatalf("read settled result: exists=%v err=%v", exists, err)
+	}
+	if current, err := settlements.ClosedPollSettlementCurrent(ctx, poll, result); err != nil || !current {
+		t.Fatalf("unchanged closed poll: current=%v err=%v", current, err)
+	}
+	if err := polls.QueueVoteRecount(ctx, poll.ID); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := settlements.ClosedPollSettlementCurrent(ctx, poll, result); err != nil || current {
+		t.Fatalf("poll with vote recount: current=%v err=%v", current, err)
+	}
+	if count, err := service.Settle(ctx, event, match); err != nil || count != 1 {
+		t.Fatalf("required vote recount skipped: polls=%d err=%v", count, err)
+	}
 }

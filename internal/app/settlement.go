@@ -191,9 +191,26 @@ func (s *ResultSettlementService) rebindSettlementPollTeams(ctx context.Context,
 	return nil
 }
 
+func (s *ResultSettlementService) closedPollSettlementCurrent(ctx context.Context, match competition.Match, poll prediction.Poll, result scoring.SettlementResult) (bool, error) {
+	if poll.Status != prediction.PollClosed || match.FirstTeam == nil || match.SecondTeam == nil ||
+		poll.FirstTeamID != match.FirstTeam.ID || poll.SecondTeamID != match.SecondTeam.ID {
+		return false, nil
+	}
+	if repo, ok := s.settlements.(interface {
+		ClosedPollSettlementCurrent(context.Context, prediction.Poll, scoring.SettlementResult) (bool, error)
+	}); ok {
+		return repo.ClosedPollSettlementCurrent(ctx, poll, result)
+	}
+	return false, nil
+}
+
 func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, result scoring.SettlementResult) (bool, error) {
+	current, err := s.closedPollSettlementCurrent(ctx, match, poll, result)
+	if current || err != nil {
+		return false, err
+	}
 	var changed bool
-	err := s.runTx(ctx, func(txCtx context.Context) error {
+	err = s.runTx(ctx, func(txCtx context.Context) error {
 		if locks, ok := s.settlements.(interface {
 			LockPollSettlement(context.Context, common.PollID) error
 		}); ok {
