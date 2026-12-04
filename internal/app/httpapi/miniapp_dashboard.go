@@ -283,8 +283,9 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		}
 		body.Trend = trendOf(insights)
 		body.Games = gameBreakdown(rail, selected, now)
-		body.Best, body.Worst = teamExtremes(scoped)
-		body.Teams = teamSpread(scoped)
+		rankedTeams := scoring.TeamAccuracyOf(scoped)
+		body.Best, body.Worst = teamExtremes(rankedTeams)
+		body.Teams = teamSpread(rankedTeams)
 		body.Bias = teamBias(r.Context(), deps, user.ID, selected)
 		if chats, err := chatRefs(r.Context(), active, user.ID); err == nil {
 			body.Chats = chats
@@ -412,35 +413,25 @@ func attachGameLogos(ctx context.Context, deps MiniAppDeps, games []gameDTO) {
 // teamExtremes names the teams somebody reads best and worst, from the
 // same ranking. The worst end is read off the bottom rather than resorted,
 // so a team can't appear in both lists with different numbers.
-func teamExtremes(scoped []scoring.UserPrediction) (best, worst []teamDTO) {
-	ranked := scoring.TeamAccuracyOf(scoped)
-	render := func(teams []scoring.TeamAccuracy) []teamDTO {
-		out := make([]teamDTO, 0, len(teams))
-		for _, team := range teams {
-			out = append(out, teamDTO{
-				Team: team.TeamName, Game: string(team.Game), Accuracy: team.AccuracyPercent(), Predictions: team.Predictions,
-			})
-		}
-		return out
-	}
+func teamExtremes(ranked []scoring.TeamAccuracy) (best, worst []teamDTO) {
 	// With too few teams to have two ends, there is one list and it is the
 	// ranking: splitting three teams into "best" and "worst" invents a
 	// verdict the sample can't support.
 	if len(ranked) < 2*scoring.InsightsTeamLimit {
 		half := len(ranked) / 2
-		return render(ranked[:half]), reverse(render(ranked[half:]))
+		return renderTeamAccuracy(ranked[:half]), reverse(renderTeamAccuracy(ranked[half:]))
 	}
-	return render(ranked[:scoring.InsightsTeamLimit]), reverse(render(ranked[len(ranked)-scoring.InsightsTeamLimit:]))
+	return renderTeamAccuracy(ranked[:scoring.InsightsTeamLimit]), reverse(renderTeamAccuracy(ranked[len(ranked)-scoring.InsightsTeamLimit:]))
 }
 
 // teamSpread is the whole ranking, for the accuracy-against-sample plot.
 // Bounded so one person with a long history cannot make this payload the
 // heaviest thing the app loads.
-func teamSpread(scoped []scoring.UserPrediction) []teamDTO {
-	ranked := scoring.TeamAccuracyOf(scoped)
-	if len(ranked) > teamSpreadLimit {
-		ranked = ranked[:teamSpreadLimit]
-	}
+func teamSpread(ranked []scoring.TeamAccuracy) []teamDTO {
+	return renderTeamAccuracy(ranked[:min(len(ranked), teamSpreadLimit)])
+}
+
+func renderTeamAccuracy(ranked []scoring.TeamAccuracy) []teamDTO {
 	out := make([]teamDTO, 0, len(ranked))
 	for _, team := range ranked {
 		out = append(out, teamDTO{

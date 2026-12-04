@@ -1,6 +1,7 @@
 package scoring
 
 import (
+	"bytes"
 	"context"
 	"sort"
 	"time"
@@ -289,7 +290,10 @@ func TeamAccuracyOf(ordered []UserPrediction) []TeamAccuracy {
 		if teams[a].Predictions != teams[b].Predictions {
 			return teams[a].Predictions > teams[b].Predictions
 		}
-		return teams[a].TeamName < teams[b].TeamName
+		if teams[a].TeamName != teams[b].TeamName {
+			return teams[a].TeamName < teams[b].TeamName
+		}
+		return bytes.Compare(teams[a].TeamID.Value[:], teams[b].TeamID.Value[:]) < 0
 	})
 	return teams
 }
