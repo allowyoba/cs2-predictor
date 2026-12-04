@@ -580,6 +580,14 @@ func (r *CompetitionRepository) findMatches(ctx context.Context, query string, a
 	return out, rows.Err()
 }
 
+func (r *CompetitionRepository) FindMatchesByIDs(ctx context.Context, ids []common.MatchID) ([]competition.Match, error) {
+	values := make([]uuid.UUID, len(ids))
+	for i, id := range ids {
+		values[i] = id.Value
+	}
+	return r.findMatches(ctx, ` WHERE m.id = ANY($1)`, values)
+}
+
 func (r *CompetitionRepository) FindUnstartedMatches(ctx context.Context, eventID common.EventID) ([]competition.Match, error) {
 	return r.findMatches(ctx, ` WHERE m.event_id = $1 AND m.status = $2`, eventID.Value, competition.MatchNotStarted)
 }

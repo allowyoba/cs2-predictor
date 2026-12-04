@@ -373,13 +373,27 @@ func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches
 	// Let completed matches reach settlement before a large snapshot exhausts the job deadline.
 	ordered := slices.Clone(matches)
 	slices.SortStableFunc(ordered, compareMatchResultPriority)
-	for _, m := range ordered {
+	for batch := range slices.Chunk(ordered, 32) {
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
-		if err := s.processMatch(ctx, m); err != nil {
-			s.Log.Error("match processing failed for one match, continuing with the rest", "matchId", m.ID.Value, "error", err)
-			report.addFailure(m.EventID)
+		previous := s.loadPreviousMatches(ctx, batch)
+		for _, m := range batch {
+			if err := ctx.Err(); err != nil {
+				return report, err
+			}
+			old, loaded := previous[m.ID]
+			var err error
+			if loaded {
+				delete(previous, m.ID) // A duplicate must read the state after the first write.
+				err = s.processMatchWithPrevious(ctx, m, old)
+			} else {
+				err = s.processMatch(ctx, m)
+			}
+			if err != nil {
+				s.Log.Error("match processing failed for one match, continuing with the rest", "matchId", m.ID.Value, "error", err)
+				report.addFailure(m.EventID)
+			}
 		}
 	}
 	for eventID := range offers {
@@ -402,6 +416,30 @@ func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches
 		}
 	}
 	return report, nil
+}
+
+func (s *CompetitionSynchronization) loadPreviousMatches(ctx context.Context, batch []competition.Match) map[common.MatchID]*competition.Match {
+	catalog, ok := s.Catalog.(interface {
+		FindMatchesByIDs(context.Context, []common.MatchID) ([]competition.Match, error)
+	})
+	if !ok || len(batch) < 2 {
+		return nil
+	}
+	ids := make([]common.MatchID, 0, len(batch))
+	previous := make(map[common.MatchID]*competition.Match, len(batch))
+	for _, match := range batch {
+		ids = append(ids, match.ID)
+		previous[match.ID] = nil
+	}
+	matches, err := catalog.FindMatchesByIDs(ctx, ids)
+	if err != nil {
+		s.Log.Warn("batch match lookup failed, falling back to individual lookups", "error", err)
+		return nil
+	}
+	for i := range matches {
+		previous[matches[i].ID] = &matches[i]
+	}
+	return previous
 }
 
 func compareMatchResultPriority(a, b competition.Match) int {
@@ -645,19 +683,22 @@ func reconcileMapScores(previous *competition.Match, incoming competition.Match)
 	return incoming
 }
 
-//nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
 func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming competition.Match) error {
 	previous, err := s.Catalog.FindMatch(ctx, incoming.ID)
 	if err != nil {
 		return err
 	}
+	return s.processMatchWithPrevious(ctx, incoming, previous)
+}
+
+func (s *CompetitionSynchronization) processMatchWithPrevious(ctx context.Context, incoming competition.Match, previous *competition.Match) error {
 	if observedAt, ok := ctx.Value(matchSnapshotStartKey{}).(time.Time); ok &&
 		previous != nil && previous.PollScheduleObservedAt != nil && previous.PollScheduleObservedAt.After(observedAt) {
 		return nil
 	}
 	incoming = reconcileTeamOrder(previous, incoming)
 	incoming = reconcileMapScores(previous, incoming)
-	incoming, err = s.saveMatchSnapshot(ctx, previous, incoming)
+	incoming, err := s.saveMatchSnapshot(ctx, previous, incoming)
 	if err != nil {
 		return err
 	}
@@ -677,19 +718,23 @@ func (s *CompetitionSynchronization) processMatch(ctx context.Context, incoming 
 
 	if incoming.Status == competition.MatchNotStarted && incoming.ParticipantsKnown() &&
 		incoming.ScheduledAt != nil && incoming.ScheduledAt.After(s.Clock.Now()) {
-		// New followers also need the offer when the participants were already known.
-		s.offerTargetCrossSell(ctx, incoming)
-		followErr := s.deliverFollowMatches(ctx, incoming)
-		var pending []common.RequestID
-		if previous == nil || !previous.ParticipantsKnown() {
-			pending = s.ensureTeamsMatched(ctx, incoming)
-		}
-		if s.Subscriptions != nil {
-			return errors.Join(followErr, s.fanOutNewPolls(ctx, incoming, pending))
-		}
-		return followErr
+		return s.processUpcomingMatch(ctx, incoming, previous)
 	}
 	return nil
+}
+
+func (s *CompetitionSynchronization) processUpcomingMatch(ctx context.Context, incoming competition.Match, previous *competition.Match) error {
+	// New followers also need the offer when the participants were already known.
+	s.offerTargetCrossSell(ctx, incoming)
+	followErr := s.deliverFollowMatches(ctx, incoming)
+	var pending []common.RequestID
+	if previous == nil || !previous.ParticipantsKnown() {
+		pending = s.ensureTeamsMatched(ctx, incoming)
+	}
+	if s.Subscriptions != nil {
+		return errors.Join(followErr, s.fanOutNewPolls(ctx, incoming, pending))
+	}
+	return followErr
 }
 
 func (s *CompetitionSynchronization) settleFinishedMatch(ctx context.Context, match competition.Match) error {
