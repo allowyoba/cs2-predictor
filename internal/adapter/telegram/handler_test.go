@@ -481,6 +481,37 @@ func TestWebhook_RejectsMissingOrWrongSecret(t *testing.T) {
 	}
 }
 
+type unavailableWebhookDedup struct{ *fakeDedup }
+
+func (d unavailableWebhookDedup) Begin(context.Context, int64, *time.Time) (common.UpdateLease, error) {
+	return common.UpdateLease{}, errors.New("database unavailable")
+}
+
+func TestWebhookLogsProcessingFailureWithoutLoggingPayload(t *testing.T) {
+	server, _ := newRecordingServer(t)
+	defer server.Close()
+	handler, _ := newTestHandler(t, server)
+	handler.Dedup = unavailableWebhookDedup{newFakeDedup()}
+	var logs bytes.Buffer
+	handler.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	webhook := NewWebhookHandler(Config{WebhookSecret: "private-webhook-secret"}, handler)
+	req := httptest.NewRequest(http.MethodPost, "/telegram/webhook",
+		strings.NewReader(`{"update_id":42,"message":{"text":"private-message-body"}}`))
+	req.Header.Set("X-Telegram-Bot-Api-Secret-Token", "private-webhook-secret")
+	response := httptest.NewRecorder()
+	webhook.ServeHTTP(response, req)
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", response.Code)
+	}
+	output := logs.String()
+	if !strings.Contains(output, `"telegramUpdateId":42`) || !strings.Contains(output, "claim update: database unavailable") {
+		t.Fatalf("missing update and failure stage in log: %s", output)
+	}
+	if strings.Contains(output, "private-message-body") || strings.Contains(output, "private-webhook-secret") {
+		t.Fatal("webhook logged private request data")
+	}
+}
+
 func TestWebhookRejectsOversizedUpdate(t *testing.T) {
 	webhook := NewWebhookHandler(Config{WebhookSecret: "secret"}, nil)
 	req := httptest.NewRequest(http.MethodPost, "/telegram/webhook", strings.NewReader(strings.Repeat("x", 1<<20+1)))
