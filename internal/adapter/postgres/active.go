@@ -51,12 +51,15 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		   AND ($3::text = '' OR g.code = $3)
 		   AND ($4::bigint IS NULL OR p.chat_id = $4)
 		   AND m.status IN ('NOT_STARTED', 'RUNNING')
-		   -- A prediction on a tournament the chat has since dropped, or in
-		   -- a game it has switched off, is not something anybody is still
-		   -- waiting on: the chat stopped following it, and the poll will
-		   -- never be talked about again in the room it belongs to.
-		   AND EXISTS (SELECT 1 FROM event_subscription es
-		                WHERE es.chat_id = p.chat_id AND es.event_id = m.event_id AND es.active)
+		   AND (
+		     EXISTS (SELECT 1 FROM event_subscription es
+		             WHERE es.chat_id=p.chat_id AND es.event_id=m.event_id AND es.active)
+		     OR EXISTS (
+		       SELECT 1 FROM target_follow_match fm
+		       JOIN target_subscription ts ON ts.id=fm.subscription_id
+		       WHERE fm.match_id=m.id AND ts.chat_id=p.chat_id AND `+currentRecordedFollow+`
+		     )
+		   )
 		   AND EXISTS (SELECT 1 FROM chat_enabled_game ceg
 		                WHERE ceg.chat_id = p.chat_id AND ceg.game_id = e.game_id)
 		 ORDER BY m.scheduled_at ASC NULLS LAST, p.id

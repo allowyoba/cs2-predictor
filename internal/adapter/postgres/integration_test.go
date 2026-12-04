@@ -4409,6 +4409,35 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 		t.Fatalf("a dropped tournament still shows %d pending predictions", len(dropped))
 	}
 
+	var followedMatch common.MatchID
+	var followedTeam common.TeamID
+	if err := pool.QueryRow(ctx, `
+		SELECT m.id, mt.team_id FROM esport_match m JOIN match_team mt ON mt.match_id=m.id AND mt.position=1
+		WHERE m.external_id='active-upcoming'`).Scan(&followedMatch.Value, &followedTeam.Value); err != nil {
+		t.Fatal(err)
+	}
+	targets := pg.NewTargetSubscriptionRepository(pool)
+	follow, err := targets.SubscribeTarget(ctx, subscription.TargetSubscription{
+		ChatID: chatID, Kind: subscription.TargetTeam, TargetID: followedTeam.Value.String(), SubscribedAt: time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := targets.RecordFollowMatch(ctx, follow, followedMatch); err != nil {
+		t.Fatal(err)
+	}
+	followed, err := scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
+	if err != nil || len(followed) != 1 || followed[0].StreamURL != "https://twitch.tv/major_ru" {
+		t.Fatalf("want only the match from the team subscription, got %+v: %v", followed, err)
+	}
+	if err := targets.UnsubscribeTarget(ctx, chatID, follow.Kind, follow.TargetID); err != nil {
+		t.Fatal(err)
+	}
+	followed, err = scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
+	if err != nil || len(followed) != 0 {
+		t.Fatalf("unsubscribed team still appears in active predictions: %+v: %v", followed, err)
+	}
+
 	// Same for a discipline the chat has switched off.
 	if _, err := subs.Subscribe(ctx, subscription.EventSubscription{ChatID: chatID, EventID: event.ID,
 		SubscribedAt: time.Now(), Active: true}); err != nil {
