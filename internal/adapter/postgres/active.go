@@ -38,7 +38,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		          FROM match_stream ms WHERE ms.match_id = m.id)
 		  FROM prediction_vote v
 		  JOIN match_poll p ON p.id = v.poll_id
-		  JOIN telegram_chat c ON c.id = p.chat_id
+		  JOIN telegram_chat c ON c.id = p.chat_id AND c.active
 		  JOIN poll_option po ON po.poll_id = v.poll_id AND po.option_index = v.option_index
 		  JOIN esport_match m ON m.id = p.match_id
 		  JOIN tournament_event e ON e.id = m.event_id

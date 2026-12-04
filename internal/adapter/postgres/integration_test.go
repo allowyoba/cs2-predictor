@@ -4475,7 +4475,13 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 	if err != nil || len(one) != 1 || one[0].Game != competition.GameDota2 {
 		t.Fatalf("game filter must run before limit, got %+v: %v", one, err)
 	}
-
+	if _, err := pool.Exec(ctx, "UPDATE telegram_chat SET active=false WHERE id=$1", chatID.Value); err != nil {
+		t.Fatal(err)
+	}
+	inactive, err := scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
+	if err != nil || len(inactive) != 0 {
+		t.Fatalf("inactive chat must not show active predictions: %+v: %v", inactive, err)
+	}
 }
 
 // Both ranks in a comparison have to come from the same feed.
