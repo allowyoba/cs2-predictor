@@ -162,11 +162,23 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 		t.Fatalf("votes at actual start: %+v, %v", votes, err)
 	}
 
-	semis, final := "Semifinal", "Grand Final"
+	semis, final := "Semifinal", "Grand-Final"
 	match.Stage = &semis
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
+	stat := pg.NewScoringRepository(pool)
+	cancelledRound := competition.Match{
+		ID: common.NewMatchID(), EventID: event.ID, ExternalID: "final-cancelled", Stage: &final,
+		Status: competition.MatchCancelled, Format: format,
+	}
+	if _, err := catalog.SaveMatch(ctx, cancelledRound); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := stat.PersonalPlayoffs(ctx, voter, competition.GameCS2, &poll.ChatID); err != nil || len(got) != 0 {
+		t.Fatalf("cancelled final must not count as a second round: %+v, %v", got, err)
+	}
+
 	finalAt := deadline.Add(time.Hour)
 	if _, err := catalog.SaveMatch(ctx, competition.Match{
 		ID: common.NewMatchID(), EventID: event.ID, ExternalID: "final-74815", Stage: &final,
@@ -174,7 +186,6 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stat := pg.NewScoringRepository(pool)
 	if got, err := stat.PersonalPlayoffs(ctx, voter, competition.GameCS2, &poll.ChatID); err != nil ||
 		len(got) != 2 || got[0].Stage != semis || got[0].Predicted == nil || got[1].Stage != final {
 		t.Fatalf("playoff rounds: %+v, %v", got, err)
