@@ -45,11 +45,17 @@ func TestReleaseAnnouncementRetriesAfterPartialFanOut(t *testing.T) {
 			t.Fatalf("queued alerts = %d, want %d (error: %v)", count, want, err)
 		}
 	}
-	alerter.AnnounceRelease(ctx, version, commit)
+	if err := alerter.AnnounceRelease(ctx, version, commit); err == nil {
+		t.Fatal("expected failure during fan-out")
+	}
 	assertQueued(0)
 	switches.fail = false
-	alerter.AnnounceRelease(ctx, version, commit)
+	if err := alerter.AnnounceRelease(ctx, version, commit); err != nil {
+		t.Fatal(err)
+	}
 	assertQueued(2)
-	alerter.AnnounceRelease(ctx, version, commit)
+	if err := alerter.AnnounceRelease(ctx, version, commit); err != nil {
+		t.Fatal(err)
+	}
 	assertQueued(2)
 }

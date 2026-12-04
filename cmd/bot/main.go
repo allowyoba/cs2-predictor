@@ -585,7 +585,6 @@ func run() error {
 	startupTasks := append([]func(ctx context.Context){}, enrichmentBuilt.StartupTasks...)
 	startupTasks = append(startupTasks,
 		(&app.SearchKeyBackfill{Store: rosterRepo, Lock: clusterLock, Log: log}).Run,
-		func(ctx context.Context) { adminAlerter.AnnounceRelease(ctx, version, commit) },
 	)
 	for _, task := range startupTasks {
 		backgroundJobs.Add(1)
@@ -596,6 +595,10 @@ func run() error {
 			task(taskCtx)
 		}(task)
 	}
+
+	backgroundJobs.Go(func() {
+		adminAlerter.RunReleaseAnnouncement(ctx, version, commit, cfg.JobTimeout)
+	})
 
 	log.Info("starting cs2predictor bot", "port", cfg.Port, "version", version, "commit", commit)
 	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {

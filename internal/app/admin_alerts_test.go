@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -65,8 +67,12 @@ func TestAdminAlerter_AnnouncesEachReleaseOnceToEveryAdmin(t *testing.T) {
 	releases := &fakeReleaseStore{claimed: map[string]bool{}}
 	alerter := newAlerter(outbox, releases, 10, 20)
 
-	alerter.AnnounceRelease(context.Background(), "v1.17.0", "abc1234")
-	alerter.AnnounceRelease(context.Background(), "v1.17.0", "abc1234")
+	if err := alerter.AnnounceRelease(context.Background(), "v1.17.0", "abc1234"); err != nil {
+		t.Fatal(err)
+	}
+	if err := alerter.AnnounceRelease(context.Background(), "v1.17.0", "abc1234"); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(outbox.messages) != 2 {
 		t.Fatalf("expected one message per admin chat and no repeat, got %+v", outbox.messages)
@@ -81,7 +87,9 @@ func TestAdminAlerter_AnnouncesEachReleaseOnceToEveryAdmin(t *testing.T) {
 	}
 
 	// A new build is a new announcement.
-	alerter.AnnounceRelease(context.Background(), "v1.18.0", "def5678")
+	if err := alerter.AnnounceRelease(context.Background(), "v1.18.0", "def5678"); err != nil {
+		t.Fatal(err)
+	}
 	if len(outbox.messages) != 4 {
 		t.Fatalf("expected the next release to be announced, got %d messages", len(outbox.messages))
 	}
@@ -94,7 +102,9 @@ func TestAdminAlerter_NoAdminsConfiguredIsASilentNoop(t *testing.T) {
 	releases := &fakeReleaseStore{claimed: map[string]bool{}}
 	alerter := newAlerter(outbox, releases)
 
-	alerter.AnnounceRelease(context.Background(), "v1.17.0", "abc1234")
+	if err := alerter.AnnounceRelease(context.Background(), "v1.17.0", "abc1234"); err != nil {
+		t.Fatal(err)
+	}
 	alerter.ProviderDown(context.Background(), "PANDASCORE", 3, "boom")
 
 	if len(outbox.messages) != 0 {
@@ -105,13 +115,35 @@ func TestAdminAlerter_NoAdminsConfiguredIsASilentNoop(t *testing.T) {
 	}
 }
 
-// An enqueue failure is logged, never propagated: every caller is a
-// background job or the startup path, and neither may fail over a
-// notification.
-func TestAdminAlerter_EnqueueFailureIsSwallowed(t *testing.T) {
+func TestAdminAlerter_ReportsReleaseEnqueueFailure(t *testing.T) {
 	alerter := newAlerter(&adminAlertOutbox{err: errors.New("outbox down")}, &fakeReleaseStore{claimed: map[string]bool{}}, 10)
-	alerter.AnnounceRelease(context.Background(), "v1.17.0", "abc1234")
+	if err := alerter.AnnounceRelease(context.Background(), "v1.17.0", "abc1234"); err == nil {
+		t.Fatal("expected release enqueue error")
+	}
 	alerter.ProviderRecovered(context.Background(), "HLTV")
+}
+
+func TestAdminAlerter_RetriesReleaseAnnouncement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		outbox := &adminAlertOutbox{}
+		releases := &fakeReleaseStore{err: errors.New("temporary database failure")}
+		alerter := newAlerter(outbox, releases, 10)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			alerter.RunReleaseAnnouncement(t.Context(), "test-release", "test-commit", time.Second)
+		}()
+
+		synctest.Wait()
+		if len(outbox.messages) != 0 {
+			t.Fatal("notification queued despite claim failure")
+		}
+		releases.err = nil
+		<-done
+		if len(outbox.messages) != 1 {
+			t.Fatalf("queued %d notifications, want 1", len(outbox.messages))
+		}
+	})
 }
 
 // fakeSyncState is an in-memory enrichment.SyncStateRepository.
