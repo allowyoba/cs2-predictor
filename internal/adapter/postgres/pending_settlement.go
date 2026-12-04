@@ -18,7 +18,7 @@ func (r *CompetitionRepository) QueueMatchSettlement(ctx context.Context, id com
 			      SELECT 1 FROM match_settlement s WHERE s.poll_id=p.id AND NOT s.needs_vote_recount
 			  ))
 		) ON CONFLICT (match_id) DO UPDATE
-		SET generation=pending_match_settlement.generation+1, retry_at=now()
+		SET generation=excluded.generation, retry_at=now()
 		WHERE $2`, id.Value, resultChanged)
 	return err
 }
@@ -30,7 +30,7 @@ func (r *CompetitionRepository) ClaimPendingSettlements(ctx context.Context, lim
 			WHERE retry_at <= now() ORDER BY retry_at, match_id LIMIT $1
 			FOR UPDATE SKIP LOCKED
 		)
-		UPDATE pending_match_settlement p SET retry_at=now()+interval '1 minute', generation=p.generation+1
+		UPDATE pending_match_settlement p SET retry_at=now()+interval '1 minute', generation=DEFAULT
 		FROM due WHERE p.match_id=due.match_id RETURNING p.match_id, p.generation`, limit)
 	if err != nil {
 		return nil, err
@@ -60,6 +60,6 @@ func (r *PredictionRepository) QueueVoteRecount(ctx context.Context, id common.P
 		)
 		INSERT INTO pending_match_settlement(match_id)
 		SELECT p.match_id FROM dirty d JOIN match_poll p ON p.id=d.poll_id
-		ON CONFLICT (match_id) DO UPDATE SET generation=pending_match_settlement.generation+1, retry_at=now()`, id.Value)
+		ON CONFLICT (match_id) DO UPDATE SET generation=excluded.generation, retry_at=now()`, id.Value)
 	return err
 }
