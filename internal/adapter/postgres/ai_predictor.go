@@ -11,6 +11,7 @@ import (
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/platform/common"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -104,6 +105,19 @@ func (r *AIPredictionRepository) save(ctx context.Context, in aipredictor.Input,
 	if err := a.Validate(in); err != nil {
 		return err
 	}
+	if !in.AttemptedAt.IsZero() {
+		var locked bool
+		err := executor(ctx, r.pool).QueryRow(ctx, `
+			SELECT true FROM ai_prediction_attempt
+			WHERE match_id=$1 AND attempted_at=$2 AND status='REQUESTED' FOR UPDATE
+		`, in.Match.ID.Value, in.AttemptedAt).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return aipredictor.ErrStale
+		}
+		if err != nil {
+			return err
+		}
+	}
 	snapshot, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -134,10 +148,16 @@ func (r *AIPredictionRepository) save(ctx context.Context, in aipredictor.Input,
 	return r.FinishAttempt(ctx, in.Match.ID, "SAVED", "", now)
 }
 func (r *AIPredictionRepository) FinishAttempt(ctx context.Context, id common.MatchID, status, code string, at time.Time) error {
+	return r.finishAttempt(ctx, id, nil, status, code, at)
+}
+func (r *AIPredictionRepository) FinishAttemptForStart(ctx context.Context, id common.MatchID, startedAt time.Time, status, code string, at time.Time) error {
+	return r.finishAttempt(ctx, id, &startedAt, status, code, at)
+}
+func (r *AIPredictionRepository) finishAttempt(ctx context.Context, id common.MatchID, startedAt *time.Time, status, code string, at time.Time) error {
 	if status != "SAVED" && status != "FAILED" && status != "STALE" {
 		return fmt.Errorf("invalid AI state")
 	}
-	_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status=$2,error_code=NULLIF($3,''),finished_at=$4 WHERE match_id=$1 AND status='REQUESTED'`, id.Value, status, code, at)
+	_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status=$2,error_code=NULLIF($3,''),finished_at=$4 WHERE match_id=$1 AND status='REQUESTED' AND ($5::timestamptz IS NULL OR attempted_at=$5)`, id.Value, status, code, at, startedAt)
 	return err
 }
 func (r *AIPredictionRepository) Enroll(ctx context.Context, now time.Time) error {

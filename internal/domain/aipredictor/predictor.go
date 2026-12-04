@@ -23,6 +23,7 @@ type Candidate struct{ MatchID common.MatchID }
 type Input struct {
 	Profile       string                   `json:"profile"`
 	ObservedAt    time.Time                `json:"observed_at"`
+	AttemptedAt   time.Time                `json:"-"`
 	Match         competition.Match        `json:"match"`
 	Event         competition.Event        `json:"event"`
 	Allowed       []competition.MatchScore `json:"allowed_scores"`

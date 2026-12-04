@@ -151,6 +151,37 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if claims.Load() != 1 {
 		t.Fatalf("concurrent AI claims: %d", claims.Load())
 	}
+	rollbackAttemptFixture := errors.New("rollback attempt fixture")
+	err = pg.RunInTx(ctx, pool, func(txCtx context.Context) error {
+		m := matches[2]
+		if ok, err := ai.BeginAttempt(txCtx, m.ID, now); err != nil || !ok {
+			return fmt.Errorf("initial attempt: claimed=%v, error=%v", ok, err)
+		}
+		if _, err := ai.Candidates(txCtx, now.Add(3*time.Minute)); err != nil {
+			return err
+		}
+		retryAt := now.Add(4 * time.Minute)
+		if ok, err := ai.BeginAttempt(txCtx, m.ID, retryAt); err != nil || !ok {
+			return fmt.Errorf("replacement attempt: claimed=%v, error=%v", ok, err)
+		}
+		answer := aipredictor.Answer{First: 2, Second: 1, Reason: "fixture", Facts: []string{}, Missing: []string{}}
+		input := aipredictor.Input{Profile: aipredictor.Profile, ObservedAt: now, AttemptedAt: now, Match: m, Event: event, Allowed: format.PossibleScores(), Context: []byte(`{}`)}
+		if err := ai.Save(txCtx, input, answer, retryAt.Add(time.Second)); !errors.Is(err, aipredictor.ErrStale) {
+			return fmt.Errorf("expired attempt saved a forecast: %v", err)
+		}
+		if err := ai.FinishAttemptForStart(txCtx, m.ID, now, "FAILED", "timeout", retryAt.Add(time.Second)); err != nil {
+			return err
+		}
+		input.AttemptedAt = retryAt
+		if err := ai.Save(txCtx, input, answer, retryAt.Add(time.Second)); err != nil {
+			return fmt.Errorf("expired attempt interfered with the replacement: %w", err)
+		}
+		return rollbackAttemptFixture
+	})
+	if !errors.Is(err, rollbackAttemptFixture) {
+		t.Fatalf("check stale AI attempt: %v", err)
+	}
+
 	late := aipredictor.Input{Profile: aipredictor.Profile, ObservedAt: now, Match: matches[2], Event: event, Allowed: format.PossibleScores(), Context: []byte(`{}`)}
 	if err := ai.Save(ctx, late, aipredictor.Answer{First: 2, Reason: "late", Facts: []string{}, Missing: []string{}}, start.Add(time.Second)); !errors.Is(err, aipredictor.ErrStale) {
 		t.Fatal(err)
