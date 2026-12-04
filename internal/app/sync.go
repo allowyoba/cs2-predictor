@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -193,15 +194,22 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		// processing failure must not stop every match ordered after it in
 		// this batch from being processed too.
 		observedAfter := s.Clock.Now()
+		fetchStarted := time.Now()
 		loaded, err := s.Gateway.Matches(ctx, activeEvents)
+		fetchDuration := time.Since(fetchStarted)
+		s.Metrics.RecordBusiness("match_snapshot_fetch", matchSyncStageResult(err, err != nil && len(loaded) > 0), fetchDuration, len(loaded))
 		incomplete := incompleteMatchSnapshots(activeEvents, err)
 		if markErr := s.setMatchSnapshotsIncomplete(ctx, incomplete, true); markErr != nil {
 			return errors.Join(err, markErr)
 		}
 		observedCtx := context.WithValue(ctx, matchSnapshotStartKey{}, observedAfter)
+		applyStarted := time.Now()
 		report, processErr := s.applyMatchSnapshot(observedCtx, loaded, err)
+		applyDuration := time.Since(applyStarted)
+		s.Metrics.RecordBusiness("match_snapshot_apply", matchSyncStageResult(processErr, processErr == nil && report.failed > 0), applyDuration, report.processed)
 		if processErr != nil {
-			return processErr
+			return fmt.Errorf("apply match snapshot: %d of %d matches processed (fetch %s, apply %s): %w",
+				report.processed, len(loaded), fetchDuration.Round(time.Millisecond), applyDuration.Round(time.Millisecond), processErr)
 		}
 		if clearErr := s.clearCompleteMatchSnapshots(ctx, activeEvents, incomplete, report); clearErr != nil {
 			return errors.Join(err, clearErr)
@@ -224,9 +232,23 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		}
 		s.Metrics.SyncRuns.WithLabelValues("matches", result).Inc()
 		s.Metrics.SyncEntities.WithLabelValues("matches").Observe(float64(len(loaded)))
-		s.Log.Info("global match snapshot synchronized", "events", len(activeEvents), "matches", len(loaded), "failed", report.failed)
+		s.Log.Info("global match snapshot synchronized", "events", len(activeEvents), "matches", len(loaded), "failed", report.failed,
+			"fetchDuration", fetchDuration, "applyDuration", applyDuration)
 		return err
 	})
+}
+
+func matchSyncStageResult(err error, partial bool) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case partial:
+		return "partial"
+	case err != nil:
+		return "error"
+	default:
+		return "success"
+	}
 }
 
 func incompleteMatchSnapshots(events []competition.Event, fetchErr error) []common.EventID {
@@ -352,8 +374,9 @@ type completionBatchKey struct{}
 type crossSellBatchKey struct{}
 
 type matchSyncReport struct {
-	failed  int
-	retries map[common.EventID]struct{}
+	processed int
+	failed    int
+	retries   map[common.EventID]struct{}
 }
 
 func (r *matchSyncReport) addFailure(id common.EventID) {
@@ -393,7 +416,9 @@ func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches
 			if err != nil {
 				s.Log.Error("match processing failed for one match, continuing with the rest", "matchId", m.ID.Value, "error", err)
 				report.addFailure(m.EventID)
+				continue
 			}
+			report.processed++
 		}
 	}
 	for eventID := range offers {
