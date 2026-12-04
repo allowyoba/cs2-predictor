@@ -25,32 +25,25 @@
     - name: Fix the backup label for this run
       # db_backup_label's default embeds lookup('pipe', 'date ...'), which
       # re-runs on every dereference — without pinning it to a fact here,
-      # the dump/gzip/move/upload tasks below would each compute a
+      # the dump/move/upload tasks below would each compute a
       # different timestamp and never agree on one filename.
       ansible.builtin.set_fact:
         db_backup_label: "{{ db_backup_label }}"
 
-    - name: Dump the database to a compressed custom-format file
-      # -Fc (custom format) is pg_restore-ready and already compressed by
-      # pg_dump itself at its default level; the extra gzip pass below is
-      # for the filename/transport convention (a plain .gz any tool can
-      # decompress), not because -Fc needs it.
+    - name: Stream a compressed custom-format database backup
+      # Keep the gzip wrapper for existing restore tooling. The inner
+      # custom-format archive is already compressed by pg_dump.
       ansible.builtin.shell:
         cmd: >-
           set -o pipefail &&
           {{ (compose_argv + ['exec', '-T', db_backup_container_service, 'pg_dump', '-U', db_backup_database_user, '-Fc', db_backup_database_name]) | map('quote') | join(' ') }}
-          > {{ db_backup_staging.path | quote }}/{{ db_backup_label }}.dump
+          | gzip -1 > {{ (db_backup_staging.path + '/' + db_backup_label + '.dump.gz') | quote }}
         executable: /bin/bash
       environment:
         # Compose requires APP_IMAGE even for exec into the running database. Use the
         # recorded previous image, or the incoming release if an older deployment record
         # has no image field. exec doesn't start a new image.
         APP_IMAGE: "{{ application_deploy_previous_image | default(app_image) }}"
-      changed_when: true
-
-    - name: Compress the dump
-      ansible.builtin.command:
-        argv: [gzip, "{{ db_backup_staging.path }}/{{ db_backup_label }}.dump"]
       changed_when: true
 
     - name: Store the compressed dump on the filesystem
