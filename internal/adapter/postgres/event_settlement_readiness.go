@@ -30,10 +30,8 @@ func (r *ScoringRepository) EventSettlementsReady(ctx context.Context, chatID co
 			WHERE p.chat_id=$1 AND m.event_id=$2 AND p.status<>'CANCELLED' AND m.status='FINISHED'
 				AND (
 					s.needs_vote_recount OR
-					(s.poll_id IS NULL AND (
-						EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id=p.id) OR
-						EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id)
-					))
+					EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id) OR
+					(s.poll_id IS NULL AND EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id=p.id))
 				)
 				AND (p.first_team_id IS NULL OR p.second_team_id IS NULL OR EXISTS (
 					SELECT 1 FROM match_team a JOIN match_team b ON b.match_id=a.match_id AND b.position<>a.position
