@@ -107,6 +107,24 @@ func TestBuildPersonalInsights_TeamAccuracyNeedsARealSample(t *testing.T) {
 	}
 }
 
+func TestTeamAccuracyBreaksIdenticalNamesByID(t *testing.T) {
+	first := common.TeamID{Value: [16]byte{1}}
+	second := common.TeamID{Value: [16]byte{2}}
+	var predictions []UserPrediction
+	for range InsightsTeamMinPredictions {
+		predictions = append(predictions,
+			UserPrediction{TeamID: second, TeamName: "Spirit", Correct: true},
+			UserPrediction{TeamID: first, TeamName: "Spirit", Correct: true},
+		)
+	}
+	for range 20 {
+		got := TeamAccuracyOf(predictions)
+		if len(got) != 2 || got[0].TeamID != first || got[1].TeamID != second {
+			t.Fatalf("same-name teams have inconsistent order: %+v", got)
+		}
+	}
+}
+
 func TestBuildPersonalInsights_TrendComparesTwoAdjacentWindows(t *testing.T) {
 	predictions := []UserPrediction{
 		// Recent window: 2 of 2.
