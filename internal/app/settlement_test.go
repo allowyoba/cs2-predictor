@@ -36,7 +36,7 @@ func (f *fakePredictionsForSettlement) FindByTelegramPollID(context.Context, str
 func (f *fakePredictionsForSettlement) FindByMatchAndChat(context.Context, common.MatchID, common.ChatID) (*prediction.Poll, error) {
 	return nil, nil
 }
-func (f *fakePredictionsForSettlement) OpenPollsForMatch(context.Context, common.MatchID) ([]prediction.Poll, error) {
+func (f *fakePredictionsForSettlement) PollIDsForReschedule(context.Context, common.MatchID, time.Time, time.Time) ([]common.PollID, error) {
 	return nil, nil
 }
 func (f *fakePredictionsForSettlement) PollsForMatch(_ context.Context, matchID common.MatchID) ([]prediction.Poll, error) {

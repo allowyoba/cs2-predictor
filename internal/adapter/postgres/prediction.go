@@ -198,8 +198,11 @@ func (r *PredictionRepository) queryPolls(ctx context.Context, query string, arg
 	return polls, nil
 }
 
-func (r *PredictionRepository) OpenPollsForMatch(ctx context.Context, matchID common.MatchID) ([]prediction.Poll, error) {
-	return r.queryPolls(ctx, ` WHERE match_id = $1 AND status = $2`, matchID.Value, prediction.PollOpen)
+func (r *PredictionRepository) PollIDsForReschedule(ctx context.Context, matchID common.MatchID, closesAt, now time.Time) ([]common.PollID, error) {
+	return r.queryPollIDs(ctx, `
+		WHERE match_id = $1 AND status = 'OPEN' AND closes_at <> $2
+		AND ((telegram_poll_id IS NULL AND telegram_message_id IS NULL) OR (bot_managed_deadline AND closes_at > $3))
+		ORDER BY id`, matchID.Value, closesAt, now)
 }
 
 func (r *PredictionRepository) PollsForMatch(ctx context.Context, matchID common.MatchID) ([]prediction.Poll, error) {

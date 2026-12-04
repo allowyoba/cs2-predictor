@@ -75,7 +75,7 @@ type Repository interface {
 	FindPoll(ctx context.Context, id common.PollID) (*Poll, error)
 	FindByTelegramPollID(ctx context.Context, telegramPollID string) (*Poll, error)
 	FindByMatchAndChat(ctx context.Context, matchID common.MatchID, chatID common.ChatID) (*Poll, error)
-	OpenPollsForMatch(ctx context.Context, matchID common.MatchID) ([]Poll, error)
+	PollIDsForReschedule(ctx context.Context, matchID common.MatchID, closesAt, now time.Time) ([]common.PollID, error)
 	PollsForMatch(ctx context.Context, matchID common.MatchID) ([]Poll, error)
 	SavePoll(ctx context.Context, poll Poll) (Poll, error)
 	PollIDsForMatchClosure(ctx context.Context, matchID common.MatchID, includeClosed bool) ([]common.PollID, error)

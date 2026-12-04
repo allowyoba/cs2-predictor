@@ -47,11 +47,11 @@ func (r *inMemoryRepo) FindByMatchAndChat(_ context.Context, matchID common.Matc
 	}
 	return nil, nil
 }
-func (r *inMemoryRepo) OpenPollsForMatch(_ context.Context, matchID common.MatchID) ([]Poll, error) {
-	var out []Poll
+func (r *inMemoryRepo) PollIDsForReschedule(_ context.Context, matchID common.MatchID, closesAt, now time.Time) ([]common.PollID, error) {
+	var out []common.PollID
 	for _, p := range r.polls {
-		if p.MatchID == matchID && p.Status == PollOpen {
-			out = append(out, p)
+		if p.MatchID == matchID && canReschedule(p, closesAt, now) {
+			out = append(out, p.ID)
 		}
 	}
 	return out, nil

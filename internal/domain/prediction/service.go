@@ -502,16 +502,19 @@ func (s *Service) Reschedule(ctx context.Context, matchID common.MatchID, closes
 		}
 		s.observe("poll_reschedule", result, start, handled)
 	}()
-	polls, err := s.repo.OpenPollsForMatch(ctx, matchID)
+	if closesAt.IsZero() {
+		return 0, nil
+	}
+	ids, err := s.repo.PollIDsForReschedule(ctx, matchID, closesAt, s.clock.Now())
 	if err != nil {
 		return 0, err
 	}
 	count := 0
-	for _, poll := range polls {
-		if !canReschedule(poll, closesAt, s.clock.Now()) {
-			continue
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return count, err
 		}
-		err := s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, current Poll) error {
+		err := s.withCurrentPoll(ctx, id, func(ctx context.Context, current Poll) error {
 			if !canReschedule(current, closesAt, s.clock.Now()) {
 				return nil
 			}
