@@ -22,7 +22,7 @@ func TestMiniappResults_RefusesAnUnsignedLaunch(t *testing.T) {
 	if recorder.Code != 401 {
 		t.Fatalf("status = %d, want 401", recorder.Code)
 	}
-	if stats.askedFor.Value != 0 {
+	if stats.askedFor.Load() != 0 {
 		t.Fatal("the database must not be touched for an unverified caller")
 	}
 }
@@ -90,8 +90,8 @@ func TestMiniappResults_RendersTheRequestedMonth(t *testing.T) {
 	if len(body.AvailableMonths) != 2 || len(body.AvailableYears) != 2 {
 		t.Fatalf("available periods = %+v / %+v, want 2 months and 2 distinct years", body.AvailableMonths, body.AvailableYears)
 	}
-	if stats.askedFor.Value != 42 {
-		t.Fatalf("read statistics for %d, want the signed user 42", stats.askedFor.Value)
+	if stats.askedFor.Load() != 42 {
+		t.Fatalf("read statistics for %d, want the signed user 42", stats.askedFor.Load())
 	}
 	if len(reader.aiPeriods) != 1 || reader.aiPeriods[0].Month != time.March || body.Summary.AI == nil ||
 		body.Previous == nil || body.Previous.AI != nil {
