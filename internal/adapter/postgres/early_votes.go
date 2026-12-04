@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"cs2predictor/internal/platform/common"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"cs2predictor/internal/domain/prediction"
@@ -65,11 +66,15 @@ func (r *PredictionRepository) ReplayEarlyVotes(ctx context.Context, telegramPol
 	})
 }
 
-func (r *PredictionRepository) PollsWithEarlyVotes(ctx context.Context) ([]common.PollID, error) {
+func (r *PredictionRepository) PollsWithEarlyVotes(ctx context.Context, after *common.PollID) ([]common.PollID, error) {
+	var cursor *uuid.UUID
+	if after != nil {
+		cursor = &after.Value
+	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT DISTINCT p.id FROM early_telegram_vote v
 		JOIN match_poll p ON p.telegram_poll_id=v.telegram_poll_id
-		WHERE p.status='OPEN' ORDER BY p.id LIMIT 64`)
+		WHERE p.status='OPEN' AND ($1::uuid IS NULL OR p.id>$1) ORDER BY p.id LIMIT 64`, cursor)
 	if err != nil {
 		return nil, err
 	}

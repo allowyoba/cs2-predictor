@@ -23,7 +23,7 @@ type earlyTelegramVoteRepository interface {
 	// BufferEarlyVote returns false when publication won the race.
 	BufferEarlyVote(ctx context.Context, telegramPollID string, vote EarlyTelegramVote) (bool, error)
 	ReplayEarlyVotes(ctx context.Context, telegramPollID string, apply func(context.Context, []EarlyTelegramVote) error) error
-	PollsWithEarlyVotes(context.Context) ([]common.PollID, error)
+	PollsWithEarlyVotes(context.Context, *common.PollID) ([]common.PollID, error)
 	EarlyVoteAllowed(context.Context, common.MatchID, time.Time) (bool, error)
 }
 
@@ -59,15 +59,24 @@ func (s *Service) RecoverEarlyVotes(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	polls, err := repo.PollsWithEarlyVotes(ctx)
-	if err != nil {
-		return err
-	}
 	var failures []error
-	for _, id := range polls {
-		if err := s.withCurrentPoll(ctx, id, s.applyEarlyVotes); err != nil {
-			failures = append(failures, fmt.Errorf("poll %s: %w", id.Value, err))
+	var after *common.PollID
+	for {
+		polls, err := repo.PollsWithEarlyVotes(ctx, after)
+		if err != nil {
+			return errors.Join(append(failures, err)...)
 		}
+		if len(polls) == 0 {
+			return errors.Join(failures...)
+		}
+		for _, id := range polls {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(append(failures, err)...)
+			}
+			if err := s.withCurrentPoll(ctx, id, s.applyEarlyVotes); err != nil {
+				failures = append(failures, fmt.Errorf("poll %s: %w", id.Value, err))
+			}
+		}
+		after = &polls[len(polls)-1]
 	}
-	return errors.Join(failures...)
 }

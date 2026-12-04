@@ -305,3 +305,47 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		t.Fatalf("pending votes = %d, %v", pending, err)
 	}
 }
+
+func TestEarlyVoteRecoveryContinuesPastFailingPage(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO telegram_chat(id,locale,timezone,title)
+		SELECT -10000-n,'EN','UTC','Recovery fixture' FROM generate_series(1,65) n;
+		ALTER TABLE prediction_vote ADD CONSTRAINT reject_recovery_page CHECK (user_id <> 41)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote DROP CONSTRAINT reject_recovery_page"); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,status,closes_at)
+		SELECT lpad(to_hex(n),32,'0')::uuid,-10000-n,$1,'recovery-'||n,'OPEN',now()+interval '1 hour'
+		FROM generate_series(1,65) n
+	`, match.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO poll_option(poll_id,option_index,first_score,second_score)
+		SELECT id,0,2,0 FROM match_poll;
+		INSERT INTO early_telegram_vote(telegram_poll_id,update_id,user_id,option_index,display_name,received_at)
+		SELECT 'recovery-'||n,n,CASE WHEN n=65 THEN 42 ELSE 41 END,0,'Voter',now()
+		FROM generate_series(1,65) n
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	service := prediction.NewService(pg.NewPredictionRepository(pool), nil, common.SystemUTCClock())
+	if err := service.RecoverEarlyVotes(ctx); err == nil {
+		t.Fatal("expected failures from the first page")
+	}
+	var pending, recovered int
+	if err := pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM early_telegram_vote),
+		       (SELECT count(*) FROM prediction_vote WHERE user_id=42)
+	`).Scan(&pending, &recovered); err != nil || pending != 64 || recovered != 1 {
+		t.Fatalf("pending=%d, recovered=%d, error=%v", pending, recovered, err)
+	}
+}
