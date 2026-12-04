@@ -85,6 +85,29 @@ func TestGateway_CircuitBreakerSkipsCallsUntilBackoffElapses(t *testing.T) {
 	}
 }
 
+func TestGateway_QuotaDoesNotOpenCircuit(t *testing.T) {
+	primary := &fixedProvider{name: "PRIMARY", eventErr: competition.ErrProviderQuota}
+	fallback := &fixedProvider{name: "FALLBACK"}
+	gw, err := NewCompetitionProviderGateway([]competition.DataProvider{primary, fallback},
+		ProviderRoutingConfig{Order: []string{"PRIMARY", "FALLBACK"}, CircuitBreakerThreshold: 1,
+			CircuitBreakerBaseDelay: time.Minute, CircuitBreakerMaxDelay: time.Hour}, nil, common.FixedClock(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := gw.UpcomingEvents(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	primary.eventErr = nil
+	if _, err := gw.UpcomingEvents(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if primary.calls != 3 || fallback.calls != 2 {
+		t.Fatalf("primary calls=%d, fallback calls=%d", primary.calls, fallback.calls)
+	}
+}
+
 func TestGateway_CircuitBreakerDisabledByDefaultZeroValue(t *testing.T) {
 	primary := &fixedProvider{name: "PRIMARY", fail: true}
 	gw, err := NewCompetitionProviderGateway([]competition.DataProvider{primary},

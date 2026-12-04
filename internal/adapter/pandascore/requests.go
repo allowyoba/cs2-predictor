@@ -22,7 +22,7 @@ type RequestBudget interface {
 	Cooldown(ctx context.Context, tokenHash string, until time.Time) error
 }
 
-var ErrRequestBudget = errors.New("pandascore request budget unavailable")
+var ErrRequestBudget = competition.ErrProviderQuota
 
 func (p *Provider) MatchForDeadline(ctx context.Context, game competition.GameCode, externalID string) (competition.Match, error) {
 	if _, err := strconv.ParseUint(externalID, 10, 64); err != nil {
@@ -59,7 +59,7 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	if p.Budget != nil {
 		ok, err := p.Budget.Reserve(ctx, tokenHash, deadlineCheck)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %w", ErrRequestBudget, err)
+			return nil, nil, fmt.Errorf("reserve PandaScore request budget: %w", err)
 		}
 		if !ok {
 			return nil, nil, ErrRequestBudget

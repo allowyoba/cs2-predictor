@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -85,7 +86,9 @@ func (s *CompetitionSynchronization) checkPollDeadline(ctx context.Context, chec
 	start := time.Now()
 	defer func() {
 		result := "success"
-		if resultErr != nil {
+		if errors.Is(resultErr, competition.ErrProviderQuota) {
+			result = "quota_exhausted"
+		} else if resultErr != nil {
 			result = "error"
 		}
 		s.Metrics.RecordCall("PANDASCORE", "poll_deadline", result, time.Since(start))

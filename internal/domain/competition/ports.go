@@ -18,6 +18,8 @@ var (
 	ErrMatchNotFound = errors.New("match not found")
 )
 
+var ErrProviderQuota = errors.New("competition provider quota exhausted")
+
 type TeamBalance struct {
 	Wins   int
 	Losses int
