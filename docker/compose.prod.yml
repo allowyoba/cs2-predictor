@@ -101,7 +101,8 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Keep atomic Caddyfile replacements visible to the running container.
+      - ./:/etc/caddy:ro
       # Certificates live here. Removing this volume means re-requesting
       # them from Let's Encrypt, which is rate limited.
       - caddy-data:/data
