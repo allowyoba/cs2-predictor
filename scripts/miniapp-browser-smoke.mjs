@@ -19,6 +19,7 @@ try {
   let accessStatus = 'NONE';
   let autoSubscribe = true;
   let calendarOversize = false;
+  let failedScopedActive = false;
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => { window.Telegram = { WebApp: { initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark' } }; });
   await page.route('https://telegram.org/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
@@ -36,10 +37,16 @@ try {
       return route.fulfill({ contentType, body: await readFile(new URL(file, staticRoot)) });
     }
     requests.push(routePath + url.search);
-    if (routePath.endsWith('/active')) return route.fulfill({ json: { count: 1, entries: [{
-      game: 'CS2', event: 'Active Cup', first_team: 'Alpha', second_team: 'Beta',
-      predicted: '2:0', status: 'POSTPONED', starts_at: '2026-12-04T20:00:00Z',
-    }] } });
+    if (routePath.endsWith('/active')) {
+      if (url.searchParams.get('chat') === '-556' && !failedScopedActive) {
+        failedScopedActive = true;
+        return route.fulfill({ status: 503 });
+      }
+      return route.fulfill({ json: { count: 1, entries: [{
+        game: 'CS2', event: 'Active Cup', first_team: 'Alpha', second_team: 'Beta',
+        predicted: '2:0', status: 'POSTPONED', starts_at: '2026-12-04T20:00:00Z',
+      }] } });
+    }
     if (routePath.endsWith('/access')) {
       if (route.request().method() === 'POST') {
         accessRequests++;
@@ -112,6 +119,14 @@ try {
   await page.goto('https://app.test/app/?api=https://wrong-api.test');
   await page.locator('#app[data-state="ready"]').waitFor();
   await page.locator('#activeList').getByText('Postponed · tentative start', { exact: false }).waitFor();
+  await page.locator('#chatRail').getByRole('button', { name: 'Other Chat' }).click();
+  const retryActive = page.locator('#activeList').getByRole('button', { name: 'Try again' });
+  await retryActive.waitFor();
+  assert.equal(await page.locator('#activeCount').textContent(), '');
+  assert.equal(await page.locator('#activeList .active-row').count(), 0);
+  await retryActive.click();
+  await page.locator('#activeList .active-row').waitFor();
+  await page.locator('#chatRail').getByRole('button', { name: 'All chats' }).click();
   assert.ok(!requests.some((value) => /\/me\/(history|segments|settings|results)(?:\?|$)/.test(value) && !value.includes('limit=5')), requests.join('\n'));
   const dotaChip = page.locator('#gameRail button[data-game="dota2"]');
   await dotaChip.waitFor();
