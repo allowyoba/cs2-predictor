@@ -187,9 +187,11 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 		AIBenchmarkRanked:     settings.AIBenchmarkRanked,
 	}
 	if policies, ok := switches.(prediction.OddsPolicyStore); ok {
-		if p, err := policies.OddsPolicy(ctx, settings.ChatID); err == nil {
-			view.OddsPolicy = p
+		policy, err := policies.OddsPolicy(ctx, settings.ChatID)
+		if err != nil {
+			return chatSettingsDTO{}, err
 		}
+		view.OddsPolicy = policy
 	}
 	if !view.PointsMode.Valid() {
 		view.PointsMode = competition.PointsCurrent
@@ -203,15 +205,21 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 	if modes, ok := switches.(interface {
 		PollMediaMode(context.Context, common.ChatID) (string, error)
 	}); ok {
-		if mode, err := modes.PollMediaMode(ctx, settings.ChatID); err == nil {
-			view.PollMediaMode = mode
+		mode, err := modes.PollMediaMode(ctx, settings.ChatID)
+		if err != nil {
+			return chatSettingsDTO{}, err
 		}
+		view.PollMediaMode = mode
 	}
 
 	if previews, ok := switches.(interface {
 		PollPreviewMatch(context.Context, common.ChatID) (*common.MatchID, error)
 	}); ok {
-		if id, err := previews.PollPreviewMatch(ctx, settings.ChatID); err == nil && id != nil {
+		id, err := previews.PollPreviewMatch(ctx, settings.ChatID)
+		if err != nil {
+			return chatSettingsDTO{}, err
+		}
+		if id != nil {
 			view.PreviewMatchID = id.Value.String()
 		}
 	}

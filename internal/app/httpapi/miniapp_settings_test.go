@@ -353,6 +353,42 @@ func (f *fakeSwitchboard) NotifySubjects(_ context.Context, _ common.NotifyScope
 	return c, nil
 }
 
+type auxiliaryChatSettingsStub struct {
+	oddsSettingsStub
+	oddsErr, mediaErr, previewErr error
+}
+
+func (s *auxiliaryChatSettingsStub) OddsPolicy(context.Context, common.ChatID) (prediction.OddsPolicy, error) {
+	return prediction.DefaultOddsPolicy(), s.oddsErr
+}
+
+func (s *auxiliaryChatSettingsStub) PollMediaMode(context.Context, common.ChatID) (string, error) {
+	return "NONE", s.mediaErr
+}
+
+func (s *auxiliaryChatSettingsStub) PollPreviewMatch(context.Context, common.ChatID) (*common.MatchID, error) {
+	return nil, s.previewErr
+}
+
+func TestChatSettingsViewPropagatesAuxiliaryReadErrors(t *testing.T) {
+	failure := errors.New("auxiliary settings read failed")
+	for _, tc := range []struct {
+		name  string
+		store auxiliaryChatSettingsStub
+	}{
+		{name: "odds", store: auxiliaryChatSettingsStub{oddsErr: failure}},
+		{name: "media", store: auxiliaryChatSettingsStub{mediaErr: failure}},
+		{name: "preview", store: auxiliaryChatSettingsStub{previewErr: failure}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.store.fakeSwitchboard = &fakeSwitchboard{}
+			if _, err := chatSettingsView(t.Context(), &tc.store, chat.Settings{}); !errors.Is(err, failure) {
+				t.Fatalf("read error = %v, want %v", err, failure)
+			}
+		})
+	}
+}
+
 func TestChatLeaderboardSizePatchAcceptsOnlyOfferedChoices(t *testing.T) {
 	for _, size := range []int{5, 10, 15, -1, 0, 20, -2} {
 		store := newStubSettings()
