@@ -127,16 +127,31 @@ func settingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.No
 func readSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, userID common.UserID, locale common.LocaleCode) (settingsDTO, error) {
 	var body settingsDTO
 	body.Personal.Locale = string(locale)
-	if locale, err := store.UserLocale(ctx, userID); err == nil && locale != nil {
-		body.Personal.Locale = string(*locale)
+	savedLocale, err := store.UserLocale(ctx, userID)
+	if err != nil {
+		return settingsDTO{}, err
 	}
-	if zone, err := store.UserTimezone(ctx, userID); err == nil && zone != nil {
+	if savedLocale != nil {
+		body.Personal.Locale = string(*savedLocale)
+	}
+	zone, err := store.UserTimezone(ctx, userID)
+	if err != nil {
+		return settingsDTO{}, err
+	}
+	if zone != nil {
 		body.Personal.Timezone = *zone
 	}
-	if nickname, err := store.Nickname(ctx, userID); err == nil && nickname != nil {
+	nickname, err := store.Nickname(ctx, userID)
+	if err != nil {
+		return settingsDTO{}, err
+	}
+	if nickname != nil {
 		body.Personal.Nickname = *nickname
 	}
-	body.Personal.Notify = readSwitches(ctx, switches, common.ScopeUser, userID.Value, personalNotifyKinds())
+	body.Personal.Notify, err = readSwitches(ctx, switches, common.ScopeUser, userID.Value, personalNotifyKinds())
+	if err != nil {
+		return settingsDTO{}, err
+	}
 
 	chats, err := store.ManagedChats(ctx, userID)
 	if err != nil {
@@ -144,12 +159,16 @@ func readSettings(ctx context.Context, store MiniAppSettings, switches common.No
 	}
 	body.Chats = make([]chatSettingsDTO, 0, len(chats))
 	for _, settings := range chats {
-		body.Chats = append(body.Chats, chatSettingsView(ctx, switches, settings))
+		view, err := chatSettingsView(ctx, switches, settings)
+		if err != nil {
+			return settingsDTO{}, err
+		}
+		body.Chats = append(body.Chats, view)
 	}
 	return body, nil
 }
 
-func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, settings chat.Settings) chatSettingsDTO {
+func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, settings chat.Settings) (chatSettingsDTO, error) {
 	view := chatSettingsDTO{
 		OddsPolicy: prediction.DefaultOddsPolicy(),
 		ID:         settings.ChatID.Value, Title: settings.Title,
@@ -202,13 +221,17 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 			AutoSubscribe: settings.AutoSubscribesTo(game),
 		})
 	}
-	view.Notify = readSwitches(ctx, switches, common.ScopeChat, settings.ChatID.Value, chatNotifyKinds())
+	var err error
+	view.Notify, err = readSwitches(ctx, switches, common.ScopeChat, settings.ChatID.Value, chatNotifyKinds())
+	if err != nil {
+		return chatSettingsDTO{}, err
+	}
 	prefs := map[string]bool{}
 	for _, entry := range view.Notify {
 		prefs[entry.Kind] = entry.On
 	}
 	view.NotifyPreset = common.NotificationPresetName(prefs)
-	return view
+	return view, nil
 }
 
 func personalNotifyKinds() []string {
@@ -229,13 +252,15 @@ func chatNotifyKinds() []string {
 
 // readSwitches renders a switchboard scope in the catalogue's own order, so
 // the switches never swap places between two views of the same screen.
-func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope common.NotifyScope, subject int64, kinds []string) []switchDTO {
+func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope common.NotifyScope, subject int64, kinds []string) ([]switchDTO, error) {
 	out := make([]switchDTO, 0, len(kinds))
 	stored := map[string]bool{}
 	if switches != nil {
-		if found, err := switches.NotifySettings(ctx, scope, subject); err == nil {
-			stored = found
+		found, err := switches.NotifySettings(ctx, scope, subject)
+		if err != nil {
+			return nil, err
 		}
+		stored = found
 	}
 	for _, kind := range kinds {
 		on := stored[kind]
@@ -244,7 +269,7 @@ func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope 
 		}
 		out = append(out, switchDTO{Category: common.PreferenceCategory(scope, kind), Kind: kind, On: on})
 	}
-	return out
+	return out, nil
 }
 
 // personalPatch is the writable half of a person's own settings. Every
@@ -421,7 +446,12 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 			miniAppError(w, deps.Log, "settings unavailable", err)
 			return
 		}
-		writeJSON(w, chatSettingsView(r.Context(), switches, *updated))
+		view, err := chatSettingsView(r.Context(), switches, *updated)
+		if err != nil {
+			miniAppError(w, deps.Log, "chat settings unavailable", err)
+			return
+		}
+		writeJSON(w, view)
 	})
 }
 
