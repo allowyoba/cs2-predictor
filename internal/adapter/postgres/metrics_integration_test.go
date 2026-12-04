@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/app"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
@@ -14,7 +15,7 @@ func TestDatabaseStateMetrics(t *testing.T) {
 	pool, ctx := newTestPool(t)
 	reg := prometheus.NewRegistry()
 	app.RegisterRuntimeMetrics(reg, pool)
-	sampler := app.NewStateSampler(reg, pool)
+	sampler := pg.NewStateSampler(reg, pool)
 	sampler.Sample(ctx)
 	families, err := reg.Gather()
 	if err != nil {
@@ -50,7 +51,7 @@ func TestDatabaseTracerAndSamplerFailure(t *testing.T) {
 	if _, err = traced.Exec(ctx, "SELECT deliberately_missing_column"); err == nil {
 		t.Fatal("expected SQL error")
 	}
-	sampler := app.NewStateSampler(reg, traced)
+	sampler := pg.NewStateSampler(reg, traced)
 	sampler.Sample(ctx)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
@@ -82,14 +83,14 @@ func TestDatabaseTracerAndSamplerFailure(t *testing.T) {
 	}
 }
 
-func TestDatabaseBacklogAgeExcludesDeferredMessages(t *testing.T) {
+func TestDatabaseBacklogAgeExcludesDeferredAndHeldMessages(t *testing.T) {
 	pool, ctx := newTestPool(t)
 	if _, err := pool.Exec(ctx, `INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,next_attempt_at)
- VALUES(gen_random_uuid(),'TEST','1','test','{}',now()-interval '1 minute',now()+interval '1 hour')`); err != nil {
+ VALUES(gen_random_uuid(),'TEST','1','telegram.test','{"chatId":-42}',now()-interval '1 minute',now()+interval '1 hour')`); err != nil {
 		t.Fatal(err)
 	}
 	reg := prometheus.NewRegistry()
-	sampler := app.NewStateSampler(reg, pool)
+	sampler := pg.NewStateSampler(reg, pool)
 	age := func() float64 {
 		sampler.Sample(ctx)
 		families, err := reg.Gather()
@@ -119,6 +120,12 @@ func TestDatabaseBacklogAgeExcludesDeferredMessages(t *testing.T) {
 	if got := age(); got < 60 {
 		t.Fatalf("due backlog disappeared: %v", got)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO outbox_recipient_hold(destination,until_at) VALUES ('-42',now()+interval '1 hour')`); err != nil {
+		t.Fatal(err)
+	}
+	if got := age(); got != 0 {
+		t.Fatalf("held delivery triggered backlog age: %v", got)
+	}
 }
 
 func TestDatabaseMenuBacklogReportsOldestPrivateMenu(t *testing.T) {
@@ -128,7 +135,7 @@ func TestDatabaseMenuBacklogReportsOldestPrivateMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := prometheus.NewRegistry()
-	app.NewStateSampler(reg, pool).Sample(ctx)
+	pg.NewStateSampler(reg, pool).Sample(ctx)
 	families, err := reg.Gather()
 	if err != nil {
 		t.Fatal(err)

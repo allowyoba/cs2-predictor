@@ -47,6 +47,11 @@ const outboxDestination = `COALESCE(
 	NULLIF(NULLIF(payload->>'userId', '0'), ''),
 	NULLIF(NULLIF(payload->>'user_id', '0'), ''), '')`
 
+// outboxRecipientReadySQL is shared by dispatch and backlog sampling.
+const outboxRecipientReadySQL = `(event_type NOT LIKE 'telegram.%' OR NOT EXISTS (
+	SELECT 1 FROM outbox_recipient_hold h WHERE h.destination = ` + outboxDestination + ` AND h.until_at > now()
+))`
+
 type pendingOutboxEntry struct {
 	message     common.OutboxMessage
 	destination string
@@ -77,9 +82,7 @@ func (o *Outbox) pendingEntries(ctx context.Context, limit int, excluded *string
 	query := `SELECT id, event_type, payload::text, occurred_at, attempts, ` + outboxDestination + `
 		FROM outbox_event
 		WHERE published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()
-		  AND (event_type NOT LIKE 'telegram.%' OR NOT EXISTS (
-		    SELECT 1 FROM outbox_recipient_hold h WHERE h.destination = ` + outboxDestination + ` AND h.until_at > now()
-		  ))`
+		  AND ` + outboxRecipientReadySQL
 	args := []any{common.OutboxMaxAttempts, limit}
 	if excluded != nil {
 		query += ` AND (` + outboxDestination + ` < $3 OR ` + outboxDestination + ` > $3)`

@@ -465,7 +465,7 @@ func run() error {
 			})
 		}()
 	}
-	stateSampler := app.NewStateSampler(registry, pool)
+	stateSampler := pg.NewStateSampler(registry, pool)
 	runBackground("database-state", time.Minute, stateSampler.Sample)
 	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
 	if cfg.SchedulingEnabled {
