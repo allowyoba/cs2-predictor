@@ -31,20 +31,23 @@ const aiPollTeamsMatch = `(p.first_team_id IS NULL OR p.second_team_id IS NULL O
 	(p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id) OR
 	(p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))`
 
-const aiComparisonFrom = `
+const aiForecastMatchFrom = `
  FROM ai_poll_entry x JOIN match_poll p ON p.id=x.poll_id JOIN ai_prediction f ON f.match_id=x.match_id
  JOIN esport_match m ON m.id=x.match_id
- JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- LEFT JOIN match_settlement ms ON ms.poll_id=p.id`
+ JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2`
 
-const aiComparisonEligible = `m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL AND p.status<>'CANCELLED'
+const aiComparisonFrom = aiForecastMatchFrom + ` LEFT JOIN match_settlement ms ON ms.poll_id=p.id`
+
+const aiSettledForecastEligible = `m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL AND p.status<>'CANCELLED'
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at) AND x.enrolled_at<COALESCE(m.actual_started_at,m.scheduled_at)
  AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
+ AND ` + aiPollTeamsMatch + ` AND ` + aiOptedIn
+
+const aiComparisonEligible = aiSettledForecastEligible + `
  AND NOT COALESCE(ms.needs_vote_recount,false)
  AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id)
- AND (ms.poll_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM pending_match_settlement pending WHERE pending.match_id=m.id))
- AND ` + aiPollTeamsMatch + ` AND ` + aiOptedIn
+ AND (ms.poll_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM pending_match_settlement pending WHERE pending.match_id=m.id))`
 
 func aiComparisonQuery(chatID common.ChatID, period scoring.StatsPeriod, zone *time.Location, userID *common.UserID) (string, []any) {
 	clause, args := periodClause(period, zone)

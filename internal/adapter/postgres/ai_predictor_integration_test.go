@@ -315,6 +315,23 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if err != nil || len(quality.Groups) != 1 || quality.Groups[0].Predictions != 2 {
 		t.Fatalf("quality must count unique shared matches: %+v %v", quality, err)
 	}
+	if _, err := pool.Exec(ctx, `
+		WITH replacement AS (
+			INSERT INTO team(id,game_id,provider_id,external_id,name)
+			SELECT gen_random_uuid(),game_id,provider_id,'ai-replaced-opponent','Old opponent' FROM team WHERE id=$2
+			RETURNING id
+		)
+		UPDATE match_poll SET second_team_id=(SELECT id FROM replacement) WHERE id=$1
+	`, savedPolls[0].ID.Value, first.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	quality, err = stats.AIQuality(ctx, user, scoring.AllTime())
+	if err != nil || len(quality.Groups) != 1 || quality.Groups[0].Predictions != 1 {
+		t.Fatalf("quality included a vote for a different pair of opponents: %+v %v", quality, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET second_team_id=$2 WHERE id=$1", savedPolls[0].ID.Value, second.ID.Value); err != nil {
+		t.Fatal(err)
+	}
 	states, err := stats.AIStates(ctx, user, []common.PollID{savedPolls[0].ID})
 	if err != nil || states[savedPolls[0].ID].Status != "SAVED" {
 		t.Fatalf("saved AI state: %+v %v", states, err)
