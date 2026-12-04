@@ -1792,6 +1792,43 @@ func TestCompetitionRepository_FindMatchesBatchFetchesStageAndBothTeams(t *testi
 	if stream, ok := got.StreamFor(common.LocaleEN); !ok || stream.URL != "https://kick.com/cct_cs2" {
 		t.Fatalf("expected streams round-tripped through the jsonb column, StreamFor(EN) = %q, %v", stream.URL, ok)
 	}
+
+	t.Run("detail batch failure rolls back the snapshot", func(t *testing.T) {
+		broken := notStarted
+		broken.Status = competition.MatchFinished
+		broken.Score = &competition.MatchScore{First: 2}
+		broken.Streams = nil
+		broken.SecondTeam = broken.FirstTeam
+		if _, err := catalog.SaveMatch(ctx, broken); err == nil {
+			t.Fatal("duplicate team must fail the detail batch")
+		}
+		stored, err := catalog.FindMatch(ctx, notStarted.ID)
+		if err != nil || stored == nil {
+			t.Fatalf("read match after rollback: match=%+v err=%v", stored, err)
+		}
+		if stored.Status != got.Status || stored.Score != nil || !slices.Equal(stored.Streams, got.Streams) ||
+			stored.SecondTeam == nil || stored.SecondTeam.ID != got.SecondTeam.ID {
+			t.Fatalf("failed batch changed the persisted snapshot: %+v", stored)
+		}
+	})
+
+	t.Run("team-only change increments the snapshot version", func(t *testing.T) {
+		var before, after int64
+		if err := pool.QueryRow(ctx, "SELECT version FROM esport_match WHERE id=$1", notStarted.ID.Value).Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		reversed := notStarted
+		reversed.FirstTeam, reversed.SecondTeam = reversed.SecondTeam, reversed.FirstTeam
+		if _, err := catalog.SaveMatch(ctx, reversed); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, "SELECT version FROM esport_match WHERE id=$1", notStarted.ID.Value).Scan(&after); err != nil {
+			t.Fatal(err)
+		}
+		if after != before+1 {
+			t.Fatalf("team change version = %d, want %d", after, before+1)
+		}
+	})
 }
 
 // TestCompetitionRepository_FindEventsBatchFetchesAndPreservesTier covers
