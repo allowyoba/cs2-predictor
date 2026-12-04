@@ -464,21 +464,18 @@ func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, sta
 		}
 		s.observe("poll_close_match", result, start, handled)
 	}()
-	var polls []Poll
-	var err error
-	if status == PollCancelled {
-		// A match can be cancelled after voting has already closed.
-		polls, err = s.repo.PollsForMatch(ctx, matchID)
-	} else {
-		polls, err = s.repo.OpenPollsForMatch(ctx, matchID)
-	}
+	// Cancellation also applies to polls that already closed.
+	ids, err := s.repo.PollIDsForMatchClosure(ctx, matchID, status == PollCancelled)
 	if err != nil {
 		return 0, err
 	}
 	count := 0
 	var errs []error
-	for _, poll := range polls {
-		err := s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, current Poll) error {
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return count, errors.Join(append(errs, err)...)
+		}
+		err := s.withCurrentPoll(ctx, id, func(ctx context.Context, current Poll) error {
 			if current.Status == PollCancelled || (current.Status == PollClosed && status == PollClosed) {
 				return nil
 			}
@@ -489,7 +486,7 @@ func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, sta
 			return nil
 		})
 		if err != nil {
-			errs = append(errs, fmt.Errorf("poll %s: %w", poll.ID.Value, err))
+			errs = append(errs, fmt.Errorf("poll %s: %w", id.Value, err))
 		}
 	}
 	return count, errors.Join(errs...)

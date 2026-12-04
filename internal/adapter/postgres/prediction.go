@@ -206,9 +206,17 @@ func (r *PredictionRepository) PollsForMatch(ctx context.Context, matchID common
 	return r.queryPolls(ctx, ` WHERE match_id = $1`, matchID.Value)
 }
 
+func (r *PredictionRepository) PollIDsForMatchClosure(ctx context.Context, matchID common.MatchID, includeClosed bool) ([]common.PollID, error) {
+	return r.queryPollIDs(ctx, `WHERE match_id = $1 AND (status = 'OPEN' OR ($2 AND status = 'CLOSED')) ORDER BY id`,
+		matchID.Value, includeClosed)
+}
+
 func (r *PredictionRepository) OpenPollIDsDue(ctx context.Context, at time.Time) ([]common.PollID, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT id FROM match_poll WHERE status = 'OPEN' AND closes_at <= $1 ORDER BY closes_at, id`, at)
+	return r.queryPollIDs(ctx, `WHERE status = 'OPEN' AND closes_at <= $1 ORDER BY closes_at, id`, at)
+}
+
+func (r *PredictionRepository) queryPollIDs(ctx context.Context, clause string, args ...any) ([]common.PollID, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT id FROM match_poll `+clause, args...)
 	if err != nil {
 		return nil, err
 	}

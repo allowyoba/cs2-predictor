@@ -78,6 +78,7 @@ type Repository interface {
 	OpenPollsForMatch(ctx context.Context, matchID common.MatchID) ([]Poll, error)
 	PollsForMatch(ctx context.Context, matchID common.MatchID) ([]Poll, error)
 	SavePoll(ctx context.Context, poll Poll) (Poll, error)
+	PollIDsForMatchClosure(ctx context.Context, matchID common.MatchID, includeClosed bool) ([]common.PollID, error)
 	OpenPollIDsDue(ctx context.Context, at time.Time) ([]common.PollID, error)
 	Votes(ctx context.Context, pollID common.PollID) ([]Vote, error)
 	// PollsAwaitingReminder returns open polls closing before the given

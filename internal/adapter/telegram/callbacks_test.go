@@ -55,6 +55,9 @@ func (r *inMemoryPredictions) SavePoll(_ context.Context, p prediction.Poll) (pr
 	r.polls[p.ID] = p
 	return p, nil
 }
+func (r *inMemoryPredictions) PollIDsForMatchClosure(context.Context, common.MatchID, bool) ([]common.PollID, error) {
+	return nil, nil
+}
 func (r *inMemoryPredictions) OpenPollIDsDue(context.Context, time.Time) ([]common.PollID, error) {
 	return nil, nil
 }
