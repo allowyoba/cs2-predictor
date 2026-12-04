@@ -1944,12 +1944,14 @@
     try { await accessLookup; } finally { accessLookup = null; }
   }
 
+  function showPersonalContent(visible) {
+    for (const element of document.querySelectorAll('main, .bottom-nav, .header-actions')) element.hidden = !visible;
+  }
+
   function showAccessNotice(kind) {
     const notice = document.querySelector('#accessNotice');
     const shell = document.querySelector('#app'); if (!notice || !shell) return;
-    const denied = kind === 'forbidden' || kind === 'unauthenticated';
-    document.querySelector('main').hidden = denied;
-    document.querySelector('.bottom-nav').hidden = denied;
+    showPersonalContent(false);
     shell.dataset.state = kind; notice.hidden = false;
     if (kind === 'forbidden') {
       notice.replaceChildren(el('p', null, t('ui.access_required'))); void readAccess();
@@ -2074,7 +2076,7 @@
       loadScreenData(activeScreen());
       const notice = document.querySelector('#accessNotice');
       if (notice) notice.hidden = true;
-      document.querySelector('main').hidden = false; document.querySelector('.bottom-nav').hidden = false;
+      showPersonalContent(true);
       document.querySelector('#app').dataset.state = 'ready'; updateContextFilters();
     } catch (error) {
       if (revision !== loadVersions.get('dashboard')) return;

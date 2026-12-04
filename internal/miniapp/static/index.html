@@ -20,7 +20,7 @@
         <img class="brand-mark" src="brand.png" alt="" width="40" height="40" />
         <div class="brand-copy"><strong>Predictor</strong><small data-i18n="ui.analyst_hub">ANALYST HUB</small></div>
       </div>
-      <div class="header-actions"><button class="icon-button" id="appBack" aria-label="Назад" data-i18n-aria-label="ui.back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+      <div class="header-actions" hidden><button class="icon-button" id="appBack" aria-label="Назад" data-i18n-aria-label="ui.back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
         <button class="profile-pill" data-go="profile" aria-label="Открыть профиль" data-i18n-aria-label="ui.open_profile"><span id="profilePill">—</span></button>
       </div>
     </header>
@@ -40,10 +40,10 @@
       </div>
     </div>
 
-    <div class="access-notice" id="accessNotice" role="status" hidden></div>
+    <div class="access-notice" id="accessNotice" role="status" data-i18n="ui.loading">Загружаем…</div>
     <p class="app-status" id="appStatus" role="status" aria-live="polite" aria-atomic="true" hidden></p>
 
-    <main>
+    <main hidden>
       <!--
         Обзор отвечает на один вопрос: как я выступаю сейчас. Разбор по
         играм и командам живёт в «Аналитике», полный список — в «Истории»,
@@ -414,7 +414,7 @@
       </section>
     </main>
 
-    <nav class="bottom-nav" aria-label="Основная навигация" data-i18n-aria-label="ui.main_navigation">
+    <nav class="bottom-nav" hidden aria-label="Основная навигация" data-i18n-aria-label="ui.main_navigation">
       <button data-target="dashboard" class="active" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v9H5v-9Z"/><path d="M9 20v-6h6v6"/></svg><span data-i18n="ui.overview">Обзор</span></button>
       <button data-target="analytics"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19V3"/></svg><span data-i18n="ui.analytics_2">Аналитика</span></button>
       <button data-target="results"><svg viewBox="0 0 24 24"><path d="M8 3h8M8 21h8M9 3v3.6a3 3 0 0 0 1.2 2.4L12 10.5 13.8 9a3 3 0 0 0 1.2-2.4V3M9 21v-3.6a3 3 0 0 1 1.2-2.4L12 13.5l1.8 1.5a3 3 0 0 1 1.2 2.4V21"/></svg><span data-i18n="ui.results_2">Результаты</span></button>
