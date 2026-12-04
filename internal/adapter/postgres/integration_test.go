@@ -5291,6 +5291,9 @@ func TestCompetitionRepositoryMatchSyncActivity(t *testing.T) {
 		{name: "live", match: competition.MatchRunning, start: &later, known: true, hot: true},
 		{name: "finished", match: competition.MatchFinished, start: &earlier},
 		{name: "empty"},
+		{name: "postponed-near", match: competition.MatchPostponed, start: &cutoff, known: true, hot: true},
+		{name: "postponed-later", match: competition.MatchPostponed, start: &later, known: true},
+		{name: "postponed-undated", match: competition.MatchPostponed},
 	}
 	ids := make([]common.EventID, 0, len(cases))
 	for _, tc := range cases {

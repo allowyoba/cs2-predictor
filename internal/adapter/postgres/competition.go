@@ -638,7 +638,8 @@ func (r *CompetitionRepository) MatchSyncActivity(ctx context.Context, eventIDs 
 		SELECT event_id, bool_or(hot)
 		FROM (
 			SELECT event_id, status='RUNNING' OR scheduled_at IS NULL OR scheduled_at <= $2 AS hot
-			FROM esport_match WHERE event_id=ANY($1) AND status IN ('RUNNING','NOT_STARTED')
+			FROM esport_match WHERE event_id=ANY($1)
+			  AND (status IN ('RUNNING','NOT_STARTED') OR (status='POSTPONED' AND scheduled_at IS NOT NULL))
 			UNION ALL
 			SELECT id, true FROM tournament_event WHERE id=ANY($1) AND match_snapshot_incomplete
 		) activity GROUP BY event_id`, values, hotBefore)
