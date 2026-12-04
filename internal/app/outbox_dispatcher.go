@@ -118,18 +118,30 @@ func (d *OutboxDispatcher) dispatchRecipient(ctx context.Context, destination in
 			continue
 		}
 		deferred := d.dispatchOne(ctx, message)
-		if destination != 0 && deferred != nil && deferred.HoldRecipient {
+		if deferred == nil {
+			continue
+		}
+		if destination != 0 && deferred.HoldRecipient {
 			hold = deferred
-			if store, ok := d.Outbox.(interface {
-				HoldRecipient(context.Context, int64, time.Time) error
-			}); ok {
-				if err := store.HoldRecipient(ctx, destination, hold.Until); err != nil {
-					d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
-					d.Log.Error("could not hold outbox recipient", "destination", destination, "error", err)
-				}
+		}
+		d.persistDeferral(ctx, destination, message, deferred)
+	}
+}
+
+func (d *OutboxDispatcher) persistDeferral(ctx context.Context, destination int64, message common.OutboxMessage, deferred *common.DeferredError) {
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if destination != 0 && deferred.HoldRecipient {
+		if store, ok := d.Outbox.(interface {
+			HoldRecipient(context.Context, int64, time.Time) error
+		}); ok {
+			if err := store.HoldRecipient(saveCtx, destination, deferred.Until); err != nil {
+				d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
+				d.Log.Error("could not hold outbox recipient", "destination", destination, "error", err)
 			}
 		}
 	}
+	d.deferDelivery(saveCtx, message, deferred)
 }
 
 func (d *OutboxDispatcher) deferDelivery(ctx context.Context, message common.OutboxMessage, deferred *common.DeferredError) {
@@ -194,8 +206,10 @@ func (d *OutboxDispatcher) dispatchOne(ctx context.Context, message common.Outbo
 		}
 		var deferred *common.DeferredError
 		if errors.As(err, &deferred) {
-			d.deferDelivery(ctx, message, deferred)
 			return deferred
+		}
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return nil
 		}
 		if saveErr := d.Outbox.Failed(ctx, message.ID, message.OccurredAt, err.Error()); saveErr != nil {
 			d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()

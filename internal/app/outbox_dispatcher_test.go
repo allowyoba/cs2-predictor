@@ -37,7 +37,10 @@ func newFakeOutbox(messages ...common.OutboxMessage) *fakeOutbox {
 func (o *fakeOutbox) Enqueue(context.Context, string, string, string, string) (uuid.UUID, error) {
 	return uuid.New(), nil
 }
-func (o *fakeOutbox) Defer(_ context.Context, id uuid.UUID, _ time.Time, until time.Time) error {
+func (o *fakeOutbox) Defer(ctx context.Context, id uuid.UUID, _ time.Time, until time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if o.deferred == nil {
 		o.deferred = map[uuid.UUID]time.Time{}
 	}
@@ -250,6 +253,56 @@ func TestDispatch_RecipientHoldSkipsLaterMessagesInBatch(t *testing.T) {
 		if got := outbox.deferred[message.ID]; !got.Equal(until) {
 			t.Fatalf("message %s deferred until %v, want %v", message.ID, got, until)
 		}
+	}
+}
+
+type holdingTestOutbox struct {
+	*fakeOutbox
+	holds map[int64]time.Time
+}
+
+func (o *holdingTestOutbox) HoldRecipient(ctx context.Context, destination int64, until time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	o.holds[destination] = until
+	return nil
+}
+
+func TestDispatch_PersistsRecipientHoldDuringShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	msg := common.OutboxMessage{ID: uuid.New(), Type: "telegram.event-eve", Payload: `{"chatId":42}`}
+	outbox := &holdingTestOutbox{fakeOutbox: newFakeOutbox(msg), holds: map[int64]time.Time{}}
+	until := time.Now().Add(time.Minute)
+	publisher := &fakePublisher{
+		eventType: msg.Type,
+		err:       &common.DeferredError{Until: until, HoldRecipient: true},
+		afterSend: cancel,
+	}
+	d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+
+	d.Dispatch(ctx)
+
+	if !outbox.holds[42].Equal(until) || !outbox.deferred[msg.ID].Equal(until) || len(outbox.failed) != 0 {
+		t.Fatalf("hold=%v, deferral=%v, failures=%v", outbox.holds, outbox.deferred, outbox.failed)
+	}
+}
+
+func TestDispatch_CanceledSendPreservesRetryBudget(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	msg := common.OutboxMessage{ID: uuid.New(), Type: "telegram.event-eve"}
+	outbox := newFakeOutbox(msg)
+	publisher := &fakePublisher{eventType: msg.Type, err: context.Canceled, afterSend: cancel}
+	d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+
+	d.Dispatch(ctx)
+
+	if publisher.published != 1 || len(outbox.failed) != 0 {
+		t.Fatalf("sends=%d, failures=%v", publisher.published, outbox.failed)
 	}
 }
 
