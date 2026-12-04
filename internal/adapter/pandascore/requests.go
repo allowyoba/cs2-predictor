@@ -92,10 +92,14 @@ func (p *Provider) observeQuota(ctx context.Context, tokenHash string, resp *htt
 	}
 	now := p.now()
 	until := now.Add(time.Hour)
-	if seconds, err := strconv.ParseInt(resp.Header.Get("Retry-After"), 10, 32); err == nil && seconds > 0 {
+	retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if seconds, err := strconv.ParseUint(retryAfter, 10, 32); err == nil {
 		until = now.Add(time.Duration(seconds) * time.Second)
-	} else if reset, err := http.ParseTime(resp.Header.Get("Retry-After")); err == nil && reset.After(now) {
+	} else if reset, err := http.ParseTime(retryAfter); err == nil {
 		until = reset
+		if until.Before(now) {
+			until = now
+		}
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()

@@ -59,3 +59,22 @@ func TestMatchForDeadlineUsesScheduleAndRecordsQuota(t *testing.T) {
 		t.Fatalf("request should be blocked before HTTP; err=%v requests=%d", err, calls)
 	}
 }
+
+func TestObserveQuotaHonorsZeroAndExpiredRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		header string
+		want   time.Time
+	}{
+		{" 0 ", now},
+		{now.Add(-time.Second).Format(http.TimeFormat), now},
+		{"invalid", now.Add(time.Hour)},
+	} {
+		budget := &testRequestBudget{}
+		provider := &Provider{Budget: budget, now: func() time.Time { return now }}
+		resp := &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {tc.header}}}
+		if err := provider.observeQuota(context.Background(), "test", resp); err != nil || !budget.until.Equal(tc.want) {
+			t.Fatalf("Retry-After %q: until=%v, want %v, error=%v", tc.header, budget.until, tc.want, err)
+		}
+	}
+}
