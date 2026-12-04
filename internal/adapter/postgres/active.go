@@ -50,7 +50,8 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		 WHERE v.user_id = $1
 		   AND ($3::text = '' OR g.code = $3)
 		   AND ($4::bigint IS NULL OR p.chat_id = $4)
-		   AND m.status IN ('NOT_STARTED', 'RUNNING')
+		   AND (m.status IN ('NOT_STARTED', 'RUNNING')
+		        OR (m.status='POSTPONED' AND m.scheduled_at > now() AND m.actual_started_at IS NULL))
 		   AND (
 		     EXISTS (SELECT 1 FROM event_subscription es
 		             WHERE es.chat_id=p.chat_id AND es.event_id=m.event_id AND es.active)

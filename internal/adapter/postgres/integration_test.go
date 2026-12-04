@@ -4466,7 +4466,7 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 		t.Fatal(err)
 	}
 	soon = soon.Add(time.Hour)
-	seed("active-dota-match", competition.MatchNotStarted, nil)
+	seed("active-dota-match", competition.MatchPostponed, nil)
 	one, err := scoringRepo.ActivePredictions(ctx, player, 1)
 	if err != nil || len(one) != 1 || one[0].Game != competition.GameCS2 {
 		t.Fatalf("want earlier CS2 match in the unfiltered first result, got %+v: %v", one, err)
@@ -4474,6 +4474,13 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 	one, err = scoringRepo.ScopedActivePredictions(ctx, player, competition.GameDota2, &chatID, 1)
 	if err != nil || len(one) != 1 || one[0].Game != competition.GameDota2 {
 		t.Fatalf("game filter must run before limit, got %+v: %v", one, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET scheduled_at=NULL WHERE external_id='active-dota-match'"); err != nil {
+		t.Fatal(err)
+	}
+	undated, err := scoringRepo.ScopedActivePredictions(ctx, player, competition.GameDota2, &chatID, 1)
+	if err != nil || len(undated) != 0 {
+		t.Fatalf("postponed predictions without a future date must stay hidden: %+v: %v", undated, err)
 	}
 	if _, err := pool.Exec(ctx, "UPDATE telegram_chat SET active=false WHERE id=$1", chatID.Value); err != nil {
 		t.Fatal(err)
