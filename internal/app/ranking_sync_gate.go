@@ -47,6 +47,9 @@ func (g *ApifyRankingGate) ShouldRun(ctx context.Context, source enrichment.Sour
 	if err != nil {
 		return false, err
 	}
+	if run != nil && run.Status == enrichment.RunStatusAwaitingApply {
+		return true, nil
+	}
 	if g.Daily {
 		// Always finish an already paid run, including after a tournament ends.
 		if run != nil && run.RunID != "" && run.Status != enrichment.RunStatusCollected {

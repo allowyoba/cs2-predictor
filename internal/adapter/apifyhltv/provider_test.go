@@ -229,6 +229,40 @@ func TestFetchRankings_LaterTickCollectsTheStartedRun(t *testing.T) {
 	}
 }
 
+func TestFetchRankingsRetriesTheSameRunUntilApplied(t *testing.T) {
+	fake := newFakeApify(t)
+	fake.outputs["ds-1"] = sampleOutput
+	server := fake.serve()
+	defer server.Close()
+	provider := newTestProvider(t, server, 30)
+	provider.config.ConfirmApply = true
+	ctx := t.Context()
+
+	if _, err := provider.FetchRankings(ctx); !errors.Is(err, enrichment.ErrFetchPending) {
+		t.Fatalf("start: %v", err)
+	}
+	fake.runsByID["run-new"] = runInfo{ID: "run-new", Status: statusSucceeded, DefaultKeyValueStoreID: "ds-1", FinishedAt: finishedAt(2 * time.Minute)}
+	for range 2 {
+		rankings, err := provider.FetchRankings(ctx)
+		if err != nil || len(rankings) != 2 {
+			t.Fatalf("fetch: %d rankings, error=%v", len(rankings), err)
+		}
+		run, err := provider.runs.Run(ctx, enrichment.SourceHLTV, "hltv")
+		if err != nil || run == nil || run.RunID != "run-new" || run.Status != enrichment.RunStatusAwaitingApply {
+			t.Fatalf("pending run: %+v, error=%v", run, err)
+		}
+	}
+	if err := provider.ConfirmRankingsApplied(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.FetchRankings(ctx); !errors.Is(err, enrichment.ErrFetchPending) {
+		t.Fatalf("after confirmation: %v", err)
+	}
+	if fake.startedRuns() != 1 {
+		t.Fatalf("started %d remote runs, want 1", fake.startedRuns())
+	}
+}
+
 // The incident this whole lifecycle exists for: the run succeeded on
 // Apify's side but we lost track of it (an HTTP timeout back then, a
 // redeploy in general). Its result must be adopted for free rather than

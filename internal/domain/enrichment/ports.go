@@ -227,6 +227,9 @@ type ProviderRun struct {
 	StartedAt   time.Time
 }
 
+// RunStatusAwaitingApply retains a finished remote run until its ranking is saved.
+const RunStatusAwaitingApply = "AWAITING_APPLY"
+
 // RunStatusCollected marks a ProviderRun whose result has been read and
 // stored. The row is kept, rather than deleted, because "this period's run
 // is already done" is what a weekly gate has to check — and it can't ask
