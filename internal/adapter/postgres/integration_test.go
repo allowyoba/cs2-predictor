@@ -1595,6 +1595,22 @@ func TestOutboxPartitionRecoversRowsFromDefault(t *testing.T) {
 	if err := retention.EnsureOutboxPartition(ctx, day); err != nil {
 		t.Fatal(err)
 	}
+	for _, tc := range []struct {
+		cutoff time.Time
+		want   bool
+	}{{day, false}, {day.AddDate(0, 0, 1), true}} {
+		days, err := retention.ListOutboxPartitionDaysBefore(ctx, tc.cutoff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, candidate := range days {
+			found = found || candidate.Equal(day)
+		}
+		if found != tc.want {
+			t.Fatalf("recovered partition discovery before %v = %v, want %v", tc.cutoff, found, tc.want)
+		}
+	}
 	var table, reason string
 	var attempts int
 	if err := pool.QueryRow(ctx, `SELECT tableoid::regclass::text,attempts,last_error FROM outbox_event WHERE id=$1 AND occurred_at=$2`, id, day).Scan(&table, &attempts, &reason); err != nil {
