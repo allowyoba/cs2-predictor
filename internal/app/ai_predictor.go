@@ -35,6 +35,14 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if provider, ok := s.Provider.(interface{ Prepare(context.Context) error }); ok && len(candidates) > 0 {
+		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := provider.Prepare(checkCtx)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
 	var tasks errgroup.Group
 	tasks.SetLimit(3)
 	for _, candidate := range candidates {

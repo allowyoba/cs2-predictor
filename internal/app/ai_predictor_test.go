@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -28,7 +29,13 @@ type aiTestStore struct {
 	aipredictor.Store
 	attempts, saved int
 	allow           bool
+	candidates      []aipredictor.Candidate
 }
+
+func (s *aiTestStore) Candidates(context.Context, time.Time) ([]aipredictor.Candidate, error) {
+	return s.candidates, nil
+}
+func (s *aiTestStore) Enroll(context.Context, time.Time) error { return nil }
 
 func (s *aiTestStore) Context(context.Context, competition.Match, time.Time) (json.RawMessage, error) {
 	return []byte(`{}`), nil
@@ -58,6 +65,26 @@ func (p *aiTestProvider) Predict(_ context.Context, in aipredictor.Input) (aipre
 	}
 	return p.answer, nil
 }
+
+type unavailableAICatalog struct {
+	aiTestProvider
+	err error
+}
+
+func (p *unavailableAICatalog) Prepare(context.Context) error { return p.err }
+
+func TestAIJobDoesNotClaimMatchesWhenCatalogUnavailable(t *testing.T) {
+	id := common.NewMatchID()
+	testErr := errors.New("model catalog unavailable")
+	store := &aiTestStore{allow: true, candidates: []aipredictor.Candidate{{MatchID: id}}}
+	provider := &unavailableAICatalog{err: testErr}
+	service := AIPredictor{Store: store, Provider: provider, Clock: common.FixedClock(time.Now())}
+
+	if err := service.dispatch(context.Background()); !errors.Is(err, testErr) || store.attempts != 0 || provider.calls != 0 {
+		t.Fatalf("dispatch error=%v, attempts=%d, inference calls=%d", err, store.attempts, provider.calls)
+	}
+}
+
 func TestAIPredictorRejectsLateAndInvalidRequests(t *testing.T) {
 	now := time.Now().UTC()
 	start := now.Add(10 * time.Minute)
