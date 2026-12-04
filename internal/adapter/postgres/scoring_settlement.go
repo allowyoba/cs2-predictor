@@ -69,6 +69,21 @@ func (r *SettlementRepository) RebindVerifiedTeamAliases(ctx context.Context, po
 	return nil
 }
 
+func (r *SettlementRepository) ClosedPollSettlementCurrent(ctx context.Context, poll prediction.Poll, result scoring.SettlementResult) (bool, error) {
+	var current bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM match_poll p JOIN match_settlement s ON s.poll_id=p.id
+			WHERE p.id=$1 AND p.match_id=$2 AND p.status='CLOSED'
+			  AND p.first_team_id=$3 AND p.second_team_id=$4
+			  AND p.closes_at=$5 AND p.bot_managed_deadline=$6
+			  AND s.result_hash=$7 AND s.exact_points=$8 AND NOT s.needs_vote_recount
+			  AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id)
+		)`, poll.ID.Value, poll.MatchID.Value, poll.FirstTeamID.Value, poll.SecondTeamID.Value,
+		poll.ClosesAt, poll.BotManagedDeadline, result.Hash, result.ExactPoints).Scan(&current)
+	return current, err
+}
+
 func (r *SettlementRepository) Result(ctx context.Context, pollID common.PollID) (scoring.SettlementResult, bool, error) {
 	var result scoring.SettlementResult
 	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT result_hash, exact_points, needs_vote_recount FROM match_settlement WHERE poll_id = $1`, pollID.Value).
