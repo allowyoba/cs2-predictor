@@ -333,7 +333,7 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	}
 	after, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now)
 	if err != nil || len(after) != 1 || after[0].MatchID != before[0].MatchID ||
-		after[0].Version <= before[0].Version || !after[0].StartsAt.Equal(postponed) {
+		after[0].Version <= before[0].Version || after[0].Status != competition.MatchPostponed || !after[0].StartsAt.Equal(postponed) {
 		t.Fatalf("rescheduled calendar event must keep identity and advance version: before=%+v after=%+v: %v", before, after, err)
 	}
 	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: other.Value}, competition.GameCS2, now); err != nil || len(got) != 0 {

@@ -23,6 +23,7 @@ type scheduleEntryDTO struct {
 	First    string    `json:"first_team"`
 	Second   string    `json:"second_team"`
 	StartsAt time.Time `json:"starts_at"`
+	Status   string    `json:"status"`
 	PollURL  string    `json:"poll_url,omitempty"`
 }
 
@@ -72,7 +73,7 @@ func scheduleHandler(deps MiniAppDeps, authz MiniAppAuthorizer) http.Handler {
 		for _, item := range items {
 			entries = append(entries, scheduleEntryDTO{
 				Game: string(item.Game), Event: item.Event, First: item.First, Second: item.Second,
-				StartsAt: item.StartsAt, PollURL: common.TelegramMessageURL(chatID.Value, item.MessageID, item.TopicID),
+				StartsAt: item.StartsAt, Status: string(item.Status), PollURL: common.TelegramMessageURL(chatID.Value, item.MessageID, item.TopicID),
 			})
 		}
 		writeJSON(w, struct {
@@ -121,6 +122,9 @@ func scheduleCalendar(items []scoring.ScheduledPrediction, now time.Time) string
 		line("DTSTAMP:" + now.UTC().Format(date))
 		line("SEQUENCE:" + strconv.FormatInt(max(0, min(item.Version, math.MaxInt32)), 10))
 		line("DTSTART:" + item.StartsAt.UTC().Format(date))
+		if item.Status == competition.MatchPostponed {
+			line("STATUS:TENTATIVE")
+		}
 		line("SUMMARY:" + escape.Replace(item.First+" vs "+item.Second))
 		line("DESCRIPTION:" + escape.Replace(item.Event))
 		line("END:VEVENT")
