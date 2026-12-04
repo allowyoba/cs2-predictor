@@ -174,6 +174,12 @@ func TestMatchDeliveryReportsScheduledPauseWithoutFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	outbox := pg.NewOutbox(pool)
+	if _, err := outbox.Enqueue(ctx, "MATCH_POLL", poll.Value.String(), "telegram.match-result", `{"chatId":-883,"baseline":{"awards":{"7":2}}}`); err != nil {
+		t.Fatal(err)
+	}
+	if baseline, err := outbox.DiscardPendingMatchResults(ctx, poll); err != nil || baseline == nil {
+		t.Fatalf("want superseded result, got %+v: %v", baseline, err)
+	}
 	if _, err := outbox.Enqueue(ctx, "MATCH_POLL", poll.Value.String(), "telegram.match-result", `{"chatId":-883}`); err != nil {
 		t.Fatal(err)
 	}
