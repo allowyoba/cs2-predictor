@@ -1882,7 +1882,7 @@
     const rail = document.querySelector('#chatRail');
     const row = document.querySelector('#chatRailRow');
     if (!rail || !row) return;
-    if (chats.length < 2) {
+    if (chats.length === 0) {
       row.hidden = true;
       rail.replaceChildren();
       scope.chat = null;
@@ -2022,10 +2022,12 @@
   }
 
   async function downloadSchedule() {
+    const revision = refreshRevision;
     const button = document.querySelector('#exportSchedule');
     button.disabled = true;
     try {
-      const data = await fetchJSON('/api/miniapp/v1/me/schedule/ics' + scopeQuery(), { signed: true, download: true });
+      const data = await fetchJSON('/api/miniapp/v1/me/schedule/ics' + scopeQuery(), { signed: true, download: true, requestKey: 'schedule-export' });
+      if (revision !== refreshRevision) return;
       const url = URL.createObjectURL(data);
       const link = el('a');
       link.href = url;
@@ -2035,6 +2037,7 @@
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
+      if (revision !== refreshRevision) return;
       document.querySelector('#scheduleList').prepend(failedLine(describeFailure(error, t('ui.schedule_export')), downloadSchedule));
     } finally {
       button.disabled = false;
@@ -2110,6 +2113,7 @@
   /** Refresh invalidates requests from the previous filter before loading the new dashboard. */
   async function refresh() {
     const revision = ++refreshRevision;
+    cancelRequest('schedule-export');
     for (const [key, version] of loadVersions) {
       if (key === 'settings') continue;
       loadVersions.set(key, version + 1);
@@ -2876,6 +2880,7 @@
   function updateContextFilters() {
     const wrap = document.querySelector('#filterBar'); if (!wrap) return;
     const current = activeScreen();
+    setText('#chatRail button[data-chat-id=""] span', t(current === 'schedule' ? 'ui.personal_subscriptions' : 'ui.all_chats'));
     const hasChat = !document.querySelector('#chatRailRow')?.hidden;
     const hasGame = !document.querySelector('#gameRailRow')?.hidden;
     const scoped = ['dashboard', 'analytics', 'schedule', 'results', 'playoffs', 'history', 'achievements', 'profile'].includes(current);

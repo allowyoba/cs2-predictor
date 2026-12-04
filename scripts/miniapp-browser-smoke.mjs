@@ -69,7 +69,10 @@ try {
         next_cursor: older ? undefined : 'older-fixture',
       } });
     }
-    if (routePath.endsWith('/schedule/ics')) return route.fulfill({contentType:'text/calendar', body:'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'});
+    if (routePath.endsWith('/schedule/ics')) {
+      if (!url.searchParams.has('chat')) return;
+      return route.fulfill({contentType:'text/calendar', body:'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'});
+    }
     if (routePath.endsWith('/schedule')) return route.fulfill({json:{entries:[{game:'CS2',event:'Cup',first_team:'Alpha',second_team:'Beta',starts_at:'2026-12-04T20:00:00Z'}]}});
     if (routePath.endsWith('/playoffs')) return route.fulfill({ json: { entries: [
       { stage: 'Semifinal', event: 'Cup', first_team: 'Alpha', second_team: 'Beta', predicted: '2:0', actual: '2:0', points: 2 },
@@ -113,9 +116,18 @@ try {
   await page.locator('[data-target="dashboard"]').click();
   await page.locator('[data-go="schedule"]').click();
   await page.getByText('Alpha · Beta').waitFor();
+  const chatScope = page.locator('#chatRail');
+  await chatScope.getByRole('button', { name: 'Personal subscriptions' }).waitFor();
+  const personalExport = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/schedule/ics'));
+  await page.locator('#exportSchedule').click();
+  const staleExport = await personalExport;
+  const cancelledExport = page.waitForEvent('requestfailed', { predicate: (request) => request === staleExport });
+  await chatScope.getByRole('button', { name: 'Other Chat' }).click();
+  await cancelledExport;
   const download = page.waitForEvent('download');
   await page.locator('#exportSchedule').click();
   assert.equal((await download).suggestedFilename(), 'cs2-predictor.ics');
+  await chatScope.getByRole('button', { name: 'Personal subscriptions' }).click();
   await page.locator('[data-target="results"]').click();
   await page.locator('[data-go="playoffs"]').click();
   await page.getByText('Semifinal').waitFor();
