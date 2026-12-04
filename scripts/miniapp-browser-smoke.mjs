@@ -20,6 +20,11 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => { window.Telegram = { WebApp: { initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark' } }; });
   await page.route('https://telegram.org/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
+  const unexpectedAPIRequests = [];
+  await page.route('https://wrong-api.test/**', (route) => {
+    unexpectedAPIRequests.push(route.request().url());
+    return route.abort();
+  });
   await page.route('https://app.test/**', async (route) => {
     const url = new URL(route.request().url());
     const routePath = url.pathname;
@@ -90,7 +95,7 @@ try {
     if (routePath.endsWith('/year-awards')) return route.fulfill({ json: [] });
     return route.fulfill({ json: { entries: [], chats: [], awards: [], teams: [], games: [] } });
   });
-  await page.goto('https://app.test/app/');
+  await page.goto('https://app.test/app/?api=https://wrong-api.test');
   await page.locator('#app[data-state="ready"]').waitFor();
   assert.ok(!requests.some((value) => /\/me\/(history|segments|settings|results)(?:\?|$)/.test(value) && !value.includes('limit=5')), requests.join('\n'));
   const dotaChip = page.locator('#gameRail button[data-game="dota2"]');
@@ -165,6 +170,7 @@ try {
   await access.getByRole('button', { name: 'Try again' }).click();
   await access.getByText('Your access request has been sent.', { exact: false }).waitFor();
   assert.equal(accessRequests, 2);
+  assert.deepEqual(unexpectedAPIRequests, []);
   assert.deepEqual(errors, []);
   console.log('Mini App browser smoke passed');
 } finally {

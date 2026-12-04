@@ -3,7 +3,6 @@
 
   const tg = window.Telegram?.WebApp;
   const i18n = window.PredictorI18n;
-  const API_BASE = new URLSearchParams(location.search).get('api') || '';
 
   /**
    * fetchJSON bounds requests and returns failures to the caller. Personal requests
@@ -27,13 +26,13 @@
       requestsInFlight.set(requestKey, controller);
     }
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const options = { method, signal: controller.signal, headers };
+    const options = { method, mode: 'same-origin', signal: controller.signal, headers };
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(body);
     }
     try {
-      const response = await fetch(`${API_BASE}${path}`, options);
+      const response = await fetch(path, options);
       if (controller.signal.aborted) throw new DOMException('Request aborted', 'AbortError');
       if (signed && response.headers.get('Content-Language')) i18n.setLocale(response.headers.get('Content-Language'));
       if (response.status === 401) throw new UnauthenticatedError();
