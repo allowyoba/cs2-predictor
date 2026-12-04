@@ -231,6 +231,27 @@ func TestResultSettlementServiceSkipsCancelledAndSupersededPolls(t *testing.T) {
 	}
 }
 
+func TestPublishedPollWithUnverifiedTeamsRequiresRetry(t *testing.T) {
+	predictions, scoringRepo, settlements, outbox := newSettlementFixture()
+	clock := common.SystemUTCClock()
+	event := competition.Event{ID: common.NewEventID()}
+	match := buildFinishedMatch(common.NewMatchID(), event.ID)
+	match.FirstTeam = &competition.Team{ID: common.NewTeamID()}
+	match.SecondTeam = &competition.Team{ID: common.NewTeamID()}
+	messageID := int64(42)
+	poll := prediction.Poll{ID: common.NewPollID(), MatchID: match.ID, Status: prediction.PollClosed,
+		FirstTeamID: match.FirstTeam.ID, SecondTeamID: common.NewTeamID(), TelegramMessageID: &messageID}
+	predictions.polls[poll.ID] = poll
+	service := NewResultSettlementService(predictions, scoringRepo, settlements,
+		scoring.NewService(predictions, scoringRepo, clock), outbox, clock, identityTx)
+
+	count, err := service.Settle(context.Background(), event, match)
+	if err == nil || count != 0 || len(outbox.enqueued) != 0 || settlements.marked != 0 {
+		t.Fatalf("expected a retry without awarding points or sending a result: count=%d error=%v notifications=%v mutations=%d",
+			count, err, outbox.enqueued, settlements.marked)
+	}
+}
+
 // Ground truth: re-settling with an unchanged final score is a no-op —
 // verified by calling Settle twice and asserting the outbox only gets one
 // message and MarkSettled is only called once.
