@@ -42,7 +42,10 @@ func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, en
 	return func(w http.ResponseWriter, r *http.Request) {
 		status, details := gateway.Health()
 		components := map[string]any{
-			"competitionProviders": map[string]any{"status": string(status), "details": map[string]any{"configured": details["configured"], "lastSuccess": details["lastSuccess"]}},
+			"competitionProviders": map[string]any{"status": string(status), "details": map[string]any{
+				"configured": details["configured"], "lastSuccess": details["lastSuccess"],
+				"openCircuits": details["openCircuits"],
+			}},
 		}
 
 		overall := "UP"

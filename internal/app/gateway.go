@@ -399,7 +399,11 @@ func (g *CompetitionProviderGateway) Health() (HealthStatus, map[string]any) {
 	if lastFailure == "" {
 		lastFailure = "none"
 	}
-	details := map[string]any{"configured": g.config.Order, "lastFailure": lastFailure}
+	openCircuits := make(map[string]string, len(g.circuitOpenUntil))
+	for provider, until := range g.circuitOpenUntil {
+		openCircuits[provider] = until.Format(time.RFC3339)
+	}
+	details := map[string]any{"configured": g.config.Order, "lastFailure": lastFailure, "openCircuits": openCircuits}
 
 	if newestSuccess.IsZero() {
 		details["lastSuccess"] = "never"
