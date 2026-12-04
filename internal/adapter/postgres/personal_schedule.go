@@ -28,7 +28,8 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 		      AND telegram_message_id IS NOT NULL AND closes_at > $3
 		    ORDER BY closes_at DESC, id LIMIT 1
 		) p ON true
-		WHERE m.status='NOT_STARTED' AND m.scheduled_at >= $3
+		WHERE (m.status='NOT_STARTED' AND m.scheduled_at >= $3
+		       OR m.status='POSTPONED' AND m.scheduled_at > $3)
 		  AND m.scheduled_at < $3::timestamptz + interval '30 days'
 		  AND ($2::text='' OR g.code=$2)
 		  AND (
