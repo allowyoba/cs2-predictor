@@ -47,16 +47,9 @@ const (
 	// ranking older than this isn't worth adopting: the weekly job will
 	// have a fresher one shortly, and a month-old table is worse than none.
 	cachedRunLookback = 10 * 24 * time.Hour
-	// cachedScanLimit bounds how many finished runs the startup catch-up
-	// will read before giving up. Each read is a full ranking payload over
-	// the network, and the mode we want is the most recent one or not
-	// there at all — scanning deeper spends real time on the boot path to
-	// learn something the scheduled job will handle anyway.
-	cachedScanLimit = 3
-	// adoptScanLimit bounds how many of the period's successful runs are
-	// examined when looking for one to adopt — two rankings a week means a
-	// handful at most, even counting retries.
-	adoptScanLimit = 10
+	// successfulRunScanLimit bounds the output reads for both ranking modes.
+	// Daily Valve runs can precede the latest weekly HLTV result.
+	successfulRunScanLimit = 10
 	// runPatience stops a stuck READY/RUNNING run from keeping the source pending
 	// forever. A timeout leaves room for another attempt within this week's budget.
 	runPatience = 6 * time.Hour
@@ -282,9 +275,6 @@ func (p *Provider) FetchLatestCached(ctx context.Context) ([]enrichment.RankedTe
 	if err != nil {
 		return nil, err
 	}
-	if len(runs) > cachedScanLimit {
-		runs = runs[:cachedScanLimit]
-	}
 	for _, run := range runs {
 		teams, err := p.readRunOutput(ctx, run)
 		if err != nil {
@@ -469,7 +459,7 @@ func (p *Provider) succeededRunsSince(ctx context.Context, since time.Time) ([]r
 		Items []runInfo `json:"items"`
 	}
 	path := fmt.Sprintf("/v2/acts/%s/runs?status=%s&desc=1&limit=%d&startedAfter=%s",
-		p.config.ActorID, statusSucceeded, adoptScanLimit, url.QueryEscape(since.UTC().Format(time.RFC3339)))
+		p.config.ActorID, statusSucceeded, successfulRunScanLimit, url.QueryEscape(since.UTC().Format(time.RFC3339)))
 	if err := p.call(ctx, http.MethodGet, path, nil, &page); err != nil {
 		if isNotFound(err) {
 			return nil, nil

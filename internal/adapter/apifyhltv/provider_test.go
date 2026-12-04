@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -549,11 +550,17 @@ func TestFetchRankingsBoundsMaxTeamsToActorSchema(t *testing.T) {
 // back for free, and no new run is started to get it.
 func TestFetchLatestCached_ReadsTheLastFinishedRunWithoutStartingOne(t *testing.T) {
 	fake := newFakeApify(t)
-	fake.succeeded = []runInfo{
-		{ID: "run-other", Status: statusSucceeded, DefaultKeyValueStoreID: "ds-valve", FinishedAt: finishedAt(-time.Hour)},
-		{ID: "run-mine", Status: statusSucceeded, DefaultKeyValueStoreID: "ds-1", FinishedAt: finishedAt(-2 * time.Hour)},
+	valveOutput := strings.Replace(sampleOutput, `"rankingType": "hltv"`, `"rankingType": "valve"`, 1)
+	for day := 1; day <= 3; day++ {
+		id := "valve-" + strconv.Itoa(day)
+		fake.succeeded = append(fake.succeeded, runInfo{
+			ID: id, Status: statusSucceeded, DefaultKeyValueStoreID: id, FinishedAt: finishedAt(-time.Duration(day) * 24 * time.Hour),
+		})
+		fake.outputs[id] = valveOutput
 	}
-	fake.outputs["ds-valve"] = strings.Replace(sampleOutput, `"rankingType": "hltv"`, `"rankingType": "valve"`, 1)
+	fake.succeeded = append(fake.succeeded, runInfo{
+		ID: "run-mine", Status: statusSucceeded, DefaultKeyValueStoreID: "ds-1", FinishedAt: finishedAt(-4 * 24 * time.Hour),
+	})
 	fake.outputs["ds-1"] = sampleOutput
 	server := fake.serve()
 	defer server.Close()
