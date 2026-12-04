@@ -804,11 +804,15 @@ func (s *CompetitionSynchronization) settleFinishedMatch(ctx context.Context, ma
 
 func (s *CompetitionSynchronization) saveMatchSnapshot(ctx context.Context, previous *competition.Match, incoming competition.Match) (competition.Match, error) {
 	err := inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
-		saved, err := s.Catalog.SaveMatch(ctx, incoming)
-		if err != nil {
-			return err
+		if unchangedFinalSnapshot(previous, incoming) {
+			incoming = *previous
+		} else {
+			saved, err := s.Catalog.SaveMatch(ctx, incoming)
+			if err != nil {
+				return err
+			}
+			incoming = saved
 		}
-		incoming = saved
 		if store, ok := s.Catalog.(pendingSettlementStore); ok && incoming.Status == competition.MatchFinished && incoming.Score != nil {
 			return store.QueueMatchSettlement(ctx, incoming.ID, settlementChanged(previous, incoming))
 		}
