@@ -267,3 +267,52 @@ func TestFullMatchSyncTimeoutGivesHotEventsOneRun(t *testing.T) {
 		t.Fatalf("expected the full sweep to remain due: full=%v, events=%v", full, next)
 	}
 }
+
+type cancelOnMatchWriteCatalog struct {
+	*liveCatalog
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnMatchWriteCatalog) SaveMatch(ctx context.Context, match competition.Match) (competition.Match, error) {
+	c.cancel()
+	return c.fakeSyncCatalog.SaveMatch(ctx, match)
+}
+
+func TestInterruptedMatchSyncKeepsFailedEventsForNextPass(t *testing.T) {
+	now := time.Now()
+	applyFailed, fetchFailed, healthy := topTierEvent("Write failed"), topTierEvent("Fetch failed"), topTierEvent("Healthy")
+	events := []competition.Event{applyFailed, fetchFailed, healthy}
+	base := newFakeSyncCatalog()
+	var ids []common.EventID
+	var scheduled []competition.Match
+	for _, event := range events {
+		base.events[event.ID] = event
+		ids = append(ids, event.ID)
+		scheduled = append(scheduled, scheduledMatch(event.ID, now.Add(72*time.Hour)))
+	}
+	match := competition.Match{ID: common.NewMatchID(), EventID: applyFailed.ID}
+	base.failSaveMatchFor = &match.ID
+	provider := &fixedProvider{
+		name: "PANDASCORE", matches: []competition.Match{match, {ID: common.NewMatchID(), EventID: healthy.ID}},
+		matchErr: &competition.PartialMatchFetchError{
+			FailedEventIDs: []common.EventID{fetchFailed.ID},
+			Cause:          context.DeadlineExceeded,
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	syncer := newTestSync(t, provider, base, &fakeSyncSubs{activeEvents: ids}, &fakeSyncChats{}, &fakeSyncOutbox{})
+	syncer.Catalog = &cancelOnMatchWriteCatalog{liveCatalog: &liveCatalog{fakeSyncCatalog: base, unstarted: scheduled}, cancel: cancel}
+	syncer.Clock = common.FixedClock(now)
+	syncer.MatchSyncColdInterval = time.Hour
+	syncer.SynchronizeMatches(ctx)
+	if !syncer.lastFullMatchSync.IsZero() {
+		t.Fatal("interrupted sweep must stay due")
+	}
+
+	syncer.fullMatchSyncTimedOut = true
+	selected, full := syncer.selectEventsToSync(context.Background(), events)
+	if full || len(selected) != 2 || selected[0].ID != applyFailed.ID || selected[1].ID != fetchFailed.ID {
+		t.Fatalf("expected both failed tournaments on the next focused pass: full=%v, events=%v", full, selected)
+	}
+}

@@ -210,10 +210,10 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		applyDuration := time.Since(applyStarted)
 		s.Metrics.RecordBusiness("match_snapshot_apply", matchSyncStageResult(processErr, processErr == nil && report.failed > 0), applyDuration, report.processed)
 		if processErr != nil {
-			return fmt.Errorf("apply match snapshot: %d of %d matches processed (fetch %s, apply %s): %w",
-				report.processed, len(loaded), fetchDuration.Round(time.Millisecond), applyDuration.Round(time.Millisecond), processErr)
+			return s.recordMatchApplyFailure(report, incomplete, len(loaded), fetchDuration, applyDuration, processErr)
 		}
 		if clearErr := s.clearCompleteMatchSnapshots(ctx, activeEvents, incomplete, report); clearErr != nil {
+			s.keepMatchSyncRetries(report.retries, incomplete)
 			return errors.Join(err, clearErr)
 		}
 		// One combined operator ping for however many team-match requests
@@ -336,14 +336,19 @@ func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, mat
 	}
 }
 
+func (s *CompetitionSynchronization) recordMatchApplyFailure(report matchSyncReport, incomplete []common.EventID, loaded int, fetchDuration, applyDuration time.Duration, err error) error {
+	// A sweep with no fetched matches still yields to the hot pass.
+	if loaded > 0 {
+		s.keepMatchSyncRetries(report.retries, incomplete)
+	}
+	return fmt.Errorf("apply match snapshot: %d of %d matches processed (fetch %s, apply %s): %w",
+		report.processed, loaded, fetchDuration.Round(time.Millisecond), applyDuration.Round(time.Millisecond), err)
+}
+
 func (s *CompetitionSynchronization) recordMatchSyncProgress(observedAt time.Time, fullSweep bool, report *matchSyncReport, err error) bool {
 	partial, canRetryEvents := errors.AsType[*competition.PartialMatchFetchError](err)
 	if err != nil && !canRetryEvents {
-		if s.matchSyncRetries == nil {
-			s.matchSyncRetries = report.retries
-		} else {
-			maps.Copy(s.matchSyncRetries, report.retries)
-		}
+		s.keepMatchSyncRetries(report.retries, nil)
 		return false
 	}
 	if canRetryEvents {
@@ -356,6 +361,16 @@ func (s *CompetitionSynchronization) recordMatchSyncProgress(observedAt time.Tim
 		s.lastFullMatchSync = observedAt
 	}
 	return true
+}
+
+func (s *CompetitionSynchronization) keepMatchSyncRetries(retries map[common.EventID]struct{}, incomplete []common.EventID) {
+	if s.matchSyncRetries == nil && (len(retries) > 0 || len(incomplete) > 0) {
+		s.matchSyncRetries = make(map[common.EventID]struct{}, len(retries)+len(incomplete))
+	}
+	maps.Copy(s.matchSyncRetries, retries)
+	for _, id := range incomplete {
+		s.matchSyncRetries[id] = struct{}{}
+	}
 }
 
 func (s *CompetitionSynchronization) loadSyncEvents(ctx context.Context, ids []common.EventID) ([]competition.Event, error) {
