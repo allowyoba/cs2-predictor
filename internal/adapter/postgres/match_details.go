@@ -56,7 +56,7 @@ func (r *CompetitionRepository) saveStreams(ctx context.Context, m competition.M
 	return err
 }
 
-func (r *CompetitionRepository) saveMatchTeams(ctx context.Context, m competition.Match) error {
+func (r *CompetitionRepository) saveMatchTeams(ctx context.Context, m competition.Match) (bool, error) {
 	ids := []uuid.UUID{}
 	positions := []int32{}
 	for i, team := range []*competition.Team{m.FirstTeam, m.SecondTeam} {
@@ -67,11 +67,12 @@ func (r *CompetitionRepository) saveMatchTeams(ctx context.Context, m competitio
 	}
 	ex := executor(ctx, r.pool)
 	// Delete changed pairs first so a reversed team order cannot violate the team key.
-	if _, err := ex.Exec(ctx, `DELETE FROM match_team t WHERE match_id=$1 AND NOT EXISTS(
- SELECT 1 FROM unnest($2::integer[],$3::uuid[]) AS n(position,team_id) WHERE n.position=t.position AND n.team_id=t.team_id)`, m.ID.Value, positions, ids); err != nil {
-		return err
+	removed, err := ex.Exec(ctx, `DELETE FROM match_team t WHERE match_id=$1 AND NOT EXISTS(
+ SELECT 1 FROM unnest($2::integer[],$3::uuid[]) AS n(position,team_id) WHERE n.position=t.position AND n.team_id=t.team_id)`, m.ID.Value, positions, ids)
+	if err != nil {
+		return false, err
 	}
-	_, err := ex.Exec(ctx, `INSERT INTO match_team(match_id,position,team_id)
+	added, err := ex.Exec(ctx, `INSERT INTO match_team(match_id,position,team_id)
  SELECT $1,position,team_id FROM unnest($2::integer[],$3::uuid[]) AS n(position,team_id) ON CONFLICT(match_id,position) DO NOTHING`, m.ID.Value, positions, ids)
-	return err
+	return removed.RowsAffected() > 0 || added.RowsAffected() > 0, err
 }
