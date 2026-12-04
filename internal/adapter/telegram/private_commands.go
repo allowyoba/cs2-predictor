@@ -42,6 +42,8 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 		return h.startLanding(ctx, sendTarget(chatID, nil), userID, locale)
 	case strings.HasPrefix(text, "/stats"):
 		return h.privateResultsMenu(ctx, sendTarget(chatID, nil), userID, locale)
+	case text == "/admin":
+		return h.adminHub(ctx, sendTarget(chatID, nil), userID, locale)
 	case text == "/settings":
 		return h.privateSettingsMenu(ctx, sendTarget(chatID, nil), userID, locale)
 	case strings.HasPrefix(text, "/bets"):

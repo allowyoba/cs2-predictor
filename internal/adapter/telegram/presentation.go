@@ -42,6 +42,8 @@ func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale c
 	switch {
 	case action.TopicID != nil:
 		err = h.menuTopic(ctx, userID, action)
+	case action.Callback == "hub:admin":
+		err = h.adminHub(ctx, target, userID, locale)
 	case action.Callback != "":
 		cb := CallbackQuery{ID: "miniapp", From: user, Message: &Message{MessageID: -1, Chat: Chat{ID: userID.Value, Type: "private"}}, Data: &action.Callback}
 		err = h.handlePrivateCallback(ctx, &cb)

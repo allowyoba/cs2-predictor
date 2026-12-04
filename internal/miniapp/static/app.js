@@ -18,9 +18,6 @@
     try {
       tg.ready();
       tg.expand();
-      tg.setHeaderColor?.('#131414');
-      tg.setBackgroundColor?.('#131414');
-      tg.setBottomBarColor?.('#181A18');
     } catch (_) {
       // An older Telegram client lacks these; the page still works.
     }
@@ -2098,6 +2095,9 @@
       case 'history': void loadHistory(); break;
       case 'results': void loadResults(); break;
       case 'achievements': void loadChats(); void loadYearAwards(); void renderYearElection(); break;
+      case 'profile': void loadAdminEntry(); break;
+      case 'admin': void loadMenu({}, 'admin'); void loadSettings(); break;
+      case 'admin-settings': void loadSettings(); break;
       case 'menu':
         if (!document.querySelector('#menuSurface').childNodes.length) void loadMenu();
         break;
@@ -2308,6 +2308,7 @@
   }
 
   const settingDrafts = new Map();
+  const expandedSettings = new Map();
 
   function rememberSettingsUI() {
     const fields = [...document.querySelectorAll('[data-setting-key]')];
@@ -2315,9 +2316,11 @@
       if (field.value !== field.defaultValue) settingDrafts.set(field.dataset.settingKey, field.value);
       else settingDrafts.delete(field.dataset.settingKey);
     }
+    for (const section of document.querySelectorAll('[data-settings-section]')) {
+      expandedSettings.set(section.dataset.settingsSection, section.open);
+    }
     return {
       drafts: [...settingDrafts].map(([key, value]) => ({ key, value })),
-      expanded: new Map([...document.querySelectorAll('[data-settings-section]')].map((section) => [section.dataset.settingsSection, section.open])),
       focus: document.activeElement?.dataset.settingKey,
       control: document.activeElement?.dataset.settingsControl,
       selection: [document.activeElement?.selectionStart, document.activeElement?.selectionEnd],
@@ -2334,7 +2337,7 @@
       else if (field.value !== draft.value) { field.value = draft.value; field.dispatchEvent(new Event('input')); }
     }
     for (const section of document.querySelectorAll('[data-settings-section]')) {
-      if (state.expanded.has(section.dataset.settingsSection)) section.open = state.expanded.get(section.dataset.settingsSection);
+      if (expandedSettings.has(section.dataset.settingsSection)) section.open = expandedSettings.get(section.dataset.settingsSection);
     }
     for (const owner of [document.querySelector('#personalSettings'), ...document.querySelectorAll('#chatSettings .settings-card')]) {
       if (!owner) continue;
@@ -2418,7 +2421,7 @@
     else window.open(href, '_blank', 'noopener,noreferrer');
   }
 
-  function menuMessage(message) {
+  function menuMessage(message, surface) {
     const card = el('article', 'settings-card menu-card');
     if (message.rich_message?.blocks) for (const block of message.rich_message.blocks) card.append(richMenuBlock(block));
     else if (message.text) card.append(safeMenuText(message.text));
@@ -2436,7 +2439,7 @@
         const button = el('button', 'menu-action', item.text); button.disabled = !!item.disabled;
         if (item.callback_data) button.dataset.menuAction = item.callback_data;
         if (['danger', 'success', 'primary'].includes(item.style)) button.dataset.style = item.style;
-        if (item.callback_data) button.addEventListener('click', () => { void loadMenu({ callback: item.callback_data }); });
+        if (item.callback_data) button.addEventListener('click', () => { void loadMenu({ callback: item.callback_data }, surface); });
         else if (item.url || item.web_app?.url) button.addEventListener('click', () => openMenuLink(item.url || item.web_app.url));
         else button.disabled = true;
         row.append(button);
@@ -2447,7 +2450,7 @@
       const form = el('form', 'menu-input-form'); const input = el('input'); input.required = true;
       const topic = !!message.topic_binding;
       const label = el('label', null, t(topic ? 'ui.prediction_topic' : 'ui.form_response'));
-      input.id = topic ? 'menu-topic-input' : 'menu-reply-input'; label.htmlFor = input.id;
+      input.id = surface + (topic ? '-topic-input' : '-reply-input'); label.htmlFor = input.id;
       if (topic) { input.type = 'number'; input.min = '0'; input.step = '1'; input.inputMode = 'numeric'; }
       else input.maxLength = 4000;
       const send = el('button', 'menu-action', t(topic ? 'ui.save' : 'ui.menu_send')); send.type = 'submit';
@@ -2457,7 +2460,7 @@
         if (topic && !Number.isSafeInteger(Number(input.value))) { input.setCustomValidity(t('ui.topic_invalid')); input.reportValidity(); return; }
         void loadMenu(topic
           ? { chat_id: message.chat_context, event_id: message.topic_event_id, topic_id: Number(input.value) }
-          : { text: input.value, prompt: message.text || '', chat_id: message.chat_context });
+          : { text: input.value, prompt: message.text || '', chat_id: message.chat_context }, surface);
       });
       input.addEventListener('input', () => input.setCustomValidity(''));
       card.append(form);
@@ -2465,28 +2468,46 @@
     return card;
   }
 
-  let menuBusy = false;
-  async function loadMenu(action = {}) {
-    const root = document.querySelector('#menuSurface'); if (!root || menuBusy) return;
-    const notice = document.querySelector('#menuStatus');
-    menuBusy = true; root.setAttribute('aria-busy', 'true');
+  const menuBusy = new Set();
+
+  async function loadAdminEntry() {
+    const entry = document.querySelector('#adminOpen');
+    try {
+      const view = await fetchJSON('/api/miniapp/v1/me/admin', { signed: true, requestKey: 'admin-entry' });
+      entry.hidden = !view.messages?.length;
+    } catch (error) {
+      if (!(error instanceof ForbiddenError || error instanceof UnauthenticatedError)) return;
+      entry.hidden = true;
+    }
+  }
+
+  async function loadMenu(action = {}, surface = 'menu') {
+    const isAdmin = surface === 'admin';
+    const root = document.querySelector(isAdmin ? '#adminSurface' : '#menuSurface');
+    if (!root || menuBusy.has(surface)) return;
+    const notice = document.querySelector(isAdmin ? '#adminStatus' : '#menuStatus');
+    const home = document.querySelector(isAdmin ? '#adminHome' : '#menuHome');
+    menuBusy.add(surface); root.setAttribute('aria-busy', 'true');
     notice.classList.remove('is-error'); notice.textContent = t('ui.loading_menu'); notice.hidden = false;
     const focusedControl = document.activeElement; const focusAction = focusedControl?.dataset.menuAction;
-    const controls = [document.querySelector('#menuHome'), ...root.querySelectorAll('button, input')].filter(Boolean);
+    const controls = [home, ...root.querySelectorAll('button, input')].filter(Boolean);
     const disabled = controls.map((control) => control.disabled);
     controls.forEach((control) => { control.disabled = true; });
     const previousHeading = root.querySelector('.menu-copy')?.textContent;
     try {
-      const view = await fetchJSON('/api/miniapp/v1/me/menu', { signed: true, method: 'POST', body: action });
+      const adminHome = isAdmin && !Object.keys(action).length;
+      const view = adminHome
+        ? await fetchJSON('/api/miniapp/v1/me/admin', { signed: true })
+        : await fetchJSON('/api/miniapp/v1/me/menu', { signed: true, method: 'POST', body: action });
       const cards = [], messages = [];
       for (const message of view.messages || []) {
         if (message.callback_query_id) { if (message.text) messages.push(message.text); continue; }
-        const card = menuMessage(message); if (card.childNodes.length) cards.push(card);
+        const card = menuMessage(message, surface); if (card.childNodes.length) cards.push(card);
       }
       if (cards.length) { root.replaceChildren(...cards); requestAnimationFrame(updateTableHints); }
-      else if (!root.childNodes.length) root.replaceChildren(emptyLine(t('ui.menu_empty')));
+      else if (adminHome || !root.childNodes.length) root.replaceChildren(emptyLine(t(adminHome ? 'ui.admin_empty' : 'ui.menu_empty')));
       notice.textContent = messages.join('\n'); notice.hidden = !messages.length;
-      if (cards.length && activeScreen() === 'menu') {
+      if (cards.length && activeScreen() === surface) {
         const input = root.querySelector('input');
         if (previousHeading !== root.querySelector('.menu-copy')?.textContent) {
           window.scrollTo({ top: 0, behavior: 'auto' });
@@ -2496,12 +2517,12 @@
     } catch (error) {
       const message = error instanceof RequestError && error.status < 500 || error instanceof ForbiddenError || error instanceof UnauthenticatedError ? describeFailure(error, t('ui.menu_title')) : t('ui.menu_failed');
       notice.classList.add('is-error'); notice.replaceChildren(document.createTextNode(message));
-      const retry = el('button', 'text-action', t('ui.menu_home'));
-      retry.addEventListener('click', () => { void loadMenu(); }); notice.append(retry); notice.hidden = false;
+      const retry = el('button', 'text-action', t(isAdmin ? 'ui.admin_home' : 'ui.menu_home'));
+      retry.addEventListener('click', () => { void loadMenu({}, surface); }); notice.append(retry); notice.hidden = false;
     } finally {
-      menuBusy = false; root.removeAttribute('aria-busy');
+      menuBusy.delete(surface); root.removeAttribute('aria-busy');
       controls.forEach((control, i) => { if (control.isConnected) control.disabled = disabled[i]; });
-      if (document.activeElement === document.body && activeScreen() === 'menu') {
+      if (document.activeElement === document.body && activeScreen() === surface) {
         const focus = focusedControl?.isConnected ? focusedControl : [...root.querySelectorAll('[data-menu-action]')].find((button) => button.dataset.menuAction === focusAction);
         if (focus && !focus.disabled) focus.focus({ preventScroll: true });
       }
@@ -2543,15 +2564,17 @@
   const GAME_TOGGLE_LABELS = { CS2: 'CS2', DOTA2: 'Dota 2' };
 
   let settings = null;
+  let adminChatID = null;
+  let adminChatRevision = 0;
 
   async function loadSettings() {
     const revision = (loadVersions.get('settings') || 0) + 1; loadVersions.set('settings', revision);
-    const root = document.querySelector('#personalSettings');
+    const root = document.querySelector(activeScreen() === 'admin-settings' ? '#chatSettings' : '#personalSettings');
     if (!root) return;
     try {
       await settingsWrite.catch(() => {});
       if (revision !== loadVersions.get('settings')) return;
-      const latest = await fetchJSON('/api/miniapp/v1/me/settings', { signed: true, requestKey: 'settings' });
+      const latest = await fetchJSON('/api/miniapp/v1/me/settings?view=summary', { signed: true, requestKey: 'settings' });
       if (revision !== loadVersions.get('settings')) return;
       settings = latest; renderSettings(settings);
     } catch (error) {
@@ -2562,7 +2585,7 @@
     }
   }
 
-  function renderSettings(data) {
+  function renderSettings(data, { refreshGroups = true } = {}) {
     const remembered = rememberSettingsUI();
     try {
       const personal = document.querySelector('#personalSettings');
@@ -2580,37 +2603,58 @@
         );
       }
 
-      const block = document.querySelector('#chatSettingsBlock');
-      const chats = document.querySelector('#chatSettings');
-      const heading = document.querySelector('#chatSettingsHeading');
-      if (!block || !chats) return;
-      // Nothing to manage isn't an empty section: it is a section that does
-      // not belong on this person's screen at all.
-      if (!data.chats.length) {
-        block.hidden = true;
-        return;
-      }
-      block.hidden = false;
+      if (refreshGroups) renderAdminChatPicker(data.chats || []);
+    } finally { restoreSettingsUI(remembered); updateContextFilters(); }
+  }
 
-      // The bar at the top narrows this screen too. Somebody who has picked
-      // one chat is looking at that chat everywhere else in the app, and a
-      // settings list that keeps showing all four is the one place where a
-      // tap lands somewhere other than where they are looking.
-      const shown = scope.chat === null ? data.chats : data.chats.filter((c) => c.id === scope.chat);
-      if (heading) {
-        heading.textContent = scope.chat === null
-          ? t('ui.chats_you_manage')
-          : t('ui.selected_chat');
-      }
+  function renderAdminChatPicker(chats) {
+    const picker = document.querySelector('#adminChatPicker');
+    const select = document.querySelector('#adminChat');
+    const root = document.querySelector('#chatSettings');
+    document.querySelector('#adminSettingsOpen').hidden = !chats.length;
+    picker.hidden = !chats.length;
+    const chat = chats.find((item) => String(item.id) === adminChatID) || (adminChatID === null && chats.length === 1 ? chats[0] : null);
+    adminChatID = chat ? String(chat.id) : null;
+    const placeholder = el('option', null, t('ui.admin_select_group'));
+    placeholder.value = '';
+    placeholder.disabled = true;
+    select.replaceChildren(placeholder, ...chats.map((item) => {
+      const option = el('option', null, item.title || String(item.id));
+      option.value = String(item.id);
+      return option;
+    }));
+    select.value = adminChatID || '';
+    if (!chat) {
+      rememberSettingsUI();
+      ++adminChatRevision;
+      cancelRequest('admin-chat-settings');
+      root.removeAttribute('aria-busy');
+      root.replaceChildren(emptyLine(t(chats.length ? 'ui.admin_select_group' : 'ui.admin_empty')));
+    }
+    else if (activeScreen() === 'admin-settings') void loadAdminChatSettings();
+  }
 
-      // Picked a chat they play in but don't manage: say so, rather than
-      // showing an empty block that reads as a loading failure.
-      if (shown.length === 0) {
-        chats.replaceChildren(emptyLine(t('ui.you_can_t_manage_settings_in_this_chat_clear_the_filter_above_to_see_the')));
-        return;
-      }
-      chats.replaceChildren(...shown.map(chatSettingsCard));
-      } finally { restoreSettingsUI(remembered); updateContextFilters(); }
+  async function loadAdminChatSettings() {
+    const chatID = adminChatID;
+    if (chatID === null) return;
+    const root = document.querySelector('#chatSettings');
+    const revision = ++adminChatRevision;
+    rememberSettingsUI();
+    root.setAttribute('aria-busy', 'true');
+    root.replaceChildren(emptyLine(t('ui.loading_menu')));
+    try {
+      const chat = await fetchJSON(`/api/miniapp/v1/chats/${encodeURIComponent(chatID)}/settings`, {
+        signed: true, requestKey: 'admin-chat-settings',
+      });
+      if (revision !== adminChatRevision) return;
+      const remembered = rememberSettingsUI();
+      root.replaceChildren(chatSettingsCard(chat));
+      restoreSettingsUI(remembered);
+    } catch (error) {
+      if (revision === adminChatRevision) root.replaceChildren(failedLine(describeFailure(error, t('ui.chat_settings')), loadAdminChatSettings));
+    } finally {
+      if (revision === adminChatRevision) root.removeAttribute('aria-busy');
+    }
   }
 
   const PREFERENCE_LABELS = {
@@ -2721,7 +2765,7 @@
     card.dataset.owner = 'chat-' + chat.id;
     card.append(el('h3', null, chat.title || t('ui.untitled')), el('p', 'field-hint', t('ui.settings_scope_hint')));
     const manage = el('button', 'wide-link', t('ui.menu_group'));
-    manage.addEventListener('click', () => { void loadMenu({ callback: 'manage:open:' + Number(chat.id).toString(36) }); showScreen('menu', { deeper: true }); });
+    manage.addEventListener('click', () => { void loadMenu({ callback: 'manage:open:' + Number(chat.id).toString(36) }, 'admin'); showScreen('admin', { deeper: true }); });
     card.append(manage);
     const patch = (body) => patchChat(chat.id, body);
     const language = choiceRow(t('ui.language'), chat.locale === 'EN' ? 'English' : t('ui.russian'), () => patch({ locale: chat.locale === 'EN' ? 'RU' : 'EN' }));
@@ -2782,12 +2826,12 @@
       [...(grouped.get(category) || []), ...extra, el('p', 'field-hint', t(PREFERENCE_HINTS[category]))], chat.id + ':' + category, false);
     const presetKeys={minimal:'ui.preset_minimal',basic:'ui.preset_basic',all:'ui.preset_all',custom:'ui.preset_custom'};
     const presets = el('button', 'wide-link', t('ui.notification_presets')+' · '+t(presetKeys[chat.notify_preset] || presetKeys.custom));
-    presets.addEventListener('click', () => { void loadMenu({chat_id:Number(chat.id), callback:'settings:presets'}); showScreen('menu', {deeper:true}); });
+    presets.addEventListener('click', () => { void loadMenu({chat_id:Number(chat.id), callback:'settings:presets'}, 'admin'); showScreen('admin', {deeper:true}); });
     const yearPreview = el('div');
     const yearButton = el('button', 'wide-link', t('ui.year_preview'));
     yearButton.addEventListener('click', () => {
-      void loadMenu({chat_id: Number(chat.id), callback: 'settings:year:'});
-      showScreen('menu', {deeper: true});
+      void loadMenu({chat_id: Number(chat.id), callback: 'settings:year:'}, 'admin');
+      showScreen('admin', {deeper: true});
     });
     yearPreview.append(yearButton, el('p', 'field-hint', t('ui.year_hint')));
     const advanced = [topic];
@@ -2876,8 +2920,10 @@
   }
 
   function restoreSettingControl(key) {
-    if (!key || document.activeElement !== document.body || activeScreen() !== 'settings') return;
-    [...document.querySelectorAll('[data-settings-control]')].find((control) => control.dataset.settingsControl === key)?.focus({ preventScroll: true });
+    if (!key || document.activeElement !== document.body) return;
+    const screen = document.querySelector('.screen.is-active');
+    if (!['settings', 'admin-settings'].includes(screen?.dataset.screen)) return;
+    [...screen.querySelectorAll('[data-settings-control]')].find((control) => control.dataset.settingsControl === key)?.focus({ preventScroll: true });
   }
 
   function saveFailureText(error) {
@@ -2887,7 +2933,7 @@
   }
 
   function settingsSaveError(container, error) {
-    if (!container) return;
+    if (!container?.isConnected) return;
     let notice = container.querySelector('.settings-error');
     if (!notice) { notice = el('p', 'settings-error'); notice.setAttribute('role', 'alert'); container.append(notice); }
     notice.textContent = saveFailureText(error);
@@ -2902,8 +2948,10 @@
   function patchPersonal(body) {
     return queueSettingsWrite(async () => {
       loadVersions.set('settings', (loadVersions.get('settings') || 0) + 1);
-      settings = await fetchJSON('/api/miniapp/v1/me/settings', { signed: true, method: 'PATCH', body });
-      i18n.setLocale(settings.personal.locale); renderSettings(settings);
+      const personal = await fetchJSON('/api/miniapp/v1/me/settings?view=personal', { signed: true, method: 'PATCH', body });
+      settings = { ...settings, personal };
+      i18n.setLocale(personal.locale);
+      renderSettings(settings, { refreshGroups: false });
       if (body.locale) await refresh();
     });
   }
@@ -2911,8 +2959,28 @@
   function patchChat(chatID, body) {
     return queueSettingsWrite(async () => {
       loadVersions.set('settings', (loadVersions.get('settings') || 0) + 1);
-      const updated = await fetchJSON(`/api/miniapp/v1/chats/${chatID}/settings`, { signed: true, method: 'PATCH', body });
-      settings.chats = settings.chats.map((c) => (c.id === chatID ? updated : c)); renderSettings(settings);
+      const root = document.querySelector('#chatSettings');
+      try {
+        const updated = await fetchJSON(`/api/miniapp/v1/chats/${chatID}/settings`, { signed: true, method: 'PATCH', body });
+        if (String(chatID) !== adminChatID) return;
+        ++adminChatRevision;
+        cancelRequest('admin-chat-settings');
+        root.removeAttribute('aria-busy');
+        const remembered = rememberSettingsUI();
+        root.replaceChildren(chatSettingsCard(updated));
+        restoreSettingsUI(remembered);
+      } catch (error) {
+        const unavailable = error instanceof ForbiddenError || error instanceof UnauthenticatedError ||
+          error instanceof RequestError && error.status === 404;
+        if (unavailable && String(chatID) === adminChatID) {
+          rememberSettingsUI();
+          ++adminChatRevision;
+          cancelRequest('admin-chat-settings');
+          root.removeAttribute('aria-busy');
+          root.replaceChildren(failedLine(describeFailure(error, t('ui.chat_settings')), loadAdminChatSettings));
+        }
+        throw error;
+      }
     });
   }
 
@@ -2922,7 +2990,7 @@
   const navButtons = [...document.querySelectorAll('.bottom-nav button')];
   const screenStack = [];
   const screenScroll = new Map();
-  const parentTab = { schedule: 'dashboard', playoffs: 'results', history: 'results', achievements: 'profile', settings: 'profile', help: 'profile' };
+  const parentTab = { schedule: 'dashboard', playoffs: 'results', history: 'results', achievements: 'profile', settings: 'profile', admin: 'profile', 'admin-settings': 'profile', help: 'profile' };
 
   function activeScreen() { return screens.find((screen) => screen.classList.contains('is-active'))?.dataset.screen || 'dashboard'; }
 
@@ -2938,7 +3006,7 @@
     const hasChat = !document.querySelector('#chatRailRow')?.hidden;
     const hasGame = !document.querySelector('#gameRailRow')?.hidden;
     const scoped = ['dashboard', 'analytics', 'schedule', 'results', 'playoffs', 'history', 'achievements', 'profile'].includes(current);
-    wrap.hidden = document.querySelector('main').hidden || !(scoped && (hasChat || hasGame) || current === 'settings' && hasChat && settings?.chats.length);
+    wrap.hidden = document.querySelector('main').hidden || !(scoped && (hasChat || hasGame));
   }
 
   function showScreen(name, { deeper = false, back = false } = {}) {
@@ -3033,8 +3101,35 @@
 
   // --- boot -----------------------------------------------------------
 
+  const systemTheme = window.matchMedia('(prefers-color-scheme: light)');
+  const themePicker = document.querySelector('#themePicker');
+  const themeStorageKey = 'predictor.theme';
+  try {
+    themePicker.value = localStorage.getItem(themeStorageKey) || 'auto';
+  } catch (_) {
+    // The preference remains usable for this session when storage is disabled.
+  }
+  if (!themePicker.value) themePicker.value = 'auto';
+
   function syncTheme() {
-    document.documentElement.dataset.telegramScheme = tg?.colorScheme || 'dark';
+    const preference = themePicker.value;
+    const scheme = preference === 'auto' ? tg?.colorScheme || (systemTheme.matches ? 'light' : 'dark') : preference;
+    const root = document.documentElement;
+    root.dataset.telegramScheme = scheme;
+
+    const palette = getComputedStyle(root);
+    document.querySelector('meta[name="theme-color"]').content = palette.getPropertyValue('--bg').trim();
+    for (const [method, token] of [
+      ['setHeaderColor', '--bg'],
+      ['setBackgroundColor', '--bg'],
+      ['setBottomBarColor', '--bg-elev'],
+    ]) {
+      try {
+        tg?.[method]?.(palette.getPropertyValue(token).trim());
+      } catch (_) {
+        // Telegram clients support these methods independently.
+      }
+    }
   }
 
   function init() {
@@ -3043,7 +3138,21 @@
     document.querySelector('#appBack').addEventListener('click', goBack);
     document.querySelector('#feedbackOpen').addEventListener('click', () => { void loadMenu({ callback: 'idea:menu' }); showScreen('menu', { deeper: true }); });
     document.querySelector('#oddsContestsOpen').addEventListener('click', () => { void loadMenu({callback:'odds:mine'}); });
+    document.querySelector('#adminChat').addEventListener('change', (event) => {
+      adminChatID = event.target.value || null;
+      void loadAdminChatSettings();
+    });
+    document.querySelector('#adminHome').addEventListener('click', () => { void loadMenu({}, 'admin'); });
     document.querySelector('#menuHome').addEventListener('click', () => { void loadMenu(); });
+    themePicker.addEventListener('change', () => {
+      try {
+        localStorage.setItem(themeStorageKey, themePicker.value);
+      } catch (_) {
+        // The current selection still applies.
+      }
+      syncTheme();
+    });
+    systemTheme.addEventListener?.('change', syncTheme);
     syncTheme();
     try {
       tg?.onEvent?.('themeChanged', syncTheme);

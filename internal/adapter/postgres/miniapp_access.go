@@ -69,11 +69,26 @@ func (r *ChatRepository) DecideMiniAppAccess(ctx context.Context, userID common.
 	return err
 }
 
-func (r *ChatRepository) PendingMiniAppRequests(ctx context.Context, limit int) ([]chat.MiniAppAccess, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT user_id, status, requested_at, decided_at, decided_by
-		   FROM miniapp_access WHERE status = $1
-		  ORDER BY requested_at ASC LIMIT $2`, string(chat.MiniAppPending), limit)
+func (r *ChatRepository) DecidePendingMiniAppAccess(ctx context.Context, userID common.UserID,
+	status chat.MiniAppStatus, decidedBy common.UserID, at time.Time) (bool, error) {
+	if err := r.ensureUser(ctx, decidedBy); err != nil {
+		return false, err
+	}
+	tag, err := executor(ctx, r.pool).Exec(ctx, `
+		UPDATE miniapp_access SET status=$2, decided_by=$3, decided_at=$4
+		WHERE user_id=$1 AND status=$5`, userID.Value, string(status), decidedBy.Value, at, string(chat.MiniAppPending))
+	return tag.RowsAffected() == 1, err
+}
+
+func (r *ChatRepository) PendingMiniAppRequests(ctx context.Context, after *chat.MiniAppRequestCursor, limit int) ([]chat.MiniAppAccess, error) {
+	query := `SELECT user_id, status, requested_at, decided_at, decided_by
+		   FROM miniapp_access WHERE status = 'PENDING'`
+	args := []any{limit}
+	if after != nil {
+		query += ` AND (requested_at, user_id) > ($2, $3)`
+		args = append(args, after.RequestedAt, after.UserID.Value)
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, query+` ORDER BY requested_at, user_id LIMIT $1`, args...)
 	if err != nil {
 		return nil, err
 	}

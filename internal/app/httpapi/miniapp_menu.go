@@ -46,3 +46,23 @@ func menuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {
 		writeJSON(w, body)
 	})
 }
+
+// adminMenuHandler serves the administration landing without running a user action.
+func adminMenuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {
+	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
+		if menu == nil {
+			http.Error(w, "menu unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		view, err := menu.Menu(r.Context(), user.ID, user.Locale, common.MenuAction{Callback: "hub:admin"})
+		if errors.Is(err, chat.ErrAccessDenied) {
+			writeJSON(w, common.MenuView{Messages: []json.RawMessage{}})
+			return
+		}
+		if err != nil {
+			miniAppError(w, deps.Log, "administration unavailable", err)
+			return
+		}
+		writeJSON(w, view)
+	})
+}

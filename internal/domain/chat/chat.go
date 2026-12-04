@@ -25,6 +25,11 @@ const (
 // Settings mirrors ChatSettings: locale defaults to RU, timezone defaults to
 // "Europe/Moscow" (not UTC) — that default drives leaderboard period
 // bucketing whenever a chat hasn't set its own timezone.
+type ManagedChatSummary struct {
+	ChatID common.ChatID
+	Title  string
+}
+
 type Settings struct {
 	ChatID                common.ChatID
 	Title                 string
@@ -260,6 +265,8 @@ type Repository interface {
 	// re-verify live via AuthorizationService before acting on a choice.
 	RecordManaged(ctx context.Context, chatID common.ChatID, userID common.UserID) error
 	ManagedChats(ctx context.Context, userID common.UserID) ([]Settings, error)
+	HasManagedChat(ctx context.Context, userID common.UserID) (bool, error)
+	ManagedChatSummaries(ctx context.Context, userID common.UserID) ([]ManagedChatSummary, error)
 
 	// The DM session is the fallback "which chat am I managing" for DM text
 	// commands. Button-driven actions carry their chat in the callback data
