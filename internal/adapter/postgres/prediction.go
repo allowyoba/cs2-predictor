@@ -107,6 +107,18 @@ func (r *PredictionRepository) FindByMatchAndChat(ctx context.Context, matchID c
 // merges them in Go: two round trips total regardless of how many polls
 // match. This runs on the hottest scheduled path in the app (OpenPollsDue,
 // every few seconds), so the query count matters.
+func (r *PredictionRepository) PublishedPollsForChat(ctx context.Context, matchIDs []common.MatchID, chatID common.ChatID) ([]prediction.Poll, error) {
+	if len(matchIDs) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, len(matchIDs))
+	for i, id := range matchIDs {
+		ids[i] = id.Value
+	}
+	return r.queryPolls(ctx, ` WHERE match_id=ANY($1) AND chat_id=$2
+		AND telegram_message_id IS NOT NULL AND status<>'CANCELLED'`, ids, chatID.Value)
+}
+
 func (r *PredictionRepository) queryPolls(ctx context.Context, query string, args ...any) ([]prediction.Poll, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, pollSelect+query, args...)
 	if err != nil {

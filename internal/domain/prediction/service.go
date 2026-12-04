@@ -575,6 +575,32 @@ func (s *Service) PublishedPoll(ctx context.Context, matchID common.MatchID, cha
 	return poll, nil
 }
 
+func (s *Service) PublishedPolls(ctx context.Context, matchIDs []common.MatchID, chatID common.ChatID) (map[common.MatchID]Poll, error) {
+	out := make(map[common.MatchID]Poll, len(matchIDs))
+	if repo, ok := s.repo.(interface {
+		PublishedPollsForChat(context.Context, []common.MatchID, common.ChatID) ([]Poll, error)
+	}); ok {
+		polls, err := repo.PublishedPollsForChat(ctx, matchIDs, chatID)
+		if err != nil {
+			return nil, err
+		}
+		for _, poll := range polls {
+			out[poll.MatchID] = poll
+		}
+		return out, nil
+	}
+	for _, id := range matchIDs {
+		poll, err := s.PublishedPoll(ctx, id, chatID)
+		if err != nil {
+			return nil, err
+		}
+		if poll != nil {
+			out[id] = *poll
+		}
+	}
+	return out, nil
+}
+
 // ObserveClosed records Telegram's own closure before the periodic sweep.
 func (s *Service) ObserveClosed(ctx context.Context, telegramPollID string) error {
 	poll, err := s.repo.FindByTelegramPollID(ctx, telegramPollID)
