@@ -18,6 +18,7 @@ try {
   let accessRequests = 0;
   let accessStatus = 'NONE';
   let autoSubscribe = true;
+  let calendarOversize = false;
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => { window.Telegram = { WebApp: { initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark' } }; });
   await page.route('https://telegram.org/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
@@ -94,9 +95,10 @@ try {
     }
     if (routePath.endsWith('/schedule/ics')) {
       if (!url.searchParams.has('chat')) return;
+      if (calendarOversize) return route.fulfill({ status: 422 });
       return route.fulfill({contentType:'text/calendar', body:'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'});
     }
-    if (routePath.endsWith('/schedule')) return route.fulfill({json:{entries:[{game:'CS2',event:'Cup',first_team:'Alpha',second_team:'Beta',starts_at:'2026-12-04T20:00:00Z'}]}});
+    if (routePath.endsWith('/schedule')) return route.fulfill({json:{truncated:true,entries:[{game:'CS2',event:'Cup',first_team:'Alpha',second_team:'Beta',starts_at:'2026-12-04T20:00:00Z'}]}});
     if (routePath.endsWith('/playoffs')) return route.fulfill({ json: { entries: [
       { stage: 'Semifinal', event: 'Cup', first_team: 'Alpha', second_team: 'Beta', predicted: '2:0', actual: '2:0', points: 2 },
     ] } });
@@ -142,6 +144,7 @@ try {
   await page.locator('[data-target="dashboard"]').click();
   await page.locator('[data-go="schedule"]').click();
   await page.getByText('Alpha · Beta').waitFor();
+  await page.getByText('Showing the next 100 matches.', { exact: false }).waitFor();
   const chatScope = page.locator('#chatRail');
   await chatScope.getByRole('button', { name: 'Personal subscriptions' }).waitFor();
   const personalExport = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/schedule/ics'));
@@ -153,6 +156,9 @@ try {
   const download = page.waitForEvent('download');
   await page.locator('#exportSchedule').click();
   assert.equal((await download).suggestedFilename(), 'cs2-predictor.ics');
+  calendarOversize = true;
+  await page.locator('#exportSchedule').click();
+  await page.getByText('Select a game and export again.', { exact: false }).waitFor();
   await chatScope.getByRole('button', { name: 'Personal subscriptions' }).click();
   await page.locator('[data-target="results"]').click();
   await page.locator('[data-go="playoffs"]').click();
