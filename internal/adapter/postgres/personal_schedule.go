@@ -9,7 +9,7 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID common.ChatID, game competition.GameCode, from time.Time, limit int) ([]scoring.ScheduledPrediction, error) {
+func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID common.ChatID, game competition.GameCode, from time.Time, limit int, includePollLinks bool) ([]scoring.ScheduledPrediction, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		WITH upcoming AS NOT MATERIALIZED (
 			SELECT id, event_id FROM esport_match
@@ -47,11 +47,11 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 		LEFT JOIN team t2 ON t2.id=mt2.team_id
 		LEFT JOIN LATERAL (
 		    SELECT telegram_message_id, topic_id FROM match_poll
-		    WHERE chat_id=$1 AND match_id=m.id AND status='OPEN'
+		    WHERE $5 AND chat_id=$1 AND match_id=m.id AND status='OPEN'
 		      AND telegram_message_id IS NOT NULL AND closes_at > $3
 		    ORDER BY closes_at DESC, id LIMIT 1
 		) p ON true
-		ORDER BY m.scheduled_at, m.id`, chatID.Value, string(game), from, limit)
+		ORDER BY m.scheduled_at, m.id`, chatID.Value, string(game), from, limit, includePollLinks)
 	if err != nil {
 		return nil, err
 	}
