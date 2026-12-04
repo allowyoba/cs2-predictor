@@ -76,12 +76,20 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	if err := p.observeQuota(ctx, tokenHash, resp); err != nil {
 		return nil, nil, err
 	}
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, nil, fmt.Errorf("%w: HTTP %d", ErrRequestBudget, resp.StatusCode)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return nil, nil, fmt.Errorf("pandascore returned HTTP %d for %s: %s", resp.StatusCode, req.URL.Path, common.TruncateForLog(body))
+	}
+	const maxResponse = 16 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
 		return nil, nil, err
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, nil, fmt.Errorf("pandascore returned HTTP %d for %s: %s", resp.StatusCode, req.URL.Path, common.TruncateForLog(body))
+	if len(body) > maxResponse {
+		return nil, nil, fmt.Errorf("pandascore response exceeded %d bytes for %s", maxResponse, req.URL.Path)
 	}
 	return body, resp.Header, nil
 }
