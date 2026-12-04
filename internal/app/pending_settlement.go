@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
@@ -92,8 +91,5 @@ func (s *CompetitionSynchronization) retryMatchSettlement(ctx context.Context, s
 
 func (s *CompetitionSynchronization) closeAndSettleMatch(ctx context.Context, match competition.Match) error {
 	_, closeErr := s.Predictions.CloseForRunningMatch(ctx, match.ID)
-	if errors.Is(closeErr, prediction.ErrEarlyVoteReplay) {
-		return closeErr
-	}
 	return errors.Join(closeErr, s.settleFinishedMatch(ctx, match))
 }
