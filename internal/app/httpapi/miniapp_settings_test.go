@@ -303,6 +303,31 @@ func TestPersonalSettingsPatchRollsBackOnFailure(t *testing.T) {
 	}
 }
 
+type transactionalSettingsStub struct {
+	*stubSettings
+}
+
+func (s transactionalSettingsStub) UpdateChatSettings(ctx context.Context, id common.ChatID, write func(context.Context) error) error {
+	before := s.settings[id.Value]
+	err := write(ctx)
+	if err != nil {
+		s.settings[id.Value] = before
+	}
+	return err
+}
+
+func TestChatSettingsPatchRollsBackOnReadbackFailure(t *testing.T) {
+	store := transactionalSettingsStub{newStubSettings()}
+	chatID := common.ChatID{Value: -100}
+	store.settings[chatID.Value] = chat.Settings{ChatID: chatID}
+	failure := errors.New("notification settings read failed")
+	enabled := true
+	_, err := updateManagedChatSettings(t.Context(), store, &fakeSwitchboard{readErr: failure}, chatID, chatPatch{PreferHLTVFlag: &enabled})
+	if !errors.Is(err, failure) || store.settings[chatID.Value].PreferHLTVFlags {
+		t.Fatalf("stored settings = %+v (error: %v)", store.settings[chatID.Value], err)
+	}
+}
+
 type fakeSwitchboard struct {
 	set     map[string]bool
 	readErr error
