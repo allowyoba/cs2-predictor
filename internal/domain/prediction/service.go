@@ -575,12 +575,20 @@ func (s *Service) PublishedPoll(ctx context.Context, matchID common.MatchID, cha
 	return poll, nil
 }
 
-func (s *Service) PublishedPolls(ctx context.Context, matchIDs []common.MatchID, chatID common.ChatID) (map[common.MatchID]Poll, error) {
-	out := make(map[common.MatchID]Poll, len(matchIDs))
+type PublishedPollLink struct {
+	MatchID   common.MatchID
+	Status    PollStatus
+	ClosesAt  time.Time
+	MessageID *int64
+	TopicID   *int64
+}
+
+func (s *Service) PublishedPollLinks(ctx context.Context, matchIDs []common.MatchID, chatID common.ChatID) (map[common.MatchID]PublishedPollLink, error) {
+	out := make(map[common.MatchID]PublishedPollLink, len(matchIDs))
 	if repo, ok := s.repo.(interface {
-		PublishedPollsForChat(context.Context, []common.MatchID, common.ChatID) ([]Poll, error)
+		PublishedPollLinksForChat(context.Context, []common.MatchID, common.ChatID) ([]PublishedPollLink, error)
 	}); ok {
-		polls, err := repo.PublishedPollsForChat(ctx, matchIDs, chatID)
+		polls, err := repo.PublishedPollLinksForChat(ctx, matchIDs, chatID)
 		if err != nil {
 			return nil, err
 		}
@@ -595,7 +603,7 @@ func (s *Service) PublishedPolls(ctx context.Context, matchIDs []common.MatchID,
 			return nil, err
 		}
 		if poll != nil {
-			out[id] = *poll
+			out[id] = PublishedPollLink{MatchID: id, Status: poll.Status, ClosesAt: poll.ClosesAt, MessageID: poll.TelegramMessageID, TopicID: poll.TopicID}
 		}
 	}
 	return out, nil

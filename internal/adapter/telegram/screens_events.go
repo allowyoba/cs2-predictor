@@ -640,7 +640,7 @@ func (h *UpdateHandler) attachUpcomingPolls(ctx context.Context, chatID common.C
 	for i, item := range upcoming {
 		ids[i] = item.match.ID
 	}
-	polls, err := h.Predictions.PublishedPolls(ctx, ids, chatID)
+	polls, err := h.Predictions.PublishedPollLinks(ctx, ids, chatID)
 	if err != nil {
 		return err
 	}
@@ -648,7 +648,7 @@ func (h *UpdateHandler) attachUpcomingPolls(ctx context.Context, chatID common.C
 	for i := range upcoming {
 		if poll, ok := polls[upcoming[i].match.ID]; ok {
 			upcoming[i].votingOpen = poll.Status == prediction.PollOpen && now.Before(poll.ClosesAt)
-			upcoming[i].pollURL = common.TelegramMessageURL(poll.ChatID.Value, poll.TelegramMessageID, poll.TopicID)
+			upcoming[i].pollURL = common.TelegramMessageURL(chatID.Value, poll.MessageID, poll.TopicID)
 		}
 	}
 	return nil
