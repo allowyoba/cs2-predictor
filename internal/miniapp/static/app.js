@@ -1938,7 +1938,7 @@
         const check = el('button', 'text-action', t('ui.access_check'));
         check.addEventListener('click', () => { void readAccess(); }); actions.append(check); notice.append(actions);
       } catch (error) {
-        notice.replaceChildren(failedLine(describeFailure(error, t('ui.menu_title')), () => readAccess()));
+        notice.replaceChildren(failedLine(describeFailure(error, t('ui.menu_title')), () => readAccess(method)));
       }
     })();
     try { await accessLookup; } finally { accessLookup = null; }
@@ -1954,7 +1954,10 @@
     showPersonalContent(false);
     shell.dataset.state = kind; notice.hidden = false;
     if (kind === 'forbidden') {
-      notice.replaceChildren(el('p', null, t('ui.access_required'))); void readAccess();
+      const check = el('button', 'text-action', t('ui.access_check'));
+      check.addEventListener('click', () => { void readAccess(); });
+      notice.replaceChildren(el('p', null, t('ui.access_required')), check);
+      void readAccess();
     } else if (kind === 'unauthenticated') {
       notice.replaceChildren(el('p', null, t('ui.open_the_app_from_the_bot_outside_telegram_it_can_t_verify_who_you_are')));
     } else notice.replaceChildren(failedLine(t('ui.load_failed'), loadDashboard));
