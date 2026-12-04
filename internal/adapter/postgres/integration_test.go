@@ -2595,6 +2595,38 @@ func TestScoringRepository_UserBetsReportsScorelinesAndFiltersByChat(t *testing.
 		t.Fatalf("want only the older match on page two, got %+v cursor=%+v: %v", secondPage, end, err)
 	}
 
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET first_team_id=$2, second_team_id=$3 WHERE match_id=$1", all[0].MatchID.Value, spirit.ID.Value, navi.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	reordered, err := catalog.FindMatch(ctx, all[0].MatchID)
+	if err != nil || reordered == nil {
+		t.Fatalf("find bet match: %+v, %v", reordered, err)
+	}
+	reordered.FirstTeam, reordered.SecondTeam = reordered.SecondTeam, reordered.FirstTeam
+	reordered.Score = &competition.MatchScore{First: 0, Second: 2}
+	if _, err := catalog.SaveMatch(ctx, *reordered); err != nil {
+		t.Fatal(err)
+	}
+	firstPage, next, err = scoringRepo.UserBetsPage(ctx, voter, nil, competition.GameCS2, "", 1, nil)
+	if err != nil || len(firstPage) != 2 || next == nil || next.PredictedScore != *reordered.Score {
+		t.Fatalf("reordered prediction page: %+v cursor=%+v: %v", firstPage, next, err)
+	}
+	for _, bet := range firstPage {
+		if !bet.Correct || bet.PredictedScore != *reordered.Score || bet.ActualScore != *reordered.Score || bet.FirstTeamName != "NAVI" {
+			t.Fatalf("history did not align prediction to the displayed teams: %+v", bet)
+		}
+	}
+	secondPage, end, err = scoringRepo.UserBetsPage(ctx, voter, nil, competition.GameCS2, "", 1, next)
+	if err != nil || len(secondPage) != 1 || end != nil || secondPage[0].MatchID != all[1].MatchID {
+		t.Fatalf("reordered prediction cursor skipped or duplicated an entry: %+v, %v, %v", secondPage, end, err)
+	}
+	if hits, err := scoringRepo.ScopedUserBets(ctx, voter, &chatA, competition.GameCS2, "correct", 10); err != nil || len(hits) != 1 || hits[0].Points != 3 {
+		t.Fatalf("reordered prediction was excluded from correct history: %+v, %v", hits, err)
+	}
+	if bets, err := scoringRepo.UserBetsForEvent(ctx, voter, chatA, event.ID, 10); err != nil || len(bets) != 1 || !bets[0].Correct {
+		t.Fatalf("event history misreported the reordered prediction: %+v, %v", bets, err)
+	}
+
 }
 
 // TestScoringRepository_UserBetsForEventFiltersByTournamentAndOrdersOldestFirst
