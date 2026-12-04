@@ -28,26 +28,30 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 			UNION
 			SELECT u.id FROM followed_teams ft JOIN match_team mt ON mt.team_id=ft.team_id
 			JOIN upcoming u ON u.id=mt.match_id
+		), scheduled AS (
+			SELECT m.id, g.code, e.name, m.scheduled_at, m.status, m.version
+			FROM visible_matches v JOIN esport_match m ON m.id=v.id
+			JOIN tournament_event e ON e.id=m.event_id
+			JOIN game g ON g.id=e.game_id
+			JOIN telegram_chat c ON c.id=$1 AND c.active
+			JOIN chat_enabled_game ceg ON ceg.chat_id=c.id AND ceg.game_id=e.game_id
+			WHERE ($2::text='' OR g.code=$2)
+			ORDER BY m.scheduled_at, m.id LIMIT 100
 		)
-		SELECT m.id, g.code, e.name, COALESCE(t1.name, ''), COALESCE(t2.name, ''),
+		SELECT m.id, m.code, m.name, COALESCE(t1.name, ''), COALESCE(t2.name, ''),
 		       m.scheduled_at, m.status, m.version, p.telegram_message_id, p.topic_id
-		FROM visible_matches v JOIN esport_match m ON m.id=v.id
-		JOIN tournament_event e ON e.id=m.event_id
-		JOIN game g ON g.id=e.game_id
-		JOIN telegram_chat c ON c.id=$1 AND c.active
-		JOIN chat_enabled_game ceg ON ceg.chat_id=c.id AND ceg.game_id=e.game_id
+		FROM scheduled m
 		LEFT JOIN match_team mt1 ON mt1.match_id=m.id AND mt1.position=1
 		LEFT JOIN match_team mt2 ON mt2.match_id=m.id AND mt2.position=2
 		LEFT JOIN team t1 ON t1.id=mt1.team_id
 		LEFT JOIN team t2 ON t2.id=mt2.team_id
 		LEFT JOIN LATERAL (
 		    SELECT telegram_message_id, topic_id FROM match_poll
-		    WHERE chat_id=c.id AND match_id=m.id AND status='OPEN'
+		    WHERE chat_id=$1 AND match_id=m.id AND status='OPEN'
 		      AND telegram_message_id IS NOT NULL AND closes_at > $3
 		    ORDER BY closes_at DESC, id LIMIT 1
 		) p ON true
-		WHERE ($2::text='' OR g.code=$2)
-		ORDER BY m.scheduled_at, m.id LIMIT 100`, chatID.Value, string(game), from)
+		ORDER BY m.scheduled_at, m.id`, chatID.Value, string(game), from)
 	if err != nil {
 		return nil, err
 	}
