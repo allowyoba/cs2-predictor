@@ -102,12 +102,7 @@ func (r *PredictionRepository) FindByMatchAndChat(ctx context.Context, matchID c
 	return r.scanPoll(ctx, executor(ctx, r.pool).QueryRow(ctx, pollSelect+` WHERE match_id = $1 AND chat_id = $2`, matchID.Value, chatID.Value))
 }
 
-// queryPolls fetches every matching poll row in one query, then every
-// option for all of them in a second query (WHERE poll_id = ANY(...)) and
-// merges them in Go: two round trips total regardless of how many polls
-// match. This runs on the hottest scheduled path in the app (OpenPollsDue,
-// every few seconds), so the query count matters.
-func (r *PredictionRepository) PublishedPollsForChat(ctx context.Context, matchIDs []common.MatchID, chatID common.ChatID) ([]prediction.Poll, error) {
+func (r *PredictionRepository) PublishedPollLinksForChat(ctx context.Context, matchIDs []common.MatchID, chatID common.ChatID) ([]prediction.PublishedPollLink, error) {
 	if len(matchIDs) == 0 {
 		return nil, nil
 	}
@@ -115,10 +110,30 @@ func (r *PredictionRepository) PublishedPollsForChat(ctx context.Context, matchI
 	for i, id := range matchIDs {
 		ids[i] = id.Value
 	}
-	return r.queryPolls(ctx, ` WHERE match_id=ANY($1) AND chat_id=$2
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT match_id,status,closes_at,telegram_message_id,topic_id
+		FROM match_poll WHERE match_id=ANY($1) AND chat_id=$2
 		AND telegram_message_id IS NOT NULL AND status<>'CANCELLED'`, ids, chatID.Value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []prediction.PublishedPollLink
+	for rows.Next() {
+		var poll prediction.PublishedPollLink
+		if err := rows.Scan(&poll.MatchID.Value, &poll.Status, &poll.ClosesAt, &poll.MessageID, &poll.TopicID); err != nil {
+			return nil, err
+		}
+		out = append(out, poll)
+	}
+	return out, rows.Err()
 }
 
+// queryPolls fetches every matching poll row in one query, then every
+// option for all of them in a second query (WHERE poll_id = ANY(...)) and
+// merges them in Go: two round trips total regardless of how many polls
+// match. This runs on the hottest scheduled path in the app (OpenPollsDue,
+// every few seconds), so the query count matters.
 func (r *PredictionRepository) queryPolls(ctx context.Context, query string, args ...any) ([]prediction.Poll, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, pollSelect+query, args...)
 	if err != nil {

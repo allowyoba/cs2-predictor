@@ -167,8 +167,8 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
-	published, err := polls.PublishedPollsForChat(ctx, []common.MatchID{match.ID, common.NewMatchID()}, poll.ChatID)
-	if err != nil || len(published) != 1 || published[0].ID != poll.ID || published[0].TelegramMessageID == nil {
+	published, err := polls.PublishedPollLinksForChat(ctx, []common.MatchID{match.ID, common.NewMatchID()}, poll.ChatID)
+	if err != nil || len(published) != 1 || published[0].MatchID != match.ID || published[0].MessageID == nil {
 		t.Fatalf("want published poll for requested match and chat, got %+v: %v", published, err)
 	}
 	stat := pg.NewScoringRepository(pool)
