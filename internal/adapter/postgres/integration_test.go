@@ -5927,3 +5927,19 @@ func TestLogoMetadataLoadsOnlyRequestedTeams(t *testing.T) {
 		t.Fatalf("unexpected metadata: %v", team)
 	}
 }
+
+func TestNamedTeamLookupReturnsOneRecordPerName(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	catalog := pg.NewCompetitionRepository(pool)
+	duplicateID := common.NewTeamID()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO team(id,game_id,provider_id,external_id,name)
+		SELECT $1,game_id,provider_id,'duplicate-team',lower(name) FROM team WHERE id=$2
+	`, duplicateID.Value, match.FirstTeam.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	found, err := catalog.NamedTeamsForGame(ctx, competition.GameCS2, []string{"a", "b"})
+	if err != nil || len(found) != 2 || found[0].ID != match.FirstTeam.ID || found[1].ID != match.SecondTeam.ID {
+		t.Fatalf("named team lookup = %+v (error: %v)", found, err)
+	}
+}
