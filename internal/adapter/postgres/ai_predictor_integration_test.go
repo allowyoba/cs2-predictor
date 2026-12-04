@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -331,6 +333,36 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, "UPDATE match_poll SET second_team_id=$2 WHERE id=$1", savedPolls[0].ID.Value, second.ID.Value); err != nil {
 		t.Fatal(err)
+	}
+	rollbackHorizonFixture := errors.New("rollback horizon fixture")
+	err = pg.RunInTx(ctx, pool, func(txCtx context.Context) error {
+		// Move the match dates expressed in this transaction instead of rewriting stored forecasts.
+		for i, lead := range []time.Duration{15*time.Minute - time.Millisecond, time.Hour - time.Millisecond} {
+			forecast, err := stats.AIForecast(txCtx, savedPolls[i].ID)
+			if err != nil {
+				return err
+			}
+			if forecast == nil {
+				return fmt.Errorf("missing forecast for horizon fixture %d", i)
+			}
+			m := matches[i]
+			actualStart := forecast.PredictedAt.Add(lead)
+			m.ActualStartedAt = &actualStart
+			if _, err := catalog.SaveMatch(txCtx, m); err != nil {
+				return err
+			}
+		}
+		got, err := stats.AIQuality(txCtx, user, scoring.AllTime())
+		if err != nil {
+			return err
+		}
+		if len(got.Horizons) != 2 || got.Horizons[0].Window != "under_15m" || got.Horizons[1].Window != "15m_1h" {
+			return fmt.Errorf("forecasts below interval boundaries moved to the next interval: %+v", got.Horizons)
+		}
+		return rollbackHorizonFixture
+	})
+	if !errors.Is(err, rollbackHorizonFixture) {
+		t.Fatalf("check horizon boundaries: %v", err)
 	}
 	states, err := stats.AIStates(ctx, user, []common.PollID{savedPolls[0].ID})
 	if err != nil || states[savedPolls[0].ID].Status != "SAVED" {
