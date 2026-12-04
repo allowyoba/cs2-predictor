@@ -79,7 +79,7 @@ func (o *Outbox) Pending(ctx context.Context, limit int) ([]common.OutboxMessage
 }
 
 func (o *Outbox) pendingEntries(ctx context.Context, limit int, excluded *string) ([]pendingOutboxEntry, error) {
-	query := `SELECT id, event_type, payload::text, occurred_at, attempts, ` + outboxDestination + `
+	query := `SELECT id, aggregate_id, event_type, payload::text, occurred_at, attempts, ` + outboxDestination + `
 		FROM outbox_event
 		WHERE published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()
 		  AND ` + outboxRecipientReadySQL
@@ -98,7 +98,7 @@ func (o *Outbox) pendingEntries(ctx context.Context, limit int, excluded *string
 	for rows.Next() {
 		var entry pendingOutboxEntry
 		m := &entry.message
-		if err := rows.Scan(&m.ID, &m.Type, &m.Payload, &m.OccurredAt, &m.Attempts, &entry.destination); err != nil {
+		if err := rows.Scan(&m.ID, &m.AggregateID, &m.Type, &m.Payload, &m.OccurredAt, &m.Attempts, &entry.destination); err != nil {
 			return nil, err
 		}
 		entries = append(entries, entry)

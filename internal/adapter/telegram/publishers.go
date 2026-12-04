@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -873,26 +874,56 @@ func NewResultRecapPublisher(client *Client, chats chat.Repository, texts *Texts
 	}
 }
 
-// NewPollReminderPublisher delivers the opt-in "you haven't voted yet" DM
-// shortly before a poll closes.
-func NewPollReminderPublisher(client *Client, chats chat.Repository, texts *Texts, metrics AdminMetrics) common.OutboxPublisher {
-	return &personalNotePublisher{
-		eventType: "telegram.poll-reminder", client: client, chats: chats, texts: texts, metrics: metrics,
-		compose: func(payload string) (int64, string, error) {
-			var n common.PollReminderNotification
-			if err := json.Unmarshal([]byte(payload), &n); err != nil {
-				return 0, "", err
-			}
-			locale := common.LocaleFrom(n.Locale)
-			text := texts.Get("reminder.title", locale, n.MinutesLeft) + "\n" +
-				bold(escapeHTML(n.FirstTeam)) + " — " + bold(escapeHTML(n.SecondTeam))
-			if n.ChatTitle != "" {
-				text += "\n" + italic(escapeHTML(n.ChatTitle))
-			}
-			text += "\n\n" + texts.Get("reminder.hint", locale)
-			return n.UserID, text, nil
-		},
+type pollReminderStore interface {
+	PollReminderDeadline(context.Context, common.PollID, common.UserID, time.Time, time.Time) (time.Time, error)
+}
+
+type pollReminderPublisher struct {
+	client  *Client
+	chats   chat.Repository
+	texts   *Texts
+	metrics AdminMetrics
+	store   pollReminderStore
+	clock   common.Clock
+	lead    time.Duration
+}
+
+func NewPollReminderPublisher(client *Client, chats chat.Repository, texts *Texts, metrics AdminMetrics, store pollReminderStore, clock common.Clock, lead time.Duration) common.OutboxPublisher {
+	return &pollReminderPublisher{client: client, chats: chats, texts: texts, metrics: metrics, store: store, clock: clock, lead: lead}
+}
+
+func (p *pollReminderPublisher) Supports(eventType string) bool {
+	return eventType == "telegram.poll-reminder"
+}
+
+func (p *pollReminderPublisher) Publish(ctx context.Context, message common.OutboxMessage) error {
+	var n common.PollReminderNotification
+	if err := json.Unmarshal([]byte(message.Payload), &n); err != nil {
+		return err
 	}
+	id, err := uuid.Parse(message.AggregateID)
+	if err != nil {
+		return &common.DiscardedError{Reason: "poll reminder has no valid poll ID"}
+	}
+	now := p.clock.Now()
+	deadline, err := p.store.PollReminderDeadline(ctx, common.PollID{Value: id}, common.UserID{Value: n.UserID}, now, now.Add(p.lead))
+	if err != nil {
+		return err
+	}
+	if deadline.IsZero() {
+		return &common.DiscardedError{Reason: "poll reminder is no longer applicable"}
+	}
+	minutes := max(1, int(math.Round(deadline.Sub(now).Minutes())))
+	locale := common.LocaleFrom(n.Locale)
+	text := p.texts.Get("reminder.title", locale, minutes) + "\n" +
+		bold(escapeHTML(n.FirstTeam)) + " — " + bold(escapeHTML(n.SecondTeam))
+	if n.ChatTitle != "" {
+		text += "\n" + italic(escapeHTML(n.ChatTitle))
+	}
+	text += "\n\n" + p.texts.Get("reminder.hint", locale)
+	return sendPersonalNotification(ctx, p.client, p.chats, p.metrics, map[string]any{
+		"chat_id": n.UserID, "text": text, "parse_mode": "HTML",
+	})
 }
 
 // NewTeamMatchOperatorPingPublisher delivers the one-line "a new team-match

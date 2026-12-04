@@ -27,11 +27,12 @@ type UpdateDeduplicator interface {
 
 // OutboxMessage is a row in the transactional outbox.
 type OutboxMessage struct {
-	ID         uuid.UUID
-	Type       string
-	Payload    string
-	OccurredAt time.Time
-	Attempts   int
+	ID          uuid.UUID
+	AggregateID string
+	Type        string
+	Payload     string
+	OccurredAt  time.Time
+	Attempts    int
 }
 
 // OutboxMaxAttempts caps retries. Reaching it moves a message out of Pending, not

@@ -395,7 +395,7 @@ func run() error {
 			telegram.WithQuietHours(telegram.NewTargetCrossSellPublisher(telegramClient, chats, texts), chats, clock),
 			telegram.NewUnsubscribeConfirmationPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewResultRecapPublisher(telegramClient, chats, texts, metrics),
-			telegram.NewPollReminderPublisher(telegramClient, chats, texts, metrics),
+			telegram.NewPollReminderPublisher(telegramClient, chats, texts, metrics, predictionsRepo, clock, cfg.PollReminderLead),
 			telegram.NewTeamMatchAskPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewTeamMatchOperatorPingPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewAdminAlertPublisher(telegramClient, chats, texts, metrics),
