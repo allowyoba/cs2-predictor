@@ -31,6 +31,17 @@ const aiPollTeamsMatch = `(p.first_team_id IS NULL OR p.second_team_id IS NULL O
 	(p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id) OR
 	(p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))`
 
+const aiComparisonFrom = `
+ FROM ai_poll_entry x JOIN match_poll p ON p.id=x.poll_id JOIN ai_prediction f ON f.match_id=x.match_id
+ JOIN esport_match m ON m.id=x.match_id
+ JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2`
+
+const aiComparisonEligible = `m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL AND p.status<>'CANCELLED'
+ AND m.series_kind=f.series_kind AND m.series_size=f.series_size
+ AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at) AND x.enrolled_at<COALESCE(m.actual_started_at,m.scheduled_at)
+ AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
+ AND ` + aiPollTeamsMatch + ` AND ` + aiOptedIn
+
 func aiComparisonQuery(chatID common.ChatID, period scoring.StatsPeriod, zone *time.Location, userID *common.UserID) (string, []any) {
 	clause, args := periodClause(period, zone)
 	args = append([]any{chatID.Value}, args...)
@@ -40,17 +51,10 @@ func aiComparisonQuery(chatID common.ChatID, period scoring.StatsPeriod, zone *t
 		voteJoin += " AND v.user_id=$" + strconv.Itoa(len(args))
 	}
 	return `SELECT p.id,v.user_id,COALESCE(a.points,0),f.first_score,f.second_score,
- m.first_score,m.second_score,m.series_kind,m.series_size,(t1.team_id=f.first_team_id),p.points_mode
- FROM ai_poll_entry x JOIN match_poll p ON p.id=x.poll_id JOIN ai_prediction f ON f.match_id=x.match_id
- JOIN esport_match m ON m.id=x.match_id
- JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
+ m.first_score,m.second_score,m.series_kind,m.series_size,(t1.team_id=f.first_team_id),p.points_mode` + aiComparisonFrom + `
  LEFT JOIN prediction_vote v ON ` + voteJoin + `
  LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
- WHERE p.chat_id=$1 AND m.status='FINISHED' AND m.first_score IS NOT NULL AND p.status<>'CANCELLED'
- AND m.series_kind=f.series_kind AND m.series_size=f.series_size
- AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at) AND x.enrolled_at<COALESCE(m.actual_started_at,m.scheduled_at)
- AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
- AND ` + aiPollTeamsMatch + ` AND ` + aiOptedIn + clause, args
+ WHERE p.chat_id=$1 AND ` + aiComparisonEligible + clause, args
 }
 
 func readAIComparisons(rows pgx.Rows) (*common.AIStandings, error) {
@@ -161,9 +165,10 @@ func (r *ScoringRepository) UserAIComparison(ctx context.Context, user common.Us
 
 func (r *ScoringRepository) UserAIComparisonsByChat(ctx context.Context, user common.UserID, period scoring.StatsPeriod) (common.AIComparisonsByChat, error) {
 	ex := executor(ctx, r.pool)
-	rows, err := ex.Query(ctx, `SELECT DISTINCT p.chat_id, c.timezone
- FROM prediction_vote v JOIN match_poll p ON p.id=v.poll_id JOIN telegram_chat c ON c.id=p.chat_id
- WHERE v.user_id=$1 AND ($2::bigint IS NULL OR p.chat_id=$2) AND `+aiOptedIn, user.Value, chatValue(period.ChatID))
+	rows, err := ex.Query(ctx, `SELECT DISTINCT p.chat_id, c.timezone`+aiComparisonFrom+`
+ JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1
+ JOIN telegram_chat c ON c.id=p.chat_id
+ WHERE ($2::bigint IS NULL OR p.chat_id=$2) AND `+aiComparisonEligible, user.Value, chatValue(period.ChatID))
 	if err != nil {
 		return nil, err
 	}
