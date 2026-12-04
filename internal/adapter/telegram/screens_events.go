@@ -614,17 +614,8 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 		return err
 	}
 	upcoming := h.nearestUpcoming(settings, matches, events, game == "", loc)
-	if h.Predictions != nil {
-		for i := range upcoming {
-			poll, err := h.Predictions.PublishedPoll(ctx, upcoming[i].match.ID, settings.ChatID)
-			if err != nil {
-				return err
-			}
-			if poll != nil {
-				upcoming[i].votingOpen = poll.Status == prediction.PollOpen && h.Clock.Now().Before(poll.ClosesAt)
-				upcoming[i].pollURL = common.TelegramMessageURL(poll.ChatID.Value, poll.TelegramMessageID, poll.TopicID)
-			}
-		}
+	if err := h.attachUpcomingPolls(ctx, settings.ChatID, upcoming); err != nil {
+		return err
 	}
 
 	body, rows := h.upcomingBody(target, settings, upcoming, len(events), loc)
@@ -639,6 +630,28 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 	kb := InlineKeyboard{InlineKeyboard: rows}
 	ctx = withWidget(ctx, h.Widgets, settings.ChatID, upcomingWidgetView(upcoming, settings, title))
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
+}
+
+func (h *UpdateHandler) attachUpcomingPolls(ctx context.Context, chatID common.ChatID, upcoming []upcomingMatch) error {
+	if h.Predictions == nil || len(upcoming) == 0 {
+		return nil
+	}
+	ids := make([]common.MatchID, len(upcoming))
+	for i, item := range upcoming {
+		ids[i] = item.match.ID
+	}
+	polls, err := h.Predictions.PublishedPolls(ctx, ids, chatID)
+	if err != nil {
+		return err
+	}
+	now := h.Clock.Now()
+	for i := range upcoming {
+		if poll, ok := polls[upcoming[i].match.ID]; ok {
+			upcoming[i].votingOpen = poll.Status == prediction.PollOpen && now.Before(poll.ClosesAt)
+			upcoming[i].pollURL = common.TelegramMessageURL(poll.ChatID.Value, poll.TelegramMessageID, poll.TopicID)
+		}
+	}
+	return nil
 }
 
 // nearestUpcoming picks the soonest listable matches, in chronological order.
