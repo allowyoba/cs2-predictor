@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"slices"
 	"time"
 
 	"cs2predictor/internal/domain/chat"
@@ -369,7 +370,10 @@ func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches
 	ctx = context.WithValue(ctx, completionBatchKey{}, completions)
 	ctx = context.WithValue(ctx, crossSellBatchKey{}, offers)
 	report := matchSyncReport{}
-	for _, m := range matches {
+	// Let completed matches reach settlement before a large snapshot exhausts the job deadline.
+	ordered := slices.Clone(matches)
+	slices.SortStableFunc(ordered, compareMatchResultPriority)
+	for _, m := range ordered {
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
@@ -398,6 +402,30 @@ func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches
 		}
 	}
 	return report, nil
+}
+
+func compareMatchResultPriority(a, b competition.Match) int {
+	aFinished := a.Status == competition.MatchFinished && a.Score != nil
+	bFinished := b.Status == competition.MatchFinished && b.Score != nil
+	if aFinished != bFinished {
+		if aFinished {
+			return -1
+		}
+		return 1
+	}
+	if !aFinished {
+		return 0
+	}
+	return matchResultTimestamp(b).Compare(matchResultTimestamp(a))
+}
+
+func matchResultTimestamp(m competition.Match) time.Time {
+	for _, timestamp := range []*time.Time{m.FinishedAt, m.ActualStartedAt, m.ScheduledAt} {
+		if timestamp != nil {
+			return *timestamp
+		}
+	}
+	return time.Time{}
 }
 
 // ReconcileEventCompletions is the self-healing sweep for the "the
