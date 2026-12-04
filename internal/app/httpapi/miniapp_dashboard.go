@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -14,6 +15,8 @@ import (
 	"cs2predictor/internal/domain/election"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // The Mini App's dashboard: one person's own numbers, and nothing that is
@@ -232,13 +235,23 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		rail, scoped, err := loadDashboardPredictions(r.Context(), deps.Stats, user.ID, selected)
-		if err != nil {
-			miniAppError(w, deps.Log, "prediction history unavailable", err)
-			return
-		}
-		overall, err := readUserStatsSummary(r.Context(), deps.Stats, user.ID, selected.period(scoring.AllTime()))
-		if err != nil {
+		var rail, scoped []scoring.UserPrediction
+		var overall *scoring.UserStanding
+		reads, readCtx := errgroup.WithContext(r.Context())
+		reads.Go(func() error {
+			var err error
+			rail, scoped, err = loadDashboardPredictions(readCtx, deps.Stats, user.ID, selected)
+			if err != nil {
+				return fmt.Errorf("prediction history: %w", err)
+			}
+			return nil
+		})
+		reads.Go(func() error {
+			var err error
+			overall, err = readUserStatsSummary(readCtx, deps.Stats, user.ID, selected.period(scoring.AllTime()))
+			return err
+		})
+		if err := reads.Wait(); err != nil {
 			miniAppError(w, deps.Log, "statistics unavailable", err)
 			return
 		}
