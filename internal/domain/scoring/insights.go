@@ -284,8 +284,11 @@ func TeamAccuracyOf(ordered []UserPrediction) []TeamAccuracy {
 		}
 	}
 	sort.Slice(teams, func(a, b int) bool {
-		if pa, pb := teams[a].AccuracyPercent(), teams[b].AccuracyPercent(); pa != pb {
-			return pa > pb
+		left, right := teams[a], teams[b]
+		leftScaled := int64(left.Correct) * int64(right.Predictions)
+		rightScaled := int64(right.Correct) * int64(left.Predictions)
+		if leftScaled != rightScaled {
+			return leftScaled > rightScaled
 		}
 		if teams[a].Predictions != teams[b].Predictions {
 			return teams[a].Predictions > teams[b].Predictions
