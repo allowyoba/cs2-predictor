@@ -29,9 +29,9 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		       g.code, e.name,
 		       m.scheduled_at, p.closes_at,
 	       p.telegram_message_id, p.topic_id, (m.status='RUNNING'), (p.status='OPEN' AND p.closes_at>now()),
-		       COALESCE(t1.name, ''), COALESCE(t2.name, ''),
-		       CASE WHEN p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id THEN po.second_score ELSE po.first_score END,
- CASE WHEN p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id THEN po.first_score ELSE po.second_score END,
+		       COALESCE(team1.name, ''), COALESCE(team2.name, ''),
+		       CASE WHEN p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id THEN po.second_score ELSE po.first_score END,
+ CASE WHEN p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id THEN po.first_score ELSE po.second_score END,
 		       (SELECT jsonb_agg(jsonb_build_object('url', ms.url, 'language', ms.language,
 		                                            'main', ms.main, 'official', ms.official)
 		                         ORDER BY ms.official DESC, ms.main DESC, ms.url)
@@ -43,12 +43,12 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		  JOIN esport_match m ON m.id = p.match_id
 		  JOIN tournament_event e ON e.id = m.event_id
 		  JOIN game g ON g.id = e.game_id
-		  LEFT JOIN match_team mt1 ON mt1.match_id = m.id AND mt1.position = 1
-		  LEFT JOIN match_team mt2 ON mt2.match_id = m.id AND mt2.position = 2
-		  LEFT JOIN team t1 ON t1.id = mt1.team_id
-		  LEFT JOIN team t2 ON t2.id = mt2.team_id
+		  LEFT JOIN match_team t1 ON t1.match_id = m.id AND t1.position = 1
+		  LEFT JOIN match_team t2 ON t2.match_id = m.id AND t2.position = 2
+		  LEFT JOIN team team1 ON team1.id = t1.team_id
+		  LEFT JOIN team team2 ON team2.id = t2.team_id
 		 WHERE v.user_id = $1
-		   AND p.status <> 'CANCELLED'
+		   AND p.status <> 'CANCELLED' AND `+pollTeamsMatch+`
 		   AND ($3::text = '' OR g.code = $3)
 		   AND ($4::bigint IS NULL OR p.chat_id = $4)
 		   AND (m.status IN ('NOT_STARTED', 'RUNNING')

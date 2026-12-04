@@ -4767,6 +4767,42 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 	if err != nil || len(undated) != 0 {
 		t.Fatalf("postponed predictions without a future date must stay hidden: %+v: %v", undated, err)
 	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE match_poll p SET first_team_id=t2.team_id, second_team_id=t1.team_id
+		FROM match_team t1 JOIN match_team t2 ON t2.match_id=t1.match_id AND t2.position=2
+		WHERE p.match_id=t1.match_id AND t1.position=1 AND p.telegram_poll_id='active-upcoming-poll'
+	`); err != nil {
+		t.Fatal(err)
+	}
+	swapped, err := scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
+	if err != nil || len(swapped) != 2 {
+		t.Fatalf("reordered participants should stay eligible: %v, %v", swapped, err)
+	}
+	var checked bool
+	for _, row := range swapped {
+		if row.StreamURL == "https://twitch.tv/major_ru" {
+			checked = true
+			want := competition.MatchScore{First: options[0].Score.Second, Second: options[0].Score.First}
+			if row.PredictedScore != want || row.FirstTeamName != "G2" || row.SecondTeamName != "NAVI" {
+				t.Fatalf("reordered prediction = %+v, want %s", row, want.String())
+			}
+		}
+	}
+	if !checked {
+		t.Fatal("reordered prediction was absent")
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE match_poll p SET second_team_id=other.team_id
+		FROM match_team other JOIN esport_match m ON m.id=other.match_id AND m.external_id='active-finished'
+		WHERE p.telegram_poll_id='active-upcoming-poll' AND other.position=2
+	`); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
+	if err != nil || len(replaced) != 1 || !replaced[0].Live {
+		t.Fatalf("prediction against a replaced opponent remained active: %v, %v", replaced, err)
+	}
+
 	if _, err := pool.Exec(ctx, "UPDATE telegram_chat SET active=false WHERE id=$1", chatID.Value); err != nil {
 		t.Fatal(err)
 	}
