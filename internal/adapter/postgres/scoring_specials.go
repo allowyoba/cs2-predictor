@@ -166,14 +166,8 @@ func (r *ScoringRepository) bestTeamSynergy(ctx context.Context, chatID common.C
 WITH picks AS (
     SELECT v.user_id,
            COALESCE(NULLIF(u.nickname, ''), u.display_name) AS display_name,
-           CASE
-             WHEN po.first_score > po.second_score THEN mt1.team_id
-             WHEN po.second_score > po.first_score THEN mt2.team_id
-           END AS predicted_team_id,
-           CASE
-             WHEN m.first_score > m.second_score THEN mt1.team_id
-             WHEN m.second_score > m.first_score THEN mt2.team_id
-           END AS actual_team_id
+           `+predictedWinnerTeamSQL+` AS predicted_team_id,
+           `+actualWinnerTeamSQL+` AS actual_team_id
       FROM prediction_vote v
       JOIN match_poll p ON p.id = v.poll_id
       JOIN poll_option po ON po.poll_id = v.poll_id AND po.option_index = v.option_index
