@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -58,8 +59,9 @@ func TestSettlementAlignsOnlyVerifiedProviderAliases(t *testing.T) {
 	if _, err := chats.Save(ctx, chat.Settings{ChatID: chatID, Locale: common.LocaleEN, Active: true, Timezone: "UTC"}); err != nil {
 		t.Fatal(err)
 	}
+	messageID := int64(42)
 	poll := prediction.Poll{ID: common.NewPollID(), ChatID: chatID, MatchID: match.ID, Status: prediction.PollClosed,
-		FirstTeamID: known.ID, SecondTeamID: astralis.ID, ClosesAt: now,
+		FirstTeamID: unrelated.ID, SecondTeamID: astralis.ID, ClosesAt: now, TelegramMessageID: &messageID,
 		Options: []prediction.Option{{Index: 0, Score: competition.MatchScore{First: 2, Second: 1}}}}
 	if _, err := polls.SavePoll(ctx, poll); err != nil {
 		t.Fatal(err)
@@ -67,13 +69,38 @@ func TestSettlementAlignsOnlyVerifiedProviderAliases(t *testing.T) {
 	if err := polls.SaveVote(ctx, prediction.Vote{PollID: poll.ID, UserID: common.UserID{Value: 41}, DisplayName: "Voter", OptionIndex: 0, VotedAt: started.Add(-time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
+	tx := func(ctx context.Context, work func(context.Context) error) error { return pg.RunInTx(ctx, pool, work) }
+	outbox := pg.NewOutbox(pool)
+	service := app.NewResultSettlementService(polls, scores, settlements, scoring.NewService(polls, scores, clock), outbox, clock, tx)
+	subscriptions := pg.NewSubscriptionRepository(pool)
+	syncer := app.CompetitionSynchronization{
+		Catalog: catalog, Predictions: prediction.NewService(polls, nil, clock), Settlement: service, Clock: clock,
+		EventCompletion: app.NewEventCompletionService(catalog, subscriptions, chats, scores, nil, outbox, clock, tx, nil),
+		Lock:            pg.NewClusterLock(pool), Log: slog.Default(),
+	}
+	if err := catalog.QueueMatchSettlement(ctx, match.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	syncer.RetryPendingSettlements(ctx)
+	var queued, settled bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pending_match_settlement WHERE match_id=$1),
+		EXISTS(SELECT FROM match_settlement WHERE poll_id=$2)`, match.ID.Value, poll.ID.Value).Scan(&queued, &settled); err != nil || !queued || settled {
+		t.Fatalf("unverified poll queued=%v settled=%v err=%v", queued, settled, err)
+	}
+
+	if _, err := pool.Exec(ctx, `INSERT INTO verified_provider_team_alias(provider_id,game_id,external_id,canonical_external_id)
+		SELECT provider_id,game_id,external_id,$2 FROM team WHERE id=$1`, unrelated.ID.Value, known.ExternalID); err != nil {
+		t.Fatal(err)
+	}
 	if ready, err := scores.EventSettlementsReady(ctx, chatID, event.ID); err != nil || ready {
 		t.Fatalf("recap skipped an unsettled alias poll: ready=%v err=%v", ready, err)
 	}
-	tx := func(ctx context.Context, work func(context.Context) error) error { return pg.RunInTx(ctx, pool, work) }
-	service := app.NewResultSettlementService(polls, scores, settlements, scoring.NewService(polls, scores, clock), pg.NewOutbox(pool), clock, tx)
-	if count, err := service.Settle(ctx, event, match); err != nil || count != 1 {
-		t.Fatalf("settled polls=%d err=%v", count, err)
+	if _, err := pool.Exec(ctx, "UPDATE pending_match_settlement SET retry_at=now() WHERE match_id=$1", match.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	syncer.RetryPendingSettlements(ctx)
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pending_match_settlement WHERE match_id=$1)", match.ID.Value).Scan(&queued); err != nil || queued {
+		t.Fatalf("verified poll still queued=%v err=%v", queued, err)
 	}
 	if count, err := service.Settle(ctx, event, match); err != nil || count != 0 {
 		t.Fatalf("repeated settlement: polls=%d err=%v", count, err)
