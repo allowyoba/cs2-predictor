@@ -65,11 +65,11 @@ func (m *memPolls) SavePoll(_ context.Context, p prediction.Poll) (prediction.Po
 	m.polls[p.ID] = p
 	return p, nil
 }
-func (m *memPolls) OpenPollsDue(_ context.Context, at time.Time) ([]prediction.Poll, error) {
-	var out []prediction.Poll
+func (m *memPolls) OpenPollIDsDue(_ context.Context, at time.Time) ([]common.PollID, error) {
+	var out []common.PollID
 	for _, p := range m.polls {
 		if p.Status == prediction.PollOpen && !p.ClosesAt.After(at) {
-			out = append(out, p)
+			out = append(out, p.ID)
 		}
 	}
 	return out, nil

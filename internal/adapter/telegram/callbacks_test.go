@@ -55,7 +55,7 @@ func (r *inMemoryPredictions) SavePoll(_ context.Context, p prediction.Poll) (pr
 	r.polls[p.ID] = p
 	return p, nil
 }
-func (r *inMemoryPredictions) OpenPollsDue(context.Context, time.Time) ([]prediction.Poll, error) {
+func (r *inMemoryPredictions) OpenPollIDsDue(context.Context, time.Time) ([]common.PollID, error) {
 	return nil, nil
 }
 func (r *inMemoryPredictions) Votes(context.Context, common.PollID) ([]prediction.Vote, error) {

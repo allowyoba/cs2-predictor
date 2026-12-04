@@ -69,11 +69,11 @@ func (r *inMemoryRepo) SavePoll(_ context.Context, poll Poll) (Poll, error) {
 	r.polls[poll.ID] = poll
 	return poll, nil
 }
-func (r *inMemoryRepo) OpenPollsDue(_ context.Context, at time.Time) ([]Poll, error) {
-	var out []Poll
+func (r *inMemoryRepo) OpenPollIDsDue(_ context.Context, at time.Time) ([]common.PollID, error) {
+	var out []common.PollID
 	for _, p := range r.polls {
 		if p.Status == PollOpen && !p.ClosesAt.After(at) {
-			out = append(out, p)
+			out = append(out, p.ID)
 		}
 	}
 	return out, nil
