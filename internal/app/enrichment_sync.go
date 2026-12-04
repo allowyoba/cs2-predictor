@@ -26,7 +26,7 @@ type RankingSync struct {
 	FallbackChannel string
 	ChannelState    interface {
 		RecordRankingChannel(context.Context, enrichment.Source, string, *time.Time, string) error
-		UseRankingChannel(context.Context, enrichment.Source, string) error
+		UseRankingChannel(context.Context, enrichment.Source, string, *time.Time) error
 	}
 	Metrics *Metrics
 	// Source names which enrichment.Source this instance maintains — used
@@ -125,14 +125,15 @@ func (s *RankingSync) sync(ctx context.Context) {
 		return
 	}
 
-	s.apply(ctx, ranked, "rankings synchronized")
-	s.useChannel(ctx, used)
+	if s.apply(ctx, ranked, "rankings synchronized") && len(ranked) > 0 {
+		s.useChannel(ctx, used, ranked)
+	}
 }
 
 // apply caches the feed, matches it against the local catalog and records
 // the success. Shared by the scheduled sync and the startup refresh so both
 // leave the database in exactly the same state.
-func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam, logMessage string) {
+func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam, logMessage string) bool {
 	// Cached regardless of match outcome, ahead of the matching loop below
 	// — this is the raw material app.TeamMatchService searches against
 	// when a team with no ranking of its own shows up in a new poll, so it
@@ -146,7 +147,7 @@ func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam,
 	candidates, err := s.buildCandidates(ctx)
 	if err != nil {
 		s.recordFailure(ctx, err)
-		return
+		return false
 	}
 
 	matched, unmatched, failed := 0, 0, 0
@@ -183,16 +184,17 @@ func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam,
 	s.observeItems(len(ranked), matched, unmatched, failed)
 	if failed > 0 {
 		s.recordFailure(ctx, fmt.Errorf("failed to save %d ranking rows", failed))
-		return
+		return false
 	}
 	if err := s.State.RecordSuccess(ctx, s.Source); err != nil {
 		s.Log.Error("ranking sync state record-success failed", "source", s.Source, "error", err)
 		s.observe("state_error")
-		return
+		return false
 	}
 	s.observe("success")
 	s.observeSuccessTime()
 	s.Log.Info(logMessage, "source", s.Source, "fetched", len(ranked), "matched", matched, "unmatched", unmatched)
+	return true
 }
 
 // saveAppearance stores the crest and the country this feed published for
@@ -281,8 +283,9 @@ func (s *RankingSync) RefreshFromCache(ctx context.Context) {
 		}
 		if fresher {
 			s.recordChannel(ctx, s.Channel, ranked, nil)
-			s.apply(ctx, ranked, "rankings refreshed from the provider's last finished run")
-			s.useChannel(ctx, s.Channel)
+			if s.apply(ctx, ranked, "rankings refreshed from the provider's last finished run") {
+				s.useChannel(ctx, s.Channel, ranked)
+			}
 			return nil
 		}
 		// Same snapshot, but not necessarily the same columns filled from
@@ -313,10 +316,13 @@ func (s *RankingSync) newerThanRecorded(ctx context.Context, ranked []enrichment
 	if err != nil {
 		return false, err
 	}
-	if state == nil || state.LastSuccessAt == nil {
+	if state == nil {
 		return true, nil
 	}
-	return published.After(*state.LastSuccessAt), nil
+	if state.AppliedPublishedAt != nil {
+		return published.After(*state.AppliedPublishedAt), nil
+	}
+	return state.LastSuccessAt == nil || published.After(*state.LastSuccessAt), nil
 }
 
 func (s *RankingSync) recordFailure(ctx context.Context, err error) {
@@ -426,6 +432,12 @@ func (s *RankingSync) recordChannel(ctx context.Context, channel string, teams [
 	if err != nil {
 		detail = err.Error()
 	}
+
+	if err := s.ChannelState.RecordRankingChannel(ctx, s.Source, channel, latestRankingPublication(teams), detail); err != nil {
+		s.Log.Warn("ranking channel state unavailable", "error", err)
+	}
+}
+func latestRankingPublication(teams []enrichment.RankedTeam) *time.Time {
 	var published *time.Time
 	for _, team := range teams {
 		if published == nil || team.PublishedAt.After(*published) {
@@ -433,15 +445,17 @@ func (s *RankingSync) recordChannel(ctx context.Context, channel string, teams [
 			published = &at
 		}
 	}
-	if err := s.ChannelState.RecordRankingChannel(ctx, s.Source, channel, published, detail); err != nil {
-		s.Log.Warn("ranking channel state unavailable", "error", err)
+	if published != nil && published.IsZero() {
+		return nil
 	}
+	return published
 }
-func (s *RankingSync) useChannel(ctx context.Context, channel string) {
+
+func (s *RankingSync) useChannel(ctx context.Context, channel string, teams []enrichment.RankedTeam) {
 	if channel == "" || s.ChannelState == nil {
 		return
 	}
-	if err := s.ChannelState.UseRankingChannel(ctx, s.Source, channel); err != nil {
+	if err := s.ChannelState.UseRankingChannel(ctx, s.Source, channel, latestRankingPublication(teams)); err != nil {
 		s.Log.Warn("ranking active channel unavailable", "error", err)
 	}
 }

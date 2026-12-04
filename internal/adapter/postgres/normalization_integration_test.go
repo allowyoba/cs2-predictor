@@ -387,3 +387,34 @@ func TestRankingImportDoesNotReplaceMatchProviderRoster(t *testing.T) {
 		t.Fatalf("roster=%v err=%v", members, err)
 	}
 }
+
+func TestUserPredictionChatsIncludesGroupsBeforeFirstSettledVote(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	polls := pg.NewPredictionRepository(pool)
+	chatID := common.ChatID{Value: -883}
+	user := common.UserID{Value: 884}
+	p := prediction.Poll{
+		ID: common.NewPollID(), ChatID: chatID, MatchID: match.ID,
+		Status: prediction.PollOpen, ClosesAt: time.Now().Add(time.Hour),
+	}
+	for i, score := range match.Format.PossibleScores() {
+		p.Options = append(p.Options, prediction.Option{Index: i, Score: score})
+	}
+	p, err := polls.SavePoll(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := polls.SaveVote(ctx, prediction.Vote{PollID: p.ID, UserID: user, OptionIndex: 0, VotedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	repo := pg.NewScoringRepository(pool)
+	chats, err := repo.UserPredictionChats(ctx, user)
+	if err != nil || len(chats) != 1 || chats[0].ChatID != chatID || chats[0].Predictions != 0 ||
+		len(chats[0].ActiveGames) != 1 || chats[0].ActiveGames[0] != competition.GameCS2 {
+		t.Fatalf("want group with active vote and zero settled predictions, got %+v: %v", chats, err)
+	}
+	settled, err := repo.UserChatStats(ctx, user)
+	if err != nil || len(settled) != 0 {
+		t.Fatalf("active vote must not change settled chat statistics: %+v: %v", settled, err)
+	}
+}

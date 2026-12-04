@@ -45,7 +45,7 @@ func (r *inMemoryPredictions) FindByMatchAndChat(_ context.Context, matchID comm
 	}
 	return nil, nil
 }
-func (r *inMemoryPredictions) OpenPollsForMatch(context.Context, common.MatchID) ([]prediction.Poll, error) {
+func (r *inMemoryPredictions) PollIDsForReschedule(context.Context, common.MatchID, time.Time, time.Time) ([]common.PollID, error) {
 	return nil, nil
 }
 func (r *inMemoryPredictions) PollsForMatch(context.Context, common.MatchID) ([]prediction.Poll, error) {
@@ -55,19 +55,16 @@ func (r *inMemoryPredictions) SavePoll(_ context.Context, p prediction.Poll) (pr
 	r.polls[p.ID] = p
 	return p, nil
 }
-func (r *inMemoryPredictions) OpenPollsDue(context.Context, time.Time) ([]prediction.Poll, error) {
+func (r *inMemoryPredictions) PollIDsForMatchClosure(context.Context, common.MatchID, bool) ([]common.PollID, error) {
+	return nil, nil
+}
+func (r *inMemoryPredictions) OpenPollIDsDue(context.Context, time.Time) ([]common.PollID, error) {
 	return nil, nil
 }
 func (r *inMemoryPredictions) Votes(context.Context, common.PollID) ([]prediction.Vote, error) {
 	return nil, nil
 }
 func (r *inMemoryPredictions) SaveVote(context.Context, prediction.Vote) error { return nil }
-func (r *inMemoryPredictions) PollsAwaitingReminder(context.Context, time.Time, int) ([]prediction.Poll, error) {
-	return nil, nil
-}
-func (r *inMemoryPredictions) MarkReminded(context.Context, common.PollID, time.Time) error {
-	return nil
-}
 func (r *inMemoryPredictions) ChatParticipants(context.Context, common.ChatID, time.Time) ([]common.UserID, error) {
 	return r.participants, nil
 }
@@ -214,10 +211,10 @@ func (s *dataScoring) MedalCounts(context.Context, common.ChatID) (map[common.Us
 func (s *dataScoring) AwardMedals(context.Context, common.ChatID, common.EventID, []scoring.UserStanding, time.Time) error {
 	return nil
 }
-func (s *dataScoring) EventCompletionHash(context.Context, common.ChatID, common.EventID) (string, bool, error) {
-	return "", false, nil
+func (s *dataScoring) EventCompletion(context.Context, common.ChatID, common.EventID) (scoring.EventCompletion, bool, error) {
+	return scoring.EventCompletion{}, false, nil
 }
-func (s *dataScoring) MarkEventCompleted(context.Context, common.ChatID, common.EventID, string, time.Time) error {
+func (s *dataScoring) MarkEventCompleted(context.Context, common.ChatID, common.EventID, scoring.EventCompletion, time.Time) error {
 	return nil
 }
 func (s *dataScoring) LockEventCompletion(context.Context, common.ChatID, common.EventID) error {

@@ -47,11 +47,11 @@ func (r *inMemoryRepo) FindByMatchAndChat(_ context.Context, matchID common.Matc
 	}
 	return nil, nil
 }
-func (r *inMemoryRepo) OpenPollsForMatch(_ context.Context, matchID common.MatchID) ([]Poll, error) {
-	var out []Poll
+func (r *inMemoryRepo) PollIDsForReschedule(_ context.Context, matchID common.MatchID, closesAt, now time.Time) ([]common.PollID, error) {
+	var out []common.PollID
 	for _, p := range r.polls {
-		if p.MatchID == matchID && p.Status == PollOpen {
-			out = append(out, p)
+		if p.MatchID == matchID && canReschedule(p, closesAt, now) {
+			out = append(out, p.ID)
 		}
 	}
 	return out, nil
@@ -69,11 +69,20 @@ func (r *inMemoryRepo) SavePoll(_ context.Context, poll Poll) (Poll, error) {
 	r.polls[poll.ID] = poll
 	return poll, nil
 }
-func (r *inMemoryRepo) OpenPollsDue(_ context.Context, at time.Time) ([]Poll, error) {
-	var out []Poll
+func (r *inMemoryRepo) PollIDsForMatchClosure(_ context.Context, id common.MatchID, includeClosed bool) ([]common.PollID, error) {
+	var ids []common.PollID
+	for _, p := range r.polls {
+		if p.MatchID == id && (p.Status == PollOpen || (includeClosed && p.Status == PollClosed)) {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids, nil
+}
+func (r *inMemoryRepo) OpenPollIDsDue(_ context.Context, at time.Time) ([]common.PollID, error) {
+	var out []common.PollID
 	for _, p := range r.polls {
 		if p.Status == PollOpen && !p.ClosesAt.After(at) {
-			out = append(out, p)
+			out = append(out, p.ID)
 		}
 	}
 	return out, nil
@@ -245,10 +254,6 @@ func TestCloseDue_ContinuesPastAGatewayFailureAndJoinsTheError(t *testing.T) {
 	}
 }
 
-func (r *inMemoryRepo) PollsAwaitingReminder(context.Context, time.Time, int) ([]Poll, error) {
-	return nil, nil
-}
-func (r *inMemoryRepo) MarkReminded(context.Context, common.PollID, time.Time) error { return nil }
 func (r *inMemoryRepo) ChatParticipants(context.Context, common.ChatID, time.Time) ([]common.UserID, error) {
 	return nil, nil
 }

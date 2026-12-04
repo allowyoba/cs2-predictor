@@ -4,8 +4,15 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,9 +21,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	pg "cs2predictor/internal/adapter/postgres"
+	"cs2predictor/internal/adapter/telegram"
+	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
@@ -293,6 +303,15 @@ func TestPredictionIsPersistedScoredAndRankedWithinItsChat(t *testing.T) {
 	if len(months) != 1 || months[0].Year != 2026 || months[0].Month != time.September {
 		t.Fatalf("unexpected personal months: %+v", months)
 	}
+	scopedMonths, err := scoringRepo.AvailableUserMonthsForPeriod(ctx, voter, scoring.AllTime().ForGame(competition.GameCS2).ForChat(&chatID))
+	if err != nil || len(scopedMonths) != 1 || scopedMonths[0] != months[0] {
+		t.Fatalf("unexpected months in the selected CS2 chat: %+v: %v", scopedMonths, err)
+	}
+	dotaMonths, err := scoringRepo.AvailableUserMonthsForPeriod(ctx, voter, scoring.AllTime().ForGame(competition.GameDota2))
+	if err != nil || len(dotaMonths) != 0 {
+		t.Fatalf("want no months for a game without settled votes, got %+v: %v", dotaMonths, err)
+	}
+
 	chatStats, err := scoringRepo.UserChatStats(ctx, voter)
 	if err != nil {
 		t.Fatalf("personal per-chat stats: %v", err)
@@ -304,6 +323,15 @@ func TestPredictionIsPersistedScoredAndRankedWithinItsChat(t *testing.T) {
 		if row.Points != 2 || row.Predictions != 1 || row.Tournaments != 1 || row.AccuracyPercent() != 100 {
 			t.Fatalf("unexpected per-chat personal stats row: %+v", row)
 		}
+	}
+
+	scoped, err := scoringRepo.UserChatStatsForPeriod(ctx, voter, scoring.ForMonth(2026, time.September).ForChat(&chatID))
+	if err != nil || len(scoped) != 1 || scoped[0].ChatID != chatID || scoped[0].Points != 2 || scoped[0].AccuracyPercent() != 100 {
+		t.Fatalf("unexpected scoped chat results: %+v: %v", scoped, err)
+	}
+	outside, err := scoringRepo.UserChatStatsForPeriod(ctx, voter, scoring.ForMonth(2026, time.August))
+	if err != nil || len(outside) != 0 {
+		t.Fatalf("want no chat results outside the match month, got %+v: %v", outside, err)
 	}
 
 	if err := scoringRepo.AwardMedals(ctx, chatID, event.ID, standings, now); err != nil {
@@ -452,28 +480,39 @@ func TestUpdateDeduplicator_ClaimIsExclusiveThenReleasable(t *testing.T) {
 func TestTelegramUpdateLeaseRecoversAndFencesOldWorkers(t *testing.T) {
 	pool, ctx := newTestPool(t)
 	dedup := pg.NewUpdateDeduplicator(pool)
-	first, completed, err := dedup.Begin(ctx, 43)
-	if err != nil || completed || first == uuid.Nil {
-		t.Fatalf("initial lease = %v, %v, %v", first, completed, err)
+	first, err := dedup.Begin(ctx, 43, nil)
+	if err != nil || first.Completed || first.Token == uuid.Nil {
+		t.Fatalf("initial lease = %+v, %v", first, err)
 	}
-	if lease, completed, err := dedup.Begin(ctx, 43); err != nil || completed || lease != uuid.Nil {
-		t.Fatalf("active duplicate = %v, %v, %v", lease, completed, err)
+	if lease, err := dedup.Begin(ctx, 43, nil); err != nil || lease.Completed || lease.Token != uuid.Nil {
+		t.Fatalf("active duplicate = %+v, %v", lease, err)
 	}
 	if _, err := pool.Exec(ctx, "UPDATE processed_telegram_update SET lease_until=now() WHERE update_id=43"); err != nil {
 		t.Fatal(err)
 	}
-	second, completed, err := dedup.Begin(ctx, 43)
-	if err != nil || completed || second == uuid.Nil || second == first {
-		t.Fatalf("recovered lease = %v, %v, %v", second, completed, err)
+	second, err := dedup.Begin(ctx, 43, nil)
+	if err != nil || second.Completed || second.Token == uuid.Nil || second.Token == first.Token {
+		t.Fatalf("recovered lease = %+v, %v", second, err)
 	}
-	if err := dedup.Finish(ctx, 43, first, false); err == nil {
+	if err := dedup.Finish(ctx, 43, first.Token, false); err == nil {
 		t.Fatal("expired owner released the replacement lease")
 	}
-	if err := dedup.Finish(ctx, 43, second, true); err != nil {
+	if err := dedup.Finish(ctx, 43, second.Token, true); err != nil {
 		t.Fatal(err)
 	}
-	if lease, completed, err := dedup.Begin(ctx, 43); err != nil || !completed || lease != uuid.Nil {
-		t.Fatalf("completed duplicate = %v, %v, %v", lease, completed, err)
+	if lease, err := dedup.Begin(ctx, 43, nil); err != nil || !lease.Completed || lease.Token != uuid.Nil {
+		t.Fatalf("completed duplicate = %+v, %v", lease, err)
+	}
+	command, err := dedup.Begin(ctx, 44, nil)
+	if err != nil || command.Token == uuid.Nil || command.FirstReceivedAt != nil {
+		t.Fatalf("initial command lease = %+v, %v", command, err)
+	}
+	if err := dedup.Finish(ctx, 44, command.Token, false); err != nil {
+		t.Fatal(err)
+	}
+	var saved bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM processed_telegram_update WHERE update_id=44)").Scan(&saved); err != nil || saved {
+		t.Fatalf("failed command claim was retained: %v, %v", saved, err)
 	}
 }
 
@@ -790,6 +829,16 @@ func TestChatRepository_ManagedChatsIndexRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := chats.SetEnabledGames(ctx, chatA, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.SetEnabledGames(ctx, chatB, []competition.GameCode{competition.GameDota2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.SetAutoSubscribeGame(ctx, chatB, competition.GameDota2, true); err != nil {
+		t.Fatal(err)
+	}
+
 	empty, err := chats.ManagedChats(ctx, userID)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("ManagedChats before any RecordManaged = %v, %v, want empty", empty, err)
@@ -808,6 +857,15 @@ func TestChatRepository_ManagedChatsIndexRoundTrips(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Fatalf("ManagedChats = %+v, want 2 entries", got)
+	}
+
+	for _, settings := range got {
+		dota := settings.ChatID == chatB
+		if settings.GameEnabled(competition.GameDota2) != dota ||
+			settings.AutoSubscribesTo(competition.GameDota2) != dota ||
+			settings.GameEnabled(competition.GameCS2) == dota {
+			t.Fatalf("managed chat game settings = %+v", settings)
+		}
 	}
 
 	// Recording again (e.g. a second admin action) must upsert, not
@@ -1186,6 +1244,43 @@ func TestRetentionRepository_PartitionDropGivesUpRatherThanQueueingForALock(t *t
 	}
 }
 
+func TestOutboxPartitionDropPreservesConcurrentInsert(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	retention := pg.NewRetentionRepository(pool)
+	day := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -31)
+	if err := retention.EnsureOutboxPartition(ctx, day); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Rollback(ctx) }()
+	id := uuid.New()
+	if _, err := writer.Exec(ctx, `INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at)
+		VALUES ($1,'TEST','1','test','{}',$2)`, id, day); err != nil {
+		t.Fatal(err)
+	}
+
+	dropCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	dropped, err := retention.DropOutboxPartitionIfEmpty(dropCtx, day)
+	if err != nil || dropped {
+		t.Fatalf("drop during concurrent insert: dropped=%v, error=%v", dropped, err)
+	}
+	if err := writer.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err = retention.DropOutboxPartitionIfEmpty(ctx, day)
+	if err != nil || dropped {
+		t.Fatalf("drop after concurrent insert: dropped=%v, error=%v", dropped, err)
+	}
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM outbox_event WHERE id=$1 AND occurred_at=$2)`, id, day).Scan(&exists); err != nil || !exists {
+		t.Fatalf("concurrent event exists=%v, error=%v", exists, err)
+	}
+}
+
 // The tournament nominations depend on numbers no aggregate can produce:
 // who went against the chat's majority, who was the only one right, how
 // long a correct run lasted, and who voted in every match. All four
@@ -1409,8 +1504,15 @@ func TestOutbox_PendingPublishedAndBackoff(t *testing.T) {
 	}
 	occurredAt := pending[0].OccurredAt
 
-	if err := outbox.Failed(ctx, id, occurredAt, "telegram unavailable"); err != nil {
+	if err := outbox.Failed(ctx, id, occurredAt, "prefix\x00"+strings.Repeat("ё", 2001)); err != nil {
 		t.Fatal(err)
+	}
+	var savedError string
+	if err := pool.QueryRow(ctx, "SELECT last_error FROM outbox_event WHERE id=$1", id).Scan(&savedError); err != nil {
+		t.Fatal(err)
+	}
+	if len(savedError) != 3999 || !strings.HasPrefix(savedError, "prefix�") {
+		t.Fatalf("want bounded UTF-8 error with NUL replaced, got %d bytes", len(savedError))
 	}
 	pendingAfterFailure, err := outbox.Pending(ctx, 10)
 	if err != nil {
@@ -1420,8 +1522,32 @@ func TestOutbox_PendingPublishedAndBackoff(t *testing.T) {
 		t.Fatalf("expected the failed message to be backed off (not immediately pending again), got %+v", pendingAfterFailure)
 	}
 
+	if err := outbox.Discard(ctx, id, occurredAt, "superseded during delivery"); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.Failed(ctx, id, occurredAt, "stale failure"); err != nil {
+		t.Fatal(err)
+	}
+	var attempts int
+	var reason string
+	if err := pool.QueryRow(ctx, "SELECT attempts, last_error FROM outbox_event WHERE id=$1", id).Scan(&attempts, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 || reason != "superseded during delivery" {
+		t.Fatalf("late failure changed discarded message: attempts=%d reason=%q", attempts, reason)
+	}
+
 	if err := outbox.Published(ctx, id, occurredAt); err != nil {
 		t.Fatal(err)
+	}
+	if err := outbox.Discard(ctx, id, occurredAt, "late discard"); err != nil {
+		t.Fatal(err)
+	}
+	var delivered bool
+	if err := pool.QueryRow(ctx, `
+		SELECT published_at IS NOT NULL AND discarded_at IS NULL AND last_error IS NULL
+		FROM outbox_event WHERE id=$1`, id).Scan(&delivered); err != nil || !delivered {
+		t.Fatalf("confirmed delivery must supersede discard: delivered=%v err=%v", delivered, err)
 	}
 }
 
@@ -1465,6 +1591,47 @@ func TestOutbox_StopsBeingPendingOnceItHitsMaxAttempts(t *testing.T) {
 }
 
 // TestOutboxPartitions_EnsureCreatesAndDropOnlyRemovesWhenEmpty covers
+func TestOutboxPartitionRecoversRowsFromDefault(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	day := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 400)
+	id := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,attempts,last_error)
+		VALUES ($1,'TEST','1','test','{}',$2,3,'retry')`, id, day); err != nil {
+		t.Fatal(err)
+	}
+	retention := pg.NewRetentionRepository(pool)
+	if err := retention.EnsureOutboxPartition(ctx, day); err != nil {
+		t.Fatal(err)
+	}
+	if err := retention.EnsureOutboxPartition(ctx, day); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cutoff time.Time
+		want   bool
+	}{{day, false}, {day.AddDate(0, 0, 1), true}} {
+		days, err := retention.ListOutboxPartitionDaysBefore(ctx, tc.cutoff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, candidate := range days {
+			found = found || candidate.Equal(day)
+		}
+		if found != tc.want {
+			t.Fatalf("recovered partition discovery before %v = %v, want %v", tc.cutoff, found, tc.want)
+		}
+	}
+	var table, reason string
+	var attempts int
+	if err := pool.QueryRow(ctx, `SELECT tableoid::regclass::text,attempts,last_error FROM outbox_event WHERE id=$1 AND occurred_at=$2`, id, day).Scan(&table, &attempts, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if table != "outbox_event_"+day.Format("20060102") || attempts != 3 || reason != "retry" {
+		t.Fatalf("recovered row: table=%s attempts=%d reason=%q", table, attempts, reason)
+	}
+}
+
 // migration 0031's whole point: EnsureOutboxPartition must make a day's
 // partition available for inserts, and DropOutboxPartitionIfEmpty must
 // refuse to remove one still holding a row — only an empty one, or a day
@@ -1708,7 +1875,11 @@ func TestCompetitionRepository_PlayableMatchesKeepTheOnesInPlay(t *testing.T) {
 		Status: competition.MatchRunning, Format: format, ScheduledAt: &started, ActualStartedAt: &started}
 	finished := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "m-done",
 		Status: competition.MatchFinished, Format: format, ScheduledAt: &started, ActualStartedAt: &started}
-	for _, m := range []competition.Match{upcoming, running, finished} {
+	rescheduled := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "m-rescheduled",
+		Status: competition.MatchPostponed, Format: format, ScheduledAt: &soon}
+	undated := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "m-undated",
+		Status: competition.MatchPostponed, Format: format}
+	for _, m := range []competition.Match{upcoming, running, finished, rescheduled, undated} {
 		if _, err := catalog.SaveMatch(ctx, m); err != nil {
 			t.Fatal(err)
 		}
@@ -1722,8 +1893,8 @@ func TestCompetitionRepository_PlayableMatchesKeepTheOnesInPlay(t *testing.T) {
 	for _, m := range playable {
 		seen[m.ID] = true
 	}
-	if !seen[upcoming.ID] || !seen[running.ID] {
-		t.Fatalf("expected the upcoming and the running match, got %+v", playable)
+	if !seen[upcoming.ID] || !seen[running.ID] || !seen[rescheduled.ID] || seen[undated.ID] {
+		t.Fatalf("expected upcoming, running and rescheduled matches, got %+v", playable)
 	}
 	if seen[finished.ID] {
 		t.Fatal("a finished match is history, not something still on")
@@ -1739,20 +1910,12 @@ func TestCompetitionRepository_PlayableMatchesKeepTheOnesInPlay(t *testing.T) {
 	}
 }
 
-// TestPredictionRepository_OpenPollsDueBatchFetchesOptionsPerPoll covers the
-// batch poll-fetch path (queryPolls, backing OpenPollsDue/OpenPollsForMatch/
-// PollsForMatch): two due polls with DIFFERENT option sets must each get
-// back exactly their own options, not a mix-up from the ANY($1) batch join.
-func TestPredictionRepository_OpenPollsDueBatchFetchesOptionsPerPoll(t *testing.T) {
+func TestPredictionRepository_PollsForMatchBatchFetchesOptionsPerPoll(t *testing.T) {
 	pool, ctx := newTestPool(t)
 	chats := pg.NewChatRepository(pool)
 	catalog := pg.NewCompetitionRepository(pool)
 	predictions := pg.NewPredictionRepository(pool)
 
-	chatID := common.ChatID{Value: -999}
-	if _, err := chats.Save(ctx, chat.Settings{ChatID: chatID, Title: "C", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}); err != nil {
-		t.Fatal(err)
-	}
 	event := competition.Event{ID: common.NewEventID(), Game: competition.GameCS2, Name: "E", ExternalID: "e1", Status: competition.EventUpcoming, Provider: "PANDASCORE"}
 	if _, err := catalog.SaveEvent(ctx, event); err != nil {
 		t.Fatal(err)
@@ -1762,26 +1925,34 @@ func TestPredictionRepository_OpenPollsDueBatchFetchesOptionsPerPoll(t *testing.
 	bo5, _ := competition.NewSeriesFormat(competition.BestOf, 5)
 	now := time.Now().UTC()
 
-	makePoll := func(externalID string, format competition.SeriesFormat) prediction.Poll {
-		match := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: externalID, Status: competition.MatchNotStarted, Format: format}
-		if _, err := catalog.SaveMatch(ctx, match); err != nil {
+	match := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "batch-match", Status: competition.MatchNotStarted, Format: bo3}
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	makePoll := func(chatID common.ChatID, externalID string, format competition.SeriesFormat) prediction.Poll {
+		if _, err := chats.Save(ctx, chat.Settings{ChatID: chatID, Title: "C", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}); err != nil {
 			t.Fatal(err)
 		}
 		var options []prediction.Option
 		for i, s := range format.PossibleScores() {
 			options = append(options, prediction.Option{Index: i, Score: s})
 		}
-		poll := prediction.Poll{ID: common.NewPollID(), ChatID: chatID, MatchID: match.ID, Options: options, Status: prediction.PollOpen, ClosesAt: now}
+		poll := prediction.Poll{ID: common.NewPollID(), ChatID: chatID, MatchID: match.ID, Options: options, Status: prediction.PollOpen, ClosesAt: now, TelegramPollID: &externalID}
 		if _, err := predictions.SavePoll(ctx, poll); err != nil {
 			t.Fatal(err)
 		}
 		return poll
 	}
 
-	poll1 := makePoll("m1", bo3) // 4 options
-	poll2 := makePoll("m2", bo5) // 6 options
+	poll1 := makePoll(common.ChatID{Value: -999}, "m1", bo3) // 4 options
+	poll2 := makePoll(common.ChatID{Value: -997}, "m2", bo5) // 6 options
 
-	due, err := predictions.OpenPollsDue(ctx, now.Add(time.Second))
+	ids, err := predictions.OpenPollIDsDue(ctx, now.Add(time.Second))
+	if err != nil || len(ids) != 2 || !slices.Contains(ids, poll1.ID) || !slices.Contains(ids, poll2.ID) {
+		t.Fatalf("due poll IDs = %v, error %v", ids, err)
+	}
+
+	due, err := predictions.PollsAwaitingReminder(ctx, now.Add(-time.Second), now.Add(time.Second), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1789,8 +1960,13 @@ func TestPredictionRepository_OpenPollsDueBatchFetchesOptionsPerPoll(t *testing.
 		t.Fatalf("expected 2 due polls, got %d", len(due))
 	}
 
+	polls, err := predictions.PollsForMatch(ctx, match.ID)
+	if err != nil || len(polls) != 2 {
+		t.Fatalf("match polls = %v (error %v)", polls, err)
+	}
+
 	byID := map[string][]prediction.Option{}
-	for _, p := range due {
+	for _, p := range polls {
 		byID[p.ID.Value.String()] = p.Options
 	}
 	if len(byID[poll1.ID.Value.String()]) != 4 {
@@ -1799,12 +1975,59 @@ func TestPredictionRepository_OpenPollsDueBatchFetchesOptionsPerPoll(t *testing.
 	if len(byID[poll2.ID.Value.String()]) != 6 {
 		t.Fatalf("poll2 (BO5) expected 6 options, got %d", len(byID[poll2.ID.Value.String()]))
 	}
+	candidate := due[0]
+	beforeClose := candidate.ClosesAt.Add(-time.Second)
+	claimed, err := predictions.ClaimReminder(ctx, candidate.ID, candidate.ClosesAt.Add(time.Hour), beforeClose)
+	if err != nil || claimed {
+		t.Fatalf("changed deadline: claimed=%v, error=%v", claimed, err)
+	}
+	claimed, err = predictions.ClaimReminder(ctx, candidate.ID, candidate.ClosesAt, candidate.ClosesAt)
+	if err != nil || claimed {
+		t.Fatalf("expired poll: claimed=%v, error=%v", claimed, err)
+	}
+	claimed, err = predictions.ClaimReminder(ctx, candidate.ID, candidate.ClosesAt, beforeClose)
+	if err != nil || !claimed {
+		t.Fatalf("eligible poll: claimed=%v, error=%v", claimed, err)
+	}
+	claimed, err = predictions.ClaimReminder(ctx, candidate.ID, candidate.ClosesAt, beforeClose)
+	if err != nil || claimed {
+		t.Fatalf("already claimed: claimed=%v, error=%v", claimed, err)
+	}
+}
+
+func TestPollIDsForRescheduleSelectsOnlyEligiblePolls(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	next := now.Add(3 * time.Hour)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO telegram_chat(id,locale,timezone,title)
+		SELECT -1000-n,'EN','UTC','Schedule fixture' FROM generate_series(1,6) n
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,telegram_message_id,status,closes_at,bot_managed_deadline)
+		VALUES
+		('00000000-0000-0000-0000-000000000001',-1001,$1,NULL,NULL,'OPEN',$2::timestamptz - interval '1 hour',false),
+		('00000000-0000-0000-0000-000000000002',-1002,$1,'managed',NULL,'OPEN',$2::timestamptz + interval '1 hour',true),
+		('00000000-0000-0000-0000-000000000003',-1003,$1,NULL,500,'OPEN',$2::timestamptz + interval '1 hour',false),
+		('00000000-0000-0000-0000-000000000004',-1004,$1,NULL,501,'OPEN',$2,true),
+		('00000000-0000-0000-0000-000000000005',-1005,$1,NULL,NULL,'OPEN',$3,false),
+		('00000000-0000-0000-0000-000000000006',-1006,$1,NULL,NULL,'CLOSED',$2,false)
+	`, match.ID.Value, now, next); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pg.NewPredictionRepository(pool).PollIDsForReschedule(ctx, match.ID, next, now)
+	if err != nil || len(ids) != 2 || ids[0].Value.String() != "00000000-0000-0000-0000-000000000001" ||
+		ids[1].Value.String() != "00000000-0000-0000-0000-000000000002" {
+		t.Fatalf("eligible poll IDs = %v, error %v", ids, err)
+	}
 }
 
 // TestPredictionRepository_PollTeamAnchorRoundTripsAndIsWriteOnce covers the
 // fix for a real, repeated production incident: a poll's FirstTeamID/
 // SecondTeamID must survive exactly as saved through every read path
-// (FindPoll and the batch OpenPollsDue path both), and must never change on
+// (FindPoll and the batch PollsForMatch path both), and must never change on
 // a later SavePoll (e.g. the one that fills in TelegramMessageID right
 // after sending) — the whole point of the anchor is that it stays fixed
 // even if the match's own team order drifts afterward.
@@ -1834,9 +2057,10 @@ func TestPredictionRepository_PollTeamAnchorRoundTripsAndIsWriteOnce(t *testing.
 		t.Fatal(err)
 	}
 
+	anchorTelegramPollID := "anchor-reminder"
 	poll := prediction.Poll{
 		ID: common.NewPollID(), ChatID: chatID, MatchID: match.ID, Status: prediction.PollOpen, ClosesAt: now,
-		FirstTeamID: g2.ID, SecondTeamID: betboom.ID,
+		FirstTeamID: g2.ID, SecondTeamID: betboom.ID, TelegramPollID: &anchorTelegramPollID,
 		Options: []prediction.Option{{Index: 0, Score: competition.MatchScore{First: 2, Second: 0}}},
 	}
 	saved, err := predictions.SavePoll(ctx, poll)
@@ -1855,12 +2079,12 @@ func TestPredictionRepository_PollTeamAnchorRoundTripsAndIsWriteOnce(t *testing.
 		t.Fatalf("FindPoll did not round-trip the anchor: %+v", found)
 	}
 
-	due, err := predictions.OpenPollsDue(ctx, now.Add(time.Second))
+	due, err := predictions.PollsForMatch(ctx, match.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(due) != 1 || due[0].FirstTeamID != g2.ID || due[0].SecondTeamID != betboom.ID {
-		t.Fatalf("OpenPollsDue's batch path did not round-trip the anchor: %+v", due)
+		t.Fatalf("PollsForMatch's batch path did not round-trip the anchor: %+v", due)
 	}
 
 	// Simulate the real "fill in TelegramMessageID after sending" save —
@@ -2066,15 +2290,14 @@ func TestRetentionRepository_RowCountCapKeepsOnlyTheNewestRows(t *testing.T) {
 	dedup := pg.NewUpdateDeduplicator(pool)
 	outbox := pg.NewOutbox(pool)
 
-	// Five dedup rows, all fresh (well within any TTL), timestamped an hour
-	// apart so their relative order is unambiguous.
+	// Five dedup rows, all fresh (well within any TTL), with a shared timestamp at the cap.
 	for i := int64(1); i <= 5; i++ {
 		if _, err := dedup.Claim(ctx, 2000+i); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := pool.Exec(ctx,
-			`UPDATE processed_telegram_update SET processed_at = now() - ($2 * interval '1 hour') WHERE update_id = $1`,
-			2000+i, 5-i); err != nil {
+			`UPDATE processed_telegram_update SET processed_at = date_trunc('day',now()) - ($2 * interval '1 hour') WHERE update_id = $1`,
+			2000+i, 5-max(i, 3)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2122,8 +2345,8 @@ func TestRetentionRepository_RowCountCapKeepsOnlyTheNewestRows(t *testing.T) {
 	}
 	for i, id := range ids {
 		if _, err := pool.Exec(ctx,
-			`UPDATE outbox_event SET published_at = now() - ($2 * interval '1 hour') WHERE id = $1`,
-			id, len(ids)-i); err != nil {
+			`UPDATE outbox_event SET published_at = date_trunc('day',now()) - ($2 * interval '1 hour') WHERE id = $1`,
+			id, len(ids)-max(i, 2)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2133,6 +2356,35 @@ func TestRetentionRepository_RowCountCapKeepsOnlyTheNewestRows(t *testing.T) {
 	}
 	if deletedOutbox != 2 {
 		t.Fatalf("deleted %d published outbox rows, want exactly the 2 oldest beyond the cap of 2", deletedOutbox)
+	}
+}
+
+func TestRetentionRowCapPreservesVoteRecoveryTime(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	dedup := pg.NewUpdateDeduplicator(pool)
+	retention := pg.NewRetentionRepository(pool)
+	received := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	claim, err := dedup.Begin(ctx, 4001, &received)
+	if err != nil || claim.Token == uuid.Nil {
+		t.Fatalf("initial vote claim: %+v, %v", claim, err)
+	}
+	if err := dedup.Finish(ctx, 4001, claim.Token, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE processed_telegram_update SET processed_at=$1 WHERE update_id=4001`, received); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := dedup.Claim(ctx, 4002); err != nil || !claimed {
+		t.Fatalf("completed claim=%v, error=%v", claimed, err)
+	}
+
+	if removed, err := retention.DeleteProcessedUpdatesExceeding(ctx, 1); err != nil || removed != 0 {
+		t.Fatalf("removed=%d, error=%v", removed, err)
+	}
+	retryAt := received.Add(time.Hour)
+	retry, err := dedup.Begin(ctx, 4001, &retryAt)
+	if err != nil || retry.Token == uuid.Nil || retry.FirstReceivedAt == nil || !retry.FirstReceivedAt.Equal(received) {
+		t.Fatalf("retry lost the original vote time: %+v, error=%v", retry, err)
 	}
 }
 
@@ -2240,6 +2492,7 @@ func TestScoringRepository_UserPredictionsReportsTheTeamBackedAndWhetherItWon(t 
 		messageID := s.message
 		poll := prediction.Poll{
 			ID: common.NewPollID(), ChatID: chatID, MatchID: match.ID,
+			FirstTeamID: spirit.ID, SecondTeamID: navi.ID,
 			TelegramPollID: &telegramPollID, TelegramMessageID: &messageID,
 			Options: options, Status: prediction.PollClosed, ClosesAt: playedAt,
 		}
@@ -2251,6 +2504,13 @@ func TestScoringRepository_UserPredictionsReportsTheTeamBackedAndWhetherItWon(t 
 			PollID: poll.ID, UserID: voter, OptionIndex: 0, DisplayName: "Alex", VotedAt: playedAt.Add(-time.Minute),
 		}); err != nil {
 			t.Fatal(err)
+		}
+		if i == 0 {
+			match.FirstTeam, match.SecondTeam = match.SecondTeam, match.FirstTeam
+			match.Score = &competition.MatchScore{First: score.Second, Second: score.First}
+			if _, err := catalog.SaveMatch(ctx, match); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 
@@ -2281,6 +2541,48 @@ func TestScoringRepository_UserPredictionsReportsTheTeamBackedAndWhetherItWon(t 
 	insights := scoring.BuildPersonalInsights(got, now)
 	if insights.CurrentStreak != 1 || insights.LongestStreak != 1 {
 		t.Fatalf("streaks = %d/%d, want 1/1", insights.CurrentStreak, insights.LongestStreak)
+	}
+	facts, err := scoringRepo.UserPredictionFacts(ctx, voter, 10)
+	if err != nil || len(facts) != 2 || facts[0].PickedTeam != "Spirit" || !facts[0].Correct || facts[1].Correct {
+		t.Fatalf("reordered match changed the analytics facts: %+v, %v", facts, err)
+	}
+	biases, err := scoringRepo.UserTeamBias(ctx, voter, 10)
+	if err != nil || len(biases) != 2 {
+		t.Fatalf("team bias: %+v, %v", biases, err)
+	}
+	for _, bias := range biases {
+		if bias.Wins != 1 || bias.Correct != 1 || (bias.TeamID == spirit.ID && bias.Picks != 2) {
+			t.Fatalf("reordered match changed team bias: %+v", bias)
+		}
+	}
+	for _, tc := range []struct {
+		game competition.GameCode
+		chat common.ChatID
+		want int
+	}{
+		{competition.GameCS2, chatID, 2},
+		{competition.GameDota2, chatID, 0},
+		{competition.GameCS2, common.ChatID{Value: chatID.Value - 1}, 0},
+	} {
+		got, err := scoringRepo.ScopedUserTeamBias(ctx, voter, tc.game, &tc.chat, 10)
+		if err != nil || len(got) != tc.want {
+			t.Fatalf("team bias for %s/%v: %+v, %v", tc.game, tc.chat, got, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET actual_started_at=$1 WHERE event_id=$2", now, event.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	sameTime, err := scoringRepo.ScopedUserPredictions(ctx, voter, competition.GameCS2, &chatID, 2)
+	if err != nil || len(sameTime) != 2 || sameTime[0].PollID == (common.PollID{}) {
+		t.Fatalf("predictions sharing a timestamp: %+v, %v", sameTime, err)
+	}
+	latest, err := scoringRepo.ScopedUserPredictions(ctx, voter, competition.GameCS2, &chatID, 1)
+	if err != nil || len(latest) != 1 || latest[0].PollID != sameTime[0].PollID {
+		t.Fatalf("latest prediction changed at the query limit: %+v, %v", latest, err)
+	}
+	form := scoring.BuildPersonalInsights(sameTime, now).RecentForm
+	if len(form) != 2 || form[1] != latest[0].Correct {
+		t.Fatalf("form ended on a different prediction than the newest row: %v, latest=%+v", form, latest)
 	}
 }
 
@@ -2368,6 +2670,10 @@ func TestScoringRepository_UserBetsReportsScorelinesAndFiltersByChat(t *testing.
 	if len(all) != 2 {
 		t.Fatalf("got %d bets across both chats, want 2: %+v", len(all), all)
 	}
+	if all[0].MatchID == (common.MatchID{}) || all[1].MatchID == (common.MatchID{}) || all[0].MatchID == all[1].MatchID {
+		t.Fatalf("expected two distinct match identities: %+v", all)
+	}
+
 	if !all[0].PlayedAt.After(all[1].PlayedAt) {
 		t.Fatalf("bets are not newest-first: %+v", all)
 	}
@@ -2400,6 +2706,59 @@ func TestScoringRepository_UserBetsReportsScorelinesAndFiltersByChat(t *testing.
 	if onlyB[0].Correct || onlyB[0].Points != 0 {
 		t.Fatalf("chat B's bet correct/points = %v/%d, want false/0", onlyB[0].Correct, onlyB[0].Points)
 	}
+	duplicate, err := predictions.SavePoll(ctx, prediction.Poll{
+		ID: common.NewPollID(), ChatID: chatB, MatchID: all[0].MatchID,
+		Options: options, Status: prediction.PollClosed, ClosesAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := predictions.SaveVote(ctx, prediction.Vote{
+		PollID: duplicate.ID, UserID: voter, OptionIndex: 0, VotedAt: now.Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	firstPage, next, err := scoringRepo.UserBetsPage(ctx, voter, nil, competition.GameCS2, "", 1, nil)
+	if err != nil || len(firstPage) != 2 || next == nil || firstPage[0].MatchID != firstPage[1].MatchID {
+		t.Fatalf("want combined prediction on page one, got %+v cursor=%+v: %v", firstPage, next, err)
+	}
+	secondPage, end, err := scoringRepo.UserBetsPage(ctx, voter, nil, competition.GameCS2, "", 1, next)
+	if err != nil || len(secondPage) != 1 || end != nil || secondPage[0].MatchID != all[1].MatchID {
+		t.Fatalf("want only the older match on page two, got %+v cursor=%+v: %v", secondPage, end, err)
+	}
+
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET first_team_id=$2, second_team_id=$3 WHERE match_id=$1", all[0].MatchID.Value, spirit.ID.Value, navi.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	reordered, err := catalog.FindMatch(ctx, all[0].MatchID)
+	if err != nil || reordered == nil {
+		t.Fatalf("find bet match: %+v, %v", reordered, err)
+	}
+	reordered.FirstTeam, reordered.SecondTeam = reordered.SecondTeam, reordered.FirstTeam
+	reordered.Score = &competition.MatchScore{First: 0, Second: 2}
+	if _, err := catalog.SaveMatch(ctx, *reordered); err != nil {
+		t.Fatal(err)
+	}
+	firstPage, next, err = scoringRepo.UserBetsPage(ctx, voter, nil, competition.GameCS2, "", 1, nil)
+	if err != nil || len(firstPage) != 2 || next == nil || next.PredictedScore != *reordered.Score {
+		t.Fatalf("reordered prediction page: %+v cursor=%+v: %v", firstPage, next, err)
+	}
+	for _, bet := range firstPage {
+		if !bet.Correct || bet.PredictedScore != *reordered.Score || bet.ActualScore != *reordered.Score || bet.FirstTeamName != "NAVI" {
+			t.Fatalf("history did not align prediction to the displayed teams: %+v", bet)
+		}
+	}
+	secondPage, end, err = scoringRepo.UserBetsPage(ctx, voter, nil, competition.GameCS2, "", 1, next)
+	if err != nil || len(secondPage) != 1 || end != nil || secondPage[0].MatchID != all[1].MatchID {
+		t.Fatalf("reordered prediction cursor skipped or duplicated an entry: %+v, %v, %v", secondPage, end, err)
+	}
+	if hits, err := scoringRepo.ScopedUserBets(ctx, voter, &chatA, competition.GameCS2, "correct", 10); err != nil || len(hits) != 1 || hits[0].Points != 3 {
+		t.Fatalf("reordered prediction was excluded from correct history: %+v, %v", hits, err)
+	}
+	if bets, err := scoringRepo.UserBetsForEvent(ctx, voter, chatA, event.ID, 10); err != nil || len(bets) != 1 || !bets[0].Correct {
+		t.Fatalf("event history misreported the reordered prediction: %+v, %v", bets, err)
+	}
+
 }
 
 // TestScoringRepository_UserBetsForEventFiltersByTournamentAndOrdersOldestFirst
@@ -4279,13 +4638,17 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 	})
 	seed("active-no-stream", competition.MatchRunning, nil)
 	seed("active-finished", competition.MatchFinished, nil)
+	seed("active-cancelled-poll", competition.MatchNotStarted, nil)
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET status='CANCELLED' WHERE telegram_poll_id='active-cancelled-poll-poll'"); err != nil {
+		t.Fatal(err)
+	}
 
 	rows, err := scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 2 {
-		t.Fatalf("expected only the unsettled matches, got %d", len(rows))
+		t.Fatalf("expected only eligible unsettled predictions, got %d", len(rows))
 	}
 	var withStream, withoutStream int
 	for _, row := range rows {
@@ -4294,6 +4657,9 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 		}
 		if row.PredictedScore.String() == "" {
 			t.Fatalf("a prediction without its call is not worth showing: %+v", row)
+		}
+		if row.Live && row.VotingOpen {
+			t.Fatalf("live match still accepts votes: %+v", row)
 		}
 		switch row.StreamURL {
 		case "https://twitch.tv/major_ru":
@@ -4306,6 +4672,15 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 	}
 	if withStream != 1 || withoutStream != 1 {
 		t.Fatalf("expected one match with a broadcast and one without, got %d/%d", withStream, withoutStream)
+	}
+
+	scoped, err := scoringRepo.ScopedActivePredictions(ctx, player, competition.GameCS2, &chatID, 1)
+	if err != nil || len(scoped) != 1 || scoped[0].ChatID != chatID || scoped[0].Game != competition.GameCS2 {
+		t.Fatalf("want scoped CS2 row at limit 1, got %+v: %v", scoped, err)
+	}
+	dota, err := scoringRepo.ScopedActivePredictions(ctx, player, competition.GameDota2, &chatID, 1)
+	if err != nil || len(dota) != 0 {
+		t.Fatalf("CS2 forecasts leaked into Dota scope: %+v: %v", dota, err)
 	}
 
 	// The chat drops the tournament. Nobody in that room is waiting on
@@ -4322,6 +4697,35 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 		t.Fatalf("a dropped tournament still shows %d pending predictions", len(dropped))
 	}
 
+	var followedMatch common.MatchID
+	var followedTeam common.TeamID
+	if err := pool.QueryRow(ctx, `
+		SELECT m.id, mt.team_id FROM esport_match m JOIN match_team mt ON mt.match_id=m.id AND mt.position=1
+		WHERE m.external_id='active-upcoming'`).Scan(&followedMatch.Value, &followedTeam.Value); err != nil {
+		t.Fatal(err)
+	}
+	targets := pg.NewTargetSubscriptionRepository(pool)
+	follow, err := targets.SubscribeTarget(ctx, subscription.TargetSubscription{
+		ChatID: chatID, Kind: subscription.TargetTeam, TargetID: followedTeam.Value.String(), SubscribedAt: time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := targets.RecordFollowMatch(ctx, follow, followedMatch); err != nil {
+		t.Fatal(err)
+	}
+	followed, err := scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
+	if err != nil || len(followed) != 1 || followed[0].StreamURL != "https://twitch.tv/major_ru" {
+		t.Fatalf("want only the match from the team subscription, got %+v: %v", followed, err)
+	}
+	if err := targets.UnsubscribeTarget(ctx, chatID, follow.Kind, follow.TargetID); err != nil {
+		t.Fatal(err)
+	}
+	followed, err = scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
+	if err != nil || len(followed) != 0 {
+		t.Fatalf("unsubscribed team still appears in active predictions: %+v: %v", followed, err)
+	}
+
 	// Same for a discipline the chat has switched off.
 	if _, err := subs.Subscribe(ctx, subscription.EventSubscription{ChatID: chatID, EventID: event.ID,
 		SubscribedAt: time.Now(), Active: true}); err != nil {
@@ -4336,6 +4740,78 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 	}
 	if len(offGame) != 0 {
 		t.Fatalf("a switched-off discipline still shows %d pending predictions", len(offGame))
+	}
+	if err := chats.SetEnabledGames(ctx, chatID, []competition.GameCode{competition.GameCS2, competition.GameDota2}); err != nil {
+		t.Fatal(err)
+	}
+	event = competition.Event{ID: common.NewEventID(), Game: competition.GameDota2, Name: "Dota Cup",
+		ExternalID: "active-dota-event", Status: competition.EventRunning, Provider: "PANDASCORE"}
+	if _, err := catalog.SaveEvent(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := subs.Subscribe(ctx, subscription.EventSubscription{ChatID: chatID, EventID: event.ID,
+		SubscribedAt: time.Now(), Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	soon = soon.Add(time.Hour)
+	seed("active-dota-match", competition.MatchPostponed, nil)
+	one, err := scoringRepo.ActivePredictions(ctx, player, 1)
+	if err != nil || len(one) != 1 || one[0].Game != competition.GameCS2 {
+		t.Fatalf("want earlier CS2 match in the unfiltered first result, got %+v: %v", one, err)
+	}
+	one, err = scoringRepo.ScopedActivePredictions(ctx, player, competition.GameDota2, &chatID, 1)
+	if err != nil || len(one) != 1 || one[0].Game != competition.GameDota2 || one[0].Status != competition.MatchPostponed {
+		t.Fatalf("game filter must run before limit, got %+v: %v", one, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET scheduled_at=NULL WHERE external_id='active-dota-match'"); err != nil {
+		t.Fatal(err)
+	}
+	undated, err := scoringRepo.ScopedActivePredictions(ctx, player, competition.GameDota2, &chatID, 1)
+	if err != nil || len(undated) != 0 {
+		t.Fatalf("postponed predictions without a future date must stay hidden: %+v: %v", undated, err)
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE match_poll p SET first_team_id=t2.team_id, second_team_id=t1.team_id
+		FROM match_team t1 JOIN match_team t2 ON t2.match_id=t1.match_id AND t2.position=2
+		WHERE p.match_id=t1.match_id AND t1.position=1 AND p.telegram_poll_id='active-upcoming-poll'
+	`); err != nil {
+		t.Fatal(err)
+	}
+	swapped, err := scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
+	if err != nil || len(swapped) != 2 {
+		t.Fatalf("reordered participants should stay eligible: %v, %v", swapped, err)
+	}
+	var checked bool
+	for _, row := range swapped {
+		if row.StreamURL == "https://twitch.tv/major_ru" {
+			checked = true
+			want := competition.MatchScore{First: options[0].Score.Second, Second: options[0].Score.First}
+			if row.PredictedScore != want || row.FirstTeamName != "G2" || row.SecondTeamName != "NAVI" {
+				t.Fatalf("reordered prediction = %+v, want %s", row, want.String())
+			}
+		}
+	}
+	if !checked {
+		t.Fatal("reordered prediction was absent")
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE match_poll p SET second_team_id=other.team_id
+		FROM match_team other JOIN esport_match m ON m.id=other.match_id AND m.external_id='active-finished'
+		WHERE p.telegram_poll_id='active-upcoming-poll' AND other.position=2
+	`); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
+	if err != nil || len(replaced) != 1 || !replaced[0].Live {
+		t.Fatalf("prediction against a replaced opponent remained active: %v, %v", replaced, err)
+	}
+
+	if _, err := pool.Exec(ctx, "UPDATE telegram_chat SET active=false WHERE id=$1", chatID.Value); err != nil {
+		t.Fatal(err)
+	}
+	inactive, err := scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
+	if err != nil || len(inactive) != 0 {
+		t.Fatalf("inactive chat must not show active predictions: %+v: %v", inactive, err)
 	}
 }
 
@@ -5013,7 +5489,7 @@ func TestMenuLifetimeDoesNotExtendWithButtonActivity(t *testing.T) {
 	if err := chats.TouchMenu(ctx, old.ChatID, old.MessageID, now); err != nil {
 		t.Fatal(err)
 	}
-	stale, err := chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), 100)
+	stale, err := chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), now, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5023,10 +5499,23 @@ func TestMenuLifetimeDoesNotExtendWithButtonActivity(t *testing.T) {
 	if stale[0].CreatedAt.After(now.Add(-chat.MenuLifetime)) {
 		t.Fatal("creation timestamp was extended")
 	}
+	failed := stale[0]
+	retryAt := now.Add(30 * time.Minute)
+	if err := chats.DeferMenuCleanup(ctx, failed, retryAt); err != nil {
+		t.Fatal(err)
+	}
+	stale, err = chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), now, 100)
+	if err != nil || len(stale) != 0 {
+		t.Fatalf("deferred menu still eligible: %+v, %v", stale, err)
+	}
+	stale, err = chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), retryAt, 100)
+	if err != nil || len(stale) != 1 || stale[0].MessageID != failed.MessageID {
+		t.Fatalf("menu not retried at deadline: %+v, %v", stale, err)
+	}
 	if err := chats.ForgetMenu(ctx, stale[0]); err != nil {
 		t.Fatal(err)
 	}
-	stale, err = chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), 100)
+	stale, err = chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), now, 100)
 	if err != nil || len(stale) != 0 {
 		t.Fatalf("closed menu still tracked: %+v, %v", stale, err)
 	}
@@ -5115,5 +5604,342 @@ func TestMatchPublicationMigrationPreservesOldNoticeDeliveryState(t *testing.T) 
 		if payloadID != id.Value.String() {
 			t.Fatalf("old notice missing tournament ID: %q", payloadID)
 		}
+	}
+}
+
+func TestCompetitionRepositoryMatchSyncActivity(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	catalog := pg.NewCompetitionRepository(pool)
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	cutoff := time.Now().UTC().Truncate(time.Microsecond)
+	later := cutoff.Add(time.Microsecond)
+	earlier := cutoff.Add(-time.Hour)
+	cases := []struct {
+		name  string
+		match competition.MatchStatus
+		start *time.Time
+		known bool
+		hot   bool
+	}{
+		{name: "unknown", match: competition.MatchNotStarted, known: true, hot: true},
+		{name: "overdue", match: competition.MatchNotStarted, start: &earlier, known: true, hot: true},
+		{name: "boundary", match: competition.MatchNotStarted, start: &cutoff, known: true, hot: true},
+		{name: "later", match: competition.MatchNotStarted, start: &later, known: true},
+		{name: "live", match: competition.MatchRunning, start: &later, known: true, hot: true},
+		{name: "finished", match: competition.MatchFinished, start: &earlier},
+		{name: "empty"},
+		{name: "postponed-near", match: competition.MatchPostponed, start: &cutoff, known: true, hot: true},
+		{name: "postponed-later", match: competition.MatchPostponed, start: &later, known: true},
+		{name: "postponed-undated", match: competition.MatchPostponed},
+	}
+	ids := make([]common.EventID, 0, len(cases))
+	for _, tc := range cases {
+		event := competition.Event{ID: common.NewEventID(), Game: competition.GameCS2, Provider: "PANDASCORE",
+			Name: tc.name, ExternalID: tc.name, Status: competition.EventRunning}
+		if _, err := catalog.SaveEvent(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, event.ID)
+		if tc.match == "" {
+			continue
+		}
+		match := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: tc.name,
+			Status: tc.match, Format: format, ScheduledAt: tc.start}
+		if _, err := catalog.SaveMatch(ctx, match); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A second, distant match cannot hide an event's near-term activity.
+	if _, err := catalog.SaveMatch(ctx, competition.Match{ID: common.NewMatchID(), EventID: ids[2], ExternalID: "later-in-boundary",
+		Status: competition.MatchNotStarted, Format: format, ScheduledAt: &later}); err != nil {
+		t.Fatal(err)
+	}
+
+	for i, id := range ids {
+		ready, err := catalog.MatchSnapshotReady(ctx, id)
+		if want := cases[i].match == competition.MatchFinished; err != nil || ready != want {
+			t.Fatalf("%s: snapshot ready=%v, want %v: %v", cases[i].name, ready, want, err)
+		}
+	}
+
+	incompleteID := ids[5]
+	if err := catalog.SetMatchSnapshotIncomplete(ctx, []common.EventID{incompleteID}, true); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := catalog.MatchSnapshotReady(ctx, incompleteID); err != nil || ready {
+		t.Fatalf("incomplete snapshot ready=%v: %v", ready, err)
+	}
+	cases[5].known, cases[5].hot = true, true
+
+	activity, err := catalog.MatchSyncActivity(ctx, ids, cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range cases {
+		if hot, known := activity[ids[i]]; known != tc.known || hot != tc.hot {
+			t.Errorf("%s: got known=%v hot=%v, want known=%v hot=%v", tc.name, known, hot, tc.known, tc.hot)
+		}
+	}
+}
+
+func TestPollReminderDeadlineUsesCurrentVoteAndSchedule(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	repo := pg.NewPredictionRepository(pool)
+	repo.ReminderLead = 30 * time.Minute
+	now := time.Now().UTC().Truncate(time.Second)
+	deadline := now.Add(15 * time.Minute)
+	pollID := common.NewPollID()
+	userID := common.UserID{Value: 98765}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO telegram_chat(id,locale,timezone,title) VALUES(-1999,'EN','UTC','Reminder');
+		INSERT INTO telegram_user(id,display_name) VALUES(98765,'Reminder voter')
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,status,closes_at,reminded_at)
+		VALUES($1,-1999,$2,'reminder-fixture','OPEN',$3,$4)
+	`, pollID.Value, match.ID.Value, deadline, now); err != nil {
+		t.Fatal(err)
+	}
+	chats := pg.NewChatRepository(pool)
+	if err := chats.SetNotifyEnabled(ctx, common.ScopeUser, userID.Value, string(common.NotifyPollReminders), true); err != nil {
+		t.Fatal(err)
+	}
+	assertDeadline := func(at, claimedAt, want time.Time) {
+		t.Helper()
+		got, err := repo.PollReminderDeadline(ctx, pollID, userID, at, at.Add(repo.ReminderLead), claimedAt)
+		if err != nil || !got.Equal(want) {
+			t.Fatalf("deadline = %v, want %v (error: %v)", got, want, err)
+		}
+	}
+	reschedule := func(next time.Time) {
+		t.Helper()
+		poll, err := repo.FindPoll(ctx, pollID)
+		if err != nil || poll == nil {
+			t.Fatalf("poll = %v (error: %v)", poll, err)
+		}
+		poll.ClosesAt = next
+		if _, err := repo.SavePoll(ctx, *poll); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertDeadline(now, now, deadline)
+	reschedule(deadline.Add(5 * time.Minute))
+	assertDeadline(now, now, deadline.Add(5*time.Minute))
+	newDeadline := now.Add(2 * time.Hour)
+	reschedule(newDeadline)
+	newClaimAt := newDeadline.Add(-10 * time.Minute)
+	assertDeadline(newClaimAt, now, time.Time{})
+	claimed, err := repo.ClaimReminder(ctx, pollID, newDeadline, newClaimAt)
+	if err != nil || !claimed {
+		t.Fatalf("new reminder claimed = %v (error: %v)", claimed, err)
+	}
+	assertDeadline(newClaimAt, now, time.Time{})
+	assertDeadline(newClaimAt, newClaimAt, newDeadline)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO early_telegram_vote(telegram_poll_id,update_id,user_id,option_index,display_name,received_at)
+		VALUES('reminder-fixture',112,98765,0,'Reminder voter',now())
+	`); err != nil {
+		t.Fatal(err)
+	}
+	assertDeadline(newClaimAt, newClaimAt, time.Time{})
+}
+
+func TestUserLocaleDistinguishesMissingPreferenceFromReadFailure(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	chats := pg.NewChatRepository(pool)
+	user := common.UserID{Value: 9981}
+	if locale, err := chats.UserLocale(ctx, user); err != nil || locale != nil {
+		t.Fatalf("unknown user's locale = %v (error: %v)", locale, err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO telegram_user(id,display_name) VALUES($1,'Unset locale')", user.Value); err != nil {
+		t.Fatal(err)
+	}
+	if locale, err := chats.UserLocale(ctx, user); err != nil || locale != nil {
+		t.Fatalf("unset locale = %v (error: %v)", locale, err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if locale, err := chats.UserLocale(canceled, user); !errors.Is(err, context.Canceled) || locale != nil {
+		t.Fatalf("canceled locale lookup = %v (error: %v)", locale, err)
+	}
+}
+
+func TestPollReminderDeliversToOptedInParticipantInTheirLanguage(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	prior := match
+	prior.ID = common.NewMatchID()
+	prior.ExternalID = "prior-reminder-match"
+	if _, err := pg.NewCompetitionRepository(pool).SaveMatch(ctx, prior); err != nil {
+		t.Fatal(err)
+	}
+	pollID, priorID := common.NewPollID(), common.NewPollID()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,status,closes_at)
+		VALUES($1,-883,$2,'current-reminder','OPEN',now()),
+		      ($3,-883,$4,'prior-reminder','CLOSED',now())
+	`, pollID.Value, match.ID.Value, priorID.Value, prior.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO telegram_user(id,display_name) VALUES(101,'Pending'),(102,'Voted'),(103,'Buffered');
+		INSERT INTO poll_option(poll_id,option_index,first_score,second_score)
+		SELECT id,0,2,0 FROM match_poll;
+		INSERT INTO prediction_vote(poll_id,user_id,option_index,voted_at)
+		SELECT id,u,0,now() FROM match_poll CROSS JOIN generate_series(101,103) u
+		WHERE telegram_poll_id='prior-reminder' OR (telegram_poll_id='current-reminder' AND u=102);
+		INSERT INTO early_telegram_vote(telegram_poll_id,update_id,user_id,option_index,display_name,received_at)
+		VALUES('current-reminder',1,103,0,'Buffered',now())
+	`); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pg.NewPredictionRepository(pool).PendingReminderParticipants(ctx, common.ChatID{Value: -883}, pollID, time.Now().Add(-time.Hour))
+	if err != nil || len(ids) != 1 || ids[0].Value != 101 {
+		t.Fatalf("pending participants = %v (error: %v)", ids, err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET closes_at = $2 WHERE id = $1", pollID.Value, now.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE telegram_user SET dm_reachable = true WHERE id = 101"); err != nil {
+		t.Fatal(err)
+	}
+	chats := pg.NewChatRepository(pool)
+	if err := chats.SetUserLocale(ctx, common.UserID{Value: 101}, common.LocaleEN); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.SetNotifyEnabled(ctx, common.ScopeUser, 101, string(common.NotifyPollReminders), true); err != nil {
+		t.Fatal(err)
+	}
+	repo, outbox, lock := pg.NewPredictionRepository(pool), pg.NewOutbox(pool), pg.NewClusterLock(pool)
+	scheduler := &app.PollReminderScheduler{
+		Predictions: repo, Catalog: pg.NewCompetitionRepository(pool), Audience: chats, Outbox: outbox,
+		Lock: lock, Clock: common.FixedClock(now), Lead: 30 * time.Minute, Log: slog.Default(),
+		RunTx: func(ctx context.Context, fn func(context.Context) error) error { return pg.RunInTx(ctx, pool, fn) },
+	}
+	scheduler.Dispatch(ctx)
+	messages, err := outbox.Pending(ctx, 10)
+	if err != nil || len(messages) != 1 || messages[0].AggregateID != pollID.Value.String() {
+		t.Fatalf("queued reminders = %v (error: %v)", messages, err)
+	}
+
+	deliveredText := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ChatID int64  `json:"chat_id"`
+			Text   string `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ChatID != 101 || r.URL.Path != "/bot-test/sendMessage" {
+			t.Errorf("unexpected Telegram request: path=%s chat=%d error=%v", r.URL.Path, req.ChatID, err)
+		}
+		select {
+		case deliveredText <- req.Text:
+		default:
+			t.Error("duplicate Telegram reminder")
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":123}}`)
+	}))
+	defer server.Close()
+	client := telegram.NewClient(telegram.Config{BaseURL: server.URL, Token: "-test"}, server.Client())
+	texts, err := telegram.LoadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := telegram.NewPollReminderPublisher(client, chats, texts, nil, repo, common.FixedClock(now.Add(5*time.Minute)), scheduler.Lead)
+	dispatcher := &app.OutboxDispatcher{
+		Outbox: outbox, Lock: lock, BatchSize: 10, Publishers: []common.OutboxPublisher{publisher},
+		Metrics: app.NewMetrics(prometheus.NewRegistry()), Log: slog.Default(),
+	}
+	dispatcher.Dispatch(ctx)
+	select {
+	case text := <-deliveredText:
+		if !strings.Contains(text, "Voting closes in about 15 min") {
+			t.Fatalf("unexpected reminder: %q", text)
+		}
+	default:
+		t.Fatal("no reminder reached Telegram")
+	}
+	var published bool
+	err = pool.QueryRow(ctx, "SELECT published_at IS NOT NULL FROM outbox_event WHERE id=$1 AND occurred_at=$2",
+		messages[0].ID, messages[0].OccurredAt).Scan(&published)
+	if err != nil || !published {
+		t.Fatalf("delivery marked published = %v (error: %v)", published, err)
+	}
+}
+
+func TestPollPreviewMatchUsesOpenPollsAndActiveSubscriptions(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	repo := pg.NewChatRepository(pool)
+	chatID := common.ChatID{Value: -883}
+	assertMatch := func(want *common.MatchID) {
+		t.Helper()
+		got, err := repo.PollPreviewMatch(ctx, chatID)
+		if err != nil || (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Fatalf("preview match = %v, want %v (error: %v)", got, want, err)
+		}
+	}
+	assertMatch(nil)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO match_poll(id,chat_id,match_id,status,closes_at) VALUES($1,$2,$3,'OPEN',now())
+	`, common.NewPollID().Value, chatID.Value, match.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	assertMatch(&match.ID)
+	if _, err := pool.Exec(ctx, `UPDATE match_poll SET status='CLOSED'`); err != nil {
+		t.Fatal(err)
+	}
+	assertMatch(nil)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO event_subscription(chat_id,event_id,subscribed_at,active) VALUES($1,$2,now(),true)
+	`, chatID.Value, match.EventID.Value); err != nil {
+		t.Fatal(err)
+	}
+	assertMatch(&match.ID)
+	if _, err := pool.Exec(ctx, `DELETE FROM match_team WHERE match_id=$1 AND position=2`, match.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	assertMatch(nil)
+}
+
+func TestLogoMetadataLoadsOnlyRequestedTeams(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	repo := pg.NewEnrichmentRepository(pool)
+	light := true
+	for _, logo := range []enrichment.TeamLogo{
+		{TeamID: match.FirstTeam.ID, Source: "PANDASCORE", Digest: "provider"},
+		{TeamID: match.FirstTeam.ID, Source: enrichment.SourceHLTV, Digest: "hltv", IsLight: &light},
+		{TeamID: match.SecondTeam.ID, Source: "PANDASCORE", Digest: "other"},
+	} {
+		logo.Bytes = []byte("fixture")
+		logo.FetchedAt = time.Now()
+		if err := repo.SaveLogo(ctx, logo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found, err := repo.LogoMetadata(ctx, []common.TeamID{match.FirstTeam.ID})
+	team := found[match.FirstTeam.ID]
+	if err != nil || len(found) != 1 || len(team) != 2 {
+		t.Fatalf("logo metadata = %v (error: %v)", found, err)
+	}
+	if provider, hltv := team["PANDASCORE"], team[enrichment.SourceHLTV]; provider.Digest != "provider" ||
+		provider.IsLight != nil || hltv.Digest != "hltv" || hltv.IsLight == nil || !*hltv.IsLight {
+		t.Fatalf("unexpected metadata: %v", team)
+	}
+}
+
+func TestNamedTeamLookupReturnsOneRecordPerName(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	catalog := pg.NewCompetitionRepository(pool)
+	duplicateID := common.NewTeamID()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO team(id,game_id,provider_id,external_id,name)
+		SELECT $1,game_id,provider_id,'duplicate-team',lower(name) FROM team WHERE id=$2
+	`, duplicateID.Value, match.FirstTeam.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	found, err := catalog.NamedTeamsForGame(ctx, competition.GameCS2, []string{"a", "b"})
+	if err != nil || len(found) != 2 || found[0].ID != match.FirstTeam.ID || found[1].ID != match.SecondTeam.ID {
+		t.Fatalf("named team lookup = %+v (error: %v)", found, err)
 	}
 }

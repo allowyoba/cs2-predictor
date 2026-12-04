@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -20,11 +22,14 @@ type fakePinger struct{ err error }
 
 // healthyProvider is the smallest competition.DataProvider that lets the
 // gateway report UP — this package tests the HTTP surface, not routing.
-type healthyProvider struct{ name string }
+type healthyProvider struct {
+	name string
+	err  error
+}
 
 func (p *healthyProvider) ProviderName() string { return p.name }
 func (p *healthyProvider) UpcomingEvents(context.Context) ([]competition.Event, error) {
-	return nil, nil
+	return nil, p.err
 }
 func (p *healthyProvider) Matches(context.Context, []competition.Event) ([]competition.Match, error) {
 	return nil, nil
@@ -88,6 +93,39 @@ func TestReadinessHandler_UpWhenDatabaseAndProvidersHealthy(t *testing.T) {
 	}
 }
 
+func TestReadinessReportsOpenPrimaryCircuitWithHealthyFallback(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	primary := &healthyProvider{name: "PRIMARY", err: errors.New("private upstream error")}
+	fallback := &healthyProvider{name: "FALLBACK"}
+	gw, err := app.NewCompetitionProviderGateway([]competition.DataProvider{primary, fallback},
+		app.ProviderRoutingConfig{Order: []string{"PRIMARY", "FALLBACK"}, HealthMaxStaleness: time.Hour,
+			CircuitBreakerThreshold: 1, CircuitBreakerBaseDelay: time.Minute, CircuitBreakerMaxDelay: time.Hour},
+		nil, common.FixedClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gw.UpcomingEvents(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	readinessHandler(gw, fakePinger{}, nil, nil)(rec, httptest.NewRequest("GET", "/healthz/ready", nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "private upstream error") {
+		t.Fatalf("readiness status=%d, body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Components map[string]struct {
+			Details struct{ OpenCircuits map[string]string }
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	open := body.Components["competitionProviders"].Details.OpenCircuits
+	if len(open) != 1 || open["PRIMARY"] != now.Add(time.Minute).Format(time.RFC3339) {
+		t.Fatalf("open circuits: %v", open)
+	}
+}
+
 func TestReadinessHandler_SkipsDBCheckWhenPoolIsNil(t *testing.T) {
 	gw := newTestGateway(t)
 	rec := httptest.NewRecorder()
@@ -127,5 +165,29 @@ func TestNewRouter_RegistersAllExpectedRoutes(t *testing.T) {
 		if rec.Code == 404 {
 			t.Errorf("route %s not registered (404)", path)
 		}
+	}
+}
+
+type readinessSyncState struct {
+	enrichment.SyncStateRepository
+	state enrichment.SyncState
+}
+
+func (s readinessSyncState) State(context.Context, enrichment.Source) (*enrichment.SyncState, error) {
+	return &s.state, nil
+}
+
+func TestReadinessOmitsRawDependencyErrors(t *testing.T) {
+	st := readinessSyncState{state: enrichment.SyncState{
+		LastError:     "provider private diagnostic",
+		Channels:      []enrichment.RankingChannel{{Channel: "APIFY", LastError: "channel private diagnostic"}},
+		ActiveChannel: "APIFY",
+	}}
+	rec := httptest.NewRecorder()
+	readinessHandler(newTestGateway(t), fakePinger{err: errors.New("db private diagnostic")}, st,
+		[]enrichment.Source{enrichment.SourceHLTV})(rec, httptest.NewRequest(http.MethodGet, "/healthz/ready", nil))
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "private diagnostic") ||
+		!strings.Contains(rec.Body.String(), "APIFY") || st.state.Channels[0].LastError == "" {
+		t.Fatalf("unexpected readiness response: %d %s", rec.Code, rec.Body.String())
 	}
 }

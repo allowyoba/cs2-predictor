@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -149,6 +151,65 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if claims.Load() != 1 {
 		t.Fatalf("concurrent AI claims: %d", claims.Load())
 	}
+	rollbackAttemptFixture := errors.New("rollback attempt fixture")
+	err = pg.RunInTx(ctx, pool, func(txCtx context.Context) error {
+		m := matches[2]
+		poll := savedPolls[2]
+		poll.Status = prediction.PollClosed
+		if _, err := polls.SavePoll(txCtx, poll); err != nil {
+			return err
+		}
+		if ok, err := ai.BeginAttempt(txCtx, m.ID, now); err != nil || ok {
+			return fmt.Errorf("closed poll claimed after candidate selection: claimed=%v, error=%v", ok, err)
+		}
+		poll.Status = prediction.PollOpen
+		if _, err := polls.SavePoll(txCtx, poll); err != nil {
+			return err
+		}
+		rescheduled := m
+		newStart := m.ScheduledAt.Add(time.Minute)
+		rescheduled.ScheduledAt = &newStart
+		if _, err := catalog.SaveMatch(txCtx, rescheduled); err != nil {
+			return err
+		}
+		if ok, err := ai.BeginAttemptForMatch(txCtx, m, now); err != nil || ok {
+			return fmt.Errorf("outdated match snapshot claimed: claimed=%v, error=%v", ok, err)
+		}
+		if _, err := catalog.SaveMatch(txCtx, m); err != nil {
+			return err
+		}
+		if ok, err := ai.BeginAttemptForMatch(txCtx, m, now); err != nil || !ok {
+			return fmt.Errorf("initial attempt: claimed=%v, error=%v", ok, err)
+		}
+		if _, err := ai.Candidates(txCtx, now.Add(3*time.Minute)); err != nil {
+			return err
+		}
+		retryAt := now.Add(4 * time.Minute)
+		if ok, err := ai.BeginAttempt(txCtx, m.ID, retryAt); err != nil || !ok {
+			return fmt.Errorf("replacement attempt: claimed=%v, error=%v", ok, err)
+		}
+		answer := aipredictor.Answer{First: 2, Second: 1, Reason: "fixture", Facts: []string{}, Missing: []string{}}
+		input := aipredictor.Input{Profile: aipredictor.Profile, ObservedAt: now, AttemptedAt: now, Match: m, Event: event, Allowed: format.PossibleScores(), Context: []byte(`{}`)}
+		if err := ai.Save(txCtx, input, answer, retryAt.Add(time.Second)); !errors.Is(err, aipredictor.ErrStale) {
+			return fmt.Errorf("expired attempt saved a forecast: %v", err)
+		}
+		if err := ai.FinishAttemptForStart(txCtx, m.ID, now, "FAILED", "timeout", retryAt.Add(time.Second)); err != nil {
+			return err
+		}
+		m.FirstTeam, m.SecondTeam = m.SecondTeam, m.FirstTeam
+		if _, err := catalog.SaveMatch(txCtx, m); err != nil {
+			return err
+		}
+		input.AttemptedAt = retryAt
+		if err := ai.Save(txCtx, input, answer, retryAt.Add(time.Second)); err != nil {
+			return fmt.Errorf("current attempt could not save after team reordering: %w", err)
+		}
+		return rollbackAttemptFixture
+	})
+	if !errors.Is(err, rollbackAttemptFixture) {
+		t.Fatalf("check stale AI attempt: %v", err)
+	}
+
 	late := aipredictor.Input{Profile: aipredictor.Profile, ObservedAt: now, Match: matches[2], Event: event, Allowed: format.PossibleScores(), Context: []byte(`{}`)}
 	if err := ai.Save(ctx, late, aipredictor.Answer{First: 2, Reason: "late", Facts: []string{}, Missing: []string{}}, start.Add(time.Second)); !errors.Is(err, aipredictor.ErrStale) {
 		t.Fatal(err)
@@ -315,6 +376,53 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if err != nil || len(quality.Groups) != 1 || quality.Groups[0].Predictions != 2 {
 		t.Fatalf("quality must count unique shared matches: %+v %v", quality, err)
 	}
+	if _, err := pool.Exec(ctx, `
+		WITH replacement AS (
+			INSERT INTO team(id,game_id,provider_id,external_id,name)
+			SELECT gen_random_uuid(),game_id,provider_id,'ai-replaced-opponent','Old opponent' FROM team WHERE id=$2
+			RETURNING id
+		)
+		UPDATE match_poll SET second_team_id=(SELECT id FROM replacement) WHERE id=$1
+	`, savedPolls[0].ID.Value, first.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	quality, err = stats.AIQuality(ctx, user, scoring.AllTime())
+	if err != nil || len(quality.Groups) != 1 || quality.Groups[0].Predictions != 1 {
+		t.Fatalf("quality included a vote for a different pair of opponents: %+v %v", quality, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET second_team_id=$2 WHERE id=$1", savedPolls[0].ID.Value, second.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	rollbackHorizonFixture := errors.New("rollback horizon fixture")
+	err = pg.RunInTx(ctx, pool, func(txCtx context.Context) error {
+		// Move the match dates expressed in this transaction instead of rewriting stored forecasts.
+		for i, lead := range []time.Duration{15*time.Minute - time.Millisecond, time.Hour - time.Millisecond} {
+			forecast, err := stats.AIForecast(txCtx, savedPolls[i].ID)
+			if err != nil {
+				return err
+			}
+			if forecast == nil {
+				return fmt.Errorf("missing forecast for horizon fixture %d", i)
+			}
+			m := matches[i]
+			actualStart := forecast.PredictedAt.Add(lead)
+			m.ActualStartedAt = &actualStart
+			if _, err := catalog.SaveMatch(txCtx, m); err != nil {
+				return err
+			}
+		}
+		got, err := stats.AIQuality(txCtx, user, scoring.AllTime())
+		if err != nil {
+			return err
+		}
+		if len(got.Horizons) != 2 || got.Horizons[0].Window != "under_15m" || got.Horizons[1].Window != "15m_1h" {
+			return fmt.Errorf("forecasts below interval boundaries moved to the next interval: %+v", got.Horizons)
+		}
+		return rollbackHorizonFixture
+	})
+	if !errors.Is(err, rollbackHorizonFixture) {
+		t.Fatalf("check horizon boundaries: %v", err)
+	}
 	states, err := stats.AIStates(ctx, user, []common.PollID{savedPolls[0].ID})
 	if err != nil || states[savedPolls[0].ID].Status != "SAVED" {
 		t.Fatalf("saved AI state: %+v %v", states, err)
@@ -336,6 +444,36 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if c.Users[user] == nil || c.Users[user].Delta != 3 || c.Users[user].Common != 2 || c.Users[user].Predictions != 3 || c.Users[user].Points != 2 {
 		t.Fatalf("cumulative common matches: %+v", c.Users[user])
 	}
+	if err := catalog.QueueMatchSettlement(ctx, matches[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := stats.AIComparisons(ctx, chatID, scoring.AllTime())
+	if err != nil || waiting.Summary.Predictions != 2 || waiting.Users[user] == nil || waiting.Users[user].Common != 1 {
+		t.Fatalf("AI comparison included unresolved human awards: %+v, %v", waiting, err)
+	}
+	items, err := catalog.ClaimPendingSettlements(ctx, 1)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("claim comparison fixture: %+v, %v", items, err)
+	}
+	if err := catalog.ClearPendingSettlement(ctx, items[0]); err != nil {
+		t.Fatal(err)
+	}
+	personal, err := stats.UserAIComparison(ctx, user, scoring.ForEvent(event.ID).ForChat(&chatID))
+	if err != nil || personal == nil || *personal != *c.Users[user] {
+		t.Fatalf("personal comparison must retain the full AI totals: %+v, want %+v: %v", personal, c.Users[user], err)
+	}
+
+	const zone = "Asia/Tokyo"
+	if _, err := pool.Exec(ctx, "UPDATE telegram_chat SET timezone=$1 WHERE id=$2", zone, chatID.Value); err != nil {
+		t.Fatal(err)
+	}
+	localStart := start.In(chat.ZoneOrDefault(zone))
+	month := scoring.ForMonth(localStart.Year(), localStart.Month())
+	monthly, err := stats.UserAIComparisonsByChat(ctx, user, month)
+	if err != nil || monthly[chatID] == nil || *monthly[chatID] != *c.Users[user] {
+		t.Fatalf("monthly batch comparison must use the chat timezone: %+v: %v", monthly, err)
+	}
+
 	f, err := stats.AIForecast(ctx, savedPolls[0].ID)
 	if err != nil || f == nil || f.Score != "2:1" {
 		t.Fatalf("immutable forecast: %+v %v", f, err)
@@ -343,6 +481,10 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	swapped, err := stats.AIForecast(ctx, savedPolls[1].ID)
 	if err != nil || swapped == nil || swapped.Score != "1:2" {
 		t.Fatalf("swapped display: %+v %v", swapped, err)
+	}
+	anchored, err := stats.AIForecastForPollOrder(ctx, savedPolls[1].ID)
+	if err != nil || anchored == nil || anchored.Score != "2:1" {
+		t.Fatalf("poll result forecast lost its original team order: %+v %v", anchored, err)
 	}
 	standing, err := stats.UserStats(ctx, user, scoring.AllTime())
 	if err != nil || standing.AI == nil || standing.AI.Delta != 3 {

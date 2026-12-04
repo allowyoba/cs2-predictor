@@ -662,8 +662,15 @@ func TestMatchBatchChecksCompletionOncePerTournament(t *testing.T) {
 		matches = append(matches, competition.Match{ID: common.NewMatchID(), EventID: event.ID, Status: competition.MatchFinished})
 	}
 	syncer := &CompetitionSynchronization{Catalog: catalog, Predictions: prediction.NewService(&memPolls{}, &recordingGateway{}, common.SystemUTCClock()), Settlement: &ResultSettlementService{}, EventCompletion: &EventCompletionService{catalog: catalog}, Log: slog.Default()}
-	if failed, err := syncer.processMatches(context.Background(), matches); err != nil || failed != 0 {
-		t.Fatalf("failed=%d err=%v", failed, err)
+	if report, err := syncer.processMatches(context.Background(), matches, map[common.EventID]bool{event.ID: true}); err != nil || report.failed != 0 {
+		t.Fatalf("partial snapshot failed=%d err=%v", report.failed, err)
+	}
+	stored, err := catalog.FindMatch(context.Background(), matches[0].ID)
+	if err != nil || stored == nil || catalog.completionReads != 0 {
+		t.Fatalf("partial snapshot must save matches without checking completion: stored=%+v reads=%d err=%v", stored, catalog.completionReads, err)
+	}
+	if report, err := syncer.processMatches(context.Background(), matches, nil); err != nil || report.failed != 0 {
+		t.Fatalf("failed=%d err=%v", report.failed, err)
 	}
 	if catalog.completionReads != 1 {
 		t.Fatalf("completion reads=%d", catalog.completionReads)
@@ -674,7 +681,7 @@ func TestMatchBatchStopsAfterCancellation(t *testing.T) {
 	syncer := &CompetitionSynchronization{Catalog: catalog}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := syncer.processMatches(ctx, []competition.Match{{ID: common.NewMatchID()}}); !errors.Is(err, context.Canceled) {
+	if _, err := syncer.processMatches(ctx, []competition.Match{{ID: common.NewMatchID()}}, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error=%v", err)
 	}
 	if len(catalog.matches) != 0 {
@@ -691,5 +698,19 @@ func TestLoadSyncEventsPreservesOrderAndSkipsMissing(t *testing.T) {
 	got, err := syncer.loadSyncEvents(context.Background(), []common.EventID{first, common.NewEventID(), second, first})
 	if err != nil || len(got) != 2 || got[0].ID != first || got[1].ID != second {
 		t.Fatalf("loaded events = %+v, %v", got, err)
+	}
+}
+
+func TestDiscoverEventsPersistsPartialProviderResults(t *testing.T) {
+	event := topTierEvent("Partial Catalog")
+	provider := &fixedProvider{
+		name: "PANDASCORE", events: []competition.Event{event},
+		eventErr: errors.New("one tournament list unavailable"),
+	}
+	catalog := newFakeSyncCatalog()
+	sync := newTestSync(t, provider, catalog, &fakeSyncSubs{}, &fakeSyncChats{}, &fakeSyncOutbox{})
+	sync.DiscoverEvents(context.Background())
+	if _, saved := catalog.events[event.ID]; !saved {
+		t.Fatal("event from a successful part of the catalog was not persisted")
 	}
 }

@@ -256,3 +256,19 @@ func TestUpcomingPollLinksStayInSelectedChat(t *testing.T) {
 		})
 	}
 }
+
+func TestUpcomingWidgetDistinguishesLiveAndPostponedMatches(t *testing.T) {
+	when := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	items := []upcomingMatch{
+		{when: when, match: competition.Match{Status: competition.MatchRunning}},
+		{when: when, match: competition.Match{Status: competition.MatchPostponed}},
+		{when: when, match: competition.Match{Status: competition.MatchNotStarted}},
+	}
+	view := upcomingWidgetView(items, chat.Settings{Locale: common.LocaleRU}, "Ближайшие")
+	rows := view.Panels[0].Rows
+	for i, prefix := range []string{"🔴 04.12", "⏸ 04.12", "04.12"} {
+		if !strings.HasPrefix(rows[i].Note, prefix) {
+			t.Fatalf("row %d: want prefix %q, got %q", i, prefix, rows[i].Note)
+		}
+	}
+}

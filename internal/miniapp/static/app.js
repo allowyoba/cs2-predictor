@@ -52,7 +52,7 @@
   }
 
   const params = new URLSearchParams(location.search);
-  const { fetchJSON, RequestError, UnauthenticatedError, ForbiddenError } = window.PredictorNetwork;
+  const { fetchJSON, cancelRequest, RequestError, UnauthenticatedError, ForbiddenError } = window.PredictorNetwork;
   /** Which crest set to ask for; mirrors the chat setting of the same name. */
   /**
    * logoSource is which crests this person asked for, as the dashboard
@@ -80,24 +80,40 @@
    * state on screen: the team component falls back to initials, which is
    * what it does for an unranked team anyway.
    */
+  const bulkLogoGames = new Set();
+  let logoRevision = 0;
+
   async function loadLogos(game) {
-    if (!game || logos.has(game)) return;
+    if (!game || bulkLogoGames.has(game)) return;
     const source = logoSource;
-    logos.set(game, new Map());
+    const revision = logoRevision;
+    bulkLogoGames.add(game);
     try {
       const body = await fetchJSON(`/api/miniapp/v1/teams?game=${encodeURIComponent(game)}&logos=${source}`);
-      if (source !== logoSource) return;
-      const byName = logos.get(game);
-      for (const team of body.teams || []) {
-        if (!team.name || !team.logo) continue;
-        byName.set(team.name.toLowerCase(), team.logo);
-        if (team.chip) chips.set(game + ':' + team.name.toLowerCase(), team.chip);
-      }
-      refreshTeamMarks(game);
+      if (revision !== logoRevision) return;
+      saveTeamLogos(game, body.teams || []);
     } catch (error) {
-      if (source === logoSource && !logos.get(game)?.size) logos.delete(game);
+      if (revision !== logoRevision) return;
+      bulkLogoGames.delete(game);
       console.warn('team crests unavailable, falling back to initials', error);
     }
+  }
+
+  function saveTeamLogos(game, teams) {
+    if (!logos.has(game)) logos.set(game, new Map());
+    const byName = logos.get(game);
+    const seen = new Set();
+    for (const team of teams) {
+      if (!team.name || !team.logo) continue;
+      const name = team.name.toLowerCase();
+      if (seen.has(name)) continue;
+      seen.add(name);
+      byName.set(name, team.logo);
+      const key = game + ':' + name;
+      if (team.chip) chips.set(key, team.chip);
+      else chips.delete(key);
+    }
+    refreshTeamMarks(game);
   }
 
   /**
@@ -137,22 +153,25 @@
   }
   async function flushTeamLogos() {
     logoFlushTimer = null;
-    const batches = [...pendingLogoNames]; pendingLogoNames.clear();
+    const batches = [...pendingLogoNames];
+    pendingLogoNames.clear();
+    const source = logoSource;
+    const revision = logoRevision;
     for (const [game, entries] of batches) {
       for (let i = 0; i < entries.length; i += 100) {
-        const batch = entries.slice(i, i + 100); const source = logoSource;
+        if (revision !== logoRevision) return;
+        const batch = entries.slice(i, i + 100).filter(({name}) => !logoFor(game, name));
+        if (!batch.length) continue;
         const query = new URLSearchParams({game, logos: source});
         for (const entry of batch) query.append('name', entry.name);
         try {
           const body = await fetchJSON('/api/miniapp/v1/teams?' + query);
-          if (source !== logoSource) continue;
-          if (!logos.has(game)) logos.set(game, new Map());
-          for (const team of body.teams || []) {
-            if (team.name && team.logo) logos.get(game).set(team.name.toLowerCase(), team.logo);
-            if (team.chip) chips.set(game + ':' + team.name.toLowerCase(), team.chip);
-          }
-          refreshTeamMarks(game);
-        } catch (_) { for (const entry of batch) namedLogoRequests.delete(entry.key); }
+          if (revision !== logoRevision) return;
+          saveTeamLogos(game, body.teams || []);
+        } catch (_) {
+          if (revision !== logoRevision) return;
+          for (const entry of batch) namedLogoRequests.delete(entry.key);
+        }
       }
     }
   }
@@ -255,6 +274,7 @@
   // — the screen says so instead of showing a number that means nothing.
 
   let dashboard = null;
+  let dashboardScope = null;
   /**
    * scope is shared by every screen and request. Empty game means all disciplines;
    * null chat means all chats.
@@ -306,10 +326,18 @@
   /** applyDashboard overwrites the headline figures with real ones. */
   function applyDashboard(data) {
     dashboard = data;
+    dashboardScope = scopeQuery();
     // Applied before any crest is fetched: asking for the wrong source and
     // correcting it afterwards would be two requests and a visible flicker.
     if (data.user?.logo_source === 'hltv' || data.user?.logo_source === 'provider') {
-      if (logoSource !== data.user.logo_source) {logos.clear(); chips.clear(); namedLogoRequests.clear();}
+      if (logoSource !== data.user.logo_source) {
+        logoRevision++;
+        logos.clear();
+        chips.clear();
+        bulkLogoGames.clear();
+        namedLogoRequests.clear();
+        pendingLogoNames.clear();
+      }
       logoSource = data.user.logo_source;
     }
     const summary = data.summary || {};
@@ -386,7 +414,7 @@
 
     renderScatter(data.teams || []);
     renderBias(data.bias || []);
-    renderCrossGame(all, recentEntries);
+    renderCrossGame(all);
     renderTeamTable('#analyticsTeams', data.best_teams || []);
     renderTeamTable('#analyticsWorstTeams', data.worst_teams || []);
     // Two tables with nothing in either is one empty state, not two.
@@ -701,7 +729,7 @@
    * "in which game am I improving", which is the question somebody with
    * two games has.
    */
-  function renderCrossGame(games, entries) {
+  function renderCrossGame(games) {
     const card = document.querySelector('#crossGameCard');
     const root = document.querySelector('#crossGame');
     if (!card || !root) return;
@@ -717,11 +745,7 @@
       cell.append(el('div', 'eyebrow', gameLabel(game.game)));
       cell.append(el('strong', null, percentText(game.accuracy)));
 
-      const recent = (entries || [])
-        .filter((e) => e.game === game.game)
-        .slice(0, SPARK_LENGTH)
-        .reverse();
-      cell.append(sparkline(recent));
+      cell.append(sparkline(game.recent || []));
 
       const trend = game.trend;
       const delta = trend ? trend.delta_pp : 0;
@@ -731,8 +755,6 @@
     }));
   }
 
-  const SPARK_LENGTH = 12;
-
   /** sparkline draws a run of results as a shape, not a number. */
   function sparkline(entries) {
     const strip = el('div', 'spark');
@@ -740,7 +762,7 @@
       strip.append(el('i', 'spark-mark empty'));
       return strip;
     }
-    strip.append(...entries.map((entry) => el('i', 'spark-mark ' + (entry.correct ? 'won' : 'lost'))));
+    strip.append(...entries.map((won) => el('i', 'spark-mark ' + (won ? 'won' : 'lost'))));
     return strip;
   }
 
@@ -759,10 +781,12 @@
     const byEvent = new Map();
     for (const entry of entries || []) {
       if (!entry.event) continue;
-      const row = byEvent.get(entry.event) || { event: entry.event, tier: entry.tier || '', total: 0, correct: 0 };
+      const key = entry.event_id || JSON.stringify([entry.game, entry.event]);
+      const row = byEvent.get(key) || { event: entry.event, game: entry.game, playedAt: entry.played_at,
+        tier: entry.tier || '', total: 0, correct: 0 };
       row.total += 1;
       if (entry.correct) row.correct += 1;
-      byEvent.set(entry.event, row);
+      byEvent.set(key, row);
     }
     const rows = [...byEvent.values()].filter((r) => r.total >= MIN_TOURNAMENT_SAMPLE);
     if (rows.length < 2) {
@@ -776,12 +800,19 @@
     for (const row of rows) row.accuracy = Math.round((row.correct / row.total) * 100);
     rows.sort((a, b) => b.accuracy - a.accuracy);
 
+    const titles = new Map();
+    for (const row of rows) titles.set(row.event, (titles.get(row.event) || 0) + 1);
     root.replaceChildren(...rows.map((row) => {
       const line = el('article', 'tournament-row');
       const copy = el('div');
       const title = el('strong', null, row.event);
       copy.append(title);
-      copy.append(el('small', null, `${row.total} ${plural(row.total, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4'))}${row.tier ? ' · ' + tierLabel(row.tier) : ''}`));
+      const details = [`${row.total} ${plural(row.total, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4'))}`];
+      if (row.tier) details.push(tierLabel(row.tier));
+      if (titles.get(row.event) > 1) {
+        details.push(gameLabel(row.game), new Date(row.playedAt).toLocaleDateString(i18n.tag, { month: 'short', year: 'numeric' }));
+      }
+      copy.append(el('small', null, details.join(' · ')));
       const delta = row.accuracy - overall;
       line.append(copy, el('b', null, percentText(row.accuracy)),
         el('em', delta >= 0 ? 'positive-text' : 'negative-text', `${delta >= 0 ? '+' : '−'}${Math.abs(delta)}`));
@@ -820,7 +851,6 @@
     renderStreakTimeline(ordered);
     renderCalendar(ordered);
     renderTournaments(entries);
-    if (dashboard) renderCrossGame(dashboard.games || [], entries);
   }
 
   /**
@@ -851,7 +881,7 @@
         if (!ok) return;
         rollingWindow = size;
         haptic();
-        renderForm(recentEntries);
+        renderRolling(ordered);
       });
       return button;
     }));
@@ -875,7 +905,10 @@
       }
       if (i >= size - 1) series.push(Math.round((hits / size) * 100));
     }
-    const overall = Math.round((ordered.filter((e) => e.correct).length / ordered.length) * 100);
+    const allTime = dashboardScope === scopeQuery() && dashboard?.summary?.predictions > 0
+      && Number.isFinite(dashboard.summary.accuracy);
+    const overall = allTime ? dashboard.summary.accuracy
+      : Math.round((ordered.filter((e) => e.correct).length / ordered.length) * 100);
 
     chart.replaceChildren(rollingSvg(series, overall));
 
@@ -884,7 +917,7 @@
     const delta = latest - earliest;
     legend.replaceChildren(
       legendItem('accent', t('ui.now', latest)),
-      legendItem('muted', t('ui.all_time', overall)),
+      legendItem('muted', t(allTime ? 'ui.all_time' : 'ui.history_sample_accuracy', overall)),
       legendItem(delta >= 0 ? 'up' : 'down',
         t('ui.pp_over', delta >= 0 ? '+' : '−', Math.abs(delta), series.length, plural(series.length, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4')))),
     );
@@ -1054,6 +1087,8 @@
     const revision = (loadVersions.get('active') || 0) + 1; loadVersions.set('active', revision);
     const root = document.querySelector('#activeList');
     if (!root) return;
+    root.replaceChildren(emptyLine(t('ui.loading')));
+    setText('#activeCount', '');
     try {
       const body = await fetchJSON(`/api/miniapp/v1/me/active${scopeQuery()}`, { signed: true, requestKey: 'active' });
       if (revision !== loadVersions.get('active')) return;
@@ -1061,7 +1096,8 @@
       setText('#activeCount', body.count ? `${body.count}` : '');
     } catch (error) {
       if (revision !== loadVersions.get('active')) return;
-      if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
+      if (error instanceof ForbiddenError) { showAccessNotice('forbidden'); return; }
+      if (error instanceof UnauthenticatedError) { showAccessNotice('unauthenticated'); return; }
       console.warn('active predictions unavailable', error);
       root.replaceChildren(failedLine(describeFailure(error, t('ui.active_predictions')), loadActive));
     }
@@ -1102,7 +1138,7 @@
 
     const meta = el('div', 'match-meta');
     meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
-      el('span', null, entry.live ? t('ui.live_now') : startsAtText(entry.starts_at)));
+      el('span', null, entry.live ? t('ui.live_now') : matchStartText(entry)));
     main.append(teams, meta);
     if (entry.ai) main.append(aiForecastDetails(entry.ai));
     else if (entry.ai_state && entry.ai_state.status !== 'DISABLED') {
@@ -1135,6 +1171,11 @@
     }
     row.append(main, side);
     return row;
+  }
+
+  function matchStartText(entry) {
+    const starts = startsAtText(entry.starts_at);
+    return entry.status === 'POSTPONED' ? t('ui.schedule_tentative', starts) : starts;
   }
 
   /** startsAtText says when, or says that nobody has published a time. */
@@ -1525,6 +1566,11 @@
     try {
       const data = await fetchJSON(`/api/miniapp/v1/me/results${scopeQuery({ period: resultsPeriod })}`, { signed: true, requestKey: 'results' });
       if (revision !== loadVersions.get('results')) return;
+      if (resultsPeriod !== 'all' && Array.isArray(data.available_months) && Array.isArray(data.available_years) &&
+          !data.available_months.concat(data.available_years).some((option) => option.key === resultsPeriod)) {
+        resultsPeriod = 'all';
+        return loadResults();
+      }
       renderResults(data);
     } catch (error) {
       if (revision !== loadVersions.get('results')) return;
@@ -1651,49 +1697,77 @@
     const key = showForm ? 'form-history' : 'recent-history';
     const revision = (loadVersions.get(key) || 0) + 1;
     loadVersions.set(key, revision);
-    const query = scopeQuery(showForm ? {} : { limit: RECENT_ON_DASHBOARD });
+    const maxWindow = Math.max(...ROLLING_WINDOWS);
+    const query = scopeQuery({ limit: showForm ? maxWindow : RECENT_ON_DASHBOARD });
     try {
       const body = await fetchJSON('/api/miniapp/v1/me/history' + query, { signed: true, requestKey: key });
       if (revision !== loadVersions.get(key)) return;
       if (showForm) {
-        renderForm(body.entries || []);
+        const entries = body.entries || [];
+        const missing = maxWindow + MIN_ROLLING_POINTS - 1 - entries.length;
+        if (body.next_cursor && missing > 0) {
+          const olderQuery = scopeQuery({ limit: missing, cursor: body.next_cursor });
+          try {
+            const older = await fetchJSON('/api/miniapp/v1/me/history' + olderQuery, { signed: true, requestKey: key });
+            if (revision !== loadVersions.get(key)) return;
+            entries.push(...(older.entries || []));
+          } catch (_) {
+            if (revision !== loadVersions.get(key)) return;
+          }
+        }
+        renderForm(entries);
       } else {
         recentEntries = body.entries || [];
         renderRecent();
       }
     } catch (error) {
       if (revision !== loadVersions.get(key) || error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
-      if (!showForm) document.querySelector('#recentMatches')?.replaceChildren(failedLine(describeFailure(error, t('ui.history_2')), () => loadOverviewHistory()));
+      const root = document.querySelector(showForm ? '#rollingChart' : '#recentMatches');
+      root?.replaceChildren(failedLine(describeFailure(error, t('ui.history_2')), () => loadOverviewHistory(showForm)));
     }
   }
 
-  async function loadHistory() {
+  async function loadHistory(cursor = '') {
     const revision = (loadVersions.get('history') || 0) + 1; loadVersions.set('history', revision);
     const feed = document.querySelector('#historyFeed');
     if (!feed) return;
-    feed.replaceChildren(emptyLine(t('ui.loading')));
+    if (!cursor) {
+      feed.replaceChildren();
+      delete feed.dataset.lastDay;
+    } else {
+      feed.querySelector('.history-page-action')?.remove();
+    }
+    const loading = emptyLine(t('ui.loading'));
+    feed.append(loading);
     try {
-      const body = await fetchJSON(`/api/miniapp/v1/me/history${scopeQuery({ result: historyResult })}`, { signed: true, requestKey: 'history' });
+      const body = await fetchJSON(`/api/miniapp/v1/me/history${scopeQuery({ result: historyResult, cursor })}`, { signed: true, requestKey: 'history' });
       if (revision !== loadVersions.get('history')) return;
-      renderHistory(body.entries || []);
-
+      loading.remove();
+      renderHistory(body.entries || [], cursor !== '');
+      if (body.next_cursor) {
+        const more = el('button', 'text-action history-page-action', t('ui.load_older_predictions'));
+        more.addEventListener('click', () => void loadHistory(body.next_cursor));
+        feed.append(more);
+      }
     } catch (error) {
       if (revision !== loadVersions.get('history')) return;
       if (error instanceof ForbiddenError) showAccessNotice('forbidden');
       else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
-      feed.replaceChildren(failedLine(describeFailure(error, t('ui.history')), loadHistory));
+      const retry = failedLine(describeFailure(error, t('ui.history')), () => loadHistory(cursor));
+      retry.classList.add('history-page-action');
+      loading.replaceWith(retry);
     }
   }
 
-  function renderHistory(entries) {
+  function renderHistory(entries, append = false) {
     const feed = document.querySelector('#historyFeed');
     if (!feed) return;
-    if (entries.length === 0) {
+    if (!append && entries.length === 0) {
       feed.replaceChildren(emptyLine(t('ui.your_predictions_appear_here_after_the_first_finished_matches')));
       return;
     }
     const nodes = [];
-    let lastDay = '';
+    let lastDay = feed.dataset.lastDay || '';
     for (const entry of entries) {
       const day = new Date(entry.played_at).toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' });
       if (day !== lastDay) {
@@ -1702,7 +1776,9 @@
       }
       nodes.push(historyCard(entry));
     }
-    feed.replaceChildren(...nodes);
+    feed.dataset.lastDay = lastDay;
+    if (append) feed.append(...nodes);
+    else feed.replaceChildren(...nodes);
   }
 
   function historyCard(entry) {
@@ -1814,7 +1890,7 @@
         label: gameLabel(code),
         // Null rather than zero: "no predictions here" and "0% here" are
         // different statements and only one of them is true.
-        accuracy: current.has(code) ? current.get(code).accuracy : null,
+        accuracy: current.get(code)?.predictions > 0 ? current.get(code).accuracy : null,
         logo: knownGames.get(code)?.logo || '',
       }))];
     rail.replaceChildren(...options.map((entry) => {
@@ -1836,11 +1912,11 @@
   }
 
   function renderChatRail(chats) {
- annualChats=chats.filter((chat)=>Number(chat.id)<0);
+    annualChats = chats.filter((chat) => Number(chat.id) < 0 && chat.predictions > 0);
     const rail = document.querySelector('#chatRail');
     const row = document.querySelector('#chatRailRow');
     if (!rail || !row) return;
-    if (chats.length < 2) {
+    if (chats.length === 0) {
       row.hidden = true;
       rail.replaceChildren();
       scope.chat = null;
@@ -1896,21 +1972,26 @@
         const check = el('button', 'text-action', t('ui.access_check'));
         check.addEventListener('click', () => { void readAccess(); }); actions.append(check); notice.append(actions);
       } catch (error) {
-        notice.replaceChildren(failedLine(describeFailure(error, t('ui.menu_title')), () => readAccess()));
+        notice.replaceChildren(failedLine(describeFailure(error, t('ui.menu_title')), () => readAccess(method)));
       }
     })();
     try { await accessLookup; } finally { accessLookup = null; }
   }
 
+  function showPersonalContent(visible) {
+    for (const element of document.querySelectorAll('main, .bottom-nav, .header-actions')) element.hidden = !visible;
+  }
+
   function showAccessNotice(kind) {
     const notice = document.querySelector('#accessNotice');
     const shell = document.querySelector('#app'); if (!notice || !shell) return;
-    const denied = kind === 'forbidden' || kind === 'unauthenticated';
-    document.querySelector('main').hidden = denied;
-    document.querySelector('.bottom-nav').hidden = denied;
+    showPersonalContent(false);
     shell.dataset.state = kind; notice.hidden = false;
     if (kind === 'forbidden') {
-      notice.replaceChildren(el('p', null, t('ui.access_required'))); void readAccess();
+      const check = el('button', 'text-action', t('ui.access_check'));
+      check.addEventListener('click', () => { void readAccess(); });
+      notice.replaceChildren(el('p', null, t('ui.access_required')), check);
+      void readAccess();
     } else if (kind === 'unauthenticated') {
       notice.replaceChildren(el('p', null, t('ui.open_the_app_from_the_bot_outside_telegram_it_can_t_verify_who_you_are')));
     } else notice.replaceChildren(failedLine(t('ui.load_failed'), loadDashboard));
@@ -1955,6 +2036,7 @@
     const root = document.querySelector('#scheduleList');
     const revision = (loadVersions.get('schedule') || 0) + 1;
     loadVersions.set('schedule', revision);
+    root.replaceChildren(emptyLine(t('ui.loading')));
     try {
       const body = await fetchJSON('/api/miniapp/v1/me/schedule' + scopeQuery(), { signed: true, requestKey: 'schedule' });
       if (revision !== loadVersions.get('schedule')) return;
@@ -1962,7 +2044,7 @@
         const row = el('article', 'match-row');
         const main = el('div', 'match-main');
         main.append(el('strong', null, `${entry.first_team || '—'} · ${entry.second_team || '—'}`),
-          el('p', 'match-meta', `${entry.event} · ${gameLabel(entry.game)} · ${startsAtText(entry.starts_at)}`));
+          el('p', 'match-meta', `${entry.event} · ${gameLabel(entry.game)} · ${matchStartText(entry)}`));
         if (entry.poll_url) {
           const link = el('a', 'stream-link', t('ui.open_poll'));
           link.href = entry.poll_url;
@@ -1973,6 +2055,7 @@
         row.append(main);
         return row;
       });
+      if (body.truncated) rows.push(emptyLine(t('ui.schedule_preview_limit')));
       root.replaceChildren(...(rows.length ? rows : [emptyLine(t('ui.schedule_empty'))]));
     } catch (error) {
       if (revision === loadVersions.get('schedule')) root.replaceChildren(failedLine(describeFailure(error, t('ui.personal_schedule')), loadSchedule));
@@ -1980,10 +2063,12 @@
   }
 
   async function downloadSchedule() {
+    const revision = refreshRevision;
     const button = document.querySelector('#exportSchedule');
     button.disabled = true;
     try {
-      const data = await fetchJSON('/api/miniapp/v1/me/schedule/ics' + scopeQuery(), { signed: true, download: true });
+      const data = await fetchJSON('/api/miniapp/v1/me/schedule/ics' + scopeQuery(), { signed: true, download: true, requestKey: 'schedule-export' });
+      if (revision !== refreshRevision) return;
       const url = URL.createObjectURL(data);
       const link = el('a');
       link.href = url;
@@ -1993,13 +2078,18 @@
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
-      document.querySelector('#scheduleList').prepend(failedLine(describeFailure(error, t('ui.schedule_export')), downloadSchedule));
+      if (revision !== refreshRevision) return;
+      if (error instanceof RequestError && error.status === 422) {
+        document.querySelector('#scheduleList').prepend(emptyLine(t('ui.schedule_export_limit')));
+      } else {
+        document.querySelector('#scheduleList').prepend(failedLine(describeFailure(error, t('ui.schedule_export')), downloadSchedule));
+      }
     } finally {
       button.disabled = false;
     }
   }
 
-  function loadScreenData(name) {
+  function loadScreenData(name, { revalidateSettings = false } = {}) {
     switch (name) {
       case 'dashboard': void loadActive(); void loadOverviewHistory(); break;
       case 'schedule': void loadSchedule(); break;
@@ -2008,9 +2098,12 @@
       case 'history': void loadHistory(); break;
       case 'results': void loadResults(); break;
       case 'achievements': void loadChats(); void loadYearAwards(); void renderYearElection(); break;
+      case 'menu':
+        if (!document.querySelector('#menuSurface').childNodes.length) void loadMenu();
+        break;
       case 'settings':
         if (settings) renderSettings(settings);
-        else void loadSettings();
+        if (!settings || revalidateSettings) void loadSettings();
         break;
     }
   }
@@ -2022,11 +2115,11 @@
       if (revision !== loadVersions.get('dashboard')) return;
       i18n.setLocale(data.user.locale);
       applyDashboard(data);
-      renderFilterBar((data.games || []).filter((g) => g.predictions > 0), data.chats || []);
+      renderFilterBar(data.games || [], data.chats || []);
       loadScreenData(activeScreen());
       const notice = document.querySelector('#accessNotice');
       if (notice) notice.hidden = true;
-      document.querySelector('main').hidden = false; document.querySelector('.bottom-nav').hidden = false;
+      showPersonalContent(true);
       document.querySelector('#app').dataset.state = 'ready'; updateContextFilters();
     } catch (error) {
       if (revision !== loadVersions.get('dashboard')) return;
@@ -2064,10 +2157,27 @@
     await refresh();
   }
 
-  /** refresh reloads every screen under the current filter. */
+  let refreshRevision = 0;
+  /** Refresh invalidates requests from the previous filter before loading the new dashboard. */
   async function refresh() {
-    const key = scopeQuery(); const filters = document.querySelector('#filterBar'); filters?.setAttribute('aria-busy', 'true');
-    try { await loadDashboard(); } finally { if (scopeQuery() === key) filters?.removeAttribute('aria-busy'); }
+    const revision = ++refreshRevision;
+    cancelRequest('schedule-export');
+    for (const selector of ['#scheduleList', '#historyFeed', '#activeList']) {
+      document.querySelector(selector)?.replaceChildren(emptyLine(t('ui.loading')));
+    }
+    setText('#activeCount', '');
+    for (const [key, version] of loadVersions) {
+      if (key === 'settings') continue;
+      loadVersions.set(key, version + 1);
+      cancelRequest(key);
+    }
+    const filters = document.querySelector('#filterBar');
+    filters?.setAttribute('aria-busy', 'true');
+    try {
+      await loadDashboard();
+    } finally {
+      if (revision === refreshRevision) filters?.removeAttribute('aria-busy');
+    }
   }
 
 
@@ -2439,7 +2549,9 @@
     const root = document.querySelector('#personalSettings');
     if (!root) return;
     try {
-      const latest = await fetchJSON('/api/miniapp/v1/me/settings', { signed: true });
+      await settingsWrite.catch(() => {});
+      if (revision !== loadVersions.get('settings')) return;
+      const latest = await fetchJSON('/api/miniapp/v1/me/settings', { signed: true, requestKey: 'settings' });
       if (revision !== loadVersions.get('settings')) return;
       settings = latest; renderSettings(settings);
     } catch (error) {
@@ -2822,6 +2934,7 @@
   function updateContextFilters() {
     const wrap = document.querySelector('#filterBar'); if (!wrap) return;
     const current = activeScreen();
+    setText('#chatRail button[data-chat-id=""] span', t(current === 'schedule' ? 'ui.personal_subscriptions' : 'ui.all_chats'));
     const hasChat = !document.querySelector('#chatRailRow')?.hidden;
     const hasGame = !document.querySelector('#gameRailRow')?.hidden;
     const scoped = ['dashboard', 'analytics', 'schedule', 'results', 'playoffs', 'history', 'achievements', 'profile'].includes(current);
@@ -2858,8 +2971,9 @@
       haptic();
     }
     syncBackButton(name);
-    if (current !== name && document.querySelector('#app').dataset.state === 'ready') loadScreenData(name);
-    if (name === 'menu' && !document.querySelector('#menuSurface').childNodes.length) void loadMenu();
+    if (current !== name && document.querySelector('#app').dataset.state === 'ready') {
+      loadScreenData(name, { revalidateSettings: true });
+    }
   }
 
   function syncBackButton(name) {

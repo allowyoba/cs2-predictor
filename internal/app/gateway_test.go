@@ -16,6 +16,8 @@ type fixedProvider struct {
 	matches    []competition.Match
 	calls      int
 	matchCalls int
+	matchErr   error
+	eventErr   error
 	fail       bool
 }
 
@@ -25,14 +27,14 @@ func (p *fixedProvider) UpcomingEvents(context.Context) ([]competition.Event, er
 	if p.fail {
 		return nil, errors.New("boom")
 	}
-	return p.events, nil
+	return p.events, p.eventErr
 }
 func (p *fixedProvider) Matches(context.Context, []competition.Event) ([]competition.Match, error) {
 	p.matchCalls++
 	if p.fail {
-		return nil, errors.New("boom")
+		return p.matches, errors.New("boom")
 	}
-	return p.matches, nil
+	return p.matches, p.matchErr
 }
 
 // mutableClock is a common.Clock whose Now() can be advanced mid-test — used
@@ -80,6 +82,167 @@ func TestGateway_CircuitBreakerSkipsCallsUntilBackoffElapses(t *testing.T) {
 	}
 	if primary.calls != 3 {
 		t.Fatalf("calls = %d, want 3 after backoff elapsed", primary.calls)
+	}
+}
+
+type recoveringEventsProvider struct {
+	fixedProvider
+	probe func()
+}
+
+func (p *recoveringEventsProvider) UpcomingEvents(ctx context.Context) ([]competition.Event, error) {
+	if p.probe != nil {
+		p.probe()
+	}
+	return p.fixedProvider.UpcomingEvents(ctx)
+}
+
+func TestGateway_OnlyOneRecoveryProbeAfterBackoff(t *testing.T) {
+	clock := &mutableClock{t: time.Now()}
+	provider := &recoveringEventsProvider{fixedProvider: fixedProvider{name: "PRIMARY", fail: true}}
+	gw, err := NewCompetitionProviderGateway([]competition.DataProvider{provider},
+		ProviderRoutingConfig{Order: []string{"PRIMARY"}, CircuitBreakerThreshold: 1,
+			CircuitBreakerBaseDelay: time.Minute, CircuitBreakerMaxDelay: time.Hour}, nil, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gw.UpcomingEvents(context.Background()); err == nil {
+		t.Fatal("expected provider failure")
+	}
+
+	clock.t = clock.t.Add(time.Minute)
+	provider.fail = false
+	started, release := make(chan struct{}), make(chan struct{})
+	provider.probe = func() {
+		started <- struct{}{}
+		<-release
+	}
+	first := make(chan error, 1)
+	go func() {
+		_, err := gw.UpcomingEvents(context.Background())
+		first <- err
+	}()
+	<-started
+	second := make(chan error, 1)
+	go func() {
+		_, err := gw.UpcomingEvents(context.Background())
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		if err == nil {
+			t.Error("second caller did not skip the open circuit")
+		}
+	case <-started:
+		t.Error("second caller entered recovery probe")
+		close(release)
+		for _, result := range []chan error{first, second} {
+			if err := <-result; err != nil {
+				t.Error(err)
+			}
+		}
+		return
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	provider.probe = nil
+	if _, err := gw.UpcomingEvents(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGateway_ExpiredRequestCannotChangeRecoveryState(t *testing.T) {
+	clock := &mutableClock{t: time.Now()}
+	provider := &fixedProvider{name: "PRIMARY"}
+	cfg := ProviderRoutingConfig{Order: []string{"PRIMARY"}, CircuitBreakerThreshold: 1,
+		CircuitBreakerBaseDelay: time.Minute, CircuitBreakerMaxDelay: time.Hour}
+	gw, err := NewCompetitionProviderGateway([]competition.DataProvider{provider}, cfg, nil, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, _, blocked := gw.beginProviderCall(provider.name)
+	if blocked {
+		t.Fatal("circuit blocked initial call")
+	}
+	gw.recordProviderError(context.Background(), provider.name, stale, errors.New("open circuit"), true)
+	clock.t = clock.t.Add(time.Minute)
+	probe, release, blocked := gw.beginProviderCall(provider.name)
+	if blocked || release == nil {
+		t.Fatal("recovery probe did not start")
+	}
+	defer release()
+
+	gw.recordSuccess(context.Background(), provider.name, stale)
+	gw.recordProviderError(context.Background(), provider.name, stale, errors.New("late failure"), true)
+	if _, _, blocked := gw.beginProviderCall(provider.name); !blocked {
+		t.Fatal("stale success closed the circuit during a probe")
+	}
+	gw.recordSuccess(context.Background(), provider.name, probe)
+	if _, _, blocked := gw.beginProviderCall(provider.name); blocked {
+		t.Fatal("stale failure prevented the valid probe from closing the circuit")
+	}
+}
+
+type cancelingEventsProvider struct {
+	fixedProvider
+	cancel context.CancelFunc
+}
+
+func (p *cancelingEventsProvider) UpcomingEvents(ctx context.Context) ([]competition.Event, error) {
+	if p.cancel != nil {
+		p.calls++
+		p.cancel()
+		return nil, ctx.Err()
+	}
+	return p.fixedProvider.UpcomingEvents(ctx)
+}
+
+func TestGateway_CancellationDoesNotOpenCircuitOrTryFallback(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	primary := &cancelingEventsProvider{fixedProvider: fixedProvider{name: "PRIMARY"}, cancel: cancel}
+	fallback := &fixedProvider{name: "FALLBACK"}
+	gw, err := NewCompetitionProviderGateway([]competition.DataProvider{primary, fallback},
+		ProviderRoutingConfig{Order: []string{"PRIMARY", "FALLBACK"}, CircuitBreakerThreshold: 1,
+			CircuitBreakerBaseDelay: time.Minute, CircuitBreakerMaxDelay: time.Hour}, nil, common.FixedClock(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gw.UpcomingEvents(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller cancellation was lost: %v", err)
+	}
+	primary.cancel = nil
+	if _, err := gw.UpcomingEvents(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if primary.calls != 2 || fallback.calls != 0 {
+		t.Fatalf("primary calls=%d, fallback calls=%d", primary.calls, fallback.calls)
+	}
+}
+
+func TestGateway_QuotaDoesNotOpenCircuit(t *testing.T) {
+	primary := &fixedProvider{name: "PRIMARY", eventErr: competition.ErrProviderQuota}
+	fallback := &fixedProvider{name: "FALLBACK"}
+	gw, err := NewCompetitionProviderGateway([]competition.DataProvider{primary, fallback},
+		ProviderRoutingConfig{Order: []string{"PRIMARY", "FALLBACK"}, CircuitBreakerThreshold: 1,
+			CircuitBreakerBaseDelay: time.Minute, CircuitBreakerMaxDelay: time.Hour}, nil, common.FixedClock(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := gw.UpcomingEvents(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	primary.eventErr = nil
+	if _, err := gw.UpcomingEvents(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if primary.calls != 3 || fallback.calls != 2 {
+		t.Fatalf("primary calls=%d, fallback calls=%d", primary.calls, fallback.calls)
 	}
 }
 
@@ -212,6 +375,33 @@ func TestGateway_MatchesReturnsPartialResultsWhenOneProviderGroupFails(t *testin
 	}
 }
 
+func TestGatewayKeepsPartialMatchesWhenFallbackFails(t *testing.T) {
+	primary := &fixedProvider{name: "PRIMARY", fail: true, matches: []competition.Match{{ExternalID: "primary"}}}
+	fallback := &fixedProvider{name: "FALLBACK", fail: true, matches: []competition.Match{{ExternalID: "fallback"}}}
+	cfg := DefaultProviderRoutingConfig()
+	cfg.Order = []string{primary.name, fallback.name}
+	cfg.CircuitBreakerThreshold = 1
+	gateway, err := NewCompetitionProviderGateway([]competition.DataProvider{primary, fallback}, cfg, nil, common.SystemUTCClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	events := []competition.Event{testEvent("e1", primary.name)}
+	got, err := gateway.Matches(ctx, events)
+	if err == nil || len(got) != 1 || got[0].ExternalID != "primary" {
+		t.Fatalf("want primary partial data and error, got matches=%+v error=%v", got, err)
+	}
+
+	fallback.fail = false
+	got, err = gateway.Matches(ctx, events)
+	if err != nil || len(got) != 1 || got[0].ExternalID != "fallback" {
+		t.Fatalf("want full fallback data, got matches=%+v error=%v", got, err)
+	}
+	if primary.matchCalls != 2 || fallback.matchCalls != 2 {
+		t.Fatalf("partial data opened a circuit: primary=%d fallback=%d", primary.matchCalls, fallback.matchCalls)
+	}
+}
+
 func TestGateway_MatchesPrefersEventsOwnProvider(t *testing.T) {
 	primary := &fixedProvider{name: "PRIMARY"}
 	secondary := &fixedProvider{name: "SECONDARY"}
@@ -231,15 +421,20 @@ func TestGateway_MatchesPrefersEventsOwnProvider(t *testing.T) {
 
 // recordingHealthObserver captures the transitions the gateway reports.
 type recordingHealthObserver struct {
-	down      []string
-	recovered []string
+	down            []string
+	recovered       []string
+	missingDeadline bool
 }
 
-func (r *recordingHealthObserver) ProviderDown(_ context.Context, provider string, _ int, _ string) {
+func (r *recordingHealthObserver) ProviderDown(ctx context.Context, provider string, _ int, _ string) {
+	_, bounded := ctx.Deadline()
+	r.missingDeadline = r.missingDeadline || !bounded
 	r.down = append(r.down, provider)
 }
 
-func (r *recordingHealthObserver) ProviderRecovered(_ context.Context, provider string) {
+func (r *recordingHealthObserver) ProviderRecovered(ctx context.Context, provider string) {
+	_, bounded := ctx.Deadline()
+	r.missingDeadline = r.missingDeadline || !bounded
 	r.recovered = append(r.recovered, provider)
 }
 
@@ -282,6 +477,10 @@ func TestGateway_ReportsEachHealthTransitionOnce(t *testing.T) {
 	}
 	if len(observer.recovered) != 1 || observer.recovered[0] != "PRIMARY" {
 		t.Fatalf("recovered transitions = %v, want exactly one", observer.recovered)
+	}
+
+	if observer.missingDeadline {
+		t.Fatal("provider alert reached the observer without a deadline")
 	}
 
 	// A healthy provider staying healthy says nothing further.

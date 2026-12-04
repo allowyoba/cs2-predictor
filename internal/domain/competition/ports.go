@@ -18,6 +18,8 @@ var (
 	ErrMatchNotFound = errors.New("match not found")
 )
 
+var ErrProviderQuota = errors.New("competition provider quota exhausted")
+
 type TeamBalance struct {
 	Wins   int
 	Losses int
@@ -67,8 +69,8 @@ type Catalog interface {
 	// several events in a single round trip, for the same N+1-avoidance
 	// reason as FindEvents.
 	FindUnstartedMatchesForEvents(ctx context.Context, eventIDs []common.EventID) ([]Match, error)
-	// FindPlayableMatchesForEvents is the same batch widened by one status:
-	// matches already under way as well as ones still to come.
+	// FindPlayableMatchesForEvents includes matches under way and postponed
+	// matches with a future start time.
 	//
 	// A match doesn't stop existing when it kicks off. It is at its most
 	// interesting between the poll closing and the result landing, and a
@@ -99,8 +101,18 @@ type LiveMatchCatalog interface {
 type DataProvider interface {
 	ProviderName() string
 	UpcomingEvents(ctx context.Context) ([]Event, error)
+	// Matches may return completed batches alongside an error from a failed batch.
 	Matches(ctx context.Context, events []Event) ([]Match, error)
 }
+
+// PartialMatchFetchError identifies the failed events when other events were fetched.
+type PartialMatchFetchError struct {
+	FailedEventIDs []common.EventID
+	Cause          error
+}
+
+func (e *PartialMatchFetchError) Error() string { return e.Cause.Error() }
+func (e *PartialMatchFetchError) Unwrap() error { return e.Cause }
 
 // AvailableEventsCatalog excludes active subscriptions before pagination.
 type AvailableEventsCatalog interface {

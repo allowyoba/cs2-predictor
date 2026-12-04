@@ -289,20 +289,21 @@ type MapScore struct {
 }
 
 type Match struct {
-	Maps            []MapScore
-	ID              common.MatchID
-	EventID         common.EventID
-	ExternalID      string
-	FirstTeam       *Team
-	SecondTeam      *Team
-	Stage           *string
-	ScheduledAt     *time.Time
-	ActualStartedAt *time.Time
-	FinishedAt      *time.Time
-	Status          MatchStatus
-	Format          SeriesFormat
-	Score           *MatchScore
-	StageExternalID *string
+	Maps                   []MapScore
+	ID                     common.MatchID
+	EventID                common.EventID
+	ExternalID             string
+	FirstTeam              *Team
+	SecondTeam             *Team
+	Stage                  *string
+	ScheduledAt            *time.Time
+	ActualStartedAt        *time.Time
+	FinishedAt             *time.Time
+	Status                 MatchStatus
+	Format                 SeriesFormat
+	Score                  *MatchScore
+	StageExternalID        *string
+	PollScheduleObservedAt *time.Time `json:"-"`
 	// Streams are the broadcasts the provider reported for this match —
 	// not every match has one, and a lower-tier match having none is
 	// normal, not a mapping bug.

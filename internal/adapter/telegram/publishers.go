@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -733,12 +734,6 @@ func NewUnsubscribeConfirmationPublisher(client *Client, chats chat.Repository, 
 	return &UnsubscribeConfirmationPublisher{client: client, chats: chats, texts: texts, metrics: metrics}
 }
 
-func (p *UnsubscribeConfirmationPublisher) record(result string) {
-	if p.metrics != nil {
-		p.metrics.RecordDMDelivery(result)
-	}
-}
-
 func (p *UnsubscribeConfirmationPublisher) Supports(eventType string) bool {
 	return eventType == "telegram.unsubscribe-confirmation"
 }
@@ -764,23 +759,9 @@ func (p *UnsubscribeConfirmationPublisher) Publish(ctx context.Context, message 
 		button(p.texts.Get("events.unsubscribe_reject", locale), "unsubreject:"+n.RequestID),
 	}}}
 
-	_, err := p.client.Call(ctx, "sendMessage", map[string]any{
+	return sendPersonalNotification(ctx, p.client, p.chats, p.metrics, map[string]any{
 		"chat_id": n.UserID, "text": text, "parse_mode": "HTML", "reply_markup": kb,
 	})
-	if err == nil {
-		p.record("delivered")
-		return nil
-	}
-	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.IsUnreachableUser() {
-		p.record("unreachable")
-		if markErr := p.chats.SetDMReachable(ctx, common.UserID{Value: n.UserID}, false); markErr != nil {
-			return markErr
-		}
-		return nil // delivered as far as it ever can be; retrying won't help
-	}
-	p.record("error")
-	return err
 }
 
 // personalNotePublisher is the shared delivery half of the two opt-in
@@ -802,12 +783,6 @@ type personalNotePublisher struct {
 
 func (p *personalNotePublisher) Supports(eventType string) bool { return eventType == p.eventType }
 
-func (p *personalNotePublisher) record(result string) {
-	if p.metrics != nil {
-		p.metrics.RecordDMDelivery(result)
-	}
-}
-
 func (p *personalNotePublisher) Publish(ctx context.Context, message common.OutboxMessage) error {
 	userID, text, err := p.compose(message.Payload)
 	if err != nil {
@@ -819,23 +794,22 @@ func (p *personalNotePublisher) Publish(ctx context.Context, message common.Outb
 			payload["reply_markup"] = *kb
 		}
 	}
-	_, err = p.client.Call(ctx, "sendMessage", payload)
-	if err == nil {
-		p.record("delivered")
-		return nil
-	}
-	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.IsUnreachableUser() {
-		p.record("unreachable")
-		// The person blocked the bot or never started it. Recording that
-		// stops every future nudge from costing a failed send; their opt-in
-		// is deliberately left alone, so it still stands if they come back.
-		if markErr := p.chats.SetDMReachable(ctx, common.UserID{Value: userID}, false); markErr != nil {
-			return markErr
+	return sendPersonalNotification(ctx, p.client, p.chats, p.metrics, payload)
+}
+
+func sendPersonalNotification(ctx context.Context, client *Client, chats chat.Repository, metrics AdminMetrics, payload map[string]any) error {
+	err := sendToChat(ctx, client, chats, payload)
+	if metrics != nil {
+		result := "delivered"
+		var discarded *common.DiscardedError
+		switch {
+		case errors.As(err, &discarded):
+			result = "unreachable"
+		case err != nil:
+			result = "error"
 		}
-		return nil
+		metrics.RecordDMDelivery(result)
 	}
-	p.record("error")
 	return err
 }
 
@@ -900,26 +874,65 @@ func NewResultRecapPublisher(client *Client, chats chat.Repository, texts *Texts
 	}
 }
 
-// NewPollReminderPublisher delivers the opt-in "you haven't voted yet" DM
-// shortly before a poll closes.
-func NewPollReminderPublisher(client *Client, chats chat.Repository, texts *Texts, metrics AdminMetrics) common.OutboxPublisher {
-	return &personalNotePublisher{
-		eventType: "telegram.poll-reminder", client: client, chats: chats, texts: texts, metrics: metrics,
-		compose: func(payload string) (int64, string, error) {
-			var n common.PollReminderNotification
-			if err := json.Unmarshal([]byte(payload), &n); err != nil {
-				return 0, "", err
-			}
-			locale := common.LocaleFrom(n.Locale)
-			text := texts.Get("reminder.title", locale, n.MinutesLeft) + "\n" +
-				bold(escapeHTML(n.FirstTeam)) + " — " + bold(escapeHTML(n.SecondTeam))
-			if n.ChatTitle != "" {
-				text += "\n" + italic(escapeHTML(n.ChatTitle))
-			}
-			text += "\n\n" + texts.Get("reminder.hint", locale)
-			return n.UserID, text, nil
-		},
+type pollReminderStore interface {
+	PollReminderDeadline(context.Context, common.PollID, common.UserID, time.Time, time.Time, time.Time) (time.Time, error)
+}
+
+type pollReminderPublisher struct {
+	client  *Client
+	chats   chat.Repository
+	texts   *Texts
+	metrics AdminMetrics
+	store   pollReminderStore
+	clock   common.Clock
+	lead    time.Duration
+}
+
+func NewPollReminderPublisher(client *Client, chats chat.Repository, texts *Texts, metrics AdminMetrics, store pollReminderStore, clock common.Clock, lead time.Duration) common.OutboxPublisher {
+	return &pollReminderPublisher{client: client, chats: chats, texts: texts, metrics: metrics, store: store, clock: clock, lead: lead}
+}
+
+func (p *pollReminderPublisher) Supports(eventType string) bool {
+	return eventType == "telegram.poll-reminder"
+}
+
+func (p *pollReminderPublisher) Publish(ctx context.Context, message common.OutboxMessage) error {
+	var n common.PollReminderNotification
+	if err := json.Unmarshal([]byte(message.Payload), &n); err != nil {
+		return err
 	}
+	id, err := uuid.Parse(message.AggregateID)
+	if err != nil {
+		return &common.DiscardedError{Reason: "poll reminder has no valid poll ID"}
+	}
+	now := p.clock.Now()
+	claimedAt := message.OccurredAt
+	if n.ClaimedAt != nil {
+		claimedAt = *n.ClaimedAt
+	}
+	deadline, err := p.store.PollReminderDeadline(ctx, common.PollID{Value: id}, common.UserID{Value: n.UserID}, now, now.Add(p.lead), claimedAt)
+	if err != nil {
+		return err
+	}
+	if deadline.IsZero() {
+		return &common.DiscardedError{Reason: "poll reminder is no longer applicable"}
+	}
+	minutes := max(1, int(math.Round(deadline.Sub(now).Minutes())))
+	locale := common.LocaleFrom(n.Locale)
+	if userLocale, err := p.chats.UserLocale(ctx, common.UserID{Value: n.UserID}); err != nil {
+		return err
+	} else if userLocale != nil {
+		locale = *userLocale
+	}
+	text := p.texts.Get("reminder.title", locale, minutes) + "\n" +
+		bold(escapeHTML(n.FirstTeam)) + " — " + bold(escapeHTML(n.SecondTeam))
+	if n.ChatTitle != "" {
+		text += "\n" + italic(escapeHTML(n.ChatTitle))
+	}
+	text += "\n\n" + p.texts.Get("reminder.hint", locale)
+	return sendPersonalNotification(ctx, p.client, p.chats, p.metrics, map[string]any{
+		"chat_id": n.UserID, "text": text, "parse_mode": "HTML",
+	})
 }
 
 // NewTeamMatchOperatorPingPublisher delivers the one-line "a new team-match
@@ -1141,12 +1154,6 @@ func (p *TeamMatchAskPublisher) Supports(eventType string) bool {
 	return eventType == "telegram.team-match-ask"
 }
 
-func (p *TeamMatchAskPublisher) record(result string) {
-	if p.metrics != nil {
-		p.metrics.RecordDMDelivery(result)
-	}
-}
-
 func (p *TeamMatchAskPublisher) Publish(ctx context.Context, message common.OutboxMessage) error {
 	var n common.TeamMatchAskNotification
 	if err := json.Unmarshal([]byte(message.Payload), &n); err != nil {
@@ -1161,23 +1168,9 @@ func (p *TeamMatchAskPublisher) Publish(ctx context.Context, message common.Outb
 		button(p.texts.Get("teammatch.ask_no", locale), "tmatch:ans:"+n.RequestID+":no"),
 	}}}
 
-	_, err := p.client.Call(ctx, "sendMessage", map[string]any{
+	return sendPersonalNotification(ctx, p.client, p.chats, p.metrics, map[string]any{
 		"chat_id": n.UserID, "text": text, "parse_mode": "HTML", "reply_markup": kb,
 	})
-	if err == nil {
-		p.record("delivered")
-		return nil
-	}
-	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.IsUnreachableUser() {
-		p.record("unreachable")
-		if markErr := p.chats.SetDMReachable(ctx, common.UserID{Value: n.UserID}, false); markErr != nil {
-			return markErr
-		}
-		return nil
-	}
-	p.record("error")
-	return err
 }
 
 // awardIcons pairs each nomination with a glyph, so a recap reads as a
@@ -1446,7 +1439,9 @@ func (p *MatchResultPublisher) delivered(ctx context.Context, key string) (bool,
 }
 func (p *MatchResultPublisher) finishResult(ctx context.Context, key string, n common.MatchResultNotification) error {
 	if p.Receipts != nil {
-		if err := p.Receipts.SaveDelivery(ctx, key, json.RawMessage(`{}`)); err != nil {
+		receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if err := p.Receipts.SaveDelivery(receiptCtx, key, json.RawMessage(`{}`)); err != nil {
 			return err
 		}
 	}

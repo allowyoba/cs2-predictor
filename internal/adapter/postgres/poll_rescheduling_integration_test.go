@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"fmt"
+	"github.com/google/uuid"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -107,6 +108,11 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	if err := catalog.NotePollScheduleObserved(ctx, match.ID, now.Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	observed, err := catalog.FindMatch(ctx, match.ID)
+	if err != nil || observed == nil || observed.PollScheduleObservedAt == nil ||
+		!observed.PollScheduleObservedAt.Equal(now.Add(-time.Second)) {
+		t.Fatalf("schedule observation not loaded: %+v, %v", observed, err)
+	}
 	pending, err := catalog.PollDeadlineCheckPending(ctx, now, now.Add(20*time.Second))
 	if err != nil || pending {
 		t.Fatalf("fresh bulk snapshot should defer a point check: %v, %v", pending, err)
@@ -119,6 +125,16 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	checks, err = catalog.ClaimPollDeadlineChecks(ctx, now, now.Add(20*time.Second), 4)
 	if err != nil || len(checks) != 0 {
 		t.Fatalf("already claimed deadline: %+v, %v", checks, err)
+	}
+
+	retryAt := now.Add(5 * time.Second)
+	checks, err = catalog.ClaimPollDeadlineChecks(ctx, retryAt, deadline, 4)
+	if err != nil || len(checks) != 1 || checks[0].MatchID != match.ID {
+		t.Fatalf("unfinished deadline check should get one retry: %+v, %v", checks, err)
+	}
+	checks, err = catalog.ClaimPollDeadlineChecks(ctx, deadline.Add(-time.Second), deadline, 4)
+	if err != nil || len(checks) != 0 {
+		t.Fatalf("deadline retry budget was not exhausted: %+v, %v", checks, err)
 	}
 
 	voter := common.UserID{Value: 290}
@@ -146,11 +162,27 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 		t.Fatalf("votes at actual start: %+v, %v", votes, err)
 	}
 
-	semis, final := "Semifinal", "Grand Final"
+	semis, final := "Semifinal", "Grand-Final"
 	match.Stage = &semis
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
+	published, err := polls.PublishedPollLinksForChat(ctx, []common.MatchID{match.ID, common.NewMatchID()}, poll.ChatID)
+	if err != nil || len(published) != 1 || published[0].MatchID != match.ID || published[0].MessageID == nil {
+		t.Fatalf("want published poll for requested match and chat, got %+v: %v", published, err)
+	}
+	stat := pg.NewScoringRepository(pool)
+	cancelledRound := competition.Match{
+		ID: common.NewMatchID(), EventID: event.ID, ExternalID: "final-cancelled", Stage: &final,
+		Status: competition.MatchCancelled, Format: format,
+	}
+	if _, err := catalog.SaveMatch(ctx, cancelledRound); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := stat.PersonalPlayoffs(ctx, voter, competition.GameCS2, &poll.ChatID); err != nil || len(got) != 0 {
+		t.Fatalf("cancelled final must not count as a second round: %+v, %v", got, err)
+	}
+
 	finalAt := deadline.Add(time.Hour)
 	if _, err := catalog.SaveMatch(ctx, competition.Match{
 		ID: common.NewMatchID(), EventID: event.ID, ExternalID: "final-74815", Stage: &final,
@@ -158,7 +190,6 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stat := pg.NewScoringRepository(pool)
 	if got, err := stat.PersonalPlayoffs(ctx, voter, competition.GameCS2, &poll.ChatID); err != nil ||
 		len(got) != 2 || got[0].Stage != semis || got[0].Predicted == nil || got[1].Stage != final {
 		t.Fatalf("playoff rounds: %+v, %v", got, err)
@@ -174,7 +205,7 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	}{
 		{10, []int{0}}, {12, []int{1}}, {11, []int{0}}, {13, nil}, {12, []int{1}},
 	} {
-		if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, update.options, nil, "Voter", update.id); err != nil {
+		if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, update.options, nil, "Voter", update.id, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -182,6 +213,73 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	if err != nil || len(votes) != 0 {
 		t.Fatalf("out-of-order event restored a withdrawn vote: %+v, %v", votes, err)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE telegram_vote_watermark
+		SET observed_at=now()-interval '8 days' WHERE poll_id=$1 AND user_id=$2`, poll.ID.Value, voter.Value); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{1}, nil, "Voter", 1, now); err != nil {
+		t.Fatal(err)
+	}
+	votes, err = polls.Votes(ctx, poll.ID)
+	if err != nil || len(votes) != 1 || votes[0].OptionIndex != 1 {
+		t.Fatalf("new sequence vote = %+v, %v", votes, err)
+	}
+	afterCutoff := prediction.NewService(polls, nil, common.FixedClock(deadline.Add(time.Second)))
+	arrival := deadline.Add(-time.Millisecond)
+	dedup := pg.NewUpdateDeduplicator(pool)
+	first, err := dedup.Begin(ctx, 2, &arrival)
+	if err != nil || first.Token == uuid.Nil || first.FirstReceivedAt == nil || !first.FirstReceivedAt.Equal(arrival) {
+		t.Fatalf("initial vote claim = %+v, %v", first, err)
+	}
+	if err := dedup.Finish(ctx, 2, first.Token, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := dedup.Finish(ctx, 2, first.Token, true); err == nil {
+		t.Fatal("released vote owner completed the update")
+	}
+	retriedAt := deadline.Add(time.Second)
+	retry, err := dedup.Begin(ctx, 2, &retriedAt)
+	if err != nil || retry.Token == uuid.Nil || retry.Token == first.Token || retry.FirstReceivedAt == nil || !retry.FirstReceivedAt.Equal(arrival) {
+		t.Fatalf("retried vote claim = %+v, %v", retry, err)
+	}
+	if err := afterCutoff.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{0}, nil, "Voter", 2, *retry.FirstReceivedAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := dedup.Finish(ctx, 2, retry.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := afterCutoff.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{1}, nil, "Voter", 3, deadline); err != nil {
+		t.Fatal(err)
+	}
+	votes, err = polls.Votes(ctx, poll.ID)
+	if err != nil || len(votes) != 1 || votes[0].OptionIndex != 0 || !votes[0].VotedAt.Equal(arrival) {
+		t.Fatalf("vote arrival did not govern the cutoff: %+v, %v", votes, err)
+	}
+
+	newDeadline := deadline.Add(time.Minute)
+	nextCheckAt := newDeadline.Add(-15 * time.Second)
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET closes_at=$2 WHERE match_id=$1", match.ID.Value, newDeadline); err != nil {
+		t.Fatal(err)
+	}
+	checks, err = catalog.ClaimPollDeadlineChecks(ctx, nextCheckAt, newDeadline, 4)
+	if err != nil || len(checks) != 1 || !checks[0].Deadline.Equal(newDeadline) {
+		t.Fatalf("new deadline should have its own check: %+v, %v", checks, err)
+	}
+	if err := catalog.CompletePollDeadlineCheck(ctx, match.ID, deadline); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = catalog.PollDeadlineCheckPending(ctx, nextCheckAt.Add(5*time.Second), newDeadline)
+	if err != nil || !pending {
+		t.Fatalf("old completion suppressed the new deadline retry: %v, %v", pending, err)
+	}
+	if err := catalog.CompletePollDeadlineCheck(ctx, match.ID, newDeadline); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = catalog.PollDeadlineCheckPending(ctx, nextCheckAt.Add(5*time.Second), newDeadline)
+	if err != nil || pending {
+		t.Fatalf("completed deadline can still be retried: %v, %v", pending, err)
+	}
+
 }
 
 func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
@@ -222,10 +320,105 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: user.Value}, competition.GameCS2, now); err != nil || len(got) != 1 || got[0].MatchID != match.ID {
-		t.Fatalf("personal schedule = %+v, %v", got, err)
+	owner := common.ChatID{Value: user.Value}
+	before, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true)
+	if err != nil || len(before) != 1 || before[0].MatchID != match.ID {
+		t.Fatalf("personal schedule = %+v, %v", before, err)
 	}
-	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: other.Value}, competition.GameCS2, now); err != nil || len(got) != 0 {
+	match.FirstTeam = &competition.Team{ID: common.NewTeamID(), ExternalID: "calendar-first-team", Name: "Team A"}
+	match.SecondTeam = &competition.Team{ID: common.NewTeamID(), ExternalID: "calendar-second-team", Name: "Team B"}
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	withTeams, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true)
+	if err != nil || len(withTeams) != 1 || withTeams[0].Version != before[0].Version+1 ||
+		withTeams[0].First != "Team A" || withTeams[0].Second != "Team B" {
+		t.Fatalf("team confirmation did not update the calendar version: %+v, %v", withTeams, err)
+	}
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true)
+	if err != nil || len(unchanged) != 1 || unchanged[0].Version != withTeams[0].Version {
+		t.Fatalf("unchanged participants advanced the calendar version: %+v, %v", unchanged, err)
+	}
+	postponed := starts.Add(time.Hour).Truncate(time.Microsecond)
+	match.ScheduledAt = &postponed
+	match.Status = competition.MatchPostponed
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	after, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true)
+	if err != nil || len(after) != 1 || after[0].MatchID != before[0].MatchID ||
+		after[0].Version <= withTeams[0].Version || after[0].Status != competition.MatchPostponed || !after[0].StartsAt.Equal(postponed) {
+		t.Fatalf("rescheduled calendar event must keep identity and advance version: before=%+v after=%+v: %v", before, after, err)
+	}
+	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: other.Value}, competition.GameCS2, now, 100, true); err != nil || len(got) != 0 {
 		t.Fatalf("another user's schedule = %+v, %v", got, err)
+	}
+	match.ScheduledAt = nil
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true); err != nil || len(got) != 0 {
+		t.Fatalf("postponed match without a new date must stay out of the schedule: %+v, %v", got, err)
+	}
+}
+
+func TestSubscriptionScheduleExportReadsBeyondPreviewWithinThirtyDays(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	owner := common.ChatID{Value: -883}
+	if err := pg.NewChatRepository(pool).SetEnabledGames(ctx, owner, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO event_subscription(chat_id,event_id,subscribed_at,active) VALUES($1,$2,$3,true)
+	`, owner.Value, match.EventID.Value, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO esport_match(id,event_id,provider_id,external_id,status,series_kind,series_size,scheduled_at)
+		SELECT gen_random_uuid(), event_id, provider_id, 'export-'||n, 'NOT_STARTED', series_kind, series_size,
+		       $2::timestamptz + n * interval '1 minute'
+		FROM esport_match CROSS JOIN generate_series(1,120) n WHERE id=$1
+		UNION ALL
+		SELECT gen_random_uuid(), event_id, provider_id, 'outside-export', 'NOT_STARTED', series_kind, series_size,
+		       $2::timestamptz + interval '30 days'
+		FROM esport_match WHERE id=$1
+	`, match.ID.Value, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET scheduled_at=NULL WHERE id=$1", match.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	repo := pg.NewScoringRepository(pool)
+	preview, err := repo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100, true)
+	if err != nil || len(preview) != 100 || !preview[99].StartsAt.Equal(now.Add(100*time.Minute)) {
+		t.Fatalf("preview entries=%d (error: %v)", len(preview), err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO match_poll(id,chat_id,match_id,status,closes_at,telegram_message_id)
+		VALUES($1,$2,$3,'OPEN',$4,42)
+	`, common.NewPollID().Value, owner.Value, preview[0].MatchID.Value, preview[0].StartsAt); err != nil {
+		t.Fatal(err)
+	}
+	withLink, err := repo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 1, true)
+	if err != nil || len(withLink) != 1 || withLink[0].MessageID == nil || *withLink[0].MessageID != 42 {
+		t.Fatalf("preview poll link = %+v (error: %v)", withLink, err)
+	}
+
+	export, err := repo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 1001, false)
+	if err != nil || len(export) != 120 {
+		t.Fatalf("export entries=%d (error: %v)", len(export), err)
+	}
+	if export[0].MessageID != nil {
+		t.Fatalf("calendar loaded an unused poll link: %v", *export[0].MessageID)
+	}
+
+	for i, entry := range export {
+		if want := now.Add(time.Duration(i+1) * time.Minute); !entry.StartsAt.Equal(want) {
+			t.Fatalf("entry %d starts at %v, want %v", i, entry.StartsAt, want)
+		}
 	}
 }

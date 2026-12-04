@@ -15,6 +15,8 @@ import (
 // both sides and the points it earned, so a single row can stand on its own
 // on a "my bets" screen.
 type UserBet struct {
+	MatchID        common.MatchID
+	EventID        common.EventID
 	PlayedAt       time.Time
 	ChatID         common.ChatID
 	ChatTitle      string
@@ -36,6 +38,12 @@ type UserBet struct {
 	// qualifier read as the same line without it, and "your accuracy by
 	// tournament" is mostly a question about which tournaments.
 	EventTier string
+}
+
+type UserBetCursor struct {
+	PlayedAt       time.Time
+	MatchID        common.MatchID
+	PredictedScore competition.MatchScore
 }
 
 // BetResultKind classifies how a settled bet turned out, for filtering the

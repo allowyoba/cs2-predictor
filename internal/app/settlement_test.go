@@ -36,7 +36,7 @@ func (f *fakePredictionsForSettlement) FindByTelegramPollID(context.Context, str
 func (f *fakePredictionsForSettlement) FindByMatchAndChat(context.Context, common.MatchID, common.ChatID) (*prediction.Poll, error) {
 	return nil, nil
 }
-func (f *fakePredictionsForSettlement) OpenPollsForMatch(context.Context, common.MatchID) ([]prediction.Poll, error) {
+func (f *fakePredictionsForSettlement) PollIDsForReschedule(context.Context, common.MatchID, time.Time, time.Time) ([]common.PollID, error) {
 	return nil, nil
 }
 func (f *fakePredictionsForSettlement) PollsForMatch(_ context.Context, matchID common.MatchID) ([]prediction.Poll, error) {
@@ -52,7 +52,10 @@ func (f *fakePredictionsForSettlement) SavePoll(_ context.Context, p prediction.
 	f.polls[p.ID] = p
 	return p, nil
 }
-func (f *fakePredictionsForSettlement) OpenPollsDue(context.Context, time.Time) ([]prediction.Poll, error) {
+func (f *fakePredictionsForSettlement) PollIDsForMatchClosure(context.Context, common.MatchID, bool) ([]common.PollID, error) {
+	return nil, nil
+}
+func (f *fakePredictionsForSettlement) OpenPollIDsDue(context.Context, time.Time) ([]common.PollID, error) {
 	return nil, nil
 }
 func (f *fakePredictionsForSettlement) Votes(_ context.Context, pollID common.PollID) ([]prediction.Vote, error) {
@@ -87,10 +90,10 @@ func (f *fakeScoringForSettlement) MedalCounts(context.Context, common.ChatID) (
 func (f *fakeScoringForSettlement) AwardMedals(context.Context, common.ChatID, common.EventID, []scoring.UserStanding, time.Time) error {
 	return nil
 }
-func (f *fakeScoringForSettlement) EventCompletionHash(context.Context, common.ChatID, common.EventID) (string, bool, error) {
-	return "", false, nil
+func (f *fakeScoringForSettlement) EventCompletion(context.Context, common.ChatID, common.EventID) (scoring.EventCompletion, bool, error) {
+	return scoring.EventCompletion{}, false, nil
 }
-func (f *fakeScoringForSettlement) MarkEventCompleted(context.Context, common.ChatID, common.EventID, string, time.Time) error {
+func (f *fakeScoringForSettlement) MarkEventCompleted(context.Context, common.ChatID, common.EventID, scoring.EventCompletion, time.Time) error {
 	return nil
 }
 func (f *fakeScoringForSettlement) LockEventCompletion(context.Context, common.ChatID, common.EventID) error {
@@ -98,19 +101,19 @@ func (f *fakeScoringForSettlement) LockEventCompletion(context.Context, common.C
 }
 
 type fakeSettlementRepo struct {
-	hashes map[common.PollID]string
+	hashes map[common.PollID]scoring.SettlementResult
 	marked int
 }
 
-func (f *fakeSettlementRepo) ResultHash(_ context.Context, pollID common.PollID) (string, bool, error) {
+func (f *fakeSettlementRepo) Result(_ context.Context, pollID common.PollID) (scoring.SettlementResult, bool, error) {
 	h, ok := f.hashes[pollID]
 	return h, ok, nil
 }
-func (f *fakeSettlementRepo) MarkSettled(_ context.Context, pollID common.PollID, hash string, _ time.Time) error {
+func (f *fakeSettlementRepo) MarkSettled(_ context.Context, pollID common.PollID, result scoring.SettlementResult, _ time.Time) error {
 	if f.hashes == nil {
-		f.hashes = map[common.PollID]string{}
+		f.hashes = map[common.PollID]scoring.SettlementResult{}
 	}
-	f.hashes[pollID] = hash
+	f.hashes[pollID] = result
 	f.marked++
 	return nil
 }
@@ -279,12 +282,6 @@ func TestResultSettlementService_NoOpWithoutFinalScore(t *testing.T) {
 	}
 }
 
-func (f *fakePredictionsForSettlement) PollsAwaitingReminder(context.Context, time.Time, int) ([]prediction.Poll, error) {
-	return nil, nil
-}
-func (f *fakePredictionsForSettlement) MarkReminded(context.Context, common.PollID, time.Time) error {
-	return nil
-}
 func (f *fakePredictionsForSettlement) ChatParticipants(context.Context, common.ChatID, time.Time) ([]common.UserID, error) {
 	return nil, nil
 }

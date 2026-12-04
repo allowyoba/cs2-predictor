@@ -168,7 +168,14 @@ func (s *Service) send(ctx context.Context, stored Poll) (delivered Poll, err er
 		poll.TelegramMessageID = &sent.MessageID
 		poll.TopicID = sent.TopicID
 		delivered, err = s.repo.SavePoll(ctx, poll)
-		return err
+		if err != nil {
+			return err
+		}
+		start := time.Now()
+		if err := s.applyEarlyVotes(ctx, delivered); err != nil {
+			s.observe("early_vote_replay", "deferred", start, 0)
+		}
+		return nil
 	})
 	return delivered, err
 }
@@ -223,18 +230,18 @@ func retryMatches(p Poll, m competition.Match) bool {
 // Both "poll not found" and "poll not open / already past closesAt" are
 // silent no-ops.
 func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string) (resultErr error) {
-	return s.recordVote(ctx, telegramPollID, userID, optionIDs, username, displayName, nil)
+	return s.recordVote(ctx, telegramPollID, userID, optionIDs, username, displayName, s.clock.Now(), nil)
 }
 
-func (s *Service) RecordTelegramVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string, updateID int64) error {
-	return s.recordVote(ctx, telegramPollID, userID, optionIDs, username, displayName, &updateID)
+func (s *Service) RecordTelegramVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string, updateID int64, receivedAt time.Time) error {
+	return s.recordVote(ctx, telegramPollID, userID, optionIDs, username, displayName, receivedAt, &updateID)
 }
 
 type telegramVoteOrderRepository interface {
 	AcceptTelegramVote(context.Context, common.PollID, common.UserID, int64) (bool, error)
 }
 
-func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string, updateID *int64) (resultErr error) {
+func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string, receivedAt time.Time, updateID *int64) (resultErr error) {
 	start := time.Now()
 	result := "accepted"
 	defer func() {
@@ -251,23 +258,74 @@ func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID 
 	if err != nil {
 		return err
 	}
+	if poll == nil && updateID != nil {
+		if repo, ok := s.repo.(earlyTelegramVoteRepository); ok {
+			buffered, err := repo.BufferEarlyVote(ctx, telegramPollID, EarlyTelegramVote{
+				UserID: userID, UpdateID: *updateID, OptionIDs: optionIDs,
+				Username: username, DisplayName: displayName, ReceivedAt: receivedAt,
+			})
+			if err != nil {
+				return err
+			}
+			if buffered {
+				result = "buffered"
+				return nil
+			}
+			poll, err = s.repo.FindByTelegramPollID(ctx, telegramPollID)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	if poll == nil {
 		result = "unknown_poll"
 		return nil
 	}
 	return s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, poll Poll) error {
-		now := s.clock.Now()
-		if poll.Status != PollOpen || !now.Before(poll.ClosesAt) {
-			result = "closed"
-			return nil
-		}
-		allowed, err := s.matchAllowsVoting(ctx, poll, now)
-		if err != nil || !allowed {
-			result = "closed"
+		if err := s.applyEarlyVotes(ctx, poll); err != nil {
 			return err
 		}
-		return s.applyVote(ctx, poll, userID, optionIDs, username, displayName, now, &result, updateID)
+		return s.applyReceivedVote(ctx, poll, userID, optionIDs, username, displayName, receivedAt, &result, updateID)
 	})
+}
+
+type delayedVoteRepository interface {
+	EarlyVoteAllowed(context.Context, common.MatchID, time.Time) (bool, error)
+	QueueVoteRecount(context.Context, common.PollID) error
+}
+
+func (s *Service) applyReceivedVote(ctx context.Context, poll Poll, userID common.UserID, optionIDs []int, username *string, displayName string, at time.Time, result *string, updateID *int64) error {
+	if poll.Status == PollCancelled || !at.Before(poll.ClosesAt) {
+		*result = "closed"
+		return nil
+	}
+	if poll.Status == PollOpen {
+		allowed, err := s.matchAllowsVoting(ctx, poll, at)
+		if err != nil {
+			return err
+		}
+		if allowed {
+			return s.applyVote(ctx, poll, userID, optionIDs, username, displayName, at, result, updateID)
+		}
+	}
+
+	repo, ok := s.repo.(delayedVoteRepository)
+	if !ok || updateID == nil || !poll.BotManagedDeadline {
+		*result = "closed"
+		return nil
+	}
+	allowed, err := repo.EarlyVoteAllowed(ctx, poll.MatchID, at)
+	if err != nil || !allowed {
+		*result = "closed"
+		return err
+	}
+	if err := s.applyVote(ctx, poll, userID, optionIDs, username, displayName, at, result, updateID); err != nil {
+		return err
+	}
+	if *result == "accepted" || *result == "withdrawn" {
+		return repo.QueueVoteRecount(ctx, poll.ID)
+	}
+	return nil
 }
 
 func (s *Service) applyVote(ctx context.Context, poll Poll, userID common.UserID, optionIDs []int, username *string, displayName string, now time.Time, result *string, updateID *int64) error {
@@ -326,7 +384,7 @@ func (s *Service) trackVote(ctx context.Context, poll Poll, user common.UserID, 
 // many were processed. Idempotent: calling it again immediately afterward
 // processes zero, since the repository no longer reports them as open+due.
 // One poll's gateway failure doesn't stop the rest of this batch from
-// being attempted — each poll is independent, and OpenPollsDue will report
+// being attempted — each poll is independent, and OpenPollIDsDue will report
 // whichever ones are still open+due again on the next run — but every
 // failure is preserved (joined) in the returned error so the caller still
 // learns something went wrong rather than a silently partial run.
@@ -339,14 +397,17 @@ func (s *Service) CloseDue(ctx context.Context, at time.Time) (handled int, resu
 		}
 		s.observe("poll_close_due", result, start, handled)
 	}()
-	due, err := s.repo.OpenPollsDue(ctx, at)
+	due, err := s.repo.OpenPollIDsDue(ctx, at)
 	if err != nil {
 		return 0, err
 	}
 	count := 0
 	var errs []error
-	for _, poll := range due {
-		err := s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, current Poll) error {
+	for _, id := range due {
+		if err := ctx.Err(); err != nil {
+			return count, errors.Join(append(errs, err)...)
+		}
+		err := s.withCurrentPoll(ctx, id, func(ctx context.Context, current Poll) error {
 			if current.Status != PollOpen || current.ClosesAt.After(at) {
 				return nil
 			}
@@ -357,17 +418,22 @@ func (s *Service) CloseDue(ctx context.Context, at time.Time) (handled int, resu
 			return nil
 		})
 		if err != nil {
-			errs = append(errs, fmt.Errorf("poll %s: %w", poll.ID.Value, err))
+			errs = append(errs, fmt.Errorf("poll %s: %w", id.Value, err))
 		}
 	}
 	return count, errors.Join(errs...)
 }
+
+// ErrEarlyVoteReplay leaves a poll unclosed until its buffered votes can be applied.
+var ErrEarlyVoteReplay = errors.New("could not replay early Telegram votes")
 
 // closeAs persists the state after Telegram confirms closure.
 func (s *Service) closeAs(ctx context.Context, poll Poll, status PollStatus) error {
 	action := s.gateway.Close
 	if status == PollCancelled {
 		action = s.gateway.Cancel
+	} else if err := s.applyEarlyVotes(ctx, poll); err != nil {
+		return errors.Join(ErrEarlyVoteReplay, err)
 	}
 	if err := action(ctx, poll); err != nil && !errors.Is(err, ErrPollMissingTelegramMessage) {
 		return err
@@ -398,21 +464,18 @@ func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, sta
 		}
 		s.observe("poll_close_match", result, start, handled)
 	}()
-	var polls []Poll
-	var err error
-	if status == PollCancelled {
-		// A match can be cancelled after voting has already closed.
-		polls, err = s.repo.PollsForMatch(ctx, matchID)
-	} else {
-		polls, err = s.repo.OpenPollsForMatch(ctx, matchID)
-	}
+	// Cancellation also applies to polls that already closed.
+	ids, err := s.repo.PollIDsForMatchClosure(ctx, matchID, status == PollCancelled)
 	if err != nil {
 		return 0, err
 	}
 	count := 0
 	var errs []error
-	for _, poll := range polls {
-		err := s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, current Poll) error {
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return count, errors.Join(append(errs, err)...)
+		}
+		err := s.withCurrentPoll(ctx, id, func(ctx context.Context, current Poll) error {
 			if current.Status == PollCancelled || (current.Status == PollClosed && status == PollClosed) {
 				return nil
 			}
@@ -423,7 +486,7 @@ func (s *Service) closeMatching(ctx context.Context, matchID common.MatchID, sta
 			return nil
 		})
 		if err != nil {
-			errs = append(errs, fmt.Errorf("poll %s: %w", poll.ID.Value, err))
+			errs = append(errs, fmt.Errorf("poll %s: %w", id.Value, err))
 		}
 	}
 	return count, errors.Join(errs...)
@@ -439,16 +502,19 @@ func (s *Service) Reschedule(ctx context.Context, matchID common.MatchID, closes
 		}
 		s.observe("poll_reschedule", result, start, handled)
 	}()
-	polls, err := s.repo.OpenPollsForMatch(ctx, matchID)
+	if closesAt.IsZero() {
+		return 0, nil
+	}
+	ids, err := s.repo.PollIDsForReschedule(ctx, matchID, closesAt, s.clock.Now())
 	if err != nil {
 		return 0, err
 	}
 	count := 0
-	for _, poll := range polls {
-		if !canReschedule(poll, closesAt, s.clock.Now()) {
-			continue
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return count, err
 		}
-		err := s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, current Poll) error {
+		err := s.withCurrentPoll(ctx, id, func(ctx context.Context, current Poll) error {
 			if !canReschedule(current, closesAt, s.clock.Now()) {
 				return nil
 			}
@@ -512,6 +578,40 @@ func (s *Service) PublishedPoll(ctx context.Context, matchID common.MatchID, cha
 	return poll, nil
 }
 
+type PublishedPollLink struct {
+	MatchID   common.MatchID
+	Status    PollStatus
+	ClosesAt  time.Time
+	MessageID *int64
+	TopicID   *int64
+}
+
+func (s *Service) PublishedPollLinks(ctx context.Context, matchIDs []common.MatchID, chatID common.ChatID) (map[common.MatchID]PublishedPollLink, error) {
+	out := make(map[common.MatchID]PublishedPollLink, len(matchIDs))
+	if repo, ok := s.repo.(interface {
+		PublishedPollLinksForChat(context.Context, []common.MatchID, common.ChatID) ([]PublishedPollLink, error)
+	}); ok {
+		polls, err := repo.PublishedPollLinksForChat(ctx, matchIDs, chatID)
+		if err != nil {
+			return nil, err
+		}
+		for _, poll := range polls {
+			out[poll.MatchID] = poll
+		}
+		return out, nil
+	}
+	for _, id := range matchIDs {
+		poll, err := s.PublishedPoll(ctx, id, chatID)
+		if err != nil {
+			return nil, err
+		}
+		if poll != nil {
+			out[id] = PublishedPollLink{MatchID: id, Status: poll.Status, ClosesAt: poll.ClosesAt, MessageID: poll.TelegramMessageID, TopicID: poll.TopicID}
+		}
+	}
+	return out, nil
+}
+
 // ObserveClosed records Telegram's own closure before the periodic sweep.
 func (s *Service) ObserveClosed(ctx context.Context, telegramPollID string) error {
 	poll, err := s.repo.FindByTelegramPollID(ctx, telegramPollID)
@@ -524,6 +624,9 @@ func (s *Service) ObserveClosed(ctx context.Context, telegramPollID string) erro
 	return s.withCurrentPoll(ctx, poll.ID, func(ctx context.Context, poll Poll) error {
 		if poll.Status != PollOpen {
 			return nil
+		}
+		if err := s.applyEarlyVotes(ctx, poll); err != nil {
+			return err
 		}
 		poll.Status = PollClosed
 		_, err := s.repo.SavePoll(ctx, poll)

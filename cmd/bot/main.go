@@ -97,6 +97,7 @@ func run() error {
 	crossSellOffers := pg.NewTargetCrossSellRepository(pool)
 	pollMessages := pg.NewPollMessageRepository(pool)
 	predictionsRepo := pg.NewPredictionRepository(pool)
+	predictionsRepo.ReminderLead = cfg.PollReminderLead
 	predictionsRepo.OnSaved = pollMessages.PollSaved
 	scoringRepo := pg.NewScoringRepository(pool)
 	settlementRepo := pg.NewSettlementRepository(pool)
@@ -155,7 +156,7 @@ func run() error {
 	// through it: the gateway via ObserveHealth, every enrichment sync via
 	// the ObservedSyncState decorator below.
 	adminAlerter := &app.AdminAlerter{
-		Outbox: outbox, Releases: enrichmentRepo, ChatIDs: cfg.TeamMatchOperatorChatIDs,
+		Outbox: outbox, Releases: enrichmentRepo, RunTx: runTx, ChatIDs: cfg.TeamMatchOperatorChatIDs,
 		Switches: chats, Locales: chats, Log: log,
 	}
 	gateway.ObserveHealth(adminAlerter)
@@ -395,7 +396,7 @@ func run() error {
 			telegram.WithQuietHours(telegram.NewTargetCrossSellPublisher(telegramClient, chats, texts), chats, clock),
 			telegram.NewUnsubscribeConfirmationPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewResultRecapPublisher(telegramClient, chats, texts, metrics),
-			telegram.NewPollReminderPublisher(telegramClient, chats, texts, metrics),
+			telegram.NewPollReminderPublisher(telegramClient, chats, texts, metrics, predictionsRepo, clock, cfg.PollReminderLead),
 			telegram.NewTeamMatchAskPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewTeamMatchOperatorPingPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewAdminAlertPublisher(telegramClient, chats, texts, metrics),
@@ -465,13 +466,14 @@ func run() error {
 			})
 		}()
 	}
-	stateSampler := app.NewStateSampler(registry, pool)
+	stateSampler := pg.NewStateSampler(registry, pool)
 	runBackground("database-state", time.Minute, stateSampler.Sample)
 	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
 	if cfg.SchedulingEnabled {
 		runBackground("menu-cleanup", 10*time.Minute, menuCleanup.Dispatch)
 		runBackground("discover-events", cfg.SyncEventsDelay, synchronizer.DiscoverEvents)
 		runBackground("synchronize-matches", cfg.SyncMatchesDelay, synchronizer.SynchronizeMatches)
+		runBackground("retry-match-settlements", time.Minute, synchronizer.RetryPendingSettlements)
 		// Reuses the event-discovery cadence: this is a cheap DB-only sweep,
 		// not another provider call, so it needs no config of its own.
 		runBackground("reconcile-event-completions", cfg.SyncEventsDelay, synchronizer.ReconcileEventCompletions)
@@ -534,7 +536,7 @@ func run() error {
 		Logos:          enrichmentRepo,
 		MiniAppHistory: scoringRepo,
 		MiniAppActive:  scoringRepo,
-		MiniApp: httpapi.MiniAppDeps{BotSettings: chats, Elections: electionRepo, YearRanking: scoringRepo,
+		MiniApp: httpapi.MiniAppDeps{RunTx: runTx, BotSettings: chats, Elections: electionRepo, YearRanking: scoringRepo,
 			Locales: chats, Donations: donations, BotToken: cfg.Telegram.Token, Stats: scoringRepo, Access: chats, Names: chats, Prefs: chats,
 			Logos:     enrichmentRepo,
 			Operators: cfg.TeamMatchOperatorChatIDs, Clock: clock, Log: log,
@@ -549,6 +551,13 @@ func run() error {
 		Addr:              ":" + cfg.Port,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second, // guards against a slow/malicious client trickling headers (Slowloris)
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", server.Addr)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return fmt.Errorf("http server: %w", err)
 	}
 
 	shutdownDone := make(chan struct{})
@@ -575,7 +584,9 @@ func run() error {
 	// path, once, and harmless to lose — a name with no key is still
 	// searchable by its spelling.
 	startupTasks := append([]func(ctx context.Context){}, enrichmentBuilt.StartupTasks...)
-	startupTasks = append(startupTasks, (&app.SearchKeyBackfill{Store: rosterRepo, Lock: clusterLock, Log: log}).Run)
+	startupTasks = append(startupTasks,
+		(&app.SearchKeyBackfill{Store: rosterRepo, Lock: clusterLock, Log: log}).Run,
+	)
 	for _, task := range startupTasks {
 		backgroundJobs.Add(1)
 		go func(task func(ctx context.Context)) {
@@ -586,13 +597,12 @@ func run() error {
 		}(task)
 	}
 
-	// Announced from here rather than by the deploy pipeline: this reports
-	// the build that is serving, however it got here — a pipeline
-	// deploy, a manual rollback, or a restart onto a hand-changed image.
-	adminAlerter.AnnounceRelease(ctx, version, commit)
+	backgroundJobs.Go(func() {
+		adminAlerter.RunReleaseAnnouncement(ctx, version, commit, cfg.JobTimeout)
+	})
 
 	log.Info("starting cs2predictor bot", "port", cfg.Port, "version", version, "commit", commit)
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}
 	<-shutdownDone

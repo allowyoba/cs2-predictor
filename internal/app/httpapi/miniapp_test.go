@@ -49,10 +49,7 @@ type stubLogos struct {
 	chips       map[common.TeamID]map[enrichment.Source]bool
 	gameLogo    *enrichment.GameLogo
 	gameDigests map[competition.GameCode]string
-}
-
-func (s *stubLogos) LogoChips(context.Context) (map[common.TeamID]map[enrichment.Source]bool, error) {
-	return s.chips, nil
+	metadataErr error
 }
 
 func (s *stubLogos) FindGameLogo(context.Context, competition.GameCode) (*enrichment.GameLogo, error) {
@@ -67,8 +64,48 @@ func (s *stubLogos) FindLogo(context.Context, common.TeamID, enrichment.Source) 
 	return nil, nil
 }
 
-func (s *stubLogos) LogoDigests(context.Context) (map[common.TeamID]map[enrichment.Source]string, error) {
-	return s.digests, nil
+func (s *stubLogos) LogoMetadata(_ context.Context, ids []common.TeamID) (map[common.TeamID]map[enrichment.Source]enrichment.TeamLogoMetadata, error) {
+	if s.metadataErr != nil {
+		return nil, s.metadataErr
+	}
+	out := map[common.TeamID]map[enrichment.Source]enrichment.TeamLogoMetadata{}
+	for _, id := range ids {
+		out[id] = map[enrichment.Source]enrichment.TeamLogoMetadata{}
+		for source, digest := range s.digests[id] {
+			info := enrichment.TeamLogoMetadata{Digest: digest}
+			if light, ok := s.chips[id][source]; ok {
+				info.IsLight = &light
+			}
+			out[id][source] = info
+		}
+	}
+	return out, nil
+}
+
+func TestMiniappTeamsDoesNotCacheTemporaryLogoFailure(t *testing.T) {
+	id := common.NewTeamID()
+	teams := &stubTeams{teams: []competition.Team{{ID: id, Name: "Alpha"}}}
+	logos := &stubLogos{metadataErr: errors.New("temporary database failure")}
+	handler := teamsHandler(teams, logos)
+	request := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/miniapp/v1/teams?game=CS2", nil))
+		return rec
+	}
+	failed := request()
+	if failed.Code != http.StatusServiceUnavailable || failed.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("failure status=%d cache=%q", failed.Code, failed.Header().Get("Cache-Control"))
+	}
+	logos.metadataErr = nil
+	logos.digests = map[common.TeamID]map[enrichment.Source]string{id: {"PANDASCORE": "aaaa1111"}}
+	recovered := request()
+	if recovered.Code != http.StatusOK || recovered.Header().Get("Cache-Control") != "public, max-age=300" {
+		t.Fatalf("recovered status=%d cache=%q", recovered.Code, recovered.Header().Get("Cache-Control"))
+	}
+	body := decodeTeams(t, recovered.Body.Bytes())
+	if len(body.Teams) != 1 || body.Teams[0].Logo == "" {
+		t.Fatalf("logo missing after recovery: %+v", body)
+	}
 }
 
 // Every crest URL the app is handed points back at this bot. The whole
@@ -118,7 +155,7 @@ func TestMiniappTeams_ServesCrestsFromThisOriginNeverTheProvidersCDN(t *testing.
 	if body.LogoSrc != "provider" {
 		t.Fatalf("default source = %q, want the provider's", body.LogoSrc)
 	}
-	wantProvider := "/api/miniapp/v1/teams/" + vitality.Value.String() + "/logo?src=provider&v=aaaa1111"
+	wantProvider := "/api/miniapp/v1/teams/" + vitality.Value.String() + "/logo?src=provider&v=aaaa1111&policy=1"
 	if body.Teams[0].Logo != wantProvider {
 		t.Fatalf("crest = %q, want %q", body.Teams[0].Logo, wantProvider)
 	}
@@ -126,7 +163,7 @@ func TestMiniappTeams_ServesCrestsFromThisOriginNeverTheProvidersCDN(t *testing.
 	recorder = httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/miniapp/v1/teams?game=cs2&logos=hltv", nil))
 	body = decodeTeams(t, recorder.Body.Bytes())
-	wantHLTV := "/api/miniapp/v1/teams/" + vitality.Value.String() + "/logo?src=hltv&v=bbbb2222"
+	wantHLTV := "/api/miniapp/v1/teams/" + vitality.Value.String() + "/logo?src=hltv&v=bbbb2222&policy=1"
 	if body.LogoSrc != "hltv" || body.Teams[0].Logo != wantHLTV {
 		t.Fatalf("asked for HLTV, got %+v", body.Teams[0])
 	}
@@ -282,6 +319,26 @@ func TestMiniappTeams_HLTVIsACounterStrikeSourceOnly(t *testing.T) {
 	}
 }
 
+func TestMiniappMirroredSVGHasDocumentIsolation(t *testing.T) {
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><rect width="8" height="8" style="fill:red"/></svg>`)
+	logos := &stubLogos{gameLogo: &enrichment.GameLogo{
+		Game: competition.GameCS2, ContentType: "image/svg+xml", Bytes: svg, Digest: "safe-fixture",
+	}}
+	path := gameLogoURL(competition.GameCS2, logos.gameLogo.Digest)
+	mux := http.NewServeMux()
+	mux.Handle("GET /api/miniapp/v1/games/{code}/logo", gameLogoHandler(logos))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != string(svg) || !strings.Contains(path, "&policy=1") {
+		t.Fatalf("SVG status=%d path=%q", rec.Code, path)
+	}
+	policy := rec.Header().Get("Content-Security-Policy")
+	if !strings.HasPrefix(policy, "sandbox;") || !strings.Contains(policy, "default-src 'none'") ||
+		!strings.Contains(policy, "frame-ancestors 'none'") {
+		t.Fatalf("SVG served without document isolation: %q", policy)
+	}
+}
+
 // A game's logo is served from here, from bytes the bot fetched once — the
 // same rule as a team crest, for the same reason: opening the app must not
 // send anybody's browser to somebody else's CDN.
@@ -309,6 +366,24 @@ func TestMiniappGameLogo_ServedFromHereAndCachedForever(t *testing.T) {
 	mux.ServeHTTP(recorder, revalidate)
 	if recorder.Code != http.StatusNotModified {
 		t.Fatalf("status = %d, want 304", recorder.Code)
+	}
+
+	for _, tc := range []struct {
+		query  string
+		tag    string
+		status int
+	}{
+		{query: "?v=previous", tag: `"previous"`, status: http.StatusOK},
+		{tag: `"prefix-abc123-suffix"`, status: http.StatusOK},
+		{tag: `W/"abc123", "other"`, status: http.StatusNotModified},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/miniapp/v1/games/cs2/logo"+tc.query, nil)
+		req.Header.Set("If-None-Match", tc.tag)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != tc.status || rec.Header().Get("Cache-Control") != "public, no-cache" {
+			t.Fatalf("logo version %q tag %q: status=%d cache=%q", tc.query, tc.tag, rec.Code, rec.Header().Get("Cache-Control"))
+		}
 	}
 
 	// A game this bot doesn't follow is a bad request, not an empty image.

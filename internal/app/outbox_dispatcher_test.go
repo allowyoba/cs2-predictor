@@ -37,7 +37,10 @@ func newFakeOutbox(messages ...common.OutboxMessage) *fakeOutbox {
 func (o *fakeOutbox) Enqueue(context.Context, string, string, string, string) (uuid.UUID, error) {
 	return uuid.New(), nil
 }
-func (o *fakeOutbox) Defer(_ context.Context, id uuid.UUID, _ time.Time, until time.Time) error {
+func (o *fakeOutbox) Defer(ctx context.Context, id uuid.UUID, _ time.Time, until time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if o.deferred == nil {
 		o.deferred = map[uuid.UUID]time.Time{}
 	}
@@ -47,7 +50,10 @@ func (o *fakeOutbox) Defer(_ context.Context, id uuid.UUID, _ time.Time, until t
 func (o *fakeOutbox) Pending(context.Context, int) ([]common.OutboxMessage, error) {
 	return o.pending, nil
 }
-func (o *fakeOutbox) Published(_ context.Context, id uuid.UUID, _ time.Time) error {
+func (o *fakeOutbox) Published(ctx context.Context, id uuid.UUID, _ time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	o.published = append(o.published, id)
 	return nil
 }
@@ -60,11 +66,15 @@ type fakePublisher struct {
 	eventType string
 	err       error
 	published int
+	afterSend func()
 }
 
 func (p *fakePublisher) Supports(eventType string) bool { return eventType == p.eventType }
 func (p *fakePublisher) Publish(context.Context, common.OutboxMessage) error {
 	p.published++
+	if p.afterSend != nil {
+		p.afterSend()
+	}
 	return p.err
 }
 
@@ -86,6 +96,22 @@ func TestOutboxDispatcher_PublishesSupportedMessage(t *testing.T) {
 	}
 	if len(outbox.failed) != 0 {
 		t.Fatalf("expected no failures, got %v", outbox.failed)
+	}
+}
+
+func TestOutboxDispatcher_AcknowledgesSuccessfulSendDuringShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	msg := common.OutboxMessage{ID: uuid.New(), Type: "telegram.match-result", Payload: "{}", OccurredAt: time.Now()}
+	outbox := newFakeOutbox(msg)
+	publisher := &fakePublisher{eventType: msg.Type, afterSend: cancel}
+	d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+
+	d.Dispatch(ctx)
+
+	if len(outbox.published) != 1 || outbox.published[0] != msg.ID {
+		t.Fatalf("successful send was not acknowledged: %v", outbox.published)
 	}
 }
 
@@ -132,15 +158,24 @@ func TestOutboxDispatcher_RecordsExhaustedMetricOnTheFinalAttempt(t *testing.T) 
 		ID: uuid.New(), Type: "telegram.match-result", Payload: "{}", OccurredAt: time.Now(),
 		Attempts: common.OutboxMaxAttempts - 1, // this failure will push it to the cap
 	}
-	outbox := newFakeOutbox(msg)
-	publisher := &fakePublisher{eventType: "telegram.match-result", err: errors.New("telegram is down")}
-	metrics := newTestMetrics()
-	d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: metrics, Log: slog.Default()}
+	for _, tc := range []struct {
+		name       string
+		publishers []common.OutboxPublisher
+	}{
+		{name: "publisher error", publishers: []common.OutboxPublisher{&fakePublisher{eventType: msg.Type, err: errors.New("telegram is down")}}},
+		{name: "missing publisher"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outbox := newFakeOutbox(msg)
+			metrics := newTestMetrics()
+			d := &OutboxDispatcher{Outbox: outbox, Publishers: tc.publishers, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: metrics, Log: slog.Default()}
 
-	d.Dispatch(context.Background())
+			d.Dispatch(context.Background())
 
-	if got := testutil.ToFloat64(metrics.OutboxEvents.WithLabelValues("exhausted", msg.Type)); got != 1 {
-		t.Fatalf("exhausted metric = %v, want 1", got)
+			if got := testutil.ToFloat64(metrics.OutboxEvents.WithLabelValues("exhausted", msg.Type)); got != 1 {
+				t.Fatalf("exhausted metric = %v, want 1", got)
+			}
+		})
 	}
 }
 
@@ -196,6 +231,81 @@ func TestDispatch_HeldMessageIsRescheduledWithoutSpendingAnAttempt(t *testing.T)
 	}
 }
 
+func TestDispatch_RecipientHoldSkipsLaterMessagesInBatch(t *testing.T) {
+	first := common.OutboxMessage{ID: uuid.New(), Type: "telegram.event-eve", Payload: `{"chatId":42}`}
+	second := first
+	second.ID = uuid.New()
+	outbox := newFakeOutbox(first, second)
+	until := time.Now().Add(time.Minute)
+	publisher := &fakePublisher{
+		eventType: first.Type,
+		err:       &common.DeferredError{Until: until, Reason: "rate limit", HoldRecipient: true},
+	}
+	dispatcher := &OutboxDispatcher{
+		Outbox: outbox, Publishers: []common.OutboxPublisher{publisher},
+		Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default(),
+	}
+	dispatcher.Dispatch(context.Background())
+	if publisher.published != 1 || len(outbox.failed) != 0 {
+		t.Fatalf("want one send and no failures, got %d sends and %v failures", publisher.published, outbox.failed)
+	}
+	for _, message := range []common.OutboxMessage{first, second} {
+		if got := outbox.deferred[message.ID]; !got.Equal(until) {
+			t.Fatalf("message %s deferred until %v, want %v", message.ID, got, until)
+		}
+	}
+}
+
+type holdingTestOutbox struct {
+	*fakeOutbox
+	holds map[int64]time.Time
+}
+
+func (o *holdingTestOutbox) HoldRecipient(ctx context.Context, destination int64, until time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	o.holds[destination] = until
+	return nil
+}
+
+func TestDispatch_PersistsRecipientHoldDuringShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	msg := common.OutboxMessage{ID: uuid.New(), Type: "telegram.event-eve", Payload: `{"chatId":42}`}
+	outbox := &holdingTestOutbox{fakeOutbox: newFakeOutbox(msg), holds: map[int64]time.Time{}}
+	until := time.Now().Add(time.Minute)
+	publisher := &fakePublisher{
+		eventType: msg.Type,
+		err:       &common.DeferredError{Until: until, HoldRecipient: true},
+		afterSend: cancel,
+	}
+	d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+
+	d.Dispatch(ctx)
+
+	if !outbox.holds[42].Equal(until) || !outbox.deferred[msg.ID].Equal(until) || len(outbox.failed) != 0 {
+		t.Fatalf("hold=%v, deferral=%v, failures=%v", outbox.holds, outbox.deferred, outbox.failed)
+	}
+}
+
+func TestDispatch_CanceledSendPreservesRetryBudget(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	msg := common.OutboxMessage{ID: uuid.New(), Type: "telegram.event-eve"}
+	outbox := newFakeOutbox(msg)
+	publisher := &fakePublisher{eventType: msg.Type, err: context.Canceled, afterSend: cancel}
+	d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+
+	d.Dispatch(ctx)
+
+	if publisher.published != 1 || len(outbox.failed) != 0 {
+		t.Fatalf("sends=%d, failures=%v", publisher.published, outbox.failed)
+	}
+}
+
 type discardableTestOutbox struct {
 	*fakeOutbox
 	discarded []uuid.UUID
@@ -237,12 +347,13 @@ func (p *groupedPublisher) Supports(string) bool { return true }
 func (p *groupedPublisher) Publish(ctx context.Context, m common.OutboxMessage) error {
 	var payload struct {
 		ChatID   int `json:"chatId"`
+		UserID   int `json:"userId"`
 		Sequence int `json:"sequence"`
 	}
 	if err := json.Unmarshal([]byte(m.Payload), &payload); err != nil {
 		return err
 	}
-	if payload.ChatID == 2 {
+	if payload.ChatID == 2 || (payload.ChatID == 0 && payload.UserID == 2) {
 		close(p.fast)
 		return nil
 	}
@@ -256,18 +367,63 @@ func (p *groupedPublisher) Publish(ctx context.Context, m common.OutboxMessage) 
 	p.mu.Unlock()
 	return nil
 }
-func TestOutboxKeepsChatOrderWithoutBlockingOtherChats(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	p := &groupedPublisher{fast: make(chan struct{})}
-	outbox := &groupedOutbox{messages: []common.OutboxMessage{
-		{ID: uuid.New(), Payload: `{"chatId":1,"sequence":1}`},
-		{ID: uuid.New(), Payload: `{"chatId":1,"sequence":2}`},
-		{ID: uuid.New(), Payload: `{"chatId":2,"sequence":1}`},
-	}}
-	d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{p}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
-	d.Dispatch(ctx)
-	if len(p.order) != 2 || p.order[0] != 1 || p.order[1] != 2 {
-		t.Fatalf("chat ordering lost or blocked: %v", p.order)
+func TestOutboxKeepsRecipientOrderWithoutBlockingOtherRecipients(t *testing.T) {
+	for name, payloads := range map[string][]string{
+		"chats": {
+			`{"chatId":1,"sequence":1}`, `{"chatId":1,"sequence":2}`, `{"chatId":2,"sequence":1}`,
+		},
+		"personal notifications": {
+			`{"userId":1,"sequence":1}`, `{"userId":1,"sequence":2}`, `{"userId":2,"sequence":1}`,
+		},
+		"shared destination across formats": {
+			`{"userId":1,"sequence":1}`, `{"chatId":1,"userId":2,"sequence":2}`, `{"userId":2,"sequence":1}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			p := &groupedPublisher{fast: make(chan struct{})}
+			outbox := &groupedOutbox{}
+			for _, payload := range payloads {
+				outbox.messages = append(outbox.messages, common.OutboxMessage{ID: uuid.New(), Payload: payload})
+			}
+			d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{p}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+			d.Dispatch(ctx)
+			if len(p.order) != 2 || p.order[0] != 1 || p.order[1] != 2 {
+				t.Fatalf("recipient ordering lost or blocked: %v", p.order)
+			}
+		})
+	}
+}
+
+func TestDeliveryDestinationNormalizesLegacyIDs(t *testing.T) {
+	for payload, want := range map[string]int64{
+		`{"chat_id":"-100123","userId":5}`: -100123,
+		`{"chatId":0,"user_id":"7"}`:       7,
+		`{"chatId":null,"userId":9}`:       9,
+		`{"chatId":"invalid"}`:             0,
+	} {
+		if got := deliveryDestination(payload); got != want {
+			t.Errorf("%s: destination=%d, want %d", payload, got, want)
+		}
+	}
+}
+
+type supersededRecapOutbox struct{ *fakeOutbox }
+
+func (o *supersededRecapOutbox) ResultDeliveryPending(context.Context, uuid.UUID, time.Time) (bool, error) {
+	return false, nil
+}
+
+func TestOutboxDispatcherSkipsRecapSupersededAfterQueueRead(t *testing.T) {
+	msg := common.OutboxMessage{ID: uuid.New(), Type: "telegram.event-finished", Payload: "{}", OccurredAt: time.Now()}
+	outbox := &supersededRecapOutbox{fakeOutbox: newFakeOutbox(msg)}
+	publisher := &fakePublisher{eventType: msg.Type}
+	dispatcher := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+
+	dispatcher.Dispatch(context.Background())
+
+	if publisher.published != 0 || len(outbox.published) != 0 || len(outbox.failed) != 0 {
+		t.Fatalf("superseded recap reached delivery: published=%d, outbox=%+v", publisher.published, outbox)
 	}
 }

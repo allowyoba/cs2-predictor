@@ -1,6 +1,7 @@
 package scoring
 
 import (
+	"bytes"
 	"sort"
 	"time"
 
@@ -120,7 +121,12 @@ func LongestCorrectStreak(byUser map[common.UserID]struct {
 func sortedByPlayedAt(predictions []UserPrediction) []UserPrediction {
 	ordered := make([]UserPrediction, len(predictions))
 	copy(ordered, predictions)
-	sort.SliceStable(ordered, func(a, b int) bool { return ordered[a].PlayedAt.Before(ordered[b].PlayedAt) })
+	sort.SliceStable(ordered, func(a, b int) bool {
+		if !ordered[a].PlayedAt.Equal(ordered[b].PlayedAt) {
+			return ordered[a].PlayedAt.Before(ordered[b].PlayedAt)
+		}
+		return bytes.Compare(ordered[a].PollID.Value[:], ordered[b].PollID.Value[:]) < 0
+	})
 	return ordered
 }
 

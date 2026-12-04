@@ -75,6 +75,8 @@ type CompetitionProviderGateway struct {
 	lastFailure      string
 	failureStreak    map[string]int
 	circuitOpenUntil map[string]time.Time
+	circuitProbes    map[string]bool
+	circuitEpoch     map[string]uint64
 }
 
 // ObserveHealth attaches the observer after construction, since the
@@ -88,13 +90,16 @@ func (g *CompetitionProviderGateway) ObserveHealth(observer common.ProviderHealt
 // ErrProvidersUnavailable is returned when every configured provider failed
 // for a single logical call.
 type ErrProvidersUnavailable struct {
-	Operation string
-	Errors    []error
+	Operation  string
+	Errors     []error
+	partialErr error
 }
 
 func (e *ErrProvidersUnavailable) Error() string {
 	return fmt.Sprintf("all competition providers failed for %s: %v", e.Operation, e.Errors)
 }
+
+func (e *ErrProvidersUnavailable) Unwrap() []error { return e.Errors }
 
 // NewCompetitionProviderGateway validates that every provider named in
 // config.Order is present in providers and that there are no duplicate
@@ -120,12 +125,12 @@ func NewCompetitionProviderGateway(providers []competition.DataProvider, config 
 	return &CompetitionProviderGateway{
 		config: config, providersByName: byName, metrics: metrics, clock: clock,
 		startedAt: clock.Now(), lastSuccess: map[string]time.Time{},
-		failureStreak: map[string]int{}, circuitOpenUntil: map[string]time.Time{},
+		failureStreak: map[string]int{}, circuitOpenUntil: map[string]time.Time{}, circuitProbes: map[string]bool{}, circuitEpoch: map[string]uint64{},
 	}, nil
 }
 
 func (g *CompetitionProviderGateway) UpcomingEvents(ctx context.Context) ([]competition.Event, error) {
-	return execute(g, "events", "", func(p competition.DataProvider) ([]competition.Event, error) {
+	return execute(ctx, g, "events", "", func(p competition.DataProvider) ([]competition.Event, error) {
 		return p.UpcomingEvents(ctx)
 	})
 }
@@ -155,21 +160,43 @@ func (g *CompetitionProviderGateway) Matches(ctx context.Context, events []compe
 
 	var all []competition.Match
 	var errs []error
+	var failed []common.EventID
+	someFetched := false
 	for _, preferred := range order {
 		group := byProvider[preferred]
-		matches, err := execute(g, "matches", preferred, func(p competition.DataProvider) ([]competition.Match, error) {
+		matches, err := execute(ctx, g, "matches", preferred, func(p competition.DataProvider) ([]competition.Match, error) {
 			return p.Matches(ctx, group)
 		})
-		if err != nil {
-			errs = append(errs, fmt.Errorf("provider group %s: %w", preferred, err))
+		all = append(all, matches...)
+		if err == nil {
+			someFetched = true
 			continue
 		}
-		all = append(all, matches...)
+		errs = append(errs, fmt.Errorf("provider group %s: %w", preferred, err))
+		if partial, ok := errors.AsType[*competition.PartialMatchFetchError](partialProviderError(err)); ok {
+			someFetched = true
+			failed = append(failed, partial.FailedEventIDs...)
+			continue
+		}
+		for _, event := range group {
+			failed = append(failed, event.ID)
+		}
 	}
 	if len(errs) > 0 {
-		return all, fmt.Errorf("matches failed for %d/%d provider group(s): %w", len(errs), len(order), errors.Join(errs...))
+		err := fmt.Errorf("matches failed for %d/%d provider group(s): %w", len(errs), len(order), errors.Join(errs...))
+		if someFetched {
+			return all, &competition.PartialMatchFetchError{FailedEventIDs: failed, Cause: err}
+		}
+		return all, err
 	}
 	return all, nil
+}
+
+func partialProviderError(err error) error {
+	if unavailable, ok := errors.AsType[*ErrProvidersUnavailable](err); ok {
+		return unavailable.partialErr
+	}
+	return nil
 }
 
 func (g *CompetitionProviderGateway) orderedProviders(preferred string) []competition.DataProvider {
@@ -189,15 +216,24 @@ func (g *CompetitionProviderGateway) orderedProviders(preferred string) []compet
 	return out
 }
 
-func execute[T any](g *CompetitionProviderGateway, operation, preferred string, call func(competition.DataProvider) (T, error)) (T, error) {
-	var zero T
+func execute[T any](ctx context.Context, g *CompetitionProviderGateway, operation, preferred string, call func(competition.DataProvider) ([]T, error)) ([]T, error) {
+	var partial []T
+	var partialErr error
 	var errs []error
 	for _, provider := range g.orderedProviders(preferred) {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			break
+		}
 		name := provider.ProviderName()
-		if until, open := g.circuitOpen(name); open {
+		epoch, release, blocked := g.beginProviderCall(name)
+		if blocked {
 			g.record(name, operation, "circuit_open", 0)
-			errs = append(errs, fmt.Errorf("%s: circuit open until %s after repeated failures", name, until.Format(time.RFC3339)))
+			errs = append(errs, fmt.Errorf("%s: circuit waiting for recovery", name))
 			continue
+		}
+		if release != nil {
+			defer release()
 		}
 
 		start := g.clock.Now()
@@ -205,17 +241,35 @@ func execute[T any](g *CompetitionProviderGateway, operation, preferred string, 
 		duration := g.clock.Now().Sub(start)
 		if err == nil {
 			g.record(name, operation, "success", duration)
-			g.recordSuccess(name)
+			g.recordSuccess(ctx, name, epoch)
 			return result, nil
 		}
-		g.record(name, operation, "failure", duration)
-		g.recordFailure(name)
+		_, partialBatch := errors.AsType[*competition.PartialMatchFetchError](err)
+		hasPartial := partialBatch || len(result) > 0
+		if canceled := ctx.Err(); canceled != nil {
+			if hasPartial && partialErr == nil {
+				partial, partialErr = result, err
+			}
+			g.record(name, operation, "canceled", duration)
+			errs = append(errs, errors.Join(err, canceled))
+			break
+		}
+		quotaExhausted := errors.Is(err, competition.ErrProviderQuota)
+		if hasPartial {
+			if partialErr == nil {
+				partial, partialErr = result, err
+			}
+			g.record(name, operation, "partial", duration)
+			g.recordSuccess(ctx, name, epoch)
+		} else if quotaExhausted {
+			g.record(name, operation, "quota_exhausted", duration)
+		} else {
+			g.record(name, operation, "failure", duration)
+		}
 		errs = append(errs, err)
-		g.mu.Lock()
-		g.lastFailure = fmt.Sprintf("%s: %v", name, err)
-		g.mu.Unlock()
+		g.recordProviderError(ctx, name, epoch, err, !hasPartial && !quotaExhausted)
 	}
-	return zero, &ErrProvidersUnavailable{Operation: operation, Errors: errs}
+	return partial, &ErrProvidersUnavailable{Operation: operation, Errors: errs, partialErr: partialErr}
 }
 
 func (g *CompetitionProviderGateway) record(provider, operation, result string, d time.Duration) {
@@ -224,25 +278,36 @@ func (g *CompetitionProviderGateway) record(provider, operation, result string, 
 	}
 }
 
-// circuitOpen reports whether provider is currently short-circuited, i.e.
-// still within its backoff window from a prior run of consecutive
-// failures. CircuitBreakerThreshold == 0 disables the breaker outright.
-func (g *CompetitionProviderGateway) circuitOpen(provider string) (time.Time, bool) {
+// beginProviderCall permits only one recovery probe after the backoff expires.
+func (g *CompetitionProviderGateway) beginProviderCall(provider string) (epoch uint64, release func(), blocked bool) {
 	if g.config.CircuitBreakerThreshold <= 0 {
-		return time.Time{}, false
+		return 0, nil, false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	epoch = g.circuitEpoch[provider]
 	until, ok := g.circuitOpenUntil[provider]
-	if !ok || !g.clock.Now().Before(until) {
-		return time.Time{}, false
+	if !ok {
+		return epoch, nil, false
 	}
-	return until, true
+	if g.clock.Now().Before(until) || g.circuitProbes[provider] {
+		return epoch, nil, true
+	}
+	g.circuitProbes[provider] = true
+	return epoch, func() {
+		g.mu.Lock()
+		delete(g.circuitProbes, provider)
+		g.mu.Unlock()
+	}, false
 }
 
 // recordSuccess resets the failure streak and closes the circuit.
-func (g *CompetitionProviderGateway) recordSuccess(provider string) {
+func (g *CompetitionProviderGateway) recordSuccess(ctx context.Context, provider string, epoch uint64) {
 	g.mu.Lock()
+	if g.circuitEpoch[provider] != epoch {
+		g.mu.Unlock()
+		return
+	}
 	_, wasOpen := g.circuitOpenUntil[provider]
 	g.lastSuccess[provider] = g.clock.Now()
 	g.lastFailure = ""
@@ -253,19 +318,27 @@ func (g *CompetitionProviderGateway) recordSuccess(provider string) {
 	// Reported outside the lock: an observer enqueues into the outbox, and
 	// nothing that touches the database belongs under this mutex.
 	if wasOpen && g.health != nil {
-		g.health.ProviderRecovered(context.Background(), provider)
+		alertCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		g.health.ProviderRecovered(alertCtx, provider)
 	}
 }
 
-// recordFailure bumps the provider's consecutive-failure streak and, once
+// recordProviderError bumps the provider's consecutive-failure streak and, once
 // it reaches CircuitBreakerThreshold, opens (or re-opens, doubling the
 // delay each additional failure, capped at CircuitBreakerMaxDelay) its
 // circuit.
-func (g *CompetitionProviderGateway) recordFailure(provider string) {
-	if g.config.CircuitBreakerThreshold <= 0 {
+func (g *CompetitionProviderGateway) recordProviderError(ctx context.Context, provider string, epoch uint64, err error, countFailure bool) {
+	g.mu.Lock()
+	if g.circuitEpoch[provider] != epoch {
+		g.mu.Unlock()
 		return
 	}
-	g.mu.Lock()
+	g.lastFailure = fmt.Sprintf("%s: %v", provider, err)
+	if !countFailure || g.config.CircuitBreakerThreshold <= 0 {
+		g.mu.Unlock()
+		return
+	}
 	g.failureStreak[provider]++
 	streak := g.failureStreak[provider]
 	if streak < g.config.CircuitBreakerThreshold {
@@ -283,6 +356,7 @@ func (g *CompetitionProviderGateway) recordFailure(provider string) {
 	}
 	_, alreadyOpen := g.circuitOpenUntil[provider]
 	g.circuitOpenUntil[provider] = g.clock.Now().Add(delay)
+	g.circuitEpoch[provider]++
 	lastFailure := g.lastFailure
 	g.mu.Unlock()
 
@@ -290,7 +364,9 @@ func (g *CompetitionProviderGateway) recordFailure(provider string) {
 	// circuit re-opening on the next retry is the same outage, not a new
 	// one, and an observer writes to the database.
 	if !alreadyOpen && g.health != nil {
-		g.health.ProviderDown(context.Background(), provider, streak, lastFailure)
+		alertCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		g.health.ProviderDown(alertCtx, provider, streak, lastFailure)
 	}
 }
 
@@ -323,7 +399,11 @@ func (g *CompetitionProviderGateway) Health() (HealthStatus, map[string]any) {
 	if lastFailure == "" {
 		lastFailure = "none"
 	}
-	details := map[string]any{"configured": g.config.Order, "lastFailure": lastFailure}
+	openCircuits := make(map[string]string, len(g.circuitOpenUntil))
+	for provider, until := range g.circuitOpenUntil {
+		openCircuits[provider] = until.Format(time.RFC3339)
+	}
+	details := map[string]any{"configured": g.config.Order, "lastFailure": lastFailure, "openCircuits": openCircuits}
 
 	if newestSuccess.IsZero() {
 		details["lastSuccess"] = "never"

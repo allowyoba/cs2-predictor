@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -260,20 +261,35 @@ func (r *CompetitionRepository) NamedTeamsForGame(ctx context.Context, game comp
 }
 
 func (r *CompetitionRepository) teamsForGame(ctx context.Context, game competition.GameCode, limit int, names []string) ([]competition.Team, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT t.id, t.name, t.external_id, COALESCE(t.location, ''),
-		       COALESCE(t.logo_url, ''), COALESCE(t.hltv_logo_url, ''), COALESCE(t.hltv_location, '')
-		  FROM team t
-		  JOIN game g ON g.id = t.game_id
-		  LEFT JOIN LATERAL (
-		      SELECT MAX(COALESCE(m.actual_started_at, m.scheduled_at)) AS last_seen
-		        FROM match_team mt
-		        JOIN esport_match m ON m.id = mt.match_id
-		       WHERE mt.team_id = t.id
-		  ) seen ON true
-		 WHERE g.code = $1 AND (COALESCE(cardinality($3::text[]),0)=0 OR lower(t.name)=ANY($3::text[]))
-		 ORDER BY seen.last_seen DESC NULLS LAST, t.name ASC
-		 LIMIT $2`, string(game), limit, names)
+	if limit <= 0 {
+		return nil, nil
+	}
+
+	selectTeams := `SELECT `
+	if len(names) > 0 {
+		selectTeams += `DISTINCT ON (lower(t.name)) `
+	}
+	query := selectTeams + `
+		t.id, t.name, t.external_id, COALESCE(t.location, ''),
+		COALESCE(t.logo_url, ''), COALESCE(t.hltv_logo_url, ''), COALESCE(t.hltv_location, '')
+		FROM team t
+		JOIN game g ON g.id = t.game_id
+		LEFT JOIN LATERAL (
+			SELECT MAX(COALESCE(m.actual_started_at, m.scheduled_at)) AS last_seen
+			FROM match_team mt
+			JOIN esport_match m ON m.id = mt.match_id
+			WHERE mt.team_id = t.id
+		) seen ON true
+		WHERE g.code = $1`
+	args := []any{string(game), limit}
+	if len(names) > 0 {
+		query += ` AND lower(t.name)=ANY($3::text[])
+			ORDER BY lower(t.name), seen.last_seen DESC NULLS LAST, t.name, t.id`
+		args = append(args, names)
+	} else {
+		query += ` ORDER BY seen.last_seen DESC NULLS LAST, t.name, t.id`
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, query+` LIMIT $2`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -477,7 +493,7 @@ func teamFrom(id *[16]byte, name, externalID, location, logo, hltvLogo, hltvLoca
 
 const matchSelect = `
 	SELECT m.id, m.event_id, m.external_id, m.status, m.series_kind, m.series_size,
-	       m.scheduled_at, m.actual_started_at, m.finished_at, m.first_score, m.second_score,
+	       m.scheduled_at, m.actual_started_at, m.finished_at, m.first_score, m.second_score, m.poll_schedule_observed_at,
  (SELECT jsonb_agg(jsonb_build_object('position',s.position,'name',s.name,'first',s.first_score,'second',s.second_score) ORDER BY s.position) FROM match_map_score s WHERE s.match_id=m.id),
 	       -- Stored as rows (match_stream); assembled back into one value
 	       -- here so listing N matches still costs one round trip. The
@@ -509,7 +525,7 @@ func scanMatch(row interface {
 	var t2Name, t2ExternalID, t2Location, t2Logo, t2HLTVLogo, t2HLTVLocation *string
 
 	if err := row.Scan(&m.ID.Value, &m.EventID.Value, &m.ExternalID, &m.Status, &m.Format.Kind, &m.Format.Size,
-		&m.ScheduledAt, &m.ActualStartedAt, &m.FinishedAt, &firstScore, &secondScore, &mapsRaw, &streamsRaw,
+		&m.ScheduledAt, &m.ActualStartedAt, &m.FinishedAt, &firstScore, &secondScore, &m.PollScheduleObservedAt, &mapsRaw, &streamsRaw,
 		&stageName, &stageExternalID,
 		&t1ID, &t1Name, &t1ExternalID, &t1Location, &t1Logo, &t1HLTVLogo, &t1HLTVLocation,
 		&t2ID, &t2Name, &t2ExternalID, &t2Location, &t2Logo, &t2HLTVLogo, &t2HLTVLocation); err != nil {
@@ -591,8 +607,72 @@ func (r *CompetitionRepository) FindPlayableMatchesForEvents(ctx context.Context
 	for i, id := range eventIDs {
 		values[i] = id.Value
 	}
-	return r.findMatches(ctx, ` WHERE m.event_id = ANY($1) AND m.status = ANY($2)`,
-		values, []string{string(competition.MatchNotStarted), string(competition.MatchRunning)})
+	return r.findMatches(ctx, ` WHERE m.event_id = ANY($1)
+	  AND (m.status IN ('NOT_STARTED','RUNNING') OR
+	       (m.status='POSTPONED' AND m.scheduled_at > now() AND m.actual_started_at IS NULL))`, values)
+}
+
+func (r *CompetitionRepository) SetMatchSnapshotIncomplete(ctx context.Context, ids []common.EventID, incomplete bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	values := make([]uuid.UUID, len(ids))
+	for i, id := range ids {
+		values[i] = id.Value
+	}
+	_, err := executor(ctx, r.pool).Exec(ctx, `
+		UPDATE tournament_event SET match_snapshot_incomplete=$2
+		WHERE id=ANY($1) AND match_snapshot_incomplete<>$2`, values, incomplete)
+	return err
+}
+
+func (r *CompetitionRepository) MatchSnapshotReady(ctx context.Context, id common.EventID) (bool, error) {
+	var ready bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM tournament_event e
+			WHERE e.id=$1 AND NOT e.match_snapshot_incomplete
+			  AND EXISTS (SELECT 1 FROM esport_match m WHERE m.event_id=e.id)
+			  AND NOT EXISTS (
+			    SELECT 1 FROM esport_match m
+			    WHERE m.event_id=e.id AND m.status NOT IN ('FINISHED','CANCELLED','FORFEIT')
+			  )
+		)`, id.Value).Scan(&ready)
+	return ready, err
+}
+
+// MatchSyncActivity reports live and near-term activity for events with relevant matches.
+func (r *CompetitionRepository) MatchSyncActivity(ctx context.Context, eventIDs []common.EventID, hotBefore time.Time) (map[common.EventID]bool, error) {
+	if len(eventIDs) == 0 {
+		return nil, nil
+	}
+	values := make([]uuid.UUID, len(eventIDs))
+	for i, id := range eventIDs {
+		values[i] = id.Value
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT event_id, bool_or(hot)
+		FROM (
+			SELECT event_id, status='RUNNING' OR scheduled_at IS NULL OR scheduled_at <= $2 AS hot
+			FROM esport_match WHERE event_id=ANY($1)
+			  AND (status IN ('RUNNING','NOT_STARTED') OR (status='POSTPONED' AND scheduled_at IS NOT NULL))
+			UNION ALL
+			SELECT id, true FROM tournament_event WHERE id=ANY($1) AND match_snapshot_incomplete
+		) activity GROUP BY event_id`, values, hotBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	activity := make(map[common.EventID]bool, len(eventIDs))
+	for rows.Next() {
+		var id common.EventID
+		var hot bool
+		if err := rows.Scan(&id.Value, &hot); err != nil {
+			return nil, err
+		}
+		activity[id] = hot
+	}
+	return activity, rows.Err()
 }
 
 // EventsWithLiveMatches implements competition.LiveMatchCatalog: the ids of
@@ -705,7 +785,7 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 			firstScore = &m.Score.First
 			secondScore = &m.Score.Second
 		}
-		if _, err := ex.Exec(ctx,
+		saved, err := ex.Exec(ctx,
 			`INSERT INTO esport_match(id, event_id, stage_id, provider_id, external_id, status, series_kind, series_size,
 			    scheduled_at, actual_started_at, finished_at, first_score, second_score, version, created_at, updated_at, result_observed_at)
 			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,now(),now(),CASE WHEN $6::varchar='FINISHED' AND $12::integer IS NOT NULL THEN now() END)
@@ -728,7 +808,8 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
         excluded.status,excluded.series_kind,excluded.series_size,excluded.scheduled_at,
         excluded.actual_started_at,CASE WHEN excluded.status='FINISHED' THEN COALESCE(excluded.finished_at,esport_match.finished_at) END,excluded.first_score,excluded.second_score)`,
 			m.ID.Value, m.EventID.Value, stageUUID, providerID, m.ExternalID, m.Status, m.Format.Kind, m.Format.Size,
-			m.ScheduledAt, m.ActualStartedAt, m.FinishedAt, firstScore, secondScore); err != nil {
+			m.ScheduledAt, m.ActualStartedAt, m.FinishedAt, firstScore, secondScore)
+		if err != nil {
 			return err
 		}
 
@@ -739,7 +820,12 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 		if err := r.saveStreams(ctx, m); err != nil {
 			return err
 		}
-		if err := r.saveMatchTeams(ctx, m); err != nil {
+		teamsChanged, err := r.saveMatchTeams(ctx, m)
+		if err != nil {
+			return err
+		}
+		if teamsChanged && saved.RowsAffected() == 0 {
+			_, err := ex.Exec(ctx, "UPDATE esport_match SET version=version+1, updated_at=now() WHERE id=$1", m.ID.Value)
 			return err
 		}
 		return nil

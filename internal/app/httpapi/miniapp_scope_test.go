@@ -95,7 +95,7 @@ func TestTeamExtremes_NamesBothEndsWithoutOverlap(t *testing.T) {
 	add("Middle", 5, 10)
 	add("Worst", 1, 10)
 
-	best, worst := teamExtremes(predictions)
+	best, worst := teamExtremes(scoring.TeamAccuracyOf(predictions))
 	if len(best) == 0 || len(worst) == 0 {
 		t.Fatalf("best=%v worst=%v, want both ends named", best, worst)
 	}

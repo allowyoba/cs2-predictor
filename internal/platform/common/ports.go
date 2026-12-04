@@ -13,19 +13,26 @@ type ClusterLock interface {
 	Execute(ctx context.Context, name string, action func(ctx context.Context) error) (acquired bool, err error)
 }
 
+type UpdateLease struct {
+	Token           uuid.UUID
+	Completed       bool
+	FirstReceivedAt *time.Time
+}
+
 // UpdateDeduplicator tracks in-flight and completed Telegram updates.
 type UpdateDeduplicator interface {
-	Begin(ctx context.Context, updateID int64) (lease uuid.UUID, completed bool, err error)
+	Begin(ctx context.Context, updateID int64, receivedAt *time.Time) (UpdateLease, error)
 	Finish(ctx context.Context, updateID int64, lease uuid.UUID, success bool) error
 }
 
 // OutboxMessage is a row in the transactional outbox.
 type OutboxMessage struct {
-	ID         uuid.UUID
-	Type       string
-	Payload    string
-	OccurredAt time.Time
-	Attempts   int
+	ID          uuid.UUID
+	AggregateID string
+	Type        string
+	Payload     string
+	OccurredAt  time.Time
+	Attempts    int
 }
 
 // OutboxMaxAttempts caps retries. Reaching it moves a message out of Pending, not
@@ -46,12 +53,24 @@ type Outbox interface {
 	Defer(ctx context.Context, id uuid.UUID, occurredAt time.Time, until time.Time) error
 }
 
+type queuedDeliveryKey struct{}
+
+func WithQueuedDelivery(ctx context.Context) context.Context {
+	return context.WithValue(ctx, queuedDeliveryKey{}, true)
+}
+
+func IsQueuedDelivery(ctx context.Context) bool {
+	queued, _ := ctx.Value(queuedDeliveryKey{}).(bool)
+	return queued
+}
+
 // DeferredError is what a publisher returns to say "not now, try at this
 // time". The dispatcher reschedules the message instead of counting a
 // failed attempt.
 type DeferredError struct {
-	Until  time.Time
-	Reason string
+	Until         time.Time
+	Reason        string
+	HoldRecipient bool
 }
 
 func (e *DeferredError) Error() string {
@@ -133,9 +152,22 @@ type StandingNotification struct {
 	Predictions        int `json:"predictions"`
 }
 
+type ResultStandingBaseline struct {
+	Rank   int `json:"rank"`
+	Points int `json:"points"`
+}
+
+// MatchResultBaseline retains the comparison point for a result that is still queued.
+type MatchResultBaseline struct {
+	Awards         map[int64]int                    `json:"awards"`
+	Standings      map[int64]ResultStandingBaseline `json:"standings"`
+	FinalStandings map[int64]ResultStandingBaseline `json:"finalStandings,omitempty"`
+}
+
 // MatchResultNotification is the payload for the "telegram.match-result"
 // outbox event type.
 type MatchResultNotification struct {
+	Baseline         *MatchResultBaseline   `json:"baseline,omitempty"`
 	MajorFinal       bool                   `json:"majorFinal,omitempty"`
 	FinalStandings   []StandingNotification `json:"finalStandings,omitempty"`
 	AIBenchmark      *AIComparison          `json:"aiBenchmark,omitempty"`
@@ -444,6 +476,7 @@ type RetentionRepository interface {
 	// is a partition's UTC calendar date; Drop is a no-op if the partition
 	// is missing or still holds rows.
 	EnsureOutboxPartition(ctx context.Context, day time.Time) error
+	ListOutboxPartitionDaysBefore(ctx context.Context, cutoff time.Time) ([]time.Time, error)
 	DropOutboxPartitionIfEmpty(ctx context.Context, day time.Time) (bool, error)
 }
 
@@ -523,8 +556,9 @@ type PollReminderNotification struct {
 	SecondTeam string `json:"secondTeam"`
 	// MinutesLeft is rounded to whole minutes at enqueue time; the message
 	// says "about N minutes" rather than a deadline it can't guarantee.
-	MinutesLeft int    `json:"minutesLeft"`
-	Locale      string `json:"locale"`
+	MinutesLeft int        `json:"minutesLeft"`
+	ClaimedAt   *time.Time `json:"claimedAt,omitempty"`
+	Locale      string     `json:"locale"`
 }
 
 // EventEveMatchNotification is one of the first matches a tournament opens

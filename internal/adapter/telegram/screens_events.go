@@ -614,17 +614,8 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 		return err
 	}
 	upcoming := h.nearestUpcoming(settings, matches, events, game == "", loc)
-	if h.Predictions != nil {
-		for i := range upcoming {
-			poll, err := h.Predictions.PublishedPoll(ctx, upcoming[i].match.ID, settings.ChatID)
-			if err != nil {
-				return err
-			}
-			if poll != nil {
-				upcoming[i].votingOpen = poll.Status == prediction.PollOpen && h.Clock.Now().Before(poll.ClosesAt)
-				upcoming[i].pollURL = common.TelegramMessageURL(poll.ChatID.Value, poll.TelegramMessageID, poll.TopicID)
-			}
-		}
+	if err := h.attachUpcomingPolls(ctx, settings.ChatID, upcoming); err != nil {
+		return err
 	}
 
 	body, rows := h.upcomingBody(target, settings, upcoming, len(events), loc)
@@ -639,6 +630,28 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 	kb := InlineKeyboard{InlineKeyboard: rows}
 	ctx = withWidget(ctx, h.Widgets, settings.ChatID, upcomingWidgetView(upcoming, settings, title))
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
+}
+
+func (h *UpdateHandler) attachUpcomingPolls(ctx context.Context, chatID common.ChatID, upcoming []upcomingMatch) error {
+	if h.Predictions == nil || len(upcoming) == 0 {
+		return nil
+	}
+	ids := make([]common.MatchID, len(upcoming))
+	for i, item := range upcoming {
+		ids[i] = item.match.ID
+	}
+	polls, err := h.Predictions.PublishedPollLinks(ctx, ids, chatID)
+	if err != nil {
+		return err
+	}
+	now := h.Clock.Now()
+	for i := range upcoming {
+		if poll, ok := polls[upcoming[i].match.ID]; ok {
+			upcoming[i].votingOpen = poll.Status == prediction.PollOpen && now.Before(poll.ClosesAt)
+			upcoming[i].pollURL = common.TelegramMessageURL(chatID.Value, poll.MessageID, poll.TopicID)
+		}
+	}
+	return nil
 }
 
 // nearestUpcoming picks the soonest listable matches, in chronological order.
@@ -877,7 +890,11 @@ func upcomingWidgetView(upcoming []upcomingMatch, settings chat.Settings, title 
 		if item.match.SecondTeam != nil {
 			second = item.match.SecondTeam.Name
 		}
-		rowsForWidget = append(rowsForWidget, widget.Row{Name: first + " — " + second, Note: item.when.Format("02.01 15:04") + " · " + item.match.Format.Label(), Link: upcomingWidgetLink(item, settings)})
+		note := item.when.Format("02.01 15:04") + " · " + item.match.Format.Label()
+		if item.match.Status == competition.MatchRunning || item.match.Status == competition.MatchPostponed {
+			note = matchStatusIcon(item.match.Status) + " " + note
+		}
+		rowsForWidget = append(rowsForWidget, widget.Row{Name: first + " — " + second, Note: note, Link: upcomingWidgetLink(item, settings)})
 	}
 	return widget.View{Kind: "upcoming", Title: stripHTML(title), Locale: string(settings.Locale), Period: scoring.AllTime(), Panels: []widget.Panel{{Title: stripHTML(title), Rows: rowsForWidget}}}
 }

@@ -81,7 +81,7 @@ func sampleDashboard() dashboardDTO {
 	body.Summary = summaryDTO{Predictions: 10, Correct: 7, Exact: 3, Accuracy: 70, Points: 12, Tournaments: 2}
 	body.Form = formDTO{CurrentStreak: 2, BestStreak: 5, Recent: []bool{true, false}}
 	body.Trend = &trendDTO{CurrentAccuracy: 70, PreviousAccuracy: 60, DeltaPP: 10, CurrentSample: 10, PreviousSample: 9}
-	body.Games = []gameDTO{{Game: "CS2", Predictions: 8, Accuracy: 75, CurrentStreak: 2, Trend: body.Trend}}
+	body.Games = []gameDTO{{Game: "CS2", Predictions: 8, Accuracy: 75, CurrentStreak: 2, Recent: []bool{false, true}, Trend: body.Trend}}
 	body.Chats = []chatRefDTO{{ID: -100, Title: "Прогнозы", Predictions: 8}}
 	body.Best = []teamDTO{{Team: "G2", Game: "CS2", Accuracy: 80, Predictions: 5}}
 	body.Worst = []teamDTO{{Team: "NAVI", Game: "CS2", Accuracy: 20, Predictions: 5}}
@@ -93,8 +93,8 @@ func sampleDashboard() dashboardDTO {
 }
 
 func sampleHistory() historyDTO {
-	return historyDTO{Count: 1, Entries: []historyEntryDTO{{
-		PlayedAt: time.Now(), Game: "CS2", Event: "IEM", Tier: "s", Chat: "Прогнозы",
+	return historyDTO{Count: 1, NextCursor: "fixture-cursor", Entries: []historyEntryDTO{{
+		PlayedAt: time.Now(), Game: "CS2", Event: "IEM", EventID: "fixture-event", Tier: "s", Chat: "Прогнозы",
 		First: "G2", Second: "NAVI", Predicted: "2:0", Actual: "2:1",
 		Correct: true, Points: 1, Chats: 1,
 	}}}
@@ -212,6 +212,10 @@ func TestMiniappContract_ThePageOnlyReadsFieldsTheAPIEmits(t *testing.T) {
 		emitted[key] = true
 	}
 
+	for key := range jsonKeys(t, scheduleDTO{Entries: []scheduleEntryDTO{{StartsAt: startsAt, PollURL: "u"}}, Truncated: true}) {
+		emitted[key] = true
+	}
+
 	// Access is the one payload the page reads before it has anything else.
 	for key := range jsonKeys(t, accessDTO{Status: "PENDING", Operator: false}) {
 		emitted[key] = true
@@ -265,11 +269,12 @@ func TestAnalyticsTeamsKeepGameForLogoLookup(t *testing.T) {
 	for i := 0; i < scoring.InsightsTeamMinPredictions; i++ {
 		rows = append(rows, scoring.UserPrediction{TeamID: common.TeamID{Value: uuid.MustParse("11111111-1111-1111-1111-111111111111")}, TeamName: "Spirit", Game: competition.GameDota2, Correct: true})
 	}
-	teams := teamSpread(rows)
+	ranked := scoring.TeamAccuracyOf(rows)
+	teams := teamSpread(ranked)
 	if len(teams) != 1 || teams[0].Game != "DOTA2" {
 		t.Fatalf("logo game lost: %+v", teams)
 	}
-	best, worst := teamExtremes(rows)
+	best, worst := teamExtremes(ranked)
 	all := append(best, worst...)
 	if len(all) != 1 || all[0].Game != "DOTA2" {
 		t.Fatalf("ranking logo game lost: %+v", all)

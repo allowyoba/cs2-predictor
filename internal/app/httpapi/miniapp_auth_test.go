@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,29 +113,29 @@ type stubMiniAppStats struct {
 	bias        []scoring.TeamBias
 	months      []scoring.StatsMonth
 	chatStats   []scoring.UserChatStanding
-	askedFor    common.UserID
+	askedFor    atomic.Int64
 	// statsFor, when set, overrides standing per call — used to give
 	// different chats different figures for the same request.
 	statsFor func(scoring.StatsPeriod) *scoring.UserStanding
 }
 
 func (s *stubMiniAppStats) UserStats(_ context.Context, userID common.UserID, period scoring.StatsPeriod) (*scoring.UserStanding, error) {
-	s.askedFor = userID
+	s.askedFor.Store(userID.Value)
 	if s.statsFor != nil {
 		return s.statsFor(period), nil
 	}
 	return s.standing, nil
 }
 func (s *stubMiniAppStats) UserPredictions(_ context.Context, userID common.UserID, _ int) ([]scoring.UserPrediction, error) {
-	s.askedFor = userID
+	s.askedFor.Store(userID.Value)
 	return s.predictions, nil
 }
 func (s *stubMiniAppStats) AvailableUserMonths(_ context.Context, userID common.UserID) ([]scoring.StatsMonth, error) {
-	s.askedFor = userID
+	s.askedFor.Store(userID.Value)
 	return s.months, nil
 }
 func (s *stubMiniAppStats) UserChatStats(_ context.Context, userID common.UserID) ([]scoring.UserChatStanding, error) {
-	s.askedFor = userID
+	s.askedFor.Store(userID.Value)
 	return s.chatStats, nil
 }
 
@@ -187,7 +188,7 @@ func TestMiniappDashboard_RefusesAnUnsignedLaunch(t *testing.T) {
 			t.Fatalf("a refused caller must learn nothing: %q", recorder.Body.String())
 		}
 	}
-	if stats.askedFor.Value != 0 {
+	if stats.askedFor.Load() != 0 {
 		t.Fatal("the database must not be touched for an unverified caller")
 	}
 }
@@ -205,7 +206,7 @@ func TestMiniappDashboard_RefusesSomebodyWithoutAccess(t *testing.T) {
 	if recorder.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403", recorder.Code)
 	}
-	if stats.askedFor.Value != 0 {
+	if stats.askedFor.Load() != 0 {
 		t.Fatal("no history is read for somebody who may not see it")
 	}
 }
@@ -227,8 +228,8 @@ func TestMiniappDashboard_ServesTheSignedUsersOwnStatistics(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body)
 	}
-	if stats.askedFor.Value != 42 {
-		t.Fatalf("read statistics for %d, want the signed user 42", stats.askedFor.Value)
+	if stats.askedFor.Load() != 42 {
+		t.Fatalf("read statistics for %d, want the signed user 42", stats.askedFor.Load())
 	}
 	if cache := recorder.Header().Get("Cache-Control"); cache != "no-store" {
 		t.Fatalf("Cache-Control = %q, want no-store on personal data", cache)

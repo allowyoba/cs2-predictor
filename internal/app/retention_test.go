@@ -14,6 +14,7 @@ type fakeRetentionStore struct {
 	deleted map[string]int64
 	errs    map[string]error
 
+	partitionDays        []time.Time
 	ensuredPartitionDays []time.Time
 	consideredDropDays   []time.Time
 	droppedDays          []time.Time
@@ -68,6 +69,15 @@ func (f *fakeRetentionStore) DeletePublishedOutboxExceeding(_ context.Context, m
 func (f *fakeRetentionStore) EnsureOutboxPartition(_ context.Context, day time.Time) error {
 	f.ensuredPartitionDays = append(f.ensuredPartitionDays, day)
 	return f.partitionErr
+}
+func (f *fakeRetentionStore) ListOutboxPartitionDaysBefore(_ context.Context, cutoff time.Time) ([]time.Time, error) {
+	var days []time.Time
+	for _, day := range f.partitionDays {
+		if day.Before(cutoff) {
+			days = append(days, day)
+		}
+	}
+	return days, nil
 }
 func (f *fakeRetentionStore) DropOutboxPartitionIfEmpty(_ context.Context, day time.Time) (bool, error) {
 	f.consideredDropDays = append(f.consideredDropDays, day)
@@ -226,8 +236,9 @@ func TestRetentionSweep_DropsOnlyEmptyOutboxPartitionsPastTheTTLPlusMargin(t *te
 
 	// cutoff = now - TTL - 1 day margin = 2026-09-02. Only days strictly
 	// before that are ever even considered for a drop.
-	old := time.Date(2026, 8, 25, 0, 0, 0, 0, time.UTC)
+	old := time.Date(2026, 5, 25, 0, 0, 0, 0, time.UTC)
 	recent := time.Date(2026, 9, 3, 0, 0, 0, 0, time.UTC) // on/after the cutoff
+	store.partitionDays = []time.Time{old, recent}
 	store.droppableDays[old.Format(time.DateOnly)] = true
 
 	sweep.Dispatch(context.Background())

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,6 +21,7 @@ type stubSettings struct {
 	managed  []chat.Settings
 	locale   *common.LocaleCode
 	zone     *string
+	zoneErr  error
 	nickname *string
 	games    map[int64][]competition.GameCode
 	auto     map[[2]string]bool
@@ -70,7 +72,7 @@ func (s *stubSettings) SetUserLocale(_ context.Context, _ common.UserID, locale 
 }
 
 func (s *stubSettings) UserTimezone(context.Context, common.UserID) (*string, error) {
-	return s.zone, nil
+	return s.zone, s.zoneErr
 }
 
 func (s *stubSettings) SetUserTimezone(_ context.Context, _ common.UserID, zone string) error {
@@ -124,6 +126,20 @@ func grantedDeps() MiniAppDeps {
 // A person's own settings and a chat's are two different things with two
 // different owners, and the payload keeps them apart — which is what stops
 // somebody muting a chat when they meant to mute themselves.
+func TestReadSettingsRejectsIncompletePersonalData(t *testing.T) {
+	failure := errors.New("settings read failed")
+	store := newStubSettings()
+	store.zoneErr = failure
+	userID := common.UserID{Value: 1}
+	if _, err := readSettings(t.Context(), store, nil, userID, common.LocaleEN); !errors.Is(err, failure) {
+		t.Fatalf("timezone read error = %v, want %v", err, failure)
+	}
+	store.zoneErr = nil
+	if _, err := readSettings(t.Context(), store, &fakeSwitchboard{readErr: failure}, userID, common.LocaleEN); !errors.Is(err, failure) {
+		t.Fatalf("notification read error = %v, want %v", err, failure)
+	}
+}
+
 func TestMiniappSettings_SeparatesWhatIsYoursFromWhatIsTheChats(t *testing.T) {
 	store := newStubSettings()
 	quietFrom, quietTo := 60, 480
@@ -253,14 +269,76 @@ func TestMiniappSettings_RefusesValuesItDoesNotUnderstand(t *testing.T) {
 	}
 }
 
-type fakeSwitchboard struct{ set map[string]bool }
+func TestPersonalSettingsPatchRollsBackOnFailure(t *testing.T) {
+	store := newStubSettings()
+	deps := grantedDeps()
+	deps.RunTx = func(ctx context.Context, write func(context.Context) error) error {
+		before := *store
+		err := write(ctx)
+		if err != nil {
+			*store = before
+		}
+		return err
+	}
+	handler := patchSettingsHandler(deps, store, nil)
+	initData := signInitData(t, `{"id":42,"first_name":"Tester"}`, time.Now())
+	for _, tc := range []struct {
+		name    string
+		zone    string
+		readErr error
+		status  int
+	}{
+		{name: "invalid timezone", zone: "Invalid/Zone", status: http.StatusBadRequest},
+		{name: "readback failure", zone: "UTC", readErr: errors.New("read failed"), status: http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store.zoneErr = tc.readErr
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/me/settings",
+				initData, map[string]any{"locale": "EN", "timezone": tc.zone}))
+			if rec.Code != tc.status || store.locale != nil || store.zone != nil {
+				t.Fatalf("status=%d, locale=%v, zone=%v, response=%s", rec.Code, store.locale, store.zone, rec.Body)
+			}
+		})
+	}
+}
+
+type transactionalSettingsStub struct {
+	*stubSettings
+}
+
+func (s transactionalSettingsStub) UpdateChatSettings(ctx context.Context, id common.ChatID, write func(context.Context) error) error {
+	before := s.settings[id.Value]
+	err := write(ctx)
+	if err != nil {
+		s.settings[id.Value] = before
+	}
+	return err
+}
+
+func TestChatSettingsPatchRollsBackOnReadbackFailure(t *testing.T) {
+	store := transactionalSettingsStub{newStubSettings()}
+	chatID := common.ChatID{Value: -100}
+	store.settings[chatID.Value] = chat.Settings{ChatID: chatID}
+	failure := errors.New("notification settings read failed")
+	enabled := true
+	_, err := updateManagedChatSettings(t.Context(), store, &fakeSwitchboard{readErr: failure}, chatID, chatPatch{PreferHLTVFlag: &enabled})
+	if !errors.Is(err, failure) || store.settings[chatID.Value].PreferHLTVFlags {
+		t.Fatalf("stored settings = %+v (error: %v)", store.settings[chatID.Value], err)
+	}
+}
+
+type fakeSwitchboard struct {
+	set     map[string]bool
+	readErr error
+}
 
 func (f *fakeSwitchboard) NotifyEnabled(context.Context, common.NotifyScope, int64, string) (bool, error) {
 	return false, nil
 }
 
 func (f *fakeSwitchboard) NotifySettings(context.Context, common.NotifyScope, int64) (map[string]bool, error) {
-	return f.set, nil
+	return f.set, f.readErr
 }
 
 func (f *fakeSwitchboard) SetNotifyEnabled(_ context.Context, _ common.NotifyScope, _ int64, kind string, on bool) error {
@@ -273,6 +351,42 @@ func (f *fakeSwitchboard) SetNotifyEnabled(_ context.Context, _ common.NotifySco
 
 func (f *fakeSwitchboard) NotifySubjects(_ context.Context, _ common.NotifyScope, _ string, c []int64) ([]int64, error) {
 	return c, nil
+}
+
+type auxiliaryChatSettingsStub struct {
+	oddsSettingsStub
+	oddsErr, mediaErr, previewErr error
+}
+
+func (s *auxiliaryChatSettingsStub) OddsPolicy(context.Context, common.ChatID) (prediction.OddsPolicy, error) {
+	return prediction.DefaultOddsPolicy(), s.oddsErr
+}
+
+func (s *auxiliaryChatSettingsStub) PollMediaMode(context.Context, common.ChatID) (string, error) {
+	return "NONE", s.mediaErr
+}
+
+func (s *auxiliaryChatSettingsStub) PollPreviewMatch(context.Context, common.ChatID) (*common.MatchID, error) {
+	return nil, s.previewErr
+}
+
+func TestChatSettingsViewPropagatesAuxiliaryReadErrors(t *testing.T) {
+	failure := errors.New("auxiliary settings read failed")
+	for _, tc := range []struct {
+		name  string
+		store auxiliaryChatSettingsStub
+	}{
+		{name: "odds", store: auxiliaryChatSettingsStub{oddsErr: failure}},
+		{name: "media", store: auxiliaryChatSettingsStub{mediaErr: failure}},
+		{name: "preview", store: auxiliaryChatSettingsStub{previewErr: failure}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.store.fakeSwitchboard = &fakeSwitchboard{}
+			if _, err := chatSettingsView(t.Context(), &tc.store, chat.Settings{}); !errors.Is(err, failure) {
+				t.Fatalf("read error = %v, want %v", err, failure)
+			}
+		})
+	}
 }
 
 func TestChatLeaderboardSizePatchAcceptsOnlyOfferedChoices(t *testing.T) {

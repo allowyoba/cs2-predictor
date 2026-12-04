@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/platform/common"
 )
 
 // Provider implements competition.DataProvider against the PandaScore API.
@@ -91,46 +92,40 @@ func (p *Provider) UpcomingEvents(ctx context.Context) ([]competition.Event, err
 	var errs []error
 	for _, game := range supportedGames {
 		gameEvents, err := p.upcomingEventsForGame(ctx, game)
-		if err != nil {
-			// One game's endpoint having a bad day must not also take down
-			// every other game's discovery. Only escalated to a real error
-			// below if every game failed — CompetitionProviderGateway.execute
-			// discards the whole result on any error (it's a failover
-			// chain, not a partial-success API), so a per-game error here
-			// would silently throw away a healthy game's events too.
-			errs = append(errs, fmt.Errorf("%s: %w", game.code, err))
-			p.log.Error("upcoming events failed for one game, continuing with the rest", "game", game.code, "error", err)
-			continue
-		}
 		events = append(events, gameEvents...)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", game.code, err))
+			p.log.Error("upcoming events partially unavailable for game", "game", game.code, "error", err)
+		}
 	}
 	p.log.Info("upcoming events synchronized", "count", len(events), "failedGames", len(errs))
-	if len(errs) == len(supportedGames) {
-		return nil, errors.Join(errs...)
-	}
-	return events, nil
+	return events, errors.Join(errs...)
 }
 
-//nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
+//nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled
 func (p *Provider) upcomingEventsForGame(ctx context.Context, game gameSpec) ([]competition.Event, error) {
-	upcoming, err := fetchPages[tournamentDTO](ctx, p, game.endpoint("/"+game.pathPrefix+"/tournaments/upcoming"), -1)
-	if err != nil {
-		return nil, err
+	lists := []struct {
+		path   string
+		status competition.EventStatus
+		pages  int
+		query  []string
+	}{
+		{path: "running", status: competition.EventRunning, pages: -1},
+		{path: "upcoming", status: competition.EventUpcoming, pages: -1},
+		{path: "past", status: competition.EventFinished, pages: 1, query: []string{"sort=-end_at"}},
 	}
-	running, err := fetchPages[tournamentDTO](ctx, p, game.endpoint("/"+game.pathPrefix+"/tournaments/running"), -1)
-	if err != nil {
-		return nil, err
-	}
-	past, err := fetchPages[tournamentDTO](ctx, p, game.endpoint("/"+game.pathPrefix+"/tournaments/past", "sort=-end_at"), 1)
-	if err != nil {
-		return nil, err
+	batches := make([][]tournamentDTO, 0, len(lists))
+	var fetchErr error
+	for _, list := range lists {
+		dtos, err := fetchPages[tournamentDTO](ctx, p, game.endpoint("/"+game.pathPrefix+"/tournaments/"+list.path, list.query...), list.pages)
+		batches = append(batches, dtos)
+		if err != nil {
+			fetchErr = fmt.Errorf("%s tournaments: %w", list.path, err)
+			// A missing higher-priority list makes lower-priority statuses ambiguous.
+			break
+		}
 	}
 
-	// add() is only ever called for past, then upcoming, then running, each
-	// loop run to completion before the next starts — so simply
-	// overwriting Status on every call already prefers the most-live status
-	// for a series appearing in more than one list, with no extra ordering
-	// state to track.
 	bySeries := map[int64]competition.Event{}
 	now := p.now()
 	add := func(dto tournamentDTO, status competition.EventStatus) {
@@ -169,29 +164,19 @@ func (p *Provider) upcomingEventsForGame(ctx context.Context, game gameSpec) ([]
 		bySeries[serie.ID] = merged
 	}
 
-	for _, dto := range past {
-		add(dto, competition.EventFinished)
-	}
-	for _, dto := range upcoming {
-		add(dto, competition.EventUpcoming)
-	}
-	for _, dto := range running {
-		add(dto, competition.EventRunning)
+	for i := len(batches) - 1; i >= 0; i-- {
+		for _, dto := range batches[i] {
+			add(dto, lists[i].status)
+		}
 	}
 
 	events := make([]competition.Event, 0, len(bySeries))
 	for _, e := range bySeries {
 		events = append(events, e)
 	}
-	return events, nil
+	return events, fetchErr
 }
 
-// Matches resolves the supplied canonical Events back to PandaScore's own
-// external ids, batches them in groups of config.EventBatchSize, and calls
-// GET /csgo/matches?filter[serie_id]=<comma-joined ids> per batch. Batches
-// are independent HTTP calls, so up to config.MaxConcurrency of them run in
-// parallel to cut wall-clock sync time; a single batch's failure cancels the
-// rest (errgroup) and the first error is returned.
 // specFor looks up a GameCode's gameSpec — the events passed to Matches
 // come back from UpcomingEvents, so a code that isn't in supportedGames
 // would mean a caller round-tripped an Event this provider never produced.
@@ -212,6 +197,7 @@ type gameBatch struct {
 	batch []competition.Event
 }
 
+// Matches fetches independent event batches and returns completed batches even if one fails.
 func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]competition.Match, error) {
 	batchSize := p.config.EventBatchSize
 	if batchSize < 1 {
@@ -248,40 +234,61 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 		}
 	}
 
-	results := make([][]competition.Match, len(batches))
-	g, ctx := errgroup.WithContext(ctx)
+	results := make([]matchBatchResult, len(batches))
+	var g errgroup.Group
 	g.SetLimit(concurrency)
 	for i, gb := range batches {
 		g.Go(func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			ids := make([]string, 0, len(gb.batch))
 			for _, e := range gb.batch {
 				ids = append(ids, e.ExternalID)
 			}
 			path := p.matchesPath(gb.game, ids)
 			dtos, err := fetchPages[matchDTO](ctx, p, path, -1)
-			if err != nil {
-				return err
-			}
 			batchMatches := make([]competition.Match, 0, len(dtos))
 			for _, dto := range dtos {
 				mapped := mapMatch(dto, gb.game.code)
 				mapped.Maps = p.optionalMapScores(ctx, mapped, gb.game.code)
 				batchMatches = append(batchMatches, mapped)
 			}
-			results[i] = batchMatches
+			results[i] = matchBatchResult{matches: batchMatches, complete: err == nil}
+			if err != nil {
+				return fmt.Errorf("%s matches batch %d: %w", gb.game.code, i+1, err)
+			}
 			return nil
 		})
 	}
-	if err := g.Wait(); err != nil {
-		return nil, err
-	}
+	matches, err := mergeMatchBatches(batches, results, g.Wait())
+	p.log.Info("matches fetched", "events", len(events), "matches", len(matches), "partial", err != nil)
+	return matches, err
+}
 
+type matchBatchResult struct {
+	matches  []competition.Match
+	complete bool
+}
+
+func mergeMatchBatches(batches []gameBatch, results []matchBatchResult, err error) ([]competition.Match, error) {
 	var matches []competition.Match
-	for _, batchMatches := range results {
-		matches = append(matches, batchMatches...)
+	var failed []common.EventID
+	completed := 0
+	for i, batch := range results {
+		matches = append(matches, batch.matches...)
+		if !batch.complete {
+			for _, event := range batches[i].batch {
+				failed = append(failed, event.ID)
+			}
+			continue
+		}
+		completed++
 	}
-	p.log.Info("matches synchronized", "events", len(events), "matches", len(matches))
-	return matches, nil
+	if err != nil && (completed > 0 || len(matches) > 0) {
+		err = &competition.PartialMatchFetchError{FailedEventIDs: failed, Cause: err}
+	}
+	return matches, err
 }
 
 // matchesPath combines the series filter with an optional begin_at window, avoiding
@@ -303,6 +310,8 @@ func (p *Provider) matchWindow() string {
 		"," + now.Add(p.config.MatchWindowFuture).UTC().Format(time.RFC3339)
 }
 
+// fetchPages returns completed pages alongside a request or decoding error.
+//
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
 func fetchPages[T any](ctx context.Context, p *Provider, path string, maxPages int) ([]T, error) {
 	if strings.TrimSpace(p.config.Token) == "" {
@@ -322,7 +331,7 @@ func fetchPages[T any](ctx context.Context, p *Provider, path string, maxPages i
 
 		body, headers, err := p.get(ctx, pageURL, false)
 		if err != nil {
-			return nil, err
+			return result, fmt.Errorf("pandascore page %d: %w", page, err)
 		}
 		if len(body) == 0 {
 			body = []byte("[]")
@@ -330,7 +339,7 @@ func fetchPages[T any](ctx context.Context, p *Provider, path string, maxPages i
 
 		var batch []T
 		if err := json.Unmarshal(body, &batch); err != nil {
-			return nil, fmt.Errorf("decode pandascore response: %w", err)
+			return result, fmt.Errorf("decode pandascore page %d: %w", page, err)
 		}
 		result = append(result, batch...)
 

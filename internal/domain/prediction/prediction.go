@@ -75,25 +75,25 @@ type Repository interface {
 	FindPoll(ctx context.Context, id common.PollID) (*Poll, error)
 	FindByTelegramPollID(ctx context.Context, telegramPollID string) (*Poll, error)
 	FindByMatchAndChat(ctx context.Context, matchID common.MatchID, chatID common.ChatID) (*Poll, error)
-	OpenPollsForMatch(ctx context.Context, matchID common.MatchID) ([]Poll, error)
+	PollIDsForReschedule(ctx context.Context, matchID common.MatchID, closesAt, now time.Time) ([]common.PollID, error)
 	PollsForMatch(ctx context.Context, matchID common.MatchID) ([]Poll, error)
 	SavePoll(ctx context.Context, poll Poll) (Poll, error)
-	OpenPollsDue(ctx context.Context, at time.Time) ([]Poll, error)
+	PollIDsForMatchClosure(ctx context.Context, matchID common.MatchID, includeClosed bool) ([]common.PollID, error)
+	OpenPollIDsDue(ctx context.Context, at time.Time) ([]common.PollID, error)
 	Votes(ctx context.Context, pollID common.PollID) ([]Vote, error)
-	// PollsAwaitingReminder returns open polls closing before the given
-	// time that haven't been reminded about yet, oldest deadline first.
-	// Marking is a separate step (MarkReminded) so a crash between the two
-	// costs at most a duplicate reminder rather than a silently skipped one.
-	PollsAwaitingReminder(ctx context.Context, closingBefore time.Time, limit int) ([]Poll, error)
-	// MarkReminded records that this poll's pre-close reminder went out.
-	// Idempotent: marking an already-marked poll isn't an error.
-	MarkReminded(ctx context.Context, pollID common.PollID, at time.Time) error
 	// ChatParticipants lists everyone who has voted in this chat since the
 	// given time — the people a reminder could plausibly be for. It is
 	// deliberately activity-based: Telegram gives a bot no member list.
 	ChatParticipants(ctx context.Context, chatID common.ChatID, since time.Time) ([]common.UserID, error)
 	SaveVote(ctx context.Context, vote Vote) error
 	RemoveVote(ctx context.Context, pollID common.PollID, userID common.UserID) error
+}
+
+type ReminderPoll struct {
+	ID       common.PollID
+	ChatID   common.ChatID
+	MatchID  common.MatchID
+	ClosesAt time.Time
 }
 
 type SentPoll struct {

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"cs2predictor/internal/domain/chat"
@@ -14,6 +16,8 @@ import (
 	"cs2predictor/internal/domain/election"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // The Mini App's dashboard: one person's own numbers, and nothing that is
@@ -89,6 +93,7 @@ type MiniAppDeps struct {
 	BotToken    string
 	Stats       MiniAppStats
 	Access      MiniAppAccessChecker
+	RunTx       func(context.Context, func(context.Context) error) error
 	// Logos serves the mirrored game logos the rail draws.
 	Logos MiniAppLogos
 	// Names resolves the display name the rest of the bot uses.
@@ -140,6 +145,7 @@ type gameDTO struct {
 	Predictions   int       `json:"predictions"`
 	Accuracy      int       `json:"accuracy"`
 	CurrentStreak int       `json:"current_streak"`
+	Recent        []bool    `json:"recent,omitempty"`
 	Trend         *trendDTO `json:"trend,omitempty"`
 }
 
@@ -170,9 +176,10 @@ type biasDTO struct {
 // its id because the filter travels back as a query parameter, and a title
 // isn't a key — two chats may well be called the same thing.
 type chatRefDTO struct {
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	Predictions int    `json:"predictions"`
+	ID          int64                  `json:"id"`
+	Title       string                 `json:"title"`
+	Predictions int                    `json:"predictions"`
+	ActiveGames []competition.GameCode `json:"-"`
 }
 
 type dashboardDTO struct {
@@ -224,18 +231,17 @@ type accessDTO struct {
 // because they are all built from the one scope the request carried. The
 // rail's own options are the exception, and say so.
 func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
+	var dashboardsInFlight atomic.Int64
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		selected, err := scopeFrom(r)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		rail, scoped, err := loadDashboardPredictions(r.Context(), deps.Stats, user.ID, selected)
-		if err != nil {
-			miniAppError(w, deps.Log, "prediction history unavailable", err)
-			return
-		}
-		overall, err := deps.Stats.UserStats(r.Context(), user.ID, selected.period(scoring.AllTime()))
+		// Overlap reads for an isolated request without amplifying DB concurrency under load.
+		overlap := dashboardsInFlight.Add(1) == 1
+		defer dashboardsInFlight.Add(-1)
+		rail, scoped, overall, err := dashboardOverview(r.Context(), deps.Stats, user.ID, selected, overlap)
 		if err != nil {
 			miniAppError(w, deps.Log, "statistics unavailable", err)
 			return
@@ -278,21 +284,59 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		}
 		body.Trend = trendOf(insights)
 		body.Games = gameBreakdown(rail, selected, now)
-		if active != nil {
-			attachGameLogos(r.Context(), deps, body.Games)
-		}
-		body.Best, body.Worst = teamExtremes(scoped)
-		body.Teams = teamSpread(scoped)
+		rankedTeams := scoring.TeamAccuracyOf(scoped)
+		body.Best, body.Worst = teamExtremes(rankedTeams)
+		body.Teams = teamSpread(rankedTeams)
 		body.Bias = teamBias(r.Context(), deps, user.ID, selected)
 		if chats, err := chatRefs(r.Context(), active, user.ID); err == nil {
 			body.Chats = chats
+			body.Games = includeActiveGames(body.Games, chats, selected)
 		} else {
 			// The filter bar losing its chat list isn't worth failing the
 			// whole screen over; the rest of the dashboard is intact.
 			deps.Log.Error("chat list unavailable", "error", err)
 		}
+		if active != nil {
+			attachGameLogos(r.Context(), deps, body.Games)
+		}
 		writeJSON(w, body)
 	})
+}
+
+func dashboardOverview(ctx context.Context, stats MiniAppStats, userID common.UserID, selected scope, overlap bool) (rail, scoped []scoring.UserPrediction, overall *scoring.UserStanding, err error) {
+	readPredictions := func(ctx context.Context) error {
+		var readErr error
+		rail, scoped, readErr = loadDashboardPredictions(ctx, stats, userID, selected)
+		if readErr != nil {
+			return fmt.Errorf("prediction history: %w", readErr)
+		}
+		return nil
+	}
+	readSummary := func(ctx context.Context) error {
+		var readErr error
+		overall, readErr = readUserStatsSummary(ctx, stats, userID, selected.period(scoring.AllTime()))
+		return readErr
+	}
+	if overlap {
+		reads, readCtx := errgroup.WithContext(ctx)
+		reads.Go(func() error { return readPredictions(readCtx) })
+		reads.Go(func() error { return readSummary(readCtx) })
+		err = reads.Wait()
+	} else if err = readPredictions(ctx); err == nil {
+		err = readSummary(ctx)
+	}
+	return rail, scoped, overall, err
+}
+
+type userStatsSummaryReader interface {
+	UserStatsSummary(context.Context, common.UserID, scoring.StatsPeriod) (*scoring.UserStanding, error)
+}
+
+func readUserStatsSummary(ctx context.Context, stats scoring.PersonalRepository, userID common.UserID, period scoring.StatsPeriod) (*scoring.UserStanding, error) {
+	if reader, ok := stats.(userStatsSummaryReader); ok {
+		return reader.UserStatsSummary(ctx, userID, period)
+	}
+	return stats.UserStats(ctx, userID, period)
 }
 
 func loadDashboardPredictions(ctx context.Context, stats MiniAppStats, userID common.UserID, selected scope) (rail, scoped []scoring.UserPrediction, err error) {
@@ -322,12 +366,33 @@ func gameBreakdown(all []scoring.UserPrediction, selected scope, now time.Time) 
 		game := gameDTO{
 			Game:          string(entry.Game),
 			CurrentStreak: entry.Insights.CurrentStreak,
+			Recent:        entry.Insights.RecentForm,
 			Trend:         trendOf(entry.Insights),
 		}
 		game.Predictions, game.Accuracy = recordOf(entry.Insights)
 		out = append(out, game)
 	}
 	return out
+}
+
+func includeActiveGames(games []gameDTO, chats []chatRefDTO, selected scope) []gameDTO {
+	known := make(map[string]bool, len(games))
+	for _, game := range games {
+		known[game.Game] = true
+	}
+	for _, chat := range chats {
+		if !selected.keepsChat(common.ChatID{Value: chat.ID}) {
+			continue
+		}
+		for _, game := range chat.ActiveGames {
+			code := string(game)
+			if !known[code] {
+				known[code] = true
+				games = append(games, gameDTO{Game: code})
+			}
+		}
+	}
+	return games
 }
 
 // attachGameLogos fills in each discipline's own logo. Best effort: a
@@ -349,35 +414,25 @@ func attachGameLogos(ctx context.Context, deps MiniAppDeps, games []gameDTO) {
 // teamExtremes names the teams somebody reads best and worst, from the
 // same ranking. The worst end is read off the bottom rather than resorted,
 // so a team can't appear in both lists with different numbers.
-func teamExtremes(scoped []scoring.UserPrediction) (best, worst []teamDTO) {
-	ranked := scoring.TeamAccuracyOf(scoped)
-	render := func(teams []scoring.TeamAccuracy) []teamDTO {
-		out := make([]teamDTO, 0, len(teams))
-		for _, team := range teams {
-			out = append(out, teamDTO{
-				Team: team.TeamName, Game: string(team.Game), Accuracy: team.AccuracyPercent(), Predictions: team.Predictions,
-			})
-		}
-		return out
-	}
+func teamExtremes(ranked []scoring.TeamAccuracy) (best, worst []teamDTO) {
 	// With too few teams to have two ends, there is one list and it is the
 	// ranking: splitting three teams into "best" and "worst" invents a
 	// verdict the sample can't support.
 	if len(ranked) < 2*scoring.InsightsTeamLimit {
 		half := len(ranked) / 2
-		return render(ranked[:half]), reverse(render(ranked[half:]))
+		return renderTeamAccuracy(ranked[:half]), reverse(renderTeamAccuracy(ranked[half:]))
 	}
-	return render(ranked[:scoring.InsightsTeamLimit]), reverse(render(ranked[len(ranked)-scoring.InsightsTeamLimit:]))
+	return renderTeamAccuracy(ranked[:scoring.InsightsTeamLimit]), reverse(renderTeamAccuracy(ranked[len(ranked)-scoring.InsightsTeamLimit:]))
 }
 
 // teamSpread is the whole ranking, for the accuracy-against-sample plot.
 // Bounded so one person with a long history cannot make this payload the
 // heaviest thing the app loads.
-func teamSpread(scoped []scoring.UserPrediction) []teamDTO {
-	ranked := scoring.TeamAccuracyOf(scoped)
-	if len(ranked) > teamSpreadLimit {
-		ranked = ranked[:teamSpreadLimit]
-	}
+func teamSpread(ranked []scoring.TeamAccuracy) []teamDTO {
+	return renderTeamAccuracy(ranked[:min(len(ranked), teamSpreadLimit)])
+}
+
+func renderTeamAccuracy(ranked []scoring.TeamAccuracy) []teamDTO {
 	out := make([]teamDTO, 0, len(ranked))
 	for _, team := range ranked {
 		out = append(out, teamDTO{
@@ -389,6 +444,10 @@ func teamSpread(scoped []scoring.UserPrediction) []teamDTO {
 
 const teamSpreadLimit = 40
 
+type scopedTeamBiasReader interface {
+	ScopedUserTeamBias(context.Context, common.UserID, competition.GameCode, *common.ChatID, int) ([]scoring.TeamBias, error)
+}
+
 // teamBias reads the pick-rate comparison and keeps the teams furthest
 // from their own win rate, in both directions.
 //
@@ -396,7 +455,13 @@ const teamSpreadLimit = 40
 // failing the whole dashboard over it would trade a chart for everything
 // else on the page.
 func teamBias(ctx context.Context, deps MiniAppDeps, userID common.UserID, selected scope) []biasDTO {
-	rows, err := deps.Stats.UserTeamBias(ctx, userID, biasReadLimit)
+	var rows []scoring.TeamBias
+	var err error
+	if repo, ok := deps.Stats.(scopedTeamBiasReader); ok {
+		rows, err = repo.ScopedUserTeamBias(ctx, userID, selected.Game, selected.ChatID, biasReadLimit)
+	} else if selected.ChatID == nil {
+		rows, err = deps.Stats.UserTeamBias(ctx, userID, biasReadLimit)
+	}
 	if err != nil {
 		if deps.Log != nil {
 			deps.Log.Warn("team bias unavailable", "error", err)
@@ -449,14 +514,20 @@ func chatRefs(ctx context.Context, active MiniAppActive, userID common.UserID) (
 	if active == nil {
 		return nil, nil
 	}
-	standings, err := active.UserChatStats(ctx, userID)
+	readChats := active.UserChatStats
+	if reader, ok := active.(interface {
+		UserPredictionChats(context.Context, common.UserID) ([]scoring.UserChatStanding, error)
+	}); ok {
+		readChats = reader.UserPredictionChats
+	}
+	standings, err := readChats(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]chatRefDTO, 0, len(standings))
 	for _, standing := range standings {
 		out = append(out, chatRefDTO{
-			ID: standing.ChatID.Value, Title: standing.ChatTitle, Predictions: standing.Predictions,
+			ID: standing.ChatID.Value, Title: standing.ChatTitle, Predictions: standing.Predictions, ActiveGames: standing.ActiveGames,
 		})
 	}
 	return out, nil

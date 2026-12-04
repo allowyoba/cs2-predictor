@@ -2,7 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -30,11 +33,16 @@ type scopedMiniAppBets interface {
 	ScopedUserBets(context.Context, common.UserID, *common.ChatID, competition.GameCode, string, int) ([]scoring.UserBet, error)
 }
 
+type pagedMiniAppBets interface {
+	UserBetsPage(context.Context, common.UserID, *common.ChatID, competition.GameCode, string, int, *scoring.UserBetCursor) ([]scoring.UserBet, *scoring.UserBetCursor, error)
+}
+
 // historyEntryDTO is one row as the app renders it.
 type historyEntryDTO struct {
 	PlayedAt time.Time `json:"played_at"`
 	Game     string    `json:"game"`
 	Event    string    `json:"event"`
+	EventID  string    `json:"event_id,omitempty"`
 	// Tier is the tournament's own tier, so a Major and a qualifier don't
 	// read as the same row.
 	Tier         string `json:"tier,omitempty"`
@@ -55,8 +63,9 @@ type historyEntryDTO struct {
 }
 
 type historyDTO struct {
-	Count   int               `json:"count"`
-	Entries []historyEntryDTO `json:"entries"`
+	Count      int               `json:"count"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+	Entries    []historyEntryDTO `json:"entries"`
 }
 
 // miniappHistoryLimit bounds one response, for the same reason the team
@@ -75,18 +84,61 @@ func historyHandler(deps MiniAppDeps, history MiniAppHistory) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		var bets []scoring.UserBet
-		if repo, ok := history.(scopedMiniAppBets); ok {
-			bets, err = repo.ScopedUserBets(r.Context(), user.ID, filter.scope.ChatID, filter.scope.Game, filter.result, scoring.UserBetsMaxRows)
-		} else {
-			bets, err = history.UserBets(r.Context(), user.ID, filter.scope.ChatID, scoring.UserBetsMaxRows)
-		}
+		body, err := readHistory(r.Context(), history, user.ID, filter)
 		if err != nil {
+			if errors.Is(err, errInvalidHistoryCursor) {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
 			miniAppError(w, deps.Log, "history unavailable", err)
 			return
 		}
-		writeJSON(w, buildHistory(bets, filter))
+		writeJSON(w, body)
 	})
+}
+
+func readHistory(ctx context.Context, history MiniAppHistory, userID common.UserID, filter historyFilter) (historyDTO, error) {
+	if repo, ok := history.(pagedMiniAppBets); ok {
+		bets, next, err := repo.UserBetsPage(ctx, userID, filter.scope.ChatID, filter.scope.Game, filter.result, filter.limit, filter.after)
+		if err != nil {
+			return historyDTO{}, err
+		}
+		body := buildHistory(bets, filter)
+		if next != nil {
+			data, err := json.Marshal(next)
+			if err != nil {
+				return historyDTO{}, err
+			}
+			body.NextCursor = base64.RawURLEncoding.EncodeToString(data)
+		}
+		return body, nil
+	}
+	if filter.after != nil {
+		return historyDTO{}, errInvalidHistoryCursor
+	}
+	if repo, ok := history.(scopedMiniAppBets); ok {
+		bets, err := repo.ScopedUserBets(ctx, userID, filter.scope.ChatID, filter.scope.Game, filter.result, scoring.UserBetsMaxRows)
+		return buildHistory(bets, filter), err
+	}
+	bets, err := history.UserBets(ctx, userID, filter.scope.ChatID, scoring.UserBetsMaxRows)
+	return buildHistory(bets, filter), err
+}
+
+func parseHistoryCursor(raw string) (*scoring.UserBetCursor, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	if len(raw) > 512 {
+		return nil, errInvalidHistoryCursor
+	}
+	data, err := base64.RawURLEncoding.DecodeString(raw)
+	var cursor scoring.UserBetCursor
+	if err != nil || json.Unmarshal(data, &cursor) != nil || cursor.MatchID == (common.MatchID{}) ||
+		cursor.PlayedAt.IsZero() || cursor.PredictedScore.First < 0 || cursor.PredictedScore.Second < 0 ||
+		cursor.PredictedScore.First > math.MaxInt32 || cursor.PredictedScore.Second > math.MaxInt32 {
+		return nil, errInvalidHistoryCursor
+	}
+	return &cursor, nil
 }
 
 // historyFilter is the scope every screen shares, plus the one narrowing
@@ -97,6 +149,7 @@ type historyFilter struct {
 	scope  scope
 	result string
 	limit  int
+	after  *scoring.UserBetCursor
 }
 
 func parseHistoryFilter(r *http.Request) (historyFilter, error) {
@@ -121,7 +174,25 @@ func parseHistoryFilter(r *http.Request) (historyFilter, error) {
 		}
 		filter.limit = min(parsed, miniappHistoryLimit)
 	}
-	return filter, nil
+	filter.after, err = parseHistoryCursor(r.URL.Query().Get("cursor"))
+	return filter, err
+}
+
+type historyPredictionKey struct {
+	match                common.MatchID
+	prediction, result   competition.MatchScore
+	playedAt             time.Time
+	game                 competition.GameCode
+	event, first, second string
+}
+
+func historyKey(bet scoring.UserBet) historyPredictionKey {
+	key := historyPredictionKey{match: bet.MatchID, prediction: bet.PredictedScore, result: bet.ActualScore}
+	if bet.MatchID == (common.MatchID{}) {
+		key.playedAt, key.game, key.event = bet.PlayedAt.UTC(), bet.Game, bet.EventName
+		key.first, key.second = bet.FirstTeamName, bet.SecondTeamName
+	}
+	return key
 }
 
 // buildHistory renders the filtered bets and collapses identical predictions across chats.
@@ -131,17 +202,12 @@ func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 	// this feed is concerned: identical teams, identical call, identical
 	// result. Merged, with the points added up and the count kept, rather
 	// than shown twice as if the person had predicted twice.
-	seen := map[string]int{}
+	seen := map[historyPredictionKey]int{}
 	for _, bet := range bets {
 		if !filter.matches(bet) {
 			continue
 		}
-		// The same match, the same call, the same result: everything that
-		// would make two rows indistinguishable on screen. Anything that
-		// differs — a different call, a different outcome — is a different
-		// row and stays one.
-		key := bet.PlayedAt.UTC().Format(time.RFC3339) + "|" + bet.FirstTeamName + "|" + bet.SecondTeamName +
-			"|" + bet.PredictedScore.String() + "|" + bet.ActualScore.String()
+		key := historyKey(bet)
 		if at, ok := seen[key]; ok {
 			body.Entries[at].Chats++
 			body.Entries[at].Points += bet.Points
@@ -152,11 +218,15 @@ func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 			continue
 		}
 		if len(body.Entries) == filter.limit {
-			break
+			continue
 		}
 		seen[key] = len(body.Entries)
+		eventID := ""
+		if bet.EventID != (common.EventID{}) {
+			eventID = bet.EventID.Value.String()
+		}
 		body.Entries = append(body.Entries, historyEntryDTO{
-			PlayedAt: bet.PlayedAt, Game: string(bet.Game), Event: bet.EventName, Tier: bet.EventTier, Chat: bet.ChatTitle,
+			PlayedAt: bet.PlayedAt, Game: string(bet.Game), Event: bet.EventName, EventID: eventID, Tier: bet.EventTier, Chat: bet.ChatTitle,
 			First: bet.FirstTeamName, Second: bet.SecondTeamName,
 			Predicted: bet.PredictedScore.String(), Actual: bet.ActualScore.String(),
 			Correct: bet.Correct, Points: bet.Points, Chats: 1, AwardKind: bet.AwardKind, Recalculated: bet.Recalculated,
@@ -181,6 +251,7 @@ func (f historyFilter) matches(bet scoring.UserBet) bool {
 }
 
 var (
-	errInvalidResultFilter = errors.New("invalid result filter")
-	errInvalidLimit        = errors.New("invalid limit")
+	errInvalidResultFilter  = errors.New("invalid result filter")
+	errInvalidHistoryCursor = errors.New("invalid history cursor")
+	errInvalidLimit         = errors.New("invalid limit")
 )

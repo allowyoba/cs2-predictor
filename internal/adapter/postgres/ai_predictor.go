@@ -11,6 +11,7 @@ import (
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/platform/common"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -25,24 +26,28 @@ const aiRetryEligible = `a.attempts < 2 AND (a.status IN ('STALE','INTERRUPTED')
 
 const aiOptedIn = `EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='ai_participant' AND n.enabled)`
 
+const aiCandidateFrom = `FROM esport_match m JOIN match_poll p ON p.match_id=m.id
+ JOIN telegram_chat c ON c.id=p.chat_id
+ JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
+ JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2`
+
+// The first parameter is the selection or claim time.
+const aiCandidateEligible = `c.active AND m.status='NOT_STARTED' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL
+ AND (m.actual_started_at IS NULL OR m.actual_started_at>$1)
+ AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '15 minutes'
+ AND ((p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id)
+   OR (p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))
+ AND p.closes_at>$1 AND NOT EXISTS (SELECT 1 FROM ai_prediction f WHERE f.match_id=m.id)
+ AND ` + aiOptedIn
+
 func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) ([]aipredictor.Candidate, error) {
 	if _, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status='INTERRUPTED',finished_at=$1,error_code='interrupted' WHERE status='REQUESTED' AND attempted_at<$1::timestamptz-interval '2 minutes'`, now); err != nil {
 		return nil, err
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `WITH eligible AS (
- SELECT DISTINCT m.id,m.scheduled_at FROM esport_match m JOIN match_poll p ON p.match_id=m.id
- JOIN telegram_chat c ON c.id=p.chat_id
- JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
- JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- LEFT JOIN ai_prediction f ON f.match_id=m.id
+ SELECT DISTINCT m.id,m.scheduled_at `+aiCandidateFrom+`
  LEFT JOIN ai_prediction_attempt a ON a.match_id=m.id
- WHERE c.active AND m.status='NOT_STARTED' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL
- AND (m.actual_started_at IS NULL OR m.actual_started_at>$1)
- AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '15 minutes'
- AND ((p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id)
-   OR (p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))
- AND p.closes_at>$1 AND f.match_id IS NULL AND (a.match_id IS NULL OR (`+aiRetryEligible+` AND a.finished_at <= $1::timestamptz-interval '1 minute'))
- AND `+aiOptedIn+`
+ WHERE `+aiCandidateEligible+` AND (a.match_id IS NULL OR (`+aiRetryEligible+` AND a.finished_at <= $1::timestamptz-interval '1 minute'))
  ), selected AS (
  SELECT id,scheduled_at FROM eligible ORDER BY scheduled_at,id LIMIT 8
  ), observed AS (
@@ -68,14 +73,33 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
 	return out, rows.Err()
 }
 func (r *AIPredictionRepository) BeginAttempt(ctx context.Context, id common.MatchID, now time.Time) (bool, error) {
+	return r.beginAttempt(ctx, id, now, nil)
+}
+
+func (r *AIPredictionRepository) BeginAttemptForMatch(ctx context.Context, match competition.Match, now time.Time) (bool, error) {
+	if match.ScheduledAt == nil || !match.ParticipantsKnown() {
+		return false, nil
+	}
+	return r.beginAttempt(ctx, match.ID, now, &match)
+}
+
+func (r *AIPredictionRepository) beginAttempt(ctx context.Context, id common.MatchID, now time.Time, snapshot *competition.Match) (bool, error) {
+	eligibility := aiCandidateEligible
+	args := []any{now, id.Value}
+	if snapshot != nil {
+		eligibility += `
+ AND m.scheduled_at=$3 AND m.series_kind=$4 AND m.series_size=$5
+ AND ((t1.team_id=$6 AND t2.team_id=$7) OR (t1.team_id=$7 AND t2.team_id=$6))`
+		args = append(args, snapshot.ScheduledAt, string(snapshot.Format.Kind), snapshot.Format.Size, snapshot.FirstTeam.ID.Value, snapshot.SecondTeam.ID.Value)
+	}
 	var claimed bool
 	quotaUnavailable := errors.New("AI quota unavailable")
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_attempt AS a(match_id,attempted_at)
- SELECT $1,$2 WHERE NOT EXISTS(SELECT 1 FROM ai_prediction WHERE match_id=$1)
+ SELECT $2::uuid,$1::timestamptz WHERE EXISTS(SELECT 1 `+aiCandidateFrom+` WHERE m.id=$2 AND `+eligibility+`)
  ON CONFLICT(match_id) DO UPDATE SET attempted_at=EXCLUDED.attempted_at, status='REQUESTED',
  finished_at=NULL,error_code=NULL,attempts=a.attempts+1
- WHERE `+aiRetryEligible+` AND a.finished_at <= EXCLUDED.attempted_at-interval '1 minute'`, id.Value, now)
+ WHERE `+aiRetryEligible+` AND a.finished_at <= EXCLUDED.attempted_at-interval '1 minute'`, args...)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
@@ -104,6 +128,19 @@ func (r *AIPredictionRepository) save(ctx context.Context, in aipredictor.Input,
 	if err := a.Validate(in); err != nil {
 		return err
 	}
+	if !in.AttemptedAt.IsZero() {
+		var locked bool
+		err := executor(ctx, r.pool).QueryRow(ctx, `
+			SELECT true FROM ai_prediction_attempt
+			WHERE match_id=$1 AND attempted_at=$2 AND status='REQUESTED' FOR UPDATE
+		`, in.Match.ID.Value, in.AttemptedAt).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return aipredictor.ErrStale
+		}
+		if err != nil {
+			return err
+		}
+	}
 	snapshot, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -116,7 +153,8 @@ func (r *AIPredictionRepository) save(ctx context.Context, in aipredictor.Input,
  SELECT m.id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$14,$15,$16,$17 FROM esport_match m
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
  WHERE m.id=$1 AND m.status='NOT_STARTED' AND m.scheduled_at>$12 AND (m.actual_started_at IS NULL OR m.actual_started_at>$12)
- AND t1.team_id=$4 AND t2.team_id=$5 AND m.series_kind=$8 AND m.series_size=$9
+ AND ((t1.team_id=$4 AND t2.team_id=$5) OR (t1.team_id=$5 AND t2.team_id=$4))
+ AND m.series_kind=$8 AND m.series_size=$9
  AND m.scheduled_at=$13 AND $12>= $11
  ON CONFLICT(match_id) DO NOTHING`, in.Match.ID.Value, in.Profile, aipredictor.Model, in.Match.FirstTeam.ID.Value, in.Match.SecondTeam.ID.Value, a.First, a.Second, string(in.Match.Format.Kind), in.Match.Format.Size, snapshot, in.ObservedAt, now, in.Match.ScheduledAt, a.Confidence, a.Reason, a.ReasonEN, answer)
 	if err != nil {
@@ -134,10 +172,16 @@ func (r *AIPredictionRepository) save(ctx context.Context, in aipredictor.Input,
 	return r.FinishAttempt(ctx, in.Match.ID, "SAVED", "", now)
 }
 func (r *AIPredictionRepository) FinishAttempt(ctx context.Context, id common.MatchID, status, code string, at time.Time) error {
+	return r.finishAttempt(ctx, id, nil, status, code, at)
+}
+func (r *AIPredictionRepository) FinishAttemptForStart(ctx context.Context, id common.MatchID, startedAt time.Time, status, code string, at time.Time) error {
+	return r.finishAttempt(ctx, id, &startedAt, status, code, at)
+}
+func (r *AIPredictionRepository) finishAttempt(ctx context.Context, id common.MatchID, startedAt *time.Time, status, code string, at time.Time) error {
 	if status != "SAVED" && status != "FAILED" && status != "STALE" {
 		return fmt.Errorf("invalid AI state")
 	}
-	_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status=$2,error_code=NULLIF($3,''),finished_at=$4 WHERE match_id=$1 AND status='REQUESTED'`, id.Value, status, code, at)
+	_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status=$2,error_code=NULLIF($3,''),finished_at=$4 WHERE match_id=$1 AND status='REQUESTED' AND ($5::timestamptz IS NULL OR attempted_at=$5)`, id.Value, status, code, at, startedAt)
 	return err
 }
 func (r *AIPredictionRepository) Enroll(ctx context.Context, now time.Time) error {

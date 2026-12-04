@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/platform/common"
@@ -31,6 +33,7 @@ type AdminAlerter struct {
 	}
 	Outbox   common.Outbox
 	Releases common.ReleaseAnnouncementStore
+	RunTx    TxRunner
 	ChatIDs  []int64
 	// Switches decides which of these an operator chat wants.
 	// Membership alerts default to on; other kinds need /alerts — an alert
@@ -43,27 +46,39 @@ type AdminAlerter struct {
 
 var _ common.ProviderHealthObserver = (*AdminAlerter)(nil)
 
-// AnnounceRelease tells the administrators which build is now serving,
-// exactly once per version+commit. Called at startup rather than by the
-// deploy pipeline: the bot then reports what is running, whatever
-// put it there — a pipeline deploy, a manual rollback, or a restart onto an
-// image somebody changed by hand.
-func (a *AdminAlerter) AnnounceRelease(ctx context.Context, version, commit string) {
-	if len(a.ChatIDs) == 0 || a.Releases == nil || version == "" {
-		return
-	}
-	claimed, err := a.Releases.Claim(ctx, version, commit)
-	if err != nil {
-		a.Log.Error("release announcement claim failed", "version", version, "error", err)
-		return
-	}
-	if !claimed {
-		return // already announced, by an earlier start or another instance
-	}
-	a.fanOut(ctx, "RELEASE", version+"-"+commit, func(chatID int64) common.AdminAlertNotification {
-		return common.AdminAlertNotification{
-			ChatID: chatID, Kind: common.AdminAlertRelease, Version: version, Commit: commit,
+// RunReleaseAnnouncement retries until the release is queued or the bot stops.
+func (a *AdminAlerter) RunReleaseAnnouncement(ctx context.Context, version, commit string, attemptTimeout time.Duration) {
+	for ctx.Err() == nil {
+		attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+		err := a.AnnounceRelease(attemptCtx, version, commit)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			return
 		}
+		a.Log.Error("release announcement failed", "version", version, "error", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// AnnounceRelease claims the build and queues its alerts in the same transaction.
+func (a *AdminAlerter) AnnounceRelease(ctx context.Context, version, commit string) error {
+	if len(a.ChatIDs) == 0 || a.Releases == nil || version == "" {
+		return nil
+	}
+	return inTransaction(ctx, a.RunTx, func(ctx context.Context) error {
+		claimed, err := a.Releases.Claim(ctx, version, commit)
+		if err != nil || !claimed {
+			return err
+		}
+		return a.enqueueAlerts(ctx, "RELEASE", version+"-"+commit, func(chatID int64) common.AdminAlertNotification {
+			return common.AdminAlertNotification{
+				ChatID: chatID, Kind: common.AdminAlertRelease, Version: version, Commit: commit,
+			}
+		})
 	})
 }
 
@@ -147,11 +162,14 @@ func (a *AdminAlerter) HostRecovered(ctx context.Context, resource, value string
 	})
 }
 
-// fanOut enqueues one message per administrator chat. Best effort by
-// design: an alert that can't be enqueued is logged and dropped rather
-// than propagated, since every caller is either a background job or a
-// startup path that must not fail over a notification.
 func (a *AdminAlerter) fanOut(ctx context.Context, aggregateType, aggregateID string, build func(chatID int64) common.AdminAlertNotification) {
+	if err := a.enqueueAlerts(ctx, aggregateType, aggregateID, build); err != nil {
+		a.Log.Error("admin alert failed", "type", aggregateType, "error", err)
+	}
+}
+
+func (a *AdminAlerter) enqueueAlerts(ctx context.Context, aggregateType, aggregateID string, build func(chatID int64) common.AdminAlertNotification) error {
+	var failures []error
 	gate := NotifyGate{Switches: a.Switches}
 	for _, chatID := range a.ChatIDs {
 		notification := build(chatID)
@@ -162,7 +180,7 @@ func (a *AdminAlerter) fanOut(ctx context.Context, aggregateType, aggregateID st
 		}
 		wanted, err := gate.OperatorWants(ctx, chatID, notification.Kind)
 		if err != nil {
-			a.Log.Error("admin alert preference lookup failed", "chatId", chatID, "error", err)
+			failures = append(failures, fmt.Errorf("chat %d preferences: %w", chatID, err))
 			continue
 		}
 		if !wanted {
@@ -170,13 +188,14 @@ func (a *AdminAlerter) fanOut(ctx context.Context, aggregateType, aggregateID st
 		}
 		payload, err := json.Marshal(notification)
 		if err != nil {
-			a.Log.Error("admin alert marshal failed", "error", err)
+			failures = append(failures, fmt.Errorf("chat %d payload: %w", chatID, err))
 			continue
 		}
 		if _, err := a.Outbox.Enqueue(ctx, aggregateType, aggregateID, "telegram.admin-alert", string(payload)); err != nil {
-			a.Log.Error("admin alert enqueue failed", "chatId", chatID, "error", err)
+			failures = append(failures, fmt.Errorf("chat %d enqueue: %w", chatID, err))
 		}
 	}
+	return errors.Join(failures...)
 }
 
 // ObservedSyncState wraps an enrichment.SyncStateRepository and reports the

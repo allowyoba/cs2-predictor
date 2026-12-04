@@ -46,7 +46,7 @@ func (m *memPolls) FindByMatchAndChat(_ context.Context, matchID common.MatchID,
 	}
 	return nil, nil
 }
-func (m *memPolls) OpenPollsForMatch(_ context.Context, matchID common.MatchID) ([]prediction.Poll, error) {
+func (m *memPolls) PollsForMatch(_ context.Context, matchID common.MatchID) ([]prediction.Poll, error) {
 	var out []prediction.Poll
 	for _, p := range m.polls {
 		if p.MatchID == matchID && p.Status == prediction.PollOpen {
@@ -55,8 +55,13 @@ func (m *memPolls) OpenPollsForMatch(_ context.Context, matchID common.MatchID) 
 	}
 	return out, nil
 }
-func (m *memPolls) PollsForMatch(_ context.Context, matchID common.MatchID) ([]prediction.Poll, error) {
-	return m.OpenPollsForMatch(context.Background(), matchID)
+func (m *memPolls) PollIDsForReschedule(ctx context.Context, matchID common.MatchID, _, _ time.Time) ([]common.PollID, error) {
+	polls, err := m.PollsForMatch(ctx, matchID)
+	var ids []common.PollID
+	for _, p := range polls {
+		ids = append(ids, p.ID)
+	}
+	return ids, err
 }
 func (m *memPolls) SavePoll(_ context.Context, p prediction.Poll) (prediction.Poll, error) {
 	if m.saveFail {
@@ -65,20 +70,25 @@ func (m *memPolls) SavePoll(_ context.Context, p prediction.Poll) (prediction.Po
 	m.polls[p.ID] = p
 	return p, nil
 }
-func (m *memPolls) OpenPollsDue(_ context.Context, at time.Time) ([]prediction.Poll, error) {
-	var out []prediction.Poll
+func (m *memPolls) PollIDsForMatchClosure(_ context.Context, id common.MatchID, includeClosed bool) ([]common.PollID, error) {
+	var ids []common.PollID
+	for _, p := range m.polls {
+		if p.MatchID == id && (p.Status == prediction.PollOpen || (includeClosed && p.Status == prediction.PollClosed)) {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids, nil
+}
+func (m *memPolls) OpenPollIDsDue(_ context.Context, at time.Time) ([]common.PollID, error) {
+	var out []common.PollID
 	for _, p := range m.polls {
 		if p.Status == prediction.PollOpen && !p.ClosesAt.After(at) {
-			out = append(out, p)
+			out = append(out, p.ID)
 		}
 	}
 	return out, nil
 }
 func (m *memPolls) Votes(context.Context, common.PollID) ([]prediction.Vote, error) { return nil, nil }
-func (m *memPolls) PollsAwaitingReminder(context.Context, time.Time, int) ([]prediction.Poll, error) {
-	return nil, nil
-}
-func (m *memPolls) MarkReminded(context.Context, common.PollID, time.Time) error { return nil }
 func (m *memPolls) ChatParticipants(context.Context, common.ChatID, time.Time) ([]common.UserID, error) {
 	return nil, nil
 }

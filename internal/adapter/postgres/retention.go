@@ -58,22 +58,18 @@ func (r *RetentionRepository) DeleteResolvedUnsubscribesBefore(ctx context.Conte
 	return tag.RowsAffected(), nil
 }
 
-// DeleteProcessedUpdatesExceeding keeps at most maxRows of the newest dedup
-// rows — the row-count backstop under DeleteProcessedUpdatesBefore's TTL
-// (see RetentionRepository's doc comment). Finding the maxRows-th newest
-// row's timestamp and deleting everything strictly older reuses the same
-// indexed-by-processed_at delete DeleteProcessedUpdatesBefore already does,
-// rather than a separate deletion strategy; the OFFSET subquery costs one
-// index-ordered scan capped at maxRows rows, not a scan of the table.
+// DeleteProcessedUpdatesExceeding caps completed updates and leaves recovery rows to the time-based sweep.
 func (r *RetentionRepository) DeleteProcessedUpdatesExceeding(ctx context.Context, maxRows int) (int64, error) {
 	if maxRows <= 0 {
 		return 0, nil
 	}
 	tag, err := executor(ctx, r.pool).Exec(ctx, `
 		DELETE FROM processed_telegram_update
-		 WHERE (lease_until IS NULL OR lease_until <= now()) AND processed_at < COALESCE(
-		   (SELECT processed_at FROM processed_telegram_update ORDER BY processed_at DESC OFFSET ($1 - 1) LIMIT 1),
-		   '-infinity'::timestamptz)`, maxRows)
+		 WHERE lease_until IS NULL
+		   AND (processed_at, update_id) < (
+		     SELECT processed_at, update_id FROM processed_telegram_update
+		     WHERE lease_until IS NULL
+		     ORDER BY processed_at DESC, update_id DESC OFFSET ($1 - 1) LIMIT 1)`, maxRows)
 	if err != nil {
 		return 0, err
 	}
@@ -90,9 +86,11 @@ func (r *RetentionRepository) DeletePublishedOutboxExceeding(ctx context.Context
 	tag, err := executor(ctx, r.pool).Exec(ctx, `
 		DELETE FROM outbox_event
 		 WHERE coalesce(published_at, discarded_at) IS NOT NULL
-		   AND coalesce(published_at, discarded_at) < COALESCE(
-		     (SELECT coalesce(published_at, discarded_at) FROM outbox_event WHERE coalesce(published_at, discarded_at) IS NOT NULL ORDER BY coalesce(published_at, discarded_at) DESC OFFSET ($1 - 1) LIMIT 1),
-		     '-infinity'::timestamptz)`, maxRows)
+		   AND (coalesce(published_at, discarded_at), occurred_at, id) < (
+		     SELECT coalesce(published_at, discarded_at), occurred_at, id FROM outbox_event
+		     WHERE coalesce(published_at, discarded_at) IS NOT NULL
+		     ORDER BY coalesce(published_at, discarded_at) DESC, occurred_at DESC, id DESC
+		     OFFSET ($1 - 1) LIMIT 1)`, maxRows)
 	if err != nil {
 		return 0, err
 	}
@@ -133,6 +131,21 @@ func (r *RetentionRepository) DeleteUnusedMedia(ctx context.Context) error {
 	if err := NewRenderedCards(r.pool).DeleteUnused(ctx); err != nil {
 		return err
 	}
-	_, err := executor(ctx, r.pool).Exec(ctx, `DELETE FROM telegram_media_file WHERE last_used_at<now()-interval '90 days'; DELETE FROM telegram_delivery_receipt WHERE created_at<now()-interval '90 days'`)
+	_, err := executor(ctx, r.pool).Exec(ctx, `DELETE FROM telegram_media_file WHERE last_used_at<now()-interval '90 days'; DELETE FROM telegram_delivery_receipt r WHERE r.created_at<now()-interval '90 days'
+		AND NOT EXISTS (
+			SELECT 1 FROM outbox_event o
+			WHERE o.published_at IS NULL AND o.discarded_at IS NULL
+				AND o.aggregate_type='MATCH_POLL' AND o.event_type='telegram.match-result'
+				AND o.id::text=r.delivery_key
+		)`)
 	return err
+}
+
+func (r *RetentionRepository) DeleteEarlyVotesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	tag, err := executor(ctx, r.pool).Exec(ctx, `
+		DELETE FROM early_telegram_vote v
+		WHERE v.received_at < $1 AND NOT EXISTS (
+			SELECT 1 FROM match_poll p WHERE p.telegram_poll_id=v.telegram_poll_id AND p.status='OPEN'
+		)`, cutoff)
+	return tag.RowsAffected(), err
 }

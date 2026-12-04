@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,8 +14,13 @@ import (
 )
 
 type personalScheduleReader interface {
-	SubscriptionSchedule(context.Context, common.ChatID, competition.GameCode, time.Time) ([]scoring.ScheduledPrediction, error)
+	SubscriptionSchedule(context.Context, common.ChatID, competition.GameCode, time.Time, int, bool) ([]scoring.ScheduledPrediction, error)
 }
+
+const (
+	schedulePreviewLimit = 100
+	scheduleExportLimit  = 1000
+)
 
 type scheduleEntryDTO struct {
 	Game     string    `json:"game"`
@@ -21,7 +28,13 @@ type scheduleEntryDTO struct {
 	First    string    `json:"first_team"`
 	Second   string    `json:"second_team"`
 	StartsAt time.Time `json:"starts_at"`
+	Status   string    `json:"status"`
 	PollURL  string    `json:"poll_url,omitempty"`
+}
+
+type scheduleDTO struct {
+	Entries   []scheduleEntryDTO `json:"entries"`
+	Truncated bool               `json:"truncated"`
 }
 
 type scheduleMembership interface {
@@ -55,27 +68,36 @@ func scheduleHandler(deps MiniAppDeps, authz MiniAppAuthorizer) http.Handler {
 			return
 		}
 		now := deps.Clock.Now()
-		items, err := reader.SubscriptionSchedule(r.Context(), *chatID, selected.Game, now)
+		export := r.PathValue("format") == "ics"
+		limit := schedulePreviewLimit
+		if export {
+			limit = scheduleExportLimit
+		}
+		items, err := reader.SubscriptionSchedule(r.Context(), *chatID, selected.Game, now, limit+1, !export)
 		if err != nil {
 			miniAppError(w, deps.Log, "schedule unavailable", err)
 			return
 		}
-		if r.PathValue("format") == "ics" {
+		truncated := len(items) > limit
+		if export {
+			if truncated {
+				http.Error(w, "calendar is too large; select a game", http.StatusUnprocessableEntity)
+				return
+			}
 			w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
 			w.Header().Set("Content-Disposition", `attachment; filename="cs2-predictor.ics"`)
 			_, _ = w.Write([]byte(scheduleCalendar(items, now)))
 			return
 		}
+		items = items[:min(len(items), limit)]
 		entries := make([]scheduleEntryDTO, 0, len(items))
 		for _, item := range items {
 			entries = append(entries, scheduleEntryDTO{
 				Game: string(item.Game), Event: item.Event, First: item.First, Second: item.Second,
-				StartsAt: item.StartsAt, PollURL: common.TelegramMessageURL(chatID.Value, item.MessageID, item.TopicID),
+				StartsAt: item.StartsAt, Status: string(item.Status), PollURL: common.TelegramMessageURL(chatID.Value, item.MessageID, item.TopicID),
 			})
 		}
-		writeJSON(w, struct {
-			Entries []scheduleEntryDTO `json:"entries"`
-		}{entries})
+		writeJSON(w, scheduleDTO{Entries: entries, Truncated: truncated})
 	})
 }
 
@@ -117,8 +139,22 @@ func scheduleCalendar(items []scoring.ScheduledPrediction, now time.Time) string
 		line("BEGIN:VEVENT")
 		line("UID:" + item.MatchID.Value.String() + "@cs2predictor")
 		line("DTSTAMP:" + now.UTC().Format(date))
+		line("SEQUENCE:" + strconv.FormatInt(max(0, min(item.Version, math.MaxInt32)), 10))
 		line("DTSTART:" + item.StartsAt.UTC().Format(date))
-		line("SUMMARY:" + escape.Replace(item.First+" vs "+item.Second))
+		if item.Status == competition.MatchPostponed {
+			line("STATUS:TENTATIVE")
+		}
+		teams := [2]string{strings.TrimSpace(item.First), strings.TrimSpace(item.Second)}
+		for i, team := range teams {
+			if team == "" {
+				teams[i] = "TBD"
+			}
+		}
+		summary := teams[0] + " vs " + teams[1]
+		if teams[0] == "TBD" && teams[1] == "TBD" && strings.TrimSpace(item.Event) != "" {
+			summary = item.Event + " · " + summary
+		}
+		line("SUMMARY:" + escape.Replace(summary))
 		line("DESCRIPTION:" + escape.Replace(item.Event))
 		line("END:VEVENT")
 	}

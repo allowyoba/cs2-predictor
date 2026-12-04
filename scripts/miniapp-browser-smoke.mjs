@@ -15,9 +15,20 @@ try {
   const errors = [];
   const requests = [];
   let failedHistory = false;
+  let accessRequests = 0;
+  let accessStatus = 'NONE';
+  let autoSubscribe = true;
+  let calendarOversize = false;
+  let failedScopedActive = false;
+  let cs2LogoCatalogRequests = 0;
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => { window.Telegram = { WebApp: { initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark' } }; });
   await page.route('https://telegram.org/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
+  const unexpectedAPIRequests = [];
+  await page.route('https://wrong-api.test/**', (route) => {
+    unexpectedAPIRequests.push(route.request().url());
+    return route.abort();
+  });
   await page.route('https://app.test/**', async (route) => {
     const url = new URL(route.request().url());
     const routePath = url.pathname;
@@ -27,55 +38,195 @@ try {
       return route.fulfill({ contentType, body: await readFile(new URL(file, staticRoot)) });
     }
     requests.push(routePath + url.search);
+    if (routePath.endsWith('/teams') && url.searchParams.get('game') === 'cs2') {
+      if (!url.searchParams.has('name') && ++cs2LogoCatalogRequests === 1) {
+        return route.fulfill({ status: 503 });
+      }
+      return route.fulfill({ json: { teams: [{ name: 'Alpha', logo: '/app/brand.svg' },
+        { name: 'ALPHA', logo: '/app/brand.png', chip: 'dark' }] } });
+    }
+    if (routePath.endsWith('/active')) {
+      if (url.searchParams.get('chat') === '-556' && !failedScopedActive) {
+        failedScopedActive = true;
+        return route.fulfill({ status: 503 });
+      }
+      return route.fulfill({ json: { count: 1, entries: [{
+        game: 'CS2', event: 'Active Cup', first_team: 'Alpha', second_team: 'Beta',
+        predicted: '2:0', status: 'POSTPONED', starts_at: '2026-12-04T20:00:00Z',
+      }] } });
+    }
+    if (routePath.endsWith('/access')) {
+      if (route.request().method() === 'POST') {
+        accessRequests++;
+        if (accessRequests === 1) return route.fulfill({ status: 503 });
+        accessStatus = 'PENDING';
+      }
+      return route.fulfill({ json: { status: accessStatus } });
+    }
     if (routePath.endsWith('/dashboard')) {
       if (url.searchParams.get('chat') === '-555') return route.fulfill({status:403, json:{status:'PENDING'}});
       return route.fulfill({ json: {
         user: { display_name: 'Tester', locale: 'EN' },
         summary: { predictions: 1, accuracy: 100, correct: 1, exact: 1, points: 2, tournaments: 1 },
         form: { recent: [true], current_streak: 1, best_streak: 1 },
-        games: [{ game: 'CS2', predictions: 1, accuracy: 100 }, { game: 'DOTA2', predictions: 1, accuracy: 100 }],
-        chats: [{ id: '-555', title: 'Test Chat', chat: 'Test Chat' }, { id: '-556', title: 'Other Chat', chat: 'Other Chat' }],
+        games: [{ game: 'CS2', predictions: 2, accuracy: 50, recent: [true, false] },
+          { game: 'DOTA2', predictions: url.searchParams.has('game') ? 2 : 0, accuracy: 50, recent: [false, true] }],
+        chats: [{ id: -555, title: 'Test Chat', chat: 'Test Chat' }, { id: -556, title: 'Other Chat', chat: 'Other Chat' }],
       } });
     }
-    if (routePath.endsWith('/history') && !url.searchParams.has('limit') && !failedHistory) {
-      failedHistory = true;
-      return route.fulfill({ status: 503 });
+    if (routePath.endsWith('/me/settings')) {
+      return route.fulfill({ json: {
+        personal: { locale: 'EN', notify: [] },
+        chats: [{ id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [],
+          games: [{ game: 'DOTA2', enabled: true, auto_subscribe: autoSubscribe }] }],
+      } });
     }
-    if (routePath.endsWith('/schedule/ics')) return route.fulfill({contentType:'text/calendar', body:'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'});
-    if (routePath.endsWith('/schedule')) return route.fulfill({json:{entries:[{game:'CS2',event:'Cup',first_team:'Alpha',second_team:'Beta',starts_at:'2026-12-04T20:00:00Z'}]}});
+    if (routePath.endsWith('/results')) {
+      const game = url.searchParams.get('game');
+      if (!game) return;
+      return route.fulfill({ json: {
+        summary: { predictions: 1, accuracy: 100 },
+        available_months: game === 'DOTA2' ? [{ key: 'month:2026-03', label: 'March 2026' }] : [],
+        available_years: [],
+      } });
+    }
+    if (routePath.endsWith('/history') && ['100', '4'].includes(url.searchParams.get('limit'))) {
+      const count = Number(url.searchParams.get('limit'));
+      return route.fulfill({ json: {
+        entries: Array.from({ length: count }, (_, index) => ({ game: 'CS2', first_team: 'Alpha', second_team: 'Beta',
+          event: 'Analytics Cup', event_id: index < count / 2 ? 'cup-a' : 'cup-b', played_at: new Date(Date.UTC(2026, 11, 3 - index)).toISOString(),
+          actual: '2:0', predicted: '2:0', correct: index % 2 === 0, points: 2 })),
+        next_cursor: count === 100 ? 'analytics-fixture' : undefined,
+      } });
+    }
+    if (routePath.endsWith('/history') && !url.searchParams.has('limit')) {
+      if (!failedHistory) {
+        failedHistory = true;
+        return route.fulfill({ status: 503 });
+      }
+      const older = url.searchParams.get('cursor') === 'older-fixture';
+      return route.fulfill({ json: {
+        entries: [{ game: 'CS2', first_team: 'Alpha', second_team: 'Beta',
+          event: older ? 'Older Cup' : 'Recent Cup', played_at: '2026-12-03T20:00:00Z',
+          actual: '2:0', predicted: '2:0', correct: true, points: 2 }],
+        next_cursor: older ? undefined : 'older-fixture',
+      } });
+    }
+    if (routePath.endsWith('/schedule/ics')) {
+      if (!url.searchParams.has('chat')) return;
+      if (calendarOversize) return route.fulfill({ status: 422 });
+      return route.fulfill({contentType:'text/calendar', body:'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'});
+    }
+    if (routePath.endsWith('/schedule')) return route.fulfill({json:{truncated:true,entries:[{game:'CS2',event:'Cup',first_team:'Alpha',second_team:'Beta',starts_at:'2026-12-04T20:00:00Z'}]}});
     if (routePath.endsWith('/playoffs')) return route.fulfill({ json: { entries: [
       { stage: 'Semifinal', event: 'Cup', first_team: 'Alpha', second_team: 'Beta', predicted: '2:0', actual: '2:0', points: 2 },
     ] } });
     if (routePath.endsWith('/year-awards')) return route.fulfill({ json: [] });
     return route.fulfill({ json: { entries: [], chats: [], awards: [], teams: [], games: [] } });
   });
-  await page.goto('https://app.test/app/');
+  await page.goto('https://app.test/app/?api=https://wrong-api.test');
   await page.locator('#app[data-state="ready"]').waitFor();
+  await page.locator('#activeList').getByText('Postponed · tentative start', { exact: false }).waitFor();
+  const alphaCrest = page.locator('#activeList [data-crest-name="Alpha"] img');
+  await alphaCrest.waitFor();
+  assert.equal(await alphaCrest.getAttribute('src'), '/app/brand.svg');
+  await page.locator('#chatRail').getByRole('button', { name: 'Other Chat' }).click();
+  const retryActive = page.locator('#activeList').getByRole('button', { name: 'Try again' });
+  await retryActive.waitFor();
+  assert.equal(cs2LogoCatalogRequests, 2);
+  assert.equal(await page.locator('#activeCount').textContent(), '');
+  assert.equal(await page.locator('#activeList .active-row').count(), 0);
+  await retryActive.click();
+  await page.locator('#activeList .active-row').waitFor();
+  assert.equal(await alphaCrest.getAttribute('src'), '/app/brand.svg');
+  await page.locator('#chatRail').getByRole('button', { name: 'All chats' }).click();
   assert.ok(!requests.some((value) => /\/me\/(history|segments|settings|results)(?:\?|$)/.test(value) && !value.includes('limit=5')), requests.join('\n'));
+  const dotaChip = page.locator('#gameRail button[data-game="dota2"]');
+  await dotaChip.waitFor();
+  assert.equal(await dotaChip.locator('small').count(), 0);
+  const firstResults = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/results'));
+  await page.locator('[data-target="results"]').click();
+  const oldResults = await firstResults;
+  const abortedResults = page.waitForEvent('requestfailed', { predicate: (request) => request === oldResults });
+  const newResults = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/results') && new URL(response.url()).searchParams.get('game') === 'DOTA2');
   const dota = page.waitForResponse((response) => response.url().includes('/dashboard?game=DOTA2'));
   await page.locator('#gameRail button').filter({ hasText: 'Dota 2' }).click();
   await dota;
+  await abortedResults;
+  assert.equal((await newResults).status(), 200);
+  const march = page.locator('#resultsPeriodSwitch button').filter({ hasText: 'March 2026' });
+  await march.click();
+  await march.and(page.locator('[aria-pressed="true"]')).waitFor();
+  const resetResults = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/results') && url.searchParams.get('game') === 'CS2' && url.searchParams.get('period') === 'all';
+  });
+  await page.locator('#gameRail button[data-game="cs2"]').click();
+  assert.equal((await resetResults).status(), 200);
+  await march.waitFor({ state: 'detached' });
+  await page.locator('[data-target="analytics"]').click();
+  const hundred = page.locator('#rollingWindow').getByRole('button', { name: '100', exact: true });
+  await hundred.click();
+  await hundred.and(page.locator('[aria-pressed="true"]')).waitFor();
+  await page.locator('#rollingChart svg').waitFor();
+  await page.locator('#rollingLegend').getByText('100% all time', { exact: true }).waitFor();
+  assert.equal(await page.locator('#tournamentTable .tournament-row').count(), 2);
+  const dotaForm = page.locator('#crossGame .multiple').filter({ hasText: 'Dota 2' }).locator('.spark-mark');
+  assert.deepEqual(await dotaForm.evaluateAll((marks) => marks.map((mark) => mark.classList.contains('won'))), [false, true]);
+  assert.ok(requests.some((value) => value.includes('limit=4&cursor=analytics-fixture')), requests.join('\n'));
+  await page.locator('[data-target="dashboard"]').click();
   await page.locator('[data-go="schedule"]').click();
   await page.getByText('Alpha · Beta').waitFor();
+  await page.getByText('Showing the next 100 matches.', { exact: false }).waitFor();
+  const chatScope = page.locator('#chatRail');
+  await chatScope.getByRole('button', { name: 'Personal subscriptions' }).waitFor();
+  const personalExport = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/schedule/ics'));
+  await page.locator('#exportSchedule').click();
+  const staleExport = await personalExport;
+  const cancelledExport = page.waitForEvent('requestfailed', { predicate: (request) => request === staleExport });
+  await chatScope.getByRole('button', { name: 'Other Chat' }).click();
+  await cancelledExport;
   const download = page.waitForEvent('download');
   await page.locator('#exportSchedule').click();
   assert.equal((await download).suggestedFilename(), 'cs2-predictor.ics');
+  calendarOversize = true;
+  await page.locator('#exportSchedule').click();
+  await page.getByText('Select a game and export again.', { exact: false }).waitFor();
+  await chatScope.getByRole('button', { name: 'Personal subscriptions' }).click();
   await page.locator('[data-target="results"]').click();
   await page.locator('[data-go="playoffs"]').click();
   await page.getByText('Semifinal').waitFor();
   await page.locator('[data-target="results"]').click();
   await page.locator('section[data-screen="results"] [data-go="history"]').click();
-  const retry = page.locator('#historyFeed button');
-  await retry.click();
-  await page.waitForFunction(() => !document.querySelector('#historyFeed button'));
+  await page.locator('#historyFeed').getByRole('button', { name: 'Try again' }).click();
+  await page.getByText('Recent Cup').waitFor();
+  await page.getByRole('button', { name: 'Load older predictions' }).click();
+  await page.getByText('Older Cup').waitFor();
+  assert.equal(await page.locator('#historyFeed .history-card').count(), 2);
+  assert.equal(await page.locator('#historyFeed .date-label').count(), 1);
   const scopedChat = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return url.pathname.endsWith('/dashboard') && url.searchParams.get('chat') === '-556';
   });
   await page.locator('#chatRail button').filter({ hasText: 'Other Chat' }).click();
   assert.equal((await scopedChat).status(), 200);
+  await page.locator('[data-target="profile"]').click();
+  await page.locator('[data-go="settings"]').click();
+  const auto = page.locator('#chatSettings').getByRole('switch', { name: 'Dota 2: auto-subscribe to top-tier tournaments', includeHidden: true });
+  await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
+  await page.locator('[data-target="profile"]').click();
+  autoSubscribe = false;
+  await page.locator('[data-go="settings"]').click();
+  await auto.and(page.locator('[aria-checked="false"]')).waitFor({ state: 'attached' });
+  await page.locator('[data-target="results"]').click();
   await page.locator('#chatRail button').filter({hasText:'Test Chat'}).click();
   await page.locator('#accessNotice').waitFor({state:'visible'});
+  const access = page.locator('#accessNotice');
+  await access.getByRole('button', { name: 'Request access' }).click();
+  await access.getByRole('button', { name: 'Try again' }).click();
+  await access.getByText('Your access request has been sent.', { exact: false }).waitFor();
+  assert.equal(accessRequests, 2);
+  assert.deepEqual(unexpectedAPIRequests, []);
   assert.deepEqual(errors, []);
   console.log('Mini App browser smoke passed');
 } finally {

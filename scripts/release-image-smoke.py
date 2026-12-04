@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Exercise the release image and its predecessor against one isolated database."""
+
+import argparse
+import hashlib
+import hmac
+import json
+from pathlib import Path
+import subprocess
+import time
+import urllib.parse
+import uuid
+
+TOKEN = "100001:fixture-token"
+WEBHOOK_SECRET = "local-release-smoke-secret"
+USER_ID = 90123
+FINISHED_POLL = "00000000-0000-0000-0000-000000000221"
+OPEN_POLL = "00000000-0000-0000-0000-000000000222"
+
+MOCK = """
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+
+class API(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.do_POST()
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        bot = {"id": 100001, "is_bot": True, "first_name": "Fixture", "username": "fixture_bot"}
+        result = bot if self.path.endswith("/getMe") else True
+        body = json.dumps({"ok": True, "result": result}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+ThreadingHTTPServer(("0.0.0.0", 8090), API).serve_forever()
+"""
+
+REQUESTS = """
+import json
+import sys
+import urllib.request
+
+request = urllib.request.Request(
+    "http://bot:8080/api/miniapp/v1/me/results?period=all",
+    headers={"Authorization": sys.argv[1]},
+)
+for _ in range(int(sys.argv[2])):
+    with urllib.request.urlopen(request, timeout=8) as response:
+        summary = json.load(response)["summary"]
+        assert summary["points"] == 3 and summary["predictions"] == 2, summary
+"""
+
+HISTORY_REQUESTS = """
+import json
+import sys
+import urllib.parse
+import urllib.request
+
+def page(**params):
+    request = urllib.request.Request(
+        "http://bot:8080/api/miniapp/v1/me/history?" + urllib.parse.urlencode({"limit": 1, **params}),
+        headers={"Authorization": sys.argv[1]},
+    )
+    with urllib.request.urlopen(request, timeout=8) as response:
+        return json.load(response)
+
+first = page()
+assert first["count"] == 1 and first["entries"][0]["points"] == 2, first
+second = page(cursor=first["next_cursor"])
+assert second["count"] == 1 and second["entries"][0]["points"] == 1, second
+assert first["entries"][0]["played_at"] > second["entries"][0]["played_at"], (first, second)
+assert first["entries"][0]["event_id"] == second["entries"][0]["event_id"], (first, second)
+assert "next_cursor" not in second, second
+"""
+
+CALENDAR_REQUEST = """
+import json
+import sys
+import urllib.request
+
+request = urllib.request.Request(
+    "http://bot:8080/api/miniapp/v1/me/schedule/ics",
+    headers={"Authorization": sys.argv[1]},
+)
+with urllib.request.urlopen(request, timeout=8) as response:
+    assert response.headers.get_content_type() == "text/calendar"
+    lines = response.read().decode().splitlines()
+    assert lines.count("BEGIN:VEVENT") == 1, lines
+    parts = dict(line.split(":", 1) for line in lines if line.startswith(("UID:", "SEQUENCE:", "DTSTART:")))
+    print(json.dumps(parts))
+"""
+
+FIXTURE = f"""
+INSERT INTO telegram_chat(id,title) VALUES(-90123,'Audit fixture'),({USER_ID},'Fixture private chat');
+INSERT INTO telegram_user(id,display_name) VALUES({USER_ID},'Fixture player');
+INSERT INTO miniapp_access(user_id,status) VALUES({USER_ID},'GRANTED');
+INSERT INTO tournament_event(id,game_id,provider_id,external_id,name,status)
+SELECT '00000000-0000-0000-0000-000000000111', g.id, p.id, 'audit-series', 'Audit series', 'RUNNING'
+FROM game g CROSS JOIN data_provider p WHERE g.code='CS2' AND p.code='PANDASCORE';
+INSERT INTO chat_enabled_game(chat_id,game_id)
+SELECT {USER_ID},id FROM game WHERE code='CS2' ON CONFLICT DO NOTHING;
+INSERT INTO event_subscription(chat_id,event_id,subscribed_at)
+VALUES ({USER_ID},'00000000-0000-0000-0000-000000000111',now());
+INSERT INTO esport_match(id,event_id,provider_id,external_id,status,series_kind,series_size,scheduled_at,first_score,second_score)
+SELECT '00000000-0000-0000-0000-000000000121','00000000-0000-0000-0000-000000000111',id,
+       'audit-finished','FINISHED','BEST_OF',3,now()-interval '1 hour',2,0
+FROM data_provider WHERE code='PANDASCORE';
+INSERT INTO esport_match(id,event_id,provider_id,external_id,status,series_kind,series_size,scheduled_at)
+SELECT '00000000-0000-0000-0000-000000000122','00000000-0000-0000-0000-000000000111',id,
+       'audit-open','NOT_STARTED','BEST_OF',3,now()+interval '1 hour'
+FROM data_provider WHERE code='PANDASCORE';
+INSERT INTO esport_match(id,event_id,provider_id,external_id,status,series_kind,series_size,scheduled_at,first_score,second_score)
+SELECT '00000000-0000-0000-0000-000000000123','00000000-0000-0000-0000-000000000111',id,
+       'audit-older','FINISHED','BEST_OF',3,now()-interval '3 hours',2,0
+FROM data_provider WHERE code='PANDASCORE';
+INSERT INTO match_poll(id,chat_id,match_id,status,closes_at,telegram_poll_id,telegram_message_id,bot_managed_deadline) VALUES
+  ('{FINISHED_POLL}',-90123,'00000000-0000-0000-0000-000000000121','CLOSED',now()-interval '1 hour','fixture-finished',1,true),
+  ('{OPEN_POLL}',-90123,'00000000-0000-0000-0000-000000000122','OPEN',now()+interval '1 hour','fixture-open',2,true),
+  ('00000000-0000-0000-0000-000000000223',-90123,'00000000-0000-0000-0000-000000000123','CLOSED',now()-interval '3 hours','fixture-older',3,true);
+INSERT INTO poll_option(poll_id,option_index,first_score,second_score) VALUES
+  ('{FINISHED_POLL}',0,2,0),('{OPEN_POLL}',0,2,0),('{OPEN_POLL}',1,2,1),('00000000-0000-0000-0000-000000000223',0,2,1);
+INSERT INTO prediction_vote(poll_id,user_id,option_index,voted_at) VALUES
+  ('{FINISHED_POLL}',{USER_ID},0,now()-interval '2 hours'),
+  ('00000000-0000-0000-0000-000000000223',{USER_ID},0,now()-interval '4 hours');
+INSERT INTO score_award(poll_id,user_id,points,kind,awarded_at) VALUES
+  ('{FINISHED_POLL}',{USER_ID},2,'EXACT_SCORE',now()),
+  ('00000000-0000-0000-0000-000000000223',{USER_ID},1,'OUTCOME',now()-interval '2 hours');
+INSERT INTO match_settlement(poll_id,result_hash,settled_at) VALUES ('{FINISHED_POLL}','baseline-settlement',now());
+"""
+
+
+def docker(*args, data=None, check=True):
+    return subprocess.run(
+        ["docker", *args], input=data, capture_output=True, text=True, timeout=90, check=check
+    )
+
+
+def wait_for(*args):
+    for _ in range(90):
+        if docker(*args, check=False).returncode == 0:
+            return
+        time.sleep(0.5)
+    raise RuntimeError(f"timed out waiting for {args[1]}")
+
+
+def init_data():
+    params = {
+        "auth_date": str(int(time.time())),
+        "user": json.dumps({"id": USER_ID, "first_name": "Fixture", "language_code": "en"}),
+    }
+    message = "\n".join(f"{key}={value}" for key, value in sorted(params.items()))
+    key = hmac.digest(b"WebAppData", TOKEN.encode(), hashlib.sha256)
+    params["hash"] = hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
+    return "tma " + urllib.parse.urlencode(params)
+
+
+def smoke(args):
+    prefix = "cs2-smoke-" + uuid.uuid4().hex[:8]
+    network, db, mock, bot = (f"{prefix}-{role}" for role in ("net", "db", "mock", "bot"))
+    containers = []
+
+    def start(name, alias, *options):
+        docker("run", "-d", "--name", name, "--network", network, "--network-alias", alias, *options)
+        containers.append(name)
+
+    def stop(name):
+        docker("stop", "-t", "5", name)
+        docker("rm", "-v", name)
+        containers.remove(name)
+
+    def sql(statement):
+        return docker("exec", "-i", db, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
+                      "-U", "fixture", "-d", "fixture", data=statement).stdout.strip()
+
+    def schema_versions():
+        applied = sql("SELECT version_id FROM goose_db_version WHERE is_applied AND version_id > 0;")
+        return {int(version) for version in applied.splitlines()}
+
+    def assert_schema(expected):
+        applied = schema_versions()
+        assert applied == expected, {
+            "missing_migrations": sorted(expected - applied),
+            "unexpected_migrations": sorted(applied - expected),
+        }
+
+    def launch(image, commit):
+        start(
+            bot, "bot",
+            "-e", "DATABASE_URL=postgresql://db:5432/fixture", "-e", "DATABASE_USER=fixture",
+            "-e", "DATABASE_PASSWORD=fixture-password", "-e", f"TELEGRAM_BOT_TOKEN={TOKEN}",
+            "-e", f"TELEGRAM_WEBHOOK_SECRET={WEBHOOK_SECRET}", "-e", "TELEGRAM_BASE_URL=http://mock:8090",
+            "-e", "PANDASCORE_TOKEN=fixture-token", "-e", "PANDASCORE_BASE_URL=http://mock:8090",
+            "-e", "APP_SCHEDULING_ENABLED=false", "-e", "VALVE_VRS_ENABLED=false", image,
+        )
+        wait_for("exec", bot, "curl", "-fsS", "--max-time", "2", "http://localhost:8080/healthz/ready")
+        version = json.loads(docker("exec", bot, "curl", "-fsS", "http://localhost:8080/version").stdout)
+        assert version["commit"] == commit, version
+
+    def requests(count):
+        docker("exec", mock, "python", "-c", REQUESTS, init_data(), str(count))
+
+    migrations = Path(__file__).resolve().parents[1] / "internal/adapter/postgres/migrations"
+    expected = {int(path.name.split("_", 1)[0]) for path in migrations.glob("[0-9]*_*.sql")}
+    assert expected, f"No migrations found in {migrations}"
+
+    def calendar():
+        return json.loads(docker("exec", mock, "python", "-c", CALENDAR_REQUEST, init_data()).stdout)
+
+    docker("network", "create", "--internal", network)
+    try:
+        start(db, "db", "-e", "POSTGRES_DB=fixture", "-e", "POSTGRES_USER=fixture",
+              "-e", "POSTGRES_PASSWORD=fixture-password", "postgres:17-alpine")
+        wait_for("exec", db, "pg_isready", "-h", "127.0.0.1", "-U", "fixture", "-d", "fixture")
+        start(mock, "mock", "python:3.12-alpine", "python", "-c", MOCK)
+        launch(args.baseline, args.baseline_commit)
+        baseline_versions = schema_versions()
+        assert baseline_versions, "Baseline did not apply any migrations"
+        sql(FIXTURE)
+        requests(1)
+        stop(bot)
+
+        launch(args.candidate, args.commit)
+        assert_schema(expected)
+        assert sql(f"SELECT exact_points FROM match_settlement WHERE poll_id='{FINISHED_POLL}';") == "2"
+        requests(args.requests)
+        docker("exec", mock, "python", "-c", HISTORY_REQUESTS, init_data())
+        before = calendar()
+        sql("""UPDATE esport_match SET scheduled_at=scheduled_at+interval '1 hour', version=version+1
+               WHERE id='00000000-0000-0000-0000-000000000122';""")
+        after = calendar()
+        assert before["UID"] == after["UID"] == "00000000-0000-0000-0000-000000000122@cs2predictor", (before, after)
+        assert before["DTSTART"] < after["DTSTART"] and int(after["SEQUENCE"]) == int(before["SEQUENCE"])+1, (before, after)
+        payload = json.dumps({"update_id": 1001, "poll_answer": {
+            "poll_id": "fixture-open", "user": {"id": USER_ID, "first_name": "Fixture"}, "option_ids": [1],
+        }})
+        for _ in range(2):
+            docker("exec", bot, "curl", "-fsS", "--max-time", "8",
+                   "-H", f"X-Telegram-Bot-Api-Secret-Token: {WEBHOOK_SECRET}", "-H", "Content-Type: application/json",
+                   "--data", payload, "http://localhost:8080/telegram/webhook")
+        assert sql(f"SELECT count(*) FROM prediction_vote_revision WHERE poll_id='{OPEN_POLL}' AND option_index=1;") == "1"
+        stop(bot)
+
+        launch(args.baseline, args.baseline_commit)
+        assert_schema(expected)
+        requests(1)
+        assert sql(f"SELECT option_index FROM prediction_vote WHERE poll_id='{OPEN_POLL}' AND user_id={USER_ID};") == "1"
+        print(f"Schema {max(baseline_versions)} → {max(expected)}; "
+              f"{args.requests} authenticated requests, history pagination, calendar revisions, webhook deduplication and application rollback passed.")
+    except (subprocess.CalledProcessError, RuntimeError, AssertionError) as err:
+        if isinstance(err, subprocess.CalledProcessError):
+            print(err.stderr[-5000:])
+        if bot in containers:
+            logs = docker("logs", bot, check=False)
+            print(logs.stdout[-5000:] + logs.stderr[:5000])
+        raise
+    finally:
+        for name in reversed(containers):
+            docker("stop", "-t", "5", name, check=False)
+            docker("rm", "-v", name, check=False)
+        docker("network", "rm", network, check=False)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline", required=True, help="published predecessor image or local equivalent")
+    parser.add_argument("--baseline-commit", required=True)
+    parser.add_argument("--candidate", required=True)
+    parser.add_argument("--commit", required=True, help="expected candidate commit reported by /version")
+    parser.add_argument("--requests", type=int, default=600)
+    smoke(parser.parse_args())

@@ -51,12 +51,24 @@ type MenuCleanup struct {
 // Delete before Telegram's 48-hour deadline; close menus missed during downtime.
 func (c *MenuCleanup) Dispatch(ctx context.Context) {
 	_, err := c.Lock.Execute(ctx, "cs2predictor:menu-cleanup", func(ctx context.Context) error {
-		messages, err := c.Store.StaleMenus(ctx, c.Clock.Now().Add(-chat.MenuLifetime), 100)
+		now := c.Clock.Now()
+		messages, err := c.Store.StaleMenus(ctx, now.Add(-chat.MenuLifetime), now, 100)
 		if err != nil {
 			return err
 		}
 		for _, m := range messages {
-			if err := c.close(ctx, m); err != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := c.close(common.WithQueuedDelivery(ctx), m); err != nil {
+				until := c.Clock.Now().Add(30 * time.Minute)
+				var deferred *common.DeferredError
+				if errors.As(err, &deferred) && deferred.Until.After(until) {
+					until = deferred.Until
+				}
+				if saveErr := c.Store.DeferMenuCleanup(ctx, m, until); saveErr != nil {
+					err = errors.Join(err, saveErr)
+				}
 				c.Log.Warn("menu cleanup failed", "chatId", m.ChatID.Value, "messageId", m.MessageID, "error", err)
 			}
 		}

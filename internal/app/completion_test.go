@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"testing"
 	"time"
@@ -128,7 +129,7 @@ func (fakeChatsForCompletion) ClearEventTopic(context.Context, common.ChatID, co
 
 type fakeScoringForCompletion struct {
 	leaderboard      []scoring.UserStanding
-	completionHashes map[common.ChatID]string
+	completionHashes map[common.ChatID]scoring.EventCompletion
 	medalsAwarded    int
 }
 
@@ -151,13 +152,13 @@ func (f *fakeScoringForCompletion) AwardMedals(context.Context, common.ChatID, c
 	f.medalsAwarded++
 	return nil
 }
-func (f *fakeScoringForCompletion) EventCompletionHash(_ context.Context, chatID common.ChatID, _ common.EventID) (string, bool, error) {
+func (f *fakeScoringForCompletion) EventCompletion(_ context.Context, chatID common.ChatID, _ common.EventID) (scoring.EventCompletion, bool, error) {
 	h, ok := f.completionHashes[chatID]
 	return h, ok, nil
 }
-func (f *fakeScoringForCompletion) MarkEventCompleted(_ context.Context, chatID common.ChatID, _ common.EventID, hash string, _ time.Time) error {
+func (f *fakeScoringForCompletion) MarkEventCompleted(_ context.Context, chatID common.ChatID, _ common.EventID, hash scoring.EventCompletion, _ time.Time) error {
 	if f.completionHashes == nil {
-		f.completionHashes = map[common.ChatID]string{}
+		f.completionHashes = map[common.ChatID]scoring.EventCompletion{}
 	}
 	f.completionHashes[chatID] = hash
 	return nil
@@ -367,6 +368,46 @@ func TestEventCompletion_DMsEachParticipantTheirOwnResult(t *testing.T) {
 	}
 	if !chatRecap {
 		t.Fatal("the chat recap must be unaffected by the personal one")
+	}
+}
+
+type emptyRecapSpecials struct{}
+
+func (emptyRecapSpecials) EventSpecials(context.Context, common.ChatID, common.EventID) (scoring.EventSpecials, error) {
+	return scoring.EventSpecials{}, nil
+}
+
+func TestEventCompletionDistinguishesNamesakesInPersonalRecaps(t *testing.T) {
+	eventID := common.NewEventID()
+	catalog := &fakeCatalogForCompletion{matches: map[common.EventID][]competition.Match{
+		eventID: {newMatch(competition.MatchFinished)},
+	}}
+	subs := &fakeSubsForCompletion{chats: []common.ChatID{{Value: -1}}}
+	scoringRepo := &fakeScoringForCompletion{leaderboard: []scoring.UserStanding{
+		{UserID: common.UserID{Value: 1}, DisplayName: "Same name", Rank: 1, Points: 4, Predictions: 2, ExactPredictions: 2},
+		{UserID: common.UserID{Value: 2}, DisplayName: "Same name", Rank: 2, Predictions: 1},
+	}}
+	outbox := newTestOutboxForCompletion()
+	audience := &fakeRecapAudience{optedIn: map[int64]bool{1: true, 2: true}}
+	svc := NewEventCompletionService(catalog, subs, fakeChatsForCompletion{}, scoringRepo, emptyRecapSpecials{}, outbox,
+		common.SystemUTCClock(), identityTx, slog.Default()).WithSwitches(allNotificationsOn{}).WithPersonalRecaps(audience)
+	if err := svc.Complete(context.Background(), competition.Event{ID: eventID, Name: "Major"}); err != nil {
+		t.Fatal(err)
+	}
+
+	personalAwards := make(map[int64]string)
+	for i, kind := range outbox.enqueued {
+		if kind != "telegram.event-recap-personal" {
+			continue
+		}
+		var payload common.EventRecapNotification
+		if err := json.Unmarshal([]byte(outbox.payloads[i]), &payload); err != nil {
+			t.Fatal(err)
+		}
+		personalAwards[payload.UserID] = payload.Award
+	}
+	if len(personalAwards) != 2 || personalAwards[1] != scoring.AwardExact || personalAwards[2] != "" {
+		t.Fatalf("award attributed to the wrong participant: %v", personalAwards)
 	}
 }
 
