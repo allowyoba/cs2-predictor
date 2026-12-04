@@ -76,6 +76,7 @@ type CompetitionProviderGateway struct {
 	failureStreak    map[string]int
 	circuitOpenUntil map[string]time.Time
 	circuitProbes    map[string]bool
+	circuitEpoch     map[string]uint64
 }
 
 // ObserveHealth attaches the observer after construction, since the
@@ -124,7 +125,7 @@ func NewCompetitionProviderGateway(providers []competition.DataProvider, config 
 	return &CompetitionProviderGateway{
 		config: config, providersByName: byName, metrics: metrics, clock: clock,
 		startedAt: clock.Now(), lastSuccess: map[string]time.Time{},
-		failureStreak: map[string]int{}, circuitOpenUntil: map[string]time.Time{}, circuitProbes: map[string]bool{},
+		failureStreak: map[string]int{}, circuitOpenUntil: map[string]time.Time{}, circuitProbes: map[string]bool{}, circuitEpoch: map[string]uint64{},
 	}, nil
 }
 
@@ -225,7 +226,7 @@ func execute[T any](ctx context.Context, g *CompetitionProviderGateway, operatio
 			break
 		}
 		name := provider.ProviderName()
-		release, blocked := g.beginProviderCall(name)
+		epoch, release, blocked := g.beginProviderCall(name)
 		if blocked {
 			g.record(name, operation, "circuit_open", 0)
 			errs = append(errs, fmt.Errorf("%s: circuit waiting for recovery", name))
@@ -240,7 +241,7 @@ func execute[T any](ctx context.Context, g *CompetitionProviderGateway, operatio
 		duration := g.clock.Now().Sub(start)
 		if err == nil {
 			g.record(name, operation, "success", duration)
-			g.recordSuccess(name)
+			g.recordSuccess(name, epoch)
 			return result, nil
 		}
 		_, partialBatch := errors.AsType[*competition.PartialMatchFetchError](err)
@@ -259,19 +260,14 @@ func execute[T any](ctx context.Context, g *CompetitionProviderGateway, operatio
 				partial, partialErr = result, err
 			}
 			g.record(name, operation, "partial", duration)
-			g.recordSuccess(name)
+			g.recordSuccess(name, epoch)
 		} else if quotaExhausted {
 			g.record(name, operation, "quota_exhausted", duration)
 		} else {
 			g.record(name, operation, "failure", duration)
 		}
 		errs = append(errs, err)
-		g.mu.Lock()
-		g.lastFailure = fmt.Sprintf("%s: %v", name, err)
-		g.mu.Unlock()
-		if !hasPartial && !quotaExhausted {
-			g.recordFailure(name)
-		}
+		g.recordProviderError(name, epoch, err, !hasPartial && !quotaExhausted)
 	}
 	return partial, &ErrProvidersUnavailable{Operation: operation, Errors: errs, partialErr: partialErr}
 }
@@ -283,21 +279,22 @@ func (g *CompetitionProviderGateway) record(provider, operation, result string, 
 }
 
 // beginProviderCall permits only one recovery probe after the backoff expires.
-func (g *CompetitionProviderGateway) beginProviderCall(provider string) (release func(), blocked bool) {
+func (g *CompetitionProviderGateway) beginProviderCall(provider string) (epoch uint64, release func(), blocked bool) {
 	if g.config.CircuitBreakerThreshold <= 0 {
-		return nil, false
+		return 0, nil, false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	epoch = g.circuitEpoch[provider]
 	until, ok := g.circuitOpenUntil[provider]
 	if !ok {
-		return nil, false
+		return epoch, nil, false
 	}
 	if g.clock.Now().Before(until) || g.circuitProbes[provider] {
-		return nil, true
+		return epoch, nil, true
 	}
 	g.circuitProbes[provider] = true
-	return func() {
+	return epoch, func() {
 		g.mu.Lock()
 		delete(g.circuitProbes, provider)
 		g.mu.Unlock()
@@ -305,8 +302,12 @@ func (g *CompetitionProviderGateway) beginProviderCall(provider string) (release
 }
 
 // recordSuccess resets the failure streak and closes the circuit.
-func (g *CompetitionProviderGateway) recordSuccess(provider string) {
+func (g *CompetitionProviderGateway) recordSuccess(provider string, epoch uint64) {
 	g.mu.Lock()
+	if g.circuitEpoch[provider] != epoch {
+		g.mu.Unlock()
+		return
+	}
 	_, wasOpen := g.circuitOpenUntil[provider]
 	g.lastSuccess[provider] = g.clock.Now()
 	g.lastFailure = ""
@@ -321,15 +322,21 @@ func (g *CompetitionProviderGateway) recordSuccess(provider string) {
 	}
 }
 
-// recordFailure bumps the provider's consecutive-failure streak and, once
+// recordProviderError bumps the provider's consecutive-failure streak and, once
 // it reaches CircuitBreakerThreshold, opens (or re-opens, doubling the
 // delay each additional failure, capped at CircuitBreakerMaxDelay) its
 // circuit.
-func (g *CompetitionProviderGateway) recordFailure(provider string) {
-	if g.config.CircuitBreakerThreshold <= 0 {
+func (g *CompetitionProviderGateway) recordProviderError(provider string, epoch uint64, err error, countFailure bool) {
+	g.mu.Lock()
+	if g.circuitEpoch[provider] != epoch {
+		g.mu.Unlock()
 		return
 	}
-	g.mu.Lock()
+	g.lastFailure = fmt.Sprintf("%s: %v", provider, err)
+	if !countFailure || g.config.CircuitBreakerThreshold <= 0 {
+		g.mu.Unlock()
+		return
+	}
 	g.failureStreak[provider]++
 	streak := g.failureStreak[provider]
 	if streak < g.config.CircuitBreakerThreshold {
@@ -347,6 +354,7 @@ func (g *CompetitionProviderGateway) recordFailure(provider string) {
 	}
 	_, alreadyOpen := g.circuitOpenUntil[provider]
 	g.circuitOpenUntil[provider] = g.clock.Now().Add(delay)
+	g.circuitEpoch[provider]++
 	lastFailure := g.lastFailure
 	g.mu.Unlock()
 

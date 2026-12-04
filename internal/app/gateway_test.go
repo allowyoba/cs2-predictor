@@ -153,6 +153,38 @@ func TestGateway_OnlyOneRecoveryProbeAfterBackoff(t *testing.T) {
 	}
 }
 
+func TestGateway_ExpiredRequestCannotChangeRecoveryState(t *testing.T) {
+	clock := &mutableClock{t: time.Now()}
+	provider := &fixedProvider{name: "PRIMARY"}
+	cfg := ProviderRoutingConfig{Order: []string{"PRIMARY"}, CircuitBreakerThreshold: 1,
+		CircuitBreakerBaseDelay: time.Minute, CircuitBreakerMaxDelay: time.Hour}
+	gw, err := NewCompetitionProviderGateway([]competition.DataProvider{provider}, cfg, nil, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, _, blocked := gw.beginProviderCall(provider.name)
+	if blocked {
+		t.Fatal("circuit blocked initial call")
+	}
+	gw.recordProviderError(provider.name, stale, errors.New("open circuit"), true)
+	clock.t = clock.t.Add(time.Minute)
+	probe, release, blocked := gw.beginProviderCall(provider.name)
+	if blocked || release == nil {
+		t.Fatal("recovery probe did not start")
+	}
+	defer release()
+
+	gw.recordSuccess(provider.name, stale)
+	gw.recordProviderError(provider.name, stale, errors.New("late failure"), true)
+	if _, _, blocked := gw.beginProviderCall(provider.name); !blocked {
+		t.Fatal("stale success closed the circuit during a probe")
+	}
+	gw.recordSuccess(provider.name, probe)
+	if _, _, blocked := gw.beginProviderCall(provider.name); blocked {
+		t.Fatal("stale failure prevented the valid probe from closing the circuit")
+	}
+}
+
 type cancelingEventsProvider struct {
 	fixedProvider
 	cancel context.CancelFunc
