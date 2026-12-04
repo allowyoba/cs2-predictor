@@ -427,11 +427,14 @@ func (r *ChatRepository) UserLocale(ctx context.Context, userID common.UserID) (
 	var raw *string
 	err := executor(ctx, r.pool).QueryRow(ctx,
 		`SELECT locale FROM telegram_user WHERE id = $1`, userID.Value).Scan(&raw)
-	if errors.Is(err, pgx.ErrNoRows) || raw == nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if raw == nil {
+		return nil, nil
 	}
 	locale := common.LocaleFrom(*raw)
 	return &locale, nil
