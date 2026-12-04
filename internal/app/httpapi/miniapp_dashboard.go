@@ -93,6 +93,7 @@ type MiniAppDeps struct {
 	BotToken    string
 	Stats       MiniAppStats
 	Access      MiniAppAccessChecker
+	RunTx       func(context.Context, func(context.Context) error) error
 	// Logos serves the mirrored game logos the rail draws.
 	Logos MiniAppLogos
 	// Names resolves the display name the rest of the bot uses.
