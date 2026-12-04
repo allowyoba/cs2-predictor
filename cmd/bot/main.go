@@ -155,7 +155,7 @@ func run() error {
 	// through it: the gateway via ObserveHealth, every enrichment sync via
 	// the ObservedSyncState decorator below.
 	adminAlerter := &app.AdminAlerter{
-		Outbox: outbox, Releases: enrichmentRepo, ChatIDs: cfg.TeamMatchOperatorChatIDs,
+		Outbox: outbox, Releases: enrichmentRepo, RunTx: runTx, ChatIDs: cfg.TeamMatchOperatorChatIDs,
 		Switches: chats, Locales: chats, Log: log,
 	}
 	gateway.ObserveHealth(adminAlerter)
