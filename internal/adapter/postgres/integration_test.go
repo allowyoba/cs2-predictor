@@ -5427,7 +5427,7 @@ func TestMenuLifetimeDoesNotExtendWithButtonActivity(t *testing.T) {
 	if err := chats.TouchMenu(ctx, old.ChatID, old.MessageID, now); err != nil {
 		t.Fatal(err)
 	}
-	stale, err := chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), 100)
+	stale, err := chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), now, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5437,10 +5437,23 @@ func TestMenuLifetimeDoesNotExtendWithButtonActivity(t *testing.T) {
 	if stale[0].CreatedAt.After(now.Add(-chat.MenuLifetime)) {
 		t.Fatal("creation timestamp was extended")
 	}
+	failed := stale[0]
+	retryAt := now.Add(30 * time.Minute)
+	if err := chats.DeferMenuCleanup(ctx, failed, retryAt); err != nil {
+		t.Fatal(err)
+	}
+	stale, err = chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), now, 100)
+	if err != nil || len(stale) != 0 {
+		t.Fatalf("deferred menu still eligible: %+v, %v", stale, err)
+	}
+	stale, err = chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), retryAt, 100)
+	if err != nil || len(stale) != 1 || stale[0].MessageID != failed.MessageID {
+		t.Fatalf("menu not retried at deadline: %+v, %v", stale, err)
+	}
 	if err := chats.ForgetMenu(ctx, stale[0]); err != nil {
 		t.Fatal(err)
 	}
-	stale, err = chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), 100)
+	stale, err = chats.StaleMenus(ctx, now.Add(-chat.MenuLifetime), now, 100)
 	if err != nil || len(stale) != 0 {
 		t.Fatalf("closed menu still tracked: %+v, %v", stale, err)
 	}

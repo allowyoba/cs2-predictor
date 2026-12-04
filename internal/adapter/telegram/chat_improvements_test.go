@@ -25,8 +25,11 @@ func (s *menuTestStore) TrackMenu(_ context.Context, m chat.MenuMessage) error {
 	return nil
 }
 func (*menuTestStore) TouchMenu(context.Context, common.ChatID, int64, time.Time) error { return nil }
-func (*menuTestStore) StaleMenus(context.Context, time.Time, int) ([]chat.MenuMessage, error) {
+func (*menuTestStore) StaleMenus(context.Context, time.Time, time.Time, int) ([]chat.MenuMessage, error) {
 	return nil, nil
+}
+func (*menuTestStore) DeferMenuCleanup(context.Context, chat.MenuMessage, time.Time) error {
+	return nil
 }
 func (s *menuTestStore) ForgetMenu(_ context.Context, m chat.MenuMessage) error {
 	s.forgotten = append(s.forgotten, m)

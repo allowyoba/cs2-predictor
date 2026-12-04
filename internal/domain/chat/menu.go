@@ -20,6 +20,7 @@ type MenuMessage struct {
 type MenuMessageStore interface {
 	TrackMenu(ctx context.Context, message MenuMessage) error
 	TouchMenu(ctx context.Context, chatID common.ChatID, messageID int64, now time.Time) error
-	StaleMenus(ctx context.Context, before time.Time, limit int) ([]MenuMessage, error)
+	StaleMenus(ctx context.Context, before, now time.Time, limit int) ([]MenuMessage, error)
+	DeferMenuCleanup(ctx context.Context, message MenuMessage, until time.Time) error
 	ForgetMenu(ctx context.Context, message MenuMessage) error
 }
