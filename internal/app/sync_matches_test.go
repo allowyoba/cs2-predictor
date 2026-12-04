@@ -89,10 +89,12 @@ func (m *memPolls) OpenPollIDsDue(_ context.Context, at time.Time) ([]common.Pol
 	return out, nil
 }
 func (m *memPolls) Votes(context.Context, common.PollID) ([]prediction.Vote, error) { return nil, nil }
-func (m *memPolls) PollsAwaitingReminder(context.Context, time.Time, int) ([]prediction.Poll, error) {
+func (m *memPolls) PollsAwaitingReminder(context.Context, time.Time, time.Time, int) ([]prediction.Poll, error) {
 	return nil, nil
 }
-func (m *memPolls) MarkReminded(context.Context, common.PollID, time.Time) error { return nil }
+func (m *memPolls) ClaimReminder(context.Context, common.PollID, time.Time, time.Time) (bool, error) {
+	return false, nil
+}
 func (m *memPolls) ChatParticipants(context.Context, common.ChatID, time.Time) ([]common.UserID, error) {
 	return nil, nil
 }

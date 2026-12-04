@@ -81,14 +81,10 @@ type Repository interface {
 	PollIDsForMatchClosure(ctx context.Context, matchID common.MatchID, includeClosed bool) ([]common.PollID, error)
 	OpenPollIDsDue(ctx context.Context, at time.Time) ([]common.PollID, error)
 	Votes(ctx context.Context, pollID common.PollID) ([]Vote, error)
-	// PollsAwaitingReminder returns open polls closing before the given
-	// time that haven't been reminded about yet, oldest deadline first.
-	// Marking is a separate step (MarkReminded) so a crash between the two
-	// costs at most a duplicate reminder rather than a silently skipped one.
-	PollsAwaitingReminder(ctx context.Context, closingBefore time.Time, limit int) ([]Poll, error)
-	// MarkReminded records that this poll's pre-close reminder went out.
-	// Idempotent: marking an already-marked poll isn't an error.
-	MarkReminded(ctx context.Context, pollID common.PollID, at time.Time) error
+	// PollsAwaitingReminder returns published polls closing within the given window.
+	PollsAwaitingReminder(ctx context.Context, now, closingBefore time.Time, limit int) ([]Poll, error)
+	// ClaimReminder commits with the queued messages and rejects stale candidates.
+	ClaimReminder(ctx context.Context, pollID common.PollID, closesAt, now time.Time) (bool, error)
 	// ChatParticipants lists everyone who has voted in this chat since the
 	// given time — the people a reminder could plausibly be for. It is
 	// deliberately activity-based: Telegram gives a bot no member list.

@@ -282,11 +282,11 @@ func TestResultSettlementService_NoOpWithoutFinalScore(t *testing.T) {
 	}
 }
 
-func (f *fakePredictionsForSettlement) PollsAwaitingReminder(context.Context, time.Time, int) ([]prediction.Poll, error) {
+func (f *fakePredictionsForSettlement) PollsAwaitingReminder(context.Context, time.Time, time.Time, int) ([]prediction.Poll, error) {
 	return nil, nil
 }
-func (f *fakePredictionsForSettlement) MarkReminded(context.Context, common.PollID, time.Time) error {
-	return nil
+func (f *fakePredictionsForSettlement) ClaimReminder(context.Context, common.PollID, time.Time, time.Time) (bool, error) {
+	return false, nil
 }
 func (f *fakePredictionsForSettlement) ChatParticipants(context.Context, common.ChatID, time.Time) ([]common.UserID, error) {
 	return nil, nil

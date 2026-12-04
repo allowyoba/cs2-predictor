@@ -52,14 +52,18 @@ type reminderPredictions struct {
 	votes        map[common.PollID][]prediction.Vote
 	participants []common.UserID
 	marked       []common.PollID
+	skipClaim    bool
 }
 
-func (r *reminderPredictions) PollsAwaitingReminder(_ context.Context, _ time.Time, _ int) ([]prediction.Poll, error) {
+func (r *reminderPredictions) PollsAwaitingReminder(_ context.Context, _, _ time.Time, _ int) ([]prediction.Poll, error) {
 	return r.polls, nil
 }
-func (r *reminderPredictions) MarkReminded(_ context.Context, id common.PollID, _ time.Time) error {
+func (r *reminderPredictions) ClaimReminder(_ context.Context, id common.PollID, _, _ time.Time) (bool, error) {
+	if r.skipClaim {
+		return false, nil
+	}
 	r.marked = append(r.marked, id)
-	return nil
+	return true, nil
 }
 func (r *reminderPredictions) ChatParticipants(context.Context, common.ChatID, time.Time) ([]common.UserID, error) {
 	return r.participants, nil
@@ -192,5 +196,15 @@ func TestPollReminder_ZeroLeadDisablesTheJob(t *testing.T) {
 
 	if len(predictions.marked) != 0 || len(outbox.enqueued) != 0 {
 		t.Fatal("the job ran despite being disabled")
+	}
+}
+
+func TestPollReminder_SkipsStaleCandidate(t *testing.T) {
+	user := common.UserID{Value: 1}
+	scheduler, predictions, outbox := setupReminderTest(t, []common.UserID{user}, []common.UserID{user}, nil)
+	predictions.skipClaim = true
+	scheduler.Dispatch(t.Context())
+	if len(outbox.enqueued) != 0 || len(predictions.marked) != 0 {
+		t.Fatal("stale candidate was marked or enqueued")
 	}
 }
