@@ -166,7 +166,19 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		if _, err := polls.SavePoll(txCtx, poll); err != nil {
 			return err
 		}
-		if ok, err := ai.BeginAttempt(txCtx, m.ID, now); err != nil || !ok {
+		rescheduled := m
+		newStart := m.ScheduledAt.Add(time.Minute)
+		rescheduled.ScheduledAt = &newStart
+		if _, err := catalog.SaveMatch(txCtx, rescheduled); err != nil {
+			return err
+		}
+		if ok, err := ai.BeginAttemptForMatch(txCtx, m, now); err != nil || ok {
+			return fmt.Errorf("outdated match snapshot claimed: claimed=%v, error=%v", ok, err)
+		}
+		if _, err := catalog.SaveMatch(txCtx, m); err != nil {
+			return err
+		}
+		if ok, err := ai.BeginAttemptForMatch(txCtx, m, now); err != nil || !ok {
 			return fmt.Errorf("initial attempt: claimed=%v, error=%v", ok, err)
 		}
 		if _, err := ai.Candidates(txCtx, now.Add(3*time.Minute)); err != nil {
