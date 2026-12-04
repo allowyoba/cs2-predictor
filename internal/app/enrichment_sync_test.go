@@ -486,6 +486,57 @@ func TestRankingSync_RefreshFromCacheSkipsDataAlreadyHeld(t *testing.T) {
 	}
 }
 
+type recordingRankingChannel struct {
+	applied *time.Time
+}
+
+func (*recordingRankingChannel) RecordRankingChannel(context.Context, enrichment.Source, string, *time.Time, string) error {
+	return nil
+}
+
+func (c *recordingRankingChannel) UseRankingChannel(_ context.Context, _ enrichment.Source, _ string, published *time.Time) error {
+	c.applied = published
+	return nil
+}
+
+func TestRankingSync_RefreshFromCacheRestoresLegacyPublicationDate(t *testing.T) {
+	published := time.Now().Add(-time.Hour)
+	synced := published.Add(time.Minute)
+	for _, tc := range []struct {
+		name, active string
+		date         time.Time
+		want         bool
+	}{
+		{"same snapshot", "APIFY", published, true},
+		{"older snapshot", "APIFY", published.Add(-time.Hour), false},
+		{"different channel", "OTHER", published, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newFakeEnrichmentStore()
+			store.state[enrichment.SourceHLTV] = enrichment.SyncState{
+				LastSuccessAt: &synced, ActiveChannel: tc.active,
+				Channels: []enrichment.RankingChannel{{Channel: "APIFY", PublishedAt: &published}},
+			}
+			provider := &cachedProvider{cached: []enrichment.RankedTeam{
+				{Identity: enrichment.TeamIdentity{Name: "Spirit"}, GlobalRank: intPtr(1),
+					PublishedAt: tc.date, Source: enrichment.SourceHLTV},
+			}}
+			team := common.NewTeamID()
+			sync := newCachedSync(store, provider, team)
+			channel := &recordingRankingChannel{}
+			sync.Channel, sync.ChannelState = "APIFY", channel
+			sync.RefreshFromCache(t.Context())
+			ranking, err := store.FindRanking(t.Context(), team, enrichment.SourceHLTV)
+			if err != nil || (ranking != nil) != tc.want || (channel.applied != nil) != tc.want {
+				t.Fatalf("ranking=%+v applied=%v error=%v", ranking, channel.applied, err)
+			}
+			if tc.want && !channel.applied.Equal(tc.date) {
+				t.Fatalf("applied=%v, want %v", channel.applied, tc.date)
+			}
+		})
+	}
+}
+
 // A ranking is a snapshot; a team's crest and country aren't. Skipping a
 // snapshot we already hold is right, and it used to skip the appearance
 // with it — which is why the flag column stayed empty for a week after
