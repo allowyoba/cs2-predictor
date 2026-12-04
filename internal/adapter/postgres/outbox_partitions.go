@@ -119,13 +119,14 @@ func (r *RetentionRepository) DropOutboxPartitionIfEmpty(ctx context.Context, da
 
 	dropped := false
 	err := r.withLockTimeout(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `LOCK TABLE ONLY outbox_event IN ACCESS EXCLUSIVE MODE`); err != nil {
+		// An exclusive lock waiting in PostgreSQL's queue can stall new readers.
+		if _, err := tx.Exec(ctx, `LOCK TABLE ONLY outbox_event IN ACCESS EXCLUSIVE MODE NOWAIT`); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&exists); err != nil || !exists {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `LOCK TABLE `+ident+` IN ACCESS EXCLUSIVE MODE`); err != nil {
+		if _, err := tx.Exec(ctx, `LOCK TABLE `+ident+` IN ACCESS EXCLUSIVE MODE NOWAIT`); err != nil {
 			return err
 		}
 		var empty bool
