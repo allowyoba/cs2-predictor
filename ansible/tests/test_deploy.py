@@ -52,6 +52,11 @@ case "$*" in
 esac
 case "$*" in
   login*) cat >/dev/null ;;
+  pull*)
+    if [ -n "${MOCK_UNAVAILABLE_PULL_IMAGE:-}" ] && [ "$2" = "$MOCK_UNAVAILABLE_PULL_IMAGE" ]; then
+      exit 1
+    fi
+    ;;
   *" up "*)
     if [ -n "${MOCK_EXPECT_ROLLBACK_IMAGE:-}" ] && [ "$APP_IMAGE" = "$MOCK_EXPECT_ROLLBACK_IMAGE" ]; then
       [ "$(cat "$MOCK_APP_DIR/.env")" = "SECRET=do-not-log-this" ] &&
@@ -213,6 +218,7 @@ esac
         (self.app / "deployment.json").write_text(json.dumps({"tag": "v1.0.0", "image": self.previous_image}))
         self.env["MOCK_FAIL_UP_IMAGE"] = self.new_image
         self.env["MOCK_EXPECT_ROLLBACK_IMAGE"] = self.previous_image
+        self.env["MOCK_UNAVAILABLE_PULL_IMAGE"] = self.previous_image
         self.env["MOCK_APP_DIR"] = str(self.app)
         result = self.run_deploy()
         self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -224,7 +230,8 @@ esac
         self.assertEqual(restored["image"], self.previous_image)
         self.assertFalse(self.lock.exists())
         calls = (self.root / "docker.log").read_text()
-        self.assertIn(f"pull {self.previous_image}", calls)
+        self.assertNotIn(f"pull {self.previous_image}", calls)
+        self.assertIn("up -d --pull missing", calls)
         # The new APP_ENV_FILE might be why the health check failed —
         # roll it back alongside the image, not just deployment.json.
         self.assertEqual((self.app / ".env").read_text(), "SECRET=do-not-log-this\n")
