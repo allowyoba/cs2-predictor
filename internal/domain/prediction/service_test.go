@@ -254,10 +254,12 @@ func TestCloseDue_ContinuesPastAGatewayFailureAndJoinsTheError(t *testing.T) {
 	}
 }
 
-func (r *inMemoryRepo) PollsAwaitingReminder(context.Context, time.Time, int) ([]Poll, error) {
+func (r *inMemoryRepo) PollsAwaitingReminder(context.Context, time.Time, time.Time, int) ([]Poll, error) {
 	return nil, nil
 }
-func (r *inMemoryRepo) MarkReminded(context.Context, common.PollID, time.Time) error { return nil }
+func (r *inMemoryRepo) ClaimReminder(context.Context, common.PollID, time.Time, time.Time) (bool, error) {
+	return false, nil
+}
 func (r *inMemoryRepo) ChatParticipants(context.Context, common.ChatID, time.Time) ([]common.UserID, error) {
 	return nil, nil
 }

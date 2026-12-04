@@ -74,7 +74,7 @@ func (s *PollReminderScheduler) run(ctx context.Context) error {
 		batch = defaultReminderBatch
 	}
 	now := s.Clock.Now()
-	polls, err := s.Predictions.PollsAwaitingReminder(ctx, now.Add(s.Lead), batch)
+	polls, err := s.Predictions.PollsAwaitingReminder(ctx, now, now.Add(s.Lead), batch)
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func (s *PollReminderScheduler) run(ctx context.Context) error {
 		// not undo another's, and marking must commit with the enqueue that
 		// justifies it, or the next run would send it twice.
 		if err := s.RunTx(ctx, func(txCtx context.Context) error {
-			return s.remind(txCtx, poll, now)
+			return s.remind(txCtx, poll, s.Clock.Now())
 		}); err != nil {
 			s.Log.Warn("poll reminder failed", "pollId", poll.ID.Value, "error", err)
 		}
@@ -95,7 +95,8 @@ func (s *PollReminderScheduler) run(ctx context.Context) error {
 func (s *PollReminderScheduler) remind(ctx context.Context, poll prediction.Poll, now time.Time) error {
 	// Marked first, and unconditionally: a poll nobody needs reminding
 	// about must not be re-examined every minute until it closes.
-	if err := s.Predictions.MarkReminded(ctx, poll.ID, now); err != nil {
+	claimed, err := s.Predictions.ClaimReminder(ctx, poll.ID, poll.ClosesAt, now)
+	if err != nil || !claimed {
 		return err
 	}
 

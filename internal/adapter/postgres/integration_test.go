@@ -1913,7 +1913,7 @@ func TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll(t 
 		for i, s := range format.PossibleScores() {
 			options = append(options, prediction.Option{Index: i, Score: s})
 		}
-		poll := prediction.Poll{ID: common.NewPollID(), ChatID: chatID, MatchID: match.ID, Options: options, Status: prediction.PollOpen, ClosesAt: now}
+		poll := prediction.Poll{ID: common.NewPollID(), ChatID: chatID, MatchID: match.ID, Options: options, Status: prediction.PollOpen, ClosesAt: now, TelegramPollID: &externalID}
 		if _, err := predictions.SavePoll(ctx, poll); err != nil {
 			t.Fatal(err)
 		}
@@ -1928,7 +1928,7 @@ func TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll(t 
 		t.Fatalf("due poll IDs = %v, error %v", ids, err)
 	}
 
-	due, err := predictions.PollsAwaitingReminder(ctx, now.Add(time.Second), 10)
+	due, err := predictions.PollsAwaitingReminder(ctx, now.Add(-time.Second), now.Add(time.Second), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1945,6 +1945,24 @@ func TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll(t 
 	}
 	if len(byID[poll2.ID.Value.String()]) != 6 {
 		t.Fatalf("poll2 (BO5) expected 6 options, got %d", len(byID[poll2.ID.Value.String()]))
+	}
+	candidate := due[0]
+	beforeClose := candidate.ClosesAt.Add(-time.Second)
+	claimed, err := predictions.ClaimReminder(ctx, candidate.ID, candidate.ClosesAt.Add(time.Hour), beforeClose)
+	if err != nil || claimed {
+		t.Fatalf("changed deadline: claimed=%v, error=%v", claimed, err)
+	}
+	claimed, err = predictions.ClaimReminder(ctx, candidate.ID, candidate.ClosesAt, candidate.ClosesAt)
+	if err != nil || claimed {
+		t.Fatalf("expired poll: claimed=%v, error=%v", claimed, err)
+	}
+	claimed, err = predictions.ClaimReminder(ctx, candidate.ID, candidate.ClosesAt, beforeClose)
+	if err != nil || !claimed {
+		t.Fatalf("eligible poll: claimed=%v, error=%v", claimed, err)
+	}
+	claimed, err = predictions.ClaimReminder(ctx, candidate.ID, candidate.ClosesAt, beforeClose)
+	if err != nil || claimed {
+		t.Fatalf("already claimed: claimed=%v, error=%v", claimed, err)
 	}
 }
 
@@ -2010,9 +2028,10 @@ func TestPredictionRepository_PollTeamAnchorRoundTripsAndIsWriteOnce(t *testing.
 		t.Fatal(err)
 	}
 
+	anchorTelegramPollID := "anchor-reminder"
 	poll := prediction.Poll{
 		ID: common.NewPollID(), ChatID: chatID, MatchID: match.ID, Status: prediction.PollOpen, ClosesAt: now,
-		FirstTeamID: g2.ID, SecondTeamID: betboom.ID,
+		FirstTeamID: g2.ID, SecondTeamID: betboom.ID, TelegramPollID: &anchorTelegramPollID,
 		Options: []prediction.Option{{Index: 0, Score: competition.MatchScore{First: 2, Second: 0}}},
 	}
 	saved, err := predictions.SavePoll(ctx, poll)
@@ -2031,7 +2050,7 @@ func TestPredictionRepository_PollTeamAnchorRoundTripsAndIsWriteOnce(t *testing.
 		t.Fatalf("FindPoll did not round-trip the anchor: %+v", found)
 	}
 
-	due, err := predictions.PollsAwaitingReminder(ctx, now.Add(time.Second), 10)
+	due, err := predictions.PollsAwaitingReminder(ctx, now.Add(-time.Second), now.Add(time.Second), 10)
 	if err != nil {
 		t.Fatal(err)
 	}

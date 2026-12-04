@@ -235,22 +235,22 @@ func (r *PredictionRepository) queryPollIDs(ctx context.Context, clause string, 
 	return ids, rows.Err()
 }
 
-// PollsAwaitingReminder finds open polls closing within the caller's
-// window that haven't been reminded about. reminded_at is the marker, so
-// a poll is only ever picked up once however often the job runs.
-func (r *PredictionRepository) PollsAwaitingReminder(ctx context.Context, closingBefore time.Time, limit int) ([]prediction.Poll, error) {
+func (r *PredictionRepository) PollsAwaitingReminder(ctx context.Context, now, closingBefore time.Time, limit int) ([]prediction.Poll, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	return r.queryPolls(ctx,
-		` WHERE status = 'OPEN' AND reminded_at IS NULL AND closes_at <= $1 ORDER BY closes_at LIMIT $2`,
-		closingBefore, limit)
+	return r.queryPolls(ctx, `
+		WHERE status = 'OPEN' AND reminded_at IS NULL AND telegram_poll_id IS NOT NULL
+		AND closes_at > $1 AND closes_at <= $2 ORDER BY closes_at, p.id LIMIT $3`,
+		now, closingBefore, limit)
 }
 
-func (r *PredictionRepository) MarkReminded(ctx context.Context, pollID common.PollID, at time.Time) error {
-	_, err := executor(ctx, r.pool).Exec(ctx,
-		`UPDATE match_poll SET reminded_at = $2 WHERE id = $1 AND reminded_at IS NULL`, pollID.Value, at)
-	return err
+func (r *PredictionRepository) ClaimReminder(ctx context.Context, pollID common.PollID, closesAt, now time.Time) (bool, error) {
+	tag, err := executor(ctx, r.pool).Exec(ctx, `
+		UPDATE match_poll SET reminded_at = $3
+		WHERE id = $1 AND closes_at = $2 AND closes_at > $3 AND status = 'OPEN'
+		AND reminded_at IS NULL AND telegram_poll_id IS NOT NULL`, pollID.Value, closesAt, now)
+	return tag.RowsAffected() == 1, err
 }
 
 // ChatParticipants lists everyone who has voted in this chat since the
