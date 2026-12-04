@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"cs2predictor/internal/domain/chat"
@@ -229,29 +230,18 @@ type accessDTO struct {
 // because they are all built from the one scope the request carried. The
 // rail's own options are the exception, and say so.
 func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
+	var dashboardsInFlight atomic.Int64
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		selected, err := scopeFrom(r)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		var rail, scoped []scoring.UserPrediction
-		var overall *scoring.UserStanding
-		reads, readCtx := errgroup.WithContext(r.Context())
-		reads.Go(func() error {
-			var err error
-			rail, scoped, err = loadDashboardPredictions(readCtx, deps.Stats, user.ID, selected)
-			if err != nil {
-				return fmt.Errorf("prediction history: %w", err)
-			}
-			return nil
-		})
-		reads.Go(func() error {
-			var err error
-			overall, err = readUserStatsSummary(readCtx, deps.Stats, user.ID, selected.period(scoring.AllTime()))
-			return err
-		})
-		if err := reads.Wait(); err != nil {
+		// Overlap reads for an isolated request without amplifying DB concurrency under load.
+		overlap := dashboardsInFlight.Add(1) == 1
+		defer dashboardsInFlight.Add(-1)
+		rail, scoped, overall, err := dashboardOverview(r.Context(), deps.Stats, user.ID, selected, overlap)
+		if err != nil {
 			miniAppError(w, deps.Log, "statistics unavailable", err)
 			return
 		}
@@ -309,6 +299,31 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		}
 		writeJSON(w, body)
 	})
+}
+
+func dashboardOverview(ctx context.Context, stats MiniAppStats, userID common.UserID, selected scope, overlap bool) (rail, scoped []scoring.UserPrediction, overall *scoring.UserStanding, err error) {
+	readPredictions := func(ctx context.Context) error {
+		var readErr error
+		rail, scoped, readErr = loadDashboardPredictions(ctx, stats, userID, selected)
+		if readErr != nil {
+			return fmt.Errorf("prediction history: %w", readErr)
+		}
+		return nil
+	}
+	readSummary := func(ctx context.Context) error {
+		var readErr error
+		overall, readErr = readUserStatsSummary(ctx, stats, userID, selected.period(scoring.AllTime()))
+		return readErr
+	}
+	if overlap {
+		reads, readCtx := errgroup.WithContext(ctx)
+		reads.Go(func() error { return readPredictions(readCtx) })
+		reads.Go(func() error { return readSummary(readCtx) })
+		err = reads.Wait()
+	} else if err = readPredictions(ctx); err == nil {
+		err = readSummary(ctx)
+	}
+	return rail, scoped, overall, err
 }
 
 type userStatsSummaryReader interface {
