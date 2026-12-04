@@ -246,25 +246,29 @@ func (o *Outbox) HoldRecipient(ctx context.Context, destination int64, until tim
 	return err
 }
 
+const unavailableOutboxRecipients = `
+	SELECT id::text AS destination, true AS personal
+	FROM telegram_user WHERE id>0 AND dm_unavailable_since IS NOT NULL
+	UNION ALL
+	SELECT id::text AS destination, false AS personal
+	FROM telegram_chat WHERE id<0 AND NOT active
+`
+
+const unavailableOutboxDelivery = outboxDestination + `=d.destination
+	AND (d.personal OR o.event_type IN (
+		'telegram.ai-forecast','telegram.poll-gif','telegram.poll-stream','telegram.poll-pin',
+		'telegram.poll-unpin','telegram.match-result','telegram.event-finished','telegram.monthly-digest',
+		'telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed',
+		'telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone'
+	))`
+
 func (o *Outbox) discardUnavailableDestinations(ctx context.Context) error {
 	_, err := executor(ctx, o.pool).Exec(ctx, `
 		WITH expired_holds AS (
 			DELETE FROM outbox_recipient_hold WHERE until_at <= now()
-		), unavailable AS (
-			SELECT id::text AS destination, true AS personal
-			FROM telegram_user WHERE id>0 AND dm_unavailable_since IS NOT NULL
-			UNION ALL
-			SELECT id::text AS destination, false AS personal
-			FROM telegram_chat WHERE id<0 AND NOT active
-		)
+		), unavailable AS (`+unavailableOutboxRecipients+`)
 		UPDATE outbox_event o SET discarded_at=now()
-		FROM unavailable d WHERE `+pendingTelegramDelivery+` AND `+outboxDestination+`=d.destination
-			AND (d.personal OR o.event_type IN (
-				'telegram.ai-forecast','telegram.poll-gif','telegram.poll-stream','telegram.poll-pin',
-				'telegram.poll-unpin','telegram.match-result','telegram.event-finished','telegram.monthly-digest',
-				'telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed',
-				'telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone'
-			))`)
+		FROM unavailable d WHERE `+pendingTelegramDelivery+` AND `+unavailableOutboxDelivery)
 	return err
 }
 

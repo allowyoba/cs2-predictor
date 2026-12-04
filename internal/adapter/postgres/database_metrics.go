@@ -30,10 +30,13 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge float64
-	err := s.pool.QueryRow(ctx, `WITH backlog AS (
+	err := s.pool.QueryRow(ctx, `WITH unavailable AS (`+unavailableOutboxRecipients+`), backlog AS (
  SELECT attempts, occurred_at, CASE WHEN attempts<$1 THEN
    next_attempt_at<=now() AND `+outboxRecipientReadySQL+` END AS ready
- FROM outbox_event WHERE published_at IS NULL AND discarded_at IS NULL
+ FROM outbox_event o WHERE published_at IS NULL AND discarded_at IS NULL
+ AND (o.event_type NOT LIKE 'telegram.%' OR NOT EXISTS (
+   SELECT 1 FROM unavailable d WHERE `+unavailableOutboxDelivery+`
+ ))
  )
  SELECT count(*) FILTER (WHERE ready), count(*) FILTER (WHERE NOT ready),
         count(*) FILTER (WHERE attempts>=$1),
