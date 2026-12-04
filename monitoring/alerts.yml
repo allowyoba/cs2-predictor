@@ -35,6 +35,13 @@ groups:
           severity: warning
         annotations:
           summary: Undelivered message is older than 15 minutes
+      - alert: PredictorSettlementBacklog
+        expr: bot_database_state{state="settlement_oldest_age_seconds"} > 900 and on(job, instance) bot_database_sampler_up == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: A match settlement has been pending for more than 15 minutes
       - alert: PredictorMenuCleanupBacklog
         expr: bot_database_state{state="menu_oldest_age_seconds"} > 171000 and on(job, instance) bot_database_sampler_up == 1
         for: 5m

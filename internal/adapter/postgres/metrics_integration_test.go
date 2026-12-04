@@ -7,6 +7,7 @@ import (
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/platform/common"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
@@ -198,5 +199,55 @@ func TestDatabaseBacklogExcludesUnavailableChatBeforeCleanup(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Fatalf("missing metrics: %v", want)
+	}
+}
+
+func TestDatabaseSettlementBacklogIncludesRetryDelay(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	catalog := pg.NewCompetitionRepository(pool)
+	event, err := catalog.SaveEvent(ctx, competition.Event{
+		ID: common.NewEventID(), ExternalID: "settlement-metrics", Provider: "PANDASCORE", Game: competition.GameCS2,
+		Name: "Settlement metrics", Status: competition.EventUpcoming,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	match, err := catalog.SaveMatch(ctx, competition.Match{
+		ID: common.NewMatchID(), EventID: event.ID, ExternalID: "settlement-metrics-match",
+		Format: format, Status: competition.MatchNotStarted,
+		FirstTeam:  &competition.Team{ID: common.NewTeamID(), Name: "A", ExternalID: "settlement-a"},
+		SecondTeam: &competition.Team{ID: common.NewTeamID(), Name: "B", ExternalID: "settlement-b"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO pending_match_settlement(match_id, retry_at, enqueued_at)
+		VALUES ($1, now() + interval '1 minute', now() - interval '20 minutes')`, match.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := prometheus.NewRegistry()
+	pg.NewStateSampler(reg, pool).Sample(ctx)
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]float64{}
+	for _, family := range families {
+		if family.GetName() != "bot_database_state" {
+			continue
+		}
+		for _, metric := range family.Metric {
+			for _, label := range metric.Label {
+				if label.GetName() == "state" {
+					values[label.GetValue()] = metric.GetGauge().GetValue()
+				}
+			}
+		}
+	}
+	count, age := values["settlement_pending"], values["settlement_oldest_age_seconds"]
+	if count != 1 || age < 1200 || age > 1260 {
+		t.Fatalf("settlement backlog count = %v, age = %v seconds, want 1 waiting for about 20 minutes", count, age)
 	}
 }
