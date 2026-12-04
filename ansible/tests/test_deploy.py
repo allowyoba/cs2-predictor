@@ -67,6 +67,20 @@ case "$*" in
       exit 1
     fi
     ;;
+  *" caddy reload "*)
+    if [ -n "${MOCK_FAIL_PROXY_IMAGE:-}" ]; then
+      printf '%s\\n' "$APP_IMAGE" >> "$MOCK_PROXY_RELOADS"
+      if [ "$APP_IMAGE" = "$MOCK_FAIL_PROXY_IMAGE" ]; then
+        exit 1
+      fi
+      [ "$(cat "$MOCK_APP_DIR/docker/Caddyfile")" = "previous config" ] || exit 1
+    fi
+    ;;
+  *" restart caddy")
+    if [ "${APP_IMAGE:-}" = "${MOCK_FAIL_PROXY_IMAGE:-}" ]; then
+      exit 1
+    fi
+    ;;
   *pg_dump*)
     if [ -n "${MOCK_FAIL_DB_BACKUP:-}" ]; then
       exit 1
@@ -235,6 +249,21 @@ esac
         # The new APP_ENV_FILE might be why the health check failed —
         # roll it back alongside the image, not just deployment.json.
         self.assertEqual((self.app / ".env").read_text(), "SECRET=do-not-log-this\n")
+
+    def test_proxy_failure_reloads_restored_configuration(self):
+        self.write_previous_deployment()
+        self.env["MOCK_FAIL_PROXY_IMAGE"] = self.new_image
+        self.env["MOCK_APP_DIR"] = str(self.app)
+        proxy_reloads = self.root / "proxy-reloads.log"
+        self.env["MOCK_PROXY_RELOADS"] = str(proxy_reloads)
+
+        result = self.run_deploy()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"Rolled back to the previously running release ({self.previous_image})", result.stdout)
+        self.assertEqual(proxy_reloads.read_text().splitlines(), [self.new_image, self.previous_image])
+        self.assertEqual((self.app / "docker/Caddyfile").read_text(), "previous config\n")
+        self.assertFalse(self.lock.exists())
 
     def test_failed_health_check_and_failed_rollback_both_reported(self):
         (self.app / "deployment.json").write_text(json.dumps({"tag": "v1.0.0", "image": self.previous_image}))

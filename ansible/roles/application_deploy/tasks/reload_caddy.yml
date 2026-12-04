@@ -1,0 +1,13 @@
+---
+- name: Ask Caddy to reload its configuration
+  ansible.builtin.command:
+    argv: "{{ compose_argv + ['exec', '-T', 'caddy', 'caddy', 'reload', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile'] }}"
+  register: application_deploy_caddy_reload
+  changed_when: true
+  failed_when: false
+
+- name: Restart the reverse proxy when it could not reload
+  when: application_deploy_caddy_reload.rc != 0
+  ansible.builtin.command:
+    argv: "{{ compose_argv + ['restart', 'caddy'] }}"
+  changed_when: true
