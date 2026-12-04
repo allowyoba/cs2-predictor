@@ -770,7 +770,7 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 			firstScore = &m.Score.First
 			secondScore = &m.Score.Second
 		}
-		if _, err := ex.Exec(ctx,
+		saved, err := ex.Exec(ctx,
 			`INSERT INTO esport_match(id, event_id, stage_id, provider_id, external_id, status, series_kind, series_size,
 			    scheduled_at, actual_started_at, finished_at, first_score, second_score, version, created_at, updated_at, result_observed_at)
 			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,now(),now(),CASE WHEN $6::varchar='FINISHED' AND $12::integer IS NOT NULL THEN now() END)
@@ -793,7 +793,8 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
         excluded.status,excluded.series_kind,excluded.series_size,excluded.scheduled_at,
         excluded.actual_started_at,CASE WHEN excluded.status='FINISHED' THEN COALESCE(excluded.finished_at,esport_match.finished_at) END,excluded.first_score,excluded.second_score)`,
 			m.ID.Value, m.EventID.Value, stageUUID, providerID, m.ExternalID, m.Status, m.Format.Kind, m.Format.Size,
-			m.ScheduledAt, m.ActualStartedAt, m.FinishedAt, firstScore, secondScore); err != nil {
+			m.ScheduledAt, m.ActualStartedAt, m.FinishedAt, firstScore, secondScore)
+		if err != nil {
 			return err
 		}
 
@@ -804,7 +805,12 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 		if err := r.saveStreams(ctx, m); err != nil {
 			return err
 		}
-		if err := r.saveMatchTeams(ctx, m); err != nil {
+		teamsChanged, err := r.saveMatchTeams(ctx, m)
+		if err != nil {
+			return err
+		}
+		if teamsChanged && saved.RowsAffected() == 0 {
+			_, err := ex.Exec(ctx, "UPDATE esport_match SET version=version+1, updated_at=now() WHERE id=$1", m.ID.Value)
 			return err
 		}
 		return nil

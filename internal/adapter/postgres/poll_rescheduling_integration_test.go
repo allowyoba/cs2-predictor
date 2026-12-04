@@ -325,6 +325,23 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	if err != nil || len(before) != 1 || before[0].MatchID != match.ID {
 		t.Fatalf("personal schedule = %+v, %v", before, err)
 	}
+	match.FirstTeam = &competition.Team{ID: common.NewTeamID(), ExternalID: "calendar-first-team", Name: "Team A"}
+	match.SecondTeam = &competition.Team{ID: common.NewTeamID(), ExternalID: "calendar-second-team", Name: "Team B"}
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	withTeams, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now)
+	if err != nil || len(withTeams) != 1 || withTeams[0].Version != before[0].Version+1 ||
+		withTeams[0].First != "Team A" || withTeams[0].Second != "Team B" {
+		t.Fatalf("team confirmation did not update the calendar version: %+v, %v", withTeams, err)
+	}
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now)
+	if err != nil || len(unchanged) != 1 || unchanged[0].Version != withTeams[0].Version {
+		t.Fatalf("unchanged participants advanced the calendar version: %+v, %v", unchanged, err)
+	}
 	postponed := starts.Add(time.Hour).Truncate(time.Microsecond)
 	match.ScheduledAt = &postponed
 	match.Status = competition.MatchPostponed
@@ -333,7 +350,7 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	}
 	after, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now)
 	if err != nil || len(after) != 1 || after[0].MatchID != before[0].MatchID ||
-		after[0].Version <= before[0].Version || after[0].Status != competition.MatchPostponed || !after[0].StartsAt.Equal(postponed) {
+		after[0].Version <= withTeams[0].Version || after[0].Status != competition.MatchPostponed || !after[0].StartsAt.Equal(postponed) {
 		t.Fatalf("rescheduled calendar event must keep identity and advance version: before=%+v after=%+v: %v", before, after, err)
 	}
 	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: other.Value}, competition.GameCS2, now); err != nil || len(got) != 0 {
