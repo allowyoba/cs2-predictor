@@ -39,6 +39,7 @@ type activeEntryDTO struct {
 	Second     string             `json:"second_team"`
 	Predicted  string             `json:"predicted"`
 	StartsAt   *time.Time         `json:"starts_at,omitempty"`
+	Status     string             `json:"status"`
 	ClosesAt   time.Time          `json:"closes_at"`
 	// Stream is the broadcast to watch it on, absent when none is
 	// published — which is most matches until shortly before they start.
@@ -126,7 +127,7 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 				AI: forecasts[row.PollID], Game: string(row.Game), Event: row.EventName, Chat: row.ChatTitle,
 				First: row.FirstTeamName, Second: row.SecondTeamName,
 				Predicted: row.PredictedScore.String(), StartsAt: row.ScheduledAt,
-				ClosesAt: row.ClosesAt, Stream: row.StreamURL,
+				ClosesAt: row.ClosesAt, Stream: row.StreamURL, Status: string(row.Status),
 				VotingOpen: row.VotingOpen,
 				PollURL:    common.TelegramMessageURL(row.ChatID.Value, row.PollMessageID, row.PollTopicID),
 				Live:       row.Live,

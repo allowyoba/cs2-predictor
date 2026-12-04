@@ -1109,7 +1109,7 @@
 
     const meta = el('div', 'match-meta');
     meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
-      el('span', null, entry.live ? t('ui.live_now') : startsAtText(entry.starts_at)));
+      el('span', null, entry.live ? t('ui.live_now') : matchStartText(entry)));
     main.append(teams, meta);
     if (entry.ai) main.append(aiForecastDetails(entry.ai));
     else if (entry.ai_state && entry.ai_state.status !== 'DISABLED') {
@@ -1142,6 +1142,11 @@
     }
     row.append(main, side);
     return row;
+  }
+
+  function matchStartText(entry) {
+    const starts = startsAtText(entry.starts_at);
+    return entry.status === 'POSTPONED' ? t('ui.schedule_tentative', starts) : starts;
   }
 
   /** startsAtText says when, or says that nobody has published a time. */
@@ -2009,10 +2014,8 @@
       const rows = body.entries.map((entry) => {
         const row = el('article', 'match-row');
         const main = el('div', 'match-main');
-        const starts = startsAtText(entry.starts_at);
-        const timing = entry.status === 'POSTPONED' ? t('ui.schedule_tentative', starts) : starts;
         main.append(el('strong', null, `${entry.first_team || '—'} · ${entry.second_team || '—'}`),
-          el('p', 'match-meta', `${entry.event} · ${gameLabel(entry.game)} · ${timing}`));
+          el('p', 'match-meta', `${entry.event} · ${gameLabel(entry.game)} · ${matchStartText(entry)}`));
         if (entry.poll_url) {
           const link = el('a', 'stream-link', t('ui.open_poll'));
           link.href = entry.poll_url;

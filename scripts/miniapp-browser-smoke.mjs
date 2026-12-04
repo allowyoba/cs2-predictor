@@ -36,6 +36,10 @@ try {
       return route.fulfill({ contentType, body: await readFile(new URL(file, staticRoot)) });
     }
     requests.push(routePath + url.search);
+    if (routePath.endsWith('/active')) return route.fulfill({ json: { count: 1, entries: [{
+      game: 'CS2', event: 'Active Cup', first_team: 'Alpha', second_team: 'Beta',
+      predicted: '2:0', status: 'POSTPONED', starts_at: '2026-12-04T20:00:00Z',
+    }] } });
     if (routePath.endsWith('/access')) {
       if (route.request().method() === 'POST') {
         accessRequests++;
@@ -107,6 +111,7 @@ try {
   });
   await page.goto('https://app.test/app/?api=https://wrong-api.test');
   await page.locator('#app[data-state="ready"]').waitFor();
+  await page.locator('#activeList').getByText('Postponed · tentative start', { exact: false }).waitFor();
   assert.ok(!requests.some((value) => /\/me\/(history|segments|settings|results)(?:\?|$)/.test(value) && !value.includes('limit=5')), requests.join('\n'));
   const dotaChip = page.locator('#gameRail button[data-game="dota2"]');
   await dotaChip.waitFor();

@@ -28,7 +28,9 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		SELECT p.id,c.id, c.title, COALESCE(c.stream_language, ''), c.locale,
 		       g.code, e.name,
 		       m.scheduled_at, p.closes_at,
-	       p.telegram_message_id, p.topic_id, (m.status='RUNNING'), (p.status='OPEN' AND p.closes_at>now()),
+	       p.telegram_message_id, p.topic_id, m.status,
+	       (p.status='OPEN' AND p.closes_at>now() AND m.status IN ('NOT_STARTED','POSTPONED')
+	        AND (m.actual_started_at IS NULL OR m.actual_started_at > now())),
 		       COALESCE(team1.name, ''), COALESCE(team2.name, ''),
 		       CASE WHEN p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id THEN po.second_score ELSE po.first_score END,
  CASE WHEN p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id THEN po.first_score ELSE po.second_score END,
@@ -79,11 +81,12 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		var streamsRaw []byte
 		if err := rows.Scan(&row.PollID.Value, &row.ChatID.Value, &row.ChatTitle, &streamLanguage, &locale,
 			&row.Game, &row.EventName, &row.ScheduledAt, &row.ClosesAt,
-			&row.PollMessageID, &row.PollTopicID, &row.Live, &row.VotingOpen,
+			&row.PollMessageID, &row.PollTopicID, &row.Status, &row.VotingOpen,
 			&row.FirstTeamName, &row.SecondTeamName,
 			&predictedFirst, &predictedSecond, &streamsRaw); err != nil {
 			return nil, err
 		}
+		row.Live = row.Status == competition.MatchRunning
 		row.PredictedScore = competition.MatchScore{First: predictedFirst, Second: predictedSecond}
 		row.StreamURL = streamFor(streamsRaw, streamLanguage, locale)
 		out = append(out, row)
