@@ -289,9 +289,15 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err := catalog.QueueMatchSettlement(ctx, match.ID, true); err != nil {
 			t.Fatal(err)
 		}
+		if ready, err := scores.EventSettlementsReady(ctx, chatID, event.ID); err != nil || ready {
+			t.Fatalf("tournament recap was ready before result correction: %v, %v", ready, err)
+		}
 		sync.RetryPendingSettlements(ctx)
 		if hash, settled, err := settlements.Result(ctx, poll.ID); err != nil || !settled || hash == originalResult {
 			t.Fatalf("closed poll correction did not settle: result=%+v, settled=%v, error=%v", hash, settled, err)
+		}
+		if ready, err := scores.EventSettlementsReady(ctx, chatID, event.ID); err != nil || !ready {
+			t.Fatalf("tournament recap was not ready after result correction: %v, %v", ready, err)
 		}
 		if _, err := pool.Exec(ctx, "DELETE FROM match_settlement WHERE poll_id=$1", poll.ID.Value); err != nil {
 			t.Fatal(err)
