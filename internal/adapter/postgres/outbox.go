@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,7 +20,7 @@ import (
 //
 // Pending returns due, undelivered rows below OutboxMaxAttempts. Failed delays retries
 // by min(300, 2^attempts) seconds using the pre-increment attempt count, and truncates
-// last_error to 4000 characters.
+// last_error to 4000 bytes.
 //
 // Published and Failed use (id, occurred_at) so PostgreSQL can prune updates to the
 // right daily partition.
@@ -147,14 +149,24 @@ func (o *Outbox) Published(ctx context.Context, id uuid.UUID, occurredAt time.Ti
 	return err
 }
 
-func (o *Outbox) Failed(ctx context.Context, id uuid.UUID, occurredAt time.Time, errText string) error {
-	if len(errText) > 4000 {
-		errText = errText[:4000]
+func outboxErrorText(message string) string {
+	message = strings.ToValidUTF8(strings.ReplaceAll(message, "\x00", "�"), "�")
+	const maxBytes = 4000
+	if len(message) <= maxBytes {
+		return message
 	}
+	end := maxBytes
+	for !utf8.RuneStart(message[end]) {
+		end--
+	}
+	return message[:end]
+}
+
+func (o *Outbox) Failed(ctx context.Context, id uuid.UUID, occurredAt time.Time, errText string) error {
 	_, err := executor(ctx, o.pool).Exec(ctx,
 		`UPDATE outbox_event SET attempts = attempts + 1, last_error = $3,
 		 next_attempt_at = now() + make_interval(secs => least(300, power(2, attempts)::int))
-		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, errText)
+		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, outboxErrorText(errText))
 	return err
 }
 
@@ -217,7 +229,7 @@ func (o *Outbox) ReplayDeadLetters(ctx context.Context) (int, error) {
 
 func (o *Outbox) Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time, reason string) error {
 	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event SET discarded_at = now(), last_error = $3
-		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, reason)
+		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, outboxErrorText(reason))
 	return err
 }
 

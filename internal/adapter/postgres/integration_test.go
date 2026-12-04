@@ -1438,8 +1438,15 @@ func TestOutbox_PendingPublishedAndBackoff(t *testing.T) {
 	}
 	occurredAt := pending[0].OccurredAt
 
-	if err := outbox.Failed(ctx, id, occurredAt, "telegram unavailable"); err != nil {
+	if err := outbox.Failed(ctx, id, occurredAt, "prefix\x00"+strings.Repeat("ё", 2001)); err != nil {
 		t.Fatal(err)
+	}
+	var savedError string
+	if err := pool.QueryRow(ctx, "SELECT last_error FROM outbox_event WHERE id=$1", id).Scan(&savedError); err != nil {
+		t.Fatal(err)
+	}
+	if len(savedError) != 3999 || !strings.HasPrefix(savedError, "prefix�") {
+		t.Fatalf("want bounded UTF-8 error with NUL replaced, got %d bytes", len(savedError))
 	}
 	pendingAfterFailure, err := outbox.Pending(ctx, 10)
 	if err != nil {
