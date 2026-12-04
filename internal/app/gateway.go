@@ -75,6 +75,7 @@ type CompetitionProviderGateway struct {
 	lastFailure      string
 	failureStreak    map[string]int
 	circuitOpenUntil map[string]time.Time
+	circuitProbes    map[string]bool
 }
 
 // ObserveHealth attaches the observer after construction, since the
@@ -123,7 +124,7 @@ func NewCompetitionProviderGateway(providers []competition.DataProvider, config 
 	return &CompetitionProviderGateway{
 		config: config, providersByName: byName, metrics: metrics, clock: clock,
 		startedAt: clock.Now(), lastSuccess: map[string]time.Time{},
-		failureStreak: map[string]int{}, circuitOpenUntil: map[string]time.Time{},
+		failureStreak: map[string]int{}, circuitOpenUntil: map[string]time.Time{}, circuitProbes: map[string]bool{},
 	}, nil
 }
 
@@ -224,10 +225,14 @@ func execute[T any](ctx context.Context, g *CompetitionProviderGateway, operatio
 			break
 		}
 		name := provider.ProviderName()
-		if until, open := g.circuitOpen(name); open {
+		release, blocked := g.beginProviderCall(name)
+		if blocked {
 			g.record(name, operation, "circuit_open", 0)
-			errs = append(errs, fmt.Errorf("%s: circuit open until %s after repeated failures", name, until.Format(time.RFC3339)))
+			errs = append(errs, fmt.Errorf("%s: circuit waiting for recovery", name))
 			continue
+		}
+		if release != nil {
+			defer release()
 		}
 
 		start := g.clock.Now()
@@ -277,20 +282,26 @@ func (g *CompetitionProviderGateway) record(provider, operation, result string, 
 	}
 }
 
-// circuitOpen reports whether provider is currently short-circuited, i.e.
-// still within its backoff window from a prior run of consecutive
-// failures. CircuitBreakerThreshold == 0 disables the breaker outright.
-func (g *CompetitionProviderGateway) circuitOpen(provider string) (time.Time, bool) {
+// beginProviderCall permits only one recovery probe after the backoff expires.
+func (g *CompetitionProviderGateway) beginProviderCall(provider string) (release func(), blocked bool) {
 	if g.config.CircuitBreakerThreshold <= 0 {
-		return time.Time{}, false
+		return nil, false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	until, ok := g.circuitOpenUntil[provider]
-	if !ok || !g.clock.Now().Before(until) {
-		return time.Time{}, false
+	if !ok {
+		return nil, false
 	}
-	return until, true
+	if g.clock.Now().Before(until) || g.circuitProbes[provider] {
+		return nil, true
+	}
+	g.circuitProbes[provider] = true
+	return func() {
+		g.mu.Lock()
+		delete(g.circuitProbes, provider)
+		g.mu.Unlock()
+	}, false
 }
 
 // recordSuccess resets the failure streak and closes the circuit.

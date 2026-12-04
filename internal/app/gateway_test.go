@@ -85,6 +85,74 @@ func TestGateway_CircuitBreakerSkipsCallsUntilBackoffElapses(t *testing.T) {
 	}
 }
 
+type recoveringEventsProvider struct {
+	fixedProvider
+	probe func()
+}
+
+func (p *recoveringEventsProvider) UpcomingEvents(ctx context.Context) ([]competition.Event, error) {
+	if p.probe != nil {
+		p.probe()
+	}
+	return p.fixedProvider.UpcomingEvents(ctx)
+}
+
+func TestGateway_OnlyOneRecoveryProbeAfterBackoff(t *testing.T) {
+	clock := &mutableClock{t: time.Now()}
+	provider := &recoveringEventsProvider{fixedProvider: fixedProvider{name: "PRIMARY", fail: true}}
+	gw, err := NewCompetitionProviderGateway([]competition.DataProvider{provider},
+		ProviderRoutingConfig{Order: []string{"PRIMARY"}, CircuitBreakerThreshold: 1,
+			CircuitBreakerBaseDelay: time.Minute, CircuitBreakerMaxDelay: time.Hour}, nil, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gw.UpcomingEvents(context.Background()); err == nil {
+		t.Fatal("expected provider failure")
+	}
+
+	clock.t = clock.t.Add(time.Minute)
+	provider.fail = false
+	started, release := make(chan struct{}), make(chan struct{})
+	provider.probe = func() {
+		started <- struct{}{}
+		<-release
+	}
+	first := make(chan error, 1)
+	go func() {
+		_, err := gw.UpcomingEvents(context.Background())
+		first <- err
+	}()
+	<-started
+	second := make(chan error, 1)
+	go func() {
+		_, err := gw.UpcomingEvents(context.Background())
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		if err == nil {
+			t.Error("second caller did not skip the open circuit")
+		}
+	case <-started:
+		t.Error("second caller entered recovery probe")
+		close(release)
+		for _, result := range []chan error{first, second} {
+			if err := <-result; err != nil {
+				t.Error(err)
+			}
+		}
+		return
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	provider.probe = nil
+	if _, err := gw.UpcomingEvents(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 type cancelingEventsProvider struct {
 	fixedProvider
 	cancel context.CancelFunc
