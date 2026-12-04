@@ -592,8 +592,9 @@ func (r *CompetitionRepository) FindPlayableMatchesForEvents(ctx context.Context
 	for i, id := range eventIDs {
 		values[i] = id.Value
 	}
-	return r.findMatches(ctx, ` WHERE m.event_id = ANY($1) AND m.status = ANY($2)`,
-		values, []string{string(competition.MatchNotStarted), string(competition.MatchRunning)})
+	return r.findMatches(ctx, ` WHERE m.event_id = ANY($1)
+	  AND (m.status IN ('NOT_STARTED','RUNNING') OR
+	       (m.status='POSTPONED' AND m.scheduled_at > now() AND m.actual_started_at IS NULL))`, values)
 }
 
 func (r *CompetitionRepository) SetMatchSnapshotIncomplete(ctx context.Context, ids []common.EventID, incomplete bool) error {
