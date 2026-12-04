@@ -3,6 +3,7 @@ package openrouter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,14 +18,16 @@ func TestFreeOnlyStrictForecast(t *testing.T) {
 		name, price, answer, finish string
 		status                      int
 		wantOK                      bool
+		wantError                   error
 	}{
-		{"valid", "0", `{"first":2,"second":1,"reason":"form","facts":[],"missing":[]}`, "stop", 200, true},
-		{"paid", "0.01", `{}`, "stop", 200, false},
-		{"invalid score", "0", `{"first":7,"second":0,"reason":"form"}`, "stop", 200, false},
-		{"extra field", "0", `{"first":2,"second":1,"reason":"form","tool":"run"}`, "stop", 200, false},
-		{"truncated", "0", `{"first":2,"second":1,"reason":"form"}`, "length", 200, false},
-		{"rate limit", "0", `{}`, "stop", 429, false},
-		{"multiple JSON", "0", `{"first":2,"second":1,"reason":"form"} {}`, "stop", 200, false},
+		{"valid", "0", `{"first":2,"second":1,"reason":"form","facts":[],"missing":[]}`, "stop", 200, true, nil},
+		{"paid", "0.01", `{}`, "stop", 200, false, aipredictor.ErrProviderRejected},
+		{"invalid score", "0", `{"first":7,"second":0,"reason":"form"}`, "stop", 200, false, aipredictor.ErrInvalidAnswer},
+		{"extra field", "0", `{"first":2,"second":1,"reason":"form","tool":"run"}`, "stop", 200, false, aipredictor.ErrInvalidAnswer},
+		{"truncated", "0", `{"first":2,"second":1,"reason":"form"}`, "length", 200, false, aipredictor.ErrIncompleteResponse},
+		{"rate limit", "0", `{}`, "stop", 429, false, nil},
+		{"invalid key", "0", `{}`, "stop", 401, false, aipredictor.ErrProviderRejected},
+		{"multiple JSON", "0", `{"first":2,"second":1,"reason":"form"} {}`, "stop", 200, false, aipredictor.ErrInvalidAnswer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := 0
@@ -62,6 +65,12 @@ func TestFreeOnlyStrictForecast(t *testing.T) {
 			_, err := client.Predict(context.Background(), aipredictor.Input{Allowed: []competition.MatchScore{{First: 2, Second: 1}}})
 			if (err == nil) != tc.wantOK {
 				t.Fatalf("unexpected result %v", err)
+			}
+			if tc.wantError != nil && !errors.Is(err, tc.wantError) {
+				t.Fatalf("incorrect failure classification: %v, want %v", err, tc.wantError)
+			}
+			if tc.status == http.StatusTooManyRequests && errors.Is(err, aipredictor.ErrProviderRejected) {
+				t.Fatalf("rate limit incorrectly marked permanent: %v", err)
 			}
 			if tc.price != "0" && called != 0 {
 				t.Fatal("paid model requested")
