@@ -323,6 +323,7 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	}
 	postponed := starts.Add(time.Hour).Truncate(time.Microsecond)
 	match.ScheduledAt = &postponed
+	match.Status = competition.MatchPostponed
 	if _, err := catalog.SaveMatch(ctx, match); err != nil {
 		t.Fatal(err)
 	}
@@ -333,5 +334,12 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 	}
 	if got, err := scoringRepo.SubscriptionSchedule(ctx, common.ChatID{Value: other.Value}, competition.GameCS2, now); err != nil || len(got) != 0 {
 		t.Fatalf("another user's schedule = %+v, %v", got, err)
+	}
+	match.ScheduledAt = nil
+	if _, err := catalog.SaveMatch(ctx, match); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := scoringRepo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now); err != nil || len(got) != 0 {
+		t.Fatalf("postponed match without a new date must stay out of the schedule: %+v, %v", got, err)
 	}
 }
