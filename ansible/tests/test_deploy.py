@@ -20,6 +20,7 @@ class DeploymentTest(unittest.TestCase):
         (self.app / ".env").chmod(0o600)
         (self.app / "docker").mkdir()
         (self.app / "docker" / "Caddyfile").write_text("previous config\n")
+        (self.app / "docker" / "compose.prod.yml").write_text("previous compose\n")
         self.backups = self.root / "backups"
         self.lock = self.root / "lock"
         self.bin = self.root / "bin"
@@ -52,6 +53,11 @@ esac
 case "$*" in
   login*) cat >/dev/null ;;
   *" up "*)
+    if [ -n "${MOCK_EXPECT_ROLLBACK_IMAGE:-}" ] && [ "$APP_IMAGE" = "$MOCK_EXPECT_ROLLBACK_IMAGE" ]; then
+      [ "$(cat "$MOCK_APP_DIR/.env")" = "SECRET=do-not-log-this" ] &&
+      [ "$(cat "$MOCK_APP_DIR/docker/compose.prod.yml")" = "previous compose" ] &&
+      [ "$(cat "$MOCK_APP_DIR/docker/Caddyfile")" = "previous config" ] || exit 1
+    fi
     if [ -n "${MOCK_FAIL_UP_IMAGE:-}" ] && [ "${APP_IMAGE:-}" = "$MOCK_FAIL_UP_IMAGE" ]; then
       exit 1
     fi
@@ -206,6 +212,8 @@ esac
     def test_failed_health_check_rolls_back_to_previous_release(self):
         (self.app / "deployment.json").write_text(json.dumps({"tag": "v1.0.0", "image": self.previous_image}))
         self.env["MOCK_FAIL_UP_IMAGE"] = self.new_image
+        self.env["MOCK_EXPECT_ROLLBACK_IMAGE"] = self.previous_image
+        self.env["MOCK_APP_DIR"] = str(self.app)
         result = self.run_deploy()
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn(f"Rolled back to the previously running release ({self.previous_image})", result.stdout)

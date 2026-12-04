@@ -54,34 +54,6 @@
     argv: [docker, compose, version]
   changed_when: false
 
-- name: Read the previously recorded release, if any
-  # Absent on a first install; handled explicitly below, not as an error.
-  ansible.builtin.slurp:
-    src: "{{ app_dir }}/deployment.json"
-  register: application_deploy_previous_raw
-  ignore_errors: true
-
-- name: Read the previously written environment file, if any
-  # Captured before it's overwritten below, so a rollback can restore it
-  # alongside the previous image — a health-check failure caused by the
-  # new APP_ENV_FILE content shouldn't leave the rolled-back image
-  # running against it.
-  ansible.builtin.slurp:
-    src: "{{ app_dir }}/.env"
-  register: application_deploy_previous_env_raw
-  ignore_errors: true
-  no_log: true
-
-- name: Capture the previously running image as a rollback target
-  # "is defined" inside `when:` never raises for a missing key, unlike
-  # referencing .image directly in the value — an older deployment.json
-  # format is then just "no previous release", not a crash.
-  ansible.builtin.set_fact:
-    application_deploy_previous_image: "{{ (application_deploy_previous_raw.content | b64decode | from_json).image }}"
-  when:
-    - application_deploy_previous_raw is succeeded
-    - (application_deploy_previous_raw.content | b64decode | from_json).image is defined
-
 - name: Acquire host deployment lock
   ansible.builtin.command:
     argv: [mkdir, --mode=0700, "{{ deploy_lock }}"]
@@ -89,6 +61,31 @@
 
 - name: Back up and deploy while holding the lock
   block:
+    - name: Read the previously recorded release, if any
+      # Absent on a first install; handled explicitly below, not as an error.
+      ansible.builtin.slurp:
+        src: "{{ app_dir }}/deployment.json"
+      register: application_deploy_previous_raw
+      ignore_errors: true
+
+    - name: Read the previous deployment files
+      ansible.builtin.slurp:
+        src: "{{ app_dir }}/{{ item }}"
+      loop: [.env, docker/compose.prod.yml, docker/Caddyfile]
+      register: application_deploy_previous_files
+      ignore_errors: true
+      no_log: true
+
+    - name: Capture the previously running image as a rollback target
+      # "is defined" inside `when:` never raises for a missing key, unlike
+      # referencing .image directly in the value — an older deployment.json
+      # format is then just "no previous release", not a crash.
+      ansible.builtin.set_fact:
+        application_deploy_previous_image: "{{ (application_deploy_previous_raw.content | b64decode | from_json).image }}"
+      when:
+        - application_deploy_previous_raw is succeeded
+        - (application_deploy_previous_raw.content | b64decode | from_json).image is defined
+
     - name: Back up the current application configuration
       ansible.builtin.include_role:
         name: configuration_backup
@@ -275,6 +272,17 @@
                 argv: [docker, pull, "{{ application_deploy_previous_image }}"]
               changed_when: true
 
+            - name: Restore the previous deployment files
+              ansible.builtin.copy:
+                dest: "{{ app_dir }}/{{ item.item }}"
+                content: "{{ item.content | b64decode }}"
+                owner: "{{ app_user }}"
+                group: "{{ app_user }}"
+                mode: "{{ '0600' if item.item == '.env' else '0640' }}"
+              loop: "{{ application_deploy_previous_files.results }}"
+              when: item is succeeded
+              no_log: true
+
             - name: Bring the previously running release back up
               ansible.builtin.command:
                 argv: "{{ compose_argv + ['up', '-d', '--pull', 'missing', '--remove-orphans', '--wait', '--wait-timeout', compose_wait_timeout | string] }}"
@@ -289,16 +297,6 @@
                 owner: "{{ app_user }}"
                 group: "{{ app_user }}"
                 mode: '0640'
-
-            - name: Restore the previous environment file
-              ansible.builtin.copy:
-                dest: "{{ app_dir }}/.env"
-                content: "{{ application_deploy_previous_env_raw.content | b64decode }}"
-                owner: "{{ app_user }}"
-                group: "{{ app_user }}"
-                mode: '0600'
-              when: application_deploy_previous_env_raw is succeeded
-              no_log: true
 
             - name: Note that the rollback succeeded
               ansible.builtin.set_fact:
