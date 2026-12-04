@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/platform/common"
@@ -45,16 +46,30 @@ type AdminAlerter struct {
 
 var _ common.ProviderHealthObserver = (*AdminAlerter)(nil)
 
-// AnnounceRelease tells the administrators which build is now serving,
-// exactly once per version+commit. Called at startup rather than by the
-// deploy pipeline: the bot then reports what is running, whatever
-// put it there — a pipeline deploy, a manual rollback, or a restart onto an
-// image somebody changed by hand.
-func (a *AdminAlerter) AnnounceRelease(ctx context.Context, version, commit string) {
-	if len(a.ChatIDs) == 0 || a.Releases == nil || version == "" {
-		return
+// RunReleaseAnnouncement retries until the release is queued or the bot stops.
+func (a *AdminAlerter) RunReleaseAnnouncement(ctx context.Context, version, commit string, attemptTimeout time.Duration) {
+	for ctx.Err() == nil {
+		attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+		err := a.AnnounceRelease(attemptCtx, version, commit)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		a.Log.Error("release announcement failed", "version", version, "error", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
 	}
-	err := inTransaction(ctx, a.RunTx, func(ctx context.Context) error {
+}
+
+// AnnounceRelease claims the build and queues its alerts in the same transaction.
+func (a *AdminAlerter) AnnounceRelease(ctx context.Context, version, commit string) error {
+	if len(a.ChatIDs) == 0 || a.Releases == nil || version == "" {
+		return nil
+	}
+	return inTransaction(ctx, a.RunTx, func(ctx context.Context) error {
 		claimed, err := a.Releases.Claim(ctx, version, commit)
 		if err != nil || !claimed {
 			return err
@@ -65,9 +80,6 @@ func (a *AdminAlerter) AnnounceRelease(ctx context.Context, version, commit stri
 			}
 		})
 	})
-	if err != nil {
-		a.Log.Error("release announcement failed", "version", version, "error", err)
-	}
 }
 
 // ChatMembershipChanged shares the operator outbox and preference switch.
