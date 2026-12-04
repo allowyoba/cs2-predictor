@@ -26,11 +26,18 @@ func (r *ChatRepository) SetPollMediaMode(ctx context.Context, id common.ChatID,
 
 func (r *ChatRepository) PollPreviewMatch(ctx context.Context, id common.ChatID) (*common.MatchID, error) {
 	var match common.MatchID
-	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT m.id FROM esport_match m
- WHERE m.status IN ('NOT_STARTED','RUNNING') AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id HAVING count(*)=2)
- AND (EXISTS(SELECT 1 FROM match_poll p WHERE p.match_id=m.id AND p.chat_id=$1 AND p.status='OPEN')
- OR EXISTS(SELECT 1 FROM event_subscription s WHERE s.event_id=m.event_id AND s.chat_id=$1 AND s.active))
- ORDER BY m.scheduled_at NULLS LAST,m.id LIMIT 1`, id.Value).Scan(&match.Value)
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+		SELECT m.id FROM (
+			SELECT p.match_id FROM match_poll p WHERE p.chat_id=$1 AND p.status='OPEN'
+			UNION
+			SELECT candidate.id FROM event_subscription s
+			JOIN esport_match candidate ON candidate.event_id=s.event_id
+			WHERE s.chat_id=$1 AND s.active AND candidate.status IN ('NOT_STARTED','RUNNING')
+		) candidates
+		JOIN esport_match m ON m.id=candidates.match_id
+		WHERE m.status IN ('NOT_STARTED','RUNNING')
+		AND EXISTS (SELECT 1 FROM match_team t WHERE t.match_id=m.id HAVING count(*)=2)
+		ORDER BY m.scheduled_at NULLS LAST,m.id LIMIT 1`, id.Value).Scan(&match.Value)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
