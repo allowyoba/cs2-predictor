@@ -348,6 +348,24 @@ func TestMiniappGameLogo_ServedFromHereAndCachedForever(t *testing.T) {
 		t.Fatalf("status = %d, want 304", recorder.Code)
 	}
 
+	for _, tc := range []struct {
+		query  string
+		tag    string
+		status int
+	}{
+		{query: "?v=previous", tag: `"previous"`, status: http.StatusOK},
+		{tag: `"prefix-abc123-suffix"`, status: http.StatusOK},
+		{tag: `W/"abc123", "other"`, status: http.StatusNotModified},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/miniapp/v1/games/cs2/logo"+tc.query, nil)
+		req.Header.Set("If-None-Match", tc.tag)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != tc.status || rec.Header().Get("Cache-Control") != "public, no-cache" {
+			t.Fatalf("logo version %q tag %q: status=%d cache=%q", tc.query, tc.tag, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+
 	// A game this bot doesn't follow is a bad request, not an empty image.
 	recorder = httptest.NewRecorder()
 	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/miniapp/v1/games/chess/logo", nil))
