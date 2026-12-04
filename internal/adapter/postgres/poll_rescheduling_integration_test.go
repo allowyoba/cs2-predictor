@@ -364,3 +364,46 @@ func TestPersonalScheduleFiltersSubscriptionOwner(t *testing.T) {
 		t.Fatalf("postponed match without a new date must stay out of the schedule: %+v, %v", got, err)
 	}
 }
+
+func TestSubscriptionScheduleExportReadsBeyondPreviewWithinThirtyDays(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	owner := common.ChatID{Value: -883}
+	if err := pg.NewChatRepository(pool).SetEnabledGames(ctx, owner, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO event_subscription(chat_id,event_id,subscribed_at,active) VALUES($1,$2,$3,true)
+	`, owner.Value, match.EventID.Value, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO esport_match(id,event_id,provider_id,external_id,status,series_kind,series_size,scheduled_at)
+		SELECT gen_random_uuid(), event_id, provider_id, 'export-'||n, 'NOT_STARTED', series_kind, series_size,
+		       $2::timestamptz + n * interval '1 minute'
+		FROM esport_match CROSS JOIN generate_series(1,120) n WHERE id=$1
+		UNION ALL
+		SELECT gen_random_uuid(), event_id, provider_id, 'outside-export', 'NOT_STARTED', series_kind, series_size,
+		       $2::timestamptz + interval '30 days'
+		FROM esport_match WHERE id=$1
+	`, match.ID.Value, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET scheduled_at=NULL WHERE id=$1", match.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	repo := pg.NewScoringRepository(pool)
+	preview, err := repo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 100)
+	if err != nil || len(preview) != 100 || !preview[99].StartsAt.Equal(now.Add(100*time.Minute)) {
+		t.Fatalf("preview entries=%d (error: %v)", len(preview), err)
+	}
+	export, err := repo.SubscriptionSchedule(ctx, owner, competition.GameCS2, now, 1001)
+	if err != nil || len(export) != 120 {
+		t.Fatalf("export entries=%d (error: %v)", len(export), err)
+	}
+	for i, entry := range export {
+		if want := now.Add(time.Duration(i+1) * time.Minute); !entry.StartsAt.Equal(want) {
+			t.Fatalf("entry %d starts at %v, want %v", i, entry.StartsAt, want)
+		}
+	}
+}
