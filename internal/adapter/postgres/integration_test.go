@@ -2277,6 +2277,35 @@ func TestRetentionRepository_RowCountCapKeepsOnlyTheNewestRows(t *testing.T) {
 	}
 }
 
+func TestRetentionRowCapPreservesVoteRecoveryTime(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	dedup := pg.NewUpdateDeduplicator(pool)
+	retention := pg.NewRetentionRepository(pool)
+	received := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	claim, err := dedup.Begin(ctx, 4001, &received)
+	if err != nil || claim.Token == uuid.Nil {
+		t.Fatalf("initial vote claim: %+v, %v", claim, err)
+	}
+	if err := dedup.Finish(ctx, 4001, claim.Token, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE processed_telegram_update SET processed_at=$1 WHERE update_id=4001`, received); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := dedup.Claim(ctx, 4002); err != nil || !claimed {
+		t.Fatalf("completed claim=%v, error=%v", claimed, err)
+	}
+
+	if removed, err := retention.DeleteProcessedUpdatesExceeding(ctx, 1); err != nil || removed != 0 {
+		t.Fatalf("removed=%d, error=%v", removed, err)
+	}
+	retryAt := received.Add(time.Hour)
+	retry, err := dedup.Begin(ctx, 4001, &retryAt)
+	if err != nil || retry.Token == uuid.Nil || retry.FirstReceivedAt == nil || !retry.FirstReceivedAt.Equal(received) {
+		t.Fatalf("retry lost the original vote time: %+v, error=%v", retry, err)
+	}
+}
+
 func TestAdminActionRepository_ReturnsNewestFirstPerChat(t *testing.T) {
 	pool, ctx := newTestPool(t)
 	chats := pg.NewChatRepository(pool)
