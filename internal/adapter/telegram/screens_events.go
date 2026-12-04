@@ -48,11 +48,7 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 			{button(h.Texts.Get("targets.menu_entry", locale), "menu:targets")},
 			{button(h.Texts.Get("menu.settings", locale), "menu:settings")},
 			{button(h.Texts.Get("menu.help", locale), "menu:help")},
-			// The same destination every other screen reaches with the
-			// standard back button. It used to be labelled "🔄 Сменить
-			// группу" here and "← Назад" one screen over, which made one
-			// action look like two.
-			{h.backButton(locale, "manage:chats")},
+			{h.backButton(locale, "hub:admin:groups")},
 		}
 	default:
 		rows = [][]InlineButton{

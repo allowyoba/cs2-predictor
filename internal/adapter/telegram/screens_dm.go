@@ -22,7 +22,8 @@ import (
 // fails openManagedChat's live recheck with a clear denial rather
 // than silently doing nothing.
 func (h *UpdateHandler) managedChatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, backData string) error {
-	chats, err := h.Chats.ManagedChats(ctx, userID)
+	ctx = withCallbackScope(ctx, callbackScope{})
+	chats, err := h.Chats.ManagedChatSummaries(ctx, userID)
 	if err != nil {
 		return err
 	}
@@ -44,7 +45,7 @@ func (h *UpdateHandler) managedChatsMenu(ctx context.Context, target replyTarget
 // chat from managedChatsMenu.
 func (h *UpdateHandler) openManagedChat(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, targetChatID common.ChatID) error {
 	denied := func() error {
-		kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "manage:chats")}}}
+		kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "hub:admin:groups")}}}
 		return h.respond(ctx, target, h.Texts.Get("dm.admin_denied", locale), &kb)
 	}
 	if err := h.requireManager(ctx, targetChatID, userID); err != nil {
@@ -75,7 +76,9 @@ func (h *UpdateHandler) openManagedChat(ctx context.Context, target replyTarget,
 	if settings == nil {
 		return denied()
 	}
-	if err := h.Chats.SetDMSession(ctx, userID, targetChatID); err != nil {
+	if p := surfaceFrom(ctx); p != nil && p.menu != nil {
+		p.managedChat = &targetChatID
+	} else if err := h.Chats.SetDMSession(ctx, userID, targetChatID); err != nil {
 		loggerFrom(ctx, h.Log).Warn("dm session save failed", "userId", userID.Value, "chatId", targetChatID.Value, "error", err)
 	}
 	// Every button on this panel — and on every screen reachable from it —
@@ -92,11 +95,11 @@ const privateChatsPageSize = 8
 // People who can reach the mode hub get a back button instead; Settings and Help
 // already live on that hub.
 func (h *UpdateHandler) hasHubAccess(ctx context.Context, userID common.UserID) (bool, error) {
-	chats, err := h.Chats.ManagedChats(ctx, userID)
+	managesAnyChat, err := h.Chats.HasManagedChat(ctx, userID)
 	if err != nil {
 		return false, err
 	}
-	return len(chats) > 0 || h.isTeamMatchOperator(ctx, userID), nil
+	return managesAnyChat || h.isTeamMatchOperator(ctx, userID), nil
 }
 
 func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
@@ -104,6 +107,10 @@ func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget
 	if err != nil {
 		return err
 	}
+	return h.renderPrivateStatsMenu(ctx, target, userID, locale, hubAccess)
+}
+
+func (h *UpdateHandler) renderPrivateStatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, hubAccess bool) error {
 
 	// A fixed set of destinations regardless of how much data the person
 	// has: each one (Results, Form, Bets) renders its own empty state when
@@ -112,7 +119,7 @@ func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget
 	// of a message whose shape changes with the data behind it.
 	//
 	// Group management is deliberately absent: it is a mode of its own and
-	// lives on the hub (modeHub's "hub:manage"), which the back row below
+	// lives on the hub (modeHub's "hub:admin"), which the back row below
 	// returns to. Repeating it here offered it to everyone, including the
 	// majority who manage nothing and would only reach an empty list.
 	rows := [][]InlineButton{

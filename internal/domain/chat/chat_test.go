@@ -52,10 +52,18 @@ func (f fakeRepo) ListModerators(context.Context, common.ChatID) ([]ModeratorInf
 	return nil, nil
 }
 func (f fakeRepo) RecordManaged(context.Context, common.ChatID, common.UserID) error { return nil }
-func (f fakeRepo) ManagedChats(context.Context, common.UserID) ([]Settings, error)   { return nil, nil }
-func (f fakeRepo) SetDMSession(context.Context, common.UserID, common.ChatID) error  { return nil }
-func (f fakeRepo) DMSession(context.Context, common.UserID) (*common.ChatID, error)  { return nil, nil }
-func (f fakeRepo) ClearDMSession(context.Context, common.UserID) error               { return nil }
+func (fakeRepo) HasManagedChat(context.Context, common.UserID) (bool, error) {
+	return false, nil
+}
+
+func (fakeRepo) ManagedChatSummaries(context.Context, common.UserID) ([]ManagedChatSummary, error) {
+	return nil, nil
+}
+
+func (f fakeRepo) ManagedChats(context.Context, common.UserID) ([]Settings, error)  { return nil, nil }
+func (f fakeRepo) SetDMSession(context.Context, common.UserID, common.ChatID) error { return nil }
+func (f fakeRepo) DMSession(context.Context, common.UserID) (*common.ChatID, error) { return nil, nil }
+func (f fakeRepo) ClearDMSession(context.Context, common.UserID) error              { return nil }
 func (f fakeRepo) UserLocale(context.Context, common.UserID) (*common.LocaleCode, error) {
 	return nil, nil
 }

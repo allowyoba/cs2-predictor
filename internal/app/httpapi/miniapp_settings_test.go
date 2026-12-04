@@ -48,6 +48,18 @@ func (s *stubSettings) Save(_ context.Context, settings chat.Settings) (chat.Set
 	return settings, nil
 }
 
+func (s *stubSettings) ManagedChatSummaries(ctx context.Context, userID common.UserID) ([]chat.ManagedChatSummary, error) {
+	settings, err := s.ManagedChats(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	summaries := make([]chat.ManagedChatSummary, 0, len(settings))
+	for _, group := range settings {
+		summaries = append(summaries, chat.ManagedChatSummary{ChatID: group.ChatID, Title: group.Title})
+	}
+	return summaries, nil
+}
+
 func (s *stubSettings) ManagedChats(context.Context, common.UserID) ([]chat.Settings, error) {
 	return s.managed, nil
 }
@@ -137,6 +149,75 @@ func TestReadSettingsRejectsIncompletePersonalData(t *testing.T) {
 	store.zoneErr = nil
 	if _, err := readSettings(t.Context(), store, &fakeSwitchboard{readErr: failure}, userID, common.LocaleEN); !errors.Is(err, failure) {
 		t.Fatalf("notification read error = %v, want %v", err, failure)
+	}
+}
+
+type settingsSummarySwitchboard struct {
+	fakeSwitchboard
+	chatReads int
+}
+
+func (s *settingsSummarySwitchboard) NotifySettings(ctx context.Context, scope common.NotifyScope, id int64) (map[string]bool, error) {
+	if scope == common.ScopeChat {
+		s.chatReads++
+	}
+	return s.fakeSwitchboard.NotifySettings(ctx, scope, id)
+}
+
+type personalOnlySettingsStore struct {
+	*stubSettings
+}
+
+func (s personalOnlySettingsStore) ManagedChats(context.Context, common.UserID) ([]chat.Settings, error) {
+	return nil, errors.New("personal save must not read group settings")
+}
+
+func (s personalOnlySettingsStore) ManagedChatSummaries(context.Context, common.UserID) ([]chat.ManagedChatSummary, error) {
+	return nil, errors.New("personal save must not read group summaries")
+}
+
+func TestMiniappPatchPersonalSettingsSkipsGroups(t *testing.T) {
+	store := personalOnlySettingsStore{newStubSettings()}
+	handler := patchSettingsHandler(grantedDeps(), store, &fakeSwitchboard{})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/me/settings?view=personal",
+		signInitData(t, `{"id":42,"first_name":"Tester"}`, time.Now()),
+		map[string]string{"timezone": "Europe/Moscow", "locale": "EN"}))
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", response.Code, response.Body)
+	}
+	var body personalSettingsDTO
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Timezone != "Europe/Moscow" || response.Header().Get("Content-Language") != "en" || store.zone == nil || *store.zone != body.Timezone {
+		t.Fatalf("unexpected personal save response: %s, headers: %v", response.Body, response.Header())
+	}
+}
+
+func TestMiniappSettingsSummarySkipsGroupDetails(t *testing.T) {
+	store := newStubSettings()
+	store.managed = []chat.Settings{{ChatID: common.ChatID{Value: -100}, Title: "Managed group"}}
+	switches := &settingsSummarySwitchboard{}
+	handler := settingsHandler(grantedDeps(), store, switches)
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/settings?view=summary",
+		signInitData(t, `{"id":42,"first_name":"Tester"}`, time.Now()), nil))
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", response.Code, response.Body)
+	}
+	var body settingsSummary
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Chats) != 1 || body.Chats[0] != (chatSettingsSummary{ID: -100, Title: "Managed group"}) {
+		t.Fatalf("group summaries = %+v", body.Chats)
+	}
+	if switches.chatReads != 0 || len(body.Personal.Notify) != len(common.PersonalNotificationKinds) {
+		t.Fatalf("read %d group settings and returned %d personal switches", switches.chatReads, len(body.Personal.Notify))
 	}
 }
 
@@ -451,5 +532,73 @@ func TestOddsPolicySettingsRequirePermissionAndRoundTrip(t *testing.T) {
 	}
 	if dto.OddsPolicy != policy || store.policy != policy || store.writes != 1 {
 		t.Fatalf("round trip: %+v %+v", dto.OddsPolicy, store.policy)
+	}
+}
+
+func TestMiniAppAdminChatSettingsRecheckPermissionOnRead(t *testing.T) {
+	store := newStubSettings()
+	id := common.ChatID{Value: -42}
+	store.settings[id.Value] = chat.Settings{ChatID: id, Title: "Managed group", Active: true, Locale: common.LocaleEN, Timezone: "UTC"}
+	authz := &stubAuthz{allow: true}
+	handler := getChatSettingsHandler(grantedDeps(), store, nil, authz)
+	token := signInitData(t, `{"id":42}`, time.Now())
+	for _, tc := range []struct {
+		allow bool
+		want  int
+	}{
+		{true, http.StatusOK},
+		{false, http.StatusForbidden},
+	} {
+		authz.allow = tc.allow
+		req := settingsRequest(t, http.MethodGet, "/api/miniapp/v1/chats/-42/settings", token, nil)
+		req.SetPathValue("id", "-42")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.want || authz.asked != id || authz.askedP != chat.PermissionManageGroupSettings {
+			t.Fatalf("status=%d chat=%v permission=%v body=%s", w.Code, authz.asked, authz.askedP, w.Body)
+		}
+		if bytes.Contains(w.Body.Bytes(), []byte("Managed group")) != tc.allow {
+			t.Fatalf("unexpected visibility: %s", w.Body)
+		}
+	}
+}
+
+type recordingAdminActions struct{ actions []chat.AdminAction }
+
+func (r *recordingAdminActions) Record(_ context.Context, action chat.AdminAction) error {
+	r.actions = append(r.actions, action)
+	return nil
+}
+
+func (r *recordingAdminActions) Recent(context.Context, common.ChatID, int) ([]chat.AdminAction, error) {
+	return r.actions, nil
+}
+
+func TestMiniAppAdminSettingsAuditNamesTheVerifiedActor(t *testing.T) {
+	store := newStubSettings()
+	id := common.ChatID{Value: -42}
+	store.settings[id.Value] = chat.Settings{ChatID: id, Active: true, Locale: common.LocaleEN, Timezone: "UTC"}
+	audit := &recordingAdminActions{}
+	deps := grantedDeps()
+	deps.AdminActions = audit
+	authz := &stubAuthz{}
+	handler := patchChatSettingsHandler(deps, store, nil, authz)
+	token := signInitData(t, `{"id":42,"first_name":"Sam","last_name":"Lee"}`, time.Now())
+	for _, allow := range []bool{false, true} {
+		authz.allow = allow
+		req := settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/chats/-42/settings", token, map[string]string{"locale": "RU"})
+		req.SetPathValue("id", "-42")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if !allow && (w.Code != http.StatusForbidden || len(audit.actions) != 0) {
+			t.Fatalf("denied write was recorded: status=%d actions=%v", w.Code, audit.actions)
+		}
+		if allow && (w.Code != http.StatusOK || len(audit.actions) != 1) {
+			t.Fatalf("successful write audit: status=%d actions=%v body=%s", w.Code, audit.actions, w.Body)
+		}
+	}
+	action := audit.actions[0]
+	if action.ChatID != id || action.ActorID.Value != 42 || action.ActorName != "Sam Lee" || action.Kind != "miniapp_settings" {
+		t.Fatalf("unexpected action: %+v", action)
 	}
 }

@@ -2,6 +2,8 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -35,7 +37,10 @@ func (s *approvalChats) RequestMiniAppAccess(context.Context, common.UserID, tim
 func (s *approvalChats) DecideMiniAppAccess(context.Context, common.UserID, chat.MiniAppStatus, common.UserID, time.Time) error {
 	return nil
 }
-func (s *approvalChats) PendingMiniAppRequests(context.Context, int) ([]chat.MiniAppAccess, error) {
+func (s *approvalChats) DecidePendingMiniAppAccess(context.Context, common.UserID, chat.MiniAppStatus, common.UserID, time.Time) (bool, error) {
+	return true, nil
+}
+func (s *approvalChats) PendingMiniAppRequests(context.Context, *chat.MiniAppRequestCursor, int) ([]chat.MiniAppAccess, error) {
 	return nil, nil
 }
 
@@ -75,5 +80,72 @@ func TestMiniAppApprovalToggleRootOnly(t *testing.T) {
 	status, _ = h.miniAppStatusFor(ctx, user)
 	if status != chat.MiniAppGranted || store.policy != "false" {
 		t.Fatal("approval not disabled")
+	}
+}
+
+type pagedApprovalChats struct {
+	*approvalChats
+	after   *chat.MiniAppRequestCursor
+	decided common.UserID
+}
+
+func (s *pagedApprovalChats) PendingMiniAppRequests(_ context.Context, after *chat.MiniAppRequestCursor, _ int) ([]chat.MiniAppAccess, error) {
+	s.after = after
+	if s.decided.Value != 0 {
+		return nil, nil
+	}
+	return []chat.MiniAppAccess{{UserID: common.UserID{Value: 42}}}, nil
+}
+
+func (s *pagedApprovalChats) DecidePendingMiniAppAccess(_ context.Context, user common.UserID, _ chat.MiniAppStatus, _ common.UserID, _ time.Time) (bool, error) {
+	s.decided = user
+	return true, nil
+}
+
+func TestMiniAppAccessQueueReturnsToOriginalPageAfterReview(t *testing.T) {
+	server, _ := newRecordingServer(t)
+	defer server.Close()
+	handler, chats := newTestHandler(t, server)
+	store := &pagedApprovalChats{approvalChats: &approvalChats{fakeChats: chats, status: chat.MiniAppPending}}
+	handler.Chats = store
+	handler.TeamMatchOperatorChatIDs = []int64{1}
+
+	open := func(callback string) []string {
+		t.Helper()
+		view, err := handler.Menu(t.Context(), common.UserID{Value: 1}, common.LocaleEN, common.MenuAction{Callback: callback})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var actions []string
+		for _, message := range view.Messages {
+			var payload struct {
+				Keyboard InlineKeyboard `json:"reply_markup"`
+			}
+			if err := json.Unmarshal(message, &payload); err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range payload.Keyboard.InlineKeyboard {
+				for _, button := range row {
+					if button.CallbackData != nil {
+						actions = append(actions, *button.CallbackData)
+					}
+				}
+			}
+		}
+		return actions
+	}
+	const cursor = "g8:9"
+	page := adminAccessPagePrefix + cursor
+	review := "hub:access:view:42:" + cursor
+	grant := "hub:access:grant:42:" + cursor
+	if got := open(page); !slices.Contains(got, review) {
+		t.Fatalf("page actions = %v, missing %s", got, review)
+	}
+	if got := open(review); !slices.Contains(got, page) || !slices.Contains(got, grant) {
+		t.Fatalf("review actions = %v, want return to page and grant", got)
+	}
+	open(grant)
+	if store.decided.Value != 42 || store.after == nil || store.after.UserID.Value != 9 || store.after.RequestedAt.UnixMicro() != 584 {
+		t.Fatalf("decided user = %v, resumed cursor = %+v", store.decided, store.after)
 	}
 }

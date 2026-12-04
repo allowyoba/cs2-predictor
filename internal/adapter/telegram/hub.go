@@ -4,56 +4,57 @@ import (
 	"context"
 	"fmt"
 
+	"cs2predictor/internal/domain/chat"
+
 	"cs2predictor/internal/platform/common"
 )
 
-// The mode-switcher hub: a bare /start or /menu in a DM used to always
-// land on the personal-stats dashboard, with group management one tap
-// away (manage:chats) and the root/operator-only surfaces
-// (/team_matches, /provider_status, /team_match_admin) reachable only by
-// already knowing their exact command — no discoverable entry point at
-// all. startLanding gives every role its own explicit, single point of
-// entry instead: someone with no admin or operator rights anywhere still
-// goes straight to their personal dashboard (a hub offering two dead-end
-// options nobody can use would just be friction), but the moment either
-// role applies, /start asks which panel to open rather than guessing.
-
-// startLanding is what /start and /menu resolve to in a DM with no active
-// managed-chat session — see handlePrivateMessage.
+// startLanding adds the administration entry for users with management access.
 func (h *UpdateHandler) startLanding(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	chats, err := h.Chats.ManagedChats(ctx, userID)
+	managesAnyChat, err := h.Chats.HasManagedChat(ctx, userID)
 	if err != nil {
 		return err
 	}
-	managesAnyChat := len(chats) > 0
 	isOperator := h.isTeamMatchOperator(ctx, userID)
 
 	if !managesAnyChat && !isOperator {
-		return h.privateStatsMenu(ctx, target, userID, locale)
+		return h.renderPrivateStatsMenu(ctx, target, userID, locale, false)
 	}
-	return h.modeHub(ctx, target, locale, managesAnyChat, isOperator)
+	return h.modeHub(ctx, target, locale)
 }
 
-// modeHub renders the actual switcher. Each row is a full panel — personal
-// dashboard, group management, or (operators only) system tools — never a
-// mix of the three on one screen.
-//
-// Settings, System tools and Help sit here too, below the panels, in that
-// order: for anyone who sees this screen at all, it IS their root, so this
-// is where "root level" means — the personal dashboard below no longer
-// repeats them (see privateStatsMenu).
-func (h *UpdateHandler) modeHub(ctx context.Context, target replyTarget, locale common.LocaleCode, managesAnyChat, isOperator bool) error {
+func (h *UpdateHandler) modeHub(ctx context.Context, target replyTarget, locale common.LocaleCode) error {
 	var rows [][]InlineButton
 	rows = append(rows, []InlineButton{button(h.Texts.Get("hub.personal", locale), "hub:personal")})
-	if managesAnyChat {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.manage", locale), "hub:manage")})
-	}
+	rows = append(rows, []InlineButton{button(h.Texts.Get("hub.admin", locale), "hub:admin")})
 	rows = append(rows, []InlineButton{button(h.Texts.Get("private.settings", locale), "pstats:settings")})
-	if isOperator {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.system", locale), "hub:system")})
-	}
 	rows = append(rows, []InlineButton{button(h.Texts.Get("menu.help", locale), "pstats:help")})
 	return h.respond(ctx, target, bold(h.Texts.Get("hub.title", locale)), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) adminHub(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
+	ctx = withCallbackScope(ctx, callbackScope{})
+	managesAnyChat, err := h.Chats.HasManagedChat(ctx, userID)
+	if err != nil {
+		return err
+	}
+	var rows [][]InlineButton
+	if managesAnyChat {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.manage", locale), "hub:admin:groups")})
+	}
+	if h.isTeamMatchOperator(ctx, userID) {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.system", locale), "hub:system")})
+	}
+	if len(rows) == 0 {
+		if p := surfaceFrom(ctx); p != nil && p.menu != nil {
+			return chat.ErrAccessDenied
+		}
+		return h.refuse(ctx, target, locale, "hub:root")
+	}
+	if p := surfaceFrom(ctx); p == nil || p.menu == nil {
+		rows = append(rows, []InlineButton{h.backButton(locale, "hub:root")})
+	}
+	return h.respond(ctx, target, bold(h.Texts.Get("hub.admin", locale)), &InlineKeyboard{InlineKeyboard: rows})
 }
 
 // crestSourceLabel is the operator row for which team crests this
@@ -122,11 +123,12 @@ func (h *UpdateHandler) systemToolsMenu(ctx context.Context, target replyTarget,
 			[]InlineButton{button(h.Texts.Get("hub.outbox", locale), "hub:outbox")},
 			[]InlineButton{button(h.Texts.Get("notify.alert.title", locale), "hub:alerts")},
 			[]InlineButton{button(h.crestSourceLabel(ctx, locale), "hub:crest_source")},
+			[]InlineButton{button(h.Texts.Get("admin.access_queue", locale), "hub:access")},
 			[]InlineButton{button(h.miniAppApprovalLabel(ctx, locale), "hub:miniapp_approval")},
 			[]InlineButton{button(h.Texts.Get("hub.team_match_operators", locale), "hub:team_match_operators")},
 		)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "hub:root")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "hub:admin")})
 	return h.respond(ctx, target, bold(h.Texts.Get("hub.system_title", locale)), &InlineKeyboard{InlineKeyboard: rows})
 }
 

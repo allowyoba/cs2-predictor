@@ -536,7 +536,7 @@ func run() error {
 		Logos:          enrichmentRepo,
 		MiniAppHistory: scoringRepo,
 		MiniAppActive:  scoringRepo,
-		MiniApp: httpapi.MiniAppDeps{RunTx: runTx, BotSettings: chats, Elections: electionRepo, YearRanking: scoringRepo,
+		MiniApp: httpapi.MiniAppDeps{AdminActions: adminActions, RunTx: runTx, BotSettings: chats, Elections: electionRepo, YearRanking: scoringRepo,
 			Locales: chats, Donations: donations, BotToken: cfg.Telegram.Token, Stats: scoringRepo, Access: chats, Names: chats, Prefs: chats,
 			Logos:     enrichmentRepo,
 			Operators: cfg.TeamMatchOperatorChatIDs, Clock: clock, Log: log,

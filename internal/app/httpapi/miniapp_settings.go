@@ -24,6 +24,7 @@ type MiniAppSettings interface {
 	Find(ctx context.Context, chatID common.ChatID) (*chat.Settings, error)
 	Save(ctx context.Context, settings chat.Settings) (chat.Settings, error)
 	ManagedChats(ctx context.Context, userID common.UserID) ([]chat.Settings, error)
+	ManagedChatSummaries(ctx context.Context, userID common.UserID) ([]chat.ManagedChatSummary, error)
 	SetEnabledGames(ctx context.Context, chatID common.ChatID, games []competition.GameCode) error
 	SetAutoSubscribeGame(ctx context.Context, chatID common.ChatID, game competition.GameCode, on bool) error
 
@@ -107,11 +108,40 @@ type settingsDTO struct {
 	Chats    []chatSettingsDTO   `json:"chats"`
 }
 
+type chatSettingsSummary struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+}
+
+type settingsSummary struct {
+	Personal personalSettingsDTO   `json:"personal"`
+	Chats    []chatSettingsSummary `json:"chats"`
+}
+
 // settingsHandler serves GET /api/miniapp/v1/me/settings.
 func settingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.NotifySwitchboard) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		if store == nil {
 			http.Error(w, "settings are not configured", http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Query().Get("view") == "summary" {
+			personal, err := readPersonalSettings(r.Context(), store, switches, user.ID, user.Locale)
+			if err != nil {
+				miniAppError(w, deps.Log, "settings unavailable", err)
+				return
+			}
+			chats, err := store.ManagedChatSummaries(r.Context(), user.ID)
+			if err != nil {
+				miniAppError(w, deps.Log, "settings unavailable", err)
+				return
+			}
+			summary := settingsSummary{Personal: personal, Chats: make([]chatSettingsSummary, 0, len(chats))}
+			for _, group := range chats {
+				summary.Chats = append(summary.Chats, chatSettingsSummary{ID: group.ChatID.Value, Title: group.Title})
+			}
+			w.Header().Set("Content-Language", common.LocaleFrom(personal.Locale).Language())
+			writeJSON(w, summary)
 			return
 		}
 		body, err := readSettings(r.Context(), store, switches, user.ID, user.Locale)
@@ -124,34 +154,44 @@ func settingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.No
 	})
 }
 
-func readSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, userID common.UserID, locale common.LocaleCode) (settingsDTO, error) {
-	var body settingsDTO
-	body.Personal.Locale = string(locale)
+func readPersonalSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, userID common.UserID, locale common.LocaleCode) (personalSettingsDTO, error) {
+	var personal personalSettingsDTO
+	personal.Locale = string(locale)
 	savedLocale, err := store.UserLocale(ctx, userID)
 	if err != nil {
-		return settingsDTO{}, err
+		return personalSettingsDTO{}, err
 	}
 	if savedLocale != nil {
-		body.Personal.Locale = string(*savedLocale)
+		personal.Locale = string(*savedLocale)
 	}
 	zone, err := store.UserTimezone(ctx, userID)
 	if err != nil {
-		return settingsDTO{}, err
+		return personalSettingsDTO{}, err
 	}
 	if zone != nil {
-		body.Personal.Timezone = *zone
+		personal.Timezone = *zone
 	}
 	nickname, err := store.Nickname(ctx, userID)
 	if err != nil {
-		return settingsDTO{}, err
+		return personalSettingsDTO{}, err
 	}
 	if nickname != nil {
-		body.Personal.Nickname = *nickname
+		personal.Nickname = *nickname
 	}
-	body.Personal.Notify, err = readSwitches(ctx, switches, common.ScopeUser, userID.Value, personalNotifyKinds())
+	personal.Notify, err = readSwitches(ctx, switches, common.ScopeUser, userID.Value, personalNotifyKinds())
+	if err != nil {
+		return personalSettingsDTO{}, err
+	}
+
+	return personal, nil
+}
+
+func readSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, userID common.UserID, locale common.LocaleCode) (settingsDTO, error) {
+	personal, err := readPersonalSettings(ctx, store, switches, userID, locale)
 	if err != nil {
 		return settingsDTO{}, err
 	}
+	body := settingsDTO{Personal: personal}
 
 	chats, err := store.ManagedChats(ctx, userID)
 	if err != nil {
@@ -307,11 +347,16 @@ func patchSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches comm
 			return
 		}
 		var body settingsDTO
+		personalOnly := r.URL.Query().Get("view") == "personal"
 		update := func(ctx context.Context) error {
 			if err := applyPersonalPatch(ctx, store, switches, user.ID, patch); err != nil {
 				return err
 			}
 			var err error
+			if personalOnly {
+				body.Personal, err = readPersonalSettings(ctx, store, switches, user.ID, user.Locale)
+				return err
+			}
 			body, err = readSettings(ctx, store, switches, user.ID, user.Locale)
 			return err
 		}
@@ -330,6 +375,10 @@ func patchSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches comm
 			return
 		}
 		w.Header().Set("Content-Language", common.LocaleFrom(body.Personal.Locale).Language())
+		if personalOnly {
+			writeJSON(w, body.Personal)
+			return
+		}
 		writeJSON(w, body)
 	})
 }
@@ -421,6 +470,50 @@ type chatPatch struct {
 // taken away while somebody has the app in front of them, and a screen is
 // not an authorization.
 func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.NotifySwitchboard, authz MiniAppAuthorizer) http.Handler {
+	return withManagedChatSettings(deps, store, authz, func(w http.ResponseWriter, r *http.Request, user authenticatedUser, id common.ChatID) {
+		var patch chatPatch
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, settingsPatchMaxBytes)).Decode(&patch); err != nil {
+			http.Error(w, "invalid body", http.StatusBadRequest)
+			return
+		}
+		view, err := updateManagedChatSettings(r.Context(), store, switches, id, patch)
+		if err != nil {
+			switch {
+			case errors.Is(err, errChatSettingsNotFound):
+				http.Error(w, "chat not found", http.StatusNotFound)
+			case errors.Is(err, errInvalidSetting):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			default:
+				miniAppError(w, deps.Log, "could not save the setting", err)
+			}
+			return
+		}
+		recordMiniAppChatSettingsChange(r.Context(), deps, id, user)
+		writeJSON(w, view)
+	})
+}
+
+func getChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.NotifySwitchboard, authz MiniAppAuthorizer) http.Handler {
+	return withManagedChatSettings(deps, store, authz, func(w http.ResponseWriter, r *http.Request, _ authenticatedUser, id common.ChatID) {
+		settings, err := store.Find(r.Context(), id)
+		if err != nil {
+			miniAppError(w, deps.Log, "group settings unavailable", err)
+			return
+		}
+		if settings == nil || !settings.Active {
+			http.Error(w, "chat not found", http.StatusNotFound)
+			return
+		}
+		view, err := chatSettingsView(r.Context(), switches, *settings)
+		if err != nil {
+			miniAppError(w, deps.Log, "group settings unavailable", err)
+			return
+		}
+		writeJSON(w, view)
+	})
+}
+
+func withManagedChatSettings(deps MiniAppDeps, store MiniAppSettings, authz MiniAppAuthorizer, next func(http.ResponseWriter, *http.Request, authenticatedUser, common.ChatID)) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		if store == nil || authz == nil {
 			http.Error(w, "settings are not configured", http.StatusServiceUnavailable)
@@ -443,25 +536,24 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 			return
 		}
 
-		var patch chatPatch
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, settingsPatchMaxBytes)).Decode(&patch); err != nil {
-			http.Error(w, "invalid body", http.StatusBadRequest)
-			return
-		}
-		view, err := updateManagedChatSettings(r.Context(), store, switches, id, patch)
-		if err != nil {
-			switch {
-			case errors.Is(err, errChatSettingsNotFound):
-				http.Error(w, "chat not found", http.StatusNotFound)
-			case errors.Is(err, errInvalidSetting):
-				http.Error(w, err.Error(), http.StatusBadRequest)
-			default:
-				miniAppError(w, deps.Log, "could not save the setting", err)
-			}
-			return
-		}
-		writeJSON(w, view)
+		next(w, r, user, id)
 	})
+}
+
+func recordMiniAppChatSettingsChange(ctx context.Context, deps MiniAppDeps, id common.ChatID, user authenticatedUser) {
+	if deps.AdminActions == nil {
+		return
+	}
+	name := strings.TrimSpace(user.Profile.FirstName + " " + user.Profile.LastName)
+	if name == "" {
+		name = user.ID.String()
+	}
+	err := deps.AdminActions.Record(ctx, chat.AdminAction{
+		ChatID: id, ActorID: user.ID, ActorName: name, Kind: "miniapp_settings", CreatedAt: deps.Clock.Now(),
+	})
+	if err != nil && deps.Log != nil {
+		deps.Log.WarnContext(ctx, "mini app settings audit unavailable", "chat", id.Value, "error", err)
+	}
 }
 
 var errChatSettingsNotFound = errors.New("chat settings not found")
