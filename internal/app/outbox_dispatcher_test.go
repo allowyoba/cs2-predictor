@@ -132,15 +132,24 @@ func TestOutboxDispatcher_RecordsExhaustedMetricOnTheFinalAttempt(t *testing.T) 
 		ID: uuid.New(), Type: "telegram.match-result", Payload: "{}", OccurredAt: time.Now(),
 		Attempts: common.OutboxMaxAttempts - 1, // this failure will push it to the cap
 	}
-	outbox := newFakeOutbox(msg)
-	publisher := &fakePublisher{eventType: "telegram.match-result", err: errors.New("telegram is down")}
-	metrics := newTestMetrics()
-	d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: metrics, Log: slog.Default()}
+	for _, tc := range []struct {
+		name       string
+		publishers []common.OutboxPublisher
+	}{
+		{name: "publisher error", publishers: []common.OutboxPublisher{&fakePublisher{eventType: msg.Type, err: errors.New("telegram is down")}}},
+		{name: "missing publisher"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outbox := newFakeOutbox(msg)
+			metrics := newTestMetrics()
+			d := &OutboxDispatcher{Outbox: outbox, Publishers: tc.publishers, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: metrics, Log: slog.Default()}
 
-	d.Dispatch(context.Background())
+			d.Dispatch(context.Background())
 
-	if got := testutil.ToFloat64(metrics.OutboxEvents.WithLabelValues("exhausted", msg.Type)); got != 1 {
-		t.Fatalf("exhausted metric = %v, want 1", got)
+			if got := testutil.ToFloat64(metrics.OutboxEvents.WithLabelValues("exhausted", msg.Type)); got != 1 {
+				t.Fatalf("exhausted metric = %v, want 1", got)
+			}
+		})
 	}
 }
 
