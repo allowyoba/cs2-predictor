@@ -2052,7 +2052,7 @@
     }
   }
 
-  function loadScreenData(name) {
+  function loadScreenData(name, { revalidateSettings = false } = {}) {
     switch (name) {
       case 'dashboard': void loadActive(); void loadOverviewHistory(); break;
       case 'schedule': void loadSchedule(); break;
@@ -2066,7 +2066,7 @@
         break;
       case 'settings':
         if (settings) renderSettings(settings);
-        else void loadSettings();
+        if (!settings || revalidateSettings) void loadSettings();
         break;
     }
   }
@@ -2511,7 +2511,9 @@
     const root = document.querySelector('#personalSettings');
     if (!root) return;
     try {
-      const latest = await fetchJSON('/api/miniapp/v1/me/settings', { signed: true });
+      await settingsWrite.catch(() => {});
+      if (revision !== loadVersions.get('settings')) return;
+      const latest = await fetchJSON('/api/miniapp/v1/me/settings', { signed: true, requestKey: 'settings' });
       if (revision !== loadVersions.get('settings')) return;
       settings = latest; renderSettings(settings);
     } catch (error) {
@@ -2931,7 +2933,9 @@
       haptic();
     }
     syncBackButton(name);
-    if (current !== name && document.querySelector('#app').dataset.state === 'ready') loadScreenData(name);
+    if (current !== name && document.querySelector('#app').dataset.state === 'ready') {
+      loadScreenData(name, { revalidateSettings: true });
+    }
   }
 
   function syncBackButton(name) {
