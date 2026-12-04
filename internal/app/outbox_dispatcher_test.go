@@ -47,7 +47,10 @@ func (o *fakeOutbox) Defer(_ context.Context, id uuid.UUID, _ time.Time, until t
 func (o *fakeOutbox) Pending(context.Context, int) ([]common.OutboxMessage, error) {
 	return o.pending, nil
 }
-func (o *fakeOutbox) Published(_ context.Context, id uuid.UUID, _ time.Time) error {
+func (o *fakeOutbox) Published(ctx context.Context, id uuid.UUID, _ time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	o.published = append(o.published, id)
 	return nil
 }
@@ -60,11 +63,15 @@ type fakePublisher struct {
 	eventType string
 	err       error
 	published int
+	afterSend func()
 }
 
 func (p *fakePublisher) Supports(eventType string) bool { return eventType == p.eventType }
 func (p *fakePublisher) Publish(context.Context, common.OutboxMessage) error {
 	p.published++
+	if p.afterSend != nil {
+		p.afterSend()
+	}
 	return p.err
 }
 
@@ -86,6 +93,22 @@ func TestOutboxDispatcher_PublishesSupportedMessage(t *testing.T) {
 	}
 	if len(outbox.failed) != 0 {
 		t.Fatalf("expected no failures, got %v", outbox.failed)
+	}
+}
+
+func TestOutboxDispatcher_AcknowledgesSuccessfulSendDuringShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	msg := common.OutboxMessage{ID: uuid.New(), Type: "telegram.match-result", Payload: "{}", OccurredAt: time.Now()}
+	outbox := newFakeOutbox(msg)
+	publisher := &fakePublisher{eventType: msg.Type, afterSend: cancel}
+	d := &OutboxDispatcher{Outbox: outbox, Publishers: []common.OutboxPublisher{publisher}, Lock: fakeClusterLock{}, BatchSize: 10, Metrics: newTestMetrics(), Log: slog.Default()}
+
+	d.Dispatch(ctx)
+
+	if len(outbox.published) != 1 || outbox.published[0] != msg.ID {
+		t.Fatalf("successful send was not acknowledged: %v", outbox.published)
 	}
 }
 

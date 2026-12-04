@@ -1399,7 +1399,9 @@ func (p *MatchResultPublisher) delivered(ctx context.Context, key string) (bool,
 }
 func (p *MatchResultPublisher) finishResult(ctx context.Context, key string, n common.MatchResultNotification) error {
 	if p.Receipts != nil {
-		if err := p.Receipts.SaveDelivery(ctx, key, json.RawMessage(`{}`)); err != nil {
+		receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if err := p.Receipts.SaveDelivery(receiptCtx, key, json.RawMessage(`{}`)); err != nil {
 			return err
 		}
 	}
