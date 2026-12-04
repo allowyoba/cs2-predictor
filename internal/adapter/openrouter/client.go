@@ -51,7 +51,9 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out)
 }
-func (c *Client) verifyFree(ctx context.Context) error {
+
+// Prepare checks the free-model catalog before inference capacity is reserved.
+func (c *Client) Prepare(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if time.Since(c.checkedAt) < time.Hour {
@@ -85,7 +87,7 @@ func (c *Client) verifyFree(ctx context.Context) error {
 	return fmt.Errorf("%w: free model unavailable or pricing changed", aipredictor.ErrProviderRejected)
 }
 func (c *Client) Predict(ctx context.Context, in aipredictor.Input) (aipredictor.Answer, error) {
-	if err := c.verifyFree(ctx); err != nil {
+	if err := c.Prepare(ctx); err != nil {
 		return aipredictor.Answer{}, err
 	}
 	input, err := json.Marshal(in)
