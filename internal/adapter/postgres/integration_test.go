@@ -4638,13 +4638,17 @@ func TestScoringRepository_ActivePredictionsCarryStreamsAndSkipFinishedMatches(t
 	})
 	seed("active-no-stream", competition.MatchRunning, nil)
 	seed("active-finished", competition.MatchFinished, nil)
+	seed("active-cancelled-poll", competition.MatchNotStarted, nil)
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET status='CANCELLED' WHERE telegram_poll_id='active-cancelled-poll-poll'"); err != nil {
+		t.Fatal(err)
+	}
 
 	rows, err := scoringRepo.ActivePredictions(ctx, player, scoring.ActivePredictionsMax)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 2 {
-		t.Fatalf("expected only the unsettled matches, got %d", len(rows))
+		t.Fatalf("expected only eligible unsettled predictions, got %d", len(rows))
 	}
 	var withStream, withoutStream int
 	for _, row := range rows {
