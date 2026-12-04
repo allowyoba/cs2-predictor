@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -341,30 +340,41 @@ func (r *EnrichmentRepository) RecordFailure(ctx context.Context, provider enric
 }
 
 func (r *EnrichmentRepository) State(ctx context.Context, provider enrichment.Source) (*enrichment.SyncState, error) {
-	var st enrichment.SyncState
-	st.Provider = provider
-	var lastSuccess, lastError *time.Time
-	var lastErrText *string
-	channels, active, applied, err := r.RankingChannels(ctx, provider)
+	st := &enrichment.SyncState{Provider: provider, Channels: []enrichment.RankingChannel{}}
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT p.last_success_at, p.last_error_at, COALESCE(p.last_error, ''),
+		       COALESCE(p.consecutive_failures, 0), COALESCE(s.channel, ''),
+		       s.applied_published_at, c.channel, c.last_success_at, c.last_error_at,
+		       COALESCE(c.last_error, ''), COALESCE(c.consecutive_failures, 0), c.published_at
+		FROM (VALUES ($1::text)) AS requested(source)
+		LEFT JOIN provider_sync_state p ON p.provider = requested.source
+		LEFT JOIN ranking_source_channel s USING (source)
+		LEFT JOIN ranking_channel_state c USING (source)
+		ORDER BY c.channel`, string(provider))
 	if err != nil {
 		return nil, err
 	}
-	st.Channels, st.ActiveChannel, st.AppliedPublishedAt = channels, active, applied
-	err = executor(ctx, r.pool).QueryRow(ctx,
-		`SELECT last_success_at, last_error_at, last_error, consecutive_failures FROM provider_sync_state WHERE provider = $1`,
-		string(provider)).Scan(&lastSuccess, &lastError, &lastErrText, &st.ConsecutiveFailures)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return &st, nil // never synced yet — zero-value state, not an error
+	defer rows.Close()
+
+	for rows.Next() {
+		var channelName *string
+		var channel enrichment.RankingChannel
+		err := rows.Scan(&st.LastSuccessAt, &st.LastErrorAt, &st.LastError,
+			&st.ConsecutiveFailures, &st.ActiveChannel, &st.AppliedPublishedAt,
+			&channelName, &channel.LastSuccessAt, &channel.LastErrorAt,
+			&channel.LastError, &channel.Failures, &channel.PublishedAt)
+		if err != nil {
+			return nil, err
+		}
+		if channelName != nil {
+			channel.Channel = *channelName
+			st.Channels = append(st.Channels, channel)
+		}
 	}
-	if err != nil {
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	st.LastSuccessAt = lastSuccess
-	st.LastErrorAt = lastError
-	if lastErrText != nil {
-		st.LastError = *lastErrText
-	}
-	return &st, nil
+	return st, nil
 }
 
 // --- enrichment.FormRepository ---
