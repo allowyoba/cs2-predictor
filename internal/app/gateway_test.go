@@ -166,7 +166,7 @@ func TestGateway_ExpiredRequestCannotChangeRecoveryState(t *testing.T) {
 	if blocked {
 		t.Fatal("circuit blocked initial call")
 	}
-	gw.recordProviderError(provider.name, stale, errors.New("open circuit"), true)
+	gw.recordProviderError(context.Background(), provider.name, stale, errors.New("open circuit"), true)
 	clock.t = clock.t.Add(time.Minute)
 	probe, release, blocked := gw.beginProviderCall(provider.name)
 	if blocked || release == nil {
@@ -174,12 +174,12 @@ func TestGateway_ExpiredRequestCannotChangeRecoveryState(t *testing.T) {
 	}
 	defer release()
 
-	gw.recordSuccess(provider.name, stale)
-	gw.recordProviderError(provider.name, stale, errors.New("late failure"), true)
+	gw.recordSuccess(context.Background(), provider.name, stale)
+	gw.recordProviderError(context.Background(), provider.name, stale, errors.New("late failure"), true)
 	if _, _, blocked := gw.beginProviderCall(provider.name); !blocked {
 		t.Fatal("stale success closed the circuit during a probe")
 	}
-	gw.recordSuccess(provider.name, probe)
+	gw.recordSuccess(context.Background(), provider.name, probe)
 	if _, _, blocked := gw.beginProviderCall(provider.name); blocked {
 		t.Fatal("stale failure prevented the valid probe from closing the circuit")
 	}
@@ -421,15 +421,20 @@ func TestGateway_MatchesPrefersEventsOwnProvider(t *testing.T) {
 
 // recordingHealthObserver captures the transitions the gateway reports.
 type recordingHealthObserver struct {
-	down      []string
-	recovered []string
+	down            []string
+	recovered       []string
+	missingDeadline bool
 }
 
-func (r *recordingHealthObserver) ProviderDown(_ context.Context, provider string, _ int, _ string) {
+func (r *recordingHealthObserver) ProviderDown(ctx context.Context, provider string, _ int, _ string) {
+	_, bounded := ctx.Deadline()
+	r.missingDeadline = r.missingDeadline || !bounded
 	r.down = append(r.down, provider)
 }
 
-func (r *recordingHealthObserver) ProviderRecovered(_ context.Context, provider string) {
+func (r *recordingHealthObserver) ProviderRecovered(ctx context.Context, provider string) {
+	_, bounded := ctx.Deadline()
+	r.missingDeadline = r.missingDeadline || !bounded
 	r.recovered = append(r.recovered, provider)
 }
 
@@ -472,6 +477,10 @@ func TestGateway_ReportsEachHealthTransitionOnce(t *testing.T) {
 	}
 	if len(observer.recovered) != 1 || observer.recovered[0] != "PRIMARY" {
 		t.Fatalf("recovered transitions = %v, want exactly one", observer.recovered)
+	}
+
+	if observer.missingDeadline {
+		t.Fatal("provider alert reached the observer without a deadline")
 	}
 
 	// A healthy provider staying healthy says nothing further.
