@@ -36,9 +36,7 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 		            WHERE es.chat_id=c.id AND es.event_id=e.id AND es.active)
 		    OR EXISTS (SELECT 1 FROM target_subscription ts
 		               WHERE ts.chat_id=c.id AND ts.active
-		               AND (ts.team_id IN (mt1.team_id, mt2.team_id) OR EXISTS (
-		                 SELECT 1 FROM target_follow_match fm
-		                 WHERE fm.subscription_id=ts.id AND fm.match_id=m.id)))
+		               AND `+followsCurrentParticipants+`)
 		  )
 		ORDER BY m.scheduled_at, m.id LIMIT 100`, chatID.Value, string(game), from)
 	if err != nil {
