@@ -107,13 +107,13 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 		if poll.Status == prediction.PollCancelled {
 			continue
 		}
-		aligned := match
-		if poll.FirstTeamID != (common.TeamID{}) && poll.SecondTeamID != (common.TeamID{}) {
-			var ok bool
-			aligned, ok = match.InTeamOrder(poll.FirstTeamID, poll.SecondTeamID)
-			if !ok {
-				continue
-			}
+		aligned, ok, err := s.alignSettlementMatch(ctx, match, poll)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("poll %s team order: %w", poll.ID.Value, err))
+			continue
+		}
+		if !ok {
+			continue
 		}
 		hash := settlementHash(aligned)
 		if poll.BotManagedDeadline {
@@ -129,6 +129,25 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 		}
 	}
 	return count, errors.Join(failures...)
+}
+
+type settlementTeamAliases interface {
+	AlignVerifiedTeamAliases(context.Context, competition.Match, common.TeamID, common.TeamID) (competition.Match, bool, error)
+	RebindVerifiedTeamAliases(context.Context, prediction.Poll, competition.Match) error
+}
+
+func (s *ResultSettlementService) alignSettlementMatch(ctx context.Context, match competition.Match, poll prediction.Poll) (competition.Match, bool, error) {
+	if poll.FirstTeamID == (common.TeamID{}) || poll.SecondTeamID == (common.TeamID{}) {
+		return match, true, nil
+	}
+	aligned, ok := match.InTeamOrder(poll.FirstTeamID, poll.SecondTeamID)
+	if ok {
+		return aligned, true, nil
+	}
+	if aliases, supported := s.settlements.(settlementTeamAliases); supported {
+		return aliases.AlignVerifiedTeamAliases(ctx, match, poll.FirstTeamID, poll.SecondTeamID)
+	}
+	return match, false, nil
 }
 
 func settlementHash(match competition.Match) string {
@@ -156,6 +175,22 @@ func (s *ResultSettlementService) restoreVotesAtCutoff(ctx context.Context, matc
 	return nil
 }
 
+func (s *ResultSettlementService) rebindSettlementPollTeams(ctx context.Context, poll *prediction.Poll, match competition.Match) error {
+	if poll.FirstTeamID == (common.TeamID{}) || poll.SecondTeamID == (common.TeamID{}) ||
+		(poll.FirstTeamID == match.FirstTeam.ID && poll.SecondTeamID == match.SecondTeam.ID) {
+		return nil
+	}
+	aliases, ok := s.settlements.(settlementTeamAliases)
+	if !ok {
+		return errors.New("verified poll team rebinding unavailable")
+	}
+	if err := aliases.RebindVerifiedTeamAliases(ctx, *poll, match); err != nil {
+		return err
+	}
+	poll.FirstTeamID, poll.SecondTeamID = match.FirstTeam.ID, match.SecondTeam.ID
+	return nil
+}
+
 func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, result scoring.SettlementResult) (bool, error) {
 	var changed bool
 	err := s.runTx(ctx, func(txCtx context.Context) error {
@@ -176,6 +211,9 @@ func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event c
 			if pending {
 				return prediction.ErrEarlyVoteReplay
 			}
+		}
+		if err := s.rebindSettlementPollTeams(txCtx, &poll, match); err != nil {
+			return err
 		}
 		previous, exists, err := s.settlements.Result(txCtx, poll.ID)
 		if err != nil || (exists && previous == result) {
