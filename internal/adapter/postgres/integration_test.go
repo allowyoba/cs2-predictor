@@ -1883,8 +1883,7 @@ func TestCompetitionRepository_PlayableMatchesKeepTheOnesInPlay(t *testing.T) {
 }
 
 // TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll covers the
-// batch poll-fetch path (queryPolls, backing PollsAwaitingReminder/OpenPollsForMatch/
-// PollsForMatch): two due polls with DIFFERENT option sets must each get
+// batch poll-fetch path shared by PollsAwaitingReminder and PollsForMatch: two due polls with DIFFERENT option sets must each get
 // back exactly their own options, not a mix-up from the ANY($1) batch join.
 func TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll(t *testing.T) {
 	pool, ctx := newTestPool(t)
@@ -1946,6 +1945,35 @@ func TestPredictionRepository_PollsAwaitingReminderBatchFetchesOptionsPerPoll(t 
 	}
 	if len(byID[poll2.ID.Value.String()]) != 6 {
 		t.Fatalf("poll2 (BO5) expected 6 options, got %d", len(byID[poll2.ID.Value.String()]))
+	}
+}
+
+func TestPollIDsForRescheduleSelectsOnlyEligiblePolls(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	next := now.Add(3 * time.Hour)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO telegram_chat(id,locale,timezone,title)
+		SELECT -1000-n,'EN','UTC','Schedule fixture' FROM generate_series(1,6) n
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,telegram_message_id,status,closes_at,bot_managed_deadline)
+		VALUES
+		('00000000-0000-0000-0000-000000000001',-1001,$1,NULL,NULL,'OPEN',$2::timestamptz - interval '1 hour',false),
+		('00000000-0000-0000-0000-000000000002',-1002,$1,'managed',NULL,'OPEN',$2::timestamptz + interval '1 hour',true),
+		('00000000-0000-0000-0000-000000000003',-1003,$1,NULL,500,'OPEN',$2::timestamptz + interval '1 hour',false),
+		('00000000-0000-0000-0000-000000000004',-1004,$1,NULL,501,'OPEN',$2,true),
+		('00000000-0000-0000-0000-000000000005',-1005,$1,NULL,NULL,'OPEN',$3,false),
+		('00000000-0000-0000-0000-000000000006',-1006,$1,NULL,NULL,'CLOSED',$2,false)
+	`, match.ID.Value, now, next); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pg.NewPredictionRepository(pool).PollIDsForReschedule(ctx, match.ID, next, now)
+	if err != nil || len(ids) != 2 || ids[0].Value.String() != "00000000-0000-0000-0000-000000000001" ||
+		ids[1].Value.String() != "00000000-0000-0000-0000-000000000002" {
+		t.Fatalf("eligible poll IDs = %v, error %v", ids, err)
 	}
 }
 

@@ -46,7 +46,7 @@ func (m *memPolls) FindByMatchAndChat(_ context.Context, matchID common.MatchID,
 	}
 	return nil, nil
 }
-func (m *memPolls) OpenPollsForMatch(_ context.Context, matchID common.MatchID) ([]prediction.Poll, error) {
+func (m *memPolls) PollsForMatch(_ context.Context, matchID common.MatchID) ([]prediction.Poll, error) {
 	var out []prediction.Poll
 	for _, p := range m.polls {
 		if p.MatchID == matchID && p.Status == prediction.PollOpen {
@@ -55,8 +55,13 @@ func (m *memPolls) OpenPollsForMatch(_ context.Context, matchID common.MatchID) 
 	}
 	return out, nil
 }
-func (m *memPolls) PollsForMatch(_ context.Context, matchID common.MatchID) ([]prediction.Poll, error) {
-	return m.OpenPollsForMatch(context.Background(), matchID)
+func (m *memPolls) PollIDsForReschedule(ctx context.Context, matchID common.MatchID, _, _ time.Time) ([]common.PollID, error) {
+	polls, err := m.PollsForMatch(ctx, matchID)
+	var ids []common.PollID
+	for _, p := range polls {
+		ids = append(ids, p.ID)
+	}
+	return ids, err
 }
 func (m *memPolls) SavePoll(_ context.Context, p prediction.Poll) (prediction.Poll, error) {
 	if m.saveFail {

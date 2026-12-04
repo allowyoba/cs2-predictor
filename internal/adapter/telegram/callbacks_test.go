@@ -45,7 +45,7 @@ func (r *inMemoryPredictions) FindByMatchAndChat(_ context.Context, matchID comm
 	}
 	return nil, nil
 }
-func (r *inMemoryPredictions) OpenPollsForMatch(context.Context, common.MatchID) ([]prediction.Poll, error) {
+func (r *inMemoryPredictions) PollIDsForReschedule(context.Context, common.MatchID, time.Time, time.Time) ([]common.PollID, error) {
 	return nil, nil
 }
 func (r *inMemoryPredictions) PollsForMatch(context.Context, common.MatchID) ([]prediction.Poll, error) {
