@@ -261,20 +261,35 @@ func (r *CompetitionRepository) NamedTeamsForGame(ctx context.Context, game comp
 }
 
 func (r *CompetitionRepository) teamsForGame(ctx context.Context, game competition.GameCode, limit int, names []string) ([]competition.Team, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT t.id, t.name, t.external_id, COALESCE(t.location, ''),
-		       COALESCE(t.logo_url, ''), COALESCE(t.hltv_logo_url, ''), COALESCE(t.hltv_location, '')
-		  FROM team t
-		  JOIN game g ON g.id = t.game_id
-		  LEFT JOIN LATERAL (
-		      SELECT MAX(COALESCE(m.actual_started_at, m.scheduled_at)) AS last_seen
-		        FROM match_team mt
-		        JOIN esport_match m ON m.id = mt.match_id
-		       WHERE mt.team_id = t.id
-		  ) seen ON true
-		 WHERE g.code = $1 AND (COALESCE(cardinality($3::text[]),0)=0 OR lower(t.name)=ANY($3::text[]))
-		 ORDER BY seen.last_seen DESC NULLS LAST, t.name ASC
-		 LIMIT $2`, string(game), limit, names)
+	if limit <= 0 {
+		return nil, nil
+	}
+
+	selectTeams := `SELECT `
+	if len(names) > 0 {
+		selectTeams += `DISTINCT ON (lower(t.name)) `
+	}
+	query := selectTeams + `
+		t.id, t.name, t.external_id, COALESCE(t.location, ''),
+		COALESCE(t.logo_url, ''), COALESCE(t.hltv_logo_url, ''), COALESCE(t.hltv_location, '')
+		FROM team t
+		JOIN game g ON g.id = t.game_id
+		LEFT JOIN LATERAL (
+			SELECT MAX(COALESCE(m.actual_started_at, m.scheduled_at)) AS last_seen
+			FROM match_team mt
+			JOIN esport_match m ON m.id = mt.match_id
+			WHERE mt.team_id = t.id
+		) seen ON true
+		WHERE g.code = $1`
+	args := []any{string(game), limit}
+	if len(names) > 0 {
+		query += ` AND lower(t.name)=ANY($3::text[])
+			ORDER BY lower(t.name), seen.last_seen DESC NULLS LAST, t.name, t.id`
+		args = append(args, names)
+	} else {
+		query += ` ORDER BY seen.last_seen DESC NULLS LAST, t.name, t.id`
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, query+` LIMIT $2`, args...)
 	if err != nil {
 		return nil, err
 	}
