@@ -11,9 +11,27 @@ import (
 
 func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID common.ChatID, game competition.GameCode, from time.Time) ([]scoring.ScheduledPrediction, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
+		WITH upcoming AS NOT MATERIALIZED (
+			SELECT id, event_id FROM esport_match
+			WHERE (status='NOT_STARTED' AND scheduled_at >= $3
+			       OR status='POSTPONED' AND scheduled_at > $3)
+			  AND scheduled_at < $3::timestamptz + interval '30 days'
+		), followed_teams AS (
+			SELECT team_id FROM target_subscription WHERE chat_id=$1 AND active AND team_id IS NOT NULL
+			UNION
+			SELECT tr.team_id FROM target_subscription ts
+			JOIN team_roster tr ON tr.player_id=ts.player_id
+			WHERE ts.chat_id=$1 AND ts.active
+		), visible_matches AS (
+			SELECT u.id FROM event_subscription es JOIN upcoming u ON u.event_id=es.event_id
+			WHERE es.chat_id=$1 AND es.active
+			UNION
+			SELECT u.id FROM followed_teams ft JOIN match_team mt ON mt.team_id=ft.team_id
+			JOIN upcoming u ON u.id=mt.match_id
+		)
 		SELECT m.id, g.code, e.name, COALESCE(t1.name, ''), COALESCE(t2.name, ''),
 		       m.scheduled_at, m.status, m.version, p.telegram_message_id, p.topic_id
-		FROM esport_match m
+		FROM visible_matches v JOIN esport_match m ON m.id=v.id
 		JOIN tournament_event e ON e.id=m.event_id
 		JOIN game g ON g.id=e.game_id
 		JOIN telegram_chat c ON c.id=$1 AND c.active
@@ -28,17 +46,7 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 		      AND telegram_message_id IS NOT NULL AND closes_at > $3
 		    ORDER BY closes_at DESC, id LIMIT 1
 		) p ON true
-		WHERE (m.status='NOT_STARTED' AND m.scheduled_at >= $3
-		       OR m.status='POSTPONED' AND m.scheduled_at > $3)
-		  AND m.scheduled_at < $3::timestamptz + interval '30 days'
-		  AND ($2::text='' OR g.code=$2)
-		  AND (
-		    EXISTS (SELECT 1 FROM event_subscription es
-		            WHERE es.chat_id=c.id AND es.event_id=e.id AND es.active)
-		    OR EXISTS (SELECT 1 FROM target_subscription ts
-		               WHERE ts.chat_id=c.id AND ts.active
-		               AND `+followsCurrentParticipants+`)
-		  )
+		WHERE ($2::text='' OR g.code=$2)
 		ORDER BY m.scheduled_at, m.id LIMIT 100`, chatID.Value, string(game), from)
 	if err != nil {
 		return nil, err

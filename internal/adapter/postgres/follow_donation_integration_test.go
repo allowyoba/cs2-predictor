@@ -139,6 +139,16 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 	if err := chats.SetEnabledGames(ctx, cid, []competition.GameCode{competition.GameCS2}); err != nil {
 		t.Fatal(err)
 	}
+	checkSchedule(1)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO event_subscription(chat_id,event_id,subscribed_at,active) VALUES($1,$2,$3,true)
+	`, cid.Value, event.ID.Value, now); err != nil {
+		t.Fatal(err)
+	}
+	checkSchedule(1)
+	if _, err := pool.Exec(ctx, `DELETE FROM event_subscription WHERE chat_id=$1 AND event_id=$2`, cid.Value, event.ID.Value); err != nil {
+		t.Fatal(err)
+	}
 	if err := targets.UnsubscribeTarget(ctx, cid, teamFollow.Kind, teamFollow.TargetID); err != nil {
 		t.Fatal(err)
 	}
