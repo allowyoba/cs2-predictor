@@ -27,7 +27,7 @@ func (r *ScoringRepository) AIComparisons(ctx context.Context, chatID common.Cha
 	return readAIComparisons(rows)
 }
 
-const aiPollTeamsMatch = `(p.first_team_id IS NULL OR p.second_team_id IS NULL OR
+const pollTeamsMatch = `(p.first_team_id IS NULL OR p.second_team_id IS NULL OR
 	(p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id) OR
 	(p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))`
 
@@ -42,7 +42,7 @@ const aiSettledForecastEligible = `m.status='FINISHED' AND m.first_score IS NOT 
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at) AND x.enrolled_at<COALESCE(m.actual_started_at,m.scheduled_at)
  AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
- AND ` + aiPollTeamsMatch + ` AND ` + aiOptedIn
+ AND ` + pollTeamsMatch + ` AND ` + aiOptedIn
 
 const aiComparisonEligible = aiSettledForecastEligible + `
  AND NOT COALESCE(ms.needs_vote_recount,false)
@@ -149,7 +149,7 @@ func (r *ScoringRepository) aiForecasts(ctx context.Context, ids []common.PollID
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
  AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at)
- AND (p.status<>'OPEN' OR p.closes_at<=now()) AND `+aiPollTeamsMatch+` AND `+aiOptedIn, values, pollOrder)
+ AND (p.status<>'OPEN' OR p.closes_at<=now()) AND `+pollTeamsMatch+` AND `+aiOptedIn, values, pollOrder)
 	if err != nil {
 		return nil, err
 	}
