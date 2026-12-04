@@ -572,12 +572,14 @@ func TestRankingSync_RefreshFromCacheIgnoresPlainProviders(t *testing.T) {
 // took production's background jobs down on the deploy that shipped the
 // startup refresh.
 type lockProbe struct {
+	key      string
 	held     bool
 	heldWhen func() bool
 	violated bool
 }
 
-func (l *lockProbe) Execute(ctx context.Context, _ string, action func(ctx context.Context) error) (bool, error) {
+func (l *lockProbe) Execute(ctx context.Context, key string, action func(ctx context.Context) error) (bool, error) {
+	l.key = key
 	l.held = true
 	defer func() { l.held = false }()
 	if l.heldWhen != nil && l.heldWhen() {
@@ -604,6 +606,9 @@ func TestRankingSync_RefreshFromCacheFetchesOutsideTheClusterLock(t *testing.T) 
 
 	sync.RefreshFromCache(context.Background())
 
+	if probe.key != sync.lockKey() {
+		t.Fatalf("startup and scheduled ranking sync must share a lock, got %q", probe.key)
+	}
 	if probe.violated {
 		t.Fatal("the provider must be called before the cluster lock is taken: the lock holds a pooled connection")
 	}
