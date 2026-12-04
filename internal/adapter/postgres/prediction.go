@@ -133,8 +133,7 @@ func (r *PredictionRepository) PublishedPollLinksForChat(ctx context.Context, ma
 // queryPolls fetches every matching poll row in one query, then every
 // option for all of them in a second query (WHERE poll_id = ANY(...)) and
 // merges them in Go: two round trips total regardless of how many polls
-// match. This runs on the hottest scheduled path in the app (PollsAwaitingReminder,
-// every few seconds), so the query count matters.
+// match.
 func (r *PredictionRepository) queryPolls(ctx context.Context, query string, args ...any) ([]prediction.Poll, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, pollSelect+query, args...)
 	if err != nil {
@@ -236,14 +235,23 @@ func (r *PredictionRepository) queryPollIDs(ctx context.Context, clause string, 
 	return ids, rows.Err()
 }
 
-func (r *PredictionRepository) PollsAwaitingReminder(ctx context.Context, now, closingBefore time.Time, limit int) ([]prediction.Poll, error) {
+func (r *PredictionRepository) PollsAwaitingReminder(ctx context.Context, now, closingBefore time.Time, limit int) ([]prediction.ReminderPoll, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	return r.queryPolls(ctx, `
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT id, chat_id, match_id, closes_at FROM match_poll
 		WHERE status = 'OPEN' AND reminded_at IS NULL AND telegram_poll_id IS NOT NULL
-		AND closes_at > $1 AND closes_at <= $2 ORDER BY closes_at, p.id LIMIT $3`,
+		AND closes_at > $1 AND closes_at <= $2 ORDER BY closes_at, id LIMIT $3`,
 		now, closingBefore, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (prediction.ReminderPoll, error) {
+		var poll prediction.ReminderPoll
+		err := row.Scan(&poll.ID.Value, &poll.ChatID.Value, &poll.MatchID.Value, &poll.ClosesAt)
+		return poll, err
+	})
 }
 
 func (r *PredictionRepository) ClaimReminder(ctx context.Context, pollID common.PollID, closesAt, now time.Time) (bool, error) {
