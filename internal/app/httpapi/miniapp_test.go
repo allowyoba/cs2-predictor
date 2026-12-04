@@ -49,6 +49,7 @@ type stubLogos struct {
 	chips       map[common.TeamID]map[enrichment.Source]bool
 	gameLogo    *enrichment.GameLogo
 	gameDigests map[competition.GameCode]string
+	metadataErr error
 }
 
 func (s *stubLogos) FindGameLogo(context.Context, competition.GameCode) (*enrichment.GameLogo, error) {
@@ -64,6 +65,9 @@ func (s *stubLogos) FindLogo(context.Context, common.TeamID, enrichment.Source) 
 }
 
 func (s *stubLogos) LogoMetadata(_ context.Context, ids []common.TeamID) (map[common.TeamID]map[enrichment.Source]enrichment.TeamLogoMetadata, error) {
+	if s.metadataErr != nil {
+		return nil, s.metadataErr
+	}
 	out := map[common.TeamID]map[enrichment.Source]enrichment.TeamLogoMetadata{}
 	for _, id := range ids {
 		out[id] = map[enrichment.Source]enrichment.TeamLogoMetadata{}
@@ -76,6 +80,32 @@ func (s *stubLogos) LogoMetadata(_ context.Context, ids []common.TeamID) (map[co
 		}
 	}
 	return out, nil
+}
+
+func TestMiniappTeamsDoesNotCacheTemporaryLogoFailure(t *testing.T) {
+	id := common.NewTeamID()
+	teams := &stubTeams{teams: []competition.Team{{ID: id, Name: "Alpha"}}}
+	logos := &stubLogos{metadataErr: errors.New("temporary database failure")}
+	handler := teamsHandler(teams, logos)
+	request := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/miniapp/v1/teams?game=CS2", nil))
+		return rec
+	}
+	failed := request()
+	if failed.Code != http.StatusServiceUnavailable || failed.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("failure status=%d cache=%q", failed.Code, failed.Header().Get("Cache-Control"))
+	}
+	logos.metadataErr = nil
+	logos.digests = map[common.TeamID]map[enrichment.Source]string{id: {"PANDASCORE": "aaaa1111"}}
+	recovered := request()
+	if recovered.Code != http.StatusOK || recovered.Header().Get("Cache-Control") != "public, max-age=300" {
+		t.Fatalf("recovered status=%d cache=%q", recovered.Code, recovered.Header().Get("Cache-Control"))
+	}
+	body := decodeTeams(t, recovered.Body.Bytes())
+	if len(body.Teams) != 1 || body.Teams[0].Logo == "" {
+		t.Fatalf("logo missing after recovery: %+v", body)
+	}
 }
 
 // Every crest URL the app is handed points back at this bot. The whole

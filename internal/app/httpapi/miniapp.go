@@ -145,8 +145,11 @@ func teamsHandler(catalog TeamCatalog, logos MiniAppLogos) http.Handler {
 			for i, team := range teams {
 				ids[i] = team.ID
 			}
-			if found, err := logos.LogoMetadata(r.Context(), ids); err == nil {
-				metadata = found
+			metadata, err = logos.LogoMetadata(r.Context(), ids)
+			if err != nil {
+				w.Header().Set("Cache-Control", "no-store")
+				http.Error(w, "team logos unavailable", http.StatusServiceUnavailable)
+				return
 			}
 		}
 		for _, t := range teams {
