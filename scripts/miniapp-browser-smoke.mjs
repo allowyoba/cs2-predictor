@@ -15,6 +15,8 @@ try {
   const errors = [];
   const requests = [];
   let failedHistory = false;
+  let accessRequests = 0;
+  let accessStatus = 'NONE';
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => { window.Telegram = { WebApp: { initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark' } }; });
   await page.route('https://telegram.org/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
@@ -27,6 +29,14 @@ try {
       return route.fulfill({ contentType, body: await readFile(new URL(file, staticRoot)) });
     }
     requests.push(routePath + url.search);
+    if (routePath.endsWith('/access')) {
+      if (route.request().method() === 'POST') {
+        accessRequests++;
+        if (accessRequests === 1) return route.fulfill({ status: 503 });
+        accessStatus = 'PENDING';
+      }
+      return route.fulfill({ json: { status: accessStatus } });
+    }
     if (routePath.endsWith('/dashboard')) {
       if (url.searchParams.get('chat') === '-555') return route.fulfill({status:403, json:{status:'PENDING'}});
       return route.fulfill({ json: {
@@ -150,6 +160,11 @@ try {
   assert.equal((await scopedChat).status(), 200);
   await page.locator('#chatRail button').filter({hasText:'Test Chat'}).click();
   await page.locator('#accessNotice').waitFor({state:'visible'});
+  const access = page.locator('#accessNotice');
+  await access.getByRole('button', { name: 'Request access' }).click();
+  await access.getByRole('button', { name: 'Try again' }).click();
+  await access.getByText('Your access request has been sent.', { exact: false }).waitFor();
+  assert.equal(accessRequests, 2);
   assert.deepEqual(errors, []);
   console.log('Mini App browser smoke passed');
 } finally {
