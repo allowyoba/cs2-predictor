@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
@@ -57,30 +59,13 @@ func logoHandler(logos MiniAppLogos) http.Handler {
 			return
 		}
 
-		// The URL carries the content hash, so these bytes can never be
-		// the wrong answer for this URL: a new crest is a new URL. That is
-		// what makes a year of immutable caching safe, and it is what
-		// keeps a chat opening the app at once from re-fetching anything.
-		w.Header().Set("Content-Type", logo.ContentType)
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		w.Header().Set("ETag", `"`+logo.Digest+`"`)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		// Somebody else's artwork rendered from our origin: no referrer
-		// leaves with the request, and it is never framed.
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		if match := r.Header.Get("If-None-Match"); match != "" && strings.Contains(match, logo.Digest) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		_, _ = w.Write(logo.Bytes)
+		serveLogoImage(w, r, logo.ContentType, logo.Digest, logo.Bytes)
 	})
 }
 
 // gameLogoHandler serves GET /api/miniapp/v1/games/{code}/logo.
 //
-// Public and immutable for the same reasons as a team crest: a game's logo
-// is a picture, not anybody's data, and the digest in the URL means these
-// bytes can never be the wrong answer for this address.
+// Public, with immutable caching for the current digest.
 func gameLogoHandler(logos MiniAppLogos) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if logos == nil {
@@ -103,17 +88,24 @@ func gameLogoHandler(logos MiniAppLogos) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", logo.ContentType)
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		w.Header().Set("ETag", `"`+logo.Digest+`"`)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		if match := r.Header.Get("If-None-Match"); match != "" && strings.Contains(match, logo.Digest) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		_, _ = w.Write(logo.Bytes)
+		serveLogoImage(w, r, logo.ContentType, logo.Digest, logo.Bytes)
 	})
+}
+
+func serveLogoImage(w http.ResponseWriter, r *http.Request, contentType, digest string, data []byte) {
+	cacheControl := "public, no-cache"
+	// Older URLs still resolve, but their bytes must be revalidated.
+	if digest != "" && r.URL.Query().Get("v") == digest {
+		cacheControl = "public, max-age=31536000, immutable"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", cacheControl)
+	if digest != "" {
+		w.Header().Set("ETag", `"`+digest+`"`)
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 // gameLogoURL is the address the app renders for one game's logo, or ""
