@@ -224,6 +224,7 @@ func (r *ScoringRepository) ScopedUserPredictions(ctx context.Context, userID co
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, personalPredictionPicks+`
 SELECT p.played_at,
+       p.poll_id,
        p.game,
        p.chat_id,
        p.predicted_team_id,
@@ -234,7 +235,7 @@ SELECT p.played_at,
  WHERE p.predicted_team_id IS NOT NULL
    AND p.actual_team_id IS NOT NULL
    AND p.played_at IS NOT NULL
- ORDER BY p.played_at DESC, p.poll_id
+ ORDER BY p.played_at DESC, p.poll_id DESC
  LIMIT $4`, userID.Value, string(game), chatFilter, limit)
 	if err != nil {
 		return nil, err
@@ -244,7 +245,7 @@ SELECT p.played_at,
 	var out []scoring.UserPrediction
 	for rows.Next() {
 		var p scoring.UserPrediction
-		if err := rows.Scan(&p.PlayedAt, &p.Game, &p.ChatID.Value, &p.TeamID.Value, &p.TeamName, &p.Correct); err != nil {
+		if err := rows.Scan(&p.PlayedAt, &p.PollID.Value, &p.Game, &p.ChatID.Value, &p.TeamID.Value, &p.TeamName, &p.Correct); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -262,7 +263,7 @@ func (r *ScoringRepository) PersonalBestStreak(ctx context.Context, userID commo
 		islands AS (
 		    SELECT predicted_team_id = actual_team_id AS correct,
 		           count(*) FILTER (WHERE predicted_team_id <> actual_team_id)
-		               OVER (ORDER BY played_at DESC, poll_id ROWS UNBOUNDED PRECEDING) AS streak
+		               OVER (ORDER BY played_at, poll_id ROWS UNBOUNDED PRECEDING) AS streak
 		    FROM picks
 		    WHERE played_at IS NOT NULL AND predicted_team_id IS NOT NULL AND actual_team_id IS NOT NULL
 		)

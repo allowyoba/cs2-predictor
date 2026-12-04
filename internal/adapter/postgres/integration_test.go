@@ -2487,6 +2487,21 @@ func TestScoringRepository_UserPredictionsReportsTheTeamBackedAndWhetherItWon(t 
 			t.Fatalf("team bias for %s/%v: %+v, %v", tc.game, tc.chat, got, err)
 		}
 	}
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET actual_started_at=$1 WHERE event_id=$2", now, event.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	sameTime, err := scoringRepo.ScopedUserPredictions(ctx, voter, competition.GameCS2, &chatID, 2)
+	if err != nil || len(sameTime) != 2 || sameTime[0].PollID == (common.PollID{}) {
+		t.Fatalf("predictions sharing a timestamp: %+v, %v", sameTime, err)
+	}
+	latest, err := scoringRepo.ScopedUserPredictions(ctx, voter, competition.GameCS2, &chatID, 1)
+	if err != nil || len(latest) != 1 || latest[0].PollID != sameTime[0].PollID {
+		t.Fatalf("latest prediction changed at the query limit: %+v, %v", latest, err)
+	}
+	form := scoring.BuildPersonalInsights(sameTime, now).RecentForm
+	if len(form) != 2 || form[1] != latest[0].Correct {
+		t.Fatalf("form ended on a different prediction than the newest row: %v, latest=%+v", form, latest)
+	}
 }
 
 // UserBets backs the "my bets" DM screen: it must report the exact
