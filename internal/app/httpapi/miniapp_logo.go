@@ -105,8 +105,12 @@ func serveLogoImage(w http.ResponseWriter, r *http.Request, contentType, digest 
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
+
+// Change the cache key so previously cached images pick up the isolation headers.
+const imagePolicyQuery = "&policy=1"
 
 // gameLogoURL is the address the app renders for one game's logo, or ""
 // when nothing has been mirrored for it yet.
@@ -114,7 +118,7 @@ func gameLogoURL(game competition.GameCode, digest string) string {
 	if digest == "" {
 		return ""
 	}
-	return "/api/miniapp/v1/games/" + strings.ToLower(string(game)) + "/logo?v=" + digest
+	return "/api/miniapp/v1/games/" + strings.ToLower(string(game)) + "/logo?v=" + digest + imagePolicyQuery
 }
 
 // logoURL is the address the app renders for one team's crest, or "" when
@@ -128,5 +132,5 @@ func logoURL(teamID common.TeamID, source enrichment.Source, digest string) stri
 	if source == enrichment.SourceHLTV {
 		src = "hltv"
 	}
-	return "/api/miniapp/v1/teams/" + teamID.Value.String() + "/logo?src=" + src + "&v=" + digest
+	return "/api/miniapp/v1/teams/" + teamID.Value.String() + "/logo?src=" + src + "&v=" + digest + imagePolicyQuery
 }

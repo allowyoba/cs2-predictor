@@ -155,7 +155,7 @@ func TestMiniappTeams_ServesCrestsFromThisOriginNeverTheProvidersCDN(t *testing.
 	if body.LogoSrc != "provider" {
 		t.Fatalf("default source = %q, want the provider's", body.LogoSrc)
 	}
-	wantProvider := "/api/miniapp/v1/teams/" + vitality.Value.String() + "/logo?src=provider&v=aaaa1111"
+	wantProvider := "/api/miniapp/v1/teams/" + vitality.Value.String() + "/logo?src=provider&v=aaaa1111&policy=1"
 	if body.Teams[0].Logo != wantProvider {
 		t.Fatalf("crest = %q, want %q", body.Teams[0].Logo, wantProvider)
 	}
@@ -163,7 +163,7 @@ func TestMiniappTeams_ServesCrestsFromThisOriginNeverTheProvidersCDN(t *testing.
 	recorder = httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/miniapp/v1/teams?game=cs2&logos=hltv", nil))
 	body = decodeTeams(t, recorder.Body.Bytes())
-	wantHLTV := "/api/miniapp/v1/teams/" + vitality.Value.String() + "/logo?src=hltv&v=bbbb2222"
+	wantHLTV := "/api/miniapp/v1/teams/" + vitality.Value.String() + "/logo?src=hltv&v=bbbb2222&policy=1"
 	if body.LogoSrc != "hltv" || body.Teams[0].Logo != wantHLTV {
 		t.Fatalf("asked for HLTV, got %+v", body.Teams[0])
 	}
@@ -316,6 +316,26 @@ func TestMiniappTeams_HLTVIsACounterStrikeSourceOnly(t *testing.T) {
 	}
 	if body.Teams[0].Location != "DE" {
 		t.Fatalf("location = %q, want HLTV's country on CS2", body.Teams[0].Location)
+	}
+}
+
+func TestMiniappMirroredSVGHasDocumentIsolation(t *testing.T) {
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><rect width="8" height="8" style="fill:red"/></svg>`)
+	logos := &stubLogos{gameLogo: &enrichment.GameLogo{
+		Game: competition.GameCS2, ContentType: "image/svg+xml", Bytes: svg, Digest: "safe-fixture",
+	}}
+	path := gameLogoURL(competition.GameCS2, logos.gameLogo.Digest)
+	mux := http.NewServeMux()
+	mux.Handle("GET /api/miniapp/v1/games/{code}/logo", gameLogoHandler(logos))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != string(svg) || !strings.Contains(path, "&policy=1") {
+		t.Fatalf("SVG status=%d path=%q", rec.Code, path)
+	}
+	policy := rec.Header().Get("Content-Security-Policy")
+	if !strings.HasPrefix(policy, "sandbox;") || !strings.Contains(policy, "default-src 'none'") ||
+		!strings.Contains(policy, "frame-ancestors 'none'") {
+		t.Fatalf("SVG served without document isolation: %q", policy)
 	}
 }
 
