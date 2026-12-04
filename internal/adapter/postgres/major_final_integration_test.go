@@ -257,6 +257,23 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE match_settlement SET needs_vote_recount=false WHERE poll_id=$1", last.Value); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `
+		WITH poll AS (
+			UPDATE match_poll SET telegram_poll_id='recap-unrecovered-vote' WHERE id=$1 RETURNING telegram_poll_id
+		)
+		INSERT INTO early_telegram_vote(telegram_poll_id,update_id,user_id,option_index,display_name,received_at)
+		SELECT telegram_poll_id,101,$2,0,'Voter',now() FROM poll`, last.Value, player.Value); err != nil {
+		t.Fatal(err)
+	}
+	if err := completion.Complete(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	if result, _, err := scores.EventCompletion(ctx, chatID, event.ID); err != nil || result != before {
+		t.Fatalf("recap updated while buffered votes remained: %+v, %v", result, err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM early_telegram_vote WHERE telegram_poll_id='recap-unrecovered-vote'"); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if err := completion.Complete(ctx, event); err != nil {
 			t.Fatal(err)
