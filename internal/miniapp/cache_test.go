@@ -31,6 +31,15 @@ func TestVersionedAssetsRevalidateHTMLAndCacheExactBytes(t *testing.T) {
 	if got := fetch("/app/", index.Header().Get("ETag")); got.Code != http.StatusNotModified {
 		t.Fatalf("index revalidation status = %d", got.Code)
 	}
+	head, _, _ := strings.Cut(index.Body.String(), "</head>")
+	for _, src := range []string{"https://telegram.org/js/telegram-web-app.js?", "translations.js?v=", "i18n.js?v=", "network.js?v=", "app.js?v="} {
+		tag := `<script defer src="` + src
+		_, rest, found := strings.Cut(head, tag)
+		if !found {
+			t.Fatalf("script missing, blocking HTML parsing, or out of dependency order: %s", src)
+		}
+		head = rest
+	}
 	path := "/app/app.js?v=" + digest[1]
 	asset := fetch(path, "")
 	if asset.Code != http.StatusOK || !strings.Contains(asset.Header().Get("Cache-Control"), "immutable") ||
