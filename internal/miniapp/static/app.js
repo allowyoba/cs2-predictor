@@ -1061,6 +1061,8 @@
     const revision = (loadVersions.get('active') || 0) + 1; loadVersions.set('active', revision);
     const root = document.querySelector('#activeList');
     if (!root) return;
+    root.replaceChildren(emptyLine(t('ui.loading')));
+    setText('#activeCount', '');
     try {
       const body = await fetchJSON(`/api/miniapp/v1/me/active${scopeQuery()}`, { signed: true, requestKey: 'active' });
       if (revision !== loadVersions.get('active')) return;
@@ -1068,7 +1070,8 @@
       setText('#activeCount', body.count ? `${body.count}` : '');
     } catch (error) {
       if (revision !== loadVersions.get('active')) return;
-      if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
+      if (error instanceof ForbiddenError) { showAccessNotice('forbidden'); return; }
+      if (error instanceof UnauthenticatedError) { showAccessNotice('unauthenticated'); return; }
       console.warn('active predictions unavailable', error);
       root.replaceChildren(failedLine(describeFailure(error, t('ui.active_predictions')), loadActive));
     }
@@ -2133,9 +2136,10 @@
   async function refresh() {
     const revision = ++refreshRevision;
     cancelRequest('schedule-export');
-    for (const selector of ['#scheduleList', '#historyFeed']) {
+    for (const selector of ['#scheduleList', '#historyFeed', '#activeList']) {
       document.querySelector(selector)?.replaceChildren(emptyLine(t('ui.loading')));
     }
+    setText('#activeCount', '');
     for (const [key, version] of loadVersions) {
       if (key === 'settings') continue;
       loadVersions.set(key, version + 1);
