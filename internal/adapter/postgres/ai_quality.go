@@ -13,7 +13,7 @@ func (r *ScoringRepository) AIQuality(ctx context.Context, user common.UserID, p
 	args := append([]any{user.Value}, extra...)
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT m.id,g.code,m.series_kind,m.series_size,
  f.first_score,f.second_score,m.first_score,m.second_score,t1.team_id=f.first_team_id,f.confidence,
- CAST(EXTRACT(EPOCH FROM (COALESCE(m.actual_started_at,m.scheduled_at) - f.predicted_at)) AS bigint)`+aiForecastMatchFrom+`
+ floor(EXTRACT(EPOCH FROM (COALESCE(m.actual_started_at,m.scheduled_at) - f.predicted_at)))::bigint`+aiForecastMatchFrom+`
  JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1
  JOIN telegram_chat c ON c.id=p.chat_id
  JOIN tournament_event e ON e.id=m.event_id JOIN game g ON g.id=e.game_id
