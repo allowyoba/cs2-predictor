@@ -1856,7 +1856,7 @@
         label: gameLabel(code),
         // Null rather than zero: "no predictions here" and "0% here" are
         // different statements and only one of them is true.
-        accuracy: current.has(code) ? current.get(code).accuracy : null,
+        accuracy: current.get(code)?.predictions > 0 ? current.get(code).accuracy : null,
         logo: knownGames.get(code)?.logo || '',
       }))];
     rail.replaceChildren(...options.map((entry) => {
@@ -2067,7 +2067,7 @@
       if (revision !== loadVersions.get('dashboard')) return;
       i18n.setLocale(data.user.locale);
       applyDashboard(data);
-      renderFilterBar((data.games || []).filter((g) => g.predictions > 0), data.chats || []);
+      renderFilterBar(data.games || [], data.chats || []);
       loadScreenData(activeScreen());
       const notice = document.querySelector('#accessNotice');
       if (notice) notice.hidden = true;

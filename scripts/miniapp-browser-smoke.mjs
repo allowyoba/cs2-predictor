@@ -34,7 +34,7 @@ try {
         summary: { predictions: 1, accuracy: 100, correct: 1, exact: 1, points: 2, tournaments: 1 },
         form: { recent: [true], current_streak: 1, best_streak: 1 },
         games: [{ game: 'CS2', predictions: 2, accuracy: 50, recent: [true, false] },
-          { game: 'DOTA2', predictions: 2, accuracy: 50, recent: [false, true] }],
+          { game: 'DOTA2', predictions: url.searchParams.has('game') ? 2 : 0, accuracy: 50, recent: [false, true] }],
         chats: [{ id: '-555', title: 'Test Chat', chat: 'Test Chat' }, { id: '-556', title: 'Other Chat', chat: 'Other Chat' }],
       } });
     }
@@ -83,6 +83,9 @@ try {
   await page.goto('https://app.test/app/');
   await page.locator('#app[data-state="ready"]').waitFor();
   assert.ok(!requests.some((value) => /\/me\/(history|segments|settings|results)(?:\?|$)/.test(value) && !value.includes('limit=5')), requests.join('\n'));
+  const dotaChip = page.locator('#gameRail button[data-game="dota2"]');
+  await dotaChip.waitFor();
+  assert.equal(await dotaChip.locator('small').count(), 0);
   const firstResults = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/results'));
   await page.locator('[data-target="results"]').click();
   const oldResults = await firstResults;
