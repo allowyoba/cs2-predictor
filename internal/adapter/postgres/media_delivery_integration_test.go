@@ -137,3 +137,51 @@ func TestRetentionKeepsReceiptsForReplayableResults(t *testing.T) {
 		t.Fatalf("remaining receipts: count=%d, first key=%q", count, key)
 	}
 }
+
+func TestRecoverHLTVPublicationRequiresStoredRowsFromSuccessfulImport(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	repo := pg.NewEnrichmentRepository(pool)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO ranking_channel_state(source, channel, last_success_at, published_at)
+		VALUES ('HLTV','APIFY','2026-12-01 01:14:55+00','2026-12-01 00:15:18+00');
+		INSERT INTO ranking_source_channel(source, channel) VALUES ('HLTV','APIFY');
+		INSERT INTO provider_sync_state(provider,last_success_at) VALUES ('HLTV','2026-12-01 01:14:56+00');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want *time.Time) {
+		t.Helper()
+		if err := repo.RecoverHLTVPublication(ctx); err != nil {
+			t.Fatal(err)
+		}
+		state, err := repo.State(ctx, enrichment.SourceHLTV)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := state.AppliedPublishedAt
+		if want == nil && got != nil || want != nil && (got == nil || !got.Equal(*want)) {
+			t.Fatalf("applied date = %v, want %v", got, want)
+		}
+	}
+	check(nil)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO team(id,game_id,provider_id,external_id,name)
+		SELECT '33333333-3333-3333-3333-333333333333',g.id,p.id,'hltv-recovery-fixture','Recovery fixture'
+		FROM game g CROSS JOIN data_provider p WHERE g.code='CS2' AND p.code='PANDASCORE';
+		INSERT INTO team_ranking(team_id,source,global_rank,published_at,fetched_at)
+		VALUES ('33333333-3333-3333-3333-333333333333','HLTV',1,'2026-12-01 00:15:18+00','2026-12-01 01:14:57+00');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
+	if _, err := pool.Exec(ctx, `UPDATE team_ranking SET fetched_at='2026-12-01 01:14:55.5+00' WHERE source='HLTV'`); err != nil {
+		t.Fatal(err)
+	}
+	published := time.Date(2026, 12, 1, 0, 15, 18, 0, time.UTC)
+	check(&published)
+	newer := published.Add(time.Hour)
+	if err := repo.UseRankingChannel(ctx, enrichment.SourceHLTV, "APIFY", &newer); err != nil {
+		t.Fatal(err)
+	}
+	check(&newer)
+}
