@@ -80,13 +80,34 @@ assert first["entries"][0]["event_id"] == second["entries"][0]["event_id"], (fir
 assert "next_cursor" not in second, second
 """
 
+CALENDAR_REQUEST = """
+import json
+import sys
+import urllib.request
+
+request = urllib.request.Request(
+    "http://bot:8080/api/miniapp/v1/me/schedule/ics",
+    headers={"Authorization": sys.argv[1]},
+)
+with urllib.request.urlopen(request, timeout=8) as response:
+    assert response.headers.get_content_type() == "text/calendar"
+    lines = response.read().decode().splitlines()
+    assert lines.count("BEGIN:VEVENT") == 1, lines
+    parts = dict(line.split(":", 1) for line in lines if line.startswith(("UID:", "SEQUENCE:", "DTSTART:")))
+    print(json.dumps(parts))
+"""
+
 FIXTURE = f"""
-INSERT INTO telegram_chat(id,title) VALUES(-90123,'Audit fixture');
+INSERT INTO telegram_chat(id,title) VALUES(-90123,'Audit fixture'),({USER_ID},'Fixture private chat');
 INSERT INTO telegram_user(id,display_name) VALUES({USER_ID},'Fixture player');
 INSERT INTO miniapp_access(user_id,status) VALUES({USER_ID},'GRANTED');
 INSERT INTO tournament_event(id,game_id,provider_id,external_id,name,status)
 SELECT '00000000-0000-0000-0000-000000000111', g.id, p.id, 'audit-series', 'Audit series', 'RUNNING'
 FROM game g CROSS JOIN data_provider p WHERE g.code='CS2' AND p.code='PANDASCORE';
+INSERT INTO chat_enabled_game(chat_id,game_id)
+SELECT {USER_ID},id FROM game WHERE code='CS2' ON CONFLICT DO NOTHING;
+INSERT INTO event_subscription(chat_id,event_id,subscribed_at)
+VALUES ({USER_ID},'00000000-0000-0000-0000-000000000111',now());
 INSERT INTO esport_match(id,event_id,provider_id,external_id,status,series_kind,series_size,scheduled_at,first_score,second_score)
 SELECT '00000000-0000-0000-0000-000000000121','00000000-0000-0000-0000-000000000111',id,
        'audit-finished','FINISHED','BEST_OF',3,now()-interval '1 hour',2,0
@@ -189,6 +210,9 @@ def smoke(args):
     expected = {int(path.name.split("_", 1)[0]) for path in migrations.glob("[0-9]*_*.sql")}
     assert expected, f"No migrations found in {migrations}"
 
+    def calendar():
+        return json.loads(docker("exec", mock, "python", "-c", CALENDAR_REQUEST, init_data()).stdout)
+
     docker("network", "create", "--internal", network)
     try:
         start(db, "db", "-e", "POSTGRES_DB=fixture", "-e", "POSTGRES_USER=fixture",
@@ -207,6 +231,12 @@ def smoke(args):
         assert sql(f"SELECT exact_points FROM match_settlement WHERE poll_id='{FINISHED_POLL}';") == "2"
         requests(args.requests)
         docker("exec", mock, "python", "-c", HISTORY_REQUESTS, init_data())
+        before = calendar()
+        sql("""UPDATE esport_match SET scheduled_at=scheduled_at+interval '1 hour', version=version+1
+               WHERE id='00000000-0000-0000-0000-000000000122';""")
+        after = calendar()
+        assert before["UID"] == after["UID"] == "00000000-0000-0000-0000-000000000122@cs2predictor", (before, after)
+        assert before["DTSTART"] < after["DTSTART"] and int(after["SEQUENCE"]) == int(before["SEQUENCE"])+1, (before, after)
         payload = json.dumps({"update_id": 1001, "poll_answer": {
             "poll_id": "fixture-open", "user": {"id": USER_ID, "first_name": "Fixture"}, "option_ids": [1],
         }})
@@ -222,7 +252,7 @@ def smoke(args):
         requests(1)
         assert sql(f"SELECT option_index FROM prediction_vote WHERE poll_id='{OPEN_POLL}' AND user_id={USER_ID};") == "1"
         print(f"Schema {max(baseline_versions)} → {max(expected)}; "
-              f"{args.requests} authenticated requests, history pagination, webhook deduplication and application rollback passed.")
+              f"{args.requests} authenticated requests, history pagination, calendar revisions, webhook deduplication and application rollback passed.")
     except (subprocess.CalledProcessError, RuntimeError, AssertionError) as err:
         if isinstance(err, subprocess.CalledProcessError):
             print(err.stderr[-5000:])
