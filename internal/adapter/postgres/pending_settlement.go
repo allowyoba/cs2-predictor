@@ -10,6 +10,16 @@ import (
 
 func (r *CompetitionRepository) QueueMatchSettlement(ctx context.Context, id common.MatchID, resultChanged bool) error {
 	_, err := executor(ctx, r.pool).Exec(ctx, `
+		WITH dirty AS (
+			UPDATE match_settlement s SET needs_vote_recount=true
+			FROM match_poll p
+			WHERE $2 AND p.match_id=$1 AND p.id=s.poll_id AND p.status<>'CANCELLED'
+			  AND NOT s.needs_vote_recount
+			  AND (p.first_team_id IS NULL OR p.second_team_id IS NULL OR EXISTS (
+			      SELECT 1 FROM match_team a JOIN match_team b ON b.match_id=a.match_id AND b.position<>a.position
+			      WHERE a.match_id=p.match_id AND a.team_id=p.first_team_id AND b.team_id=p.second_team_id
+			  ))
+		)
 		INSERT INTO pending_match_settlement(match_id)
 		SELECT $1::uuid WHERE EXISTS (
 			SELECT 1 FROM match_poll p
@@ -56,7 +66,7 @@ func (r *PredictionRepository) QueueVoteRecount(ctx context.Context, id common.P
 	_, err := executor(ctx, r.pool).Exec(ctx, `
 		WITH dirty AS (
 			UPDATE match_settlement SET needs_vote_recount=true
-			WHERE poll_id=$1 AND NOT needs_vote_recount RETURNING poll_id
+			WHERE poll_id=$1 RETURNING poll_id
 		)
 		INSERT INTO pending_match_settlement(match_id)
 		SELECT p.match_id FROM dirty d JOIN match_poll p ON p.id=d.poll_id
