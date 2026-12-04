@@ -235,3 +235,35 @@ func TestSynchronizeMatchesRetriesOnlyEventsFromFailedProviderBatches(t *testing
 		t.Fatalf("retry was not cleared: full=%v, selected=%v, calls=%d", full, selected, provider.matchCalls)
 	}
 }
+
+func TestFullMatchSyncTimeoutGivesHotEventsOneRun(t *testing.T) {
+	now := time.Now()
+	hot, cold := topTierEvent("In play"), topTierEvent("Next weekend")
+	base := newFakeSyncCatalog()
+	base.events[hot.ID], base.events[cold.ID] = hot, cold
+	provider := &fixedProvider{name: "PANDASCORE", matches: []competition.Match{{ID: common.NewMatchID(), EventID: hot.ID}}}
+	syncer := newTestSync(t, provider, base, &fakeSyncSubs{activeEvents: []common.EventID{hot.ID, cold.ID}}, &fakeSyncChats{}, &fakeSyncOutbox{})
+	syncer.Catalog = &liveCatalog{fakeSyncCatalog: base, unstarted: []competition.Match{
+		scheduledMatch(hot.ID, now),
+		scheduledMatch(cold.ID, now.Add(72*time.Hour)),
+	}}
+	syncer.MatchSyncColdInterval = time.Hour
+	syncer.Clock = common.FixedClock(now)
+
+	expired, cancel := context.WithDeadline(context.Background(), now.Add(-time.Second))
+	defer cancel()
+	syncer.SynchronizeMatches(expired)
+	if !syncer.lastFullMatchSync.IsZero() {
+		t.Fatal("timed-out sweep must stay due")
+	}
+
+	events := []competition.Event{hot, cold}
+	next, full := syncer.selectEventsToSync(context.Background(), events)
+	if full || len(next) != 1 || next[0].ID != hot.ID {
+		t.Fatalf("expected a hot-only pass after timeout: full=%v, events=%v", full, next)
+	}
+	next, full = syncer.selectEventsToSync(context.Background(), events)
+	if !full || len(next) != 2 {
+		t.Fatalf("expected the full sweep to remain due: full=%v, events=%v", full, next)
+	}
+}
