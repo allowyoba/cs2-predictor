@@ -2003,8 +2003,10 @@
       const rows = body.entries.map((entry) => {
         const row = el('article', 'match-row');
         const main = el('div', 'match-main');
+        const starts = startsAtText(entry.starts_at);
+        const timing = entry.status === 'POSTPONED' ? t('ui.schedule_tentative', starts) : starts;
         main.append(el('strong', null, `${entry.first_team || '—'} · ${entry.second_team || '—'}`),
-          el('p', 'match-meta', `${entry.event} · ${gameLabel(entry.game)} · ${startsAtText(entry.starts_at)}`));
+          el('p', 'match-meta', `${entry.event} · ${gameLabel(entry.game)} · ${timing}`));
         if (entry.poll_url) {
           const link = el('a', 'stream-link', t('ui.open_poll'));
           link.href = entry.poll_url;

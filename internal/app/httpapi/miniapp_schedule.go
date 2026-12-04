@@ -125,7 +125,17 @@ func scheduleCalendar(items []scoring.ScheduledPrediction, now time.Time) string
 		if item.Status == competition.MatchPostponed {
 			line("STATUS:TENTATIVE")
 		}
-		line("SUMMARY:" + escape.Replace(item.First+" vs "+item.Second))
+		teams := [2]string{strings.TrimSpace(item.First), strings.TrimSpace(item.Second)}
+		for i, team := range teams {
+			if team == "" {
+				teams[i] = "TBD"
+			}
+		}
+		summary := teams[0] + " vs " + teams[1]
+		if teams[0] == "TBD" && teams[1] == "TBD" && strings.TrimSpace(item.Event) != "" {
+			summary = item.Event + " · " + summary
+		}
+		line("SUMMARY:" + escape.Replace(summary))
 		line("DESCRIPTION:" + escape.Replace(item.Event))
 		line("END:VEVENT")
 	}
