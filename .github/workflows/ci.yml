@@ -141,6 +141,8 @@ jobs:
 
       - name: Scan the image for known vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db:2,mirror.gcr.io/aquasec/trivy-db:2
         with:
           image-ref: cs2predictor:ci-scan
           severity: CRITICAL,HIGH
