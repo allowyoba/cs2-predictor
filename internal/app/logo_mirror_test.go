@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -233,5 +234,30 @@ func TestLogoMirror_RefusesPlainHTTP(t *testing.T) {
 
 	if len(cache.saved) != 0 {
 		t.Fatalf("stored %+v over plain http", cache.saved)
+	}
+}
+
+func TestLogoMirrorKeepsHTTPSAcrossRedirects(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/tls":
+			http.Redirect(w, r, "/image", http.StatusFound)
+		case "/plain":
+			http.Redirect(w, r, "http://insecure.test/image", http.StatusFound)
+		default:
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("fixture"))
+		}
+	}))
+	defer server.Close()
+	mirror := newMirror(&fakeLogoCache{})
+	mirror.Client = server.Client()
+	logo, err := mirror.fetch(t.Context(), enrichment.TeamLogoNeed{SourceURL: server.URL + "/tls"})
+	if err != nil || logo == nil {
+		t.Fatalf("HTTPS redirect: logo=%v, error=%v", logo, err)
+	}
+	logo, err = mirror.fetch(t.Context(), enrichment.TeamLogoNeed{SourceURL: server.URL + "/plain"})
+	if err == nil || !strings.Contains(err.Error(), "requires a valid HTTPS URL") || logo != nil {
+		t.Fatalf("HTTP redirect: logo=%v, error=%v", logo, err)
 	}
 }
