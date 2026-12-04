@@ -80,24 +80,35 @@
    * state on screen: the team component falls back to initials, which is
    * what it does for an unranked team anyway.
    */
+  const bulkLogoGames = new Set();
+  let logoRevision = 0;
+
   async function loadLogos(game) {
-    if (!game || logos.has(game)) return;
+    if (!game || bulkLogoGames.has(game)) return;
     const source = logoSource;
-    logos.set(game, new Map());
+    const revision = logoRevision;
+    bulkLogoGames.add(game);
     try {
       const body = await fetchJSON(`/api/miniapp/v1/teams?game=${encodeURIComponent(game)}&logos=${source}`);
-      if (source !== logoSource) return;
-      const byName = logos.get(game);
-      for (const team of body.teams || []) {
-        if (!team.name || !team.logo) continue;
-        byName.set(team.name.toLowerCase(), team.logo);
-        if (team.chip) chips.set(game + ':' + team.name.toLowerCase(), team.chip);
-      }
-      refreshTeamMarks(game);
+      if (revision !== logoRevision) return;
+      saveTeamLogos(game, body.teams || []);
     } catch (error) {
-      if (source === logoSource && !logos.get(game)?.size) logos.delete(game);
+      if (revision !== logoRevision) return;
+      bulkLogoGames.delete(game);
       console.warn('team crests unavailable, falling back to initials', error);
     }
+  }
+
+  function saveTeamLogos(game, teams) {
+    if (!logos.has(game)) logos.set(game, new Map());
+    const byName = logos.get(game);
+    for (const team of teams) {
+      if (!team.name || !team.logo) continue;
+      const name = team.name.toLowerCase();
+      byName.set(name, team.logo);
+      if (team.chip) chips.set(game + ':' + name, team.chip);
+    }
+    refreshTeamMarks(game);
   }
 
   /**
@@ -137,22 +148,25 @@
   }
   async function flushTeamLogos() {
     logoFlushTimer = null;
-    const batches = [...pendingLogoNames]; pendingLogoNames.clear();
+    const batches = [...pendingLogoNames];
+    pendingLogoNames.clear();
+    const source = logoSource;
+    const revision = logoRevision;
     for (const [game, entries] of batches) {
       for (let i = 0; i < entries.length; i += 100) {
-        const batch = entries.slice(i, i + 100); const source = logoSource;
+        if (revision !== logoRevision) return;
+        const batch = entries.slice(i, i + 100).filter(({name}) => !logoFor(game, name));
+        if (!batch.length) continue;
         const query = new URLSearchParams({game, logos: source});
         for (const entry of batch) query.append('name', entry.name);
         try {
           const body = await fetchJSON('/api/miniapp/v1/teams?' + query);
-          if (source !== logoSource) continue;
-          if (!logos.has(game)) logos.set(game, new Map());
-          for (const team of body.teams || []) {
-            if (team.name && team.logo) logos.get(game).set(team.name.toLowerCase(), team.logo);
-            if (team.chip) chips.set(game + ':' + team.name.toLowerCase(), team.chip);
-          }
-          refreshTeamMarks(game);
-        } catch (_) { for (const entry of batch) namedLogoRequests.delete(entry.key); }
+          if (revision !== logoRevision) return;
+          saveTeamLogos(game, body.teams || []);
+        } catch (_) {
+          if (revision !== logoRevision) return;
+          for (const entry of batch) namedLogoRequests.delete(entry.key);
+        }
       }
     }
   }
@@ -311,7 +325,14 @@
     // Applied before any crest is fetched: asking for the wrong source and
     // correcting it afterwards would be two requests and a visible flicker.
     if (data.user?.logo_source === 'hltv' || data.user?.logo_source === 'provider') {
-      if (logoSource !== data.user.logo_source) {logos.clear(); chips.clear(); namedLogoRequests.clear();}
+      if (logoSource !== data.user.logo_source) {
+        logoRevision++;
+        logos.clear();
+        chips.clear();
+        bulkLogoGames.clear();
+        namedLogoRequests.clear();
+        pendingLogoNames.clear();
+      }
       logoSource = data.user.logo_source;
     }
     const summary = data.summary || {};

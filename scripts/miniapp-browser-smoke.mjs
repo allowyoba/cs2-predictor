@@ -20,6 +20,7 @@ try {
   let autoSubscribe = true;
   let calendarOversize = false;
   let failedScopedActive = false;
+  let cs2LogoCatalogRequests = 0;
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => { window.Telegram = { WebApp: { initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark' } }; });
   await page.route('https://telegram.org/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
@@ -37,6 +38,12 @@ try {
       return route.fulfill({ contentType, body: await readFile(new URL(file, staticRoot)) });
     }
     requests.push(routePath + url.search);
+    if (routePath.endsWith('/teams') && url.searchParams.get('game') === 'cs2') {
+      if (!url.searchParams.has('name') && ++cs2LogoCatalogRequests === 1) {
+        return route.fulfill({ status: 503 });
+      }
+      return route.fulfill({ json: { teams: [{ name: 'Alpha', logo: '/app/brand.svg' }] } });
+    }
     if (routePath.endsWith('/active')) {
       if (url.searchParams.get('chat') === '-556' && !failedScopedActive) {
         failedScopedActive = true;
@@ -119,9 +126,11 @@ try {
   await page.goto('https://app.test/app/?api=https://wrong-api.test');
   await page.locator('#app[data-state="ready"]').waitFor();
   await page.locator('#activeList').getByText('Postponed · tentative start', { exact: false }).waitFor();
+  await page.locator('#activeList [data-crest-name="Alpha"] img').waitFor();
   await page.locator('#chatRail').getByRole('button', { name: 'Other Chat' }).click();
   const retryActive = page.locator('#activeList').getByRole('button', { name: 'Try again' });
   await retryActive.waitFor();
+  assert.equal(cs2LogoCatalogRequests, 2);
   assert.equal(await page.locator('#activeCount').textContent(), '');
   assert.equal(await page.locator('#activeList .active-row').count(), 0);
   await retryActive.click();
