@@ -162,7 +162,7 @@ func (s *PollReminderScheduler) remind(ctx context.Context, poll prediction.Poll
 	for _, userID := range recipients {
 		payload, err := json.Marshal(common.PollReminderNotification{
 			UserID: userID.Value, ChatTitle: chatTitle,
-			FirstTeam: first, SecondTeam: second, MinutesLeft: minutes,
+			FirstTeam: first, SecondTeam: second, MinutesLeft: minutes, ClaimedAt: &now,
 		})
 		if err != nil {
 			return err

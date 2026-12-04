@@ -97,6 +97,7 @@ func run() error {
 	crossSellOffers := pg.NewTargetCrossSellRepository(pool)
 	pollMessages := pg.NewPollMessageRepository(pool)
 	predictionsRepo := pg.NewPredictionRepository(pool)
+	predictionsRepo.ReminderLead = cfg.PollReminderLead
 	predictionsRepo.OnSaved = pollMessages.PollSaved
 	scoringRepo := pg.NewScoringRepository(pool)
 	settlementRepo := pg.NewSettlementRepository(pool)

@@ -20,8 +20,9 @@ import (
 // that poll id), never updates them on subsequent saves.
 type PredictionRepository struct {
 	// OnSaved runs inside the poll transaction.
-	OnSaved func(context.Context, prediction.Poll) error
-	pool    *pgxpool.Pool
+	OnSaved      func(context.Context, prediction.Poll) error
+	ReminderLead time.Duration
+	pool         *pgxpool.Pool
 }
 
 func NewPredictionRepository(pool *pgxpool.Pool) *PredictionRepository {
@@ -254,18 +255,18 @@ func (r *PredictionRepository) ClaimReminder(ctx context.Context, pollID common.
 }
 
 // PollReminderDeadline returns the current deadline only while the recipient can still vote.
-func (r *PredictionRepository) PollReminderDeadline(ctx context.Context, pollID common.PollID, user common.UserID, now, latest time.Time) (time.Time, error) {
+func (r *PredictionRepository) PollReminderDeadline(ctx context.Context, pollID common.PollID, user common.UserID, now, latest, queuedAt time.Time) (time.Time, error) {
 	var closesAt time.Time
 	err := executor(ctx, r.pool).QueryRow(ctx, `
 		SELECT p.closes_at FROM match_poll p
 		JOIN esport_match m ON m.id = p.match_id
 		JOIN notification_preference np ON np.scope = 'user' AND np.subject_id = $2 AND np.kind = $5 AND np.enabled
 		WHERE p.id = $1 AND p.status = 'OPEN' AND p.telegram_poll_id IS NOT NULL
-		AND p.closes_at > $3 AND p.closes_at <= $4
+		AND p.closes_at > $3 AND p.closes_at <= $4 AND p.reminded_at <= $6
 		AND m.status IN ('NOT_STARTED','POSTPONED') AND (m.actual_started_at IS NULL OR m.actual_started_at > $3)
 		AND NOT EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id = p.id AND v.user_id = $2)
 		AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id = p.telegram_poll_id AND v.user_id = $2)
-	`, pollID.Value, user.Value, now, latest, string(common.NotifyPollReminders)).Scan(&closesAt)
+	`, pollID.Value, user.Value, now, latest, string(common.NotifyPollReminders), queuedAt).Scan(&closesAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return time.Time{}, nil
 	}
@@ -339,10 +340,13 @@ func (r *PredictionRepository) savePoll(ctx context.Context, p *prediction.Poll)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, (SELECT points_mode FROM telegram_chat WHERE id=$2), $12, now(), now())
 		 ON CONFLICT (id) DO UPDATE SET topic_id=excluded.topic_id, telegram_poll_id=excluded.telegram_poll_id,
 		   telegram_message_id=excluded.telegram_message_id, status=excluded.status, closes_at=excluded.closes_at,
-		   stream_url=COALESCE(excluded.stream_url,match_poll.stream_url), bot_managed_deadline=excluded.bot_managed_deadline, updated_at=now()
+		   stream_url=COALESCE(excluded.stream_url,match_poll.stream_url), bot_managed_deadline=excluded.bot_managed_deadline,
+		   reminded_at=CASE WHEN $13::bigint > 0 AND excluded.status='OPEN' AND excluded.closes_at > match_poll.closes_at
+		       AND excluded.closes_at > match_poll.reminded_at + ($13 * interval '1 microsecond')
+		       THEN NULL ELSE match_poll.reminded_at END, updated_at=now()
 		 RETURNING points_mode`,
 		p.ID.Value, p.ChatID.Value, p.MatchID.Value, p.TopicID, p.TelegramPollID, p.TelegramMessageID, p.Status, p.ClosesAt,
-		firstTeamVal, secondTeamVal, nullIfEmpty(p.StreamURL), p.BotManagedDeadline).Scan(&p.PointsMode)
+		firstTeamVal, secondTeamVal, nullIfEmpty(p.StreamURL), p.BotManagedDeadline, r.ReminderLead.Microseconds()*2).Scan(&p.PointsMode)
 	if err != nil {
 		return err
 	}
