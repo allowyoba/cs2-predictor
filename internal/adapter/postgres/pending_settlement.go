@@ -15,10 +15,7 @@ func (r *CompetitionRepository) QueueMatchSettlement(ctx context.Context, id com
 			FROM match_poll p
 			WHERE $2 AND p.match_id=$1 AND p.id=s.poll_id AND p.status<>'CANCELLED'
 			  AND NOT s.needs_vote_recount
-			  AND (p.first_team_id IS NULL OR p.second_team_id IS NULL OR EXISTS (
-			      SELECT 1 FROM match_team a JOIN match_team b ON b.match_id=a.match_id AND b.position<>a.position
-			      WHERE a.match_id=p.match_id AND a.team_id=p.first_team_id AND b.team_id=p.second_team_id
-			  ))
+			  AND `+pollMatchesResultTeams+`
 		)
 		INSERT INTO pending_match_settlement(match_id)
 		SELECT $1::uuid WHERE EXISTS (

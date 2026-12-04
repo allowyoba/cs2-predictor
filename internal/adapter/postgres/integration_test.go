@@ -99,14 +99,15 @@ func newTestPool(t *testing.T) (*pgxpool.Pool, context.Context) {
 }
 
 // seedTables holds the static reference data a couple of migrations insert
-// once (0001, 0032) rather than data any test ever creates — the fixed
-// catalog of games and data providers, read by code but never written by
+// once rather than data any test ever creates. Games, providers and verified
+// aliases are read by code but never written by
 // it. A fresh `go run` migration also only inserts these once; truncating
 // them between tests would just be data no later migration re-seeds,
 // exactly the gap that produced "game code CS2 is not seeded" here.
 var seedTables = map[string]bool{
-	"game":          true,
-	"data_provider": true,
+	"game":                         true,
+	"data_provider":                true,
+	"verified_provider_team_alias": true,
 }
 
 // truncateAllTables empties every ordinary table in the public schema —
