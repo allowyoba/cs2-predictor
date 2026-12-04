@@ -85,15 +85,16 @@ type MiniAppLocales interface {
 // MiniAppDeps supplies the authenticated Mini App endpoints. Optional ports keep
 // their defaults; missing authentication dependencies disable personal endpoints.
 type MiniAppDeps struct {
-	YearRanking scoring.Repository
-	Elections   election.Store
-	BotSettings common.BotSettings
-	Locales     MiniAppLocales
-	Donations   MiniAppDonation
-	BotToken    string
-	Stats       MiniAppStats
-	Access      MiniAppAccessChecker
-	RunTx       func(context.Context, func(context.Context) error) error
+	AdminActions chat.AdminActionLog
+	YearRanking  scoring.Repository
+	Elections    election.Store
+	BotSettings  common.BotSettings
+	Locales      MiniAppLocales
+	Donations    MiniAppDonation
+	BotToken     string
+	Stats        MiniAppStats
+	Access       MiniAppAccessChecker
+	RunTx        func(context.Context, func(context.Context) error) error
 	// Logos serves the mirrored game logos the rail draws.
 	Logos MiniAppLogos
 	// Names resolves the display name the rest of the bot uses.

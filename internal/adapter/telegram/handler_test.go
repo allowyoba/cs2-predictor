@@ -41,18 +41,19 @@ func (d *fakeDedup) Finish(_ context.Context, id int64, _ uuid.UUID, success boo
 }
 
 type fakeChats struct {
-	settings      map[int64]chat.Settings
-	moderators    map[[2]int64]bool
-	permissions   map[[2]int64][]chat.Permission
-	moderatorMeta map[[2]int64]chat.ModeratorInfo
-	managed       map[[2]int64]bool
-	dmSessions    map[int64]int64
-	locales       map[int64]common.LocaleCode
-	reachable     map[int64]bool
-	notifyPrefs   map[[2]any]bool
-	nicknames     map[int64]string
-	profiles      map[int64]chat.UserProfile
-	zones         map[int64]string
+	managedChatChecks int
+	settings          map[int64]chat.Settings
+	moderators        map[[2]int64]bool
+	permissions       map[[2]int64][]chat.Permission
+	moderatorMeta     map[[2]int64]chat.ModeratorInfo
+	managed           map[[2]int64]bool
+	dmSessions        map[int64]int64
+	locales           map[int64]common.LocaleCode
+	reachable         map[int64]bool
+	notifyPrefs       map[[2]any]bool
+	nicknames         map[int64]string
+	profiles          map[int64]chat.UserProfile
+	zones             map[int64]string
 }
 
 func newFakeChats() *fakeChats {
@@ -74,6 +75,24 @@ func (f *fakeChats) RecordManaged(_ context.Context, chatID common.ChatID, userI
 	f.managed[[2]int64{chatID.Value, userID.Value}] = true
 	return nil
 }
+func (f *fakeChats) HasManagedChat(ctx context.Context, userID common.UserID) (bool, error) {
+	f.managedChatChecks++
+	settings, err := f.ManagedChats(ctx, userID)
+	return len(settings) > 0, err
+}
+
+func (f *fakeChats) ManagedChatSummaries(ctx context.Context, userID common.UserID) ([]chat.ManagedChatSummary, error) {
+	settings, err := f.ManagedChats(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	summaries := make([]chat.ManagedChatSummary, 0, len(settings))
+	for _, group := range settings {
+		summaries = append(summaries, chat.ManagedChatSummary{ChatID: group.ChatID, Title: group.Title})
+	}
+	return summaries, nil
+}
+
 func (f *fakeChats) ManagedChats(_ context.Context, userID common.UserID) ([]chat.Settings, error) {
 	var out []chat.Settings
 	for key := range f.managed {

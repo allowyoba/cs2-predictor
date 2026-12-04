@@ -63,3 +63,39 @@ func TestMiniAppMenuReportsPermissionRevocation(t *testing.T) {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body)
 	}
 }
+
+func TestMiniAppAdminLandingUsesVerifiedIdentityAndHidesDeniedMenu(t *testing.T) {
+	token := signInitData(t, `{"id":42}`, time.Now())
+	for _, tc := range []struct {
+		name, token string
+		err         error
+		status      int
+		visible     bool
+	}{
+		{"unsigned", "", nil, http.StatusUnauthorized, false},
+		{"manager", token, nil, http.StatusOK, true},
+		{"no role", token, chat.ErrAccessDenied, http.StatusOK, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			menu := &recordingMenu{err: tc.err}
+			w := httptest.NewRecorder()
+			adminMenuHandler(grantedDeps(), menu).ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/admin?user_id=99&callback=hub:system", tc.token, nil))
+			if w.Code != tc.status {
+				t.Fatalf("status=%d body=%s", w.Code, w.Body)
+			}
+			if tc.token == "" {
+				if menu.calls != 0 {
+					t.Fatal("unsigned request reached the menu")
+				}
+				return
+			}
+			var view common.MenuView
+			if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+				t.Fatal(err)
+			}
+			if (len(view.Messages) > 0) != tc.visible || menu.actor.Value != 42 || menu.action.Callback != "hub:admin" {
+				t.Fatalf("unexpected landing: actor=%v action=%+v body=%s", menu.actor, menu.action, w.Body)
+			}
+		})
+	}
+}

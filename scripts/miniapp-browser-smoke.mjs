@@ -18,11 +18,20 @@ try {
   let accessRequests = 0;
   let accessStatus = 'NONE';
   let autoSubscribe = true;
+  let rejectGroupSaves = false;
+  let personalTimezone = '';
+  let adminAllowed = true;
   let calendarOversize = false;
   let failedScopedActive = false;
   let cs2LogoCatalogRequests = 0;
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.addInitScript(() => { window.Telegram = { WebApp: { initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark' } }; });
+  await page.addInitScript(() => {
+    window.Telegram = { WebApp: {
+      initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark',
+      onEvent(name, callback) { this[name] = callback; },
+      setHeaderColor(color) { this.headerColor = color; },
+    } };
+  });
   await page.route('https://telegram.org/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
   const unexpectedAPIRequests = [];
   await page.route('https://wrong-api.test/**', (route) => {
@@ -74,11 +83,37 @@ try {
         chats: [{ id: -555, title: 'Test Chat', chat: 'Test Chat' }, { id: -556, title: 'Other Chat', chat: 'Other Chat' }],
       } });
     }
+    if (routePath.endsWith('/me/admin')) {
+      assert.equal(route.request().method(), 'GET');
+      if (!adminAllowed) return route.fulfill({ json: { messages: [] } });
+      return route.fulfill({ json: { messages: [{ text: 'Administration', reply_markup: { inline_keyboard: [
+        [{ text: 'Manage groups', callback_data: 'hub:admin:groups' }],
+      ] } }] } });
+    }
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'hub:admin:groups') {
+      return route.fulfill({ json: { messages: [{ text: 'Managed groups', reply_markup: { inline_keyboard: [
+        [{ text: 'Other Chat', callback_data: 'manage:open:-fg' }],
+      ] } }] } });
+    }
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'manage:open:-fg') {
+      return route.fulfill({ json: { messages: [{ text: 'Managing Other Chat' }] } });
+    }
+    if (routePath === '/api/miniapp/v1/chats/-557/settings') return route.fulfill({ status: 403 });
+    if (routePath === '/api/miniapp/v1/chats/-556/settings') {
+      if (rejectGroupSaves && route.request().method() === 'PATCH') return route.fulfill({ status: 403 });
+      return route.fulfill({ json: { id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [],
+        games: [{ game: 'DOTA2', enabled: true, auto_subscribe: autoSubscribe }] } });
+    }
     if (routePath.endsWith('/me/settings')) {
+      if (route.request().method() === 'PATCH') {
+        assert.equal(url.searchParams.get('view'), 'personal');
+        personalTimezone = route.request().postDataJSON().timezone;
+        return route.fulfill({ json: { locale: 'EN', timezone: personalTimezone, notify: [] } });
+      }
+      assert.equal(url.searchParams.get('view'), 'summary');
       return route.fulfill({ json: {
-        personal: { locale: 'EN', notify: [] },
-        chats: [{ id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [],
-          games: [{ game: 'DOTA2', enabled: true, auto_subscribe: autoSubscribe }] }],
+        personal: { locale: 'EN', timezone: personalTimezone, notify: [] },
+        chats: [{ id: -556, title: 'Other Chat' }, { id: -557, title: 'Former group' }],
       } });
     }
     if (routePath.endsWith('/results')) {
@@ -212,12 +247,75 @@ try {
   assert.equal((await scopedChat).status(), 200);
   await page.locator('[data-target="profile"]').click();
   await page.locator('[data-go="settings"]').click();
+  await page.locator('#personalSettings').getByText('Language', { exact: true }).waitFor();
+  await page.locator('[data-setting-key="personal-timezone"]').fill('Europe/Moscow');
+  const personalSaved = page.waitForResponse((response) =>
+    new URL(response.url()).searchParams.get('view') === 'personal' && response.request().method() === 'PATCH');
+  await page.locator('form').filter({ has: page.locator('[data-setting-key="personal-timezone"]') }).getByRole('button', { name: 'Save' }).click();
+  assert.equal((await personalSaved).status(), 200);
+  await page.waitForFunction(() => document.querySelector('[data-setting-key="personal-timezone"]').defaultValue === 'Europe/Moscow');
+  assert.equal(await page.locator('#chatSettings').isVisible(), false);
+  const picker = page.getByLabel('Theme', { exact: true });
+  const colorScheme = () => page.locator('html').evaluate((root) => getComputedStyle(root).colorScheme);
+  const telegramScheme = (scheme) => page.evaluate((value) => {
+    const webApp = window.Telegram.WebApp;
+    webApp.colorScheme = value;
+    webApp.themeChanged();
+  }, scheme);
+  assert.equal(await picker.inputValue(), 'auto');
+  assert.equal(await colorScheme(), 'dark');
+  await telegramScheme('light');
+  assert.equal(await colorScheme(), 'light');
+  assert.equal((await page.evaluate(() => window.Telegram.WebApp.headerColor)).toLowerCase(), '#f3f6fa');
+  await picker.selectOption('dark');
+  await telegramScheme('light');
+  assert.equal(await colorScheme(), 'dark');
+  assert.equal(await page.evaluate(() => localStorage.getItem('predictor.theme')), 'dark');
+  await picker.selectOption('auto');
+  assert.equal(await colorScheme(), 'light');
+  await page.locator('[data-target="profile"]').click();
+  await page.getByRole('button', { name: 'Administration', exact: true }).click();
+  await page.getByRole('button', { name: 'Manage groups' }).click();
+  await page.locator('#adminSurface').getByText('Managed groups').waitFor();
+  await page.locator('#adminHome').click();
+  await page.getByRole('button', { name: 'Manage groups' }).waitFor();
+  await page.locator('#adminSettingsOpen').click();
+  await page.locator('#adminChat').getByRole('option', { name: 'Other Chat' }).waitFor({ state: 'attached' });
+  assert.equal(await page.locator('#adminChat').inputValue(), '');
+  await page.locator('#adminChat').selectOption('-556');
   const auto = page.locator('#chatSettings').getByRole('switch', { name: 'Dota 2: auto-subscribe to top-tier tournaments', includeHidden: true });
   await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
-  await page.locator('[data-target="profile"]').click();
+  const timeSection = page.locator('[data-settings-section="-556:time"]');
+  await timeSection.locator('summary').click();
+  const zone = page.locator('[data-setting-key="chat--556-timezone"]');
+  await zone.fill('Europe/Moscow');
+  await page.locator('#appBack').click();
   autoSubscribe = false;
-  await page.locator('[data-go="settings"]').click();
+  await page.locator('#adminSettingsOpen').click();
   await auto.and(page.locator('[aria-checked="false"]')).waitFor({ state: 'attached' });
+  const forbiddenSettings = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/miniapp/v1/chats/-557/settings');
+  await page.locator('#adminChat').selectOption('-557');
+  assert.equal((await forbiddenSettings).status(), 403);
+  await auto.waitFor({ state: 'detached' });
+  await page.locator('#adminChat').selectOption('-556');
+  await zone.waitFor();
+  assert.equal(await zone.inputValue(), 'Europe/Moscow');
+  await page.getByRole('button', { name: 'Manage this group' }).click();
+  await page.locator('#adminSurface').getByText('Managing Other Chat').waitFor();
+  assert.equal(await page.locator('#menuSurface').isVisible(), false);
+  await page.locator('#appBack').click();
+  await zone.waitFor();
+  rejectGroupSaves = true;
+  const rejectedSave = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/miniapp/v1/chats/-556/settings' && response.request().method() === 'PATCH');
+  await page.locator('form').filter({ has: zone }).getByRole('button', { name: 'Save' }).click();
+  assert.equal((await rejectedSave).status(), 403);
+  await zone.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('#chatSettings').locator('input, select, [role="switch"]').count(), 0);
+  await page.locator('#chatSettings').getByRole('button', { name: 'Try again', exact: true }).waitFor();
+  adminAllowed = false;
+  await page.locator('[data-target="profile"]').click();
+  await page.locator('#adminOpen').waitFor({ state: 'hidden' });
   await page.locator('[data-target="results"]').click();
   await page.locator('#chatRail button').filter({hasText:'Test Chat'}).click();
   await page.locator('#accessNotice').waitFor({state:'visible'});

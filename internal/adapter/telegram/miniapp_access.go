@@ -140,8 +140,12 @@ func (h *UpdateHandler) decideMiniAppAccess(ctx context.Context, cb *CallbackQue
 		return newValidationError("invalid mini app access decision %q", raw)
 	}
 	subject := common.UserID{Value: target}
-	if err := repo.DecideMiniAppAccess(ctx, subject, status, operator, h.Clock.Now()); err != nil {
+	decided, err := repo.DecidePendingMiniAppAccess(ctx, subject, status, operator, h.Clock.Now())
+	if err != nil {
 		return err
+	}
+	if !decided {
+		return h.toast(ctx, cb.ID, h.Texts.Get("admin.access_resolved", locale))
 	}
 	h.tellSubjectAboutMiniAppDecision(ctx, subject, status)
 

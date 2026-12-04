@@ -49,10 +49,23 @@ func (h *UpdateHandler) outboxStatusView(ctx context.Context, target replyTarget
 	text := bold(h.Texts.Get("outbox.title", locale)) + "\n\n" +
 		h.Texts.Get("outbox.summary", locale, total) + "\n\n" + strings.Join(lines, "\n")
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("outbox.replay", locale), "hub:outbox:replay")},
+		{button(h.Texts.Get("outbox.replay", locale), "hub:outbox:confirm")},
 		{h.backButton(locale, "hub:system")},
 	}}
 	return h.respond(ctx, target, text, kb)
+}
+
+func (h *UpdateHandler) confirmOutboxReplay(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
+	if !h.isRootTeamMatchOperator(userID) {
+		return h.refuse(ctx, target, locale, "hub:system")
+	}
+	replay := button(h.Texts.Get("outbox.replay", locale), "hub:outbox:replay")
+	replay.Style = "danger"
+	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
+		{replay},
+		{h.backButton(locale, "hub:outbox")},
+	}}
+	return h.respond(ctx, target, h.Texts.Get("outbox.confirm", locale), kb)
 }
 
 // replayDeadLetters releases every dead letter back to the dispatcher and
