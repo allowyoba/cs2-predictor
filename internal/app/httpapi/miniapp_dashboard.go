@@ -424,6 +424,10 @@ func teamSpread(scoped []scoring.UserPrediction) []teamDTO {
 
 const teamSpreadLimit = 40
 
+type scopedTeamBiasReader interface {
+	ScopedUserTeamBias(context.Context, common.UserID, competition.GameCode, *common.ChatID, int) ([]scoring.TeamBias, error)
+}
+
 // teamBias reads the pick-rate comparison and keeps the teams furthest
 // from their own win rate, in both directions.
 //
@@ -431,7 +435,13 @@ const teamSpreadLimit = 40
 // failing the whole dashboard over it would trade a chart for everything
 // else on the page.
 func teamBias(ctx context.Context, deps MiniAppDeps, userID common.UserID, selected scope) []biasDTO {
-	rows, err := deps.Stats.UserTeamBias(ctx, userID, biasReadLimit)
+	var rows []scoring.TeamBias
+	var err error
+	if repo, ok := deps.Stats.(scopedTeamBiasReader); ok {
+		rows, err = repo.ScopedUserTeamBias(ctx, userID, selected.Game, selected.ChatID, biasReadLimit)
+	} else if selected.ChatID == nil {
+		rows, err = deps.Stats.UserTeamBias(ctx, userID, biasReadLimit)
+	}
 	if err != nil {
 		if deps.Log != nil {
 			deps.Log.Warn("team bias unavailable", "error", err)
