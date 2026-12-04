@@ -475,6 +475,7 @@ type RetentionRepository interface {
 	// is a partition's UTC calendar date; Drop is a no-op if the partition
 	// is missing or still holds rows.
 	EnsureOutboxPartition(ctx context.Context, day time.Time) error
+	ListOutboxPartitionDaysBefore(ctx context.Context, cutoff time.Time) ([]time.Time, error)
 	DropOutboxPartitionIfEmpty(ctx context.Context, day time.Time) (bool, error)
 }
 

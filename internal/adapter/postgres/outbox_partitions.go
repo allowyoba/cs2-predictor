@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -70,6 +71,34 @@ func (r *RetentionRepository) EnsureOutboxPartition(ctx context.Context, day tim
 		_, err := tx.Exec(ctx, `INSERT INTO `+ident+` SELECT * FROM outbox_partition_rows`)
 		return err
 	})
+}
+
+// ListOutboxPartitionDaysBefore lists attached daily partitions in date order.
+func (r *RetentionRepository) ListOutboxPartitionDaysBefore(ctx context.Context, cutoff time.Time) ([]time.Time, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid
+		WHERE i.inhparent='outbox_event'::regclass ORDER BY c.relname`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var days []time.Time
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		date, ok := strings.CutPrefix(name, "outbox_event_")
+		if !ok {
+			continue
+		}
+		day, err := time.Parse("20060102", date)
+		if err == nil && day.Before(cutoff) {
+			days = append(days, day)
+		}
+	}
+	return days, rows.Err()
 }
 
 // DropOutboxPartitionIfEmpty drops the day's partition only if it holds no

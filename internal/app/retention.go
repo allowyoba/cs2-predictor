@@ -135,11 +135,6 @@ func (s *RetentionSweep) sweep(ctx context.Context) {
 // outboxPartitionLookahead: days ahead of today to keep pre-created.
 const outboxPartitionLookahead = 2
 
-// outboxPartitionBacklogScanDays bounds how far back to look for droppable
-// partitions each sweep — generous since checks are cheap and this also
-// catches up after the sweep was disabled or down for a while.
-const outboxPartitionBacklogScanDays = 60
-
 // maintainOutboxPartitions keeps outbox_event's daily partitions (migration
 // 0031) ahead of writes and drops old empty ones, one day past
 // PublishedOutboxTTL as margin for the deletes above to empty them first. A
@@ -159,7 +154,12 @@ func (s *RetentionSweep) maintainOutboxPartitions(ctx context.Context, now time.
 	}
 
 	cutoff := today.Add(-s.PublishedOutboxTTL - 24*time.Hour)
-	for day := cutoff.AddDate(0, 0, -outboxPartitionBacklogScanDays); day.Before(cutoff); day = day.AddDate(0, 0, 1) {
+	days, err := s.Store.ListOutboxPartitionDaysBefore(ctx, cutoff)
+	if err != nil {
+		s.Log.Warn("failed to list old outbox partitions", "error", err)
+		return
+	}
+	for _, day := range days {
 		dropped, err := s.Store.DropOutboxPartitionIfEmpty(ctx, day)
 		if err != nil {
 			s.Log.Warn("failed to drop outbox partition", "date", day.Format(time.DateOnly), "error", err)
