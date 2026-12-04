@@ -2,6 +2,7 @@ package pandascore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -76,5 +77,30 @@ func TestObserveQuotaHonorsZeroAndExpiredRetryAfter(t *testing.T) {
 		if err := provider.observeQuota(context.Background(), "test", resp); err != nil || !budget.until.Equal(tc.want) {
 			t.Fatalf("Retry-After %q: until=%v, want %v, error=%v", tc.header, budget.until, tc.want, err)
 		}
+	}
+}
+
+func TestPandaScoreReportsQuotaAndRejectsOversizedResponses(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/matches/42" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		chunk := strings.Repeat("x", 1<<20)
+		for range 17 {
+			if _, err := fmt.Fprint(w, chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	config := DefaultConfig()
+	config.BaseURL, config.Token = server.URL, "test-token"
+	provider := NewProvider(config, server.Client())
+	if _, err := provider.MatchForDeadline(context.Background(), competition.GameCS2, "42"); !errors.Is(err, ErrRequestBudget) {
+		t.Fatalf("provider quota result: %v", err)
+	}
+	if _, err := provider.MatchForDeadline(context.Background(), competition.GameCS2, "43"); err == nil || !strings.Contains(err.Error(), "response exceeded") {
+		t.Fatalf("oversized response result: %v", err)
 	}
 }
