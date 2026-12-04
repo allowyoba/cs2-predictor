@@ -132,6 +132,34 @@ func (r *ScoringRepository) UserChatStatsForPeriod(ctx context.Context, userID c
 	return out, rows.Err()
 }
 
+func (r *ScoringRepository) UserPredictionChats(ctx context.Context, userID common.UserID) ([]scoring.UserChatStanding, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT c.id, c.title, COUNT(*) FILTER (WHERE m.status='FINISHED')
+		FROM prediction_vote v
+		JOIN match_poll p ON p.id=v.poll_id
+		JOIN telegram_chat c ON c.id=p.chat_id
+		JOIN esport_match m ON m.id=p.match_id
+		WHERE v.user_id=$1 AND (
+			m.status='FINISHED' OR
+			(c.active AND p.status<>'CANCELLED' AND m.status NOT IN ('CANCELLED','FORFEIT'))
+		)
+		GROUP BY c.id, c.title
+		ORDER BY MAX(COALESCE(m.actual_started_at,m.scheduled_at)) DESC NULLS LAST, c.title, c.id`, userID.Value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []scoring.UserChatStanding
+	for rows.Next() {
+		var row scoring.UserChatStanding
+		if err := rows.Scan(&row.ChatID.Value, &row.ChatTitle, &row.Predictions); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
 // UserPredictions returns one person's most recent settled predictions
 // across every chat, newest first, as vote-level rows: which team they
 // backed and whether they were right. Everything derived from them

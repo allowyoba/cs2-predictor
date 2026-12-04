@@ -1878,7 +1878,7 @@
   }
 
   function renderChatRail(chats) {
- annualChats=chats.filter((chat)=>Number(chat.id)<0);
+    annualChats = chats.filter((chat) => Number(chat.id) < 0 && chat.predictions > 0);
     const rail = document.querySelector('#chatRail');
     const row = document.querySelector('#chatRailRow');
     if (!rail || !row) return;
