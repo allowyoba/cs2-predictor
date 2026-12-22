@@ -73,10 +73,10 @@ func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matc
 	if err != nil || !on {
 		return nil, err != nil, err
 	}
-	caption := plainCardText(stringValue(payload["text"]))
-	// Rich messages carry the full table outside the media caption.
-	if utf8.RuneCountInString(caption) > 1000 && ctx.Value(richKey{}) == nil {
-		return nil, false, nil
+	// Long lists and their image fit in one rich message without trimming the text.
+	longCaption := ctx.Value(richKey{}) == nil && utf8.RuneCountInString(plainCardText(stringValue(payload["text"]))) > 1000
+	if longCaption {
+		ctx = richContext(ctx, []any{richParagraph(stringValue(payload["text"]))})
 	}
 	motion := common.ChatNotificationEnabled(prefs, common.ChatWidgetMotion)
 	renderCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -89,6 +89,20 @@ func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matc
 		m.Log.WarnContext(ctx, "card render unavailable, using text", "error", err)
 		return nil, false, nil
 	}
+	raw, handled, err := m.sendRendered(ctx, scene, media, payload)
+	if longCaption && richMethodUnavailable(err) {
+		return nil, false, nil
+	}
+	return raw, handled, err
+}
+
+func richMethodUnavailable(err error) bool {
+	var api *APIError
+	return errors.As(err, &api) && api.Method == "sendRichMessage" &&
+		(api.ErrorCode == 404 || api.ErrorCode == 400 && api.isDescriptionContains("method not found", "rich messages are not supported"))
+}
+
+func (m *CardManager) sendRendered(ctx context.Context, scene matchcard.Scene, media matchcard.Media, payload map[string]any) (json.RawMessage, bool, error) {
 	raw, handled, err := m.sendMedia(ctx, media, stringValue(payload["text"]), payload)
 	if err != nil || handled || media.MIME != "image/gif" {
 		return raw, handled, err
