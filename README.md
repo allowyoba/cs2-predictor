@@ -362,6 +362,11 @@ set.
   `result_delivery_p95_seconds_24h` measures first settlements from observed score to Telegram receipt,
   including quiet-hour delays. Check `result_delivery_samples_24h` for the number of retained deliveries.
   Corrections and messages without a receipt are excluded. The alert needs at least 20 samples.
+- Once a minute an independent sweep checks upcoming matches in the next 30 minutes and polls waiting
+  for odds. It rechecks active subscriptions, game, teams, topic and schedule, then retries eligible
+  drafts through the normal delivery lock. A retry uses the current points mode until first publication.
+  Monitor `poll_publication_missing_10m` for missing polls and compare `poll_published_late_24h` with
+  `poll_published_24h` for confirmed sends. The latter exclude cancellations and legacy unknown timestamps.
 - `GET /version` — version/commit/build time, injected via `-ldflags` at build time (`dev`/`unknown` on a bare
   `go run`).
 - Docker's `HEALTHCHECK` polls `/healthz/live`; production waits on `/healthz/ready` (needs migrations to have run

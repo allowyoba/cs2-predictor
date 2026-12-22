@@ -90,12 +90,6 @@ type OddsNotice struct {
 	ChatID int64  `json:"chatId"`
 }
 
-type OddsPublication struct {
-	MatchID common.MatchID
-	ChatID  common.ChatID
-	TopicID *int64
-}
-
 func OddsPollMatches(p Poll, m *competition.Match, now time.Time) bool {
 	if m == nil || !m.ParticipantsKnown() || m.ScheduledAt == nil {
 		return false

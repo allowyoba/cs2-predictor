@@ -52,7 +52,7 @@ func (s *Service) Ensure(ctx context.Context, match competition.Match, chatID co
 	// Delivered polls need neither a delivery lock nor publication checks.
 	if existing, err := s.repo.FindByMatchAndChat(ctx, match.ID, chatID); err != nil {
 		return Poll{}, false, err
-	} else if existing != nil && (existing.TelegramPollID != nil || existing.Status != PollOpen) {
+	} else if existing != nil && (existing.TelegramPollID != nil || existing.TelegramMessageID != nil || existing.Status != PollOpen) {
 		return *existing, false, nil
 	}
 	if s.DeliveryLock == nil {
@@ -88,13 +88,10 @@ func (s *Service) ensureAllowed(ctx context.Context, match competition.Match, ch
 	if existing, err := s.repo.FindByMatchAndChat(ctx, match.ID, chatID); err != nil {
 		return Poll{}, false, err
 	} else if existing != nil {
-		if existing.TelegramPollID != nil || existing.Status != PollOpen {
+		if existing.TelegramPollID != nil || existing.TelegramMessageID != nil || existing.Status != PollOpen {
 			return *existing, false, nil
 		}
-		if !retryMatches(*existing, match) {
-			return Poll{}, false, fmt.Errorf("unsent poll participants or format changed")
-		}
-		delivered, err := s.send(ctx, *existing)
+		delivered, err := s.send(ctx, *existing, &match, topicID)
 		return delivered, err == nil, err
 	}
 
@@ -143,13 +140,21 @@ func (s *Service) ensureAllowed(ctx context.Context, match competition.Match, ch
 		return Poll{}, false, err
 	}
 
-	delivered, err := s.send(ctx, stored)
+	delivered, err := s.send(ctx, stored, nil, topicID)
 	return delivered, err == nil, err
 }
 
-func (s *Service) send(ctx context.Context, stored Poll) (delivered Poll, err error) {
+func (s *Service) send(ctx context.Context, stored Poll, retry *competition.Match, topicID *int64) (delivered Poll, err error) {
 	err = s.withCurrentPoll(ctx, stored.ID, func(ctx context.Context, poll Poll) error {
-		if poll.Status != PollOpen || poll.TelegramPollID != nil || !s.clock.Now().Before(poll.ClosesAt) {
+		if poll.Status != PollOpen || poll.TelegramPollID != nil || poll.TelegramMessageID != nil {
+			return errors.New("poll is no longer available for publication")
+		}
+		if retry != nil {
+			if err := s.refreshDraft(ctx, &poll, *retry, topicID); err != nil {
+				return err
+			}
+		}
+		if !s.clock.Now().Before(poll.ClosesAt) {
 			return errors.New("poll is no longer available for publication")
 		}
 		allowed, err := s.matchAllowsVoting(ctx, poll, s.clock.Now())
@@ -178,6 +183,24 @@ func (s *Service) send(ctx context.Context, stored Poll) (delivered Poll, err er
 		return nil
 	})
 	return delivered, err
+}
+
+func (s *Service) refreshDraft(ctx context.Context, poll *Poll, match competition.Match, topic *int64) error {
+	if !retryMatches(*poll, match) || match.ScheduledAt == nil {
+		return errors.New("poll draft no longer matches fixture")
+	}
+	if repo, ok := s.repo.(interface {
+		RefreshPollDraft(context.Context, common.PollID, time.Time, *int64) (competition.PointsMode, error)
+	}); ok {
+		mode, err := repo.RefreshPollDraft(ctx, poll.ID, *match.ScheduledAt, topic)
+		if err != nil {
+			return err
+		}
+		poll.PointsMode = mode
+	}
+	poll.ClosesAt = *match.ScheduledAt
+	poll.TopicID = topic
+	return nil
 }
 
 type pollStateRepository interface {
