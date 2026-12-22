@@ -136,6 +136,30 @@ func (s *EventEveScheduler) dispatchChat(ctx context.Context, settings chat.Sett
 	return nil
 }
 
+func (s *EventEveScheduler) notifySubscriber(ctx context.Context, chatID common.ChatID, eventID common.EventID) (bool, error) {
+	if s.lead() < 0 {
+		return false, nil
+	}
+	wanted, err := (NotifyGate{Switches: s.Switches}).ChatWants(ctx, chatID, common.ChatNotifyEventEve)
+	if err != nil || !wanted {
+		return false, err
+	}
+	subs, err := s.Subscriptions.Subscriptions(ctx, chatID)
+	if err != nil {
+		return false, err
+	}
+	for _, sub := range subs {
+		if sub.EventID == eventID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func sortOpeningMatches(upcoming []competition.Match) {
+	sort.SliceStable(upcoming, func(i, j int) bool { return upcoming[i].ScheduledAt.Before(*upcoming[j].ScheduledAt) })
+}
+
 // notifyIfDue posts the nudge for one event once its first match is inside
 // the lead window. Claimed/Claim are the same cheap-check-then-atomic-claim
 // pair the digests use: the pre-check skips the payload work for a
@@ -145,7 +169,7 @@ func (s *EventEveScheduler) notifyIfDue(ctx context.Context, settings chat.Setti
 	if len(upcoming) == 0 {
 		return nil
 	}
-	sort.Slice(upcoming, func(i, j int) bool { return upcoming[i].ScheduledAt.Before(*upcoming[j].ScheduledAt) })
+	sortOpeningMatches(upcoming)
 	untilFirst := upcoming[0].ScheduledAt.Sub(now)
 	if untilFirst > s.lead() || untilFirst < EventEveMinLead {
 		return nil // too far out, or so close that "tomorrow" is untrue
