@@ -44,6 +44,7 @@ var (
 )
 
 func main() {
+	installLogger(os.Stdout, slog.LevelInfo)
 	if err := run(); err != nil {
 		slog.Error("fatal startup error", "error", err)
 		os.Exit(1)
@@ -57,8 +58,7 @@ func run() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: parseLogLevel(cfg.LogLevel)}))
-	slog.SetDefault(log)
+	log := installLogger(os.Stdout, parseLogLevel(cfg.LogLevel))
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
