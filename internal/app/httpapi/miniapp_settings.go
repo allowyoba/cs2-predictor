@@ -84,6 +84,7 @@ type chatSettingsDTO struct {
 	QuietFrom             int                    `json:"quiet_from"`
 	QuietTo               int                    `json:"quiet_to"`
 	PointsMode            competition.PointsMode `json:"points_mode"`
+	NotificationMode      chat.NotificationMode  `json:"notification_mode"`
 	EventTableMode        chat.EventTableMode    `json:"event_table_mode"`
 	ExactTiebreak         bool                   `json:"exact_tiebreak"`
 	QuietSilent           bool                   `json:"quiet_silent"`
@@ -225,6 +226,7 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 		CanManage:             true,
 		ResultLeaderboardSize: settings.ResultLeaderboardSize,
 		PointsMode:            settings.PointsMode,
+		NotificationMode:      settings.NotificationMode,
 		EventTableMode:        settings.EventTableMode,
 		ExactTiebreak:         settings.ExactTiebreak, QuietSilent: settings.QuietSilent,
 		ResultPlainText:       settings.ResultPlainText,
@@ -453,6 +455,7 @@ type chatPatch struct {
 	QuietFrom                 *int                    `json:"quiet_from"`
 	QuietTo                   *int                    `json:"quiet_to"`
 	PointsMode                *competition.PointsMode `json:"points_mode"`
+	NotificationMode          *chat.NotificationMode  `json:"notification_mode"`
 	EventTableMode            *chat.EventTableMode    `json:"event_table_mode"`
 	ExactTiebreak             *bool                   `json:"exact_tiebreak"`
 	QuietSilent               *bool                   `json:"quiet_silent"`
@@ -594,6 +597,9 @@ func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switc
 
 //nolint:gocyclo // a patch of N independent optional fields is N independent branches; splitting it would only move the same count into helpers that each read worse
 func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, settings chat.Settings, patch chatPatch) error {
+	if patch.NotificationMode != nil && !patch.NotificationMode.Valid() {
+		return errInvalidSetting
+	}
 	if patch.EventTableMode != nil && !patch.EventTableMode.Valid() {
 		return errInvalidSetting
 	}
@@ -654,6 +660,9 @@ func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.
 	}
 
 	changed := false
+	if patch.NotificationMode != nil {
+		settings.NotificationMode, changed = *patch.NotificationMode, true
+	}
 	if patch.EventTableMode != nil {
 		settings.EventTableMode, changed = *patch.EventTableMode, true
 	}

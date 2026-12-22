@@ -2786,6 +2786,9 @@
     const scoring = settingSelect(card, 'scoring-mode-' + chat.id, 'ui.scoring_mode', chat.points_mode || 'current', {
       current: 'ui.scoring_mode_current', distance: 'ui.scoring_mode_distance', exact: 'ui.scoring_mode_exact', series: 'ui.scoring_mode_series',
     }, (value) => patch({ points_mode: value }));
+    const notificationMode = settingSelect(card, 'notification-mode-' + chat.id, 'ui.notification_mode', String(chat.notification_mode ?? 0), {
+      0: 'ui.notification_mode_0', 1: 'ui.notification_mode_1', 2: 'ui.notification_mode_2', 3: 'ui.notification_mode_3',
+    }, (value) => patch({ notification_mode: Number(value) }));
     const eventTable = settingSelect(card, 'event-table-' + chat.id, 'ui.event_table', String(chat.event_table_mode ?? 0), {
       0: 'ui.event_table_0', 1: 'ui.event_table_1', 2: 'ui.event_table_2', 3: 'ui.event_table_3',
     }, (value) => patch({ event_table_mode: Number(value) }));
@@ -2835,7 +2838,7 @@
       settingsSection(t('ui.odds_section'), oddsControls, chat.id + ':odds', false),
       categorySection('ai'),
       settingsSection(t('ui.notification_settings'), [presets,
-        categorySection('matches', [resultFormat, matchUpdates, aiRanked, leaderboard]), categorySection('tournaments', [eventTable]), categorySection('standings', [yearPreview]),
+        categorySection('matches', [notificationMode, el('p', 'field-hint', t('ui.notification_mode_help')), resultFormat, matchUpdates, aiRanked, leaderboard]), categorySection('tournaments', [eventTable]), categorySection('standings', [yearPreview]),
         settingsSection(t('ui.quiet_hours'), [quietSetting(chat, patch), quietSilent, el('p', 'field-hint', t('ui.quiet_scope_hint'))], chat.id + ':notify:quiet', false)], chat.id + ':notify', false),
       categorySection('appearance'),
       categorySection('experimental'),

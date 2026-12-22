@@ -95,15 +95,16 @@ func TestEventTableRequiresManagerAndIgnoresRepeatedChoice(t *testing.T) {
 		if manager {
 			h.Authorization = chat.NewAuthorizationService(h.Chats, fakeMembership{role: chat.RoleAdministrator})
 		}
-		data := "settings:event_table:2"
-		cb := &CallbackQuery{ID: "test", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: id.Value, Type: "group"}}, Data: &data}
-		for range 2 {
-			if err := h.handleCallback(ctx, cb); err != nil {
-				t.Fatal(err)
+		for _, data := range []string{"settings:event_table:2", "settings:notification_mode:1"} {
+			cb := &CallbackQuery{ID: "test", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: id.Value, Type: "group"}}, Data: &data}
+			for range 2 {
+				if err := h.handleCallback(ctx, cb); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		got, err := chats.Find(ctx, id)
-		if err != nil || got == nil || (got.EventTableMode == chat.EventTableTopFive) != manager || got.ResultLeaderboardSize != 15 {
+		if err != nil || got == nil || (got.EventTableMode == chat.EventTableTopFive) != manager || got.ResultLeaderboardSize != 15 || (got.NotificationMode == chat.NotifyDetailed) != manager {
 			t.Fatal("unexpected permission or settings change")
 		}
 	}
