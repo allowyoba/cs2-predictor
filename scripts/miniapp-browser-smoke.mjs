@@ -19,6 +19,10 @@ try {
   let firstLoad = true;
   let showOpenPolls = true;
   let playoffDeadline;
+  let finalPosts = 0;
+  let savedFinal;
+  let finalClosed = false;
+  const finalTeams = [{ id: 'a', name: 'Alpha Academy' }, { id: 'b', name: 'Beta Challengers' }, { id: 'c', name: 'Gamma Esports' }];
   let changedSettings = 0;
   let locale = 'EN';
   let failedHistory = false;
@@ -235,11 +239,28 @@ try {
       return route.fulfill({contentType:'text/calendar', body:'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'});
     }
     if (routePath.endsWith('/schedule')) return route.fulfill({json:{truncated:true,entries:[{game:'CS2',event:'Cup',first_team:'Alpha',second_team:'Beta',starts_at:'2026-12-04T20:00:00Z'}]}});
+    if (routePath.endsWith('/playoffs/pick')) {
+      assert.equal(route.request().method(), 'POST');
+      assert.equal(url.searchParams.get('event'), 'summer');
+      finalPosts++;
+      const data = route.request().postDataJSON();
+      if (finalPosts === 1) {
+        assert.deepEqual(data, { winner: 'a', other: 'b', key: 'preview' });
+        savedFinal = { winner: finalTeams[0], other: finalTeams[1] };
+        return route.fulfill({ json: { saved: true } });
+      }
+      assert.deepEqual(data, { winner: 'c', other: 'b', key: 'revised' });
+      finalClosed = true;
+      return route.fulfill({ status: 409 });
+    }
     if (routePath.endsWith('/playoffs')) {
       const events = [{ id: 'cup', name: 'Spring Cup', game: 'CS2' }, { id: 'summer', name: 'Summer Cup', game: 'CS2' }];
       const selected = url.searchParams.get('event') || 'cup';
       const poll = { poll_url: 'https://t.me/c/1123456789/17/42', closes_at: new Date(playoffDeadline || Date.now() + 3600000).toISOString() };
-      return route.fulfill({ json: { events, selected, entries: selected === 'summer' ? [] : [
+      const final = selected !== 'summer' ? undefined : finalClosed
+        ? { closed: true, saved: savedFinal, actual: { winner: finalTeams[1], other: finalTeams[0] }, grade: { champion: false, finalists: 2 } }
+        : { closed: false, candidates: finalTeams, closes_at: poll.closes_at, key: savedFinal ? 'revised' : 'preview', saved: savedFinal };
+      return route.fulfill({ json: { events, selected, final, entries: selected === 'summer' ? [] : [
         { ...poll, closes_at: new Date(Date.now() - 1000).toISOString(), round: 'semifinal', slot: 1, series: 'BO3',
           stage: 'Playoffs', event: 'Cup', first_team: 'Alpha', second_team: 'Beta', predicted: '2:0', actual: '2:0', points: 2, corrected: true },
         { ...poll, round: 'grand_final', series: 'BO5', stage: 'Playoffs', event: 'Cup', first_team: 'Alpha', second_team: 'Gamma', predicted: '3:1' },
@@ -407,29 +428,51 @@ try {
   await page.locator('#appBack').click();
   await page.locator('[data-go="playoffs"]').click();
   const bracket = page.locator('#playoffRounds');
-  await bracket.locator('h3').getByText('Semifinal').waitFor();
+  await bracket.locator('.bracket-heading').getByText('Semifinal').waitFor();
   assert.equal(await bracket.getByRole('link').count(), 0);
   assert.equal(await bracket.locator('.bracket-winner').textContent(), '✓ 2');
   await bracket.getByRole('button', { name: 'Grand final' }).click();
-  assert.equal(await bracket.locator('h3').count(), 1);
+  assert.equal(await bracket.locator('.bracket-heading').count(), 1);
   await simulateResume();
-  await bracket.locator('h3').getByText('Grand final').waitFor();
-  assert.equal(await bracket.locator('h3').count(), 1);
-  await bracket.locator('select').selectOption('summer');
+  await bracket.locator('.bracket-heading').getByText('Grand final').waitFor();
+  assert.equal(await bracket.locator('.bracket-heading').count(), 1);
+  await bracket.locator(':scope > select').selectOption('summer');
   await bracket.getByText('Summer Cup', { exact: true }).waitFor();
   assert.equal(await bracket.locator('.bracket-match').count(), 0);
+  const finals = bracket.locator('.final-panel');
+  const winner = finals.getByLabel('Champion');
+  const runner = finals.getByLabel('Other finalist');
+  const saveFinal = finals.getByRole('button', { name: 'Save prediction' });
+  assert.equal(await saveFinal.isDisabled(), true);
+  await winner.selectOption('a');
+  assert.equal(await runner.locator('option[value="a"]').isDisabled(), true);
+  await runner.selectOption('b');
+  await saveFinal.click();
+  await finals.getByText('Prediction saved').waitFor();
+  assert.equal(finalPosts, 1);
+  await simulateResume();
+  await finals.getByText('Edit final prediction').click();
+  assert.equal(finalPosts, 1);
+  assert.equal(await winner.inputValue(), 'a');
+  assert.equal(await saveFinal.isDisabled(), true);
+  await winner.selectOption('c');
+  await saveFinal.click();
+  await finals.getByText('Something changed.', { exact: false }).waitFor();
+  await finals.getByText('Missed champion · Finalists · 2 of 2').waitFor();
+  assert.equal(await finals.locator('select').count(), 0);
+  assert.equal(finalPosts, 2);
   await chatScope.getByRole('button', { name: 'Other Chat' }).click();
   const pickLink = bracket.getByRole('link', { name: 'Change pick' });
   await pickLink.waitFor();
   assert.equal(await bracket.getByRole('link').count(), 1);
   assert.equal(await pickLink.getAttribute('href'), 'https://t.me/c/1123456789/17/42');
-  await bracket.locator('select').selectOption('summer');
+  await bracket.locator(':scope > select').selectOption('summer');
   await bracket.getByText('Summer Cup', { exact: true }).waitFor();
   playoffDeadline = Date.now() + 1200;
-  await bracket.locator('select').selectOption('cup');
+  await bracket.locator(':scope > select').selectOption('cup');
   await pickLink.waitFor();
   await pickLink.waitFor({ state: 'detached' });
-  await bracket.locator('h3').getByText('Grand final').waitFor();
+  await bracket.locator('.bracket-heading').getByText('Grand final').waitFor();
   assert.equal(await bracket.getByRole('link').count(), 0);
   await chatScope.getByRole('button', { name: 'All chats' }).click();
   await page.locator('[data-target="results"]').click();

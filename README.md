@@ -381,6 +381,13 @@ In a group, **Vote** and **Change pick** open the original Telegram poll until i
 The combined view shows your latest pick per match and never links to a group's poll.
 Scores, zero-point picks and corrections appear once settled.
 
+Pick the champion and the other finalist from confirmed playoff teams before
+the first playoff match. The same private pair is used across chats. A saved
+deadline can move earlier but cannot be extended. If a corrected start precedes
+your pick, the app keeps it and excludes it from grading. A single completed,
+decisive final determines the winner and how many finalists you got right.
+Corrections update this personal result. No points are added to group standings.
+
 Operators can run `bot backfill-playoffs` to preview missing round labels for up to
 2,000 matches in completed tournaments. Add `--apply` to fill verified empty slots.
 Both modes use the ordinary provider request budget. Neither changes results, votes or points.

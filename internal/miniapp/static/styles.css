@@ -495,3 +495,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .bracket-meta,.bracket-summary{font-size:.81rem;line-height:1.45;overflow-wrap:anywhere;color:var(--text-2);margin:0}
 .bracket-summary{border-top:1px solid var(--border);padding-top:8px}
 .bracket-match .stream-link{min-height:var(--control-height);justify-self:stretch;justify-content:center}
+.final-panel,.final-form,.final-label{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;overflow-wrap:anywhere}
+.final-panel{padding:14px;border:1px solid rgba(var(--accent-rgb),.35);border-radius:var(--radius-card);background:var(--surface)}
+.final-heading{margin:0;font-size:1.04rem}
+.final-entry{display:flex;align-items:center;gap:10px;line-height:1.35}
+.final-entry strong{display:block;font-size:.95rem}
+.final-entry>div{min-width:0}
+.final-label{gap:5px;font-size:.88rem;color:var(--text-2)}
+.final-label select{font-size:.96rem}
+.final-until,.final-verdict,.final-notice{margin:0;font-size:.88rem;line-height:1.4;color:var(--accent)}
+.final-edit summary{cursor:pointer;color:var(--accent);padding-block:12px;min-height:var(--control-height);font-weight:600}
+.final-form .primary-button{margin-top:0;font-size:.95rem;padding:10px 12px}
+.final-form .primary-button:disabled{background:var(--surface-3);color:var(--text-2);cursor:default}
+.final-panel .progress-info{margin:0}
+.bracket-side .team-logo.missing{color:var(--text-2);background:var(--surface-3);font-weight:750}
