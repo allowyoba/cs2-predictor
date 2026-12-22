@@ -17,9 +17,15 @@ type surveyCapture struct {
 	common.Outbox
 	settingsSurveyStore
 	results    []common.SurveyClosure
+	observed   int
 	incomplete int
 	sent       bool
 	summaryID  int64
+}
+
+func (c *surveyCapture) RecordOpenSurvey(context.Context, string) error {
+	c.observed++
+	return nil
 }
 
 func (c *surveyCapture) RecordIncompleteSurvey(_ context.Context, _ string) error {
@@ -124,6 +130,7 @@ func TestSurveyReplyAndReplay(t *testing.T) {
 
 func TestSurveyClosureRejectsIncompleteTotals(t *testing.T) {
 	for _, raw := range []string{
+		strings.Replace(closedSurveySample, `"is_anonymous":true`, `"is_anonymous":false`, 1),
 		strings.Replace(closedSurveySample, `"is_closed":true`, `"is_closed":false`, 1),
 		strings.Replace(closedSurveySample, `"voter_count":3`, `"voter_count":0`, 1),
 		strings.Replace(closedSurveySample, `"voter_count":2`, `"voter_count":null`, 1),
@@ -163,7 +170,7 @@ func TestIncompleteClosureDoesNotPreventLaterTelegramResult(t *testing.T) {
 			t.Fatal("accepted open or incomplete poll")
 		}
 	}
-	if store.incomplete != 1 || len(store.results) != 1 {
+	if store.observed != 1 || store.incomplete != 1 || len(store.results) != 1 {
 		t.Fatal("incorrect survey recovery")
 	}
 }

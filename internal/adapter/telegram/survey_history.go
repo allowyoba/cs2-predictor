@@ -64,6 +64,8 @@ func (h *UpdateHandler) surveyReport(item common.SurveyReport, s chat.Settings, 
 	title := bold(fmt.Sprintf("%d. %s", no, escapeHTML(truncate(item.Question, 300))))
 	if !item.Completed {
 		switch item.ClosureIssue {
+		case "mode":
+			return title + "\n" + h.Texts.Get("setup.reject_mode", s.Locale)
 		case "options":
 			return title + "\n" + h.Texts.Get("setup.reject_options", s.Locale)
 		case "totals":
@@ -78,6 +80,8 @@ func (h *UpdateHandler) surveyReport(item common.SurveyReport, s chat.Settings, 
 			return title + "\n" + h.Texts.Get("setup.open_until", s.Locale, nativeTime(deadline, deadline.Format("02.01 15:04 MST")))
 		case now.Before(deadline.Add(5 * time.Minute)):
 			return title + "\n" + h.Texts.Get("setup.waiting", s.Locale)
+		case item.OpenUpdateSeen:
+			return title + "\n" + h.Texts.Get("setup.open_only", s.Locale)
 		default:
 			return title + "\n" + h.Texts.Get("survey.reply_required", s.Locale)
 		}
