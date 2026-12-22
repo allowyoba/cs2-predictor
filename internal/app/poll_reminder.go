@@ -159,13 +159,20 @@ func (s *PollReminderScheduler) remind(ctx context.Context, poll prediction.Remi
 		}
 		payloads = append(payloads, string(payload))
 	}
-	if batch, ok := s.Outbox.(interface {
+	return enqueuePollMessages(ctx, s.Outbox, poll.ID, "telegram.poll-reminder", payloads)
+}
+
+func enqueuePollMessages(ctx context.Context, outbox common.Outbox, pollID common.PollID, kind string, payloads []string) error {
+	if len(payloads) == 0 {
+		return nil
+	}
+	if batch, ok := outbox.(interface {
 		EnqueueBatch(context.Context, string, string, string, []string) error
 	}); ok {
-		return batch.EnqueueBatch(ctx, "MATCH_POLL", poll.ID.Value.String(), "telegram.poll-reminder", payloads)
+		return batch.EnqueueBatch(ctx, "MATCH_POLL", pollID.Value.String(), kind, payloads)
 	}
 	for _, payload := range payloads {
-		if _, err := s.Outbox.Enqueue(ctx, "MATCH_POLL", poll.ID.Value.String(), "telegram.poll-reminder", payload); err != nil {
+		if _, err := outbox.Enqueue(ctx, "MATCH_POLL", pollID.Value.String(), kind, payload); err != nil {
 			return err
 		}
 	}

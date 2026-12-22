@@ -70,12 +70,24 @@ func TestRepairPublicationRechecksAudienceAndFreezesSuccessfulAttempt(t *testing
 		t.Fatal("released before cutoff")
 	}
 	dst := due(1)[0]
+	checkDestination := func(topic *int64, want bool) {
+		t.Helper()
+		ok, err := catalog.AutomaticPublicationCurrent(ctx, m, id, topic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok != want {
+			t.Fatal("cached publication destination stale")
+		}
+	}
+	checkDestination(dst.TopicID, true)
 	if err := subs.Unsubscribe(ctx, id, m.EventID); err != nil {
 		t.Fatal(err)
 	}
 	if valid, err := catalog.PublicationCurrent(ctx, now, start, m, dst); err != nil || valid {
 		t.Fatal("stale subscription allowed")
 	}
+	checkDestination(dst.TopicID, false)
 	subscribe()
 	if err := chats.SaveEventTopic(ctx, chat.EventTopic{ChatID: id, EventID: m.EventID, TopicID: 6}); err != nil {
 		t.Fatal(err)
@@ -83,6 +95,8 @@ func TestRepairPublicationRechecksAudienceAndFreezesSuccessfulAttempt(t *testing
 	if valid, err := catalog.PublicationCurrent(ctx, now, start, m, dst); err != nil || valid {
 		t.Fatal("stale topic allowed")
 	}
+	checkDestination(dst.TopicID, false)
+	checkDestination(due(1)[0].TopicID, true)
 	gateway := &publicationGateway{}
 	lock := pg.NewClusterLock(pool)
 	service := prediction.NewService(polls, gateway, clock)

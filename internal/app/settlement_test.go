@@ -20,8 +20,9 @@ import (
 func identityTx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
 
 type fakePredictionsForSettlement struct {
-	polls map[common.PollID]prediction.Poll
-	votes map[common.PollID][]prediction.Vote
+	voteReads int
+	polls     map[common.PollID]prediction.Poll
+	votes     map[common.PollID][]prediction.Vote
 }
 
 func (f *fakePredictionsForSettlement) FindPoll(_ context.Context, id common.PollID) (*prediction.Poll, error) {
@@ -59,6 +60,7 @@ func (f *fakePredictionsForSettlement) OpenPollIDsDue(context.Context, time.Time
 	return nil, nil
 }
 func (f *fakePredictionsForSettlement) Votes(_ context.Context, pollID common.PollID) ([]prediction.Vote, error) {
+	f.voteReads++
 	return f.votes[pollID], nil
 }
 func (f *fakePredictionsForSettlement) SaveVote(context.Context, prediction.Vote) error { return nil }
@@ -119,6 +121,7 @@ func (f *fakeSettlementRepo) MarkSettled(_ context.Context, pollID common.PollID
 }
 
 type fakeSettlementOutbox struct {
+	batches  int
 	enqueued []string // event types
 	payloads []string // parallel to enqueued
 }
@@ -127,6 +130,16 @@ func (f *fakeSettlementOutbox) Enqueue(_ context.Context, _, _, eventType, paylo
 	f.enqueued = append(f.enqueued, eventType)
 	f.payloads = append(f.payloads, payload)
 	return uuid.New(), nil
+}
+
+func (f *fakeSettlementOutbox) EnqueueBatch(ctx context.Context, aggregate, id, kind string, payloads []string) error {
+	f.batches++
+	for _, payload := range payloads {
+		if _, err := f.Enqueue(ctx, aggregate, id, kind, payload); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // recaps decodes the personal result recaps out of what was enqueued.
@@ -363,6 +376,9 @@ func TestResultSettlementService_RecapsGoOnlyToPeopleWhoAskedForThem(t *testing.
 		t.Fatal(err)
 	}
 
+	if predictions.voteReads != 1 || outbox.batches != 1 {
+		t.Fatalf("reads=%d batches=%d", predictions.voteReads, outbox.batches)
+	}
 	recaps := outbox.recaps()
 	if len(recaps) != 2 {
 		t.Fatalf("enqueued %d recaps, want 2 (only the opted-in voters): %+v", len(recaps), recaps)

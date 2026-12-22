@@ -243,17 +243,7 @@ func (s *EventEveScheduler) build(ctx context.Context, settings chat.Settings, e
 }
 
 func (s *EventEveScheduler) topic(ctx context.Context, settings chat.Settings, eventID common.EventID) (*int64, error) {
-	if s.ChatSettings == nil {
-		return settings.DefaultTopicID, nil
-	}
-	topic, err := s.ChatSettings.EventTopic(ctx, settings.ChatID, eventID)
-	if err != nil {
-		return nil, err
-	}
-	if topic != nil {
-		return topic, nil
-	}
-	return settings.DefaultTopicID, nil
+	return publicationTopic(ctx, s.ChatSettings, settings, eventID)
 }
 
 // previousChampion is whoever topped this chat's most recent finished
