@@ -538,6 +538,9 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 		viewerPage = viewerIndex / leaderboardPageSize
 	}
 	filtersOpen, _ := ctx.Value(statsFiltersKey{}).(bool)
+	if order == scoring.OrderPoints && page == 0 {
+		ctx = h.leaderboardCard(ctx, settings.ChatID, settings.Locale, periodName, visible)
+	}
 	ctx = withWidget(ctx, h.Widgets, settings.ChatID, widget.View{MinPredictions: map[bool]int{true: 20, false: 0}[minSample], Kind: "leaderboard", Title: settings.Title + " · " + periodName, Locale: string(settings.Locale), Period: period, Order: map[scoring.StandingOrder]string{scoring.OrderPoints: "p", scoring.OrderAccuracy: "a", scoring.OrderMedals: "m", scoring.OrderPredictions: "n"}[order], Panels: appendOddsPanel(standingWidgetPanels(h.Texts.Get("rich.participant", settings.Locale), widgetStandings), h.Texts.Get("odds.title", settings.Locale), oddsPreview)})
 	kb := h.leaderboardKeyboard(settings, period, backData, page, totalPages, order, minSample, filtersOpen, viewerPage)
 	if policy.ShowOdds() && h.Odds != nil {

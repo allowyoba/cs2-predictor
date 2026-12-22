@@ -127,6 +127,7 @@ func sendChatMessage(ctx context.Context, client *Client, chats chat.Repository,
 }
 
 type MonthlyDigestPublisher struct {
+	Cards    *CardManager
 	Receipts common.PublishedPostStore
 	client   *Client
 	chats    chat.Repository
@@ -183,10 +184,12 @@ func (p *MonthlyDigestPublisher) Publish(ctx context.Context, message common.Out
 		blocks = append(blocks, richDetails(p.texts.Get("digest.year_progress", locale, n.Year), []any{digestTable(p.texts, locale, n.YearStandings)}))
 	}
 	blocks = appendDigestOdds(p.texts, locale, extraOdds, []string{monthName, strconv.Itoa(n.Year)}, blocks, payload)
+	ctx = withDigestCard(ctx, p.Cards, p.texts, n.ChatID, locale, monthName+" "+strconv.Itoa(n.Year), n.MonthStandings, oddsOnly)
 	return publishDigest(ctx, p.client, p.chats, p.Receipts, message, "MONTHLY", fmt.Sprintf("%04d-%02d", n.Year, n.Month), n.Revision, payload, blocks, p.texts, locale)
 }
 
 type AnnualDigestPublisher struct {
+	Cards    *CardManager
 	Receipts common.PublishedPostStore
 	client   *Client
 	chats    chat.Repository
@@ -248,6 +251,7 @@ func (p *AnnualDigestPublisher) Publish(ctx context.Context, message common.Outb
 		blocks = append(blocks, richDetails(p.texts.Get("rich.awards", locale), []any{richParagraph(highlights)}))
 	}
 	blocks = appendDigestOdds(p.texts, locale, extraOdds, []string{shortMonthName(time.December, locale), strconv.Itoa(n.Year)}, blocks, payload)
+	ctx = withDigestCard(ctx, p.Cards, p.texts, n.ChatID, locale, strconv.Itoa(n.Year), n.YearStandings, oddsOnly)
 	return publishDigest(ctx, p.client, p.chats, p.Receipts, message, "ANNUAL", fmt.Sprintf("%04d", n.Year), n.Revision, payload, blocks, p.texts, locale)
 }
 
@@ -286,6 +290,7 @@ func truncate(s string, n int) string {
 // EventFinishedPublisher publishes the "telegram.event-finished" outbox
 // event type.
 type EventFinishedPublisher struct {
+	Cards  *CardManager
 	client *Client
 	chats  chat.Repository
 	texts  *Texts
@@ -306,11 +311,7 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 	}
 	locale := resolveLocale(ctx, p.chats, common.ChatID{Value: n.ChatID})
 
-	if !n.MedalsVerified {
-		for i := range n.Standings {
-			n.Standings[i].Medal = common.EventMedalSymbol(n.Standings[i].Rank)
-		}
-	}
+	ensureEventMedals(&n)
 	oddsOnly, err := filterEventOdds(ctx, p.chats, &n)
 	if err != nil {
 		return err
@@ -352,10 +353,20 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 		msgPayload["message_thread_id"] = *n.TopicID
 	}
 
-	if visibility != chat.ResultListsOpen && settings.ResultPlainText && len(stringValue(msgPayload["text"])) <= 4096 {
+	if visibility != chat.ResultListsOpen && settings != nil && settings.ResultPlainText && len(stringValue(msgPayload["text"])) <= 4096 {
 		return sendToChat(ctx, p.client, p.chats, msgPayload)
 	}
+	ctx = p.standingsCard(ctx, n, locale, layout, oddsOnly)
 	return sendToChat(richContext(ctx, blocks), p.client, p.chats, msgPayload)
+}
+
+func ensureEventMedals(n *common.EventFinishedNotification) {
+	if n.MedalsVerified {
+		return
+	}
+	for i := range n.Standings {
+		n.Standings[i].Medal = common.EventMedalSymbol(n.Standings[i].Rank)
+	}
 }
 
 func (p *EventFinishedPublisher) eventRankings(n common.EventFinishedNotification, locale common.LocaleCode, oddsOnly, splitMajor bool, layout resultBoardLayout) (string, []any) {
@@ -1321,6 +1332,7 @@ func (p *EventEvePublisher) Publish(ctx context.Context, message common.OutboxMe
 // carries no information the leaderboard doesn't already show; the effort
 // behind it is the part worth reading.
 type MilestonePublisher struct {
+	Cards  *CardManager
 	client *Client
 	chats  chat.Repository
 	texts  *Texts
@@ -1343,6 +1355,7 @@ func (p *MilestonePublisher) Publish(ctx context.Context, message common.OutboxM
 	payload := map[string]any{
 		"chat_id": n.ChatID, "text": milestoneText(p.texts, locale, n), "parse_mode": "HTML",
 	}
+	ctx = withCard(ctx, p.Cards, common.ChatID{Value: n.ChatID}, milestoneCard(p.texts, locale, n))
 	return sendToChat(ctx, p.client, p.chats, payload)
 }
 

@@ -118,7 +118,7 @@ func (r *Renderer) Render(ctx context.Context, s Scene, motion bool) (Media, err
 		}
 		var media Media
 		if motion && r.Store != nil && (s.Kind == "match" || s.Kind == "result") {
-			media, err = r.Store.LoadOrRender(ctx, fmt.Sprintf("v2:%x", key), render)
+			media, err = r.Store.LoadOrRender(ctx, fmt.Sprintf("v3:%x", key), render)
 		} else {
 			media, err = render()
 		}
@@ -169,7 +169,7 @@ func (r *Renderer) remember(key [32]byte, media Media) {
 }
 
 func encodeScene(ctx context.Context, s Scene, motion bool) (Media, error) {
-	first, mask, err := paintScene(s, 1)
+	first, mask, err := paintScene(s)
 	if err != nil {
 		return Media{}, err
 	}
@@ -196,15 +196,7 @@ func encodeScene(ctx context.Context, s Scene, motion bool) (Media, error) {
 			return Media{}, err
 		}
 		progress := float64(i) / 23
-		var frame *image.RGBA
-		if s.Kind == "ranking" {
-			frame, _, err = paintScene(s, progress)
-			if err != nil {
-				return Media{}, err
-			}
-		} else {
-			frame = shine(first, mask, progress)
-		}
+		frame := shine(first, mask, progress)
 		pal, err := palettedFrame(frame, quantized, colors, indexes)
 		if err != nil {
 			return Media{}, err
@@ -218,7 +210,7 @@ func encodeScene(ctx context.Context, s Scene, motion bool) (Media, error) {
 		previous = pal
 		anim.Delay = append(anim.Delay, 6)
 	}
-	anim.Delay[len(anim.Delay)-1] = 300
+	anim.Delay[len(anim.Delay)-1] = 300 - 6*(len(anim.Delay)-1)
 	if err = gif.EncodeAll(&data, anim); err != nil {
 		return Media{}, err
 	}
@@ -227,7 +219,7 @@ func encodeScene(ctx context.Context, s Scene, motion bool) (Media, error) {
 	}
 	return Media{data.Bytes(), "image/gif", "card.gif"}, nil
 }
-func paintScene(s Scene, progress float64) (*image.RGBA, *image.Alpha, error) {
+func paintScene(s Scene) (*image.RGBA, *image.Alpha, error) {
 	height := 600
 	if s.Kind == "match" {
 		height = 500
@@ -253,7 +245,9 @@ func paintScene(s Scene, progress float64) (*image.RGBA, *image.Alpha, error) {
 	case "match", "result":
 		err = paintMatch(p, mask, s)
 	case "ranking":
-		err = paintRanking(p, s, progress)
+		err = paintRanking(p, mask, s)
+	case "milestone":
+		err = paintMilestone(p, mask, s)
 	case "finalists":
 		err = paintFinalists(p, mask, s)
 	case "award":
@@ -303,51 +297,6 @@ func paintMatch(p painter, mask *image.Alpha, s Scene) error {
 		return err
 	}
 	return p.ink(s.Detail, 500, 480, 888, 36, muted)
-}
-func paintRanking(p painter, s Scene, progress float64) error {
-	if err := p.text(s.Footer, 500, 119, 888, 42); err != nil {
-		return err
-	}
-	p.rule(158)
-	ease := progress * progress * (3 - 2*progress)
-	// Separate horizontal lanes keep names apart while rows exchange places.
-	for i, row := range s.Entries[:min(3, len(s.Entries))] {
-		from := row.Rank
-		if row.Previous != nil && *row.Previous >= 1 && *row.Previous <= 3 {
-			from = *row.Previous
-		}
-		y := int(230 + float64(from-1)*112*(1-ease) + float64(i)*112*ease)
-		lane := int(math.Sin(progress*math.Pi) * float64(i-1) * 90)
-		rank := row.Rank
-		if progress < 0.5 {
-			rank = from
-		}
-		if err := p.text(strconv.Itoa(rank), 88+lane, y, 70, 42); err != nil {
-			return err
-		}
-		if err := p.text(row.Name, 340+lane, y, 360, 46); err != nil {
-			return err
-		}
-		if err := p.text(strconv.Itoa(row.Points), 741+lane, y, 110, 44); err != nil {
-			return err
-		}
-		delta := "•"
-		ink := muted
-		if row.Previous != nil {
-			d := *row.Previous - row.Rank
-			if d > 0 {
-				delta = fmt.Sprintf("↑ %d", d)
-				ink = green
-			} else if d < 0 {
-				delta = fmt.Sprintf("↓ %d", -d)
-			}
-		}
-		if err := p.ink(delta, 888+lane, y, 120, 34, ink); err != nil {
-			return err
-		}
-	}
-	p.rule(520)
-	return p.ink(s.Detail, 500, 568, 888, 32, muted)
 }
 func paintFinalists(p painter, mask *image.Alpha, s Scene) error {
 	if err := p.text(s.Footer, 500, 123, 888, 46); err != nil {
