@@ -521,12 +521,17 @@ func (c *Client) postSendPhoto(ctx context.Context, body *bytes.Buffer, contentT
 	return nil
 }
 
+type CopyTextButton struct {
+	Text string `json:"text"`
+}
+
 type InlineButton struct {
-	Text         string    `json:"text"`
-	CallbackData *string   `json:"callback_data,omitempty"`
-	URL          *string   `json:"url,omitempty"`
-	Style        string    `json:"style,omitempty"`
-	Disabled     *struct{} `json:"disabled,omitempty"`
+	CopyText     *CopyTextButton `json:"copy_text,omitempty"`
+	Text         string          `json:"text"`
+	CallbackData *string         `json:"callback_data,omitempty"`
+	URL          *string         `json:"url,omitempty"`
+	Style        string          `json:"style,omitempty"`
+	Disabled     *struct{}       `json:"disabled,omitempty"`
 	// WebApp opens a Telegram Mini App inside the client instead of
 	// leaving for a browser. Telegram only accepts it on buttons in a
 	// private chat, and only over HTTPS.

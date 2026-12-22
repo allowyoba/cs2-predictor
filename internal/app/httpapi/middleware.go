@@ -97,7 +97,7 @@ var miniAppReadSections = map[string]string{
 	"miniapp_election": "election", "miniapp_awards": "awards",
 	"miniapp_dashboard": "dashboard", "miniapp_active": "active", "miniapp_schedule": "schedule", "miniapp_playoffs": "playoffs",
 	"miniapp_chats": "chats", "miniapp_history": "history", "miniapp_results": "results", "miniapp_segments": "segments",
-	"miniapp_settings": "settings", "miniapp_chat_settings": "settings", "miniapp_admin": "admin",
+	"miniapp_settings": "settings", "miniapp_chat_settings": "settings", "miniapp_admin": "admin", "miniapp_duels": "duels",
 }
 
 func recordScreenRequest(m *app.Metrics, route, method string, status int) {

@@ -55,6 +55,7 @@ func privateCommands(locale common.LocaleCode) []BotCommand {
 		return []BotCommand{
 			{Command: "start", Description: "Open the home screen"},
 			{Command: "menu", Description: "Open the home screen"},
+			{Command: "duels", Description: "Challenge a group member or review your duels"},
 			{Command: "today", Description: "Your open polls, results and rank today"},
 			{Command: "stats", Description: "Your results by period"},
 			{Command: "bets", Description: "Your predictions and results"},
@@ -67,6 +68,7 @@ func privateCommands(locale common.LocaleCode) []BotCommand {
 	return []BotCommand{
 		{Command: "start", Description: "Открыть главный экран"},
 		{Command: "menu", Description: "Открыть главный экран"},
+		{Command: "duels", Description: "Вызвать на дуэль или посмотреть свои поединки"},
 		{Command: "today", Description: "Открытые опросы, итоги дня и место в группе"},
 		{Command: "stats", Description: "Ваши результаты по периодам"},
 		{Command: "bets", Description: "Ваши прогнозы и результаты"},
