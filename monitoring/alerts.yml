@@ -125,6 +125,20 @@ groups:
           severity: warning
         annotations:
           summary: A pre-match schedule response could not acquire the write lock before voting closed
+      - alert: PredictorVoteIntegrity
+        expr: bot_database_state{state=~"vote_missing_30d|vote_mismatch_30d|award_inconsistent_30d"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Settled votes or awards disagree with the recorded vote history
+      - alert: PredictorBufferedVoteOverdue
+        expr: bot_database_state{state="early_vote_overdue"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Early Telegram votes have been waiting for over five minutes
       - alert: PredictorSettlementBacklog
         expr: bot_database_state{state="settlement_oldest_age_seconds"} > 900 and on(job, instance) bot_database_sampler_up == 1
         for: 5m

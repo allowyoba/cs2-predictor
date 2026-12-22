@@ -65,7 +65,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
         count(*) FILTER (WHERE NOT u.teams_match OR NOT u.scored) AS review
  FROM (`+unsettledPublishedPolls+`) u
  LEFT JOIN pending_match_settlement q ON q.match_id=u.match_id
- ), deliveries AS (`+resultDeliveryState+`), publications AS (
+ ), integrity AS (`+voteIntegrity+`), deliveries AS (`+resultDeliveryState+`), publications AS (
  SELECT count(*) AS samples,
         count(*) FILTER (WHERE p.published_at>=LEAST(p.closes_at,m.actual_started_at)) AS late
  FROM match_poll p JOIN esport_match m ON m.id=p.match_id
@@ -114,6 +114,8 @@ func (s *StateSampler) Sample(ctx context.Context) {
  (SELECT count(*) FROM deliveries WHERE state='confirmed'),
  (SELECT count(*) FROM deliveries WHERE state='uncertain'),
  (SELECT samples FROM publications),(SELECT late FROM publications),
+ (SELECT votes FROM integrity),(SELECT missing FROM integrity),(SELECT mismatched FROM integrity),
+ (SELECT incorrect FROM integrity),(SELECT buffered FROM integrity),
  (SELECT count(*) FROM detected),
  (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM detected),
  (SELECT COALESCE(max(regular),0) FROM requests),(SELECT COALESCE(max(urgent),0) FROM requests),
@@ -121,7 +123,12 @@ func (s *StateSampler) Sample(ctx context.Context) {
  (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM delivered),
  (SELECT count(*) FROM settings_survey_poll WHERE completed_at IS NULL
   AND jsonb_typeof(payload->'closeDate')='number'
-  AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))) FROM backlog`, common.OutboxMaxAttempts).Scan(&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge, &settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore, &health.Ready, &health.Held, &health.Retry, &health.Deferred, &health.Confirmed, &health.Uncertain, &published, &late, &discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests, &delivered, &deliveryP95, &surveyOverdue)
+  AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))) FROM backlog`, common.OutboxMaxAttempts).Scan(
+		&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge,
+		&settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore,
+		&health.Ready, &health.Held, &health.Retry, &health.Deferred, &health.Confirmed, &health.Uncertain,
+		&published, &late, &health.Votes, &health.MissingVotes, &health.MismatchedVotes, &health.AwardErrors, &health.StuckVotes,
+		&discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests, &delivered, &deliveryP95, &surveyOverdue)
 	if err != nil {
 		s.health.Store(nil)
 		s.up.Set(0)
@@ -139,6 +146,9 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		"result_delivery_retry": float64(health.Retry), "result_delivery_deferred": float64(health.Deferred),
 		"result_delivery_confirmed_pending": float64(health.Confirmed), "result_delivery_uncertain": float64(health.Uncertain),
 		"poll_publication_missing_10m": urgent, "poll_published_24h": published, "poll_published_late_24h": late,
+		"vote_expected_30d": float64(health.Votes), "vote_missing_30d": float64(health.MissingVotes),
+		"vote_mismatch_30d": float64(health.MismatchedVotes), "award_inconsistent_30d": float64(health.AwardErrors),
+		"early_vote_overdue":           float64(health.StuckVotes),
 		"result_detection_samples_24h": discoverySamples, "result_detection_p95_seconds_24h": discoveryP95,
 		"pandascore_regular_peak_1h": regularRequests, "pandascore_deadline_peak_1h": deadlineRequests,
 		"result_delivery_samples_24h": delivered, "result_delivery_p95_seconds_24h": deliveryP95,

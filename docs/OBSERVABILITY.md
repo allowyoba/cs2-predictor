@@ -89,6 +89,28 @@ business metrics if the backlog persists. The group review list also shows unres
 missing scores and archived matches without results. It requires fresh management access
 and contains no participant names or votes.
 
+### Vote integrity
+
+The private delivery view and `bot_database_state` compare settled votes with
+the latest accepted revision strictly before the earlier of the poll deadline
+and actual start. A withdrawal cancels the preceding choice. Coverage is limited
+to closed bot-managed polls for finished matches settled within 30 days.
+Pending jobs, recounts and buffered updates defer the comparison.
+
+| State | Meaning |
+| --- | --- |
+| `vote_expected_30d` | Active choices in the revision history at the cutoff |
+| `vote_missing_30d` | Expected choices absent from the votes used for scoring |
+| `vote_mismatch_30d` | Stored choices with a different option or timestamp, or no valid revision |
+| `award_inconsistent_30d` | Exact awards missing, assigned to a wrong score or outside the saved points rule |
+| `early_vote_overdue` | Telegram updates buffered for over five minutes, including unbound polls |
+
+Exact-score checks use the confirmed team order and skip unknown pairs. The database enforces a corresponding vote and at most one award per poll and player. A wrong prediction
+can legitimately have no award. These counts cannot detect an update Telegram
+never delivered. Check webhook health and the sample size before drawing
+conclusions. If an alert fires, inspect the cutoff, withdrawals and recount
+queue before considering a repair. Sampling never changes votes or scores.
+
 ## Player activity
 
 The private system menu for root operators and the internal `bot_activity{window,measure}`
