@@ -398,6 +398,11 @@ Choosing a group shows daily rank with its configured tie rule, using the full o
 Across chats the calendar uses your own time zone and counts each poll you answered. Records in the calendar respect the game filter.
 The group card covers all games. Sharing uses a local PNG, without automatic posts or public links.
 
+In **Results → AI forecast quality**, the outcome, exact score and confidence
+statistics count each match once. Points use the rules saved in each poll
+you and the AI entered on time. For a match played in multiple groups,
+the screen shows the number of contributing polls.
+
 **Results → Compare predictions** compares your picks in one group with other players,
 the majority, the AI and the internal model. Select a period in Results, then pick a game
 and format. The first table uses matches shared by all four forecasts. Head to head

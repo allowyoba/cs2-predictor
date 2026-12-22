@@ -203,6 +203,7 @@ try {
       if (!game) return;
       return route.fulfill({ json: {
         summary: { predictions: 1, accuracy: 100 },
+        ai_quality: { groups: [{ game, format: 'BO3', predictions: 1, exact: 1, correct: 1, scored_polls: 2, points: 5 }] },
         available_months: game === 'DOTA2' ? [{ key: 'month:2026-03', label: 'March 2026' }] : [],
         available_years: [],
       } });
@@ -396,6 +397,9 @@ try {
   await page.locator('#gameRail button[data-game="cs2"]').click();
   assert.equal((await resetResults).status(), 200);
   await march.waitFor({ state: 'detached' });
+  await page.locator('#resultsChats summary').click();
+  await page.locator('#resultsChats').getByText('Outcome 100% · exact score 100% · points 5').waitFor();
+  await page.locator('#resultsChats').getByText('Accuracy counts each match once.', { exact: false }).waitFor();
   await page.locator('[data-target="analytics"]').click();
   const progress = page.locator('#progressBody');
   await progress.getByText('Show all days').waitFor();
