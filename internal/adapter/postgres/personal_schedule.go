@@ -67,13 +67,17 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 	return out, rows.Err()
 }
 
-func (r *ScoringRepository) NextPendingPoll(ctx context.Context, user common.UserID, now time.Time) (*scoring.PendingPoll, error) {
+func (r *ScoringRepository) PendingPolls(ctx context.Context, user common.UserID, now time.Time, limit int) ([]scoring.PendingPoll, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
- SELECT c.id,c.title,t1.name,t2.name,p.closes_at,p.telegram_message_id,p.topic_id
+ SELECT chat_id,title,first_name,second_name,closes_at,telegram_message_id,topic_id FROM (
+ SELECT DISTINCT ON (p.chat_id) c.id AS chat_id,c.title,t1.name AS first_name,t2.name AS second_name,p.closes_at,p.telegram_message_id,p.topic_id,p.id
  FROM match_poll p
  JOIN telegram_chat c ON c.id=p.chat_id AND c.active
  JOIN esport_match m ON m.id=p.match_id
- JOIN tournament_event e ON e.id=m.event_id
+ JOIN tournament_event e ON e.id=m.event_id AND e.status IN ('UPCOMING','RUNNING')
  JOIN chat_enabled_game g ON g.chat_id=c.id AND g.game_id=e.game_id
  JOIN match_team mt1 ON mt1.match_id=m.id AND mt1.position=1
  JOIN match_team mt2 ON mt2.match_id=m.id AND mt2.position=2
@@ -81,20 +85,23 @@ func (r *ScoringRepository) NextPendingPoll(ctx context.Context, user common.Use
  JOIN team t2 ON t2.id=mt2.team_id
  WHERE p.status='OPEN' AND p.closes_at>$2 AND p.telegram_message_id>0 AND p.telegram_poll_id IS NOT NULL
  AND m.status IN ('NOT_STARTED','POSTPONED') AND (m.actual_started_at IS NULL OR m.actual_started_at>$2)
+ AND (NOT p.bot_managed_deadline OR p.closes_at=m.scheduled_at)
  AND EXISTS (SELECT 1 FROM prediction_vote v JOIN match_poll prev ON prev.id=v.poll_id WHERE v.user_id=$1 AND prev.chat_id=c.id)
  AND NOT EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id=p.id AND v.user_id=$1)
  AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id AND v.user_id=$1)
- ORDER BY p.closes_at,p.id LIMIT 1`, user.Value, now)
+ ORDER BY p.chat_id,p.closes_at,p.id
+ ) candidates ORDER BY closes_at,id LIMIT $3`, user.Value, now, min(limit, 10))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	if !rows.Next() {
-		return nil, rows.Err()
+	var result []scoring.PendingPoll
+	for rows.Next() {
+		var x scoring.PendingPoll
+		if err := rows.Scan(&x.ChatID.Value, &x.ChatTitle, &x.First, &x.Second, &x.ClosesAt, &x.MessageID, &x.TopicID); err != nil {
+			return nil, err
+		}
+		result = append(result, x)
 	}
-	var x scoring.PendingPoll
-	if err := rows.Scan(&x.ChatID.Value, &x.ChatTitle, &x.First, &x.Second, &x.ClosesAt, &x.MessageID, &x.TopicID); err != nil {
-		return nil, err
-	}
-	return &x, rows.Err()
+	return result, rows.Err()
 }

@@ -262,25 +262,29 @@ func (r *PredictionRepository) ClaimReminder(ctx context.Context, pollID common.
 	return tag.RowsAffected() == 1, err
 }
 
-// PollReminderDeadline returns the current deadline only while the recipient can still vote.
-func (r *PredictionRepository) PollReminderDeadline(ctx context.Context, pollID common.PollID, user common.UserID, now, latest, queuedAt time.Time) (time.Time, string, error) {
+// PollReminderTarget returns the active group and current deadline only while the recipient can still vote.
+func (r *PredictionRepository) PollReminderTarget(ctx context.Context, pollID common.PollID, user common.UserID, now, latest, queuedAt time.Time) (prediction.ReminderTarget, error) {
 	var closesAt time.Time
 	var chatID int64
 	var msg, topic *int64
 	err := executor(ctx, r.pool).QueryRow(ctx, `
 		SELECT p.closes_at,p.chat_id,p.telegram_message_id,p.topic_id FROM match_poll p
 		JOIN esport_match m ON m.id = p.match_id
-		JOIN notification_preference np ON np.scope = 'user' AND np.subject_id = $2 AND np.kind = $5 AND np.enabled
+		JOIN telegram_chat c ON c.id=p.chat_id AND c.active
+  JOIN tournament_event e ON e.id=m.event_id AND e.status IN ('UPCOMING','RUNNING')
+  JOIN chat_enabled_game g ON g.chat_id=c.id AND g.game_id=e.game_id
+  JOIN notification_preference np ON np.scope = 'user' AND np.subject_id = $2 AND np.kind = $5 AND np.enabled
 		WHERE p.id = $1 AND p.status = 'OPEN' AND p.telegram_poll_id IS NOT NULL
 		AND p.closes_at > $3 AND p.closes_at <= $4 AND p.reminded_at <= $6
 		AND m.status IN ('NOT_STARTED','POSTPONED') AND (m.actual_started_at IS NULL OR m.actual_started_at > $3)
-		AND NOT EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id = p.id AND v.user_id = $2)
+		AND (NOT p.bot_managed_deadline OR p.closes_at=m.scheduled_at)
+  AND NOT EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id = p.id AND v.user_id = $2)
 		AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id = p.telegram_poll_id AND v.user_id = $2)
 	`, pollID.Value, user.Value, now, latest, string(common.NotifyPollReminders), queuedAt).Scan(&closesAt, &chatID, &msg, &topic)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return time.Time{}, "", nil
+		return prediction.ReminderTarget{}, nil
 	}
-	return closesAt, common.TelegramMessageURL(chatID, msg, topic), err
+	return prediction.ReminderTarget{ChatID: common.ChatID{Value: chatID}, ClosesAt: closesAt, Link: common.TelegramMessageURL(chatID, msg, topic)}, err
 }
 
 // ChatParticipants lists everyone who has voted in this chat since the
