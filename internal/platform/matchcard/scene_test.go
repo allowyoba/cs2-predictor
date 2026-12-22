@@ -14,7 +14,7 @@ import (
 
 func TestScenesRenderStaticAndAnimatedWithStableEndpoints(t *testing.T) {
 	old := 3
-	for _, kind := range []string{"match", "result", "ranking", "scores", "milestone", "finalists", "award"} {
+	for _, kind := range []string{"match", "result", "ranking", "scores", "schedule", "milestone", "finalists", "award"} {
 		t.Run(kind, func(t *testing.T) {
 			scene := Scene{Kind: kind, Scores: []ScoreRow{{First: "A", Second: "B", Score: "1:1", Corrected: true}}, Header: "Турнир · CS2", First: strings.Repeat("Длинное имя ", 8), Second: "BetBoom Team", Score: "2 : 1", Winner: 1, Year: 2026, Footer: "Игрок года", Detail: "Пример", Entries: []Entry{{Name: "Алексей", Rank: 1, Previous: &old, Points: 127, Predictions: 10, Correct: 6}}}
 			r := NewRenderer()
