@@ -581,6 +581,8 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 			} else {
 				cmdErr = h.changeTimezone(ctx, msg, settings, strings.TrimSpace(strings.TrimPrefix(text, "/timezone ")))
 			}
+		case h.surveyRecoveryCommand(text):
+			cmdErr = h.recoverSurvey(ctx, msg, settings)
 		case text == "/topic", text == "/topic here":
 			cmdErr = h.setTopic(ctx, msg, settings)
 		case strings.HasPrefix(text, "/topics"):
@@ -974,8 +976,16 @@ func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) er
 		return nil
 	}
 	if survey, ok := h.Outbox.(settingsSurveyStore); ok && update.Poll.IsClosed {
-		if err := survey.CompleteSettingsSurvey(ctx, update.Poll.ID, update.Poll.Counts()); err != nil {
-			return err
+		if result, valid := update.Poll.surveyClosure(); valid {
+			applied, err := survey.CompleteSettingsSurvey(ctx, result)
+			if err != nil {
+				return err
+			}
+			if applied {
+				loggerFrom(ctx, h.Log).Info("settings survey result queued")
+			}
+		} else {
+			loggerFrom(ctx, h.Log).Warn("closed poll has incomplete totals")
 		}
 	}
 	if update.Poll.IsClosed && h.Predictions != nil {

@@ -32,6 +32,7 @@ func groupAdminCommands(locale common.LocaleCode) []BotCommand {
 		return []BotCommand{
 			{IsEphemeral: true, Command: "menu", Description: "Open the bot menu"},
 			{Command: "stats", Description: "This group's leaderboard"},
+			{Command: "survey_result", Description: "Recover results by replying to a closed settings poll"},
 			{Command: "topic", Description: "Bind this forum topic to predictions"},
 			{Command: "moderator", Description: "Appoint/remove a moderator (reply to them)"},
 			{IsEphemeral: true, Command: "help", Description: "Command reference"},
@@ -40,6 +41,7 @@ func groupAdminCommands(locale common.LocaleCode) []BotCommand {
 	return []BotCommand{
 		{IsEphemeral: true, Command: "menu", Description: "Открыть меню бота"},
 		{Command: "stats", Description: "Таблица лидеров этой группы"},
+		{Command: "survey_result", Description: "Восстановить итоги ответом на закрытый опрос о настройках"},
 		{Command: "topic", Description: "Привязать эту тему форума к прогнозам"},
 		{Command: "moderator", Description: "Назначить/снять модератора (ответом на сообщение)"},
 		{IsEphemeral: true, Command: "help", Description: "Справка по командам"},
