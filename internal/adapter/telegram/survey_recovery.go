@@ -49,6 +49,12 @@ func (h *UpdateHandler) recoverSurvey(ctx context.Context, msg *Message, s chat.
 	if !ok {
 		return hint("survey.reply_required")
 	}
+	if added, err := h.closeAnnualPoll(ctx, *reply.Poll, reply); err != nil {
+		return err
+	} else if added {
+		h.logAdminAction(ctx, s.ChatID, msg.From, "election_recovery", "")
+		return nil
+	}
 	store, ok := h.Outbox.(settingsSurveyStore)
 	if !ok {
 		return newValidationError("settings survey storage unavailable")

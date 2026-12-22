@@ -27,14 +27,20 @@ func TestAnnualElectionPersistenceAndFinalAward(t *testing.T) {
 	if err := repo.Sent(ctx, b); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Observe(ctx, b.PollID, 10, true, []int{3, 1, 0}); err != nil {
-		t.Fatal(err)
+	current, err := repo.FindByPollID(ctx, b.PollID)
+	if err != nil || current == nil || current.ChatID != b.ChatID || current.MessageID != b.MessageID || current.Closed {
+		t.Fatalf("unexpected published ballot: %v", err)
 	}
-	if err := repo.Observe(ctx, b.PollID, 9, false, []int{0, 0, 0}); err != nil {
-		t.Fatal(err)
+	for _, values := range [][]int{nil, {1, 2}, {1, -1, 2}, {1, 1, 1, 1}} {
+		if ok, err := repo.CloseBallot(ctx, b.PollID, values); err != nil || ok {
+			t.Fatalf("invalid result accepted: %v", err)
+		}
 	}
-	if err := repo.Observe(ctx, b.PollID, 11, false, []int{1, 1, 0}); err != nil {
-		t.Fatal(err)
+	if ok, err := repo.CloseBallot(ctx, b.PollID, []int{3, 1, 0}); err != nil || !ok {
+		t.Fatalf("closure: %v", err)
+	}
+	if ok, err := repo.CloseBallot(ctx, b.PollID, []int{0, 2, 2}); err != nil || ok {
+		t.Fatalf("second closure: %v", err)
 	}
 	saved, err := repo.Find(ctx, b.ChatID, b.Year, 1)
 	if err != nil || !saved.Closed || saved.Counts[0] != 3 {

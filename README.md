@@ -632,8 +632,10 @@ shuffled options, silently pinned where the bot has permission. The poll runs
 72 hours. A tie starts a 24-hour runoff; no votes or a second tie means no award.
 The unique winner receives a permanent “Player of the Year · YYYY” badge for
 that chat, visible in the bot and Mini App. The result and award commit atomically
-with their outbox notification. Closing updates are stored in Telegram update
-order, so older deliveries cannot overwrite the final tally.
+with their outbox notification. The bot accepts the first verified closure and matches
+each option by letter and name. The counts must add up to Telegram's voter total.
+If the final update is missing, a Telegram admin can reply to the original
+closed ballot with `/survey_result`. A duplicate cannot change the award.
 
 **Rollout:** after deploying this feature, run the existing **Register webhook**
 workflow once. It adds `poll` to `allowed_updates` without dropping pending
