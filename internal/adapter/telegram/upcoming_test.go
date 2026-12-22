@@ -272,3 +272,46 @@ func TestUpcomingWidgetDistinguishesLiveAndPostponedMatches(t *testing.T) {
 		}
 	}
 }
+
+func TestUpcomingVoteRowsByDeadline(t *testing.T) {
+	server, _ := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	h.Clock = common.FixedClock(now)
+	chatID := common.ChatID{Value: -1001234567890}
+	repo := newInMemoryPredictions()
+	h.Predictions = prediction.NewService(repo, nil, h.Clock)
+	var items []upcomingMatch
+	for i, minutes := range []int{50, 20, 30, 40, 0, 1, 2, 3} {
+		msg, topic := int64(100+i), int64(17)
+		m := competition.Match{ID: common.NewMatchID(), Status: competition.MatchNotStarted, FirstTeam: &competition.Team{Name: "North"}, SecondTeam: &competition.Team{Name: "Orbit"}}
+		switch i {
+		case 5:
+			m.Status = competition.MatchRunning
+		case 6:
+			m.ActualStartedAt = &now
+		case 7:
+			msg = 0
+		}
+		items = append(items, upcomingMatch{match: m, when: now.In(time.FixedZone("MSK", 3*3600))})
+		_, err := repo.SavePoll(context.Background(), prediction.Poll{ID: common.NewPollID(), MatchID: m.ID, ChatID: chatID, TopicID: &topic, TelegramMessageID: &msg, Status: prediction.PollOpen, ClosesAt: now.Add(time.Duration(minutes) * time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.attachUpcomingPolls(context.Background(), chatID, items); err != nil {
+		t.Fatal(err)
+	}
+	for _, locale := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		rows := h.upcomingVoteRows(items, locale)
+		if len(rows) != 3 {
+			t.Fatalf("rows: %v", rows)
+		}
+		for j, row := range rows {
+			if len(row) != 1 || row[0].URL == nil || *row[0].URL != fmt.Sprintf("https://t.me/c/1234567890/17/%d", 101+j) || !strings.Contains(row[0].Text, fmt.Sprintf("15:%d · North — Orbit", 20+j*10)) {
+				t.Fatalf("button: %+v", row)
+			}
+		}
+	}
+}
