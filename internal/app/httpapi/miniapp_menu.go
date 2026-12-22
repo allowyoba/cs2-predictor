@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -49,18 +50,34 @@ func menuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {
 
 // adminMenuHandler serves the administration landing without running a user action.
 func adminMenuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {
+	return menuLanding(deps, menu, "hub:admin")
+}
+
+// Fixed read-only entry points are safe to refresh when Telegram resumes.
+func menuLanding(deps MiniAppDeps, menu common.MenuSurface, entry string) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		if menu == nil {
 			http.Error(w, "menu unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		view, err := menu.Menu(r.Context(), user.ID, user.Locale, common.MenuAction{Callback: "hub:admin"})
+		action := common.MenuAction{Callback: entry}
+		if entry == "duel:home" {
+			selected, err := scopeFrom(r)
+			if err != nil || (selected.ChatID != nil && selected.ChatID.Value >= 0) {
+				http.Error(w, "invalid group", http.StatusBadRequest)
+				return
+			}
+			if selected.ChatID != nil {
+				action.Callback += ":" + strconv.FormatInt(selected.ChatID.Value, 36) + ":0"
+			}
+		}
+		view, err := menu.Menu(r.Context(), user.ID, user.Locale, action)
 		if errors.Is(err, chat.ErrAccessDenied) {
 			writeJSON(w, common.MenuView{Messages: []json.RawMessage{}})
 			return
 		}
 		if err != nil {
-			miniAppError(w, deps.Log, "administration unavailable", err)
+			miniAppError(w, deps.Log, "menu unavailable", err)
 			return
 		}
 		writeJSON(w, view)

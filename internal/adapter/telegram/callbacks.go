@@ -133,6 +133,8 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	case strings.HasPrefix(data, "pstats:reminder:"):
 		page := "pstats:day:" + strings.TrimPrefix(data, "pstats:reminder:") + ":0"
 		err = h.playerCallback(ctx, sendTarget(target.chatID, nil), userID, locale, page)
+	case strings.HasPrefix(data, "duel:"):
+		err = h.duelScreen(ctx, target, userID, locale, data)
 	case strings.HasPrefix(data, "pstats:day:"):
 		err = h.playerCallback(ctx, target, userID, locale, data)
 	case data == "pstats:menu":

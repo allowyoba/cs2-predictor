@@ -27,11 +27,16 @@ try {
   let rejectGroupSaves = false;
   let personalTimezone = '';
   let adminAllowed = true;
+  let duelActions = 0;
   let calendarOversize = false;
   let failedScopedActive = false;
   let cs2LogoCatalogRequests = 0;
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value) => {
+      if (window.rejectCopy) throw new Error('clipboard unavailable');
+      window.copiedInvitation = value;
+    } } });
     window.Telegram = { WebApp: {
       initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark',
       onEvent(name, callback) { this[name] = callback; },
@@ -100,6 +105,18 @@ try {
           { game: 'DOTA2', predictions: url.searchParams.has('game') ? 2 : 0, accuracy: 50, recent: [false, true] }],
         chats: [{ id: -555, title: 'Test Chat', chat: 'Test Chat' }, { id: -556, title: 'Other Chat', chat: 'Other Chat' }],
       } });
+    }
+    if (routePath.endsWith('/me/duels')) {
+      assert.equal(route.request().method(), 'GET');
+      return route.fulfill({ json: { messages: [{ text: 'Friendly cup', reply_markup: { inline_keyboard: [
+        [{ text: 'Create invitation', callback_data: 'duel:make:fixture' }],
+      ] } }] } });
+    }
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'duel:make:fixture') {
+      duelActions++;
+      return route.fulfill({ json: { messages: [{ text: 'Invitation link', reply_markup: { inline_keyboard: [
+        [{ text: 'Copy invitation', copy_text: { text: 'fixture' } }],
+      ] } }] } });
     }
     if (routePath.endsWith('/me/admin')) {
       assert.equal(route.request().method(), 'GET');
@@ -273,6 +290,19 @@ try {
   await page.getByText('Select a game and export again.', { exact: false }).waitFor();
   await chatScope.getByRole('button', { name: 'Personal subscriptions' }).click();
   await page.locator('[data-target="results"]').click();
+  await page.locator('[data-go="duels"]').click();
+  const duels = page.locator('#duelsSurface');
+  await duels.getByText('Create invitation').click();
+  await duels.getByText('Copy invitation').click();
+  await duels.getByText('Link copied').waitFor();
+  assert.equal(await page.evaluate(() => window.copiedInvitation), 'fixture');
+  await page.evaluate(() => { window.rejectCopy = true; });
+  await duels.getByText('Link copied').click();
+  await duels.getByText('Select and copy', { exact: false }).waitFor();
+  await simulateResume();
+  await duels.getByText('Create invitation').waitFor();
+  assert.equal(duelActions, 1);
+  await page.locator('#appBack').click();
   await page.locator('[data-go="playoffs"]').click();
   await page.getByText('Semifinal').waitFor();
   await page.locator('[data-target="results"]').click();

@@ -25,6 +25,9 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 
 	switch {
 	case strings.HasPrefix(text, "/start "):
+		if token, ok := strings.CutPrefix(text, "/start duel_"); ok {
+			return h.duelScreen(ctx, sendTarget(chatID, nil), userID, locale, "duel:view:"+token)
+		}
 		if targetChatID, ok := parseAdminDeepLink(text); ok {
 			return h.openManagedChat(ctx, sendTarget(chatID, nil), userID, locale, targetChatID)
 		}
@@ -43,6 +46,8 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 		return h.startLanding(ctx, sendTarget(chatID, nil), userID, locale)
 	case strings.HasPrefix(text, "/start"), strings.HasPrefix(text, "/menu"):
 		return h.startLanding(ctx, sendTarget(chatID, nil), userID, locale)
+	case text == "/duels":
+		return h.duelScreen(ctx, sendTarget(chatID, nil), userID, locale, "duel:home")
 	case text == "/today":
 		return h.openPlayerDay(ctx, sendTarget(chatID, nil), userID, locale, common.ChatID{}, 0, false)
 	case strings.HasPrefix(text, "/stats"):

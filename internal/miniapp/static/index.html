@@ -260,6 +260,7 @@
       </section>
 
       <section class="screen" data-screen="results" aria-labelledby="results-title">
+        <button class="wide-link" data-go="duels" data-i18n="ui.duels">Дуэли</button>
         <button class="wide-link" data-go="playoffs" data-i18n="ui.playoff_rounds">Раунды плей-офф</button>
         <button class="wide-link" data-go="history" data-i18n="ui.full_history">Вся история</button>
         <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.period">ПЕРИОД</div><h1 id="results-title" data-i18n="ui.results_2">Результаты</h1></div></div>
@@ -297,6 +298,15 @@
           <div class="segment-list" id="resultsChats"></div>
           <p class="legal-note" data-i18n="ui.a_chat_appears_only_if_it_has_at_least_one_settled_prediction_in_this_pe">Чат появляется здесь только если в этом периоде в нём есть хотя бы один завершённый прогноз.</p>
         </section>
+      </section>
+
+      <section class="screen" data-screen="duels" aria-labelledby="duels-title">
+        <div class="section-heading">
+          <h1 id="duels-title" data-i18n="ui.duels">Дуэли</h1>
+          <button class="text-action" id="duelsHome" data-i18n="ui.duels_home">Мои дуэли</button>
+        </div>
+        <p id="duelsStatus" class="inline-status" role="status" aria-live="polite" hidden></p>
+        <div id="duelsSurface" class="section-block"></div>
       </section>
 
       <section class="screen" data-screen="playoffs" aria-labelledby="playoffs-title">
