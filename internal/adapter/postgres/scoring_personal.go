@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"cs2predictor/internal/domain/competition"
@@ -20,7 +21,7 @@ const userStatsQuery = scoringAggregateSelect + `
 	  JOIN esport_match m ON m.id = p.match_id
 	  JOIN telegram_user u ON u.id = v.user_id
 	  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
-	 WHERE v.user_id = $1 AND m.status = 'FINISHED'`
+	 WHERE v.user_id = $1 AND p.status='CLOSED' AND m.status = 'FINISHED'`
 
 // userPeriodClause applies a personal-statistics period to each vote in the
 // timezone of the group where that vote was cast. This matters near midnight
@@ -118,7 +119,7 @@ func (r *ScoringRepository) UserChatStatsForPeriod(ctx context.Context, userID c
 		  JOIN esport_match m ON m.id = p.match_id
 		  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
 		 WHERE v.user_id = $1
-		   AND m.status = 'FINISHED'`+clause+`
+		   AND p.status='CLOSED' AND m.status = 'FINISHED'`+clause+`
 		 GROUP BY c.id, c.title
 		 ORDER BY MAX(COALESCE(m.actual_started_at, m.scheduled_at)) DESC NULLS LAST, c.title, c.id`, args...)
 	if err != nil {
@@ -172,16 +173,7 @@ func (r *ScoringRepository) UserPredictionChats(ctx context.Context, userID comm
 	return out, rows.Err()
 }
 
-// UserPredictions returns one person's most recent settled predictions
-// across every chat, newest first, as vote-level rows: which team they
-// backed and whether they were right. Everything derived from them
-// (streaks, form, per-team accuracy, trend) is computed in the domain —
-// see scoring.BuildPersonalInsights — so this query stays a plain read.
-//
-// A vote counts as correct when the winner they backed won.
-// That is deliberately the "who wins" question rather than the exact
-// scoreline: a person reads a team well or badly regardless of how many
-// maps it took, and score_award would conflate the two.
+// UserPredictions compares outcomes, including draws, independently of awards.
 func (r *ScoringRepository) UserPredictions(ctx context.Context, userID common.UserID, limit int) ([]scoring.UserPrediction, error) {
 	return r.ScopedUserPredictions(ctx, userID, "", nil, limit)
 }
@@ -196,27 +188,24 @@ const actualWinnerTeamSQL = `CASE
 	WHEN m.second_score > m.first_score THEN mt2.team_id
 END`
 
+// A null winner is a draw only after both participants have been verified.
 const personalPredictionPicks = `
-WITH picks AS (
-    SELECT COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
-           g.code AS game,
-           p.chat_id AS chat_id, p.id AS poll_id,
-           ` + predictedWinnerTeamSQL + ` AS predicted_team_id,
-           ` + actualWinnerTeamSQL + ` AS actual_team_id
-      FROM prediction_vote v
-      JOIN match_poll p ON p.id = v.poll_id
-      JOIN poll_option po ON po.poll_id = v.poll_id AND po.option_index = v.option_index
-      JOIN esport_match m ON m.id = p.match_id
-      JOIN tournament_event e ON e.id = m.event_id
-      JOIN game g ON g.id = e.game_id
-      LEFT JOIN match_team mt1 ON mt1.match_id = m.id AND mt1.position = 1
-      LEFT JOIN match_team mt2 ON mt2.match_id = m.id AND mt2.position = 2
-     WHERE v.user_id = $1
-       AND ($2::text = '' OR g.code = $2)
-       AND ($3::bigint IS NULL OR p.chat_id = $3)
-       AND m.status = 'FINISHED'
-       AND m.first_score IS NOT NULL
-       AND m.second_score IS NOT NULL
+WITH votes AS (
+ SELECT COALESCE(m.actual_started_at,m.scheduled_at,p.closes_at) AS played_at,
+        g.code AS game,p.chat_id,p.id AS poll_id, COALESCE(e.tier,'') AS tier,
+        COALESCE(es.name,'') AS stage,m.series_kind,m.series_size,
+        mt1.team_id AS first_id,mt2.team_id AS second_id,
+        ` + predictedWinnerTeamSQL + ` AS picked,
+        ` + actualWinnerTeamSQL + ` AS winner
+ ` + userBetBase + `
+ LEFT JOIN event_stage es ON es.id=m.stage_id
+ WHERE v.user_id=$1 AND ($2::text='' OR g.code=$2)
+ AND ($3::bigint IS NULL OR p.chat_id=$3)
+ AND p.status='CLOSED' AND m.status='FINISHED'
+ AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
+ AND mt1.team_id IS NOT NULL AND mt2.team_id IS NOT NULL AND ` + matchingPollSides + `
+), picks AS (
+ SELECT *, picked IS NOT DISTINCT FROM winner AS correct FROM votes
 )`
 
 func (r *ScoringRepository) ScopedUserPredictions(ctx context.Context, userID common.UserID, game competition.GameCode, chatID *common.ChatID, limit int) ([]scoring.UserPrediction, error) {
@@ -232,14 +221,11 @@ SELECT p.played_at,
        p.poll_id,
        p.game,
        p.chat_id,
-       p.predicted_team_id,
+       p.picked,
        COALESCE(t.name, ''),
-       p.predicted_team_id = p.actual_team_id AS correct
+       p.correct
   FROM picks p
-  LEFT JOIN team t ON t.id = p.predicted_team_id
- WHERE p.predicted_team_id IS NOT NULL
-   AND p.actual_team_id IS NOT NULL
-   AND p.played_at IS NOT NULL
+  LEFT JOIN team t ON t.id=p.picked
  ORDER BY p.played_at DESC, p.poll_id DESC
  LIMIT $4`, userID.Value, string(game), chatFilter, limit)
 	if err != nil {
@@ -250,8 +236,12 @@ SELECT p.played_at,
 	var out []scoring.UserPrediction
 	for rows.Next() {
 		var p scoring.UserPrediction
-		if err := rows.Scan(&p.PlayedAt, &p.PollID.Value, &p.Game, &p.ChatID.Value, &p.TeamID.Value, &p.TeamName, &p.Correct); err != nil {
+		var team *uuid.UUID
+		if err := rows.Scan(&p.PlayedAt, &p.PollID.Value, &p.Game, &p.ChatID.Value, &team, &p.TeamName, &p.Correct); err != nil {
 			return nil, err
+		}
+		if team != nil {
+			p.TeamID.Value = *team
 		}
 		out = append(out, p)
 	}
@@ -266,11 +256,10 @@ func (r *ScoringRepository) PersonalBestStreak(ctx context.Context, userID commo
 	var longest int
 	err := executor(ctx, r.pool).QueryRow(ctx, personalPredictionPicks+`,
 		islands AS (
-		    SELECT predicted_team_id = actual_team_id AS correct,
-		           count(*) FILTER (WHERE predicted_team_id <> actual_team_id)
+		    SELECT correct,
+		           count(*) FILTER (WHERE NOT correct)
 		               OVER (ORDER BY played_at, poll_id ROWS UNBOUNDED PRECEDING) AS streak
 		    FROM picks
-		    WHERE played_at IS NOT NULL AND predicted_team_id IS NOT NULL AND actual_team_id IS NOT NULL
 		)
 		SELECT COALESCE(max(n),0)::integer FROM (
 		    SELECT count(*) AS n FROM islands WHERE correct GROUP BY streak
@@ -324,10 +313,11 @@ const userBetDetails = `
 
 const userBetFilters = `
 		 WHERE v.user_id = $1
-		   AND m.status = 'FINISHED'
+		   AND p.status='CLOSED' AND m.status = 'FINISHED'
 		   AND m.first_score IS NOT NULL
 		   AND m.second_score IS NOT NULL
 		   AND ($2::bigint IS NULL OR p.chat_id = $2)
+		   AND ` + matchingPollSides + `
 		   AND ($4::text = '' OR g.code = $4)
 		   AND ($5::text = '' OR (sign((` + userBetFirstScore + `) - (` + userBetSecondScore + `)) = sign(m.first_score - m.second_score)) = ($5 = 'correct'))`
 
@@ -388,7 +378,7 @@ func (r *ScoringRepository) UserBetsDayPage(ctx context.Context, userID common.U
 		start := time.Date(y, m, d, 0, 0, 0, 0, zone)
 		query += fmt.Sprintf(` AND COALESCE(m.actual_started_at,m.scheduled_at,p.closes_at)>=$%d
  AND COALESCE(m.actual_started_at,m.scheduled_at,p.closes_at)<$%d
- AND p.status='CLOSED' AND p.telegram_poll_id IS NOT NULL AND `+matchingPollSides+`
+ AND p.telegram_poll_id IS NOT NULL
  AND EXISTS(SELECT 1 FROM match_settlement ms WHERE ms.poll_id=p.id)
  AND EXISTS(SELECT 1 FROM telegram_chat c WHERE c.id=p.chat_id AND c.active)`, len(args)+1, len(args)+2)
 		args = append(args, start, start.AddDate(0, 0, 1))
@@ -468,7 +458,7 @@ func (r *ScoringRepository) UserBetsForEvent(ctx context.Context, userID common.
 		 WHERE v.user_id = $1
 		   AND c.id = $2
 		   AND m.event_id = $3
-		   AND m.status = 'FINISHED'
+		   AND p.status='CLOSED' AND m.status = 'FINISHED'
 		   AND m.first_score IS NOT NULL
 		   AND m.second_score IS NOT NULL
 		 ORDER BY played_at ASC

@@ -26,54 +26,23 @@ func (r *ScoringRepository) ScopedUserPredictionFacts(ctx context.Context, userI
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := executor(ctx, r.pool).Query(ctx, `
-WITH ranked AS (
+	rows, err := executor(ctx, r.pool).Query(ctx, personalPredictionPicks+`,
+ranked AS (
     SELECT team_id, source, global_rank
       FROM team_ranking
      WHERE global_rank IS NOT NULL
-),
-picks AS (
-    SELECT COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
-           g.code AS game,
-           p.chat_id, p.id AS poll_id,
-           COALESCE(e.tier, '') AS tier,
-           COALESCE(es.name, '') AS stage,
-           m.series_kind, m.series_size,
-           `+predictedWinnerTeamSQL+` AS picked_id,
-           CASE
-             WHEN po.first_score > po.second_score THEN COALESCE(p.second_team_id, mt2.team_id)
-             WHEN po.second_score > po.first_score THEN COALESCE(p.first_team_id, mt1.team_id)
-           END AS other_id,
-           `+actualWinnerTeamSQL+` AS winner_id
-      FROM prediction_vote v
-      JOIN match_poll p ON p.id = v.poll_id
-      JOIN poll_option po ON po.poll_id = v.poll_id AND po.option_index = v.option_index
-      JOIN esport_match m ON m.id = p.match_id
-      JOIN tournament_event e ON e.id = m.event_id
-      JOIN game g ON g.id = e.game_id
-      LEFT JOIN event_stage es ON es.id = m.stage_id
-      LEFT JOIN match_team mt1 ON mt1.match_id = m.id AND mt1.position = 1
-      LEFT JOIN match_team mt2 ON mt2.match_id = m.id AND mt2.position = 2
-     WHERE v.user_id = $1
-       AND ($3::text = '' OR g.code = $3)
-       AND ($4::bigint IS NULL OR p.chat_id = $4)
-       AND m.status = 'FINISHED'
-       AND m.first_score IS NOT NULL
-       AND m.second_score IS NOT NULL
 ), recent AS (
-    SELECT * FROM picks
-     WHERE picked_id IS NOT NULL
-       AND winner_id IS NOT NULL
-       AND played_at IS NOT NULL
-     ORDER BY played_at DESC, poll_id
-     LIMIT $2
+    SELECT *,CASE picked WHEN first_id THEN second_id WHEN second_id THEN first_id END AS other_id
+      FROM picks
+     ORDER BY played_at DESC,poll_id DESC
+     LIMIT $4
 )
 SELECT k.played_at, k.game, k.chat_id, k.tier, k.stage, k.series_kind, k.series_size,
        COALESCE(pt.name, ''), COALESCE(ot.name, ''),
        pair.picked_rank, pair.other_rank,
-       k.picked_id = k.winner_id AS correct
+       k.correct, k.picked IS NULL AS predicted_draw
   FROM recent k
-  LEFT JOIN team pt ON pt.id = k.picked_id
+  LEFT JOIN team pt ON pt.id = k.picked
   LEFT JOIN team ot ON ot.id = k.other_id
   -- One feed, both sides. HLTV first where it has an opinion: it is the
   -- Counter-Strike authority and its scale is the tighter of the two.
@@ -81,11 +50,11 @@ SELECT k.played_at, k.game, k.chat_id, k.tier, k.stage, k.series_kind, k.series_
       SELECT p.global_rank AS picked_rank, o.global_rank AS other_rank
         FROM ranked p
         JOIN ranked o ON o.source = p.source AND o.team_id = k.other_id
-       WHERE p.team_id = k.picked_id
+       WHERE p.team_id = k.picked
        ORDER BY CASE p.source WHEN 'HLTV' THEN 0 ELSE 1 END
        LIMIT 1
   ) pair ON true
- ORDER BY k.played_at DESC, k.poll_id`, userID.Value, limit, string(game), chatFilter)
+ ORDER BY k.played_at DESC, k.poll_id DESC`, userID.Value, string(game), chatFilter, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +66,7 @@ SELECT k.played_at, k.game, k.chat_id, k.tier, k.stage, k.series_kind, k.series_
 		if err := rows.Scan(&fact.PlayedAt, &fact.Game, &fact.ChatID.Value, &fact.EventTier, &fact.Stage,
 			&fact.Format.Kind, &fact.Format.Size,
 			&fact.PickedTeam, &fact.OpponentTeam,
-			&fact.PickedRank, &fact.OpponentRank, &fact.Correct); err != nil {
+			&fact.PickedRank, &fact.OpponentRank, &fact.Correct, &fact.PredictedDraw); err != nil {
 			return nil, err
 		}
 		out = append(out, fact)

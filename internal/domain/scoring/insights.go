@@ -17,7 +17,7 @@ import (
 type UserPrediction struct {
 	PlayedAt time.Time
 	PollID   common.PollID
-	TeamID   common.TeamID
+	TeamID   common.TeamID // Zero for a predicted draw.
 	TeamName string
 	Correct  bool
 	// Game is which discipline this prediction was made in. Somebody who
