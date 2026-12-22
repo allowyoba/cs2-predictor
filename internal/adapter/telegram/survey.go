@@ -14,10 +14,14 @@ import (
 
 type settingsSurveyStore interface {
 	TrackSettingsSurvey(context.Context, string, common.ChatID, []byte) error
-	CompleteSettingsSurvey(context.Context, string, []int) error
+	CompleteSettingsSurvey(context.Context, common.SurveyClosure) (bool, error)
 }
 
 type SettingsSurveyPublisher struct {
+	Store interface {
+		SurveyResultSent(context.Context, string) (bool, error)
+		MarkSurveyResultSent(context.Context, string) error
+	}
 	Client *Client
 	Chats  chat.Repository
 	Texts  *Texts
@@ -40,6 +44,12 @@ func (p *SettingsSurveyPublisher) Supports(kind string) bool {
 }
 
 func (p *SettingsSurveyPublisher) Publish(ctx context.Context, event common.OutboxMessage) error {
+	if p.Store != nil {
+		sent, err := p.Store.SurveyResultSent(ctx, event.AggregateID)
+		if err != nil || sent {
+			return err
+		}
+	}
 	var result surveyResult
 	if err := json.Unmarshal([]byte(event.Payload), &result); err != nil {
 		return err
@@ -57,7 +67,15 @@ func (p *SettingsSurveyPublisher) Publish(ctx context.Context, event common.Outb
 	if result.Topic != nil {
 		request["message_thread_id"] = *result.Topic
 	}
-	return sendToChat(ctx, p.Client, p.Chats, request)
+	if err := sendToChat(ctx, p.Client, p.Chats, request); err != nil {
+		return err
+	}
+	if p.Store == nil {
+		return nil
+	}
+	receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	return p.Store.MarkSurveyResultSent(receiptCtx, event.AggregateID)
 }
 
 const surveyQuestionPrefix = "survey.question."

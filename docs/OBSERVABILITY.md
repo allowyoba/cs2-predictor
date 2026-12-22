@@ -48,6 +48,11 @@ Metrics cannot guarantee detection of every semantic error. In particular, a cal
 
 ## Settings surveys
 
+Check `telegram_webhook_state{metric="missing_poll_updates"}` first. The watchdog
+flags an explicit filter that excludes `poll` or `poll_answer`. Re-register the
+webhook using the trusted workflow, preserving pending updates. A healthy queue
+alone cannot confirm receipt of both update types.
+
 `PredictorSurveyOverdue` checks `bot_database_state{state="survey_overdue"}`.
 The [sampler](../internal/adapter/postgres/database_metrics.go) counts surveys with no
 `completed_at` whose numeric `closeDate` is more than five minutes in the past.
@@ -75,7 +80,12 @@ WHERE completed_at IS NULL;
    the Telegram response. Check the target topic and actual chat before retrying.
 2. **Poll closed, results missing in the database.** Check receipt of the closed
    Telegram `poll` update, its poll ID and the number of options. The handler requires
-   one count per stored option. A missing update is not evidence of zero votes.
+   the original option order and consistent counts. An admin can reply
+   `/survey_result` to the original closed poll. Check `countsSource` for
+   `telegram_reply` or `telegram_update` and `resultSentAt` for the stored delivery
+   receipt. A missing update is not evidence of zero votes. If the process stops
+   between Telegram accepting the message and recording the receipt, inspect
+   the chat before replaying.
 3. **Results stored, no summary in the chat.** Check `telegram.settings-survey-result`
    in the outbox and the original topic. Replaying a closed update skips completed rows.
    Verify delivery before retrying a failed message to avoid duplicate summaries.

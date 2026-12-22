@@ -227,7 +227,7 @@ you have one, register the webhook:
 curl -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
   -d "url=https://your-host.example/telegram/webhook" \
   -d "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
-  -d 'allowed_updates=["message","callback_query","poll_answer","my_chat_member","pre_checkout_query"]'
+  -d 'allowed_updates=["message","callback_query","poll","poll_answer","my_chat_member","pre_checkout_query"]'
 
 curl "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo"   # confirm it stuck
 ```
@@ -274,7 +274,9 @@ check runs every minute (`DIGEST_CHECK_DELAY_MS=60000`).
 
 **Apply decisions manually** in the selected group's settings. To repeat one question,
 use `Settings → Messages → Settings surveys` with permission to manage group settings.
-For missing results, see [survey diagnostics](docs/OBSERVABILITY.md#settings-surveys).
+A Telegram admin can reply to the original closed settings poll with `/survey_result`.
+The bot checks the group, message, option order and Telegram totals. A completed poll
+does not queue a second summary. If the summary is still missing, see [survey diagnostics](docs/OBSERVABILITY.md#settings-surveys).
 
 ### Series scoring
 

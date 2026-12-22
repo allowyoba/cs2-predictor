@@ -23,18 +23,23 @@ type ElectionGateway struct {
 	Texts   *Texts
 }
 type ElectionPoll struct {
-	ID       string           `json:"id"`
-	IsClosed bool             `json:"is_closed"`
-	Options  []ElectionOption `json:"options"`
+	TotalVoterCount *int             `json:"total_voter_count"`
+	Multiple        bool             `json:"allows_multiple_answers"`
+	ID              string           `json:"id"`
+	IsClosed        bool             `json:"is_closed"`
+	Options         []ElectionOption `json:"options"`
 }
 type ElectionOption struct {
-	VoterCount int `json:"voter_count"`
+	Text       string `json:"text"`
+	VoterCount *int   `json:"voter_count"`
 }
 
 func (p ElectionPoll) Counts() []int {
 	out := make([]int, len(p.Options))
 	for i, o := range p.Options {
-		out[i] = o.VoterCount
+		if o.VoterCount != nil {
+			out[i] = *o.VoterCount
+		}
 	}
 	return out
 }

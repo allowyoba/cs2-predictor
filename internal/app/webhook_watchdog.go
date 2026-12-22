@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"cs2predictor/internal/platform/common"
@@ -46,10 +47,7 @@ func (w *WebhookWatchdog) Check(ctx context.Context) {
 		w.Log.Warn("webhook status check failed", "error", err)
 		return
 	}
-	if w.Metrics != nil {
-		w.Metrics.WebhookState.WithLabelValues("pending_updates").Set(float64(info.PendingUpdateCount))
-		w.Metrics.WebhookState.WithLabelValues("failing").Set(boolGauge(w.broken))
-	}
+	missingPollUpdates := w.recordSubscription(info)
 
 	if info.LastErrorAt.After(w.lastErrorAt) {
 		if !w.lastErrorAt.IsZero() {
@@ -66,7 +64,10 @@ func (w *WebhookWatchdog) Check(ctx context.Context) {
 	}
 
 	backlogged := w.PendingThreshold > 0 && info.PendingUpdateCount >= w.PendingThreshold
-	failing := backlogged || w.consecutive >= WebhookFailuresBeforeAlert
+	if missingPollUpdates {
+		info.LastErrorMessage = "Webhook allowed_updates must include poll and poll_answer"
+	}
+	failing := missingPollUpdates || backlogged || w.consecutive >= WebhookFailuresBeforeAlert
 	switch {
 	case failing && !w.broken:
 		w.broken = true
@@ -92,4 +93,13 @@ func boolGauge(b bool) float64 {
 		return 1
 	}
 	return 0
+}
+
+func (w *WebhookWatchdog) recordSubscription(info common.WebhookInfo) bool {
+	missing := len(info.AllowedUpdates) > 0 && (!slices.Contains(info.AllowedUpdates, "poll") || !slices.Contains(info.AllowedUpdates, "poll_answer"))
+	if w.Metrics != nil {
+		w.Metrics.WebhookState.WithLabelValues("missing_poll_updates").Set(boolGauge(missing))
+		w.Metrics.WebhookState.WithLabelValues("pending_updates").Set(float64(info.PendingUpdateCount))
+	}
+	return missing
 }
