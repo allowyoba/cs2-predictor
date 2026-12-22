@@ -32,7 +32,8 @@ func TestAnnualScreenRequiresParticipationInRequestedChat(t *testing.T) {
 	deps.YearRanking = stats
 	deps.Elections = annualBallots{}
 	active := &stubActive{standings: []scoring.UserChatStanding{{ChatID: common.ChatID{Value: -100}, ChatTitle: "Own chat"}}}
-	h := electionViewHandler(deps, active)
+	member := &testScheduleMembership{allowed: true}
+	h := electionViewHandler(deps, active, member)
 	token := signInitData(t, `{"id":42}`, time.Now())
 	for _, tc := range []struct {
 		chat   string
@@ -44,7 +45,33 @@ func TestAnnualScreenRequiresParticipationInRequestedChat(t *testing.T) {
 			t.Fatalf("chat %s: %d %s", tc.chat, w.Code, w.Body)
 		}
 	}
+	member.allowed = false
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/year-election?chat=-100", token, nil))
+	if w.Code != http.StatusForbidden {
+		t.Fatal("departed participant can read election")
+	}
 	if stats.calls != 1 {
 		t.Fatalf("unauthorized ranking read: %d", stats.calls)
+	}
+}
+
+func TestElectionShowsCountsOnlyAfterConfirmedClosure(t *testing.T) {
+	now := time.Now()
+	winner := int64(42)
+	ballot := election.Ballot{PollID: "fixture", Deadline: now.Add(-time.Second), Counts: []int{1, 2, 3}, WinnerID: &winner}
+	v := applyBallotView(electionViewDTO{}, ballot, now)
+	if len(v.Counts) > 0 || v.WinnerID != nil {
+		t.Fatal("interim tally exposed after estimated deadline")
+	}
+	ballot.Closed = true
+	v = applyBallotView(electionViewDTO{}, ballot, now)
+	if len(v.Counts) != 3 || v.WinnerID != nil {
+		t.Fatal("unconfirmed winner or missing total")
+	}
+	ballot.Finished = true
+	v = applyBallotView(electionViewDTO{}, ballot, now)
+	if v.WinnerID == nil || *v.WinnerID != winner {
+		t.Fatal("confirmed winner missing")
 	}
 }

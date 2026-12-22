@@ -478,6 +478,11 @@ tour; that one's the reference manual.
 
 ### Mini App API
 
+The overview loads the dashboard, active picks and recent results in parallel. On return it
+rechecks access, preserves unsaved fields and refreshes the current screen without resubmitting
+changes. Live picks and annual ballots require current chat membership. Your own past results
+and awards remain in your history.
+
 `GET /api/miniapp/v1/teams?game=<cs2|dota2>&logos=<provider|hltv>` returns the game's teams with their crests,
 collected by the match sync (PandaScore, every game) and the weekly ranking fetch (HLTV, Counter-Strike). Carries
 no personal data, so it's cacheable and needs no `initData` handshake. Image URLs point to the bot’s local cache — see [team logos](docs/miniapp/TEAM_LOGOS.md).

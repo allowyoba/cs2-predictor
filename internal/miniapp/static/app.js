@@ -49,7 +49,19 @@
   }
 
   const params = new URLSearchParams(location.search);
-  const { fetchJSON, cancelRequest, RequestError, UnauthenticatedError, ForbiddenError } = window.PredictorNetwork;
+  const { cancelRequest, invalidateSession, RequestError, UnauthenticatedError, ForbiddenError } = window.PredictorNetwork;
+  async function fetchJSON(path, options) {
+    try {
+      return await window.PredictorNetwork.fetchJSON(path, options);
+    } catch (error) {
+      // A chat-level refusal does not revoke the player's personal account.
+      if (options?.signed && dashboard && !revoked) {
+        if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
+        else if (error instanceof ForbiddenError && error.access.status) showAccessNotice('forbidden');
+      }
+      throw error;
+    }
+  }
   /** Which crest set to ask for; mirrors the chat setting of the same name. */
   /**
    * logoSource is which crests this person asked for, as the dashboard
@@ -92,7 +104,6 @@
     } catch (error) {
       if (revision !== logoRevision) return;
       bulkLogoGames.delete(game);
-      console.warn('team crests unavailable, falling back to initials', error);
     }
   }
 
@@ -482,10 +493,9 @@
     } catch (error) {
       if (revision !== loadVersions.get('segments')) return;
       if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
-      // These four are extra readings of a record the rest of the app
-      // already shows, so losing them isn't worth an error banner over
-      // the screens that did load.
-      console.warn('segments unavailable', error);
+      for (const id of ['heatmapCard', 'mistakesCard', 'opponentsCard', 'fingerprintCard']) {
+        document.querySelector('#' + id).hidden = true;
+      }
     }
   }
 
@@ -1080,22 +1090,19 @@
   // have riding right now. This is what the app is opened for on a match
   // day, so it sits above the finished ones rather than behind a tab.
 
-  async function loadActive() {
+  async function loadActive(preview) {
     const revision = (loadVersions.get('active') || 0) + 1; loadVersions.set('active', revision);
     const root = document.querySelector('#activeList');
     if (!root) return;
     root.replaceChildren(emptyLine(t('ui.loading')));
     setText('#activeCount', '');
     try {
-      const body = await fetchJSON(`/api/miniapp/v1/me/active${scopeQuery()}`, { signed: true, requestKey: 'active' });
+      const body = await (preview || activeRequest());
       if (revision !== loadVersions.get('active')) return;
       renderActive(body.entries || []);
       setText('#activeCount', body.count ? `${body.count}` : '');
     } catch (error) {
       if (revision !== loadVersions.get('active')) return;
-      if (error instanceof ForbiddenError) { showAccessNotice('forbidden'); return; }
-      if (error instanceof UnauthenticatedError) { showAccessNotice('unauthenticated'); return; }
-      console.warn('active predictions unavailable', error);
       root.replaceChildren(failedLine(describeFailure(error, t('ui.active_predictions')), loadActive));
     }
   }
@@ -1148,7 +1155,7 @@
     const side = el('div', 'match-result pending');
     side.append(el('strong', null, entry.predicted), el('span', null, t('ui.your_prediction')));
     if (entry.poll_url) {
-      const poll = el('a', 'stream-link', t(entry.voting_open ? 'ui.vote' : 'ui.open_poll'));
+      const poll = el('a', 'stream-link', t(entry.voting_open ? 'ui.change_pick' : 'ui.open_poll'));
       poll.href = entry.poll_url;
       poll.target = '_blank';
       poll.rel = 'noopener noreferrer';
@@ -1319,7 +1326,7 @@
     const body=el('div');body.append(emptyLine(t('ui.loading_menu')));root.replaceChildren(controls,body);
     const revision=++annualRevision;
     try {
-      const data=await fetchJSON('/api/miniapp/v1/me/year-election?chat='+encodeURIComponent(annualChat)+'&year='+annualYear,{signed:true});
+      const data=await fetchJSON('/api/miniapp/v1/me/year-election?chat='+encodeURIComponent(annualChat)+'&year='+annualYear,{signed:true,requestKey:'year-election'});
       if (revision!==annualRevision) return;
       const stageKeys={qualifying:'ui.year_stage_qualifying',prepared:'ui.year_stage_prepared',voting:'ui.year_stage_voting',runoff:'ui.year_stage_runoff',winner:'ui.year_stage_winner',no_winner:'ui.year_stage_no_winner',insufficient:'ui.year_stage_insufficient',closing:'ui.year_stage_closing',disabled:'ui.year_stage_disabled'};
       body.replaceChildren(el('h3',null,t(stageKeys[data.stage] || stageKeys.qualifying)),el('p','field-hint',t('ui.year_rules')));
@@ -1341,17 +1348,22 @@
   async function loadYearAwards() {
     if (yearAwardsLoaded || yearAwardsBusy) return;
     yearAwardsBusy = true;
+    const revision = (loadVersions.get('year-awards') || 0) + 1;
+    loadVersions.set('year-awards', revision);
     try {
-      const response = await fetchJSON('/api/miniapp/v1/me/year-awards', {signed: true});
+      const response = await fetchJSON('/api/miniapp/v1/me/year-awards', {signed: true, requestKey: 'year-awards'});
+      if (revision !== loadVersions.get('year-awards')) return;
       if (!Array.isArray(response)) throw new Error('invalid awards response');
       yearAwards = response;
       yearAwardsLoaded = true;
       yearAwardsError = false;
     } catch (_) {
-      yearAwardsError = true;
+      if (revision === loadVersions.get('year-awards')) yearAwardsError = true;
     } finally {
-      yearAwardsBusy = false;
-      if (dashboard) renderAchievements(dashboard);
+      if (revision === loadVersions.get('year-awards')) {
+        yearAwardsBusy = false;
+        if (dashboard) renderAchievements(dashboard);
+      }
     }
   }
 
@@ -1692,14 +1704,14 @@
     return row;
   }
 
-  async function loadOverviewHistory(showForm = false) {
+  async function loadOverviewHistory(showForm = false, preview) {
     const key = showForm ? 'form-history' : 'recent-history';
     const revision = (loadVersions.get(key) || 0) + 1;
     loadVersions.set(key, revision);
     const maxWindow = Math.max(...ROLLING_WINDOWS);
     const query = scopeQuery({ limit: showForm ? maxWindow : RECENT_ON_DASHBOARD });
     try {
-      const body = await fetchJSON('/api/miniapp/v1/me/history' + query, { signed: true, requestKey: key });
+      const body = await (preview || historyRequest(query, key));
       if (revision !== loadVersions.get(key)) return;
       if (showForm) {
         const entries = body.entries || [];
@@ -1750,8 +1762,6 @@
       }
     } catch (error) {
       if (revision !== loadVersions.get('history')) return;
-      if (error instanceof ForbiddenError) showAccessNotice('forbidden');
-      else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
       const retry = failedLine(describeFailure(error, t('ui.history')), () => loadHistory(cursor));
       retry.classList.add('history-page-action');
       loading.replaceWith(retry);
@@ -1961,7 +1971,11 @@
     accessLookup = (async () => {
       try {
         const body = await fetchJSON('/api/miniapp/v1/me/access', { signed: true, method });
-        if (body.status === 'GRANTED' || body.operator) { await loadDashboard(); return; }
+        if (body.status === 'GRANTED' || body.operator) {
+          if (revoked) window.location.reload();
+          else await loadDashboard();
+          return;
+        }
         notice.replaceChildren(el('p', null, t(body.status === 'PENDING' ? 'ui.access_pending' : body.status === 'DENIED' ? 'ui.access_denied' : 'ui.access_required')));
         const actions = el('div', 'form-actions');
         if (body.status !== 'PENDING' && body.status !== 'DENIED') {
@@ -1981,10 +1995,27 @@
     for (const element of document.querySelectorAll('main, .bottom-nav, .header-actions')) element.hidden = !visible;
   }
 
+  let revoked = false;
+  function clearPersonalContent() {
+    revoked = true;
+    invalidateSession();
+    cancelScreenReads();
+    dashboard = dashboardScope = settings = adminChatID = annualChat = null;
+    yearAwards = []; recentEntries = []; annualChats = [];
+    settingDrafts.clear(); expandedSettings.clear(); screenStack.length = 0;
+    for (const selector of ['main', '#chatRail', '#gameRail', '#profilePill', '#appStatus']) {
+      document.querySelector(selector)?.replaceChildren();
+    }
+    try { tg?.BackButton?.hide?.(); } catch (_) { /* Optional on older clients. */ }
+  }
+
   function showAccessNotice(kind) {
     const notice = document.querySelector('#accessNotice');
     const shell = document.querySelector('#app'); if (!notice || !shell) return;
+    if (!document.querySelector('#sheetBackdrop').hidden) document.querySelector('#closeSheet').click();
     showPersonalContent(false);
+    if (kind !== 'failed' && dashboard && !revoked) clearPersonalContent();
+    else cancelScreenReads();
     shell.dataset.state = kind; notice.hidden = false;
     if (kind === 'forbidden') {
       const check = el('button', 'text-action', t('ui.access_check'));
@@ -2088,9 +2119,25 @@
     }
   }
 
-  function loadScreenData(name, { revalidateSettings = false } = {}) {
+  function activeRequest() {
+    return fetchJSON('/api/miniapp/v1/me/active' + scopeQuery(), { signed: true, requestKey: 'active' });
+  }
+
+  function historyRequest(query, key) {
+    return fetchJSON('/api/miniapp/v1/me/history' + query, { signed: true, requestKey: key });
+  }
+
+  function dashboardPreview() {
+    const active = activeRequest();
+    const history = historyRequest(scopeQuery({ limit: RECENT_ON_DASHBOARD }), 'recent-history');
+    // Keep early failures for each section's retry button after the dashboard is verified.
+    void Promise.allSettled([active, history]);
+    return { active, history };
+  }
+
+  function loadScreenData(name, { revalidateSettings = false, preview } = {}) {
     switch (name) {
-      case 'dashboard': void loadActive(); void loadOverviewHistory(); break;
+      case 'dashboard': void loadActive(preview?.active); void loadOverviewHistory(false, preview?.history); break;
       case 'schedule': void loadSchedule(); break;
       case 'playoffs': void loadPlayoffs(); break;
       case 'analytics': void loadSegments(); void loadOverviewHistory(true); break;
@@ -2101,7 +2148,7 @@
       case 'admin': void loadMenu({}, 'admin'); void loadSettings(); break;
       case 'admin-settings': void loadSettings(); break;
       case 'menu':
-        if (!document.querySelector('#menuSurface').childNodes.length) void loadMenu();
+        if (!revalidating && !document.querySelector('#menuSurface').childNodes.length) void loadMenu();
         break;
       case 'settings':
         if (settings) renderSettings(settings);
@@ -2113,24 +2160,29 @@
   async function loadDashboard() {
     const revision = (loadVersions.get('dashboard') || 0) + 1; loadVersions.set('dashboard', revision);
     try {
-      const data = await fetchJSON(`/api/miniapp/v1/me/dashboard${scopeQuery()}`, { signed: true, requestKey: 'dashboard' });
-      if (revision !== loadVersions.get('dashboard')) return;
+      const pending = fetchJSON(`/api/miniapp/v1/me/dashboard${scopeQuery()}`, { signed: true, requestKey: 'dashboard' });
+      const epoch = screenEpoch;
+      const preview = activeScreen() === 'dashboard' ? dashboardPreview() : undefined;
+      const data = await pending;
+      if (revision !== loadVersions.get('dashboard') || suspended || revoked) return;
+      if (scope.chat !== null && !data.chats?.some((chat) => chat.id === scope.chat)) {
+        scope.chat = null;
+        return refresh();
+      }
       i18n.setLocale(data.user.locale);
       applyDashboard(data);
       renderFilterBar(data.games || [], data.chats || []);
-      loadScreenData(activeScreen());
+      loadScreenData(activeScreen(), { preview: epoch === screenEpoch ? preview : undefined, revalidateSettings: revalidating });
+      revalidating = false;
       const notice = document.querySelector('#accessNotice');
       if (notice) notice.hidden = true;
       showPersonalContent(true);
       document.querySelector('#app').dataset.state = 'ready'; updateContextFilters();
     } catch (error) {
       if (revision !== loadVersions.get('dashboard')) return;
-      if (error instanceof ForbiddenError) showAccessNotice('forbidden');
+      if (error instanceof ForbiddenError && error.access.status) showAccessNotice('forbidden');
       else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
-      else {
-        console.warn('dashboard unavailable', error);
-        showAccessNotice('failed');
-      }
+      else showAccessNotice('failed');
     }
   }
 
@@ -2159,20 +2211,67 @@
     await refresh();
   }
 
+  let screenEpoch = 0;
+  function cancelScreenReads({ keepDashboard = false, keepSettings = false } = {}) {
+    ++screenEpoch;
+    for (const [key, version] of loadVersions) {
+      if ((key === 'settings' && keepSettings) || (key === 'dashboard' && keepDashboard)) continue;
+      loadVersions.set(key, version + 1);
+      cancelRequest(key);
+    }
+    for (const key of ['active', 'recent-history', 'admin-entry', 'year-election', 'year-awards']) cancelRequest(key);
+    ++annualRevision;
+    yearAwardsBusy = false;
+    if (!keepSettings) {
+      ++adminChatRevision;
+      cancelRequest('admin-chat-settings');
+    }
+  }
+
+  let suspended = false;
+  let revalidating = false;
+  function suspend() {
+    if (suspended || revoked || !loadVersions.has('dashboard')) return;
+    if (['unauthenticated', 'forbidden'].includes(document.querySelector('#app').dataset.state)) return;
+    suspended = true;
+    ++menuEpoch;
+    if (!document.querySelector('#sheetBackdrop').hidden) document.querySelector('#closeSheet').click();
+    rememberSettingsUI();
+    cancelScreenReads();
+    ++refreshRevision;
+    cancelRequest('schedule-export');
+    showPersonalContent(false);
+    document.querySelector('#app').dataset.state = 'checking';
+    const notice = document.querySelector('#accessNotice');
+    notice.replaceChildren(emptyLine(t('ui.loading'))); notice.hidden = false;
+    updateContextFilters();
+  }
+
+  function resume() {
+    if (!suspended || document.hidden || revoked) return;
+    suspended = false;
+    revalidating = true;
+    settings = null;
+    yearAwardsLoaded = false; yearAwards = [];
+    for (const selector of ['#adminSurface', '#menuSurface', '#menuStatus', '#adminStatus', '#adminChat', '#chatSettings', '#personalSettings', '#yearElection']) {
+      document.querySelector(selector)?.replaceChildren();
+    }
+    document.querySelector('#adminOpen').hidden = true;
+    document.querySelector('#adminSettingsOpen').hidden = true;
+    void refresh();
+  }
+
   let refreshRevision = 0;
   /** Refresh invalidates requests from the previous filter before loading the new dashboard. */
   async function refresh() {
     const revision = ++refreshRevision;
     cancelRequest('schedule-export');
-    for (const selector of ['#scheduleList', '#historyFeed', '#activeList']) {
+    recentEntries = [];
+    for (const selector of ['#scheduleList', '#historyFeed', '#activeList', '#recentMatches', '#rollingChart', '#playoffRounds', '#chatStandings', '#medalList']) {
       document.querySelector(selector)?.replaceChildren(emptyLine(t('ui.loading')));
     }
     setText('#activeCount', '');
-    for (const [key, version] of loadVersions) {
-      if (key === 'settings') continue;
-      loadVersions.set(key, version + 1);
-      cancelRequest(key);
-    }
+    cancelScreenReads({ keepSettings: !revalidating });
     const filters = document.querySelector('#filterBar');
     filters?.setAttribute('aria-busy', 'true');
     try {
@@ -2471,6 +2570,7 @@
   }
 
   const menuBusy = new Set();
+  let menuEpoch = 0;
 
   async function loadAdminEntry() {
     const entry = document.querySelector('#adminOpen');
@@ -2492,6 +2592,7 @@
     menuBusy.add(surface); root.setAttribute('aria-busy', 'true');
     notice.classList.remove('is-error'); notice.textContent = t('ui.loading_menu'); notice.hidden = false;
     const focusedControl = document.activeElement; const focusAction = focusedControl?.dataset.menuAction;
+    const generation = menuEpoch;
     const controls = [home, ...root.querySelectorAll('button, input')].filter(Boolean);
     const disabled = controls.map((control) => control.disabled);
     controls.forEach((control) => { control.disabled = true; });
@@ -2501,6 +2602,7 @@
       const view = adminHome
         ? await fetchJSON('/api/miniapp/v1/me/admin', { signed: true })
         : await fetchJSON('/api/miniapp/v1/me/menu', { signed: true, method: 'POST', body: action });
+      if (generation !== menuEpoch || revoked) return;
       const cards = [], messages = [];
       for (const message of view.messages || []) {
         if (message.callback_query_id) { if (message.text) messages.push(message.text); continue; }
@@ -2517,6 +2619,7 @@
         }
       }
     } catch (error) {
+      if (generation !== menuEpoch || revoked) return;
       const message = error instanceof RequestError && error.status < 500 || error instanceof ForbiddenError || error instanceof UnauthenticatedError ? describeFailure(error, t('ui.menu_title')) : t('ui.menu_failed');
       notice.classList.add('is-error'); notice.replaceChildren(document.createTextNode(message));
       const retry = el('button', 'text-action', t(isAdmin ? 'ui.admin_home' : 'ui.menu_home'));
@@ -2583,8 +2686,6 @@
       settings = latest; renderSettings(settings);
     } catch (error) {
       if (revision !== loadVersions.get('settings')) return;
-      if (error instanceof ForbiddenError) showAccessNotice('forbidden');
-      else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
       root.replaceChildren(failedLine(describeFailure(error, t('ui.settings')), loadSettings));
     }
   }
@@ -2962,7 +3063,12 @@
 
   let settingsWrite = Promise.resolve();
   function queueSettingsWrite(write) {
-    const next = settingsWrite.catch(() => {}).then(write); settingsWrite = next; return next;
+    const next = settingsWrite.catch(() => {}).then(() => {
+      if (revoked) throw new UnauthenticatedError();
+      return write();
+    });
+    settingsWrite = next;
+    return next;
   }
 
   function patchPersonal(body) {
@@ -3015,6 +3121,7 @@
   function activeScreen() { return screens.find((screen) => screen.classList.contains('is-active'))?.dataset.screen || 'dashboard'; }
 
   function goBack() {
+    if (revoked || suspended) return;
     const current = activeScreen();
     showScreen(screenStack.pop() || parentTab[current] || 'dashboard', { back: true });
   }
@@ -3060,6 +3167,7 @@
     }
     syncBackButton(name);
     if (current !== name && document.querySelector('#app').dataset.state === 'ready') {
+      cancelScreenReads({ keepDashboard: true });
       loadScreenData(name, { revalidateSettings: true });
     }
   }
@@ -3223,10 +3331,15 @@
     initFilters();
     initSheet();
 
+    document.addEventListener('visibilitychange', () => document.hidden ? suspend() : resume());
+    window.addEventListener('pagehide', suspend);
+    window.addEventListener('pageshow', resume);
+    try {
+      tg?.onEvent?.('deactivated', suspend);
+      tg?.onEvent?.('activated', resume);
+    } catch (_) { /* Browser visibility events still work. */ }
+    showScreen(params.get('screen') || 'dashboard');
     void loadDashboard();
-    const screen = params.get('screen');
-    if (screen) showScreen(screen);
-    else showScreen('dashboard');
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

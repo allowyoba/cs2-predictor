@@ -31,7 +31,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		       g.code, e.name,
 		       m.scheduled_at, p.closes_at,
 	       p.telegram_message_id, p.topic_id, m.status,
-	       (p.status='OPEN' AND p.closes_at>now() AND m.status IN ('NOT_STARTED','POSTPONED')
+	       (p.status='OPEN' AND p.closes_at=m.scheduled_at AND p.closes_at>now() AND m.status IN ('NOT_STARTED','POSTPONED')
 	        AND (m.actual_started_at IS NULL OR m.actual_started_at > now())),
 		       COALESCE(team1.name, ''), COALESCE(team2.name, ''),
 		       CASE WHEN p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id THEN po.second_score ELSE po.first_score END,

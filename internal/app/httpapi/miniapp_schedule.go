@@ -37,10 +37,6 @@ type scheduleDTO struct {
 	Truncated bool               `json:"truncated"`
 }
 
-type scheduleMembership interface {
-	IsMember(context.Context, common.ChatID, common.UserID) (bool, error)
-}
-
 func scheduleHandler(deps MiniAppDeps, authz MiniAppAuthorizer) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		reader, ok := deps.Stats.(personalScheduleReader)
@@ -58,7 +54,7 @@ func scheduleHandler(deps MiniAppDeps, authz MiniAppAuthorizer) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		chatID, err := scheduleChat(r.Context(), user.ID, selected.ChatID, authz)
+		chatID, err := memberChat(r.Context(), user.ID, selected.ChatID, authz)
 		if err != nil {
 			miniAppError(w, deps.Log, "membership check unavailable", err)
 			return
@@ -99,21 +95,6 @@ func scheduleHandler(deps MiniAppDeps, authz MiniAppAuthorizer) http.Handler {
 		}
 		writeJSON(w, scheduleDTO{Entries: entries, Truncated: truncated})
 	})
-}
-
-func scheduleChat(ctx context.Context, userID common.UserID, selected *common.ChatID, authz MiniAppAuthorizer) (*common.ChatID, error) {
-	if selected == nil || selected.Value == userID.Value {
-		return &common.ChatID{Value: userID.Value}, nil
-	}
-	membership, ok := authz.(scheduleMembership)
-	if !ok || selected.Value >= 0 {
-		return nil, nil
-	}
-	member, err := membership.IsMember(ctx, *selected, userID)
-	if err != nil || !member {
-		return nil, err
-	}
-	return selected, nil
 }
 
 func scheduleCalendar(items []scoring.ScheduledPrediction, now time.Time) string {
