@@ -72,8 +72,11 @@ func (o *Outbox) SurveyResultSent(ctx context.Context, pollID string) (bool, err
 	return sent, err
 }
 
-func (o *Outbox) MarkSurveyResultSent(ctx context.Context, pollID string) error {
-	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE settings_survey_poll SET payload=payload || jsonb_build_object('resultSentAt',now()) WHERE poll_id=$1 AND NOT (payload ? 'resultSentAt')`, pollID)
+func (o *Outbox) MarkSurveyResultSent(ctx context.Context, pollID string, messageID int64) error {
+	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE settings_survey_poll SET payload=payload
+ || jsonb_build_object('resultSentAt',now())
+ || CASE WHEN $2::bigint>0 THEN jsonb_build_object('resultMessageId',$2::bigint) ELSE '{}'::jsonb END
+ WHERE poll_id=$1 AND completed_at IS NOT NULL AND NOT (payload ? 'resultSentAt')`, pollID, messageID)
 	return err
 }
 
@@ -95,4 +98,33 @@ func (o *Outbox) SetupSurveySent(ctx context.Context, id common.ChatID, key stri
 	var sent bool
 	err := executor(ctx, o.pool).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM settings_survey_poll WHERE chat_id=$1 AND payload->>'setupKey'=$2)`, id.Value, key).Scan(&sent)
 	return sent, err
+}
+
+func (o *Outbox) SurveyReports(ctx context.Context, id common.ChatID, limit, offset int) ([]common.SurveyReport, error) {
+	if limit < 1 || limit > 20 || offset < 0 {
+		return nil, errors.New("invalid survey page")
+	}
+	rows, err := executor(ctx, o.pool).Query(ctx, `
+ SELECT COALESCE(payload->>'question',''),payload->'options',
+   CASE WHEN completed_at IS NOT NULL THEN payload->'counts' END,
+   CASE WHEN completed_at IS NOT NULL THEN (payload->>'totalVoters')::integer END,
+   COALESCE((payload->>'messageId')::bigint,0),
+   COALESCE((payload->>'resultMessageId')::bigint,0),
+   (payload->>'topic')::bigint,COALESCE((payload->>'closeDate')::bigint,0),
+   completed_at IS NOT NULL,payload ? 'resultSentAt',
+   completed_at IS NOT NULL AND COALESCE(payload->>'countsSource','') NOT IN ('telegram_reply','telegram_update')
+ FROM settings_survey_poll WHERE chat_id=$1
+ ORDER BY (completed_at IS NULL) DESC, (payload->>'closeDate')::bigint DESC NULLS LAST,
+          completed_at DESC, poll_id DESC
+ LIMIT $2 OFFSET $3`, id.Value, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (common.SurveyReport, error) {
+		var v common.SurveyReport
+		err := row.Scan(&v.Question, &v.Options, &v.Counts, &v.TotalVoters, &v.MessageID, &v.ResultMessageID,
+			&v.Topic, &v.CloseDate, &v.Completed, &v.Delivered, &v.Archived)
+		return v, err
+	})
 }
