@@ -44,6 +44,7 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 	scope, data := splitCallbackScope(data)
 	actor := common.UserID{Value: cb.From.ID}
 	if scope.userID != nil && *scope.userID != actor {
+		h.recordNavigation("group", data, chat.ErrAccessDenied)
 		return h.alert(ctx, cb.ID, h.Texts.Get("menu.not_yours", settings.Locale))
 	}
 	if cb.Message.EphemeralMessageID != nil || strings.HasPrefix(data, "stats:notif:") || strings.HasPrefix(data, "odds:play:") || strings.HasPrefix(data, "odds:vote:") {
@@ -53,6 +54,7 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 	h.touchMenu(ctx, settings.ChatID, cb.Message.MessageID)
 
 	answered, cbErr := h.routeCallback(ctx, cb, *settings, data)
+	h.recordNavigation("group", data, cbErr)
 	finalErr := h.handleCommandError(ctx, *settings, nil, data, cbErr)
 	// A branch that already answered via a toast (h.toast) must not be
 	// answered again — Telegram accepts exactly one answerCallbackQuery per
@@ -128,6 +130,9 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = nil
 	case data == "odds:mine":
 		err = h.personalOddsContests(ctx, target, userID, locale)
+	case strings.HasPrefix(data, "pstats:reminder:"):
+		page := "pstats:day:" + strings.TrimPrefix(data, "pstats:reminder:") + ":0"
+		err = h.playerCallback(ctx, sendTarget(target.chatID, nil), userID, locale, page)
 	case strings.HasPrefix(data, "pstats:day:"):
 		err = h.playerCallback(ctx, target, userID, locale, data)
 	case data == "pstats:menu":
@@ -148,6 +153,8 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.systemToolsMenu(ctx, target, userID, locale)
 	case data == "hub:provider_status":
 		err = h.providerStatusView(ctx, target, userID, locale)
+	case data == "hub:activity":
+		err = h.activityView(ctx, target, userID, locale)
 	case data == "hub:host_status":
 		err = h.hostStatusView(ctx, target, userID, locale)
 	case data == "hub:outbox":
@@ -456,6 +463,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		}
 	}
 
+	h.recordNavigation("private", data, err)
 	// Routed through handleCommandError just like the group callback path
 	// above: a known error type (chat.ErrAccessDenied, a validationError)
 	// gets its usual friendly reply, and — same fallback added there now —
