@@ -1,0 +1,110 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	pg "cs2predictor/internal/adapter/postgres"
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/prediction"
+	"cs2predictor/internal/domain/subscription"
+	"cs2predictor/internal/platform/common"
+)
+
+type scheduleGateway struct{ oddsTestGateway }
+
+func (g *scheduleGateway) Send(ctx context.Context, p prediction.Poll) (prediction.SentPoll, error) {
+	sent, err := g.oddsTestGateway.Send(ctx, p)
+	sent.TopicID = p.TopicID
+	return sent, err
+}
+
+func TestTopicScheduleTracksOnlyOriginalOpenPolls(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	deadline := now.Add(2 * time.Hour)
+	m.ScheduledAt = &deadline
+	catalog := pg.NewCompetitionRepository(pool)
+	chats := pg.NewChatRepository(pool)
+	id := common.ChatID{Value: -883}
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.SetEnabledGames(ctx, id, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
+	const thread int64 = 17
+	topic := thread
+	svc := prediction.NewService(pg.NewPredictionRepository(pool), &scheduleGateway{}, common.FixedClock(now))
+	poll, _, err := svc.Ensure(ctx, m, id, &topic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := pg.NewScoringRepository(pool)
+	expect := func(thread int64, when time.Time, n int) {
+		t.Helper()
+		list, err := repo.TopicPolls(ctx, id, when, thread)
+		if err != nil || len(list) != n {
+			t.Fatalf("expected %d, got %d: %v", n, len(list), err)
+		}
+		if n == 1 && (list[0].TopicID == nil || *list[0].TopicID != topic || list[0].MessageID != *poll.TelegramMessageID || !list[0].ClosesAt.Equal(deadline)) {
+			t.Fatal("misdirected poll")
+		}
+	}
+	expect(thread, now, 0)
+	subs := pg.NewSubscriptionRepository(pool)
+	if _, err := subs.Subscribe(ctx, subscription.EventSubscription{ChatID: id, EventID: m.EventID, SubscribedAt: now, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	expect(thread, now, 1)
+	expect(thread, deadline, 0)
+	expect(0, now, 0)
+	expect(thread+1, now, 0)
+	later := deadline.Add(time.Hour)
+	m.ScheduledAt = &later
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	expect(thread, now, 0)
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET closes_at=$1 WHERE id=$2", later, poll.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	deadline = later
+	expect(thread, now, 1)
+	m.ActualStartedAt = &now
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	expect(thread, now, 0)
+	media := pg.NewTelegramMedia(pool)
+	b, err := media.TopicSchedule(ctx, id.Value, topic)
+	if err != nil || b.MessageID != 0 || b.Enabled {
+		t.Fatalf("unexpected new board: %v", err)
+	}
+	b.Enabled, b.MessageID, b.Media, b.Digest = true, 16, "rich_photo", "content"
+	if err := media.SaveTopicSchedule(ctx, b, now); err != nil {
+		t.Fatal(err)
+	}
+	due := func(when time.Time, n int) {
+		t.Helper()
+		rows, err := media.DueTopicSchedules(ctx, when)
+		if err != nil || len(rows) != n || n > 0 && rows[0].MessageID != 16 {
+			t.Fatalf("due %d want %d: %v", len(rows), n, err)
+		}
+	}
+	due(now, 0)
+	due(now.Add(time.Minute), 1)
+	due(now.Add(time.Minute), 0)
+	read, err := media.TopicSchedule(ctx, id.Value, topic)
+	if err != nil || read.Media != b.Media || read.MessageID != b.MessageID || read.Digest != b.Digest || !read.Enabled {
+		t.Fatal("board not persisted")
+	}
+	b.Enabled = false
+	if err := media.SaveTopicSchedule(ctx, b, now); err != nil {
+		t.Fatal(err)
+	}
+	due(now.Add(2*time.Minute), 0)
+}

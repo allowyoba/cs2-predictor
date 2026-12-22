@@ -73,7 +73,7 @@ func (h *UpdateHandler) openManagedChat(ctx context.Context, target replyTarget,
 	if err != nil {
 		return err
 	}
-	if settings == nil {
+	if settings == nil || !settings.Active {
 		return denied()
 	}
 	if p := surfaceFrom(ctx); p != nil && p.menu != nil {

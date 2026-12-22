@@ -297,6 +297,7 @@ func run() error {
 	electionGateway := &telegram.ElectionGateway{Cards: cards, Widgets: widgets, Client: telegramClient, Chats: chats, Texts: texts}
 	elections := &app.ElectionService{Chats: chats, Active: chats, Scoring: scoringRepo, Store: electionRepo, Switches: chats, Gateway: electionGateway, Clock: clock, Lock: clusterLock, Outbox: outbox, RunTx: runTx, Log: log}
 	updateHandler := &telegram.UpdateHandler{
+		Schedules: mediaFiles, ScheduleLock: clusterLock,
 		Cards:              cards,
 		Widgets:            widgets,
 		Elections:          electionRepo,
@@ -513,6 +514,7 @@ func run() error {
 			previews := &app.OddsLifecycle{Store: market, Catalog: catalog, Provider: provider, Lock: clusterLock, Clock: clock, Log: log}
 			runBackground("market-previews", time.Minute, previews.RefreshPreviews)
 		}
+		runBackgroundAfter("topic-schedules", 30*time.Second, 10*time.Second, updateHandler.RefreshSchedules)
 		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
 		runBackground("check-poll-deadlines", 5*time.Second, synchronizer.CheckPollDeadlines)
 		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
@@ -67,13 +69,7 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 	return out, rows.Err()
 }
 
-func (r *ScoringRepository) PendingPolls(ctx context.Context, user common.UserID, now time.Time, limit int) ([]scoring.PendingPoll, error) {
-	if limit <= 0 {
-		return nil, nil
-	}
-	rows, err := executor(ctx, r.pool).Query(ctx, `
- SELECT chat_id,title,first_name,second_name,closes_at,telegram_message_id,topic_id FROM (
- SELECT DISTINCT ON (p.chat_id) c.id AS chat_id,c.title,t1.name AS first_name,t2.name AS second_name,p.closes_at,p.telegram_message_id,p.topic_id,p.id
+const openPollJoins = `
  FROM match_poll p
  JOIN telegram_chat c ON c.id=p.chat_id AND c.active
  JOIN esport_match m ON m.id=p.match_id
@@ -85,7 +81,20 @@ func (r *ScoringRepository) PendingPolls(ctx context.Context, user common.UserID
  JOIN team t2 ON t2.id=mt2.team_id
  WHERE p.status='OPEN' AND p.closes_at>$2 AND p.telegram_message_id>0 AND p.telegram_poll_id IS NOT NULL
  AND m.status IN ('NOT_STARTED','POSTPONED') AND (m.actual_started_at IS NULL OR m.actual_started_at>$2)
+ AND ((p.first_team_id IS NULL OR p.second_team_id IS NULL) OR
+ (p.first_team_id=mt1.team_id AND p.second_team_id=mt2.team_id) OR
+ (p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id))
  AND (NOT p.bot_managed_deadline OR p.closes_at=m.scheduled_at)
+`
+
+func (r *ScoringRepository) PendingPolls(ctx context.Context, user common.UserID, now time.Time, limit int) ([]scoring.PendingPoll, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+ SELECT chat_id,title,first_name,second_name,closes_at,telegram_message_id,topic_id FROM (
+ SELECT DISTINCT ON (p.chat_id) c.id AS chat_id,c.title,t1.name AS first_name,t2.name AS second_name,p.closes_at,p.telegram_message_id,p.topic_id,p.id
+`+openPollJoins+`
  AND EXISTS (SELECT 1 FROM prediction_vote v JOIN match_poll prev ON prev.id=v.poll_id WHERE v.user_id=$1 AND prev.chat_id=c.id)
  AND NOT EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id=p.id AND v.user_id=$1)
  AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id AND v.user_id=$1)
@@ -94,6 +103,24 @@ func (r *ScoringRepository) PendingPolls(ctx context.Context, user common.UserID
 	if err != nil {
 		return nil, err
 	}
+	return scanPendingPolls(rows)
+}
+
+func (r *ScoringRepository) TopicPolls(ctx context.Context, chatID common.ChatID, now time.Time, topic int64) ([]scoring.PendingPoll, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT c.id,c.title,t1.name,t2.name,p.closes_at,p.telegram_message_id,p.topic_id
+ `+openPollJoins+`
+ AND p.chat_id=$1 AND COALESCE(p.topic_id,0)=$3 AND m.scheduled_at=p.closes_at
+ AND (EXISTS(SELECT 1 FROM event_subscription es WHERE es.chat_id=p.chat_id AND es.event_id=m.event_id AND es.active)
+ OR EXISTS(SELECT 1 FROM target_follow_match fm JOIN target_subscription ts ON ts.id=fm.subscription_id
+ WHERE fm.match_id=m.id AND ts.chat_id=p.chat_id AND `+currentRecordedFollow+`))
+ ORDER BY p.closes_at,p.id LIMIT 7`, chatID.Value, now, topic)
+	if err != nil {
+		return nil, err
+	}
+	return scanPendingPolls(rows)
+}
+
+func scanPendingPolls(rows pgx.Rows) ([]scoring.PendingPoll, error) {
 	defer rows.Close()
 	var result []scoring.PendingPoll
 	for rows.Next() {
