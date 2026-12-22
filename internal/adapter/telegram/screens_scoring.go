@@ -10,6 +10,8 @@ import (
 
 func (h *UpdateHandler) pointsModeLabel(mode competition.PointsMode, locale common.LocaleCode) string {
 	switch mode {
+	case competition.PointsSeries:
+		return h.Texts.Get("settings.scoring_series", locale)
 	case competition.PointsDistance:
 		return h.Texts.Get("settings.scoring_distance", locale)
 	case competition.PointsExact:
@@ -26,7 +28,7 @@ func (h *UpdateHandler) pointsModeView(ctx context.Context, target replyTarget, 
 	}
 	locale := settings.Locale
 	var rows [][]InlineButton
-	for _, mode := range []competition.PointsMode{competition.PointsCurrent, competition.PointsDistance, competition.PointsExact} {
+	for _, mode := range []competition.PointsMode{competition.PointsCurrent, competition.PointsDistance, competition.PointsExact, competition.PointsSeries} {
 		label := statsFilterLabel(current == mode, h.pointsModeLabel(mode, locale))
 		rows = append(rows, []InlineButton{button(label, "settings:scoring:"+string(mode))})
 	}
@@ -35,9 +37,7 @@ func (h *UpdateHandler) pointsModeView(ctx context.Context, target replyTarget, 
 }
 
 func (h *UpdateHandler) setPointsMode(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, mode competition.PointsMode) (bool, error) {
-	switch mode {
-	case competition.PointsCurrent, competition.PointsDistance, competition.PointsExact:
-	default:
+	if !mode.Valid() {
 		return false, newValidationError("invalid points mode")
 	}
 	var changed bool

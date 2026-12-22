@@ -272,6 +272,8 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		}
 	}
 	switch poll.PointsMode {
+	case competition.PointsSeries:
+		description = g.texts.Get("poll.points_series", locale) + "\n" + description
 	case competition.PointsDistance:
 		description = g.texts.Get("poll.points_distance", locale) + "\n" + description
 	case competition.PointsExact:
