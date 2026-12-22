@@ -2,7 +2,6 @@ package telegram
 
 import (
 	"context"
-	"cs2predictor/internal/domain/chat"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,7 +10,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/election"
 	"cs2predictor/internal/platform/common"
 	"cs2predictor/internal/platform/matchcard"
@@ -339,5 +341,21 @@ func TestAnimationRefusedUsesStillBeforeText(t *testing.T) {
 				t.Fatal("expected one successful static fallback")
 			}
 		})
+	}
+}
+
+func TestTelegramAndPublicCardsUseTheSameResult(t *testing.T) {
+	match := competition.Match{
+		Status: competition.MatchFinished, FirstTeam: &competition.Team{Name: "A"}, SecondTeam: &competition.Team{Name: "B"},
+		Format: competition.SeriesFormat{Kind: competition.FixedMaps, Size: 2}, Score: &competition.MatchScore{First: 1, Second: 1},
+	}
+	public := matchcard.MatchScene(match, competition.Event{Name: "Cup", Game: competition.GameCS2}, time.UTC, false, matchcard.Logo{}, matchcard.Logo{})
+	for _, score := range []string{"1:1", "1 - 1"} {
+		sent := matchResultCard(t.Context(), nil, common.MatchResultNotification{
+			EventName: "Cup", Game: "CS2", Format: "BO2", Score: score, FirstTeam: "A", SecondTeam: "B",
+		}, common.LocaleRU)
+		if public.Winner != sent.Winner || public.Score != sent.Score || public.Series != sent.Series || public.Header != sent.Header {
+			t.Errorf("inconsistent result: %+v", sent)
+		}
 	}
 }

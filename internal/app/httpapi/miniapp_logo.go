@@ -98,6 +98,10 @@ func serveLogoImage(w http.ResponseWriter, r *http.Request, contentType, digest 
 	if digest != "" && r.URL.Query().Get("v") == digest {
 		cacheControl = "public, max-age=31536000, immutable"
 	}
+	servePublicImage(w, r, contentType, digest, cacheControl, data)
+}
+
+func servePublicImage(w http.ResponseWriter, r *http.Request, contentType, digest, cacheControl string, data []byte) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", cacheControl)
 	if digest != "" {
