@@ -182,21 +182,13 @@ func run() error {
 		PerChatMessagesPerSecond: telegram.DefaultPerChatMessagesPerSecond,
 	}
 	telegramClient := telegram.NewClient(telegramConfig, httpClient)
-	// Resolved once at startup (rather than per-render) for the t.me/<username>
-	// deep links that hand a group's admin panel off to a DM — fails fast like
-	// the other required startup checks, since the whole bot depends on
-	// Telegram connectivity anyway.
+	// Deep links need a verified identity before we serve requests.
 	botUser, err := telegramClient.GetMe(ctx)
 	if err != nil {
 		return fmt.Errorf("get bot identity: %w", err)
 	}
 	if botUser.Username == nil || *botUser.Username == "" {
 		return fmt.Errorf("bot account has no username set")
-	}
-	// Best-effort: the "/" autocomplete hints are a convenience, not a
-	// dependency — a failure here must never block startup.
-	if err := telegram.RegisterCommands(ctx, telegramClient); err != nil {
-		log.Warn("registering telegram command hints failed", "error", err)
 	}
 	membership := telegram.NewMembershipAdapter(telegramClient)
 	authorization := chat.NewAuthorizationService(chats, membership)
@@ -635,6 +627,11 @@ func run() error {
 	// searchable by its spelling.
 	startupTasks := append([]func(ctx context.Context){}, enrichmentBuilt.StartupTasks...)
 	startupTasks = append(startupTasks,
+		func(ctx context.Context) {
+			if err := telegram.RegisterCommands(ctx, telegramClient); err != nil && ctx.Err() == nil {
+				log.Warn("registering telegram command hints failed", "error", err)
+			}
+		},
 		(&app.SearchKeyBackfill{Store: rosterRepo, Lock: clusterLock, Log: log}).Run,
 	)
 	for _, task := range startupTasks {

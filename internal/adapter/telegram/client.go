@@ -37,8 +37,7 @@ func DefaultConfig() Config {
 
 // APIError wraps a Telegram Bot API failure. It intentionally never embeds
 // the underlying transport error (which could contain the request URL, and
-// therefore the bot token) — only Telegram's own "ok":false description,
-// which is safe to surface. See client_test.go for the contract test.
+// therefore the bot token). Descriptions are for classification, never logs.
 type APIError struct {
 	Method  string
 	Message string
@@ -48,8 +47,9 @@ type APIError struct {
 	// parameters.retry_after). Call already retries on this
 	// automatically; these fields are exposed mainly for tests and
 	// logging.
-	ErrorCode  int
-	RetryAfter int
+	ErrorCode     int
+	RetryAfter    int
+	transientRead bool
 	// MigrateToChatID is the supergroup id that replaced the chat this
 	// call was aimed at (Telegram's own parameters.migrate_to_chat_id).
 	// Set only for that error, and the only way a caller can learn the new
@@ -167,6 +167,8 @@ func NewClient(config Config, httpClient *http.Client) *Client {
 // adapter needs it, so it isn't cached here; the caller is expected to
 // resolve it once and hold onto the result).
 func (c *Client) GetMe(ctx context.Context) (User, error) {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
 	raw, err := c.Call(ctx, "getMe", nil)
 	if err != nil {
 		return User{}, err
@@ -283,10 +285,8 @@ type apiEnvelope struct {
 // the raw "result" field. Queued calls defer on 429. Interactive calls retry, honoring
 // Telegram's own retry_after (capped at maxRetryWait, up to maxRetryAttempts
 // times) — safe to retry because a 429 means Telegram rejected the request
-// before processing it, unlike a transport-level timeout where the call may
-// have already gone through. Any transport-level failure is rewritten as a
-// generic APIError without the underlying error text (see APIError's doc)
-// and is NOT retried, for the same reason.
+// before processing it. Only the read-only startup identity check may retry
+// an ambiguous transport failure.
 func (c *Client) Call(ctx context.Context, method string, payload any) (json.RawMessage, error) {
 	payload = silentPayload(ctx, method, payload)
 	if raw, handled, err := prepareMediaPresentation(ctx, method, payload); handled || err != nil {
@@ -317,18 +317,31 @@ func (c *Client) Call(ctx context.Context, method string, payload any) (json.Raw
 		lastErr = err
 
 		apiErr, ok := err.(*APIError)
-		if !ok || !apiErr.IsRateLimited() || attempt == maxRetryAttempts {
+		if !ok || attempt == maxRetryAttempts {
 			return nil, err
 		}
-		wait := time.Duration(apiErr.RetryAfter) * time.Second
-		if wait <= 0 || wait > maxRetryWait {
-			wait = maxRetryWait
+		wait := apiErr.retryDelay(method, attempt)
+		if wait <= 0 {
+			return nil, err
 		}
 		if sleepErr := c.sleep(ctx, wait); sleepErr != nil {
 			return nil, sleepErr
 		}
 	}
 	return nil, lastErr
+}
+
+func (e *APIError) retryDelay(method string, attempt int) time.Duration {
+	if e.IsRateLimited() {
+		if e.RetryAfter <= 0 || e.RetryAfter > int(maxRetryWait/time.Second) {
+			return maxRetryWait
+		}
+		return time.Duration(e.RetryAfter) * time.Second
+	}
+	if method == "getMe" && (e.transientRead || e.ErrorCode >= 500 && e.ErrorCode < 600) {
+		return 250 * time.Millisecond << attempt
+	}
+	return 0
 }
 
 func (c *Client) callQueued(ctx context.Context, method string, payload any) (json.RawMessage, error) {
@@ -379,21 +392,22 @@ func (c *Client) doCall(ctx context.Context, method string, payload any) (json.R
 	if err != nil {
 		// Never include err.Error() here — it can contain the request URL,
 		// which contains the bot token.
-		return nil, &APIError{Method: method, Message: fmt.Sprintf("telegram %s request failed", method)}
+		return nil, &APIError{Method: method, Message: fmt.Sprintf("telegram %s request failed", method), transientRead: true}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	transient := resp.StatusCode < 400 || resp.StatusCode >= 500
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil || len(respBody) == 0 {
-		return nil, &APIError{Method: method, Message: fmt.Sprintf("empty response from %s", method)}
+		return nil, &APIError{Method: method, Message: fmt.Sprintf("empty response from %s", method), transientRead: transient}
 	}
 
 	var envelope apiEnvelope
 	if err := json.Unmarshal(respBody, &envelope); err != nil {
-		return nil, &APIError{Method: method, Message: fmt.Sprintf("telegram %s returned an unparseable response", method)}
+		return nil, &APIError{Method: method, Message: fmt.Sprintf("telegram %s returned an unparseable response", method), transientRead: transient}
 	}
 	if !envelope.OK {
-		apiErr := &APIError{Method: method, Message: fmt.Sprintf("telegram %s failed: %s", method, envelope.Description), ErrorCode: envelope.ErrorCode}
+		apiErr := &APIError{Method: method, Message: fmt.Sprintf("telegram %s failed: %s", method, envelope.Description), ErrorCode: envelope.ErrorCode, transientRead: transient && envelope.ErrorCode == 0}
 		if envelope.Parameters != nil {
 			apiErr.RetryAfter = envelope.Parameters.RetryAfter
 			apiErr.MigrateToChatID = envelope.Parameters.MigrateToChatID
