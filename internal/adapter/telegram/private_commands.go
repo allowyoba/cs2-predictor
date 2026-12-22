@@ -48,6 +48,8 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 		return h.startLanding(ctx, sendTarget(chatID, nil), userID, locale)
 	case text == "/records":
 		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "season:records")
+	case text == "/teams" || strings.HasPrefix(text, "/teams "):
+		return h.favoritesScreen(ctx, sendTarget(chatID, nil), userID, locale, "team:home", strings.TrimSpace(strings.TrimPrefix(text, "/teams")))
 	case text == "/league":
 		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "season:month")
 	case text == "/weekly":

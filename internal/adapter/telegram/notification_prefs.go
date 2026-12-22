@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -76,6 +77,14 @@ func (h *UpdateHandler) notificationsMenu(ctx context.Context, target replyTarge
 				rows = append(rows, h.switchRow(locale, personalLabelKey(kind), "notify:toggle:"+string(kind), prefs[string(kind)]))
 			}
 		}
+	}
+	if teams, ok := h.Chats.(subscription.FavoriteRepository); ok {
+		mode, err := teams.ReminderMode(ctx, userID)
+		if err != nil {
+			return err
+		}
+		key := "favorites." + string(mode)
+		rows = append(rows, []InlineButton{button(h.Texts.Get("favorites.title", locale)+" · "+h.Texts.Get(key, locale), "team:home")})
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:settings")})
 
