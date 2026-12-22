@@ -10,6 +10,6 @@
     "@semantic-release/core": "1.0.0",
     "@semantic-release/github": "12.0.11",
     "@semantic-release/release-notes-generator": "14.1.1",
-    "playwright": "1.65.2"
+    "playwright": "1.66.0"
   }
 }
