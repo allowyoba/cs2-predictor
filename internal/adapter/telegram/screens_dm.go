@@ -112,12 +112,6 @@ func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget
 
 func (h *UpdateHandler) renderPrivateStatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, hubAccess bool) error {
 
-	// A fixed set of destinations regardless of how much data the person
-	// has: each one (Results, Form, Bets) renders its own empty state when
-	// there is nothing to show yet, so this screen never has to branch on
-	// it. That is what keeps it a stable list of "what can I open" instead
-	// of a message whose shape changes with the data behind it.
-	//
 	// Group management is deliberately absent: it is a mode of its own and
 	// lives on the hub (modeHub's "hub:admin"), which the back row below
 	// returns to. Repeating it here offered it to everyone, including the
@@ -144,7 +138,7 @@ func (h *UpdateHandler) renderPrivateStatsMenu(ctx context.Context, target reply
 	} else {
 		rows = append(rows, []InlineButton{h.backButton(locale, "hub:root")})
 	}
-	return h.respond(ctx, target, h.Texts.Get("private.cabinet_choose", locale), &InlineKeyboard{InlineKeyboard: rows})
+	return h.personalLanding(ctx, target, userID, locale, h.Texts.Get("private.cabinet_choose", locale), rows)
 }
 
 // privateResultsMenu renders the periods a person has data for: the latest
