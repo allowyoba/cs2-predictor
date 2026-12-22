@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
@@ -43,4 +44,24 @@ func (o *Outbox) CompleteSettingsSurvey(ctx context.Context, pollID string, coun
 		_, err = o.Enqueue(txCtx, "SURVEY", pollID, "telegram.settings-survey-result", payload)
 		return err
 	})
+}
+
+func (o *Outbox) QueueSetupSurvey(ctx context.Context, chatID common.ChatID, key, payload string) (bool, error) {
+	var added bool
+	err := RunInTx(ctx, o.pool, func(tx context.Context) error {
+		claimed, err := NewScheduledReportRepository(o.pool).Claim(tx, chatID, "INITIAL_SURVEY", key)
+		if err != nil || !claimed {
+			return err
+		}
+		_, err = o.Enqueue(tx, "CHAT", strconv.FormatInt(chatID.Value, 10), "telegram.setup-survey", payload)
+		added = err == nil
+		return err
+	})
+	return added, err
+}
+
+func (o *Outbox) SetupSurveySent(ctx context.Context, id common.ChatID, key string) (bool, error) {
+	var sent bool
+	err := executor(ctx, o.pool).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM settings_survey_poll WHERE chat_id=$1 AND payload->>'setupKey'=$2)`, id.Value, key).Scan(&sent)
+	return sent, err
 }
