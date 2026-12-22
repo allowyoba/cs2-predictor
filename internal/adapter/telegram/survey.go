@@ -24,11 +24,13 @@ type SettingsSurveyPublisher struct {
 }
 
 type surveyResult struct {
-	ChatID   int64    `json:"chatId"`
-	Topic    *int64   `json:"topic"`
-	Question string   `json:"question"`
-	Options  []string `json:"options"`
-	Counts   []int    `json:"counts"`
+	ChatID    int64    `json:"chatId"`
+	MessageID int64    `json:"messageId,omitempty"`
+	CloseDate int64    `json:"closeDate,omitempty"`
+	Topic     *int64   `json:"topic"`
+	Question  string   `json:"question"`
+	Options   []string `json:"options"`
+	Counts    []int    `json:"counts"`
 }
 
 func (p *SettingsSurveyPublisher) Supports(kind string) bool {
@@ -107,10 +109,11 @@ func (h *UpdateHandler) surveyPreview(ctx context.Context, target replyTarget, s
 }
 
 func (h *UpdateHandler) sendSurveyQuestion(ctx context.Context, cb *CallbackQuery, settings chat.Settings, target replyTarget, question string, options []map[string]string, multiple bool) (bool, error) {
+	closeDate := h.Clock.Now().Add(24 * time.Hour).Unix()
 	payload := map[string]any{
 		"chat_id": settings.ChatID.Value, "question": question, "options": options,
 		"is_anonymous": true, "allows_multiple_answers": multiple, "hide_results_until_closes": true,
-		"close_date": h.Clock.Now().Add(24 * time.Hour).Unix(),
+		"close_date": closeDate,
 	}
 	topic := settings.DefaultTopicID
 	if target.chatID == settings.ChatID && target.topicID != nil {
@@ -127,22 +130,25 @@ func (h *UpdateHandler) sendSurveyQuestion(ctx context.Context, cb *CallbackQuer
 	for _, option := range options {
 		result.Options = append(result.Options, option["text"])
 	}
-	encoded, err := json.Marshal(result)
-	if err != nil {
-		return false, err
-	}
 	raw, err := callPoll(ctx, h.Client, payload)
 	if err != nil {
 		return false, err
 	}
 	var message struct {
-		Poll ElectionPoll `json:"poll"`
+		MessageID int64        `json:"message_id"`
+		Poll      ElectionPoll `json:"poll"`
 	}
 	if err := json.Unmarshal(raw, &message); err != nil {
 		return false, err
 	}
 	if message.Poll.ID == "" {
 		return false, fmt.Errorf("settings survey response has no poll ID")
+	}
+	result.MessageID = message.MessageID
+	result.CloseDate = closeDate
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return false, err
 	}
 	if err := store.TrackSettingsSurvey(ctx, message.Poll.ID, settings.ChatID, encoded); err != nil {
 		return false, err

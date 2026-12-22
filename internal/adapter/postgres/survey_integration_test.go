@@ -24,10 +24,14 @@ func TestSettingsSurveyClosureQueuesOneResultInOriginalTopic(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for range 2 {
-		if err := outbox.CompleteSettingsSurvey(ctx, poll, []int{3, 5}); err != nil {
+	for _, votes := range [][]int{{3, 5}, {0, 0}} {
+		if err := outbox.CompleteSettingsSurvey(ctx, poll, votes); err != nil {
 			t.Fatal(err)
 		}
+	}
+	var retained bool
+	if err := pool.QueryRow(ctx, "SELECT completed_at IS NOT NULL AND payload->'counts' = '[3,5]'::jsonb FROM settings_survey_poll WHERE poll_id=$1", poll).Scan(&retained); err != nil || !retained {
+		t.Fatalf("first result not retained: %v", err)
 	}
 	var count int
 	var raw string
