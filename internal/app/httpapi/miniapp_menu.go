@@ -61,7 +61,7 @@ func menuLanding(deps MiniAppDeps, menu common.MenuSurface, entry string) http.H
 			return
 		}
 		action := common.MenuAction{Callback: entry}
-		if entry == "duel:home" {
+		if entry != "hub:admin" {
 			selected, err := scopeFrom(r)
 			if err != nil || (selected.ChatID != nil && selected.ChatID.Value >= 0) {
 				http.Error(w, "invalid group", http.StatusBadRequest)

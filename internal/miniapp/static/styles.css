@@ -307,6 +307,35 @@ button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{o
 .menu-copy code { padding: 1px 4px; border-radius: 4px; background: var(--surface-2); font-size: .95em; }
 .menu-copy pre { overflow-x: auto; padding: 12px; background: var(--bg-elev); border-radius: var(--radius-control); }
 .menu-copy blockquote { margin: 10px 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--accent); color: var(--text-2); }
+.competition-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  margin-block: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.competition-switch button {
+  flex: 1 1 auto;
+  min-height: var(--control-height);
+  min-width: 0;
+  padding: 6px 9px;
+  border: 0;
+  background: transparent;
+  font-size: .88rem;
+  font-weight: 650;
+  color: var(--text-2);
+  border-radius: var(--radius-control);
+}
+.competition-switch button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); text-decoration: underline; text-underline-offset: 3px; }
+.screen[data-screen="duels"] .section-heading { align-items: center; padding-bottom: 0; gap: 6px; }
+.screen[data-screen="duels"] h1 { overflow-wrap: anywhere; min-width: 0; font-size: 1.48rem; }
+#duelsHome { display: grid; place-items: center; flex-shrink: 0; }
+#duelsHome svg { width: 18px; height: 18px; }
+#duelsSurface { margin-top: 14px; }
+#duelsSurface .menu-copy { line-height: 1.5; }
+#duelsSurface .menu-chart { display: block; }
 .menu-card { gap: 14px; }
 .menu-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .menu-action { min-height: var(--control-height); padding: 11px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface-2); color: var(--text); font-size: 14px; line-height: 1.45; font-weight: 500; cursor: pointer; }

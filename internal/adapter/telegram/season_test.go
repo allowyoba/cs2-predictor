@@ -1,0 +1,96 @@
+package telegram
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/platform/common"
+)
+
+type competitionStats struct {
+	playerDayFake
+	views int
+	month scoring.LeagueTable
+	week  scoring.WeekReport
+}
+
+func (s *competitionStats) League(context.Context, common.ChatID, common.UserID, time.Time, int) (scoring.LeagueTable, error) {
+	s.views++
+	return s.month, nil
+}
+func (s *competitionStats) Week(context.Context, common.ChatID, common.UserID, time.Time, int) (scoring.WeekReport, error) {
+	s.views++
+	return s.week, nil
+}
+
+func TestLeaguePrivateAndMenuAccess(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	user, id := common.UserID{Value: 42}, common.ChatID{Value: -1000000001123}
+	now := time.Now()
+	h.Clock = common.FixedClock(now)
+	group := chat.Settings{ChatID: id, Title: "A & B", Timezone: "UTC", Active: true}
+	chats.settings[id.Value] = group
+	roles := membershipByGroup{id: chat.RoleMember}
+	h.Authorization = chat.NewAuthorizationService(chats, roles)
+	me := scoring.LeaguePlayer{Name: "A < B", Level: scoring.Bronze, Next: scoring.Silver, Played: 5, Available: 6, Correct: 4, Place: 1}
+	store := &competitionStats{
+		month: scoring.LeagueTable{Month: now, Qualified: 2, Participants: 3, Mine: me, Earlier: true, Complete: true, Leaders: []scoring.LeaguePlayer{me}},
+		week:  scoring.WeekReport{Start: now, End: now.AddDate(0, 0, 7), Predictions: 5, Correct: 4, Games: 2, Streak: 3, Upsets: 1},
+	}
+	store.groups = []common.ChatID{id}
+	h.Scoring = store
+	open := func(data string) string {
+		t.Helper()
+		view, err := h.Menu(t.Context(), user, common.LocaleEN, common.MenuAction{Callback: data})
+		if err != nil || len(view.Messages) == 0 {
+			t.Fatalf("missing private view: %v", err)
+		}
+		var row struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(view.Messages[0], &row); err != nil {
+			t.Fatal(err)
+		}
+		return row.Text
+	}
+	if text := open("season:month"); !strings.Contains(text, "A &lt; B") || !strings.Contains(text, "Silver") || !strings.Contains(text, "Place 1") {
+		t.Fatal("league summary")
+	}
+	if text := open(seasonRoute("week", id, 0)); !strings.Contains(text, "Weekly champion") || !strings.Contains(text, "5/5") {
+		t.Fatal("weekly badge")
+	}
+	if len(*calls) != 0 {
+		t.Fatal("Mini App caused a message")
+	}
+	if err := h.seasonScreen(t.Context(), sendTarget(id, nil), user, common.LocaleEN, "season:month"); !errors.Is(err, chat.ErrAccessDenied) {
+		t.Fatal("group exposure")
+	}
+	for _, invalid := range []string{"season:month:1:0", "season:week:-1:-5", "season:month:bad", "season:week:-1:888888"} {
+		if text := open(invalid); strings.Contains(text, "Silver") || strings.Contains(text, "champion") {
+			t.Fatal("malformed route")
+		}
+	}
+	roles[id] = chat.RoleLeft
+	if text := open(seasonRoute("month", id, 0)); strings.Contains(text, "Silver") || store.views != 2 {
+		t.Fatal("membership not checked")
+	}
+	view := h.weekView(group, common.LocaleRU, store.week, 1)
+	if !strings.Contains(view.text, "Мастер недели") || view.scene.Score != "5/5" {
+		t.Fatal("RU content or card")
+	}
+	for _, row := range h.seasonActions(common.LocaleRU, id, "week", view) {
+		for _, b := range row {
+			if b.CallbackData == nil || len(*b.CallbackData) > callbackDataLimit {
+				t.Fatal("invalid callback")
+			}
+		}
+	}
+}

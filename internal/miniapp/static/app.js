@@ -2303,6 +2303,7 @@
     suspended = true;
     ++menuEpoch;
     menuBusy.clear();
+    for (const tab of competitionChoices) tab.disabled = false;
     for (const home of document.querySelectorAll('#adminHome, #duelsHome, #menuHome')) home.disabled = false;
     if (!document.querySelector('#sheetBackdrop').hidden) document.querySelector('#closeSheet').click();
     rememberSettingsUI();
@@ -2596,7 +2597,8 @@
     if (message.rich_message?.blocks) for (const block of message.rich_message.blocks) card.append(richMenuBlock(block));
     else if (message.text) card.append(safeMenuText(message.text));
     if (message.image) {
-      const image = el('img', 'menu-chart'); image.src = message.image; image.alt = t('ui.menu_chart'); card.append(image);
+      const image = el('img', 'menu-chart'); image.src = message.image; image.alt = t('ui.menu_chart');
+      if (surface === 'duels') card.prepend(image); else card.append(image);
       if (message.animation) {
         const play = el('button', 'wide-link', t('ui.play_card_animation'));
         play.addEventListener('click', () => { image.src = message.image; requestAnimationFrame(() => { image.src = message.animation; }); });
@@ -2604,6 +2606,8 @@
       }
     }
     for (const buttons of message.reply_markup?.inline_keyboard || []) {
+      if (surface === 'duels' && buttons.some((item) => item.callback_data?.startsWith('season:month:'))
+          && buttons.some((item) => item.callback_data?.startsWith('season:week:'))) continue;
       const row = el('div', 'menu-actions');
       for (const item of buttons) {
         const button = el('button', 'menu-action', item.text); button.disabled = !!item.disabled;
@@ -2646,6 +2650,13 @@
     return card;
   }
 
+  const competitionChoices = document.querySelectorAll('[data-competition]');
+  let competitionSection = 'duels';
+  function selectCompetition(section) {
+    competitionSection = section;
+    for (const tab of competitionChoices) tab.setAttribute('aria-pressed', String(tab.dataset.competition === section));
+  }
+
   const menuBusy = new Map();
   let menuEpoch = 0;
 
@@ -2674,17 +2685,23 @@
     notice.classList.remove('is-error'); notice.textContent = t('ui.loading_menu'); notice.hidden = false;
     const focusedControl = document.activeElement; const focusAction = focusedControl?.dataset.menuAction;
     const generation = menuEpoch;
-    const controls = [home, ...root.querySelectorAll('button, input')].filter(Boolean);
+    const controls = [home, ...(isDuels ? competitionChoices : []), ...root.querySelectorAll('button, input')].filter(Boolean);
     const disabled = controls.map((control) => control.disabled);
     controls.forEach((control) => { control.disabled = true; });
     const previousHeading = root.querySelector('.menu-copy')?.textContent;
     try {
       const landing = (isAdmin || isDuels) && !Object.keys(action).length;
       const chat = isDuels && Number(scope.chat) < 0 ? '?chat=' + encodeURIComponent(scope.chat) : '';
+      const section = isDuels ? competitionSection : surface;
       const view = landing
-        ? await fetchJSON('/api/miniapp/v1/me/' + surface + chat, { signed: true })
+        ? await fetchJSON('/api/miniapp/v1/me/' + section + chat, { signed: true })
         : await fetchJSON('/api/miniapp/v1/me/menu', { signed: true, method: 'POST', body: action });
       if (generation !== menuEpoch || revoked) return;
+      if (isDuels && action.callback) {
+        if (action.callback.startsWith('duel:')) selectCompetition('duels');
+        if (action.callback.startsWith('season:month:')) selectCompetition('league');
+        if (action.callback.startsWith('season:week:')) selectCompetition('weekly');
+      }
       const cards = [], messages = [];
       for (const message of view.messages || []) {
         if (message.callback_query_id) { if (message.text) messages.push(message.text); continue; }
@@ -3353,6 +3370,12 @@
     document.querySelector('#adminChat').addEventListener('change', (event) => {
       adminChatID = event.target.value || null;
       void loadAdminChatSettings();
+    });
+    for (const tab of competitionChoices) tab.addEventListener('click', () => {
+      if (menuBusy.has('duels')) return;
+      selectCompetition(tab.dataset.competition);
+      document.querySelector('#duelsSurface').replaceChildren();
+      void loadMenu({}, 'duels');
     });
     document.querySelector('#duelsHome').addEventListener('click', () => { void loadMenu({}, 'duels'); });
     document.querySelector('#adminHome').addEventListener('click', () => { void loadMenu({}, 'admin'); });
