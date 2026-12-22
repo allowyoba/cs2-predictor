@@ -357,10 +357,8 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		g.Cards.rememberMedia(ctx, stringValue(payload["_media_key"]), stringValue(payload["_media_kind"]), result)
 	}
 	var sent struct {
-		Poll struct {
-			ID string `json:"id"`
-		} `json:"poll"`
-		MessageID int64 `json:"message_id"`
+		Poll      ElectionPoll `json:"poll"`
+		MessageID int64        `json:"message_id"`
 	}
 	if err := json.Unmarshal(result, &sent); err != nil {
 		return prediction.SentPoll{}, err
@@ -380,7 +378,8 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		}
 	}
 
-	return prediction.SentPoll{PollID: sent.Poll.ID, MessageID: sent.MessageID, TopicID: usedTopic}, nil
+	return prediction.SentPoll{PollID: sent.Poll.ID, MessageID: sent.MessageID, TopicID: usedTopic,
+		OptionPersistentIDs: pollOptionIDs(options, sent.Poll.Options)}, nil
 }
 
 // telegramPollQuestionLimit/telegramPollDescriptionLimit are sendPoll's

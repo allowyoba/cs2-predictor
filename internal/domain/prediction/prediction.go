@@ -25,8 +25,9 @@ const (
 )
 
 type Option struct {
-	Index int
-	Score competition.MatchScore
+	PersistentID string
+	Index        int
+	Score        competition.MatchScore
 }
 
 type Poll struct {
@@ -109,9 +110,10 @@ type ReminderPoll struct {
 }
 
 type SentPoll struct {
-	PollID    string
-	MessageID int64
-	TopicID   *int64
+	OptionPersistentIDs []string
+	PollID              string
+	MessageID           int64
+	TopicID             *int64
 }
 
 // Gateway is the Telegram side-effect port for sending/closing/cancelling a

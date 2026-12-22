@@ -129,3 +129,29 @@ func (g *PollGateway) pollPresentation(ctx context.Context, id common.ChatID) (c
 	}
 	return settings, nil
 }
+
+// Bind by the exact sent labels. A partial response must not shift the score mapping.
+func pollOptionIDs(request []map[string]string, sent []ElectionOption) []string {
+	if len(request) == 0 || len(request) != len(sent) {
+		return nil
+	}
+	labels := make(map[string]string, len(sent))
+	seen := make(map[string]bool, len(sent))
+	for _, opt := range sent {
+		if opt.Text == "" || opt.PersistentID == "" || seen[opt.PersistentID] || labels[opt.Text] != "" {
+			return nil
+		}
+		labels[opt.Text] = opt.PersistentID
+		seen[opt.PersistentID] = true
+	}
+	ids := make([]string, len(request))
+	for i, opt := range request {
+		name := opt["text"]
+		if labels[name] == "" {
+			return nil
+		}
+		ids[i] = labels[name]
+		delete(labels, name)
+	}
+	return ids
+}

@@ -16,7 +16,7 @@ func lockTelegramPollID(ctx context.Context, ex dbtx, telegramPollID string) err
 	return err
 }
 
-func (r *PredictionRepository) BufferEarlyVote(ctx context.Context, telegramPollID string, vote prediction.EarlyTelegramVote) (bool, error) {
+func (r *PredictionRepository) BufferEarlyVote(ctx context.Context, telegramPollID string, vote prediction.TelegramVote) (bool, error) {
 	var buffered bool
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
@@ -31,17 +31,21 @@ func (r *PredictionRepository) BufferEarlyVote(ctx context.Context, telegramPoll
 		if len(vote.OptionIDs) == 1 {
 			option = &vote.OptionIDs[0]
 		}
+		var persistentID *string
+		if len(vote.OptionPersistentIDs) == 1 {
+			persistentID = &vote.OptionPersistentIDs[0]
+		}
 		_, err := ex.Exec(ctx, `
-			INSERT INTO early_telegram_vote(telegram_poll_id, update_id, user_id, option_index, username, display_name, received_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
-			telegramPollID, vote.UpdateID, vote.UserID.Value, option, vote.Username, vote.DisplayName, vote.ReceivedAt)
+			INSERT INTO early_telegram_vote(telegram_poll_id, update_id, user_id, option_index, username, display_name, received_at, telegram_persistent_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+			telegramPollID, vote.UpdateID, vote.UserID.Value, option, vote.Username, vote.DisplayName, vote.ReceivedAt, persistentID)
 		buffered = err == nil
 		return err
 	})
 	return buffered, err
 }
 
-func (r *PredictionRepository) ReplayEarlyVotes(ctx context.Context, telegramPollID string, apply func(context.Context, []prediction.EarlyTelegramVote) error) error {
+func (r *PredictionRepository) ReplayEarlyVotes(ctx context.Context, telegramPollID string, apply func(context.Context, []prediction.TelegramVote) error) error {
 	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
 	if !ok {
 		return RunInTx(ctx, r.pool, func(ctx context.Context) error {
@@ -99,27 +103,31 @@ func (r *PredictionRepository) EarlyVoteAllowed(ctx context.Context, id common.M
 	return allowed, err
 }
 
-func (r *PredictionRepository) takeEarlyVotes(ctx context.Context, telegramPollID string) ([]prediction.EarlyTelegramVote, error) {
+func (r *PredictionRepository) takeEarlyVotes(ctx context.Context, telegramPollID string) ([]prediction.TelegramVote, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		WITH taken AS (
 			DELETE FROM early_telegram_vote WHERE telegram_poll_id=$1
-			RETURNING update_id, user_id, option_index, username, display_name, received_at
+			RETURNING update_id, user_id, option_index, username, display_name, received_at, telegram_persistent_id
 		)
-		SELECT update_id, user_id, option_index, username, display_name, received_at
+		SELECT update_id, user_id, option_index, username, display_name, received_at, telegram_persistent_id
 		FROM taken ORDER BY received_at, update_id`, telegramPollID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []prediction.EarlyTelegramVote
+	var out []prediction.TelegramVote
 	for rows.Next() {
-		var vote prediction.EarlyTelegramVote
+		var vote prediction.TelegramVote
 		var option *int
-		if err := rows.Scan(&vote.UpdateID, &vote.UserID.Value, &option, &vote.Username, &vote.DisplayName, &vote.ReceivedAt); err != nil {
+		var persistentID *string
+		if err := rows.Scan(&vote.UpdateID, &vote.UserID.Value, &option, &vote.Username, &vote.DisplayName, &vote.ReceivedAt, &persistentID); err != nil {
 			return nil, err
 		}
 		if option != nil {
 			vote.OptionIDs = []int{*option}
+		}
+		if persistentID != nil {
+			vote.OptionPersistentIDs = []string{*persistentID}
 		}
 		out = append(out, vote)
 	}

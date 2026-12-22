@@ -220,7 +220,7 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	}{
 		{10, []int{0}}, {12, []int{1}}, {11, []int{0}}, {13, nil}, {12, []int{1}},
 	} {
-		if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, update.options, nil, "Voter", update.id, now); err != nil {
+		if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, prediction.TelegramVote{UserID: voter, OptionIDs: update.options, DisplayName: "Voter", UpdateID: update.id, ReceivedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -232,7 +232,7 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 		SET observed_at=now()-interval '8 days' WHERE poll_id=$1 AND user_id=$2`, poll.ID.Value, voter.Value); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{1}, nil, "Voter", 1, now); err != nil {
+	if err := service.RecordTelegramVote(ctx, *poll.TelegramPollID, prediction.TelegramVote{UserID: voter, OptionIDs: []int{1}, DisplayName: "Voter", UpdateID: 1, ReceivedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	votes, err = polls.Votes(ctx, poll.ID)
@@ -257,13 +257,13 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	if err != nil || retry.Token == uuid.Nil || retry.Token == first.Token || retry.FirstReceivedAt == nil || !retry.FirstReceivedAt.Equal(arrival) {
 		t.Fatalf("retried vote claim = %+v, %v", retry, err)
 	}
-	if err := afterCutoff.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{0}, nil, "Voter", 2, *retry.FirstReceivedAt); err != nil {
+	if err := afterCutoff.RecordTelegramVote(ctx, *poll.TelegramPollID, prediction.TelegramVote{UserID: voter, OptionIDs: []int{0}, DisplayName: "Voter", UpdateID: 2, ReceivedAt: *retry.FirstReceivedAt}); err != nil {
 		t.Fatal(err)
 	}
 	if err := dedup.Finish(ctx, 2, retry.Token, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := afterCutoff.RecordTelegramVote(ctx, *poll.TelegramPollID, voter, []int{1}, nil, "Voter", 3, deadline); err != nil {
+	if err := afterCutoff.RecordTelegramVote(ctx, *poll.TelegramPollID, prediction.TelegramVote{UserID: voter, OptionIDs: []int{1}, DisplayName: "Voter", UpdateID: 3, ReceivedAt: deadline}); err != nil {
 		t.Fatal(err)
 	}
 	votes, err = polls.Votes(ctx, poll.ID)
