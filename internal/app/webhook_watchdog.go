@@ -72,13 +72,13 @@ func (w *WebhookWatchdog) Check(ctx context.Context) {
 	case failing && !w.broken:
 		w.broken = true
 		w.Log.Error("telegram cannot deliver updates to this bot",
-			"url", info.URL, "pending", info.PendingUpdateCount, "lastError", info.LastErrorMessage)
+			"pending", info.PendingUpdateCount, "missingPollUpdates", missingPollUpdates)
 		if w.Alerter != nil {
 			w.Alerter.WebhookBroken(ctx, info.PendingUpdateCount, info.LastErrorMessage)
 		}
 	case !failing && w.broken:
 		w.broken = false
-		w.Log.Info("telegram webhook delivery recovered", "url", info.URL)
+		w.Log.Info("telegram webhook delivery recovered")
 		if w.Alerter != nil {
 			w.Alerter.WebhookRecovered(ctx)
 		}

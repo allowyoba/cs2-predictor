@@ -358,9 +358,9 @@ set.
   `go run`).
 - Docker's `HEALTHCHECK` polls `/healthz/live`; production waits on `/healthz/ready` (needs migrations to have run
   and the database genuinely answering, not just the process having started).
-- Structured JSON logs to stdout via `log/slog`. Secrets never reach a log line — transport errors from the
-  Telegram client drop the underlying error text (which can carry the token in a URL) and keep only Telegram's own
-  description.
+- The bot writes structured JSON to stdout. Log records contain operation descriptions, release metadata,
+  selected aggregate counts, durations and error categories. Telegram identifiers, webhook URLs, raw
+  provider errors, request data and unstructured dependency output are omitted even at debug level.
 - Graceful shutdown on SIGINT/SIGTERM: stop new requests → wait for background jobs (sync, outbox) to finish →
   close the database pool.
 - A 429 from the Bot API retries automatically (up to 3×, honoring `retry_after`, capped at 30s) — never a plain
