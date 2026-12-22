@@ -566,7 +566,9 @@ func (r *PredictionRepository) RestoreVotesAtCutoff(ctx context.Context, pollID 
 		)
 		INSERT INTO prediction_vote(poll_id,user_id,option_index,voted_at)
 		SELECT $1,user_id,option_index,recorded_at FROM latest WHERE option_index IS NOT NULL
-		ON CONFLICT (poll_id,user_id) DO UPDATE SET option_index=excluded.option_index,voted_at=excluded.voted_at`, pollID.Value, cutoff)
+		ON CONFLICT (poll_id,user_id) DO UPDATE SET option_index=excluded.option_index,voted_at=excluded.voted_at
+		WHERE (prediction_vote.option_index,prediction_vote.voted_at)
+		      IS DISTINCT FROM (excluded.option_index,excluded.voted_at)`, pollID.Value, cutoff)
 		return err
 	})
 }
