@@ -308,7 +308,10 @@ invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-acti
 2. Select any of the 13 questions and choose **Review before sending**. Check the
    group, default topic and options. Refresh the preview if the topic or questions change.
 3. Choose **Launch polls**. The confirmation shows how many questions were queued
-   and how many were skipped. Initial setup queues each question once per group.
+   and how many were skipped. Before each post the bot rechecks the Telegram admin's
+   role, the group language and the target topic. If any change invalidates the
+   preview, a current admin can queue the unsent questions again. Initial setup
+   skips questions already posted in the group.
 4. Each anonymous poll runs for 24 hours from publication. The question about data
    for predictions allows multiple answers. The bot posts option counts in the same
    topic after closing.
