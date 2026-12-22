@@ -69,6 +69,14 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 	return out, rows.Err()
 }
 
+const visiblePollSubscription = ` AND (EXISTS(SELECT 1 FROM event_subscription es WHERE es.chat_id=p.chat_id AND es.event_id=m.event_id AND es.active)
+ OR EXISTS(SELECT 1 FROM target_follow_match fm JOIN target_subscription ts ON ts.id=fm.subscription_id
+ WHERE fm.match_id=m.id AND ts.chat_id=p.chat_id AND ` + currentRecordedFollow + `))`
+
+const matchingPollSides = `((p.first_team_id IS NULL OR p.second_team_id IS NULL) OR
+ (p.first_team_id=mt1.team_id AND p.second_team_id=mt2.team_id) OR
+ (p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id))`
+
 const openPollJoins = `
  FROM match_poll p
  JOIN telegram_chat c ON c.id=p.chat_id AND c.active
@@ -81,9 +89,7 @@ const openPollJoins = `
  JOIN team t2 ON t2.id=mt2.team_id
  WHERE p.status='OPEN' AND p.closes_at>$2 AND p.telegram_message_id>0 AND p.telegram_poll_id IS NOT NULL
  AND m.status IN ('NOT_STARTED','POSTPONED') AND (m.actual_started_at IS NULL OR m.actual_started_at>$2)
- AND ((p.first_team_id IS NULL OR p.second_team_id IS NULL) OR
- (p.first_team_id=mt1.team_id AND p.second_team_id=mt2.team_id) OR
- (p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id))
+ AND ` + matchingPollSides + `
  AND (NOT p.bot_managed_deadline OR p.closes_at=m.scheduled_at)
 `
 
@@ -110,9 +116,7 @@ func (r *ScoringRepository) TopicPolls(ctx context.Context, chatID common.ChatID
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT c.id,c.title,t1.name,t2.name,p.closes_at,p.telegram_message_id,p.topic_id
  `+openPollJoins+`
  AND p.chat_id=$1 AND COALESCE(p.topic_id,0)=$3 AND m.scheduled_at=p.closes_at
- AND (EXISTS(SELECT 1 FROM event_subscription es WHERE es.chat_id=p.chat_id AND es.event_id=m.event_id AND es.active)
- OR EXISTS(SELECT 1 FROM target_follow_match fm JOIN target_subscription ts ON ts.id=fm.subscription_id
- WHERE fm.match_id=m.id AND ts.chat_id=p.chat_id AND `+currentRecordedFollow+`))
+`+visiblePollSubscription+`
  ORDER BY p.closes_at,p.id LIMIT 7`, chatID.Value, now, topic)
 	if err != nil {
 		return nil, err

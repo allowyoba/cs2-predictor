@@ -1,0 +1,235 @@
+package telegram
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/platform/common"
+	"cs2predictor/internal/platform/matchcard"
+)
+
+type playerView struct {
+	scoring.PlayerDay
+	group       chat.Settings
+	page        int
+	otherGroups bool
+	zone        *time.Location
+}
+
+func (h *UpdateHandler) playerView(ctx context.Context, user common.UserID, id common.ChatID, page int, cycle bool) (*playerView, error) {
+	reader, ok := h.Scoring.(scoring.PlayerDayReader)
+	if !ok || h.Authorization == nil {
+		return nil, nil
+	}
+	groups, err := reader.PlayerGroups(ctx, user, h.Clock.Now())
+	if err != nil {
+		return nil, err
+	}
+	group, err := h.playerGroup(ctx, user, playerCandidates(groups, id, cycle))
+	if err != nil || group == nil {
+		return nil, err
+	}
+	candidate := group.ChatID
+	zone := h.userZone(ctx, user)
+	now := h.Clock.Now()
+	day, err := reader.PlayerDay(ctx, user, candidate, now, zone, page)
+	if err != nil {
+		return nil, err
+	}
+	if page > 0 && len(day.Open) == 0 {
+		page = 0
+		day, err = reader.PlayerDay(ctx, user, candidate, h.Clock.Now(), zone, 0)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &playerView{PlayerDay: day, group: *group, page: page, zone: zone, otherGroups: hasOtherGroup(groups, candidate)}, nil
+}
+
+func (h *UpdateHandler) playerGroup(ctx context.Context, user common.UserID, candidates []common.ChatID) (*chat.Settings, error) {
+	var unavailable error
+	for _, candidate := range candidates {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		group, err := h.readableGroup(ctx, candidate, user)
+		if err != nil {
+			unavailable = err
+			continue
+		}
+		if group != nil {
+			return group, nil
+		}
+	}
+	return nil, unavailable
+}
+
+func hasOtherGroup(groups []common.ChatID, id common.ChatID) bool {
+	for _, other := range groups {
+		if other != id {
+			return true
+		}
+	}
+	return false
+}
+
+func playerCandidates(groups []common.ChatID, id common.ChatID, cycle bool) []common.ChatID {
+	if id.Value != 0 && !cycle {
+		return []common.ChatID{id}
+	}
+	if cycle {
+		for i, group := range groups {
+			if group == id {
+				groups = append(append([]common.ChatID{}, groups[i+1:]...), groups[:i+1]...)
+				break
+			}
+		}
+	}
+	return groups[:min(4, len(groups))]
+}
+
+func playerCallback(id common.ChatID, page int) string {
+	return "pstats:day:" + strconv.FormatInt(id.Value, 36) + ":" + strconv.Itoa(page)
+}
+
+func (h *UpdateHandler) playerCallback(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, data string) error {
+	token, raw, ok := strings.Cut(strings.TrimPrefix(data, "pstats:day:"), ":")
+	id, err := strconv.ParseInt(token, 36, 64)
+	page, parseErr := strconv.Atoi(raw)
+	if !ok || err != nil || parseErr != nil || id >= 0 || page < -1 || page > 1000 {
+		return newValidationError("invalid player page")
+	}
+	return h.openPlayerDay(ctx, target, user, locale, common.ChatID{Value: id}, max(0, page), page < 0)
+}
+
+func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, id common.ChatID, page int, cycle bool) error {
+	if target.chatID.Value != user.Value || user.Value <= 0 {
+		return chat.ErrAccessDenied
+	}
+	view, err := h.playerView(ctx, user, id, page, cycle)
+	if err != nil {
+		return err
+	}
+	if view == nil {
+		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "pstats:menu")}}})
+	}
+	text, rows := h.playerContent(view, locale, true)
+	if row := h.miniAppRow(ctx, user, locale); row != nil {
+		rows = append(rows, row)
+	}
+	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:menu")})
+	ctx = h.playerCard(ctx, view, locale, text)
+	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) playerCard(ctx context.Context, view *playerView, locale common.LocaleCode, text string) context.Context {
+	if view.Standing.Predictions == 0 || h.Cards == nil {
+		return ctx
+	}
+	row := view.Standing
+	scene := matchcard.Scene{Kind: "player", English: locale.Language() == "en", Header: h.Texts.Get("day.title", locale) + " · " + h.Clock.Now().In(view.zone).Format("02.01"),
+		Footer: view.group.Title, Detail: h.Texts.Get("day.card_detail", locale, view.Streak, view.SettledToday), Entries: []matchcard.Entry{{Rank: row.Rank, Previous: row.PreviousRank, Points: view.PointsToday, Predictions: row.Predictions, Correct: row.CorrectPredictions}}}
+	return withCard(richContext(ctx, []any{richParagraph(text)}), h.Cards, view.group.ChatID, scene)
+}
+
+func (h *UpdateHandler) playerContent(view *playerView, locale common.LocaleCode, full bool) (string, [][]InlineButton) {
+	id := view.group.ChatID
+	title := bold(escapeHTML(truncate(view.group.Title, 50)))
+	if full {
+		title = bold(h.Texts.Get("day.title", locale)) + " · " + title + "\n" + escapeHTML(view.zone.String())
+	}
+	lines := []string{title}
+	rows := [][]InlineButton{}
+	for _, poll := range view.Open[:min(scoring.PlayerPageSize, len(view.Open))] {
+		if poll.ChatID != id || !h.Clock.Now().Before(poll.ClosesAt) {
+			continue
+		}
+		when := poll.ClosesAt.In(view.zone).Format("02.01 15:04")
+		label := h.Texts.Get("upcoming.vote_until", locale, when, truncate(poll.First, 14), truncate(poll.Second, 14))
+		if link := common.TelegramMessageURL(id.Value, &poll.MessageID, poll.TopicID); link != "" {
+			rows = append(rows, []InlineButton{urlButton(label, link)})
+		} else {
+			lines = append(lines, escapeHTML(label))
+		}
+	}
+	if len(rows) > 0 {
+		lines = append(lines, h.Texts.Get("day.pending", locale, escapeHTML(view.zone.String())))
+	}
+	nav := []InlineButton{}
+	if view.page > 0 {
+		nav = append(nav, button(h.Texts.Get("day.previous", locale), playerCallback(id, view.page-1)))
+	}
+	if len(view.Open) > scoring.PlayerPageSize {
+		nav = append(nav, button(h.Texts.Get("day.more", locale), playerCallback(id, view.page+1)))
+	}
+	if len(nav) > 0 {
+		rows = append(rows, nav)
+	}
+	lines = append(lines, h.dayWaiting(view, locale, full)...)
+	lines = append(lines, h.dayResults(view, locale, full)...)
+	if !full {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("day.title", locale), playerCallback(id, 0))})
+	} else {
+		controls := []InlineButton{button(h.Texts.Get("day.refresh", locale), playerCallback(id, view.page))}
+		if view.otherGroups {
+			controls = append(controls, button(h.Texts.Get("day.switch", locale), playerCallback(id, -1)))
+		}
+		rows = append(rows, controls)
+	}
+	return strings.Join(lines, "\n"), rows
+}
+
+func (h *UpdateHandler) dayWaiting(view *playerView, locale common.LocaleCode, full bool) []string {
+	var lines []string
+	for _, item := range view.Waiting {
+		if item.ChatID != view.group.ChatID {
+			continue
+		}
+		if len(lines) == 0 {
+			lines = append(lines, h.Texts.Get("day.waiting", locale))
+		}
+		name := escapeHTML(truncate(item.FirstTeamName, 21) + " — " + truncate(item.SecondTeamName, 21))
+		lines = append(lines, name+" · "+code(item.PredictedScore.String()))
+		if full && item.TotalVotes > 1 {
+			lines = append(lines, italic(h.Texts.Get("day.same", locale, item.SameChoice, item.TotalVotes)))
+		}
+		if !full {
+			break
+		}
+	}
+	return lines
+}
+
+func (h *UpdateHandler) dayResults(view *playerView, locale common.LocaleCode, full bool) []string {
+	row := view.Standing
+	if row.Predictions == 0 {
+		return []string{h.Texts.Get("day.first", locale)}
+	}
+	lines := []string{h.Texts.Get("day.points", locale, view.PointsToday, view.SettledToday)}
+	if full {
+		for _, item := range view.Results {
+			line := escapeHTML(truncate(item.First, 18)+" — "+truncate(item.Second, 18)) + " · " + h.Texts.Get("day.result", locale, item.Predicted.String(), item.Actual.String(), item.Points)
+			if item.Corrected {
+				line += " · " + h.Texts.Get("result.group_corrected", locale)
+			}
+			lines = append(lines, line)
+			if item.Total > 1 {
+				lines = append(lines, italic(h.Texts.Get("day.same", locale, item.Same, item.Total)))
+			}
+		}
+	}
+	movement := ""
+	if prev := row.PreviousRank; prev != nil && *prev != row.Rank {
+		movement = " (" + h.Texts.Get("day.since", locale, fmt.Sprintf("%+d", *prev-row.Rank)) + ")"
+	}
+	lines = append(lines, h.Texts.Get("day.rank", locale, row.Rank, movement, row.Points))
+	if full {
+		lines = append(lines, h.Texts.Get("day.form", locale, row.AccuracyPercent(), row.Predictions, view.Streak))
+	}
+	return lines
+}
