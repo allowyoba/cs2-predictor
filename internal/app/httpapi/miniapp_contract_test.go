@@ -178,6 +178,9 @@ func TestMiniappContract_ThePageOnlyReadsFieldsTheAPIEmits(t *testing.T) {
 	for key := range jsonKeys(t, activeDTO{Count: 1, Entries: []activeEntryDTO{sampleActive()}, Unanswered: []openPredictionDTO{{Series: "BO3"}}}) {
 		emitted[key] = true
 	}
+	for key := range jsonKeys(t, playoffDTO{Events: []playoffEventDTO{{ID: "cup"}}, Selected: "cup", Entries: []playoffMatchDTO{{Round: "final", Slot: 1, Series: "BO3", Corrected: true, ClosesAt: &deadline}}}) {
+		emitted[key] = true
+	}
 	for key := range jsonKeys(t, sampleChats()) {
 		emitted[key] = true
 	}
