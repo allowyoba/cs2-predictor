@@ -52,8 +52,9 @@ type activeEntryDTO struct {
 }
 
 type activeDTO struct {
-	Count   int              `json:"count"`
-	Entries []activeEntryDTO `json:"entries"`
+	Unanswered []openPredictionDTO `json:"unanswered,omitempty"`
+	Count      int                 `json:"count"`
+	Entries    []activeEntryDTO    `json:"entries"`
 }
 
 // chatStandingDTO is one chat's record and medal count.
@@ -98,17 +99,12 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAuthoriz
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		rows, err := readActivePredictions(r.Context(), active, user.ID, selected)
+		rows, open, err := activeView(r.Context(), active, user.ID, selected, authz, deps.Clock)
 		if err != nil {
 			miniAppError(w, deps.Log, "active predictions unavailable", err)
 			return
 		}
-		rows, err = accessiblePredictions(r.Context(), user.ID, rows, authz)
-		if err != nil {
-			miniAppError(w, deps.Log, "membership check unavailable", err)
-			return
-		}
-		body := activeDTO{Entries: make([]activeEntryDTO, 0, len(rows))}
+		body := activeDTO{Entries: make([]activeEntryDTO, 0, len(rows)), Unanswered: open}
 		if len(rows) == 0 {
 			writeJSON(w, body)
 			return
@@ -147,18 +143,6 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAuthoriz
 		body.Count = len(body.Entries)
 		writeJSON(w, body)
 	})
-}
-
-func accessiblePredictions(ctx context.Context, user common.UserID, rows []scoring.ActivePrediction, authz MiniAppAuthorizer) ([]scoring.ActivePrediction, error) {
-	ids := make([]common.ChatID, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, row.ChatID)
-	}
-	allowed, err := memberChats(ctx, user, ids, authz)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(slices.Clone(rows), func(row scoring.ActivePrediction) bool { return !allowed[row.ChatID] }), nil
 }
 
 func readActivePredictions(ctx context.Context, active MiniAppActive, userID common.UserID, selected scope) ([]scoring.ActivePrediction, error) {

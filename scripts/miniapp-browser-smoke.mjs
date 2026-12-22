@@ -17,6 +17,7 @@ try {
   let releaseDashboard;
   const firstDashboard = new Promise((resolve) => { releaseDashboard = resolve; });
   let firstLoad = true;
+  let showOpenPolls = true;
   let changedSettings = 0;
   let locale = 'EN';
   let failedHistory = false;
@@ -70,7 +71,12 @@ try {
         failedScopedActive = true;
         return route.fulfill({ status: 503 });
       }
-      return route.fulfill({ json: { count: 1, entries: [{
+      const open = { game: 'CS2', first_team: 'Alpha Academy', second_team: 'Beta Challengers',
+        series: 'BO3', chat: 'Test Chat', event: 'Open Cup', closes_at: new Date(Date.now() + 1800000).toISOString(),
+        poll_url: 'https://t.me/c/1123456789/17/42' };
+      const unanswered = showOpenPolls ? [open, { ...open, poll_url: '', series: 'BO2' },
+        { ...open, closes_at: new Date(Date.now() - 2000).toISOString() }] : [];
+      return route.fulfill({ json: { count: 1, unanswered, entries: [{
         game: 'CS2', event: 'Active Cup', first_team: 'Alpha', second_team: 'Beta',
         predicted: '2:0', status: 'POSTPONED', starts_at: '2026-12-04T20:00:00Z',
       }] } });
@@ -194,12 +200,18 @@ try {
     await page.locator('#app[data-state="ready"]').waitFor();
     assert.equal(requests.filter((name) => name.includes('/me/dashboard')).length, previous + 1);
   };
+  assert.equal(await page.locator('#openPollList .unanswered-row').count(), 2);
+  assert.equal(await page.locator('#openPollList .unanswered-row').first().getByRole('link').getAttribute('href'), 'https://t.me/c/1123456789/17/42');
+  await page.locator('#openPollList summary').click();
+  await page.locator('#openPollList').getByText('Open the poll in the group').waitFor();
+  showOpenPolls = false;
   const alphaCrest = page.locator('#activeList [data-crest-name="Alpha"] img');
   await alphaCrest.waitFor();
   assert.equal(await alphaCrest.getAttribute('src'), '/app/brand.svg');
   await page.locator('#chatRail').getByRole('button', { name: 'Other Chat' }).click();
   const retryActive = page.locator('#activeList').getByRole('button', { name: 'Try again' });
   await retryActive.waitFor();
+  assert.equal(await page.locator('#openPolls').isHidden(), true);
   assert.equal(cs2LogoCatalogRequests, 2);
   assert.equal(await page.locator('#activeCount').textContent(), '');
   assert.equal(await page.locator('#activeList .active-row').count(), 0);
@@ -365,6 +377,7 @@ try {
   assert.equal(await page.locator('main').textContent(), '');
   assert.equal(await page.locator('#chatRail').textContent(), '');
   assert.equal(await page.locator('#profilePill').textContent(), '');
+  showOpenPolls = true;
   for (const language of ['RU', 'EN']) {
     locale = language;
     await page.goto('https://app.test/app/');

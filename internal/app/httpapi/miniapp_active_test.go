@@ -123,7 +123,7 @@ func TestActiveReauthorizesBeforeReadingForecasts(t *testing.T) {
 		}
 	}
 	personal := []scoring.ActivePrediction{{ChatID: common.ChatID{Value: 8}}, {ChatID: id}, {ChatID: common.ChatID{Value: 7}}}
-	got, err := accessiblePredictions(t.Context(), common.UserID{Value: 7}, personal, nil)
+	got, _, err := activeView(t.Context(), &stubActive{active: personal}, common.UserID{Value: 7}, scope{}, nil, common.SystemUTCClock())
 	if err != nil || len(got) != 1 || got[0].ChatID.Value != 7 {
 		t.Fatal("unverified group or foreign private scope")
 	}

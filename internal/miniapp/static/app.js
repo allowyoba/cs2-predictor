@@ -249,13 +249,18 @@
     return details;
   }
 
-  function matchRow(entry) {
-    const row = el('article', 'match-row');
-    const main = el('div', 'match-main');
+  function teamPair(entry) {
     const teams = el('div', 'match-teams');
     const game = entry.game.toLowerCase();
     teams.append(teamMark(game, entry.first_team), el('strong', null, entry.first_team),
       el('span', 'vs', 'vs'), teamMark(game, entry.second_team), el('strong', null, entry.second_team));
+    return teams;
+  }
+
+  function matchRow(entry) {
+    const row = el('article', 'match-row');
+    const main = el('div', 'match-main');
+    const teams = teamPair(entry);
     const meta = el('div', 'match-meta');
     meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
       el('span', null, new Date(entry.played_at).toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' })));
@@ -1090,15 +1095,89 @@
   // have riding right now. This is what the app is opened for on a match
   // day, so it sits above the finished ones rather than behind a tab.
 
+  function pollLink(url, label) {
+    const link = el('a', 'stream-link', label);
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.addEventListener('click', (event) => {
+      if (tg?.openTelegramLink) {
+        event.preventDefault();
+        tg.openTelegramLink(url);
+      }
+    });
+    return link;
+  }
+
+  function votingOpen(entry) {
+    return entry.voting_open && !entry.live && Date.parse(entry.closes_at) > Date.now();
+  }
+
+  function unansweredRow(entry) {
+    const row = el('article', 'match-row unanswered-row');
+    const main = el('div', 'match-main');
+    const context = [entry.chat, gameLabel(entry.game), entry.series, entry.event].filter(Boolean).join(' · ');
+    main.append(teamPair(entry), el('div', 'match-meta', context));
+    const actions = el('div', 'match-result');
+    const date = new Date(entry.closes_at);
+    const clock = date.toLocaleString(i18n.tag, { day: 'numeric', month: 'short',
+      hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
+    const deadline = el('time', null, t('ui.poll_deadline', clock));
+    deadline.dateTime = date.toISOString();
+    actions.append(deadline);
+    if (entry.poll_url) {
+      const link = pollLink(entry.poll_url, t('ui.vote'));
+      link.setAttribute('aria-label', t('ui.poll_match', entry.first_team, entry.second_team, entry.chat));
+      actions.append(link);
+    } else {
+      actions.append(el('span', 'field-hint', t('ui.poll_no_link')));
+    }
+    row.append(main, actions);
+    return row;
+  }
+
+  let deadlineTimer;
+  function clearUnanswered() {
+    clearTimeout(deadlineTimer);
+    document.querySelector('#openPolls').hidden = true;
+    document.querySelector('#openPollList').replaceChildren();
+    setText('#openPollCount', '');
+  }
+
+  function renderUnanswered(body) {
+    const polls = (body.unanswered || []).filter((entry) => Date.parse(entry.closes_at) > Date.now());
+    if (polls.length) {
+      const list = document.querySelector('#openPollList');
+      list.replaceChildren(unansweredRow(polls[0]));
+      if (polls.length > 1) {
+        const more = el('details', 'more-polls');
+        const rest = el('div', 'match-list');
+        rest.append(...polls.slice(1).map(unansweredRow));
+        more.append(el('summary', null, t('ui.poll_more', polls.length - 1)), rest);
+        list.append(more);
+      }
+      setText('#openPollCount', polls.length);
+      document.querySelector('#openPolls').hidden = false;
+    }
+    const next = Math.min(...polls.concat((body.entries || []).filter(votingOpen)).map((row) => Date.parse(row.closes_at)));
+    if (Number.isFinite(next)) {
+      deadlineTimer = setTimeout(() => {
+        if (!revoked && !suspended && activeScreen() === 'dashboard') void loadActive();
+      }, Math.min(2147483647, Math.max(50, next - Date.now() + 50)));
+    }
+  }
+
   async function loadActive(preview) {
     const revision = (loadVersions.get('active') || 0) + 1; loadVersions.set('active', revision);
     const root = document.querySelector('#activeList');
     if (!root) return;
+    clearUnanswered();
     root.replaceChildren(emptyLine(t('ui.loading')));
     setText('#activeCount', '');
     try {
       const body = await (preview || activeRequest());
       if (revision !== loadVersions.get('active')) return;
+      renderUnanswered(body);
       renderActive(body.entries || []);
       setText('#activeCount', body.count ? `${body.count}` : '');
     } catch (error) {
@@ -1114,7 +1193,7 @@
       root.replaceChildren(emptyLine(t('ui.no_predictions_waiting_for_a_result_answer_a_poll_to_add_one')));
       return;
     }
-    const groups = [entries.filter((e) => e.voting_open && !e.live), entries.filter((e) => !e.voting_open && !e.live), entries.filter((e) => e.live)];
+    const groups = [entries.filter(votingOpen), entries.filter((e) => !votingOpen(e) && !e.live), entries.filter((e) => e.live)];
     const nodes = [];
     groups.forEach((items, i) => { if (items.length) nodes.push(el('h3', 'date-label', t(['ui.voting_open','ui.starting_soon','ui.match_live'][i])), ...items.map(activeRow)); });
     root.replaceChildren(...nodes);
@@ -1135,10 +1214,7 @@
   function activeRow(entry) {
     const row = el('article', 'match-row active-row');
     const main = el('div', 'match-main');
-    const teams = el('div', 'match-teams');
-    const game = entry.game.toLowerCase();
-    teams.append(teamMark(game, entry.first_team), el('strong', null, entry.first_team),
-      el('span', 'vs', 'vs'), teamMark(game, entry.second_team), el('strong', null, entry.second_team));
+    const teams = teamPair(entry);
 
     const meta = el('div', 'match-meta');
     meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
@@ -1155,15 +1231,7 @@
     const side = el('div', 'match-result pending');
     side.append(el('strong', null, entry.predicted), el('span', null, t('ui.your_prediction')));
     if (entry.poll_url) {
-      const poll = el('a', 'stream-link', t(entry.voting_open ? 'ui.change_pick' : 'ui.open_poll'));
-      poll.href = entry.poll_url;
-      poll.target = '_blank';
-      poll.rel = 'noopener noreferrer';
-      poll.addEventListener('click', (event) => {
-        if (window.Telegram?.WebApp?.openTelegramLink) {
-          event.preventDefault(); window.Telegram.WebApp.openTelegramLink(entry.poll_url);
-        }
-      });
+      const poll = pollLink(entry.poll_url, t(votingOpen(entry) ? 'ui.change_pick' : 'ui.open_poll'));
       side.append(poll);
     }
     // The broadcast, when there is one: the single most useful thing to
@@ -2076,10 +2144,7 @@
         main.append(el('strong', null, `${entry.first_team || '—'} · ${entry.second_team || '—'}`),
           el('p', 'match-meta', `${entry.event} · ${gameLabel(entry.game)} · ${matchStartText(entry)}`));
         if (entry.poll_url) {
-          const link = el('a', 'stream-link', t('ui.open_poll'));
-          link.href = entry.poll_url;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
+          const link = pollLink(entry.poll_url, t('ui.open_poll'));
           main.append(link);
         }
         row.append(main);
@@ -2214,6 +2279,7 @@
   let screenEpoch = 0;
   function cancelScreenReads({ keepDashboard = false, keepSettings = false } = {}) {
     ++screenEpoch;
+    clearUnanswered();
     for (const [key, version] of loadVersions) {
       if ((key === 'settings' && keepSettings) || (key === 'dashboard' && keepDashboard)) continue;
       loadVersions.set(key, version + 1);
