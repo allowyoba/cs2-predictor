@@ -25,6 +25,7 @@ const eventEveDelivered = "EVENT_EVE_DELIVERED"
 type MatchPublication struct {
 	Eve         *EventEveScheduler
 	Predictions *prediction.Service
+	Metrics     *Metrics
 }
 
 // Publication reads are shared only within one sequential synchronization pass.
@@ -261,4 +262,90 @@ func (p *EventEveDelivery) noticeExpired(ctx context.Context, id common.EventID)
 		}
 	}
 	return !scheduled, nil
+}
+
+type publicationStore interface {
+	DuePollPublications(context.Context, time.Time, time.Time) ([]prediction.PollPublication, error)
+	FindMatchesByIDs(context.Context, []common.MatchID) ([]competition.Match, error)
+	PublicationCurrent(context.Context, time.Time, time.Time, competition.Match, prediction.PollPublication) (bool, error)
+}
+
+// Run independently of provider refreshes so a timeout cannot consume the voting window.
+func (p *MatchPublication) Reconcile(ctx context.Context) {
+	start := time.Now()
+	var sent int
+	acquired, err := p.Eve.Lock.Execute(ctx, "cs2predictor:repair-poll-publications", func(ctx context.Context) error {
+		var err error
+		sent, err = p.reconcile(ctx)
+		return err
+	})
+	result := "success"
+	if err != nil {
+		p.Eve.Log.Warn("poll publication sweep failed", "error", err)
+		result = "error"
+	} else if !acquired {
+		result = "skipped"
+	}
+	if p.Metrics != nil {
+		p.Metrics.RecordBusiness("poll_repair", result, time.Since(start), sent)
+		if sent > 0 {
+			p.Metrics.PredictionPolls.WithLabelValues("created").Add(float64(sent))
+		}
+	}
+}
+
+func (p *MatchPublication) reconcile(ctx context.Context) (int, error) {
+	store, ok := p.Eve.Catalog.(publicationStore)
+	if !ok {
+		return 0, nil
+	}
+	now := p.Eve.Clock.Now()
+	due, err := store.DuePollPublications(ctx, now, now.Add(noticeCutoff))
+	if err != nil || len(due) == 0 {
+		return 0, err
+	}
+	ids := make([]common.MatchID, 0, len(due))
+	for _, dst := range due {
+		if len(ids) == 0 || ids[len(ids)-1] != dst.MatchID {
+			ids = append(ids, dst.MatchID)
+		}
+	}
+	matches, err := store.FindMatchesByIDs(ctx, ids)
+	if err != nil {
+		return 0, err
+	}
+	byID := make(map[common.MatchID]competition.Match, len(matches))
+	for _, m := range matches {
+		byID[m.ID] = m
+	}
+	ctx = withPublicationReads(ctx)
+	var failures []error
+	count := 0
+	for _, dst := range due {
+		if err := ctx.Err(); err != nil {
+			return count, err
+		}
+		m, present := byID[dst.MatchID]
+		if !present {
+			continue
+		}
+		created, err := p.reconcileOne(ctx, store, m, dst)
+		if err != nil {
+			failures = append(failures, err)
+		}
+		if created {
+			count++
+		}
+	}
+	return count, errors.Join(failures...)
+}
+
+func (p *MatchPublication) reconcileOne(ctx context.Context, store publicationStore, match competition.Match, dst prediction.PollPublication) (bool, error) {
+	now := p.Eve.Clock.Now()
+	current, err := store.PublicationCurrent(ctx, now, now.Add(noticeCutoff), match, dst)
+	if err != nil || !current {
+		return false, err
+	}
+	_, created, err := p.Predictions.Ensure(ctx, match, dst.ChatID, dst.TopicID)
+	return created, err
 }

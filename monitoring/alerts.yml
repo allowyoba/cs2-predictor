@@ -49,6 +49,20 @@ groups:
           severity: warning
         annotations:
           summary: Settings survey results missing after the closing deadline
+      - alert: PredictorPollPublicationMissing
+        expr: bot_database_state{state="poll_publication_missing_10m"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Active subscriptions are missing a poll less than ten minutes before kickoff
+      - alert: PredictorLatePollPublication
+        expr: bot_database_state{state="poll_published_late_24h"} / ignoring(state) bot_database_state{state="poll_published_24h"} > 0.001 and on(job, instance) bot_database_sampler_up == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than one in a thousand published polls arrived after the voting deadline
       - alert: PredictorSlowResultDelivery
         expr: bot_database_state{state="result_delivery_p95_seconds_24h"} > 120 and on(job, instance) bot_database_state{state="result_delivery_samples_24h"} >= 20 and on(job, instance) bot_database_sampler_up == 1
         for: 5m

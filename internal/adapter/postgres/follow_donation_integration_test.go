@@ -112,7 +112,7 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 		if work, err := odds.OddsWork(ctx, at); err != nil || len(work) != want {
 			t.Fatalf("odds work: %+v, %v", work, err)
 		}
-		if pubs, err := odds.OddsPublications(ctx, at); err != nil || len(pubs) != want {
+		if pubs, err := catalog.DuePollPublications(ctx, at, at); err != nil || len(pubs) != want {
 			t.Fatalf("odds publications: %+v, %v", pubs, err)
 		}
 	}

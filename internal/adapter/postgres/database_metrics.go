@@ -29,9 +29,16 @@ func NewStateSampler(reg *prometheus.Registry, pool *pgxpool.Pool) *StateSampler
 func (s *StateSampler) Sample(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	var urgent, published, late float64
 	var lost, review, overdueClose, missingScore, delivered, deliveryP95 float64
 	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge, surveyOverdue float64
-	err := s.pool.QueryRow(ctx, `WITH unavailable AS (`+unavailableOutboxRecipients+`), backlog AS (
+	now := time.Now().UTC()
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM (`+duePollPublications+`) due WHERE scheduled_at<=$2`, now, now.Add(10*time.Minute)).Scan(&urgent)
+	if err != nil {
+		s.up.Set(0)
+		return
+	}
+	err = s.pool.QueryRow(ctx, `WITH unavailable AS (`+unavailableOutboxRecipients+`), backlog AS (
  SELECT attempts, occurred_at, CASE WHEN attempts<$1 THEN
    next_attempt_at<=now() AND `+outboxRecipientReadySQL+` END AS ready
  FROM outbox_event o WHERE published_at IS NULL AND discarded_at IS NULL
@@ -46,6 +53,11 @@ func (s *StateSampler) Sample(ctx context.Context) {
         count(*) FILTER (WHERE NOT u.teams_match OR NOT u.scored) AS review
  FROM (`+unsettledPublishedPolls+`) u
  LEFT JOIN pending_match_settlement q ON q.match_id=u.match_id
+ ), publications AS (
+ SELECT count(*) AS samples,
+        count(*) FILTER (WHERE p.published_at>=LEAST(p.closes_at,m.actual_started_at)) AS late
+ FROM match_poll p JOIN esport_match m ON m.id=p.match_id
+ WHERE p.status<>'CANCELLED' AND p.published_at>=now()-interval '24 hours'
  ), delivered AS (
  SELECT p.id, EXTRACT(EPOCH FROM min(d.created_at)-m.result_observed_at) AS seconds
  FROM outbox_event o
@@ -77,16 +89,18 @@ func (s *StateSampler) Sample(ctx context.Context) {
   JOIN tournament_event e ON e.id=m.event_id
   WHERE p.status='CLOSED' AND p.telegram_message_id IS NOT NULL AND e.status='FINISHED'
    AND m.status IN ('NOT_STARTED','RUNNING') AND p.closes_at < now()-interval '1 hour'),
+ (SELECT samples FROM publications),(SELECT late FROM publications),
  (SELECT count(*) FROM delivered),
  (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM delivered),
  (SELECT count(*) FROM settings_survey_poll WHERE completed_at IS NULL
   AND jsonb_typeof(payload->'closeDate')='number'
-  AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))) FROM backlog`, common.OutboxMaxAttempts).Scan(&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge, &settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore, &delivered, &deliveryP95, &surveyOverdue)
+  AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))) FROM backlog`, common.OutboxMaxAttempts).Scan(&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge, &settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore, &published, &late, &delivered, &deliveryP95, &surveyOverdue)
 	if err != nil {
 		s.up.Set(0)
 		return
 	}
 	for name, value := range map[string]float64{
+		"poll_publication_missing_10m": urgent, "poll_published_24h": published, "poll_published_late_24h": late,
 		"result_delivery_samples_24h": delivered, "result_delivery_p95_seconds_24h": deliveryP95,
 		"settlement_missing_job": lost, "settlement_manual_review": review,
 		"poll_overdue_close": overdueClose, "finished_event_missing_result": missingScore,
