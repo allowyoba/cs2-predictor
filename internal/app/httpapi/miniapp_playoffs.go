@@ -34,6 +34,7 @@ type playoffEventDTO struct {
 }
 
 type playoffDTO struct {
+	Final    *playoffPickDTO   `json:"final,omitempty"`
 	Events   []playoffEventDTO `json:"events"`
 	Selected string            `json:"selected,omitempty"`
 	Entries  []playoffMatchDTO `json:"entries"`
@@ -94,7 +95,7 @@ func playoffsHandler(deps MiniAppDeps, authz MiniAppAuthorizer) http.Handler {
 }
 
 func playoffView(board scoring.PlayoffBoard) playoffDTO {
-	out := playoffDTO{Events: []playoffEventDTO{}, Entries: []playoffMatchDTO{}}
+	out := playoffDTO{Final: playoffPickView(board.Final), Events: []playoffEventDTO{}, Entries: []playoffMatchDTO{}}
 	if board.Selected != (common.EventID{}) {
 		out.Selected = board.Selected.Value.String()
 	}

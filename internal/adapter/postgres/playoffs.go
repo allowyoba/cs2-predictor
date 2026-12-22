@@ -20,6 +20,8 @@ WITH history AS (
  JOIN match_poll p ON p.id=v.poll_id AND p.status<>'CANCELLED'
  JOIN esport_match m ON m.id=p.match_id
  WHERE v.user_id=$1 AND ($3::bigint IS NULL OR p.chat_id=$3)
+), personal AS (
+ SELECT event_id FROM playoff_pick WHERE user_id=$1 AND ($3::bigint IS NULL OR $3=$1)
 ), followed AS (
  SELECT s.event_id FROM event_subscription s
  JOIN telegram_chat c ON c.id=s.chat_id AND c.active
@@ -28,14 +30,15 @@ WITH history AS (
  WHERE s.chat_id=$3 AND s.active AND e.status IN('UPCOMING','RUNNING') AND (e.ends_at IS NULL OR e.ends_at>$4)
 )
 SELECT e.id,e.name,g.code
- FROM (SELECT event_id FROM history UNION SELECT event_id FROM followed) eligible
+ FROM (SELECT event_id FROM history UNION SELECT event_id FROM followed UNION SELECT event_id FROM personal) eligible
  JOIN tournament_event e ON e.id=eligible.event_id AND e.status<>'CANCELLED'
  JOIN game g ON g.id=e.game_id
  JOIN esport_match m ON m.event_id=e.id AND m.status NOT IN ('CANCELLED','FORFEIT')
  LEFT JOIN followed f ON f.event_id=e.id
+ LEFT JOIN personal pp ON pp.event_id=e.id
  WHERE ($2::text='' OR g.code=$2)
- GROUP BY e.id,g.code,f.event_id
- HAVING count(DISTINCT NULLIF(m.playoff_round,''))>=2 OR f.event_id IS NOT NULL
+ GROUP BY e.id,g.code,f.event_id,pp.event_id
+ HAVING count(DISTINCT NULLIF(m.playoff_round,''))>=2 OR f.event_id IS NOT NULL OR pp.event_id IS NOT NULL
  ORDER BY (f.event_id IS NOT NULL) DESC,max(m.scheduled_at) DESC NULLS LAST,e.id LIMIT 40`
 
 func (r *ScoringRepository) PlayoffEvents(ctx context.Context, s scoring.PlayoffScope) ([]scoring.PlayoffEvent, error) {
@@ -68,6 +71,9 @@ func (r *ScoringRepository) PlayoffBoard(ctx context.Context, s scoring.PlayoffS
 		board.Selected = event.ID
 		s.Event = event.ID
 		board.Matches, err = r.playoffMatches(ctx, s)
+		if err == nil {
+			board.Final, err = r.playoffPrediction(ctx, s, false)
+		}
 		break
 	}
 	return board, err
