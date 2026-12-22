@@ -328,6 +328,11 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 	splitMajor := n.MajorFinal || len(n.FinalStandings) > 0
 	visibility := configuredListVisibility(settings, splitMajor)
 	layout := resultBoardLayout{format: format, visibility: visibility, hasFinal: len(n.FinalStandings) > 0}
+	mode := eventTable(settings, &n, &layout)
+	if mode == chat.EventTableCompact {
+		payload := p.eventTablePayload(n, locale, mode, p.compactSummary(n, locale, layout, oddsOnly))
+		return sendToChat(ctx, p.client, p.chats, payload)
+	}
 	header := p.texts.Get("event.finished", locale, escapeHTML(n.EventName))
 	podium, rankingBlocks := p.eventRankings(n, locale, oddsOnly, splitMajor, layout)
 	text := header + "\n\n" + podium
@@ -348,12 +353,8 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 		text += "\n\n" + mvp
 	}
 
-	msgPayload := map[string]any{"chat_id": n.ChatID, "text": text, "parse_mode": "HTML"}
-	if n.TopicID != nil {
-		msgPayload["message_thread_id"] = *n.TopicID
-	}
-
-	if visibility != chat.ResultListsOpen && settings != nil && settings.ResultPlainText && len(stringValue(msgPayload["text"])) <= 4096 {
+	msgPayload := p.eventTablePayload(n, locale, mode, text)
+	if visibility != chat.ResultListsOpen && settings != nil && settings.ResultPlainText && len(text) <= 4096 {
 		return sendToChat(ctx, p.client, p.chats, msgPayload)
 	}
 	ctx = p.standingsCard(ctx, n, locale, layout, oddsOnly)
@@ -379,7 +380,11 @@ func (p *EventFinishedPublisher) eventRankings(n common.EventFinishedNotificatio
 		return collapsedResultText(label, standingLines(n.Standings)), []any{richDetails(label, majorTables(p.texts, locale, n.Standings))}
 	default:
 		podium := rankingPodium(p.texts, locale, p.eventPodium(n.Standings, locale, oddsOnly), oddsOnly)
-		return podium, appendRankingBlock(p.texts, locale, nil, n.Standings, oddsOnly)
+		blocks := majorTables(p.texts, locale, n.Standings)
+		if oddsOnly {
+			blocks = append([]any{richParagraph(p.texts.Get("odds.title", locale))}, blocks...)
+		}
+		return podium, blocks
 	}
 }
 
