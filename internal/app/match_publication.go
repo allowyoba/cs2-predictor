@@ -30,32 +30,118 @@ type MatchPublication struct {
 
 // Publication reads are shared only within one sequential synchronization pass.
 type publicationReadsKey struct{}
+type publicationPair struct {
+	chat  common.ChatID
+	event common.EventID
+}
 type publicationReads struct {
-	events   map[common.EventID]*competition.Event
-	matches  map[common.EventID][]competition.Match
-	settings map[common.ChatID]*chat.Settings
+	events      map[common.EventID]*competition.Event
+	matches     map[common.EventID][]competition.Match
+	settings    map[common.ChatID]*chat.Settings
+	topics      map[publicationPair]*int64
+	subscribers map[common.EventID][]common.ChatID
+	delivered   map[publicationPair]bool
 }
 
 func withPublicationReads(ctx context.Context) context.Context {
 	return context.WithValue(ctx, publicationReadsKey{}, &publicationReads{
-		events:   map[common.EventID]*competition.Event{},
-		matches:  map[common.EventID][]competition.Match{},
-		settings: map[common.ChatID]*chat.Settings{},
+		events:      map[common.EventID]*competition.Event{},
+		matches:     map[common.EventID][]competition.Match{},
+		settings:    map[common.ChatID]*chat.Settings{},
+		topics:      map[publicationPair]*int64{},
+		subscribers: map[common.EventID][]common.ChatID{},
+		delivered:   map[publicationPair]bool{},
 	})
 }
 
-func (p *MatchPublication) settings(ctx context.Context, id common.ChatID) (*chat.Settings, error) {
+func publicationChat(ctx context.Context, lookup EventTopicLookup, id common.ChatID) (*chat.Settings, error) {
 	reads, _ := ctx.Value(publicationReadsKey{}).(*publicationReads)
 	if reads != nil {
 		if settings, ok := reads.settings[id]; ok {
 			return settings, nil
 		}
 	}
-	settings, err := p.Eve.ChatSettings.Find(ctx, id)
+	settings, err := lookup.Find(ctx, id)
 	if err == nil && reads != nil {
 		reads.settings[id] = settings
 	}
 	return settings, err
+}
+
+func publicationTopic(ctx context.Context, lookup EventTopicLookup, settings chat.Settings, event common.EventID) (*int64, error) {
+	if lookup == nil {
+		return settings.DefaultTopicID, nil
+	}
+	reads, _ := ctx.Value(publicationReadsKey{}).(*publicationReads)
+	key := publicationPair{settings.ChatID, event}
+	if reads != nil {
+		if topic, ok := reads.topics[key]; ok {
+			return topic, nil
+		}
+	}
+	topic, err := lookup.EventTopic(ctx, settings.ChatID, event)
+	if err != nil {
+		return nil, err
+	}
+	if topic == nil {
+		topic = settings.DefaultTopicID
+	}
+	if reads != nil {
+		reads.topics[key] = topic
+	}
+	return topic, nil
+}
+
+func publicationSubscribers(ctx context.Context, repo subscription.Repository, event common.EventID) ([]common.ChatID, error) {
+	reads, _ := ctx.Value(publicationReadsKey{}).(*publicationReads)
+	if reads != nil {
+		if ids, ok := reads.subscribers[event]; ok {
+			return ids, nil
+		}
+	}
+	ids, err := repo.SubscribedChats(ctx, event)
+	if reads != nil && err == nil {
+		reads.subscribers[event] = ids
+	}
+	return ids, err
+}
+
+// A cached fan-out list is only a candidate list. Recheck before creating each new poll.
+func (p *MatchPublication) destinationCurrent(ctx context.Context, m competition.Match, id common.ChatID) (bool, error) {
+	reads, _ := ctx.Value(publicationReadsKey{}).(*publicationReads)
+	if reads == nil {
+		return true, nil
+	}
+	key := publicationPair{id, m.EventID}
+	topic, cached := reads.topics[key]
+	if !cached {
+		return true, nil
+	}
+	guard, ok := p.Eve.Catalog.(interface {
+		AutomaticPublicationCurrent(context.Context, competition.Match, common.ChatID, *int64) (bool, error)
+	})
+	if !ok {
+		return true, nil
+	}
+	valid, err := guard.AutomaticPublicationCurrent(ctx, m, id, topic)
+	if !valid || err != nil {
+		delete(reads.topics, key)
+		delete(reads.settings, id)
+		delete(reads.subscribers, m.EventID)
+	}
+	return valid, err
+}
+
+func (p *MatchPublication) announced(ctx context.Context, key publicationPair) (bool, error) {
+	reads, _ := ctx.Value(publicationReadsKey{}).(*publicationReads)
+	if reads != nil && reads.delivered[key] {
+		return true, nil
+	}
+	sent, err := p.Eve.Store.Claimed(ctx, key.chat, eventEveDelivered, key.event.Value.String())
+	if reads != nil && sent && err == nil {
+		reads.delivered[key] = true
+	}
+	return sent, err
 }
 
 func (p *MatchPublication) event(ctx context.Context, id common.EventID) (*competition.Event, error) {
@@ -87,7 +173,10 @@ func (p *MatchPublication) matches(ctx context.Context, id common.EventID) ([]co
 }
 
 func (p *MatchPublication) Allowed(ctx context.Context, match competition.Match, chatID common.ChatID) (bool, error) {
-	settings, err := p.settings(ctx, chatID)
+	if ok, err := p.destinationCurrent(ctx, match, chatID); err != nil || !ok {
+		return false, err
+	}
+	settings, err := publicationChat(ctx, p.Eve.ChatSettings, chatID)
 	if err != nil || settings == nil {
 		return false, err
 	}
@@ -101,7 +190,7 @@ func (p *MatchPublication) Allowed(ctx context.Context, match competition.Match,
 	if event.Status != competition.EventUpcoming {
 		return true, nil
 	}
-	delivered, err := p.Eve.Store.Claimed(ctx, chatID, eventEveDelivered, match.EventID.Value.String())
+	delivered, err := p.announced(ctx, publicationPair{chatID, match.EventID})
 	if err != nil || delivered {
 		return delivered, err
 	}
@@ -211,10 +300,6 @@ func (p *EventEveDelivery) Publish(ctx context.Context, message common.OutboxMes
 func (p *EventEveDelivery) release(ctx context.Context, chatID common.ChatID, eventID common.EventID) error {
 	ctx = withPublicationReads(ctx)
 	eve := p.Publication.Eve
-	settings, err := eve.ChatSettings.Find(ctx, chatID)
-	if err != nil || settings == nil || !settings.Active {
-		return err
-	}
 	subscribed, err := eve.Subscriptions.SubscribedChats(ctx, eventID)
 	if err != nil {
 		return err
@@ -226,13 +311,22 @@ func (p *EventEveDelivery) release(ctx context.Context, chatID common.ChatID, ev
 	if err != nil {
 		return err
 	}
-	topic, err := eve.topic(ctx, *settings, eventID)
-	if err != nil {
-		return err
-	}
 	var failures []error
 	for _, match := range matches {
 		if !match.ParticipantsKnown() || match.ScheduledAt == nil || !match.ScheduledAt.After(eve.Clock.Now()) {
+			continue
+		}
+		settings, err := publicationChat(ctx, eve.ChatSettings, chatID)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if settings == nil || !settings.Active {
+			break
+		}
+		topic, err := eve.topic(ctx, *settings, eventID)
+		if err != nil {
+			failures = append(failures, err)
 			continue
 		}
 		if _, _, err := p.Publication.Predictions.Ensure(ctx, match, chatID, topic); err != nil {

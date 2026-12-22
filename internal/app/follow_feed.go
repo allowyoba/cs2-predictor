@@ -39,7 +39,7 @@ func (s *CompetitionSynchronization) deliverFollowMatches(ctx context.Context, m
 			continue
 		}
 		sent[sub.ChatID] = true
-		settings, err := s.Chats.Find(ctx, sub.ChatID)
+		settings, err := publicationChat(ctx, s.Chats, sub.ChatID)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -47,13 +47,10 @@ func (s *CompetitionSynchronization) deliverFollowMatches(ctx context.Context, m
 		if settings == nil || !settings.Active {
 			continue
 		}
-		topic, err := s.Chats.EventTopic(ctx, sub.ChatID, match.EventID)
+		topic, err := publicationTopic(ctx, s.Chats, *settings, match.EventID)
 		if err != nil {
 			failures = append(failures, err)
 			continue
-		}
-		if topic == nil {
-			topic = settings.DefaultTopicID
 		}
 		_, created, err := s.Predictions.Ensure(ctx, match, sub.ChatID, topic)
 		if err != nil {

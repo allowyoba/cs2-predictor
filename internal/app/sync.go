@@ -961,13 +961,13 @@ func (s *CompetitionSynchronization) announceBigEvent(ctx context.Context, event
 }
 
 func (s *CompetitionSynchronization) fanOutNewPolls(ctx context.Context, incoming competition.Match, pendingTeamMatches []common.RequestID) error {
-	chatIDs, err := s.Subscriptions.SubscribedChats(ctx, incoming.EventID)
+	chatIDs, err := publicationSubscribers(ctx, s.Subscriptions, incoming.EventID)
 	if err != nil {
 		return err
 	}
 	for _, chatID := range chatIDs {
 		// Retry every future match so one failed chat doesn't lose its poll.
-		settings, err := s.Chats.Find(ctx, chatID)
+		settings, err := publicationChat(ctx, s.Chats, chatID)
 		if err != nil {
 			s.Log.Error("chat lookup failed, skipping this chat's poll", "chatId", chatID.Value, "matchId", incoming.ID.Value, "error", err)
 			continue
@@ -975,13 +975,10 @@ func (s *CompetitionSynchronization) fanOutNewPolls(ctx context.Context, incomin
 		if settings == nil || !settings.Active {
 			continue
 		}
-		topic, err := s.Chats.EventTopic(ctx, chatID, incoming.EventID)
+		topic, err := publicationTopic(ctx, s.Chats, *settings, incoming.EventID)
 		if err != nil {
 			s.Log.Error("event topic lookup failed, skipping this chat's poll", "chatId", chatID.Value, "matchId", incoming.ID.Value, "error", err)
 			continue
-		}
-		if topic == nil {
-			topic = settings.DefaultTopicID
 		}
 		_, created, err := s.Predictions.Ensure(ctx, incoming, chatID, topic)
 		if err != nil {

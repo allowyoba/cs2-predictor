@@ -19,14 +19,15 @@ func NewService(predictions prediction.Repository, repo Repository, clock common
 	return &Service{predictions: predictions, repo: repo, clock: clock}
 }
 
-// Settle computes and atomically replaces every award for poll's votes
-// against the match's final score. Votes on options that can't be resolved,
-// or whose predicted outcome was wrong, are skipped (no award row) —
-// re-running settlement (e.g. after a score correction) is always safe: old
-// awards for this poll are wiped even if the freshly computed set is empty.
 func (s *Service) Settle(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll) ([]Award, error) {
+	awards, _, err := s.SettleWithVotes(ctx, event, match, poll)
+	return awards, err
+}
+
+// SettleWithVotes returns the exact snapshot used for scoring, including misses.
+func (s *Service) SettleWithVotes(ctx context.Context, _ competition.Event, match competition.Match, poll prediction.Poll) ([]Award, []prediction.Vote, error) {
 	if match.Score == nil {
-		return nil, fmt.Errorf("finished match must have a score")
+		return nil, nil, fmt.Errorf("finished match must have a score")
 	}
 	actual := realignToPollTeamOrder(*match.Score, match, poll)
 
@@ -35,29 +36,26 @@ func (s *Service) Settle(ctx context.Context, event competition.Event, match com
 		startedAt = match.ScheduledAt
 	}
 	if startedAt == nil {
-		return nil, fmt.Errorf("match start is required")
+		return nil, nil, fmt.Errorf("match start is required")
 	}
 
 	votes, err := s.predictions.Votes(ctx, poll.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	now := s.clock.Now()
+	options := make(map[int]competition.MatchScore, len(poll.Options))
+	for _, opt := range poll.Options {
+		options[opt.Index] = opt.Score
+	}
 	var awards []Award
 	for _, vote := range votes {
-		var predicted *competition.MatchScore
-		for _, opt := range poll.Options {
-			if opt.Index == vote.OptionIndex {
-				score := opt.Score
-				predicted = &score
-				break
-			}
-		}
-		if predicted == nil {
+		predicted, found := options[vote.OptionIndex]
+		if !found {
 			continue
 		}
-		points, kind, ok := CalculateWithMode(*predicted, actual, match.Format, poll.PointsMode)
+		points, kind, ok := CalculateWithMode(predicted, actual, match.Format, poll.PointsMode)
 		if !ok {
 			continue
 		}
@@ -68,9 +66,9 @@ func (s *Service) Settle(ctx context.Context, event competition.Event, match com
 	}
 
 	if err := s.repo.ReplaceAwards(ctx, poll.ID, awards); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return awards, nil
+	return awards, votes, nil
 }
 
 // realignToPollTeamOrder corrects for a team order that drifted between

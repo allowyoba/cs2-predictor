@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/platform/common"
@@ -192,5 +193,119 @@ func TestSuppressLateTournamentAnnouncement(t *testing.T) {
 	payload := mustPublicationPayload(t, common.EventEveNotification{EventID: f.eventID.Value.String(), ChatID: f.chatID.Value})
 	if err := d.Publish(t.Context(), common.OutboxMessage{Payload: payload}); err != nil || publisher.calls != 0 {
 		t.Fatalf("calls=%d err=%v", publisher.calls, err)
+	}
+}
+
+type countingPublicationDestination struct {
+	*eveChats
+	finds, topics int
+	fail          bool
+}
+
+func (d *countingPublicationDestination) Find(ctx context.Context, id common.ChatID) (*chat.Settings, error) {
+	d.finds++
+	if d.fail {
+		return nil, errors.New("temporary")
+	}
+	return d.eveChats.Find(ctx, id)
+}
+func (d *countingPublicationDestination) EventTopic(ctx context.Context, id common.ChatID, event common.EventID) (*int64, error) {
+	d.topics++
+	if d.fail {
+		return nil, errors.New("temporary")
+	}
+	return d.eveChats.EventTopic(ctx, id, event)
+}
+
+type countingPublicationSubscriptions struct {
+	publicationSubs
+	calls int
+}
+
+func (s *countingPublicationSubscriptions) SubscribedChats(ctx context.Context, event common.EventID) ([]common.ChatID, error) {
+	s.calls++
+	return s.publicationSubs.SubscribedChats(ctx, event)
+}
+
+type publicationGuard struct {
+	*eveCatalog
+	valid bool
+	calls int
+}
+
+func (g *publicationGuard) AutomaticPublicationCurrent(context.Context, competition.Match, common.ChatID, *int64) (bool, error) {
+	g.calls++
+	return g.valid, nil
+}
+
+func TestPublicationCachesSuccessfulReadsButRechecksAudience(t *testing.T) {
+	f := newEveFixture(t, time.Now(), 48*time.Hour)
+	settings := chat.Settings{ChatID: f.chatID, Active: true, PublishMatchesImmediately: true}
+	lookup := &countingPublicationDestination{eveChats: &eveChats{settings: []chat.Settings{settings}, topics: map[common.EventID]int64{}}, fail: true}
+	subs := &countingPublicationSubscriptions{publicationSubs: publicationSubs{f.scheduler.Subscriptions.(*eveSubs), f.chatID}}
+	guard := &publicationGuard{eveCatalog: f.scheduler.Catalog.(*eveCatalog), valid: true}
+	f.scheduler.Catalog = guard
+	f.scheduler.ChatSettings = lookup
+	p := MatchPublication{Eve: f.scheduler}
+	match := guard.matches[f.eventID][0]
+	ctx := withPublicationReads(t.Context())
+	if _, err := publicationChat(ctx, lookup, f.chatID); err == nil {
+		t.Fatal("lost read error")
+	}
+	if _, err := publicationTopic(ctx, lookup, settings, f.eventID); err == nil {
+		t.Fatal("lost topic error")
+	}
+	lookup.fail = false
+	for range 20 {
+		ids, err := publicationSubscribers(ctx, subs, f.eventID)
+		if err != nil || len(ids) != 1 {
+			t.Fatal("missing subscriber")
+		}
+		cfg, err := publicationChat(ctx, lookup, ids[0])
+		if err != nil || cfg == nil {
+			t.Fatal("failed lookup poisoned next read")
+		}
+		if topic, err := publicationTopic(ctx, lookup, *cfg, f.eventID); err != nil || topic != nil {
+			t.Fatal("expected general chat")
+		}
+		if ok, err := p.Allowed(ctx, match, f.chatID); err != nil || !ok {
+			t.Fatal("expected current destination")
+		}
+	}
+	if lookup.finds != 2 || lookup.topics != 2 || subs.calls != 1 || guard.calls != 20 {
+		t.Fatalf("reads %d %d %d, guards %d", lookup.finds, lookup.topics, subs.calls, guard.calls)
+	}
+	guard.valid = false
+	lookup.eveChats.topics[f.eventID] = 17
+	if ok, err := p.Allowed(ctx, match, f.chatID); err != nil || ok {
+		t.Fatal("stale fan-out allowed")
+	}
+	if topic, err := publicationTopic(ctx, lookup, settings, f.eventID); err != nil || topic == nil || *topic != 17 {
+		t.Fatal("destination not invalidated")
+	}
+	lookup.eveChats.topics[f.eventID] = 18
+	if topic, err := publicationTopic(withPublicationReads(t.Context()), lookup, settings, f.eventID); err != nil || topic == nil || *topic != 18 {
+		t.Fatal("stale topic in next pass")
+	}
+}
+
+func TestEventEveChecksEveryDestinationAfterInvalidation(t *testing.T) {
+	now := time.Now()
+	f := newEveFixture(t, now, 20*time.Hour)
+	guard := &publicationGuard{eveCatalog: f.scheduler.Catalog.(*eveCatalog)}
+	f.scheduler.Catalog = guard
+	at := now.Add(20 * time.Hour)
+	guard.matches[f.eventID] = []competition.Match{syncMatch(f.eventID, &at), syncMatch(f.eventID, &at)}
+	f.scheduler.Subscriptions = publicationSubs{f.scheduler.Subscriptions.(*eveSubs), f.chatID}
+	gw := &recordingGateway{}
+	service := prediction.NewService(newMemPolls(), gw, fixedClock{now: now})
+	policy := &MatchPublication{Eve: f.scheduler, Predictions: service}
+	service.PublicationAllowed = policy.Allowed
+	d := EventEveDelivery{Publication: policy}
+	if err := d.release(t.Context(), f.chatID, f.eventID); err != nil {
+		t.Fatal(err)
+	}
+	if guard.calls != 2 || gw.sent != 0 {
+		t.Fatal("invalid destination reused after first rejected match")
 	}
 }
