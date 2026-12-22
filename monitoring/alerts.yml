@@ -63,6 +63,20 @@ groups:
           severity: warning
         annotations:
           summary: More than one in a thousand published polls arrived after the voting deadline
+      - alert: PredictorMatchRefreshBudget
+        expr: bot_database_state{state="pandascore_regular_peak_1h"} >= 600 and on(job, instance) bot_database_sampler_up == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Additional live checks paused to preserve the regular provider budget
+      - alert: PredictorSlowResultDetection
+        expr: bot_database_state{state="result_detection_p95_seconds_24h"} > 300 and on(job, instance) bot_database_state{state="result_detection_samples_24h"} >= 20 and on(job, instance) bot_database_sampler_up == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Match finish to first observed score p95 exceeds five minutes over the last day
       - alert: PredictorSlowResultDelivery
         expr: bot_database_state{state="result_delivery_p95_seconds_24h"} > 120 and on(job, instance) bot_database_state{state="result_delivery_samples_24h"} >= 20 and on(job, instance) bot_database_sampler_up == 1
         for: 5m
