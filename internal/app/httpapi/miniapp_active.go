@@ -87,7 +87,7 @@ type chatsDTO struct {
 }
 
 // activeHandler serves GET /api/miniapp/v1/me/active.
-func activeHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
+func activeHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAuthorizer) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		if active == nil {
 			http.Error(w, "active predictions are not configured", http.StatusServiceUnavailable)
@@ -103,7 +103,16 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 			miniAppError(w, deps.Log, "active predictions unavailable", err)
 			return
 		}
+		rows, err = accessiblePredictions(r.Context(), user.ID, rows, authz)
+		if err != nil {
+			miniAppError(w, deps.Log, "membership check unavailable", err)
+			return
+		}
 		body := activeDTO{Entries: make([]activeEntryDTO, 0, len(rows))}
+		if len(rows) == 0 {
+			writeJSON(w, body)
+			return
+		}
 		states := map[common.PollID]common.AIState{}
 		if reader, ok := active.(interface {
 			AIStates(context.Context, common.UserID, []common.PollID) (map[common.PollID]common.AIState, error)
@@ -138,6 +147,18 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		body.Count = len(body.Entries)
 		writeJSON(w, body)
 	})
+}
+
+func accessiblePredictions(ctx context.Context, user common.UserID, rows []scoring.ActivePrediction, authz MiniAppAuthorizer) ([]scoring.ActivePrediction, error) {
+	ids := make([]common.ChatID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ChatID)
+	}
+	allowed, err := memberChats(ctx, user, ids, authz)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(rows), func(row scoring.ActivePrediction) bool { return !allowed[row.ChatID] }), nil
 }
 
 func readActivePredictions(ctx context.Context, active MiniAppActive, userID common.UserID, selected scope) ([]scoring.ActivePrediction, error) {
