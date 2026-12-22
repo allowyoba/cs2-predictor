@@ -140,21 +140,49 @@ func richHTMLChildren(decoder *xml.Decoder) []any {
 			return parts
 		case xml.StartElement:
 			child := richHTMLChildren(decoder)
-			kinds := map[string]string{"b": "bold", "strong": "bold", "i": "italic", "em": "italic", "code": "code", "s": "strikethrough"}
-			if kind := kinds[value.Name.Local]; kind != "" {
-				parts = append(parts, map[string]any{"type": kind, "text": child})
-			} else if value.Name.Local == "tg-emoji" {
-				for _, a := range value.Attr {
-					if a.Name.Local == "emoji-id" {
-						parts = append(parts, map[string]any{"type": "custom_emoji", "custom_emoji_id": a.Value, "alternative_text": richPlain(child)})
-					}
-				}
+			if formatted := richElement(value, child); formatted != nil {
+				parts = append(parts, formatted)
 			} else {
 				parts = append(parts, child...)
 			}
 		}
 	}
 }
+
+var richInlineKinds = map[string]string{
+	"b": "bold", "strong": "bold", "i": "italic", "em": "italic", "code": "code",
+	"s": "strikethrough", "strike": "strikethrough", "del": "strikethrough", "u": "underline", "ins": "underline", "tg-spoiler": "spoiler",
+}
+
+func richElement(el xml.StartElement, child []any) any {
+	if kind := richInlineKinds[el.Name.Local]; kind != "" {
+		return map[string]any{"type": kind, "text": child}
+	}
+	attr := func(name string) string {
+		for _, a := range el.Attr {
+			if a.Name.Local == name {
+				return a.Value
+			}
+		}
+		return ""
+	}
+	switch el.Name.Local {
+	case "tg-emoji":
+		if id := attr("emoji-id"); id != "" {
+			return map[string]any{"type": "custom_emoji", "custom_emoji_id": id, "alternative_text": richPlain(child)}
+		}
+	case "a":
+		if href := attr("href"); strings.HasPrefix(href, "https://") || strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "tg://") {
+			return map[string]any{"type": "url", "url": href, "text": child}
+		}
+	case "tg-time":
+		if stamp, err := strconv.ParseInt(attr("unix"), 10, 64); err == nil && attr("format") != "" {
+			return map[string]any{"type": "date_time", "unix_time": stamp, "date_time_format": attr("format"), "text": child}
+		}
+	}
+	return nil
+}
+
 func richPlain(parts []any) string {
 	var b strings.Builder
 	for _, p := range parts {
