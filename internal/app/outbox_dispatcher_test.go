@@ -142,8 +142,8 @@ func TestOutboxDispatcher_MarksFailedWhenPublisherErrors(t *testing.T) {
 	if len(outbox.published) != 0 {
 		t.Fatalf("expected no messages marked published, got %v", outbox.published)
 	}
-	if outbox.failed[msg.ID] != "telegram is down" {
-		t.Fatalf("failed reason = %q, want %q", outbox.failed[msg.ID], "telegram is down")
+	if outbox.failed[msg.ID] != "other" {
+		t.Fatal("unexpected failure category")
 	}
 }
 

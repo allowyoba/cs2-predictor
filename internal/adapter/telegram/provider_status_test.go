@@ -83,7 +83,7 @@ func TestProviderStatus_ShowsFailureDetails(t *testing.T) {
 	handler.TeamMatchOperatorChatIDs = []int64{1}
 	lastError := time.Date(2026, 9, 11, 12, 0, 0, 0, time.UTC)
 	handler.EnrichmentState = &fakeSyncStateRepo{states: map[enrichment.Source]*enrichment.SyncState{
-		enrichment.SourceHLTV: {Provider: enrichment.SourceHLTV, LastErrorAt: &lastError, LastError: "apify: HTTP 401", ConsecutiveFailures: 3},
+		enrichment.SourceHLTV: {Provider: enrichment.SourceHLTV, LastErrorAt: &lastError, LastError: "apify: HTTP 401 private response", ConsecutiveFailures: 3},
 	}}
 	handler.EnrichmentSources = []enrichment.Source{enrichment.SourceHLTV}
 
@@ -94,8 +94,8 @@ func TestProviderStatus_ShowsFailureDetails(t *testing.T) {
 	if !strings.Contains(body, "🔴") {
 		t.Fatalf("expected the down-status icon for a failing provider, got %q", body)
 	}
-	if !strings.Contains(body, "apify: HTTP 401") {
-		t.Fatalf("expected the last error text, got %q", body)
+	if !strings.Contains(body, "http_401") || strings.Contains(body, "private response") {
+		t.Fatal("missing error category or leaked provider response")
 	}
 	if !strings.Contains(body, "3") {
 		t.Fatalf("expected the consecutive-failure count, got %q", body)
@@ -213,9 +213,9 @@ func TestProviderStatus_MarksAnErrorTheSourceRecoveredFromAsPast(t *testing.T) {
 	if !strings.Contains(recovered.text, ru(t, "providers.last_error_resolved")) {
 		t.Fatalf("expected the old error labelled as resolved, got %q", recovered.text)
 	}
-	// The message itself is still worth showing — it just isn't current.
-	if !strings.Contains(recovered.text, "apify hltv ranking request failed") {
-		t.Fatalf("expected the error text kept for context, got %q", recovered.text)
+	// The stored failure may predate category-only writes.
+	if strings.Contains(recovered.text, "apify hltv ranking request failed") || !strings.Contains(recovered.text, "other") {
+		t.Fatal("legacy failure was not categorized")
 	}
 
 	// A source still failing says so plainly, with no softening label.

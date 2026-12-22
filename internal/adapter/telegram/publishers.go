@@ -1087,12 +1087,12 @@ func NewAdminAlertPublisher(client *Client, chats chat.Repository, texts *Texts,
 				text = texts.Get("admin.alert_release", locale, escapeHTML(n.Version), escapeHTML(shortCommit(n.Commit)))
 			case common.AdminAlertProviderDown:
 				text = texts.Get("admin.alert_provider_down", locale, escapeHTML(n.Provider), n.Failures)
-				text = appendAlertDetail(text, n.Detail)
+				text = appendAlertDetail(text, common.FailureCategory(n.Detail))
 			case common.AdminAlertProviderRecovered:
 				text = texts.Get("admin.alert_provider_recovered", locale, escapeHTML(n.Provider))
 			case common.AdminAlertWebhookBroken:
 				text = texts.Get("admin.alert_webhook_broken", locale, n.Count)
-				text = appendAlertDetail(text, n.Detail)
+				text = appendAlertDetail(text, common.FailureCategory(n.Detail))
 			case common.AdminAlertWebhookRecovered:
 				text = texts.Get("admin.alert_webhook_recovered", locale)
 			case common.AdminAlertHostPressure:

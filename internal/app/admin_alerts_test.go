@@ -274,3 +274,13 @@ func TestMembershipAlertsDefaultOnAndRespectOptOut(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthAlertStoresOnlyCategories(t *testing.T) {
+	out := &adminAlertOutbox{}
+	a := newAlerter(out, nil, 42)
+	a.WebhookBroken(t.Context(), 2, "private response: connection refused on internal host")
+	a.ProviderDown(t.Context(), "test", 4, "HTTP 502 private body")
+	if len(out.messages) != 2 || out.messages[0].Detail != "network" || out.messages[1].Detail != "http_502" {
+		t.Fatal("health alerts must omit raw errors")
+	}
+}
