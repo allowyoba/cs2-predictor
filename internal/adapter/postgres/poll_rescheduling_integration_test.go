@@ -122,6 +122,21 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	if err != nil || len(checks) != 1 || checks[0].MatchID != match.ID || !checks[0].Deadline.Equal(deadline) {
 		t.Fatalf("deadline checks = %+v, %v", checks, err)
 	}
+	claim := checks[0]
+	if near, err := catalog.PollDeadlineNear(ctx, now, now.Add(20*time.Second)); err != nil || !near {
+		t.Fatal("in-flight deadline lost priority")
+	}
+	if current, err := catalog.PollDeadlineCurrent(ctx, claim, now); err != nil || !current {
+		t.Fatal("fresh claim rejected")
+	}
+	stale := claim
+	stale.Version--
+	if current, err := catalog.PollDeadlineCurrent(ctx, stale, now); err != nil || current {
+		t.Fatal("stale match claim accepted")
+	}
+	if current, err := catalog.PollDeadlineCurrent(ctx, claim, now.Add(-time.Minute)); err != nil || current {
+		t.Fatal("provider result superseded by newer observation accepted")
+	}
 	checks, err = catalog.ClaimPollDeadlineChecks(ctx, now, now.Add(20*time.Second), 4)
 	if err != nil || len(checks) != 0 {
 		t.Fatalf("already claimed deadline: %+v, %v", checks, err)
@@ -260,6 +275,9 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	nextCheckAt := newDeadline.Add(-15 * time.Second)
 	if _, err := pool.Exec(ctx, "UPDATE match_poll SET closes_at=$2 WHERE match_id=$1", match.ID.Value, newDeadline); err != nil {
 		t.Fatal(err)
+	}
+	if current, err := catalog.PollDeadlineCurrent(ctx, claim, now); err != nil || current {
+		t.Fatal("claim followed a rescheduled poll")
 	}
 	checks, err = catalog.ClaimPollDeadlineChecks(ctx, nextCheckAt, newDeadline, 4)
 	if err != nil || len(checks) != 1 || !checks[0].Deadline.Equal(newDeadline) {

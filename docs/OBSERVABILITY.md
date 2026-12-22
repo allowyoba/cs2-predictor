@@ -25,6 +25,20 @@ Provider labels are a finite host allowlist; unknown hosts become `other`. Neith
 
 The domain sampler performs one SQL statement for a consistent snapshot. Scrapes never execute SQL. `odds_priced_polls` and enabled event/chat pairs are cumulative retained data, not current-tournament coverage. Budget counts are local reserved attempts, not provider billing. Oldest due message age excludes intentionally deferred deliveries (including quiet hours). No score, balance or secret is exported.
 
+## Match write contention
+
+Compare `bot_business_operation_duration_seconds` for `match_snapshot_lock`, `poll_deadline_lock`
+and `settlement_lock`. They measure time until the shared write lock is acquired or the wait ends.
+A settlement pass waits at most 750 ms on the first attempt. Later attempts yield immediately.
+A deadline response waits only up to the poll deadline and is applied only if its version, schedule
+and open poll still match. HTTP calls run outside the write lock.
+
+Use `bot_business_operations_total` with operation `settlement_retry` to separate `empty`, `deadline`,
+`aged`, `success` and `error`. Inside the 20-second deadline window only one already closed match
+waiting at least a minute can advance per pass. The one-second budget bounds that retry. An interrupted
+claim retains the existing lease and can be retried after expiry. Any newer result or vote invalidates
+the old generation. Inspect the age and volume of pending settlements alongside the lock histogram.
+
 ## Match refresh and provider capacity
 
 The default scheduler checks subscribed events on three time scales.

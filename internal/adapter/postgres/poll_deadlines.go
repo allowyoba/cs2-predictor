@@ -47,7 +47,7 @@ func (r *CompetitionRepository) ClaimPollDeadlineChecks(ctx context.Context, now
 			poll_deadline_retry_after=CASE WHEN m.poll_checked_deadline IS DISTINCT FROM c.deadline
 				THEN $1::timestamptz + interval '5 seconds' END
 		FROM candidates c WHERE m.id=c.id
-		RETURNING m.id, c.event_id, c.external_id, c.game, c.deadline`, now, horizon, limit)
+		RETURNING m.id, c.event_id, c.external_id, c.game, c.deadline,m.version`, now, horizon, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ func (r *CompetitionRepository) ClaimPollDeadlineChecks(ctx context.Context, now
 	var checks []competition.MatchDeadlineCheck
 	for rows.Next() {
 		var check competition.MatchDeadlineCheck
-		if err := rows.Scan(&check.MatchID.Value, &check.EventID.Value, &check.ExternalID, &check.Game, &check.Deadline); err != nil {
+		if err := rows.Scan(&check.MatchID.Value, &check.EventID.Value, &check.ExternalID, &check.Game, &check.Deadline, &check.Version); err != nil {
 			return nil, err
 		}
 		checks = append(checks, check)
@@ -69,4 +69,23 @@ func (r *CompetitionRepository) CompletePollDeadlineCheck(ctx context.Context, i
 		UPDATE esport_match SET poll_deadline_retry_after=NULL
 		WHERE id=$1 AND poll_checked_deadline=$2 AND poll_deadline_retry_after IS NOT NULL`, id.Value, deadline)
 	return err
+}
+
+func (r *CompetitionRepository) PollDeadlineCurrent(ctx context.Context, check competition.MatchDeadlineCheck, observed time.Time) (bool, error) {
+	var current bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT EXISTS(
+ SELECT 1 FROM esport_match m JOIN match_poll p ON p.match_id=m.id
+ WHERE m.id=$1 AND m.event_id=$2 AND m.version=$3 AND m.poll_checked_deadline=$4
+ AND (m.poll_schedule_observed_at IS NULL OR m.poll_schedule_observed_at<=$5)
+ AND m.status IN ('NOT_STARTED','POSTPONED') AND p.status='OPEN' AND p.bot_managed_deadline
+ AND p.telegram_message_id IS NOT NULL AND p.closes_at=$4)`, check.MatchID.Value, check.EventID.Value, check.Version, check.Deadline, observed).Scan(&current)
+	return current, err
+}
+
+func (r *CompetitionRepository) PollDeadlineNear(ctx context.Context, now, horizon time.Time) (bool, error) {
+	var near bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT EXISTS(
+ SELECT 1 FROM match_poll WHERE status='OPEN' AND bot_managed_deadline AND telegram_message_id IS NOT NULL
+ AND closes_at>$1 AND closes_at<=$2)`, now, horizon).Scan(&near)
+	return near, err
 }

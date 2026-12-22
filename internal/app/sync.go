@@ -319,27 +319,45 @@ func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, mat
 			incomplete[id] = true
 		}
 	}
+	_, err := s.withMatchLock(ctx, "match_snapshot_lock", -1, 250*time.Millisecond, func(ctx context.Context) error {
+		var processErr error
+		report, processErr = s.processMatches(ctx, matches, incomplete)
+		return processErr
+	})
+	return report, err
+}
+
+// A negative wait uses the job deadline. The acquisition budget never cancels an active write.
+func (s *CompetitionSynchronization) withMatchLock(ctx context.Context, metric string, wait, interval time.Duration, run func(context.Context) error) (bool, error) {
 	start := time.Now()
-	ticker := time.NewTicker(250 * time.Millisecond)
+	waiting := ctx
+	if wait > 0 {
+		var cancel context.CancelFunc
+		waiting, cancel = context.WithTimeout(ctx, wait)
+		defer cancel()
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		acquired, err := s.Lock.Execute(ctx, "cs2predictor:"+matchSyncLock, func(ctx context.Context) error {
-			s.observeSettlementWork("match_snapshot_lock", "success", start, 0)
-			var err error
-			report, err = s.processMatches(ctx, matches, incomplete)
-			return err
+		acquired, err := s.Lock.Execute(waiting, "cs2predictor:"+matchSyncLock, func(context.Context) error {
+			s.observeSettlementWork(metric, "success", start, 0)
+			return run(ctx)
 		})
 		if acquired {
-			return report, err
+			return true, err
 		}
-		if err != nil {
-			s.observeSettlementWork("match_snapshot_lock", "error", start, 0)
-			return report, err
+		if err != nil && waiting.Err() == nil {
+			s.observeSettlementWork(metric, "error", start, 0)
+			return false, err
+		}
+		if wait == 0 {
+			s.observeSettlementWork(metric, "lock_busy", start, 0)
+			return false, ctx.Err()
 		}
 		select {
-		case <-ctx.Done():
-			s.observeSettlementWork("match_snapshot_lock", "timeout", start, 0)
-			return report, ctx.Err()
+		case <-waiting.Done():
+			s.observeSettlementWork(metric, "timeout", start, 0)
+			return false, ctx.Err()
 		case <-ticker.C:
 		}
 	}

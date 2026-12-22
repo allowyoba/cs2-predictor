@@ -31,14 +31,28 @@ func (r *CompetitionRepository) QueueMatchSettlement(ctx context.Context, id com
 }
 
 func (r *CompetitionRepository) ClaimPendingSettlements(ctx context.Context, limit int) ([]scoring.PendingSettlement, error) {
+	return r.claimSettlements(ctx, limit, false)
+}
+
+func (r *CompetitionRepository) ClaimAgedClosedSettlement(ctx context.Context) ([]scoring.PendingSettlement, error) {
+	return r.claimSettlements(ctx, 1, true)
+}
+
+func (r *CompetitionRepository) claimSettlements(ctx context.Context, limit int, closedOnly bool) ([]scoring.PendingSettlement, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		WITH due AS (
-			SELECT match_id FROM pending_match_settlement
-			WHERE retry_at <= now() ORDER BY retry_at, enqueued_at, match_id LIMIT $1
-			FOR UPDATE SKIP LOCKED
+			SELECT q.match_id FROM pending_match_settlement q
+			WHERE q.retry_at <= now() AND (NOT $2::boolean OR (
+              q.enqueued_at<=now()-interval '1 minute'
+              AND EXISTS(SELECT 1 FROM esport_match m WHERE m.id=q.match_id AND m.status='FINISHED'
+                  AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL)
+              AND NOT EXISTS(SELECT 1 FROM match_poll p WHERE p.match_id=q.match_id AND p.status='OPEN')
+            ))
+            ORDER BY q.retry_at,q.enqueued_at,q.match_id LIMIT $1
+			FOR UPDATE OF q SKIP LOCKED
 		)
 		UPDATE pending_match_settlement p SET retry_at=now()+interval '1 minute', generation=DEFAULT
-		FROM due WHERE p.match_id=due.match_id RETURNING p.match_id, p.generation`, limit)
+		FROM due WHERE p.match_id=due.match_id RETURNING p.match_id, p.generation`, limit, closedOnly)
 	if err != nil {
 		return nil, err
 	}

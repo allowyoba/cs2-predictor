@@ -480,6 +480,9 @@ set.
   Check `bot_database_state` for `settlement_missing_job`, `settlement_manual_review`, `poll_overdue_close`
   and `finished_event_missing_result`. Investigate unmatched teams before approving a provider alias.
   Operation metrics separate snapshot lock time, busy settlement locks and retries deferred by deadlines.
+  Deadline requests run outside the write lock. Each response is checked against the current match version
+  and open poll. During dense schedules, one closed match waiting at least one minute can advance per
+  retry pass, with a one-second budget. The ordinary poll closure job runs independently.
   `result_delivery_p95_seconds_24h` measures first settlements from observed score to Telegram receipt,
   including quiet-hour delays. Check `result_delivery_samples_24h` for the number of retained deliveries.
   Corrections and messages without a receipt are excluded. The alert needs at least 20 samples.
