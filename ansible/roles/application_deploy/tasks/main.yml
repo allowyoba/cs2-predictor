@@ -236,23 +236,7 @@
         # unreachable from outside.
         - name: Reload the reverse proxy when its configuration changed
           when: application_deploy_config is changed
-          block:
-            - name: Ask Caddy to reload its own configuration
-              ansible.builtin.command:
-                argv: "{{ compose_argv + ['exec', '-T', 'caddy', 'caddy', 'reload', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile'] }}"
-              register: application_deploy_caddy_reload
-              changed_when: true
-              failed_when: false
-
-            - name: Restart the reverse proxy when it could not reload
-              # A reload failure isn't fatal in itself — a restart picks
-              # the configuration up too, at the cost of a moment of
-              # refused connections, which is better than serving stale
-              # routes until somebody notices.
-              when: application_deploy_caddy_reload.rc != 0
-              ansible.builtin.command:
-                argv: "{{ compose_argv + ['restart', 'caddy'] }}"
-              changed_when: true
+          ansible.builtin.include_tasks: reload_caddy.yml
 
         - name: Record the successfully installed release
           ansible.builtin.template:
@@ -284,6 +268,14 @@
               environment:
                 APP_IMAGE: "{{ application_deploy_previous_image }}"
               changed_when: true
+
+            - name: Apply the restored reverse proxy configuration
+              when: application_deploy_caddy_reload.rc is defined
+              ansible.builtin.include_tasks:
+                file: reload_caddy.yml
+                apply:
+                  environment:
+                    APP_IMAGE: "{{ application_deploy_previous_image }}"
 
             - name: Restore the previous release record
               ansible.builtin.copy:
