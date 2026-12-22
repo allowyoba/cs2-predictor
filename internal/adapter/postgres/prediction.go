@@ -59,7 +59,7 @@ func (r *PredictionRepository) scanPoll(ctx context.Context, row pgx.Row) (*pred
 	applyPollTeamAnchor(&p, firstTeamVal, secondTeamVal)
 
 	optRows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT o.option_index, o.first_score, o.second_score, r.price_cents FROM poll_option o LEFT JOIN poll_option_odds r USING(poll_id,option_index) WHERE o.poll_id = $1 ORDER BY o.option_index`, p.ID.Value)
+		`SELECT o.option_index, o.first_score, o.second_score, r.price_cents, COALESCE(o.telegram_persistent_id,'') FROM poll_option o LEFT JOIN poll_option_odds r USING(poll_id,option_index) WHERE o.poll_id = $1 ORDER BY o.option_index`, p.ID.Value)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ func (r *PredictionRepository) scanPoll(ctx context.Context, row pgx.Row) (*pred
 	for optRows.Next() {
 		var o prediction.Option
 		var price *int
-		if err := optRows.Scan(&o.Index, &o.Score.First, &o.Score.Second, &price); err != nil {
+		if err := optRows.Scan(&o.Index, &o.Score.First, &o.Score.Second, &price, &o.PersistentID); err != nil {
 			return nil, err
 		}
 		p.Options = append(p.Options, o)
@@ -174,7 +174,7 @@ func (r *PredictionRepository) queryPolls(ctx context.Context, query string, arg
 	}
 
 	optRows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT o.poll_id, o.option_index, o.first_score, o.second_score, r.price_cents FROM poll_option o LEFT JOIN poll_option_odds r USING(poll_id,option_index)
+		`SELECT o.poll_id, o.option_index, o.first_score, o.second_score, r.price_cents, COALESCE(o.telegram_persistent_id,'') FROM poll_option o LEFT JOIN poll_option_odds r USING(poll_id,option_index)
  WHERE o.poll_id = ANY($1) ORDER BY o.poll_id, o.option_index`, ids)
 	if err != nil {
 		return nil, err
@@ -184,7 +184,7 @@ func (r *PredictionRepository) queryPolls(ctx context.Context, query string, arg
 		var pollID uuid.UUID
 		var o prediction.Option
 		var price *int
-		if err := optRows.Scan(&pollID, &o.Index, &o.Score.First, &o.Score.Second, &price); err != nil {
+		if err := optRows.Scan(&pollID, &o.Index, &o.Score.First, &o.Score.Second, &price, &o.PersistentID); err != nil {
 			return nil, err
 		}
 		if p, ok := byID[pollID]; ok {
@@ -380,34 +380,62 @@ func (r *PredictionRepository) savePoll(ctx context.Context, p *prediction.Poll)
 		return err
 	}
 
-	var existingOptions int
-	if err := ex.QueryRow(ctx, `SELECT count(*) FROM poll_option WHERE poll_id = $1`, p.ID.Value).Scan(&existingOptions); err != nil {
+	var existingOptions, bound int
+	if err := ex.QueryRow(ctx, `SELECT count(*),count(telegram_persistent_id) FROM poll_option WHERE poll_id=$1`, p.ID.Value).Scan(&existingOptions, &bound); err != nil {
 		return err
 	}
-	if existingOptions == 0 {
-		for _, o := range p.Options {
-			if _, err := ex.Exec(ctx,
-				`INSERT INTO poll_option(poll_id, option_index, first_score, second_score) VALUES ($1, $2, $3, $4)`,
-				p.ID.Value, o.Index, o.Score.First, o.Score.Second); err != nil {
-				return err
-			}
+	if existingOptions > 0 {
+		if bound == 0 && p.TelegramPollID != nil {
+			return bindOptionIDs(ctx, ex, *p)
 		}
-		if p.OddsMode != "" {
-			lockAt := p.ClosesAt.Add(-time.Hour)
-			state := "WAITING"
-			if p.OddsMode == prediction.OddsWait || p.OddsFinal {
-				state = "FALLBACK"
-				if p.Odds != nil {
-					state = "READY"
-				}
-			}
-			if _, err := ex.Exec(ctx, `INSERT INTO poll_odds_policy(poll_id,mode,state,lock_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, p.ID.Value, p.OddsMode, state, lockAt); err != nil {
-				return err
-			}
-		}
-		return r.savePollOdds(ctx, *p)
+		return nil
 	}
-	return nil
+	if err := insertPollOptions(ctx, ex, *p); err != nil {
+		return err
+	}
+	if p.OddsMode != "" {
+		lockAt := p.ClosesAt.Add(-time.Hour)
+		state := "WAITING"
+		if p.OddsMode == prediction.OddsWait || p.OddsFinal {
+			state = "FALLBACK"
+			if p.Odds != nil {
+				state = "READY"
+			}
+		}
+		if _, err := ex.Exec(ctx, `INSERT INTO poll_odds_policy(poll_id,mode,state,lock_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, p.ID.Value, p.OddsMode, state, lockAt); err != nil {
+			return err
+		}
+	}
+	return r.savePollOdds(ctx, *p)
+}
+
+func insertPollOptions(ctx context.Context, ex dbtx, poll prediction.Poll) error {
+	indexes, first, second := make([]int, len(poll.Options)), make([]int, len(poll.Options)), make([]int, len(poll.Options))
+	ids := make([]string, len(poll.Options))
+	for i, o := range poll.Options {
+		indexes[i], first[i], second[i], ids[i] = o.Index, o.Score.First, o.Score.Second, o.PersistentID
+	}
+	_, err := ex.Exec(ctx, `INSERT INTO poll_option(poll_id,option_index,first_score,second_score,telegram_persistent_id)
+ SELECT $1,idx,a,b,NULLIF(pid,'') FROM unnest($2::integer[],$3::integer[],$4::integer[],$5::text[]) AS o(idx,a,b,pid)`, poll.ID.Value, indexes, first, second, ids)
+	return err
+}
+
+func bindOptionIDs(ctx context.Context, ex dbtx, poll prediction.Poll) error {
+	if len(poll.Options) == 0 || poll.Options[0].PersistentID == "" {
+		return nil
+	}
+	indexes := make([]int, len(poll.Options))
+	ids := make([]string, len(poll.Options))
+	for i, o := range poll.Options {
+		if o.PersistentID == "" {
+			return nil
+		}
+		indexes[i], ids[i] = o.Index, o.PersistentID
+	}
+	_, err := ex.Exec(ctx, `UPDATE poll_option o SET telegram_persistent_id=v.pid
+ FROM unnest($2::integer[],$3::text[]) AS v(idx,pid)
+ WHERE o.poll_id=$1 AND o.option_index=v.idx AND o.telegram_persistent_id IS NULL`, poll.ID.Value, indexes, ids)
+	return err
 }
 
 func (r *PredictionRepository) Votes(ctx context.Context, pollID common.PollID) ([]prediction.Vote, error) {

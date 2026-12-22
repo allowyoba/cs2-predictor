@@ -30,8 +30,9 @@ type ElectionPoll struct {
 	Options         []ElectionOption `json:"options"`
 }
 type ElectionOption struct {
-	Text       string `json:"text"`
-	VoterCount *int   `json:"voter_count"`
+	PersistentID string `json:"persistent_id"`
+	Text         string `json:"text"`
+	VoterCount   *int   `json:"voter_count"`
 }
 
 func (p ElectionPoll) Counts() []int {
