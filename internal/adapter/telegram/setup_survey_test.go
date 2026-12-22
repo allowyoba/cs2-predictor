@@ -36,7 +36,9 @@ func (s *testSetupStore) SetupSurveySent(_ context.Context, _ common.ChatID, key
 
 func (s *testSetupStore) TrackSettingsSurvey(ctx context.Context, poll string, id common.ChatID, data []byte) error {
 	var q surveyResult
-	if ctx.Err() != nil || poll == "" || json.Unmarshal(data, &q) != nil || q.ChatID != id.Value || strings.Contains(string(data), "requestedBy") {
+	if ctx.Err() != nil || poll == "" || json.Unmarshal(data, &q) != nil || q.ChatID != id.Value ||
+		strings.Contains(string(data), "requestedBy") || strings.Contains(string(data), "counts") ||
+		!strings.Contains(string(data), `"multiple":`) {
 		return errors.New("invalid or unredacted receipt")
 	}
 	s.receipts[q.SetupKey] = q
@@ -186,7 +188,7 @@ func TestOwnerSetupAllQuestionsAndReplay(t *testing.T) {
 			}
 		}
 		q := store.receipts[strconv.Itoa(i+1)]
-		if q.MessageID != int64(i+1) || q.CloseDate != now.Add(24*time.Hour).Unix() || q.Topic == nil || *q.Topic != topic || len(q.Options) != surveyOptionCounts[i] {
+		if q.Multiple != (i == 4) || q.MessageID != int64(i+1) || q.CloseDate != now.Add(24*time.Hour).Unix() || q.Topic == nil || *q.Topic != topic || len(q.Options) != surveyOptionCounts[i] {
 			t.Fatalf("question %d lost tracking metadata", i+1)
 		}
 	}

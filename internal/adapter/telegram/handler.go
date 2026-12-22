@@ -996,29 +996,22 @@ func (h *UpdateHandler) recordPollAnswer(ctx context.Context, updateID int64, an
 }
 
 func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) error {
-	if update.Poll == nil {
+	p := update.Poll
+	if p == nil || p.ID == "" {
 		return nil
 	}
-	if survey, ok := h.Outbox.(settingsSurveyStore); ok && update.Poll.IsClosed {
-		if result, valid := update.Poll.surveyClosure(); valid {
-			applied, err := survey.CompleteSettingsSurvey(ctx, result)
-			if err != nil {
+	// Older payloads without an anonymity flag still resolve by poll ID.
+	if p.Anonymous == nil || !*p.Anonymous {
+		if p.IsClosed && h.Predictions != nil {
+			if err := h.Predictions.ObserveClosed(ctx, p.ID); err != nil {
 				return err
 			}
-			if applied {
-				loggerFrom(ctx, h.Log).Info("settings survey result queued")
-			}
-		} else if err := survey.RecordIncompleteSurvey(ctx, update.Poll.ID); err != nil {
-			return err
+		}
+		if p.Anonymous != nil || !p.IsClosed {
+			return nil
 		}
 	}
-	if update.Poll.IsClosed && h.Predictions != nil {
-		if err := h.Predictions.ObserveClosed(ctx, update.Poll.ID); err != nil {
-			return err
-		}
-	}
-	_, err := h.closeAnnualPoll(ctx, *update.Poll, nil)
-	return err
+	return h.observeAnonymousPoll(ctx, *p)
 }
 
 func eventSearchGame(msg *Message) competition.GameCode {
