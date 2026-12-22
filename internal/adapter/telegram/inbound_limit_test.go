@@ -144,7 +144,7 @@ func TestPollAnswersReachPredictionServiceWithEmptyInteractionBucket(t *testing.
 	}
 	probe := &inboundVoteProbe{}
 	handler.Predictions = prediction.NewService(probe, nil, common.FixedClock(now))
-	for i, options := range [][]int{{0}, {1}, nil} {
+	for i, options := range [][]int{{0}, {1}, {}} {
 		update := Update{UpdateID: int64(i + 1), PollAnswer: &PollAnswer{
 			PollID: "test-poll", User: User{ID: 9}, OptionIDs: options,
 		}}
@@ -160,7 +160,20 @@ func TestPollAnswersReachPredictionServiceWithEmptyInteractionBucket(t *testing.
 		t.Fatal(err)
 	}
 
-	if len(probe.pollIDs) != 3 {
-		t.Fatalf("prediction service received %d updates, want initial vote, change and withdrawal", len(probe.pollIDs))
+	for _, raw := range []string{
+		`{"update_id":5,"poll_answer":{"poll_id":"test-poll","user":{"id":9}}}`,
+		`{"update_id":6,"poll_answer":{"poll_id":"test-poll","user":{"id":9},"option_persistent_ids":["a"]}}`,
+		`{"update_id":7,"poll_answer":{"poll_id":"test-poll","user":{"id":9},"option_ids":[0,1]}}`,
+	} {
+		var update Update
+		if err := json.Unmarshal([]byte(raw), &update); err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.Handle(context.Background(), update); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(probe.pollIDs) != 4 {
+		t.Fatalf("prediction service received %d updates, want vote, change, withdrawal and persistent choice", len(probe.pollIDs))
 	}
 }

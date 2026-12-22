@@ -986,11 +986,13 @@ func (h *UpdateHandler) sendTextWithKeyboard(ctx context.Context, chatID common.
 }
 
 func (h *UpdateHandler) recordPollAnswer(ctx context.Context, updateID int64, answer *PollAnswer, receivedAt time.Time) error {
-	if answer.User.ID <= 0 {
+	if answer.User.ID <= 0 || (answer.OptionIDs == nil && answer.OptionPersistentIDs == nil) {
 		return nil
 	}
-	return h.Predictions.RecordTelegramVote(ctx, answer.PollID, common.UserID{Value: answer.User.ID},
-		answer.OptionIDs, answer.User.Username, answer.User.DisplayName(), updateID, receivedAt)
+	return h.Predictions.RecordTelegramVote(ctx, answer.PollID, prediction.TelegramVote{
+		UserID: common.UserID{Value: answer.User.ID}, Username: answer.User.Username, DisplayName: answer.User.DisplayName(),
+		OptionIDs: answer.OptionIDs, OptionPersistentIDs: answer.OptionPersistentIDs, UpdateID: updateID, ReceivedAt: receivedAt,
+	})
 }
 
 func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) error {
