@@ -37,7 +37,7 @@ func (d duelPanel) setup(ctx context.Context, group chat.Settings, a []string) e
 		return err
 	}
 	header := bold(d.txt(a[0])) + " · " + escapeHTML(truncate(group.Title, 40)) + "\n" + d.txt("choose_"+a[0], escapeHTML(zone.String()))
-	key := duelGroup(group.ChatID)
+	key := playerGroupKey(group.ChatID)
 	create := fmt.Sprintf("duel:make:%s:%s:%s:", key, scope, fingerprint)
 	rows := d.choices(scope, options, zone, selected, create, "duel:picks:"+key+":"+fingerprint+":")
 	if selected > 0 {

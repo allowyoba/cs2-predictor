@@ -46,6 +46,10 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 		return h.startLanding(ctx, sendTarget(chatID, nil), userID, locale)
 	case strings.HasPrefix(text, "/start"), strings.HasPrefix(text, "/menu"):
 		return h.startLanding(ctx, sendTarget(chatID, nil), userID, locale)
+	case text == "/league":
+		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "season:month")
+	case text == "/weekly":
+		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "season:week")
 	case text == "/duels":
 		return h.duelScreen(ctx, sendTarget(chatID, nil), userID, locale, "duel:home")
 	case text == "/today":

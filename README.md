@@ -356,6 +356,8 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | Group | `/topic here` | Binds the current Topic as the chat's default (managers only) |
 | Group panel in DM | `Settings → Access → Moderators` | Lists moderators; `/moderator add`/`remove` (reply to their message) appoints/removes, removal now asks to confirm |
 | DM | `/start`, `/menu` | Opens your personal dashboard or the administration hub, depending on your role |
+| DM | `/league` | This group’s monthly league, qualification, division changes and archive. |
+| DM | `/weekly` | Weekly goals, badges and previous weeks, starting each Monday in the group time zone. |
 | DM | `/duels` | **My day → Duels**. Pick a group-local day, tournament or a subset of the next 12 open polls. Copy a private link and share it with one group member. The first other member who confirms before the first deadline (at most 24 hours) takes the seat. The sender can revoke an unused link. |
 | DM | `/today` | **My day** opens the next unanswered polls first, then your pending predictions and the latest results. Switch groups or open the Mini App. After a poll closes you can see how many chose the same score. Rank movement compares all-time places with the start of your local day. |
 | DM | `/stats` | Opens your results across every group you've voted in — all-time/yearly/monthly/per-chat. Votes in different chats count separately; a tournament tracked by two of your chats counts once toward your combined numbers. |
@@ -363,7 +365,20 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |
 | Any | Unsubscribe | Needs the second confirmation described above, except the bulk "clean up finished tournaments" flow |
 
-In the Mini App, use **Results → Duels** for the same controls.
+In the Mini App, open **Results → Duels, league and challenges**.
+The group league follows local calendar months. Qualify with three or more
+predictions covering at least half the eligible matches since joining.
+Rating is (correct outcomes + 2) / (picks + 4) across scoring modes.
+After a month, the top third of qualifiers move up one level and the
+bottom third move down, rounding each band down. Levels run from bronze
+to gold. Ties across a cutoff and unqualified players keep their level.
+Corrections update the archive and subsequent levels.
+
+Weekly badges are cosmetic. Make five picks, reach 60% accuracy over
+five or more predictions, call an underdog win, get three outcomes right
+in a row and play both games. Underdogs use the lower sum of reciprocal
+odds for a side to win, with a complete line captured before the deadline.
+
 Duels use the original group polls. Both picks appear only after closure.
 The duel sums settled points, counts missed picks as zero and follows
 corrections and cancellations without awarding extra leaderboard points.

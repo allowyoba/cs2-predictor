@@ -106,6 +106,11 @@ try {
         chats: [{ id: -555, title: 'Test Chat', chat: 'Test Chat' }, { id: -556, title: 'Other Chat', chat: 'Other Chat' }],
       } });
     }
+    if (routePath.endsWith('/me/league') || routePath.endsWith('/me/weekly')) {
+      assert.equal(route.request().method(), 'GET');
+      const text = routePath.endsWith('/league') ? 'Bronze · 3/5' : 'Weekly champion · 5/5';
+      return route.fulfill({ json: { messages: [{ text }] } });
+    }
     if (routePath.endsWith('/me/duels')) {
       assert.equal(route.request().method(), 'GET');
       return route.fulfill({ json: { messages: [{ text: 'Friendly cup', reply_markup: { inline_keyboard: [
@@ -301,6 +306,13 @@ try {
   await duels.getByText('Select and copy', { exact: false }).waitFor();
   await simulateResume();
   await duels.getByText('Create invitation').waitFor();
+  await page.locator('[data-competition="league"]').click();
+  await duels.getByText('Bronze · 3/5').waitFor();
+  await page.locator('[data-competition="weekly"]').click();
+  await duels.getByText('Weekly champion · 5/5').waitFor();
+  await simulateResume();
+  await duels.getByText('Weekly champion · 5/5').waitFor();
+  assert.equal(await page.locator('[data-competition="weekly"]').getAttribute('aria-pressed'), 'true');
   assert.equal(duelActions, 1);
   await page.locator('#appBack').click();
   await page.locator('[data-go="playoffs"]').click();

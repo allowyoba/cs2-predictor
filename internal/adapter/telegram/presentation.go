@@ -42,6 +42,8 @@ func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale c
 	switch {
 	case action.TopicID != nil:
 		err = h.menuTopic(ctx, userID, action)
+	case strings.HasPrefix(action.Callback, "season:"):
+		err = h.seasonScreen(ctx, target, userID, locale, action.Callback)
 	case strings.HasPrefix(action.Callback, "duel:"):
 		err = h.duelScreen(ctx, target, userID, locale, action.Callback)
 	case action.Callback == "hub:admin":
