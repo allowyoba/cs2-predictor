@@ -167,7 +167,7 @@ func TestOwnerSetupAllQuestionsAndReplay(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		if json.NewDecoder(r.Body).Decode(&req) != nil || !strings.HasSuffix(r.URL.Path, "/sendPoll") ||
-			req["is_anonymous"] != true || req["hide_results_until_closes"] != true ||
+			req["is_anonymous"] != true || req["allows_revoting"] != true || req["hide_results_until_closes"] != true ||
 			req["message_thread_id"] != float64(topic) || req["chat_id"] != float64(s.ChatID.Value) ||
 			req["allows_multiple_answers"] != (count == 4) || req["close_date"] != float64(now.Add(24*time.Hour).Unix()) ||
 			req["requestedBy"] != nil || req["disable_notification"] != true {

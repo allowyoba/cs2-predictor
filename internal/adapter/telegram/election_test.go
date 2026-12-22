@@ -42,7 +42,7 @@ func TestAnnualNativePollContract(t *testing.T) {
 		t.Fatalf("open %s %d %v calls=%+v", id, msg, err, calls)
 	}
 	m := calls[0]
-	if m["is_anonymous"] != true || m["hide_results_until_closes"] != true || m["shuffle_options"] != true || m["allows_multiple_answers"] != false || m["close_date"] != float64(b.Deadline.Unix()) {
+	if m["is_anonymous"] != true || m["allows_revoting"] != true || m["hide_results_until_closes"] != true || m["shuffle_options"] != true || m["allows_multiple_answers"] != false || m["close_date"] != float64(b.Deadline.Unix()) {
 		t.Fatalf("native contract: %+v", m)
 	}
 	options := m["options"].([]any)

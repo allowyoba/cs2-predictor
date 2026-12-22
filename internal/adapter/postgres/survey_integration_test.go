@@ -252,3 +252,54 @@ func TestSurveyHistorySurvivesQueueCleanup(t *testing.T) {
 		t.Fatal("another group returned data")
 	}
 }
+
+func TestSurveyClosureIssuesDoNotStoreUnverifiedVotes(t *testing.T) {
+	pool, ctx, _ := normalizationFixture(t)
+	o := pg.NewOutbox(pool)
+	id := common.ChatID{Value: -883}
+	const key = "test-options"
+	if err := o.TrackSettingsSurvey(ctx, key, id, []byte(`{"messageId":42,"options":["One","Two"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string, closed bool) {
+		t.Helper()
+		reports, err := o.SurveyReports(ctx, id, 10, 0)
+		if err != nil || len(reports) != 1 || reports[0].ClosureIssue != want || reports[0].Completed != closed {
+			t.Fatal("unexpected closure state", want, err)
+		}
+		var hasTallies, hasIssue bool
+		var jobs int
+		err = pool.QueryRow(ctx, `SELECT payload ?| ARRAY['counts','totalVoters','countsSource'],payload ? 'rejectedAt',
+        (SELECT count(*) FROM outbox_event WHERE aggregate_id=$1)
+        FROM settings_survey_poll WHERE poll_id=$1`, key).Scan(&hasTallies, &hasIssue, &jobs)
+		if err != nil || hasTallies != closed || hasIssue != (want != "" || closed) || (closed && jobs != 1) || (!closed && jobs != 0) {
+			t.Fatal("partial choices stored or summary duplicated", err)
+		}
+	}
+	total := 4
+	result := common.SurveyClosure{PollID: key, Options: []string{"Two", "One"}, Counts: []int{1, 3}, TotalVoters: &total, ChatID: id, MessageID: 44}
+	if applied, err := o.CompleteSettingsSurvey(ctx, result); err != nil || applied {
+		t.Fatal("wrong reply accepted", err)
+	}
+	check("", false)
+	for _, poll := range []string{"unknown", key, key} {
+		if err := o.RecordIncompleteSurvey(ctx, poll); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("totals", false)
+	result.ChatID = common.ChatID{}
+	result.MessageID = 0
+	if applied, err := o.CompleteSettingsSurvey(ctx, result); err != nil || applied {
+		t.Fatal("wrong order accepted", err)
+	}
+	check("options", false)
+	result.Options = []string{"One", "Two"}
+	if applied, err := o.CompleteSettingsSurvey(ctx, result); err != nil || !applied {
+		t.Fatal("valid result rejected", err)
+	}
+	if err := o.RecordIncompleteSurvey(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	check("", true)
+}

@@ -13,6 +13,7 @@ import (
 )
 
 type settingsSurveyStore interface {
+	RecordIncompleteSurvey(context.Context, string) error
 	TrackSettingsSurvey(context.Context, string, common.ChatID, []byte) error
 	CompleteSettingsSurvey(context.Context, common.SurveyClosure) (bool, error)
 }
@@ -169,7 +170,7 @@ func publishSurvey(ctx context.Context, client *Client, store settingsSurveyStor
 	closeDate := clock.Now().Add(24 * time.Hour).Unix()
 	payload := map[string]any{
 		"chat_id": result.ChatID, "question": question, "options": options,
-		"is_anonymous": true, "allows_multiple_answers": multiple, "hide_results_until_closes": true,
+		"is_anonymous": true, "allows_revoting": true, "allows_multiple_answers": multiple, "hide_results_until_closes": true,
 		"close_date": closeDate,
 	}
 	if topic != nil {

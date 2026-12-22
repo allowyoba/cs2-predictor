@@ -1006,8 +1006,8 @@ func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) er
 			if applied {
 				loggerFrom(ctx, h.Log).Info("settings survey result queued")
 			}
-		} else {
-			loggerFrom(ctx, h.Log).Warn("closed poll has incomplete totals")
+		} else if err := survey.RecordIncompleteSurvey(ctx, update.Poll.ID); err != nil {
+			return err
 		}
 	}
 	if update.Poll.IsClosed && h.Predictions != nil {

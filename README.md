@@ -320,6 +320,12 @@ Open **Initial setup → Polls and results** in a private admin session to see
 open deadlines and saved results. Admin rights are checked on each page. The
 original poll and its summary have separate links when available. The bot hides
 counts until the poll closes and keeps archived results without reposting them.
+If Telegram sends inconsistent totals or the options no longer match, the history
+shows the reason. A verified result can still arrive later.
+
+You can change your answer in the native poll before it closes. Group setup and
+annual elections are anonymous. Match predictions use a single, identified answer
+so a new choice replaces the old one in scoring.
 
 **Apply decisions manually** in the selected group's settings. To repeat one question,
 use `Settings → Messages → Settings surveys` with permission to manage group settings.
