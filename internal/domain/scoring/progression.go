@@ -13,10 +13,12 @@ import (
 // since a flat stretch is as meaningful as a climb). The caller turns a
 // time-ordered slice of these per user into a cumulative-points line.
 type ProgressionPoint struct {
-	UserID      common.UserID
-	DisplayName string
-	PlayedAt    time.Time
-	Points      int
+	UserID        common.UserID
+	DisplayName   string
+	PlayedAt      time.Time
+	Points        int
+	Exact         bool
+	ExactTiebreak bool
 }
 
 // ProgressionMaxRows bounds how many recent per-vote point events a rating

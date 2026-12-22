@@ -155,15 +155,30 @@ main{padding:0 20px calc(98px + var(--safe-bottom))}.screen{display:none;animati
 .streak-mark{width:12px;height:12px;border-radius:4px;background:rgba(var(--neutral-rgb),.10)}
 .streak-mark.won{background:var(--success)}
 .streak-mark.lost{background:rgba(var(--danger-rgb),.55)}
-.calendar{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin-top:12px}
-.cal-cell{width:100%;aspect-ratio:1;border-radius:3px;background:rgba(var(--neutral-rgb),.06)}
-.cal-cell.lvl-none{background:rgba(var(--neutral-rgb),.04)}
-.cal-cell.lvl-0{background:rgba(var(--danger-rgb),.55)}
-.cal-cell.lvl-1{background:rgba(var(--danger-rgb),.28)}
-.cal-cell.lvl-2{background:rgba(var(--accent-rgb),.42)}
-.cal-cell.lvl-3{background:var(--accent)}
-.calendar-legend{display:flex;align-items:center;gap:5px;margin-top:9px;font-size:10px;color:var(--text-3)}
-.calendar-legend .cal-cell{width:11px;aspect-ratio:1}
+.calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:12px 0}
+.cal-cell{
+  min-height:46px; padding:4px 0; border:1px solid transparent; border-radius:8px;
+  color:var(--text); background:rgba(var(--neutral-rgb),.07);
+  display:flex; flex-direction:column; justify-content:center; align-items:center;
+  gap:2px; font-size:.84rem; font-variant-numeric:tabular-nums;
+}
+.cal-cell small{font-size:.64rem; font-weight:650}
+.cal-cell.lvl-none{color:var(--text-2);background:rgba(var(--neutral-rgb),.04)}
+.cal-cell.lvl-0{background:rgba(var(--danger-rgb),.24)}
+.cal-cell.lvl-1{background:rgba(var(--danger-rgb),.12)}
+.cal-cell.lvl-2{background:rgba(var(--accent-rgb),.15)}
+.cal-cell.lvl-3{background:rgba(var(--accent-rgb),.32)}
+.cal-cell[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:-2px}
+.progress-chart{margin:12px 0}
+.progress-chart svg{display:block;width:100%;height:auto;overflow:visible}
+.progress-axis{font-size:12px;fill:var(--text-2);font-weight:600}
+.progress-heading{font-size:1.04rem;font-weight:650;line-height:1.35;margin-top:16px}
+.progress-info{font-size:.85rem;color:var(--text-2);line-height:1.5;margin:6px 0;overflow-wrap:anywhere}
+.progress-detail{border-block:1px solid var(--border);padding-block:10px;margin-bottom:12px;font-size:.92rem;line-height:1.55}
+.progress-detail .history-card{margin-top:8px}
+.progress-detail .wide-link,.progress-chart .wide-link{white-space:normal;height:auto;padding-block:10px}
+.competition-switch button[data-competition]{flex:1 1 43%;overflow-wrap:anywhere}
+
 
 .scatter{margin-top:12px;height:180px}
 .scatter svg{width:100%;height:100%;overflow:visible}

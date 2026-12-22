@@ -144,22 +144,13 @@ func buildChartSeries(points []scoring.ProgressionPoint, singleUser *common.User
 // buildRankSeries groups scoring events by PlayedAt and updates standings after each
 // whole match, rather than after each vote.
 //
-// All participants with a cumulative total stay on the board. Equal totals share a
-// dense rank; user ID only stabilizes draw order. ProgressionPoint doesn't carry the
-// exact-score and prediction-count tie breakers used by DenseRank.
-//
 // Store Y as negative rank so first place appears at the top. buildRankChart relabels
 // the ticks with positive ranks.
 func buildRankSeries(points []scoring.ProgressionPoint, singleUser *common.UserID) (order []common.UserID, byUser map[common.UserID]*chartSeries) {
-	totals := map[common.UserID]int{}
+	totals := scoring.ProgressBoard{}
 	names := map[common.UserID]string{}
 	byUser = make(map[common.UserID]*chartSeries)
 	order = make([]common.UserID, 0)
-
-	type standing struct {
-		userID common.UserID
-		total  int
-	}
 
 	step := 0
 	for i := 0; i < len(points); {
@@ -169,38 +160,25 @@ func buildRankSeries(points []scoring.ProgressionPoint, singleUser *common.UserI
 		}
 		step++
 		for _, pt := range points[i:j] {
-			totals[pt.UserID] += pt.Points
+			exact := 0
+			if pt.Exact {
+				exact = 1
+			}
+			totals.Add(pt.UserID, pt.Points, exact, 1, pt.ExactTiebreak)
 			names[pt.UserID] = pt.DisplayName
 		}
 		i = j
 
-		standings := make([]standing, 0, len(totals))
-		for uid, total := range totals {
-			standings = append(standings, standing{uid, total})
-		}
-		sort.SliceStable(standings, func(a, b int) bool {
-			if standings[a].total != standings[b].total {
-				return standings[a].total > standings[b].total
-			}
-			return standings[a].userID.Value < standings[b].userID.Value
-		})
-
-		rank := 0
-		var previousTotal *int
-		for _, s := range standings {
-			if previousTotal == nil || s.total != *previousTotal {
-				rank++
-				total := s.total
-				previousTotal = &total
-			}
-			if singleUser != nil && s.userID != *singleUser {
+		for _, s := range totals.Standings() {
+			rank := s.Rank
+			if singleUser != nil && s.UserID != *singleUser {
 				continue
 			}
-			series, ok := byUser[s.userID]
+			series, ok := byUser[s.UserID]
 			if !ok {
-				series = &chartSeries{name: names[s.userID]}
-				byUser[s.userID] = series
-				order = append(order, s.userID)
+				series = &chartSeries{name: names[s.UserID]}
+				byUser[s.UserID] = series
+				order = append(order, s.UserID)
 			}
 			series.xys = append(series.xys, plotter.XY{X: float64(step), Y: float64(-rank)})
 			series.final = -rank

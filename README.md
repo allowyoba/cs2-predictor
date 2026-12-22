@@ -357,6 +357,7 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | Group panel in DM | `Settings → Access → Moderators` | Lists moderators; `/moderator add`/`remove` (reply to their message) appoints/removes, removal now asks to confirm |
 | DM | `/start`, `/menu` | Opens your personal dashboard or the administration hub, depending on your role |
 | DM | `/league` | This group’s monthly league, qualification, division changes and archive. |
+| DM | `/records` | All-time records in one group. Request a separate card without names or a group title to forward yourself. |
 | DM | `/weekly` | Weekly goals, badges and previous weeks, starting each Monday in the group time zone. |
 | DM | `/duels` | **My day → Duels**. Pick a group-local day, tournament or a subset of the next 12 open polls. Copy a private link and share it with one group member. The first other member who confirms before the first deadline (at most 24 hours) takes the seat. The sender can revoke an unused link. |
 | DM | `/today` | **My day** opens the next unanswered polls first, then your pending predictions and the latest results. Switch groups or open the Mini App. After a poll closes, see who had a strict majority of outcome picks, including draws, and how many chose your score. The Mini App includes this comparison in active picks and single-group history. Rank movement compares all-time places with the start of your local day. |
@@ -364,6 +365,11 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | DM | `🔥 My Form` | Streaks/form/accuracy/trend; Mini App analytics is a separate row near the bottom of the personal cabinet |
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |
 | Any | Unsubscribe | Needs the second confirmation described above, except the bulk "clean up finished tournaments" flow |
+
+**Analytics** includes a 70-day calendar of settled predictions by match date. Select a day for picks and points.
+Choosing a group shows daily rank with its configured tie rule, using the full opening balance and that group’s time zone.
+Across chats the calendar uses your own time zone and counts each poll you answered. Records in the calendar respect the game filter.
+The group card covers all games. Sharing uses a local PNG, without automatic posts or public links.
 
 In the Mini App, open **Results → Duels, league and challenges**.
 The group league follows local calendar months. Qualify with three or more

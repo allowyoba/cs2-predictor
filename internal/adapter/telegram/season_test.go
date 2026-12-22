@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
@@ -92,5 +94,57 @@ func TestLeaguePrivateAndMenuAccess(t *testing.T) {
 				t.Fatal("invalid callback")
 			}
 		}
+	}
+}
+
+type progressStats struct {
+	playerDayFake
+	records scoring.PlayerRecords
+	reads   int
+}
+
+func (s *progressStats) PlayerProgress(context.Context, *common.ChatID, common.UserID, competition.GameCode, time.Time) (scoring.PlayerProgress, error) {
+	s.reads++
+	return scoring.PlayerProgress{Records: s.records, Timezone: "UTC"}, nil
+}
+
+func TestRecordsHavePrivateShareAndRecheckAccess(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	user, id := common.UserID{Value: 42}, common.ChatID{Value: -8001}
+	h.Clock = common.FixedClock(time.Now())
+	group := chat.Settings{ChatID: id, Title: "Private & Group", Timezone: "UTC", Active: true}
+	chats.settings[id.Value] = group
+	roles := membershipByGroup{id: chat.RoleMember}
+	h.Authorization = chat.NewAuthorizationService(chats, roles)
+	store := &progressStats{records: scoring.PlayerRecords{BestDay: "2026-03-29", BestPoints: 11, Predictions: 20, ActiveDays: 4, LongestRun: 6, ExactRun: 2}}
+	store.groups = []common.ChatID{id}
+	h.Scoring = store
+	h.Cards = &CardManager{Client: h.Client, Switches: chats, Log: slog.Default()}
+	view, err := h.Menu(t.Context(), user, common.LocaleEN, common.MenuAction{Callback: "season:records"})
+	if err != nil || len(view.Messages) != 1 || !strings.Contains(string(view.Messages[0]), "data:image/png") || len(*calls) != 0 {
+		t.Fatalf("private preview: %v", err)
+	}
+	share := seasonRoute("share", id, 0)
+	if err := h.seasonScreen(t.Context(), sendTarget(id, nil), user, common.LocaleRU, share); !errors.Is(err, chat.ErrAccessDenied) {
+		t.Fatal("group share")
+	}
+	h.Cards = nil
+	target := sendTarget(common.ChatID(user), nil)
+	if err := h.seasonScreen(t.Context(), target, user, common.LocaleRU, share); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 1 {
+		t.Fatal("share should be one private send")
+	}
+	msg := (*calls)[0]
+	text, _ := msg["text"].(string)
+	if msg["chat_id"] != float64(user.Value) || msg["reply_markup"] != nil || strings.Contains(text, "Private") || !strings.Contains(text, "29.03.2026") {
+		t.Fatal("forward must not expose group or controls")
+	}
+	roles[id] = chat.RoleLeft
+	if err := h.seasonScreen(t.Context(), target, user, common.LocaleEN, share); err != nil || store.reads != 2 {
+		t.Fatal("share reused stale permission")
 	}
 }

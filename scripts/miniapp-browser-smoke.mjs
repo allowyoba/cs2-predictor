@@ -33,6 +33,10 @@ try {
   let cs2LogoCatalogRequests = 0;
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'canShare', { value: ({ files }) => files.length === 1 && files[0].type === 'image/png' });
+    Object.defineProperty(navigator, 'share', { value: async (payload) => {
+      window.sharedRecord = [Object.keys(payload), payload.files[0].type, payload.files[0].name];
+    } });
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value) => {
       if (window.rejectCopy) throw new Error('clipboard unavailable');
       window.copiedInvitation = value;
@@ -106,6 +110,20 @@ try {
         chats: [{ id: -555, title: 'Test Chat', chat: 'Test Chat' }, { id: -556, title: 'Other Chat', chat: 'Other Chat' }],
       } });
     }
+    if (routePath.endsWith('/me/progress')) {
+      const group = url.searchParams.has('chat');
+      const days = Array.from({ length: 70 }, (_, index) => {
+        const date = new Date(Date.UTC(2026, 11, 22 - 69 + index)).toISOString().slice(0, 10);
+        const played = index % 4 !== 0;
+        return { date, predictions: played ? 3 : 0, correct: played ? 2 : 0, exact: played ? 1 : 0, points: played ? 3 : 0,
+          rank: group && index > 5 ? (index < 30 ? 4 : index > 58 ? 1 : 2) : undefined };
+      });
+      return route.fulfill({ json: { timezone: 'Europe/Berlin', days, records: { predictions: 162, active_days: 54, longest_run: 9, exact_run: 4, best_day: '2026-03-29', best_points: 17 } } });
+    }
+    if (routePath.endsWith('/me/records')) {
+      const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+      return route.fulfill({ json: { messages: [{ text: 'My records', record_card: true, image }] } });
+    }
     if (routePath.endsWith('/me/league') || routePath.endsWith('/me/weekly')) {
       assert.equal(route.request().method(), 'GET');
       const text = routePath.endsWith('/league') ? 'Bronze · 3/5' : 'Weekly champion · 5/5';
@@ -164,6 +182,11 @@ try {
         available_months: game === 'DOTA2' ? [{ key: 'month:2026-03', label: 'March 2026' }] : [],
         available_years: [],
       } });
+    }
+    if (routePath.endsWith('/history') && url.searchParams.has('day')) {
+      assert.equal(url.searchParams.get('day'), '2026-12-22');
+      return route.fulfill({ json: { entries: [{ game: 'CS2', first_team: 'Alpha', second_team: 'Beta',
+        event: 'Calendar Cup', played_at: '2026-12-22T13:00:00Z', actual: '2:0', predicted: '2:0', correct: true, points: 2 }] } });
     }
     if (routePath.endsWith('/history') && ['100', '4'].includes(url.searchParams.get('limit'))) {
       const count = Number(url.searchParams.get('limit'));
@@ -267,6 +290,21 @@ try {
   assert.equal((await resetResults).status(), 200);
   await march.waitFor({ state: 'detached' });
   await page.locator('[data-target="analytics"]').click();
+  const progress = page.locator('#progressBody');
+  await progress.getByText('Show all days').waitFor();
+  assert.equal(await progress.locator('.cal-cell').count(), 14);
+  assert.equal(await progress.locator('svg').count(), 0);
+  await progress.getByText('Show all days').click();
+  assert.equal(await progress.locator('.cal-cell').count(), 70);
+  await progress.getByText('Picks on this day').click();
+  await progress.getByText('Calendar Cup', { exact: false }).waitFor();
+  await progress.locator('.cal-cell').nth(4).click();
+  assert.equal(await progress.locator('.history-card').count(), 0);
+  await page.locator('#chatRail').getByRole('button', { name: 'Other Chat' }).click();
+  await progress.locator('svg').waitFor();
+  assert.equal(await progress.locator('.cal-cell[aria-pressed=true]').getAttribute('data-day'), '2026-12-22');
+  await page.locator('#chatRail').getByRole('button', { name: 'All chats' }).click();
+  await progress.getByText('Select a group above', { exact: false }).waitFor();
   const hundred = page.locator('#rollingWindow').getByRole('button', { name: '100', exact: true });
   await hundred.click();
   await hundred.and(page.locator('[aria-pressed="true"]')).waitFor();
@@ -307,6 +345,14 @@ try {
   await duels.getByText('Select and copy', { exact: false }).waitFor();
   await simulateResume();
   await duels.getByText('Create invitation').waitFor();
+  await page.locator('[data-competition="records"]').click();
+  await duels.getByText('Share card').waitFor();
+  assert.equal(await page.evaluate(() => Boolean(window.sharedRecord)), false);
+  await duels.getByText('Share card').click();
+  assert.deepEqual(await page.evaluate(() => window.sharedRecord), [['files'], 'image/png', 'predictor-records.png']);
+  const png = page.waitForEvent('download');
+  await duels.getByText('Save PNG').click();
+  assert.equal((await png).suggestedFilename(), 'predictor-records.png');
   await page.locator('[data-competition="league"]').click();
   await duels.getByText('Bronze · 3/5').waitFor();
   await page.locator('[data-competition="weekly"]').click();

@@ -262,6 +262,9 @@ func (m *CardManager) menu(ctx context.Context, source common.ChatID, scene matc
 	for key, value := range payload {
 		fields[key] = value
 	}
+	if scene.Kind == "record" {
+		fields["record_card"] = true
+	}
 	fields["image"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(media.Data)
 	fields["chat_context"] = source.Value
 	motion := common.ChatNotificationEnabled(prefs, common.ChatWidgetMotion)
