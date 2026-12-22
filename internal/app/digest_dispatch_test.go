@@ -19,10 +19,13 @@ import (
 
 // fakeReportStore is a ScheduledReportStore backed by a set of claims.
 type fakeReportStore struct {
-	claims map[string]bool
+	claims  map[string]bool
+	pending map[string]common.DigestJob
 }
 
-func newFakeReportStore() *fakeReportStore { return &fakeReportStore{claims: map[string]bool{}} }
+func newFakeReportStore() *fakeReportStore {
+	return &fakeReportStore{claims: map[string]bool{}, pending: map[string]common.DigestJob{}}
+}
 
 func (f *fakeReportStore) key(chatID common.ChatID, reportType, periodKey string) string {
 	return periodKey + ":" + reportType + ":" + chatID.String()
@@ -39,11 +42,33 @@ func (f *fakeReportStore) Claim(_ context.Context, chatID common.ChatID, reportT
 	return true, nil
 }
 
+func (f *fakeReportStore) DigestChats(context.Context) ([]chat.Settings, error) {
+	return []chat.Settings{{ChatID: common.ChatID{Value: -1}, Active: true, Timezone: chat.DefaultTimezone}}, nil
+}
+func (f *fakeReportStore) ScheduleDigest(_ context.Context, job common.DigestJob) error {
+	key := f.key(job.ChatID, job.Kind, job.Key)
+	if !f.claims[key] {
+		f.pending[key] = job
+	}
+	return nil
+}
+func (f *fakeReportStore) PendingDigests(context.Context, time.Time) ([]common.DigestJob, error) {
+	var jobs []common.DigestJob
+	for _, j := range f.pending {
+		jobs = append(jobs, j)
+	}
+	return jobs, nil
+}
+func (f *fakeReportStore) ClaimDigest(ctx context.Context, job common.DigestJob) (bool, error) {
+	delete(f.pending, f.key(job.ChatID, job.Kind, job.Key))
+	return f.Claim(ctx, job.ChatID, job.Kind, job.Key)
+}
+
 func newDigestScheduler(t *testing.T, now time.Time, rows []scoring.UserStanding) (*DigestScheduler, *fakeSyncOutbox, *fakeReportStore) {
 	t.Helper()
 	outbox, store := &fakeSyncOutbox{}, newFakeReportStore()
 	return &DigestScheduler{
-		Chats:    &fakeSyncChats{active: []chat.Settings{{ChatID: common.ChatID{Value: -1}, Active: true, Timezone: chat.DefaultTimezone}}},
+
 		Scoring:  &fakeScoringForCompletion{leaderboard: rows},
 		Store:    store,
 		Outbox:   outbox,
@@ -74,7 +99,7 @@ func atLocal(t *testing.T, month time.Month, day, hour int) time.Time {
 }
 
 func TestDigestDispatch_EnqueuesTheMonthlyReportOnceForThePeriod(t *testing.T) {
-	scheduler, outbox, _ := newDigestScheduler(t, atLocal(t, time.March, 31, 21), digestStandings())
+	scheduler, outbox, _ := newDigestScheduler(t, atLocal(t, time.April, 1, 21), digestStandings())
 
 	scheduler.Dispatch(context.Background())
 	// The job runs every minute; the period claim is what keeps that from
@@ -101,7 +126,7 @@ func TestDigestDispatch_SendsNothingBeforeTheDeadline(t *testing.T) {
 // leaderboard — but the period is still claimed, or the scheduler would
 // reconsider it every minute until the window closed.
 func TestDigestDispatch_ClaimsButStaysSilentForAQuietMonth(t *testing.T) {
-	scheduler, outbox, store := newDigestScheduler(t, atLocal(t, time.March, 31, 21), nil)
+	scheduler, outbox, store := newDigestScheduler(t, atLocal(t, time.April, 1, 21), nil)
 
 	scheduler.Dispatch(context.Background())
 
@@ -113,10 +138,10 @@ func TestDigestDispatch_ClaimsButStaysSilentForAQuietMonth(t *testing.T) {
 	}
 }
 
-// On Dec 31 the December monthly report is folded into the annual one, so
+// On Jan 1 the December monthly report is folded into the annual one, so
 // the chat gets a single message rather than two at the same instant.
-func TestDigestDispatch_SendsOnlyTheAnnualReportOnTheLastDayOfTheYear(t *testing.T) {
-	scheduler, outbox, _ := newDigestScheduler(t, atLocal(t, time.December, 31, 21), digestStandings())
+func TestDigestDispatch_SendsOnlyTheAnnualReportAfterTheYearEnds(t *testing.T) {
+	scheduler, outbox, _ := newDigestScheduler(t, atLocal(t, time.January, 1, 21), digestStandings())
 
 	scheduler.Dispatch(context.Background())
 
@@ -128,7 +153,7 @@ func TestDigestDispatch_SendsOnlyTheAnnualReportOnTheLastDayOfTheYear(t *testing
 // A restart during the deadline hour must not cost the report: the early
 // hours of the next day still count as the previous period.
 func TestDigestDispatch_RecoversTheReportInTheGraceWindow(t *testing.T) {
-	scheduler, outbox, _ := newDigestScheduler(t, atLocal(t, time.April, 1, 3), digestStandings())
+	scheduler, outbox, _ := newDigestScheduler(t, atLocal(t, time.April, 2, 3), digestStandings())
 
 	scheduler.Dispatch(context.Background())
 

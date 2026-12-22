@@ -127,9 +127,10 @@ func sendChatMessage(ctx context.Context, client *Client, chats chat.Repository,
 }
 
 type MonthlyDigestPublisher struct {
-	client *Client
-	chats  chat.Repository
-	texts  *Texts
+	Receipts common.PublishedPostStore
+	client   *Client
+	chats    chat.Repository
+	texts    *Texts
 }
 
 func NewMonthlyDigestPublisher(client *Client, chats chat.Repository, texts *Texts) *MonthlyDigestPublisher {
@@ -149,7 +150,7 @@ func (p *MonthlyDigestPublisher) Publish(ctx context.Context, message common.Out
 	month := time.Month(n.Month)
 	monthName := shortMonthName(month, locale)
 
-	selected, extraOdds, oddsOnly, err := digestRankingSelection(ctx, p.chats, n.ChatID, [][]common.DigestStanding{n.MonthStandings, n.YearStandings}, []scoring.StatsPeriod{scoring.ForMonth(n.Year, month), scoring.ForYear(n.Year)})
+	selected, extraOdds, oddsOnly, err := digestRankingSelection(ctx, p.chats, n.ChatID, [][]common.DigestStanding{n.MonthStandings, n.YearStandings}, []scoring.StatsPeriod{scoring.ForMonth(n.Year, month), scoring.YearThrough(n.Year, month)})
 	if err != nil {
 		return err
 	}
@@ -182,13 +183,14 @@ func (p *MonthlyDigestPublisher) Publish(ctx context.Context, message common.Out
 		blocks = append(blocks, richDetails(p.texts.Get("digest.year_progress", locale, n.Year), []any{digestTable(p.texts, locale, n.YearStandings)}))
 	}
 	blocks = appendDigestOdds(p.texts, locale, extraOdds, []string{monthName, strconv.Itoa(n.Year)}, blocks, payload)
-	return sendToChat(richContext(ctx, blocks), p.client, p.chats, payload)
+	return publishDigest(ctx, p.client, p.chats, p.Receipts, message, "MONTHLY", fmt.Sprintf("%04d-%02d", n.Year, n.Month), n.Revision, payload, blocks, p.texts, locale)
 }
 
 type AnnualDigestPublisher struct {
-	client *Client
-	chats  chat.Repository
-	texts  *Texts
+	Receipts common.PublishedPostStore
+	client   *Client
+	chats    chat.Repository
+	texts    *Texts
 }
 
 func NewAnnualDigestPublisher(client *Client, chats chat.Repository, texts *Texts) *AnnualDigestPublisher {
@@ -246,7 +248,7 @@ func (p *AnnualDigestPublisher) Publish(ctx context.Context, message common.Outb
 		blocks = append(blocks, richDetails(p.texts.Get("rich.awards", locale), []any{richParagraph(highlights)}))
 	}
 	blocks = appendDigestOdds(p.texts, locale, extraOdds, []string{shortMonthName(time.December, locale), strconv.Itoa(n.Year)}, blocks, payload)
-	return sendToChat(richContext(ctx, blocks), p.client, p.chats, payload)
+	return publishDigest(ctx, p.client, p.chats, p.Receipts, message, "ANNUAL", fmt.Sprintf("%04d", n.Year), n.Revision, payload, blocks, p.texts, locale)
 }
 
 func medalFor(rank int) string {

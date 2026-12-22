@@ -3,6 +3,7 @@ package postgres
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -46,5 +47,24 @@ func TestUserPeriodClause_EventPlusTeam(t *testing.T) {
 	}
 	if !strings.Contains(clause, "mt.team_id") {
 		t.Fatalf("expected team scoping in user clause, got %q", clause)
+	}
+}
+
+func TestYearThroughRespectsLocalMonthBoundary(t *testing.T) {
+	zone := time.FixedZone("local", 3*60*60)
+	period := scoring.YearThrough(2026, time.March)
+	clause, args := periodClause(period, zone)
+	start := time.Date(2025, time.December, 31, 21, 0, 0, 0, time.UTC)
+	end := time.Date(2026, time.March, 31, 21, 0, 0, 0, time.UTC)
+	if len(args) != 2 || args[0] != start || args[1] != end || !strings.Contains(clause, "< $3") {
+		t.Fatal("wrong cumulative range")
+	}
+	personal, values := userPeriodClause(period)
+	if len(values) != 2 || values[1] != 3 || !strings.Contains(personal, "<= $3") {
+		t.Fatal("personal range includes later matches")
+	}
+	_, year := periodClause(scoring.ForYear(2026), zone)
+	if len(year) != 2 || year[1] != start.AddDate(1, 0, 0) {
+		t.Fatal("annual range truncated")
 	}
 }

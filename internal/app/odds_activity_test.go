@@ -32,7 +32,7 @@ func TestOddsOnlyActivityGetsTournamentAndMonthlyReports(t *testing.T) {
 	if len(outbox.enqueued) != 1 || outbox.enqueued[0] != "telegram.event-finished" {
 		t.Fatalf("odds-only event report: %v", outbox.enqueued)
 	}
-	scheduler, digests, _ := newDigestScheduler(t, atLocal(t, time.March, 31, 21), nil)
+	scheduler, digests, _ := newDigestScheduler(t, atLocal(t, time.April, 1, 21), nil)
 	scheduler.Odds = oddsActivityFake{}
 	scheduler.Dispatch(ctx)
 	if len(digests.enqueued) != 1 {

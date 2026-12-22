@@ -156,7 +156,11 @@ func periodClause(period scoring.StatsPeriod, zone *time.Location) (string, []an
 		clause = " AND m.event_id = " + next(period.EventID.Value)
 	case scoring.PeriodYear:
 		from := time.Date(period.Year, time.January, 1, 0, 0, 0, 0, zone)
-		clause = betweenClause(from, from.AddDate(1, 0, 0), next)
+		months := 12
+		if period.Through >= time.January && period.Through <= time.December {
+			months = int(period.Through)
+		}
+		clause = betweenClause(from, from.AddDate(0, months, 0), next)
 	case scoring.PeriodMonth:
 		from := time.Date(period.Year, period.Month, 1, 0, 0, 0, 0, zone)
 		clause = betweenClause(from, from.AddDate(0, 1, 0), next)
