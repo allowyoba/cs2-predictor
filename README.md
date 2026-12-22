@@ -391,6 +391,14 @@ Choosing a group shows daily rank with its configured tie rule, using the full o
 Across chats the calendar uses your own time zone and counts each poll you answered. Records in the calendar respect the game filter.
 The group card covers all games. Sharing uses a local PNG, without automatic posts or public links.
 
+**Results → Compare predictions** compares your picks in one group with other players,
+the majority, the AI and the internal model. Select a period in Results, then pick a game
+and format. The first table uses matches shared by all four forecasts. Head to head
+uses each pair's own overlap. Each table shows its sample size and the share of correct
+outcomes and exact scores. A majority requires more than half of at least two votes for
+one outcome, including yours. The model panel shows errors and calibration only for
+complete probability distributions recorded before the deadline.
+
 **Results → Playoff rounds** lets you select a tournament and filter its bracket by round.
 In a group, **Vote** and **Change pick** open the original Telegram poll until its deadline.
 The combined view shows your latest pick per match and never links to a group's poll.

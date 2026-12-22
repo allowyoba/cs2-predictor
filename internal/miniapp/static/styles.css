@@ -509,3 +509,35 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .final-form .primary-button:disabled{background:var(--surface-3);color:var(--text-2);cursor:default}
 .final-panel .progress-info{margin:0}
 .bracket-side .team-logo.missing{color:var(--text-2);background:var(--surface-3);font-weight:750}
+
+.results-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:16px 0 }
+.results-links .wide-link { margin:0; padding:12px; line-height:1.32; overflow-wrap:anywhere; gap:4px }
+.results-links .wide-link:first-child { color:var(--accent); border-color:rgba(var(--accent-rgb),.38); background:rgba(var(--accent-rgb),.06) }
+#comparisonBody { display:grid; gap:12px; overflow-wrap:anywhere; line-height:1.4 }
+#comparisonBody .wide-link { margin:0 }
+.compare-period,.compare-bin>div { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:4px; font-size:.84rem; color:var(--text-2) }
+.compare-period .text-action { min-height:var(--control-height) }
+.compare-picker { display:grid; gap:6px; color:var(--text-2); font-size:.8rem }
+.compare-picker select { width:100%; min-height:var(--control-height); padding:10px; background:var(--bg-elev); border:1px solid var(--border-strong); border-radius:var(--radius-control); color:var(--text); font-size:.94rem; text-overflow:ellipsis }
+.compare-block { display:grid; gap:12px }
+.compare-block .progress-info { margin:0 }
+.compare-table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:.87rem; line-height:1.25; text-align:right }
+.compare-table th:first-child { width:47%; text-align:left }
+.compare-table th { font-weight:500; text-align:inherit }
+.compare-table thead th { font-size:.78rem; color:var(--text-2); padding-bottom:6px }
+.compare-table tbody :is(th,td) { border-top:1px solid var(--border); padding-block:10px }
+.compare-table td { font-weight:600 }
+.compare-table small { display:block; font-size:.71rem; color:var(--text-3); font-weight:400; margin-top:3px }
+.compare-table tbody tr:first-child { color:var(--accent) }
+.compare-sample { display:grid; gap:8px; font-size:.9rem; color:var(--text-2) }
+.compare-sample .segment-meter { height:6px }
+.compare-sample small { line-height:1.4; color:var(--text-2) }
+.compare-loss { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.compare-loss div { display:grid; gap:4px; padding:12px; background:var(--bg-elev); border-radius:var(--radius-control); color:var(--text-2); font-size:.82rem }
+.compare-loss strong { color:var(--text); font-size:1.25rem }
+.compare-bin { display:grid; gap:6px; border-top:1px solid var(--border); padding-top:12px }
+.compare-bin b { font-size:.82rem; font-weight:500 }
+.compare-bin .segment-meter { flex-basis:100% }
+.compare-bin div:last-child i { background:var(--text-2) }
+.compare-method summary { padding:12px 0; cursor:pointer; font-weight:550; min-height:var(--control-height) }
+@media (max-width:359px) { .glass-card.compare-block { padding:13px } }
