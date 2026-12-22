@@ -69,8 +69,7 @@ func (h *UpdateHandler) seasonScreen(ctx context.Context, target replyTarget, us
 	}
 	ctx = withCallbackScope(ctx, callbackScope{})
 	args := strings.Split(data, ":")
-	repo, ok := h.Scoring.(scoring.LeagueReader)
-	if !ok || len(args) < 2 || args[0] != "season" || h.Authorization == nil {
+	if len(args) < 2 || args[0] != "season" || h.Authorization == nil {
 		return h.refuse(ctx, target, locale, "pstats:menu")
 	}
 	group, offset, err := h.seasonGroup(ctx, user, args)
@@ -80,28 +79,43 @@ func (h *UpdateHandler) seasonScreen(ctx context.Context, target replyTarget, us
 	if group == nil {
 		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "pstats:menu")}}})
 	}
-	var view seasonView
-	switch args[1] {
-	case "month":
-		report, err := repo.League(ctx, group.ChatID, user, h.Clock.Now(), offset)
-		if err != nil {
-			return err
-		}
-		view = h.leagueView(*group, locale, report)
-	case "week":
-		report, err := repo.Week(ctx, group.ChatID, user, h.Clock.Now(), offset)
-		if err != nil {
-			return err
-		}
-		view = h.weekView(*group, locale, report, offset)
-	default:
-		return newValidationError("unknown season section")
+	if args[1] == "records" || args[1] == "share" {
+		return h.recordsScreen(ctx, target, user, locale, group, args)
+	}
+	repo, ok := h.Scoring.(scoring.LeagueReader)
+	if !ok {
+		return h.refuse(ctx, target, locale, "pstats:menu")
+	}
+	view, err := h.seasonReport(ctx, repo, group, user, locale, args[1], offset)
+	if err != nil {
+		return err
 	}
 	rows := h.seasonActions(locale, group.ChatID, args[1], view)
 	if view.scene.Kind != "" && h.Cards != nil {
 		ctx = withCard(richContext(ctx, []any{richParagraph(view.text)}), h.Cards, group.ChatID, view.scene)
 	}
 	return h.respond(ctx, target, view.text, &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) seasonReport(ctx context.Context, repo scoring.LeagueReader, group *chat.Settings, user common.UserID, locale common.LocaleCode, kind string, offset int) (seasonView, error) {
+	var view seasonView
+	switch kind {
+	case "month":
+		report, err := repo.League(ctx, group.ChatID, user, h.Clock.Now(), offset)
+		if err != nil {
+			return seasonView{}, err
+		}
+		view = h.leagueView(*group, locale, report)
+	case "week":
+		report, err := repo.Week(ctx, group.ChatID, user, h.Clock.Now(), offset)
+		if err != nil {
+			return seasonView{}, err
+		}
+		view = h.weekView(*group, locale, report, offset)
+	default:
+		return seasonView{}, newValidationError("unknown season section")
+	}
+	return view, nil
 }
 
 func (h *UpdateHandler) seasonActions(locale common.LocaleCode, id common.ChatID, kind string, v seasonView) [][]InlineButton {

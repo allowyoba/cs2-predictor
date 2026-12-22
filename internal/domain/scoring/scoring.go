@@ -306,6 +306,10 @@ type SettlementRepository interface {
 func DenseRank(rows []UserStanding) []UserStanding {
 	sorted := make([]UserStanding, len(rows))
 	copy(sorted, rows)
+	return denseRankInPlace(sorted)
+}
+
+func denseRankInPlace(sorted []UserStanding) []UserStanding {
 	sort.SliceStable(sorted, func(i, j int) bool {
 		a, b := sorted[i], sorted[j]
 		if a.Points != b.Points {

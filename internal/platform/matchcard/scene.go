@@ -248,7 +248,7 @@ func paintScene(s Scene) (*image.RGBA, *image.Alpha, error) {
 		err = paintRanking(p, mask, s)
 	case "scores", "schedule":
 		err = paintScores(p, mask, s)
-	case "milestone":
+	case "milestone", "record":
 		err = paintMilestone(p, mask, s)
 	case "finalists":
 		err = paintFinalists(p, mask, s)
