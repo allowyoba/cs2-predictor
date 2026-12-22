@@ -503,8 +503,8 @@ Only `cmd/` and `internal/` (explicitly named in `COPY`) make it into the image 
 - The target VM must already exist, reachable over SSH as a scoped-down `cs2deploy` account with passwordless
   `sudo` limited to the `cs2predictor` service account — never real root. (An older, stricter access model has a
   one-time `ansible/bootstrap.yml` migration.) VM provisioning (Docker, the service account, directory layout)
-  happens outside this repo, before the first deploy; `preflight.yml` checks SSH/sudo/Python/Docker are in place
-  without executing anything from a pull request.
+  happens outside this repo before the first deploy. After successful pull request CI, `preflight.yml` runs from
+  the default branch and checks SSH, sudo, Python and Docker without executing code from the pull request.
 - The server's `.env` is assembled by `deploy.yml` itself, every run, from five GitHub `production` environment
   values (`POSTGRES_PASSWORD`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `PANDASCORE_TOKEN` as secrets,
   `CADDY_DOMAIN` as a plain variable) — miss one and the deploy refuses to run. Registering the Telegram webhook is
