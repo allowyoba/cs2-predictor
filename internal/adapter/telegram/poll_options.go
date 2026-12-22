@@ -30,16 +30,20 @@ func (g *PollGateway) pollOptionsForMatch(ctx context.Context, poll prediction.P
 	if prefs[string(common.ChatHidePollResults)] {
 		payload["hide_results_until_closes"] = true
 	}
-	media := prefs[string(common.ChatPollMedia)]
-	if media {
-		settings, motion, err := g.pollPresentation(ctx, poll.ChatID, prefs)
+	mode, err := configuredPollMedia(ctx, g.chats, poll.ChatID, prefs)
+	if err != nil {
+		return err
+	}
+	if mode != "NONE" {
+		motion := mode == "ANIMATION"
+		settings, err := g.pollPresentation(ctx, poll.ChatID)
 		if err != nil {
 			return err
 		}
 		zone, locale := settings.Timezone, settings.Locale
 		if g.Cards != nil && match != nil && event != nil {
 			scene := matchcard.MatchScene(*match, *event, chat.ZoneOrDefault(zone), locale.Language() == "en", g.Cards.logo(ctx, match.FirstTeam.ID.Value.String()), g.Cards.logo(ctx, match.SecondTeam.ID.Value.String()))
-			return g.attachLocalPollMedia(ctx, payload, scene, motion)
+			return g.Cards.attachScene(ctx, payload, scene, motion)
 		}
 		kind := "photo"
 		mediaURL, err := pollCardURL(g.MediaBaseURL, poll.MatchID, zone, locale, motion)
@@ -87,7 +91,7 @@ func (g *PollGateway) pollGIF(ctx context.Context, mediaURL string) (inputFile, 
 	return inputFile{Name: "poll-card.gif", Data: data}, nil
 }
 
-func (g *PollGateway) attachLocalPollMedia(ctx context.Context, payload map[string]any, scene matchcard.Scene, motion bool) error {
+func (m *CardManager) attachScene(ctx context.Context, payload map[string]any, scene matchcard.Scene, motion bool) error {
 	renderCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	media, err := matchcard.DefaultRenderer.Render(renderCtx, scene, motion)
@@ -95,30 +99,40 @@ func (g *PollGateway) attachLocalPollMedia(ctx context.Context, payload map[stri
 		media, err = matchcard.DefaultRenderer.Render(ctx, scene, false)
 	}
 	if err != nil {
-		g.log.WarnContext(ctx, "poll card unavailable", "error", err)
+		if m.Log != nil {
+			m.Log.WarnContext(ctx, "poll card unavailable", "error", err)
+		}
 		return nil
 	}
-	return g.Cards.attachPollMedia(ctx, payload, media)
+	if media.MIME == "image/gif" {
+		payload["_still_scene"] = scene
+	}
+	return m.attachPollMedia(ctx, payload, media)
 }
 
-func (g *PollGateway) pollPresentation(ctx context.Context, id common.ChatID, prefs map[string]bool) (chat.Settings, bool, error) {
+func (g *PollGateway) pollPresentation(ctx context.Context, id common.ChatID) (chat.Settings, error) {
 	settings := chat.Settings{Timezone: chat.DefaultTimezone, Locale: common.LocaleRU}
 	found, err := g.chats.Find(ctx, id)
 	if err != nil {
-		return settings, false, err
+		return settings, err
 	}
 	if found != nil {
 		settings = *found
 	}
-	motion := prefs[string(common.ChatWidgetMotion)]
-	if modes, ok := g.chats.(interface {
+	return settings, nil
+}
+
+func configuredPollMedia(ctx context.Context, source any, id common.ChatID, prefs map[string]bool) (string, error) {
+	if modes, ok := source.(interface {
 		PollMediaMode(context.Context, common.ChatID) (string, error)
 	}); ok {
-		mode, err := modes.PollMediaMode(ctx, id)
-		if err != nil {
-			return settings, false, err
-		}
-		motion = mode == "ANIMATION"
+		return modes.PollMediaMode(ctx, id)
 	}
-	return settings, motion, nil
+	if !common.ChatNotificationEnabled(prefs, common.ChatPollMedia) {
+		return "NONE", nil
+	}
+	if prefs[string(common.ChatWidgetMotion)] && prefs[string(common.ChatPollMedia)] {
+		return "ANIMATION", nil
+	}
+	return "PHOTO", nil
 }

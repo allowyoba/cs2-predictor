@@ -1,15 +1,19 @@
 # Message cards and optional motion
 
-All presentation switches below default to **off**. Managers can change them in
-both the bot's notification settings and Mini App → Settings → Cards and animations.
-Notification presets deliberately leave these switches alone.
+Managers can choose the image for new polls in **Polls** and set other cards in
+**Cards and animations** in Telegram and the Mini App. Notification presets leave
+these choices alone. Existing posts stay as published.
 
-| Switch | Effect |
-| --- | --- |
-| Message image cards (`visual_cards`) | Native Telegram photo/GIF for match results and the annual winner; illustrated annual preview in Mini App and the bot menu |
-| Card animations (`widget_motion`) | Logo/statuette highlights, ranking movement in widgets, optional animated poll media; requires the corresponding card or poll-media switch |
-| Match card in polls (`poll_media`) | Media inside new match and annual-election polls |
-| Interactive cards (`widgets`) | Experimental HTML cards for standings, upcoming matches, results and annual candidates |
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Message image cards (`visual_cards`) | On | Images for results, rankings, the annual award and finalist previews |
+| Card animations (`widget_motion`) | Off | Logo and statuette highlights and ranking motion |
+| Poll image (`chat_poll_media.mode`) | PHOTO | Match and annual election polls accept NONE, PHOTO or ANIMATION independently of result cards |
+| Interactive cards (`widgets`) | Off | Experimental HTML for standings, upcoming matches, results and annual candidates |
+
+Migration 130 changes untouched NONE rows created by migration 84 to PHOTO.
+Later changes, recorded opt-outs and ambiguous restores are preserved. Missing
+settings use the same defaults in Telegram, the Mini App and the delivery code.
 
 ## Layout and delivery
 
@@ -17,7 +21,7 @@ Match posters keep the tournament above the teams, each transparent emblem above
 its centered name, and the local date/time and series format below. The timezone
 comes from the chat and its UTC offset is printed. Final results replace VS with
 the score and color the winning name green. Draws have no highlighted winner.
-**The result image contains no leaderboard and is never combined with one.**
+The result image shows the score. The accompanying message contains the standings.
 The existing text standings, navigation buttons and reply/topic context are retained.
 Captions that would exceed Telegram's limit keep the complete ordinary message
 instead of silently truncating participants.
@@ -30,7 +34,10 @@ rendered dynamically. The asset in `internal/platform/matchcard/assets/player-ye
 was generated with the built-in image generation tool from the selected design;
 it contains no baked-in recipient, year or HLTV branding.
 
-The renderers produce PNG and GIF without external services, browsers or FFmpeg.
+The renderers produce PNG and GIF locally. Text measurement and drawing share
+the same DejaVu Sans and [Noto Sans CJK](../internal/platform/matchcard/assets/NOTICE.md)
+font selection. Unsupported decorative symbols are omitted from images. Telegram
+captions retain the original names.
 Highlights affect emblem pixels or gold surfaces only. Text and the backdrop stay
 still. GIFs contain about 1.4 seconds of motion and a final hold, and request no
 looping; Telegram clients can choose their own playback behavior. Mini App shows
@@ -45,9 +52,9 @@ The public match-image endpoint contains public match information only; private
 rankings, candidate and award media are uploaded directly to Telegram or returned
 through the authenticated, authorized Mini App menu.
 
-Explicit media rejection falls back to an ordinary message/poll. Transport errors
-and ambiguous responses are never retried as another format: the first send could
-already have succeeded. Known topic/reply/migration handling is preserved.
+If Telegram explicitly rejects an animation, the bot tries a static PNG before
+falling back to text or a plain poll. Ambiguous responses and transport failures
+do not trigger a second send in another format.
 
 ## Experimental widgets
 

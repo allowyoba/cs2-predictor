@@ -65,7 +65,8 @@ func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matc
 	if m == nil || m.Switches == nil {
 		return nil, false, nil
 	}
-	on, err := m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatVisualCards))
+	prefs, err := m.Switches.NotifySettings(ctx, common.ScopeChat, source.Value)
+	on := common.ChatNotificationEnabled(prefs, common.ChatVisualCards)
 	if err != nil || !on {
 		return nil, err != nil, err
 	}
@@ -74,10 +75,7 @@ func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matc
 	if utf8.RuneCountInString(caption) > 1000 && ctx.Value(richKey{}) == nil {
 		return nil, false, nil
 	}
-	motion, err := m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatWidgetMotion))
-	if err != nil {
-		return nil, true, err
-	}
+	motion := common.ChatNotificationEnabled(prefs, common.ChatWidgetMotion)
 	renderCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	media, err := matchcard.DefaultRenderer.Render(renderCtx, scene, motion)
@@ -88,7 +86,15 @@ func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matc
 		m.Log.WarnContext(ctx, "card render unavailable, using text", "error", err)
 		return nil, false, nil
 	}
-	return m.sendMedia(ctx, media, stringValue(payload["text"]), payload)
+	raw, handled, err := m.sendMedia(ctx, media, stringValue(payload["text"]), payload)
+	if err != nil || handled || media.MIME != "image/gif" {
+		return raw, handled, err
+	}
+	still, err := matchcard.DefaultRenderer.Render(ctx, scene, false)
+	if err != nil {
+		return nil, false, nil
+	}
+	return m.sendMedia(ctx, still, stringValue(payload["text"]), payload)
 }
 func (m *CardManager) sendMedia(ctx context.Context, media matchcard.Media, caption string, payload map[string]any) (json.RawMessage, bool, error) {
 	method, field := "sendPhoto", "photo"
@@ -223,7 +229,8 @@ func (m *CardManager) menu(ctx context.Context, source common.ChatID, scene matc
 	if m.Switches == nil {
 		return nil, false, nil
 	}
-	on, err := m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatVisualCards))
+	prefs, err := m.Switches.NotifySettings(ctx, common.ScopeChat, source.Value)
+	on := common.ChatNotificationEnabled(prefs, common.ChatVisualCards)
 	if err != nil || !on {
 		return nil, err != nil, err
 	}
@@ -237,10 +244,7 @@ func (m *CardManager) menu(ctx context.Context, source common.ChatID, scene matc
 	}
 	fields["image"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(media.Data)
 	fields["chat_context"] = source.Value
-	motion, err := m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatWidgetMotion))
-	if err != nil {
-		return nil, true, err
-	}
+	motion := common.ChatNotificationEnabled(prefs, common.ChatWidgetMotion)
 	if motion {
 		if animation, err := matchcard.DefaultRenderer.Render(ctx, scene, true); err == nil {
 			fields["animation"] = "data:image/gif;base64," + base64.StdEncoding.EncodeToString(animation.Data)

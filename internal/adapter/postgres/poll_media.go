@@ -12,7 +12,7 @@ func (r *ChatRepository) PollMediaMode(ctx context.Context, id common.ChatID) (s
 	var mode string
 	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT mode FROM chat_poll_media WHERE chat_id=$1`, id.Value).Scan(&mode)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "NONE", nil
+		return "PHOTO", nil
 	}
 	return mode, err
 }

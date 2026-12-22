@@ -62,8 +62,11 @@ func (m *CardManager) rememberMedia(ctx context.Context, key, kind string, raw j
 	if message.RichMessage != nil && len(message.RichMessage.Blocks) > 0 {
 		media = message.RichMessage.Blocks[0]
 	}
-	file := media.Animation.FileID
-	if len(media.Photo) > 0 {
+	file := ""
+	if kind == "animation" {
+		file = media.Animation.FileID
+	}
+	if kind == "photo" && len(media.Photo) > 0 {
 		file = media.Photo[len(media.Photo)-1].FileID
 	}
 	if file == "" {
