@@ -91,9 +91,23 @@ func fitLine(face font.Face, text string, width int) string {
 	return text
 }
 func nameLines(face font.Face, name string, width int) []string {
-	words := strings.Fields(readableLabel(face, name))
+	label := readableLabel(face, name)
+	words := strings.Fields(label)
 	if len(words) == 0 {
 		return []string{"TBD"}
+	}
+	// A single long handle or an unspaced name can use both lines.
+	if font.MeasureString(face, words[0]).Ceil() > width {
+		cut := 0
+		for i := range words[0] {
+			if font.MeasureString(face, words[0][:i]).Ceil() > width {
+				break
+			}
+			cut = i
+		}
+		if cut > 0 {
+			return []string{label[:cut], fitLine(face, label[cut:], width)}
+		}
 	}
 	first := ""
 	for i, word := range words {

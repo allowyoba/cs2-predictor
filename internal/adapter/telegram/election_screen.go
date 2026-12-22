@@ -53,7 +53,9 @@ func (h *UpdateHandler) electionView(ctx context.Context, target replyTarget, se
 	if ballot != nil {
 		sceneBallot = *ballot
 	}
-	ctx = withCard(ctx, h.Cards, settings.ChatID, electionCard(sceneBallot, settings.Locale))
+	if len(candidates) > 0 {
+		ctx = withCard(ctx, h.Cards, settings.ChatID, electionCard(sceneBallot, settings.Locale))
+	}
 	return h.respond(ctx, target, managedScreenContext(target, settings, strings.Join(lines, "\n")), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -77,7 +79,11 @@ func (h *UpdateHandler) electionCandidateLines(settings chat.Settings, candidate
 		if c.Predictions > 0 {
 			accuracy = c.Correct * 100 / c.Predictions
 		}
-		line := fmt.Sprintf("%d. %s · %.1f/100", i+1, h.Texts.Get("election.candidate", settings.Locale, escapeHTML(truncate(c.Name, 60)), c.Points, accuracy, c.Exact, c.Podiums), c.Score)
+		tag := strconv.Itoa(i + 1)
+		if ballot != nil && ballot.Round > 0 {
+			tag = fmt.Sprintf("%c", 'A'+i)
+		}
+		line := fmt.Sprintf("%s. %s · %.1f/100", tag, h.Texts.Get("election.candidate", settings.Locale, escapeHTML(truncate(c.Name, 60)), c.Points, accuracy, c.Exact, c.Podiums), c.Score)
 		if ballot != nil && ballot.Closed && i < len(ballot.Counts) {
 			line += fmt.Sprintf(" · %d 🗳", ballot.Counts[i])
 		}

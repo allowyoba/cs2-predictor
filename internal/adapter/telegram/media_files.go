@@ -17,8 +17,12 @@ type MediaFiles interface {
 	SaveMediaFile(context.Context, string, int64, string, string) error
 }
 
+func mediaKey(data []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
 func (m *CardManager) mediaFile(ctx context.Context, media matchcard.Media, kind string) (string, string) {
-	key := fmt.Sprintf("%x", sha256.Sum256(media.Data))
+	key := mediaKey(media.Data)
 	if m.Files == nil || ctx.Value(skipMediaCache{}) == true {
 		return key, ""
 	}
