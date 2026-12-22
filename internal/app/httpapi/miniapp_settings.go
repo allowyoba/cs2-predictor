@@ -182,11 +182,12 @@ func readPersonalSettings(ctx context.Context, store MiniAppSettings, switches c
 	if nickname != nil {
 		personal.Nickname = *nickname
 	}
-	personal.Notify, err = readSwitches(ctx, switches, common.ScopeUser, userID.Value, personalNotifyKinds())
+	stored, err := storedSwitches(ctx, switches, common.ScopeUser, userID.Value)
 	if err != nil {
 		return personalSettingsDTO{}, err
 	}
 
+	personal.Notify = switchViews(common.ScopeUser, personalNotifyKinds(), stored)
 	return personal, nil
 }
 
@@ -249,15 +250,6 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 	if settings.QuietHoursSet() {
 		view.QuietFrom, view.QuietTo = *settings.QuietFromMinute, *settings.QuietToMinute
 	}
-	if modes, ok := switches.(interface {
-		PollMediaMode(context.Context, common.ChatID) (string, error)
-	}); ok {
-		mode, err := modes.PollMediaMode(ctx, settings.ChatID)
-		if err != nil {
-			return chatSettingsDTO{}, err
-		}
-		view.PollMediaMode = mode
-	}
 
 	if previews, ok := switches.(interface {
 		PollPreviewMatch(context.Context, common.ChatID) (*common.MatchID, error)
@@ -276,13 +268,21 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 			AutoSubscribe: settings.AutoSubscribesTo(game),
 		})
 	}
-	var err error
-	view.Notify, err = readSwitches(ctx, switches, common.ScopeChat, settings.ChatID.Value, chatNotifyKinds())
+	stored, err := storedSwitches(ctx, switches, common.ScopeChat, settings.ChatID.Value)
 	if err != nil {
 		return chatSettingsDTO{}, err
 	}
+	view.PollMediaMode, err = common.ConfiguredPollMedia(ctx, switches, settings.ChatID, stored)
+	if err != nil {
+		return chatSettingsDTO{}, err
+	}
+	view.Notify = switchViews(common.ScopeChat, chatNotifyKinds(), stored)
 	prefs := map[string]bool{}
-	for _, entry := range view.Notify {
+	for i, entry := range view.Notify {
+		if entry.Kind == string(common.ChatPollMedia) {
+			entry.On = view.PollMediaMode != "NONE"
+			view.Notify[i].On = entry.On
+		}
 		prefs[entry.Kind] = entry.On
 	}
 	view.NotifyPreset = common.NotificationPresetName(prefs)
@@ -305,18 +305,16 @@ func chatNotifyKinds() []string {
 	return out
 }
 
-// readSwitches renders a switchboard scope in the catalogue's own order, so
-// the switches never swap places between two views of the same screen.
-func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope common.NotifyScope, subject int64, kinds []string) ([]switchDTO, error) {
-	out := make([]switchDTO, 0, len(kinds))
-	stored := map[string]bool{}
-	if switches != nil {
-		found, err := switches.NotifySettings(ctx, scope, subject)
-		if err != nil {
-			return nil, err
-		}
-		stored = found
+func storedSwitches(ctx context.Context, switches common.NotifySwitchboard, scope common.NotifyScope, subject int64) (map[string]bool, error) {
+	if switches == nil {
+		return nil, nil
 	}
+	return switches.NotifySettings(ctx, scope, subject)
+}
+
+// Keep the catalogue order stable across refreshes.
+func switchViews(scope common.NotifyScope, kinds []string, stored map[string]bool) []switchDTO {
+	out := make([]switchDTO, 0, len(kinds))
 	for _, kind := range kinds {
 		on := stored[kind]
 		if scope == common.ScopeChat {
@@ -324,7 +322,7 @@ func readSwitches(ctx context.Context, switches common.NotifySwitchboard, scope 
 		}
 		out = append(out, switchDTO{Category: common.PreferenceCategory(scope, kind), Kind: kind, On: on})
 	}
-	return out, nil
+	return out
 }
 
 // personalPatch is the writable half of a person's own settings. Every

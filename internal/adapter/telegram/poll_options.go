@@ -28,21 +28,14 @@ func (g *PollGateway) pollPreferences(ctx context.Context, id common.ChatID) (ma
 	if !ok {
 		return nil, nil
 	}
-	prefs, err := switches.NotifySettings(ctx, common.ScopeChat, id.Value)
-	if prefs == nil && err == nil {
-		prefs = map[string]bool{}
-	}
-	return prefs, err
+	return switches.NotifySettings(ctx, common.ScopeChat, id.Value)
 }
 
 func (g *PollGateway) pollOptionsForMatch(ctx context.Context, poll prediction.Poll, payload map[string]any, match *competition.Match, event *competition.Event, prefs map[string]bool, stored *chat.Settings) error {
-	if prefs == nil {
-		return nil
-	}
 	if prefs[string(common.ChatHidePollResults)] {
 		payload["hide_results_until_closes"] = true
 	}
-	mode, err := configuredPollMedia(ctx, g.chats, poll.ChatID, prefs)
+	mode, err := common.ConfiguredPollMedia(ctx, g.chats, poll.ChatID, prefs)
 	if err != nil {
 		return err
 	}
@@ -56,7 +49,7 @@ func (g *PollGateway) pollOptionsForMatch(ctx context.Context, poll prediction.P
 			stored = &settings
 		}
 		zone, locale := stored.Timezone, stored.Locale
-		if g.Cards != nil && match != nil && event != nil {
+		if g.Cards != nil && match != nil && event != nil && match.ParticipantsKnown() {
 			scene := matchcard.MatchScene(*match, *event, chat.ZoneOrDefault(zone), locale.Language() == "en", g.Cards.logo(ctx, match.FirstTeam.ID.Value.String()), g.Cards.logo(ctx, match.SecondTeam.ID.Value.String()))
 			return g.Cards.attachScene(ctx, payload, scene, motion)
 		}
@@ -135,19 +128,4 @@ func (g *PollGateway) pollPresentation(ctx context.Context, id common.ChatID) (c
 		settings = *found
 	}
 	return settings, nil
-}
-
-func configuredPollMedia(ctx context.Context, source any, id common.ChatID, prefs map[string]bool) (string, error) {
-	if modes, ok := source.(interface {
-		PollMediaMode(context.Context, common.ChatID) (string, error)
-	}); ok {
-		return modes.PollMediaMode(ctx, id)
-	}
-	if !common.ChatNotificationEnabled(prefs, common.ChatPollMedia) {
-		return "NONE", nil
-	}
-	if prefs[string(common.ChatWidgetMotion)] && prefs[string(common.ChatPollMedia)] {
-		return "ANIMATION", nil
-	}
-	return "PHOTO", nil
 }

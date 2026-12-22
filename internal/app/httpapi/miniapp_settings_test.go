@@ -453,6 +453,37 @@ func (s *auxiliaryChatSettingsStub) PollPreviewMatch(context.Context, common.Cha
 	return nil, s.previewErr
 }
 
+func TestChatSettingsPollImageDefaultsAndOverrides(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		store common.NotifySwitchboard
+		want  string
+	}{
+		{"missing", nil, "PHOTO"},
+		{"no preference", &fakeSwitchboard{}, "PHOTO"},
+		{"result animation only", &fakeSwitchboard{set: map[string]bool{"widget_motion": true}}, "PHOTO"},
+		{"legacy disabled", &fakeSwitchboard{set: map[string]bool{"poll_media": false}}, "NONE"},
+		{"legacy animated", &fakeSwitchboard{set: map[string]bool{"poll_media": true, "widget_motion": true}}, "ANIMATION"},
+		{"explicit override", &auxiliaryChatSettingsStub{oddsSettingsStub: oddsSettingsStub{fakeSwitchboard: &fakeSwitchboard{set: map[string]bool{"poll_media": true}}}}, "NONE"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v, err := chatSettingsView(t.Context(), tt.store, chat.Settings{ChatID: common.ChatID{Value: -10}})
+			if err != nil || v.PollMediaMode != tt.want {
+				t.Fatalf("mode %q, err %v", v.PollMediaMode, err)
+			}
+			for _, entry := range v.Notify {
+				if entry.Kind == "poll_media" {
+					if entry.On != (tt.want != "NONE") {
+						t.Fatal("switch and mode disagree")
+					}
+					return
+				}
+			}
+			t.Fatal("missing poll media switch")
+		})
+	}
+}
+
 func TestChatSettingsViewPropagatesAuxiliaryReadErrors(t *testing.T) {
 	failure := errors.New("auxiliary settings read failed")
 	for _, tc := range []struct {
