@@ -20,7 +20,7 @@ func settlementChanged(previous *competition.Match, current competition.Match) b
 	if previous == nil || previous.Status != competition.MatchFinished || previous.Score == nil {
 		return true
 	}
-	return previous.Format.ExactPoints() != current.Format.ExactPoints() ||
+	return previous.Format != current.Format ||
 		settlementHash(*previous) != settlementHash(current) ||
 		!sameOptionalTime(previous.ActualStartedAt, current.ActualStartedAt) ||
 		teamBadge(previous.FirstTeam).TeamID != teamBadge(current.FirstTeam).TeamID ||

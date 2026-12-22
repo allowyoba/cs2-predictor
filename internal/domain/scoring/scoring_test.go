@@ -155,3 +155,32 @@ func TestCalculateWithMode(t *testing.T) {
 		})
 	}
 }
+
+func TestSeriesAwards(t *testing.T) {
+	for _, tc := range []struct {
+		kind  competition.SeriesKind
+		size  int
+		scale []int
+	}{
+		{competition.BestOf, 1, []int{2}},
+		{competition.FixedMaps, 2, []int{2}},
+		{competition.BestOf, 3, []int{3, 1}},
+		{competition.BestOf, 5, []int{5, 3, 1}},
+		{competition.BestOf, 7, []int{4, 1, 1, 1}},
+	} {
+		f := competition.SeriesFormat{Kind: tc.kind, Size: tc.size}
+		for _, a := range f.PossibleScores() {
+			for _, p := range f.PossibleScores() {
+				want := 0
+				if a.Outcome() == p.Outcome() {
+					d := min(a.First, a.Second) - min(p.First, p.Second)
+					want = tc.scale[max(d, -d)]
+				}
+				got, kind, ok := CalculateWithMode(p, a, f, competition.PointsSeries)
+				if got != want || ok != (want > 0) || (kind == AwardExactScore) != (p == a) {
+					t.Fatalf("%v predicted %v actual %v got %d %v %v want %d", f, p, a, got, kind, ok, want)
+				}
+			}
+		}
+	}
+}
