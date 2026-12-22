@@ -17,7 +17,7 @@ import (
 	"cs2predictor/internal/platform/matchcard"
 )
 
-func TestCardsAreOptInAndPreserveMultipartContext(t *testing.T) {
+func TestCardsDefaultToPhotoAndPreserveMultipartContext(t *testing.T) {
 	const caption = `<tg-emoji emoji-id="5001">🇫🇷</tg-emoji> <b>A &amp; B</b>`
 	var methods []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +56,7 @@ func TestCardsAreOptInAndPreserveMultipartContext(t *testing.T) {
 	payload := map[string]any{"chat_id": int64(-1), "text": caption, "message_thread_id": 7, "reply_parameters": map[string]any{"message_id": 13}, "reply_markup": InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("Open", "open")}}}}
 	for i := 0; i < 3; i++ {
 		if i > 0 {
-			_ = chats.SetNotifyEnabled(ctx, common.ScopeChat, -1, string(common.ChatVisualCards), true)
+			_ = chats.SetNotifyEnabled(ctx, common.ScopeChat, -1, string(common.ChatVisualCards), i == 2)
 		}
 		if i == 2 {
 			_ = chats.SetNotifyEnabled(ctx, common.ScopeChat, -1, string(common.ChatWidgetMotion), true)
@@ -65,7 +65,7 @@ func TestCardsAreOptInAndPreserveMultipartContext(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if strings.Join(methods, ",") != "sendMessage,sendPhoto,sendAnimation" {
+	if strings.Join(methods, ",") != "sendPhoto,sendMessage,sendAnimation" {
 		t.Fatal(methods)
 	}
 }
@@ -265,6 +265,74 @@ func TestMatchResultKeepsNativeLeaderboardWithPhotoAndAnimation(t *testing.T) {
 			}
 			if sent != 1 {
 				t.Fatalf("result split into %d messages", sent)
+			}
+		})
+	}
+}
+
+func TestAnimationRefusedUsesStillBeforeText(t *testing.T) {
+	for _, poll := range []bool{false, true} {
+		t.Run(fmt.Sprintf("poll=%t", poll), func(t *testing.T) {
+			var methods []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := r.ParseMultipartForm(10 << 20); err != nil {
+					t.Error("expected a file upload")
+					return
+				}
+				field := "photo"
+				if poll {
+					field = "poll_card"
+				}
+				if !poll && strings.HasSuffix(r.URL.Path, "sendAnimation") {
+					field = "animation"
+				}
+				f, _, err := r.FormFile(field)
+				if err != nil {
+					t.Error("missing attachment")
+					return
+				}
+				defer func() { _ = f.Close() }()
+				data, _ := io.ReadAll(f)
+				if len(data) < 4 {
+					t.Error("truncated media")
+					return
+				}
+				if string(data[:3]) == "GIF" {
+					methods = append(methods, "animation")
+					_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"CHAT_SEND_ANIMATIONS_FORBIDDEN"}`))
+					return
+				}
+				if string(data[1:4]) != "PNG" {
+					t.Error("expected PNG fallback")
+				}
+				if poll && (!strings.Contains(r.FormValue("media"), "photo") || r.FormValue("_still_scene") != "") {
+					t.Error("incorrect fallback media")
+				}
+				methods = append(methods, "photo")
+				_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
+			}))
+			defer server.Close()
+			h, chats := newTestHandler(t, server)
+			cards := &CardManager{Client: h.Client, Switches: chats, Log: slog.Default()}
+			ctx := context.Background()
+			id := common.ChatID{Value: -1}
+			if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, id.Value, string(common.ChatWidgetMotion), true); err != nil {
+				t.Fatal(err)
+			}
+			scene := matchcard.Scene{Kind: "finalists", Entries: []matchcard.Entry{{Name: "選手"}}}
+			payload := map[string]any{"chat_id": id.Value}
+			var err error
+			if poll {
+				if err := cards.attachScene(ctx, payload, scene, true); err != nil {
+					t.Fatal(err)
+				}
+				_, err = callPoll(ctx, h.Client, payload)
+			} else {
+				payload["text"] = "Body"
+				_, err = h.Client.Call(withCard(ctx, cards, id, scene), "sendMessage", payload)
+			}
+			if err != nil || strings.Join(methods, ",") != "animation,photo" {
+				t.Fatal("expected one successful static fallback")
 			}
 		})
 	}

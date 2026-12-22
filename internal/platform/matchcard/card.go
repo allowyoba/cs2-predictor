@@ -37,7 +37,12 @@ func RenderWithLogos(event, first, second, format string, firstLogo, secondLogo 
 	return media.Data, err
 }
 func newFace(parsed *opentype.Font, size float64) (font.Face, error) {
-	return opentype.NewFace(parsed, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull})
+	options := opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull}
+	primary, err := opentype.NewFace(parsed, &options)
+	if err != nil {
+		return nil, err
+	}
+	return &labelFace{Face: primary, primary: parsed, options: options}, nil
 }
 func (p painter) text(value string, x, y, width int, size float64) error {
 	return p.ink(value, x, y, width, size, foreground)
@@ -48,7 +53,12 @@ func (p painter) ink(value string, x, y, width int, size float64, ink color.Colo
 		return err
 	}
 	defer func() { _ = face.Close() }()
-	value = fitLine(face, strings.Join(strings.Fields(value), " "), width)
+	original := value
+	value = readableLabel(face, value)
+	if value == "" && strings.TrimSpace(original) != "" {
+		value = "—"
+	}
+	value = fitLine(face, value, width)
 	x -= font.MeasureString(face, value).Ceil() / 2
 	d := font.Drawer{Dst: p.image, Src: image.NewUniform(ink), Face: face, Dot: fixed.P(x, y)}
 	d.DrawString(value)
@@ -81,7 +91,7 @@ func fitLine(face font.Face, text string, width int) string {
 	return text
 }
 func nameLines(face font.Face, name string, width int) []string {
-	words := strings.Fields(name)
+	words := strings.Fields(readableLabel(face, name))
 	if len(words) == 0 {
 		return []string{"TBD"}
 	}

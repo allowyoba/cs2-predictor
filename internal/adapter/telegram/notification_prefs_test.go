@@ -139,7 +139,7 @@ func TestChatNotifications_DefaultsAndToggleIndependently(t *testing.T) {
 	for _, kind := range common.ChatNotificationKinds {
 		label := allButtonLabels(*calls)["settings:notify:"+string(kind)]
 		prefix := "❌ "
-		if kind == common.ChatPlayerYear {
+		if kind == common.ChatPlayerYear || kind == common.ChatPollMedia || kind == common.ChatVisualCards {
 			prefix = "✅ "
 		}
 		if !strings.HasPrefix(label, prefix) {

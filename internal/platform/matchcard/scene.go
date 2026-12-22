@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/soniakeys/quant"
 	"github.com/soniakeys/quant/median"
@@ -117,7 +118,7 @@ func (r *Renderer) Render(ctx context.Context, s Scene, motion bool) (Media, err
 		}
 		var media Media
 		if motion && r.Store != nil && (s.Kind == "match" || s.Kind == "result") {
-			media, err = r.Store.LoadOrRender(ctx, fmt.Sprintf("v1:%x", key), render)
+			media, err = r.Store.LoadOrRender(ctx, fmt.Sprintf("v2:%x", key), render)
 		} else {
 			media, err = render()
 		}
@@ -407,7 +408,15 @@ func paintAward(p painter, mask *image.Alpha, s Scene) error {
 	return p.ink(s.Detail, 500, 776, 888, 32, muted)
 }
 func initials(s string) string {
-	r := []rune(strings.Join(strings.Fields(s), ""))
+	r := []rune(strings.Map(func(c rune) rune {
+		if unicode.IsLetter(c) || unicode.IsDigit(c) {
+			return c
+		}
+		return -1
+	}, s))
+	if len(r) == 0 {
+		return "—"
+	}
 	return strings.ToUpper(string(r[:min(2, len(r))]))
 }
 func (p painter) rule(y int) {

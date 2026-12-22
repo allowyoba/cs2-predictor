@@ -26,14 +26,15 @@ func TestNotificationPresetsPreservePollOptions(t *testing.T) {
 	}
 }
 
-func TestPresetsNeverEnablePresentationExperiments(t *testing.T) {
+func TestPresetsLeavePresentationChoicesAlone(t *testing.T) {
 	for _, name := range []string{"minimal", "basic", "all"} {
 		for _, kind := range []ChatNotificationKind{ChatAIParticipant, ChatVisualCards, ChatWidgets, ChatWidgetMotion, ChatPollMedia} {
 			if _, exists := NotificationPreset(name)[string(kind)]; exists {
 				t.Fatalf("preset %s overwrites %s", name, kind)
 			}
-			if ChatNotificationEnabled(nil, kind) {
-				t.Fatalf("%s defaults on", kind)
+			want := kind == ChatVisualCards || kind == ChatPollMedia
+			if ChatNotificationEnabled(nil, kind) != want || ChatNotificationEnabled(map[string]bool{string(kind): false}, kind) {
+				t.Fatalf("unexpected default or ignored opt-out for %s", kind)
 			}
 		}
 	}

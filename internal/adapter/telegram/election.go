@@ -11,7 +11,6 @@ import (
 	"cs2predictor/internal/domain/election"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
-	"cs2predictor/internal/platform/matchcard"
 	"cs2predictor/internal/platform/widget"
 )
 
@@ -65,6 +64,9 @@ func (g *ElectionGateway) OpenElection(ctx context.Context, settings chat.Settin
 	raw, err := callPoll(ctx, g.Client, payload)
 	if err != nil {
 		return "", 0, err
+	}
+	if g.Cards != nil {
+		g.Cards.rememberMedia(ctx, stringValue(payload["_media_key"]), stringValue(payload["_media_kind"]), raw)
 	}
 	var msg struct {
 		MessageID int64        `json:"message_id"`
@@ -171,33 +173,15 @@ func (g *ElectionGateway) electionMedia(ctx context.Context, b election.Ballot, 
 	if g.Cards == nil || g.Cards.Switches == nil {
 		return nil
 	}
-	on, err := g.Cards.Switches.NotifyEnabled(ctx, common.ScopeChat, b.ChatID, string(common.ChatPollMedia))
-	if err != nil || !on {
-		return err
-	}
-	motion, err := g.Cards.Switches.NotifyEnabled(ctx, common.ScopeChat, b.ChatID, string(common.ChatWidgetMotion))
+	id := common.ChatID{Value: b.ChatID}
+	prefs, err := g.Cards.Switches.NotifySettings(ctx, common.ScopeChat, b.ChatID)
 	if err != nil {
 		return err
 	}
-	if modes, ok := g.Cards.Switches.(interface {
-		PollMediaMode(context.Context, common.ChatID) (string, error)
-	}); ok {
-		mode, err := modes.PollMediaMode(ctx, common.ChatID{Value: b.ChatID})
-		if err != nil {
-			return err
-		}
-		motion = mode == "ANIMATION"
+	mode, err := configuredPollMedia(ctx, g.Cards.Switches, id, prefs)
+	if err != nil || mode == "NONE" {
+		return err
 	}
-	locale := resolveLocale(ctx, g.Chats, common.ChatID{Value: b.ChatID})
-	media, err := matchcard.DefaultRenderer.Render(ctx, electionCard(b, locale), motion)
-	if err != nil {
-		return nil
-	}
-	kind := "photo"
-	if media.MIME == "image/gif" {
-		kind = "animation"
-	}
-	payload["media"] = map[string]any{"type": kind, "media": "attach://election_card"}
-	payload["election_card"] = inputFile{Name: media.Filename, Data: media.Data}
-	return nil
+	locale := resolveLocale(ctx, g.Chats, id)
+	return g.Cards.attachScene(ctx, payload, electionCard(b, locale), mode == "ANIMATION")
 }
