@@ -26,6 +26,7 @@ type PlayoffBoard struct {
 	Events   []PlayoffEvent
 	Selected common.EventID
 	Matches  []PlayoffMatch
+	Final    *FinalPrediction
 }
 
 type PlayoffReader interface {
