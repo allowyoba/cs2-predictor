@@ -35,6 +35,13 @@ groups:
           severity: warning
         annotations:
           summary: Undelivered message is older than 15 minutes
+      - alert: PredictorSurveyOverdue
+        expr: bot_database_state{state="survey_overdue"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Settings survey results missing after the closing deadline
       - alert: PredictorSettlementBacklog
         expr: bot_database_state{state="settlement_oldest_age_seconds"} > 900 and on(job, instance) bot_database_sampler_up == 1
         for: 5m

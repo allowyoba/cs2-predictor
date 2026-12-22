@@ -28,10 +28,11 @@ func (o *Outbox) CompleteSettingsSurvey(ctx context.Context, pollID string, coun
 	return RunInTx(ctx, o.pool, func(txCtx context.Context) error {
 		var payload string
 		err := executor(txCtx, o.pool).QueryRow(txCtx,
-			`UPDATE settings_survey_poll SET completed_at=now()
+			`UPDATE settings_survey_poll SET completed_at=now(),
+                payload=payload || jsonb_build_object('counts',$2::jsonb)
 			 WHERE poll_id=$1 AND completed_at IS NULL
 			   AND jsonb_array_length(payload->'options')=jsonb_array_length($2::jsonb)
-			 RETURNING (payload || jsonb_build_object('chatId',chat_id,'counts',$2::jsonb))::text`,
+			 RETURNING (payload || jsonb_build_object('chatId',chat_id))::text`,
 			pollID, string(encoded)).Scan(&payload)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
