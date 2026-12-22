@@ -5780,14 +5780,14 @@ func TestPollReminderDeadlineUsesCurrentVoteAndSchedule(t *testing.T) {
 	pollID := common.NewPollID()
 	userID := common.UserID{Value: 98765}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO telegram_chat(id,locale,timezone,title) VALUES(-1999,'EN','UTC','Reminder');
+		INSERT INTO telegram_chat(id,locale,timezone,title) VALUES(-1001234567890,'EN','UTC','Reminder');
 		INSERT INTO telegram_user(id,display_name) VALUES(98765,'Reminder voter')
 	`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,status,closes_at,reminded_at)
-		VALUES($1,-1999,$2,'reminder-fixture','OPEN',$3,$4)
+		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,status,closes_at,reminded_at,telegram_message_id,topic_id)
+		VALUES($1,-1001234567890,$2,'reminder-fixture','OPEN',$3,$4,42,17)
 	`, pollID.Value, match.ID.Value, deadline, now); err != nil {
 		t.Fatal(err)
 	}
@@ -5797,7 +5797,14 @@ func TestPollReminderDeadlineUsesCurrentVoteAndSchedule(t *testing.T) {
 	}
 	assertDeadline := func(at, claimedAt, want time.Time) {
 		t.Helper()
-		got, err := repo.PollReminderDeadline(ctx, pollID, userID, at, at.Add(repo.ReminderLead), claimedAt)
+		got, link, err := repo.PollReminderDeadline(ctx, pollID, userID, at, at.Add(repo.ReminderLead), claimedAt)
+		expected := "https://t.me/c/1234567890/17/42"
+		if want.IsZero() {
+			expected = ""
+		}
+		if link != expected {
+			t.Fatalf("link %q want %q", link, expected)
+		}
 		if err != nil || !got.Equal(want) {
 			t.Fatalf("deadline = %v, want %v (error: %v)", got, want, err)
 		}
