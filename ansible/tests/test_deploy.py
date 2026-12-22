@@ -192,6 +192,17 @@ esac
         self.assertEqual((self.app / ".env").read_text(), self.new_env_file)
         self.assertEqual((self.app / ".env").stat().st_mode & 0o777, 0o600)
 
+    def test_same_release_preserves_previous_distinct_rollback_image(self):
+        record = self.app / "deployment.json"
+        record.write_text(json.dumps({"tag": "v1.0.0", "image": self.previous_image}))
+        for _ in range(2):
+            result = self.run_deploy()
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertFalse(self.lock.exists())
+            release = json.loads(record.read_text())
+            self.assertEqual(release["image"], self.new_image)
+            self.assertEqual(release["rollback_image"], self.previous_image)
+
     def test_env_file_is_created_from_scratch_on_a_first_install(self):
         for key in ("OPENROUTER_API_KEY", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED"):
             self.env.pop(key, None)

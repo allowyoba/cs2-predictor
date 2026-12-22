@@ -86,6 +86,13 @@
         - application_deploy_previous_raw is succeeded
         - (application_deploy_previous_raw.content | b64decode | from_json).image is defined
 
+    - name: Keep the last distinct release available for rollback
+      ansible.builtin.set_fact:
+        application_deploy_rollback_image: >-
+          {{ application_deploy_previous_image if application_deploy_previous_image != app_image
+             else (application_deploy_previous_raw.content | b64decode | from_json).rollback_image | default('') }}
+      when: application_deploy_previous_image is defined
+
     - name: Back up the current application configuration
       ansible.builtin.include_role:
         name: configuration_backup
@@ -245,6 +252,7 @@
             owner: "{{ app_user }}"
             group: "{{ app_user }}"
             mode: '0640'
+          register: application_deploy_recorded
       rescue:
         # Compose uses the cached rollback image when present. Its fallback
         # pull reuses the registry credentials from this block.
@@ -316,6 +324,21 @@
       ansible.builtin.fail:
         msg: "Deployment failed. Configuration backup: {{ backup_directory.path | default('not completed') }}. Inspect service state before restoring; database migrations are not rolled back."
   always:
+    - name: Retain the active and rollback bot images
+      when: >-
+        (application_deploy_recorded is defined and application_deploy_recorded is succeeded)
+        or application_deploy_rolled_back | default(false)
+      block:
+        - name: Drop unused bot digests after confirming the active container
+          ansible.builtin.script:
+            cmd: "retain_bot_images.py {{ (app_dir ~ '/deployment.json') | quote }}"
+            executable: python3
+          register: application_deploy_cleanup
+          changed_when: application_deploy_cleanup.stdout | default('') | trim is match('^removed=[1-9][0-9]*$')
+      rescue:
+        - name: Report an incomplete cache cleanup without reverting a healthy release
+          ansible.builtin.debug:
+            msg: Bot image cleanup incomplete. Verify local images and free disk space.
     - name: Release host deployment lock
       ansible.builtin.file:
         path: "{{ deploy_lock }}"
