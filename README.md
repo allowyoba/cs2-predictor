@@ -139,7 +139,10 @@ The group management home offers tournaments and team/player follows as separate
 The personal cabinet puts app analytics near the bottom; Mini App support is a separate expandable item at the bottom of Profile.
 Private command hints contain personal shortcuts; operator tools stay in the role-gated system panel.
 Group members see `/menu`, `/stats`, and `/help`; Telegram admins also see `/schedule`, `/topic`, `/moderator` and `/survey_result`.
-Other group management actions are available through the menu; startup replaces scoped hints and removes legacy default hints.
+Other group management actions are available through the menu. The bot verifies its
+identity before serving requests and refreshes scoped hints in the background. It
+also removes legacy default hints. A transient identity lookup failure gets up to
+three retries within 35 seconds. Message sends keep their own delivery policy.
 `/settings` opens personal preferences, while `/stats` opens results by period.
 
 Group notification settings offer **Pin polls until the match result**, off by default.
