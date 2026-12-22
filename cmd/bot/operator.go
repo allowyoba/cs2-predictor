@@ -44,7 +44,7 @@ func runPlayoffArchive(ctx context.Context, dsn string, cfg app.Config, args []s
 }
 
 func isOddsResearchCommand(command string) bool {
-	return command == "audit-internal-odds" || command == "export-odds-training"
+	return command == "audit-internal-odds" || command == "audit-prematch-features" || command == "export-odds-training"
 }
 
 func runOddsResearchCommand(ctx context.Context, dsn string, poolSize int, args []string) error {
@@ -53,7 +53,7 @@ func runOddsResearchCommand(ctx context.Context, dsn string, poolSize int, args 
 		return fmt.Errorf("connect database for odds research: %w", err)
 	}
 	defer pool.Close()
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
 	if err != nil {
 		return fmt.Errorf("start read-only odds research: %w", err)
 	}
@@ -112,9 +112,17 @@ func auditInternalOdds(ctx context.Context, odds *pg.OddsRepository, command str
 	if !until.After(from) || until.Sub(from) > 366*24*time.Hour || until.After(time.Now()) {
 		return fmt.Errorf("evaluation period must be historical and span at most 366 days")
 	}
-	history, err := odds.OddsModelHistory(ctx, game, oddsmodel.TrainingStart(oddsmodel.TrainingCutoff(from.Add(-oddsmodel.PrematchHorizon))), until, true)
+	start := oddsmodel.TrainingStart(oddsmodel.TrainingCutoff(from.Add(-oddsmodel.PrematchHorizon)))
+	history, err := odds.OddsModelHistory(ctx, game, start, until, command != "audit-prematch-features")
 	if err != nil {
 		return err
+	}
+	if command == "audit-prematch-features" {
+		evidence, err := odds.PrematchEvidence(ctx, game, start, until)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(oddsmodel.AuditFeatures(history, from, game, evidence))
 	}
 	if command == "export-odds-training" {
 		return oddsmodel.ExportTraining(os.Stdout, history, from)

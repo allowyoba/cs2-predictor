@@ -18,6 +18,11 @@ func (r *CompetitionRepository) saveMatchDetails(ctx context.Context, m competit
 	if err := queueMatchStreams(batch, m); err != nil {
 		return false, err
 	}
+	if m.TournamentVenue != "" && m.Status == competition.MatchNotStarted && m.ScheduledAt != nil && m.ActualStartedAt == nil {
+		batch.Queue(`INSERT INTO prematch_venue(match_id,stage_id,venue)
+ SELECT id,stage_id,$2 FROM esport_match WHERE id=$1 AND stage_id IS NOT NULL AND scheduled_at>clock_timestamp()
+ AND $2::text IN ('online','offline','online/offline') ON CONFLICT DO NOTHING`, m.ID.Value, m.TournamentVenue)
+	}
 	var teamsChanged bool
 	queueMatchTeams(batch, m, func(tag pgconn.CommandTag) error {
 		teamsChanged = teamsChanged || tag.RowsAffected() > 0
