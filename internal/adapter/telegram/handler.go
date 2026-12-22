@@ -67,6 +67,8 @@ type AdminMetrics interface {
 // UpdateHandler dispatches Telegram updates: commands, callback queries,
 // and poll answers.
 type UpdateHandler struct {
+	Schedules          common.TopicScheduleStore
+	ScheduleLock       common.ClusterLock
 	Cards              *CardManager
 	Widgets            *WidgetManager
 	MembershipObserver interface {
@@ -581,6 +583,8 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 			} else {
 				cmdErr = h.changeTimezone(ctx, msg, settings, strings.TrimSpace(strings.TrimPrefix(text, "/timezone ")))
 			}
+		case h.scheduleCommand(text):
+			cmdErr = h.manageSchedule(ctx, msg, settings, text)
 		case h.surveyRecoveryCommand(text):
 			cmdErr = h.recoverSurvey(ctx, msg, settings)
 		case text == "/topic", text == "/topic here":
@@ -636,25 +640,47 @@ func parseAdminDeepLink(text string) (common.ChatID, bool) {
 const statsDeepLinkPrefix = "stats_"
 
 func parseStatsDeepLink(text string) (common.ChatID, bool) {
+	return parseGroupLink(text, statsDeepLinkPrefix)
+}
+
+func parseGroupLink(text, prefix string) (common.ChatID, bool) {
 	payload := strings.TrimSpace(strings.TrimPrefix(text, "/start "))
-	if !strings.HasPrefix(payload, statsDeepLinkPrefix) {
+	if !strings.HasPrefix(payload, prefix) {
 		return common.ChatID{}, false
 	}
-	id, err := strconv.ParseInt(strings.TrimPrefix(payload, statsDeepLinkPrefix), 36, 64)
-	if err != nil {
+	id, err := strconv.ParseInt(strings.TrimPrefix(payload, prefix), 36, 64)
+	if err != nil || id >= 0 {
 		return common.ChatID{}, false
 	}
 	return common.ChatID{Value: id}, true
 }
 
-func (h *UpdateHandler) openGroupStatsInDM(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, chatID common.ChatID) error {
+func (h *UpdateHandler) readableGroup(ctx context.Context, chatID common.ChatID, userID common.UserID) (*chat.Settings, error) {
+	if chatID.Value >= 0 || userID.Value <= 0 {
+		return nil, nil
+	}
 	settings, err := h.Chats.Find(ctx, chatID)
+	if err != nil || settings == nil || !settings.Active {
+		return nil, err
+	}
+	if err = guardGroupMember(h, ctx, chatID, userID); err != nil {
+		if errors.Is(err, chat.ErrAccessDenied) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return settings, nil
+}
+
+func (h *UpdateHandler) openGroupStatsInDM(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, chatID common.ChatID) error {
+	settings, err := h.readableGroup(ctx, chatID, userID)
 	if err != nil {
 		return err
 	}
 	if settings == nil {
 		return h.privateStatsMenu(ctx, target, userID, locale)
 	}
+	settings.Locale = locale
 	return h.statsMenu(withCallbackScope(ctx, chatScope(chatID)), target, *settings)
 }
 
@@ -694,21 +720,11 @@ func parsePersonalStatsDeepLink(text string) (common.ChatID, common.EventID, boo
 // was removed from it since); that's not an error, it just falls back to
 // the personal dashboard rather than showing a broken screen.
 func (h *UpdateHandler) openPersonalEventStats(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, chatID common.ChatID, eventID common.EventID) error {
-	settings, err := h.Chats.Find(ctx, chatID)
+	settings, err := h.readableGroup(ctx, chatID, userID)
 	if err != nil {
 		return err
 	}
 	if settings == nil {
-		return h.privateStatsMenu(ctx, target, userID, locale)
-	}
-	if h.Authorization == nil {
-		return h.privateStatsMenu(ctx, target, userID, locale)
-	}
-	member, err := h.Authorization.IsMember(ctx, chatID, userID)
-	if err != nil {
-		return err
-	}
-	if !member {
 		return h.privateStatsMenu(ctx, target, userID, locale)
 	}
 	settings.Locale = locale

@@ -497,18 +497,16 @@ func (h *UpdateHandler) targetManagedChat(ctx context.Context, userID common.Use
 	if scope.chatID == nil {
 		return h.currentManagedChat(ctx, userID)
 	}
-	settings, err := h.Chats.Find(ctx, *scope.chatID)
-	if err != nil {
+	p := surfaceFrom(ctx)
+	if p != nil && p.menu != nil && p.managedChat != nil && *p.managedChat != *scope.chatID {
+		return chat.Settings{}, false, chat.ErrAccessDenied
+	}
+	settings, err := h.readableGroup(ctx, *scope.chatID, userID)
+	if err != nil || settings == nil {
 		return chat.Settings{}, false, err
 	}
-	if p := surfaceFrom(ctx); p != nil && p.menu != nil {
-		if settings == nil {
-			return chat.Settings{}, false, chat.ErrAccessDenied
-		}
+	if p != nil && p.menu != nil {
 		return *settings, true, nil
-	}
-	if settings == nil {
-		return h.currentManagedChat(ctx, userID)
 	}
 	if err := h.Chats.SetDMSession(ctx, userID, *scope.chatID); err != nil {
 		loggerFrom(ctx, h.Log).Warn("dm session refresh failed", "userId", userID.Value, "chatId", scope.chatID.Value, "error", err)
@@ -547,7 +545,7 @@ func (h *UpdateHandler) currentManagedChat(ctx context.Context, userID common.Us
 	if err != nil {
 		return chat.Settings{}, false, err
 	}
-	if settings == nil {
+	if settings == nil || !settings.Active {
 		return chat.Settings{}, false, nil
 	}
 	return *settings, true, nil

@@ -28,6 +28,17 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 		if targetChatID, ok := parseAdminDeepLink(text); ok {
 			return h.openManagedChat(ctx, sendTarget(chatID, nil), userID, locale, targetChatID)
 		}
+		if group, ok := parseGroupLink(text, "player_"); ok {
+			target := sendTarget(chatID, nil)
+			settings, err := h.readableGroup(ctx, group, userID)
+			if err != nil {
+				return err
+			}
+			if settings == nil {
+				return h.privateStatsMenu(ctx, target, userID, locale)
+			}
+			return h.renderPrivateChatStats(ctx, target, userID, group, locale, 0)
+		}
 		if statsChatID, ok := parseStatsDeepLink(text); ok {
 			return h.openGroupStatsInDM(ctx, sendTarget(chatID, nil), userID, locale, statsChatID)
 		}

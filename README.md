@@ -138,7 +138,7 @@ Builds with Docker and a handful of shell scripts. Getting it onto a server is A
 The group management home offers tournaments and team/player follows as separate destinations.
 The personal cabinet puts app analytics near the bottom; Mini App support is a separate expandable item at the bottom of Profile.
 Private command hints contain personal shortcuts; operator tools stay in the role-gated system panel.
-Group members see `/menu`, `/stats`, and `/help`; Telegram admins additionally see `/topic` and `/moderator`.
+Group members see `/menu`, `/stats`, and `/help`; Telegram admins also see `/schedule`, `/topic`, `/moderator` and `/survey_result`.
 Other group management actions are available through the menu; startup replaces scoped hints and removes legacy default hints.
 `/settings` opens personal preferences, while `/stats` opens results by period.
 
@@ -338,6 +338,7 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | Group | `/events Cologne` (`top`/`all` variants) | Search + subscribe; `Tournaments → Add → Search by name` does the same via ForceReply. Already-subscribed events are filtered out. |
 | Group | `/stats` | Latest month/year with data, all-time, per-tournament, a period picker for older data |
 | Group | `/timezone Europe/Moscow` | Sets the chat's timezone (managers only) — or `Settings → Messages → Timezone` for 8 common zones one tap away |
+| Group | `/schedule` · `/schedule off` | Managers start or stop one shared list of up to six open polls in this topic. Members can refresh it. The bot edits only the original post and respects card preferences. Personal statistics and administration open in private after a fresh access check. |
 | Group | `/topic here` | Binds the current Topic as the chat's default (managers only) |
 | Group panel in DM | `Settings → Access → Moderators` | Lists moderators; `/moderator add`/`remove` (reply to their message) appoints/removes, removal now asks to confirm |
 | DM | `/start`, `/menu` | Opens your personal dashboard or the administration hub, depending on your role |
