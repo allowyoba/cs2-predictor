@@ -298,6 +298,33 @@ The fresh subset includes only quotes observed from T−60 through T−15
 minutes. The full matched subset also includes earlier quotes.
 
 
+### Prematch feature audit
+
+Run `bot audit-prematch-features 2026-12-01 2026-12-22 CS2` on the deployed
+schema. The CLI uses one read-only repeatable-read transaction. The end date
+is exclusive in UTC. The report contains only aggregate counts, distinct
+match dates and losses. It never publishes forecasts or calls providers.
+Use `DOTA2` to select that game. The eligibility rules and hourly training
+cutoff match `audit-internal-odds`. Each experiment compares its own paired
+subset. An absent score means there were no usable pairs.
+
+The candidate keeps 80% of the usual map probability and adds 20% of a
+single test signal. These are fixed exploratory weights. No parameters are
+fitted to the evaluation window. Look for improvements in **both** losses
+on independent dates before considering any production change.
+
+| Signal | Evidence available before T−15 | Incremental provider cost |
+| --- | --- | --- |
+| Opponent rankings | For each side, take the geometric mean of the published world ranks of opponents in the previous 90 days. The earlier match result must be known by the training cutoff. Each rank must already have been observed before that earlier match's T−15 and published at most 30 days earlier. With mean ranks A and B the first team's signal is B / (A + B). Valve, HLTV and OpenDota are evaluated separately. | No extra requests. The bot stores numeric changes and withdrawals from the ranking cache. Older, dated ranks from the saved AI context use the forecast recording time. |
+| Tournament venue | Use the same model trained on matches of the same type with ten maps per side. The [match feed](https://developers.pandascore.co/reference/get_csgo_matches-1) supplies `tournament.type`. Store the first observation per match, stage and type. Exclude mixed tournaments, conflicting observations, missing types and changes of stage. | No extra requests. The observation shares the existing database batch. |
+| Confirmed substitutions | Expected rosters and [tournament participants](https://developers.pandascore.co/reference/get_tournaments_tournamentidorslug_rosters) cannot verify a replacement in a particular match. No timestamped confirmation is stored. | No extra requests. A verified feed would be needed. |
+| Player form | Team form and a current roster do not establish which players were starting at kickoff. [Player statistics](https://developers.pandascore.co/reference/get_csgo_players_playeridorslug_stats-1) require the Historical tier according to the [plan reference](https://developers.pandascore.co/docs/plan-reference). | No paid calls made. One player lookup per uncached player would still require dated lineups. |
+| Map veto | The match schema limits `map_picks` to Valorant. Completed CS2 maps cannot establish the prior veto. | No extra requests. A timestamped CS2 feed would be needed. |
+
+The `unrecorded` list marks sources without a confirmed pre-match record.
+Their effects cannot be measured. Unverified supplier prices are omitted.
+The test signals do not enter Telegram, Mini App odds or AI requests.
+
 ### Historical baseline and CatBoost comparison, November 2026
 
 The read-only audit through November 24 UTC covered 669 finished CS2 matches.
