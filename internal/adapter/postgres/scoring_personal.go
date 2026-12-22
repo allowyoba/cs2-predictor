@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
+
 	"github.com/jackc/pgx/v5"
 
 	"cs2predictor/internal/domain/competition"
@@ -353,6 +355,10 @@ func (r *ScoringRepository) ScopedUserBets(ctx context.Context, userID common.Us
 const userBetPageKey = `COALESCE(m.actual_started_at,m.scheduled_at,m.created_at), m.id, ` + userBetFirstScore + `, ` + userBetSecondScore
 
 func (r *ScoringRepository) UserBetsPage(ctx context.Context, userID common.UserID, chatID *common.ChatID, game competition.GameCode, result string, limit int, after *scoring.UserBetCursor) ([]scoring.UserBet, *scoring.UserBetCursor, error) {
+	return r.UserBetsDayPage(ctx, userID, chatID, game, result, limit, after, time.Time{})
+}
+
+func (r *ScoringRepository) UserBetsDayPage(ctx context.Context, userID common.UserID, chatID *common.ChatID, game competition.GameCode, result string, limit int, after *scoring.UserBetCursor, day time.Time) ([]scoring.UserBet, *scoring.UserBetCursor, error) {
 	if limit <= 0 {
 		return nil, nil, nil
 	}
@@ -372,6 +378,20 @@ func (r *ScoringRepository) UserBetsPage(ctx context.Context, userID common.User
 	if after != nil {
 		query += ` AND (` + userBetPageKey + `) < ($6,$7,$8,$9)`
 		args = append(args, after.PlayedAt, after.MatchID.Value, after.PredictedScore.First, after.PredictedScore.Second)
+	}
+	if !day.IsZero() {
+		zone, err := r.progressZone(ctx, chatID, userID)
+		if err != nil {
+			return nil, nil, err
+		}
+		y, m, d := day.Date()
+		start := time.Date(y, m, d, 0, 0, 0, 0, zone)
+		query += fmt.Sprintf(` AND COALESCE(m.actual_started_at,m.scheduled_at,p.closes_at)>=$%d
+ AND COALESCE(m.actual_started_at,m.scheduled_at,p.closes_at)<$%d
+ AND p.status='CLOSED' AND p.telegram_poll_id IS NOT NULL AND `+matchingPollSides+`
+ AND EXISTS(SELECT 1 FROM match_settlement ms WHERE ms.poll_id=p.id)
+ AND EXISTS(SELECT 1 FROM telegram_chat c WHERE c.id=p.chat_id AND c.active)`, len(args)+1, len(args)+2)
+		args = append(args, start, start.AddDate(0, 0, 1))
 	}
 	query += `) ranked WHERE page_rank <= $3
 	)

@@ -136,7 +136,7 @@ func TestBuildRankSeries_RanksBySharedMatchStepsNotIndividualVotes(t *testing.T)
 func TestBuildRankSeries_TiedTotalsShareARank(t *testing.T) {
 	at := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	points := []scoring.ProgressionPoint{
-		{UserID: common.UserID{Value: 1}, DisplayName: "Alex", PlayedAt: at, Points: 3},
+		{UserID: common.UserID{Value: 1}, DisplayName: "Alex", PlayedAt: at, Points: 3, Exact: true},
 		{UserID: common.UserID{Value: 2}, DisplayName: "Sam", PlayedAt: at, Points: 3},
 	}
 	_, byUser := buildRankSeries(points, nil)
@@ -144,6 +144,13 @@ func TestBuildRankSeries_TiedTotalsShareARank(t *testing.T) {
 		if s.xys[0].Y != -1 {
 			t.Fatalf("user %v ranked %v, want both tied at 1st (-1)", uid, s.xys[0].Y)
 		}
+	}
+	for i := range points {
+		points[i].ExactTiebreak = true
+	}
+	_, byUser = buildRankSeries(points, nil)
+	if byUser[points[0].UserID].final != -1 || byUser[points[1].UserID].final != -2 {
+		t.Fatal("configured exact tie rule ignored")
 	}
 }
 

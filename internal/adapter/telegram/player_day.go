@@ -123,6 +123,9 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 	if row := h.competitionsRow(locale, view.group.ChatID); len(row) > 0 {
 		rows = append(rows, row)
 	}
+	if _, ok := h.Scoring.(scoring.PlayerProgressReader); ok {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("records.title", locale), seasonRoute("records", view.group.ChatID, 0))})
+	}
 	if row := h.miniAppRow(ctx, user, locale); row != nil {
 		rows = append(rows, row)
 	}

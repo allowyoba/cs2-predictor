@@ -842,26 +842,18 @@
 
   // --- the shape of a record -------------------------------------------
   //
-  // Three views of the same settled predictions, each answering something
-  // a single percentage can't.
-  //
-  // All three are built from the history feed the app already loads: no
-  // extra request, and nothing here can disagree with the list below it
-  // because it is the same list.
-
   /** ROLLING_WINDOWS are the sizes the chart offers. */
   const ROLLING_WINDOWS = [20, 50, 100];
   let rollingWindow = 20;
 
   /**
-   * renderForm builds the rolling accuracy, streaks and calendar from settled
+   * renderForm builds the rolling accuracy and streaks from settled
    * predictions. Reverse the newest-first feed so the charts read chronologically.
    */
   function renderForm(entries) {
     const ordered = [...entries].reverse();
     renderRolling(ordered);
     renderStreakTimeline(ordered);
-    renderCalendar(ordered);
     renderTournaments(entries);
   }
 
@@ -983,11 +975,7 @@
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', t('ui.rolling_accuracy_now_on_average', series[series.length - 1], overall));
 
-    const node = (name, attrs) => {
-      const n = document.createElementNS('http://www.w3.org/2000/svg', name);
-      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-      return n;
-    };
+    const node = svgNode;
 
     // The average first, so the line is read against it rather than over it.
     svg.append(node('line', { x1: pad, x2: width - pad, y1: y(overall), y2: y(overall), class: 'rolling-avg' }));
@@ -1029,60 +1017,167 @@
 
   const STREAK_TIMELINE_LENGTH = 30;
 
-  /**
-   * renderCalendar colours each day by how the day went rather than by how
-   * much was predicted: a busy bad day and a busy good one are the same
-   * square on a contribution graph, and opposite things here.
-   */
-  function renderCalendar(ordered) {
-    const root = document.querySelector('#calendar');
-    const summary = document.querySelector('#calendarSummary');
-    if (!root) return;
-    const byDay = new Map();
-    for (const entry of ordered) {
-      const day = new Date(entry.played_at);
-      if (Number.isNaN(day.getTime())) continue;
-      const key = day.toISOString().slice(0, 10);
-      const cell = byDay.get(key) || { total: 0, correct: 0 };
-      cell.total += 1;
-      if (entry.correct) cell.correct += 1;
-      byDay.set(key, cell);
-    }
-    if (byDay.size === 0) {
-      root.replaceChildren(emptyLine(t('ui.appears_once_you_have_results_across_several_days')));
+  function svgNode(name, attrs) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    return node;
+  }
+
+  function progressDate(value, year = false) {
+    return new Date(value + 'T12:00:00Z').toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short', year: year ? 'numeric' : undefined, timeZone: 'UTC' });
+  }
+
+  function renderRankChart(root, days, selected) {
+    const ranked = days.filter((day) => day.rank > 0);
+    root.replaceChildren();
+    if (!ranked.length) {
+      if (!(Number(scope.chat) < 0)) root.append(el('div', 'progress-info', t('ui.progress_scope')));
       return;
     }
-
-    const days = [];
-    const today = new Date();
-    for (let back = CALENDAR_DAYS - 1; back >= 0; back -= 1) {
-      const day = new Date(today);
-      day.setDate(today.getDate() - back);
-      const key = day.toISOString().slice(0, 10);
-      days.push({ key, day, cell: byDay.get(key) });
+    const best = Math.min(...ranked.map((day) => day.rank));
+    const worst = Math.max(...ranked.map((day) => day.rank));
+    const summary = t('ui.progress_label', days.length, best, ranked.at(-1).rank);
+    root.append(el('h3', 'progress-heading', t('ui.rank_path')), el('p', 'progress-info', summary));
+    const svg = svgNode('svg', { viewBox: '0 0 320 88', role: 'img', 'aria-label': summary });
+    const x = (i) => 38 + i * 274 / Math.max(1, days.length - 1);
+    const y = (v) => worst === best ? 44 : 12 + (v - best) * 64 / (worst - best);
+    for (const rank of new Set([best, worst])) {
+      const label = svgNode('text', { x: 0, y: y(rank) + 4, class: 'progress-axis' });
+      label.textContent = '#' + rank;
+      svg.append(label, svgNode('line', { x1: 38, x2: 312, y1: y(rank), y2: y(rank), class: 'rolling-avg' }));
     }
-    root.replaceChildren(...days.map(({ key, day, cell }) => {
-      const square = el('i', 'cal-cell lvl-' + calendarLevel(cell));
-      const label = day.toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' });
-      square.title = cell
-        ? t('ui.of_2', label, cell.correct, cell.total)
-        : t('ui.no_predictions', label);
-      square.dataset.day = key;
-      return square;
-    }));
-    const active = days.filter((d) => d.cell).length;
-    if (summary) {
-      summary.textContent = t('ui.with_predictions_in', active, plural(active, t('ui.day'), t('ui.days'), t('ui.days_2')), CALENDAR_DAYS);
+    // Positions change at the end of a day. Do not invent a position before the first pick.
+    let path = '';
+    days.forEach((day, i) => {
+      if (day.rank) path += (path ? ' H' + x(i) + ' V' : 'M' + x(i) + ' ') + y(day.rank);
+    });
+    svg.append(svgNode('path', { d: path, class: 'rolling-line' }));
+    svg.append(svgNode('circle', { cx: x(days.length - 1), cy: y(days.at(-1).rank), r: 3, class: 'rolling-head' }));
+    if (days[selected].rank) {
+      svg.append(svgNode('line', { x1: x(selected), x2: x(selected), y1: 4, y2: 84, class: 'rolling-avg' }));
+      svg.append(svgNode('circle', { cx: x(selected), cy: y(days[selected].rank), r: 5, class: 'rolling-head' }));
+    }
+    root.append(svg);
+  }
+
+  async function loadDayPicks(day, root, cursor = '') {
+    const key = 'progress-picks';
+    const version = (loadVersions.get(key) || 0) + 1;
+    loadVersions.set(key, version);
+    const notice = emptyLine(t('ui.loading'));
+    root.querySelector('.history-page-action')?.remove();
+    root.append(notice);
+    try {
+      const query = scopeQuery({ day, limit: 5, cursor });
+      const body = await fetchJSON('/api/miniapp/v1/me/history' + query, { signed: true, requestKey: key });
+      if (loadVersions.get(key) !== version || !root.isConnected) return;
+      notice.remove();
+      if (!body.entries?.length && !cursor) root.append(emptyLine(t('ui.no_data')));
+      for (const item of body.entries || []) root.append(historyCard(item));
+      if (body.next_cursor) {
+        const more = el('button', 'text-action history-page-action', t('ui.load_older_predictions'));
+        more.addEventListener('click', () => void loadDayPicks(day, root, body.next_cursor));
+        root.append(more);
+      }
+    } catch (error) {
+      if (loadVersions.get(key) !== version || !root.isConnected) return;
+      const retry = failedLine(describeFailure(error, t('ui.history')), () => loadDayPicks(day, root, cursor));
+      retry.classList.add('history-page-action');
+      notice.replaceWith(retry);
     }
   }
 
-  const CALENDAR_DAYS = 70;
+  function renderCalendar(root, report) {
+    const days = report.days || [];
+    const records = report.records;
+    root.replaceChildren();
+    if (!days.length || !records?.predictions) {
+      root.append(emptyLine(t('ui.appears_once_you_have_results_across_several_days')));
+      return;
+    }
+    const active = days.filter((day) => day.predictions).length;
+    const chart = el('div', 'progress-chart');
+    const dates = el('p', 'progress-info');
+    const expand = el('button', 'text-action');
+    const grid = el('div', 'calendar');
+    const detail = el('div', 'progress-detail');
+    grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', t('ui.calendar'));
+    const overview = t('ui.with_predictions_in', active, plural(active, t('ui.day'), t('ui.days'), t('ui.days_2')), days.length);
+    root.append(el('p', 'progress-info', overview), chart, dates, el('p', 'progress-info', t('ui.progress_hint')), grid, expand, detail);
+    const latest = days.findLastIndex((day) => day.predictions);
+    let selected = latest < 0 ? days.length - 1 : latest;
+    let expanded = selected < days.length - 14;
+    const description = (day) => {
+      const when = progressDate(day.date);
+      const label = day.predictions ? t('ui.progress_day', when, day.correct, day.predictions, day.exact, day.points) : t('ui.no_predictions', when);
+      return day.rank ? label + ' · ' + t('ui.rank_tag', day.rank) : label;
+    };
+    function choose(index) {
+      selected = index;
+      loadVersions.set('progress-picks', (loadVersions.get('progress-picks') || 0) + 1);
+      cancelRequest('progress-picks');
+      const day = days[index];
+      renderRankChart(chart, days, index);
+      for (const cell of grid.children) cell.setAttribute('aria-pressed', String(cell.dataset.day === day.date));
+      const info = el('div', null, description(day));
+      info.setAttribute('role', 'status');
+      detail.replaceChildren(info);
+      if (!day.predictions) return;
+      const show = el('button', 'wide-link history-page-action', t('ui.progress_open'));
+      const list = el('div');
+      list.append(show);
+      show.addEventListener('click', () => void loadDayPicks(day.date, list));
+      detail.append(list);
+    }
+    function drawDays() {
+      const start = expanded ? 0 : Math.max(0, days.length - 14);
+      dates.textContent = t('ui.progress_dates', progressDate(days[start].date), progressDate(days.at(-1).date), report.timezone);
+      expand.hidden = days.length <= 14;
+      expand.textContent = t(expanded ? 'ui.progress_less' : 'ui.progress_all');
+      expand.setAttribute('aria-expanded', String(expanded));
+      grid.replaceChildren(...days.slice(start).map((day, offset) => {
+        const button = el('button', 'cal-cell lvl-' + calendarLevel(day), day.date.slice(-2));
+        button.dataset.day = day.date;
+        button.setAttribute('aria-label', description(day));
+        button.append(el('small', null, day.predictions ? String(Math.round(day.correct * 100 / day.predictions)) : '–'));
+        button.addEventListener('click', () => choose(start + offset));
+        return button;
+      }));
+      choose(selected < start ? days.length - 1 : selected);
+    }
+    expand.addEventListener('click', () => { expanded = !expanded; drawDays(); });
+    drawDays();
+    root.append(el('h3', 'progress-heading', t('ui.progress_overview')),
+      el('p', 'progress-info', t('ui.progress_points', records.best_points, progressDate(records.best_day, true))),
+      el('p', 'progress-info', t('ui.progress_streak', records.longest_run, records.exact_run)));
+    if (Number(scope.chat) < 0) {
+      const card = el('button', 'wide-link', t('ui.record_card'));
+      card.addEventListener('click', () => { selectCompetition('records'); showScreen('duels', { deeper: true }); });
+      root.append(card);
+    }
+  }
+
+  async function loadProgress() {
+    const root = document.querySelector('#progressBody');
+    if (!root) return;
+    const key = 'progress';
+    const version = (loadVersions.get(key) || 0) + 1;
+    loadVersions.set(key, version);
+    root.replaceChildren(emptyLine(t('ui.loading')));
+    try {
+      const report = await fetchJSON('/api/miniapp/v1/me/progress' + scopeQuery(), { signed: true, requestKey: key });
+      if (version === loadVersions.get(key)) renderCalendar(root, report);
+    } catch (error) {
+      if (version === loadVersions.get(key)) root.replaceChildren(failedLine(describeFailure(error, t('ui.calendar')), loadProgress));
+    }
+  }
 
   /** calendarLevel maps a day's accuracy to one of four shades; a day with
    * nothing in it is its own, emptiest, shade. */
   function calendarLevel(cell) {
-    if (!cell || cell.total === 0) return 'none';
-    const share = cell.correct / cell.total;
+    if (!cell || cell.predictions === 0) return 'none';
+    const share = cell.correct / cell.predictions;
     if (share >= 0.75) return 3;
     if (share >= 0.5) return 2;
     if (share > 0) return 1;
@@ -2217,7 +2312,7 @@
       case 'schedule': void loadSchedule(); break;
       case 'duels': void loadMenu({}, 'duels'); break;
       case 'playoffs': void loadPlayoffs(); break;
-      case 'analytics': void loadSegments(); void loadOverviewHistory(true); break;
+      case 'analytics': void loadProgress(); void loadSegments(); void loadOverviewHistory(true); break;
       case 'history': void loadHistory(); break;
       case 'results': void loadResults(); break;
       case 'achievements': void loadChats(); void loadYearAwards(); void renderYearElection(); break;
@@ -2292,6 +2387,7 @@
   function cancelScreenReads({ keepDashboard = false, keepSettings = false } = {}) {
     ++screenEpoch;
     clearUnanswered();
+    document.querySelector('#progressBody')?.replaceChildren();
     for (const [key, version] of loadVersions) {
       if ((key === 'settings' && keepSettings) || (key === 'dashboard' && keepDashboard)) continue;
       loadVersions.set(key, version + 1);
@@ -2603,6 +2699,32 @@
     else window.open(href, '_blank', 'noopener,noreferrer');
   }
 
+  function recordActions(card, image) {
+    if (!/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(image)) return;
+    const save = el('a', 'wide-link', t('ui.record_save'));
+    save.href = image;
+    save.download = 'predictor-records.png';
+    if (navigator.share && navigator.canShare) {
+      try {
+        const bytes = Uint8Array.from(atob(image.split(',')[1]), (value) => value.charCodeAt(0));
+        const file = new File([bytes], save.download, { type: 'image/png' });
+        const payload = { files: [file] };
+        if (navigator.canShare(payload)) {
+          const share = el('button', 'wide-link', t('ui.record_export'));
+          share.addEventListener('click', async () => {
+            try {
+              await navigator.share(payload);
+            } catch (error) {
+              if (error?.name !== 'AbortError') share.replaceWith(el('p', 'progress-info', t('ui.record_error')));
+            }
+          });
+          card.append(share);
+        }
+      } catch (_) { /* A local PNG still works without file sharing. */ }
+    }
+    card.append(save);
+  }
+
   function menuMessage(message, surface) {
     const card = el('article', 'settings-card menu-card');
     if (message.rich_message?.blocks) for (const block of message.rich_message.blocks) card.append(richMenuBlock(block));
@@ -2610,6 +2732,7 @@
     if (message.image) {
       const image = el('img', 'menu-chart'); image.src = message.image; image.alt = t('ui.menu_chart');
       if (surface === 'duels') card.prepend(image); else card.append(image);
+      if (message.record_card) recordActions(card, message.image);
       if (message.animation) {
         const play = el('button', 'wide-link', t('ui.play_card_animation'));
         play.addEventListener('click', () => { image.src = message.image; requestAnimationFrame(() => { image.src = message.animation; }); });
@@ -2710,6 +2833,7 @@
       if (generation !== menuEpoch || revoked) return;
       if (isDuels && action.callback) {
         if (action.callback.startsWith('duel:')) selectCompetition('duels');
+        if (action.callback.startsWith('season:records:')) selectCompetition('records');
         if (action.callback.startsWith('season:month:')) selectCompetition('league');
         if (action.callback.startsWith('season:week:')) selectCompetition('weekly');
       }
