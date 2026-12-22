@@ -98,9 +98,6 @@ func (s *OddsPreparation) preparePolicy(ctx context.Context, m competition.Match
 }
 
 type OddsLifecycle struct {
-	Predictions interface {
-		Ensure(context.Context, competition.Match, common.ChatID, *int64) (prediction.Poll, bool, error)
-	}
 	Store    OddsLifecycleStore
 	Catalog  competition.Catalog
 	Provider prediction.OddsProvider
@@ -118,16 +115,15 @@ func (s *OddsLifecycle) Dispatch(ctx context.Context) {
 func (s *OddsLifecycle) dispatch(ctx context.Context) error {
 	now := s.Clock.Now()
 	refreshErr := s.refresh(ctx, now)
-	publishErr := s.publishWaiting(ctx, now)
 	polls, err := s.Store.PendingOddsPolls(ctx, now)
 	if err != nil {
-		return errors.Join(refreshErr, publishErr, err)
+		return errors.Join(refreshErr, err)
 	}
 	var advanceErr error
 	for _, p := range polls {
 		advanceErr = errors.Join(advanceErr, s.advance(ctx, p, now))
 	}
-	return errors.Join(refreshErr, publishErr, advanceErr)
+	return errors.Join(refreshErr, advanceErr)
 }
 func (s *OddsLifecycle) refresh(ctx context.Context, now time.Time) error {
 	if s.Provider == nil {
@@ -177,35 +173,6 @@ func (s *OddsLifecycle) refreshOne(ctx context.Context, w prediction.OddsWork, n
 		q = nil
 	}
 	return s.Store.RecordOddsSearch(ctx, *m, window, q, now)
-}
-func (s *OddsLifecycle) publishWaiting(ctx context.Context, now time.Time) error {
-	if s.Predictions == nil {
-		return nil
-	}
-	store, ok := s.Store.(interface {
-		OddsPublications(context.Context, time.Time) ([]prediction.OddsPublication, error)
-	})
-	if !ok {
-		return nil
-	}
-	publications, err := store.OddsPublications(ctx, now)
-	if err != nil {
-		return err
-	}
-	ctx = withPublicationReads(ctx)
-	for _, destination := range publications {
-		m, err := s.Catalog.FindMatch(ctx, destination.MatchID)
-		if err != nil {
-			return err
-		}
-		if m == nil || !m.ParticipantsKnown() {
-			continue
-		}
-		if _, _, err := s.Predictions.Ensure(ctx, *m, destination.ChatID, destination.TopicID); err != nil {
-			s.Log.Warn("odds poll publication deferred", "error", err)
-		}
-	}
-	return nil
 }
 func (s *OddsLifecycle) advance(ctx context.Context, p prediction.Poll, now time.Time) error {
 	m, err := s.Catalog.FindMatch(ctx, p.MatchID)

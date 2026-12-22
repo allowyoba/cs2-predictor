@@ -348,7 +348,7 @@ func run() error {
 		Clock: clock, Log: log, Lead: cfg.EventEveLead, RunTx: runTx,
 	}
 
-	publication := &app.MatchPublication{Eve: eve, Predictions: predictionService}
+	publication := &app.MatchPublication{Eve: eve, Predictions: predictionService, Metrics: metrics}
 	predictionService.PublicationAllowed = publication.Allowed
 	predictionService.DeliveryLock = clusterLock
 
@@ -490,8 +490,9 @@ func run() error {
 		// Rosters change on a transfer, not on a tick, so this rides the
 		// slow watchdog cadence rather than the match sync's.
 		runBackgroundAfter("roster-sync", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 75*time.Second), rosters.Dispatch)
-		oddsLifecycle := &app.OddsLifecycle{Predictions: predictionService, Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
+		oddsLifecycle := &app.OddsLifecycle{Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
+		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
 		runBackground("check-poll-deadlines", 5*time.Second, synchronizer.CheckPollDeadlines)
 		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
