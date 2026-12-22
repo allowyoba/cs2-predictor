@@ -119,8 +119,8 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "pstats:menu")}}})
 	}
 	text, rows := h.playerContent(view, locale, true)
-	if _, ok := h.Scoring.(scoring.DuelRepository); ok {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("duel.title", locale), duelHome(view.group.ChatID, 0))})
+	if row := h.competitionsRow(locale, view.group.ChatID); len(row) > 0 {
+		rows = append(rows, row)
 	}
 	if row := h.miniAppRow(ctx, user, locale); row != nil {
 		rows = append(rows, row)

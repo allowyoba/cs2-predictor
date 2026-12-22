@@ -45,9 +45,9 @@ func (d duelPanel) show(ctx context.Context, text string, rows [][]InlineButton)
 	return d.respond(ctx, d.target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func duelGroup(id common.ChatID) string { return strconv.FormatInt(id.Value, 36) }
+func playerGroupKey(id common.ChatID) string { return strconv.FormatInt(id.Value, 36) }
 func duelHome(id common.ChatID, page int) string {
-	return fmt.Sprintf("duel:home:%s:%d", duelGroup(id), page)
+	return fmt.Sprintf("duel:home:%s:%d", playerGroupKey(id), page)
 }
 
 func (d duelPanel) route(ctx context.Context, a []string) error {
@@ -134,7 +134,7 @@ func (d duelPanel) list(ctx context.Context, group chat.Settings, page int) erro
 		return d.list(ctx, group, 0)
 	}
 	title := bold(d.txt("title")) + " · " + escapeHTML(truncate(group.Title, 50)) + "\n" + d.txt("intro")
-	key := duelGroup(group.ChatID)
+	key := playerGroupKey(group.ChatID)
 	rows := [][]InlineButton{
 		{button(d.txt("day"), "duel:day:"+key), button(d.txt("event"), "duel:event:"+key)},
 		{button(d.txt("picks"), "duel:picks:"+key)},
@@ -174,15 +174,7 @@ func (d duelPanel) pagination(rows [][]InlineButton, page int, more bool, cb fun
 }
 
 func (d duelPanel) home(ctx context.Context) error {
-	reader, ok := d.Scoring.(scoring.PlayerDayReader)
-	if !ok {
-		return scoring.ErrDuelUnavailable
-	}
-	groups, err := reader.PlayerGroups(ctx, d.user, d.Clock.Now())
-	if err != nil {
-		return err
-	}
-	group, err := d.playerGroup(ctx, d.user, playerCandidates(groups, common.ChatID{}, false))
+	group, err := d.firstPlayerGroup(ctx, d.user)
 	if err != nil {
 		return err
 	}
