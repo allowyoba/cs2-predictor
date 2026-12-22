@@ -14,7 +14,16 @@ type pendingPollReader interface {
 
 func (h *UpdateHandler) personalLanding(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, title string, rows [][]InlineButton) error {
 	if target.chatID.Value == user.Value && user.Value > 0 {
-		if text, link := h.pendingPollLink(ctx, user, locale); link != "" {
+		if _, ok := h.Scoring.(scoring.PlayerDayReader); ok {
+			limited, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+			view, err := h.playerView(limited, user, common.ChatID{}, 0, false)
+			cancel()
+			if err == nil && view != nil {
+				summary, actions := h.playerContent(view, locale, false)
+				title += "\n\n" + summary
+				rows = append(actions, rows...)
+			}
+		} else if text, link := h.pendingPollLink(ctx, user, locale); link != "" {
 			title += "\n\n" + text
 			rows = append([][]InlineButton{{urlButton(h.Texts.Get("upcoming.vote", locale), link)}}, rows...)
 		}
