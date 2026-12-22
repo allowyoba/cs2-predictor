@@ -35,6 +35,13 @@ groups:
           severity: warning
         annotations:
           summary: Undelivered message is older than 15 minutes
+      - alert: PredictorPollUpdatesMissing
+        expr: telegram_webhook_state{metric="missing_poll_updates"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Telegram webhook excludes poll closures or votes
       - alert: PredictorSurveyOverdue
         expr: bot_database_state{state="survey_overdue"} > 0 and on(job, instance) bot_database_sampler_up == 1
         for: 1m

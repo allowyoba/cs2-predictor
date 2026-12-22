@@ -18,32 +18,62 @@ func (o *Outbox) TrackSettingsSurvey(ctx context.Context, pollID string, chatID 
 	return err
 }
 
-func (o *Outbox) CompleteSettingsSurvey(ctx context.Context, pollID string, counts []int) error {
-	if len(counts) == 0 {
-		return nil
+func (o *Outbox) CompleteSettingsSurvey(ctx context.Context, result common.SurveyClosure) (bool, error) {
+	if len(result.Counts) == 0 || len(result.Counts) != len(result.Options) {
+		return false, nil
 	}
-	encoded, err := json.Marshal(counts)
+	for _, v := range result.Counts {
+		if v < 0 {
+			return false, nil
+		}
+	}
+	source := "telegram_update"
+	if result.ChatID.Value != 0 || result.MessageID != 0 {
+		if result.ChatID.Value == 0 || result.MessageID <= 0 {
+			return false, nil
+		}
+		source = "telegram_reply"
+	}
+	options, err := json.Marshal(result.Options)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return RunInTx(ctx, o.pool, func(txCtx context.Context) error {
+	encoded, err := json.Marshal(result.Counts)
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	err = RunInTx(ctx, o.pool, func(txCtx context.Context) error {
 		var payload string
-		err := executor(txCtx, o.pool).QueryRow(txCtx,
-			`UPDATE settings_survey_poll SET completed_at=now(),
-                payload=payload || jsonb_build_object('counts',$2::jsonb)
-			 WHERE poll_id=$1 AND completed_at IS NULL
-			   AND jsonb_array_length(payload->'options')=jsonb_array_length($2::jsonb)
-			 RETURNING (payload || jsonb_build_object('chatId',chat_id))::text`,
-			pollID, string(encoded)).Scan(&payload)
+		err := executor(txCtx, o.pool).QueryRow(txCtx, `
+ UPDATE settings_survey_poll SET completed_at=now(),
+ payload=payload || jsonb_build_object('counts',$2::jsonb,'countsSource',$3::text,'reconciledAt',now())
+ WHERE poll_id=$1 AND completed_at IS NULL AND payload->'options'=$4::jsonb
+ AND ($5::bigint=0 OR (chat_id=$5 AND payload->'messageId'=to_jsonb($6::bigint)))
+ RETURNING (payload || jsonb_build_object('chatId',chat_id))::text`,
+			result.PollID, string(encoded), source, string(options), result.ChatID.Value, result.MessageID).Scan(&payload)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		_, err = o.Enqueue(txCtx, "SURVEY", pollID, "telegram.settings-survey-result", payload)
+		_, err = o.Enqueue(txCtx, "SURVEY", result.PollID, "telegram.settings-survey-result", payload)
+		changed = err == nil
 		return err
 	})
+	return changed && err == nil, err
+}
+
+func (o *Outbox) SurveyResultSent(ctx context.Context, pollID string) (bool, error) {
+	var sent bool
+	err := executor(ctx, o.pool).QueryRow(ctx, `SELECT payload ? 'resultSentAt' FROM settings_survey_poll WHERE poll_id=$1`, pollID).Scan(&sent)
+	return sent, err
+}
+
+func (o *Outbox) MarkSurveyResultSent(ctx context.Context, pollID string) error {
+	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE settings_survey_poll SET payload=payload || jsonb_build_object('resultSentAt',now()) WHERE poll_id=$1 AND NOT (payload ? 'resultSentAt')`, pollID)
+	return err
 }
 
 func (o *Outbox) QueueSetupSurvey(ctx context.Context, chatID common.ChatID, key, payload string) (bool, error) {

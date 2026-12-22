@@ -138,3 +138,18 @@ func TestWebhookWatchdog_StaysQuietWhenItCannotAsk(t *testing.T) {
 		t.Fatalf("expected no alert when the check itself failed, got %v", alertKinds(outbox))
 	}
 }
+
+func TestMissingWebhookPollUpdates(t *testing.T) {
+	w, out := newWatchdog(t, []common.WebhookInfo{
+		{AllowedUpdates: []string{"poll_answer"}},
+		{AllowedUpdates: []string{"poll"}},
+		{AllowedUpdates: []string{"poll", "poll_answer"}},
+		{},
+	})
+	for _, count := range []int{1, 1, 2, 2} {
+		w.Check(t.Context())
+		if len(out.enqueued) != count {
+			t.Fatalf("alerts=%v", alertKinds(out))
+		}
+	}
+}

@@ -85,7 +85,8 @@ func Deferred(until time.Time, reason string) error {
 // WebhookInfo is Telegram's own account of how delivery to this bot is
 // going, as reported by getWebhookInfo.
 type WebhookInfo struct {
-	URL string
+	AllowedUpdates []string
+	URL            string
 	// PendingUpdateCount is how many updates Telegram is holding because
 	// it couldn't hand them over.
 	PendingUpdateCount int

@@ -181,17 +181,18 @@ func (c *Client) WebhookInfo(ctx context.Context) (common.WebhookInfo, error) {
 		return common.WebhookInfo{}, err
 	}
 	var info struct {
-		URL                string `json:"url"`
-		PendingUpdateCount int    `json:"pending_update_count"`
-		LastErrorDate      int64  `json:"last_error_date"`
-		LastErrorMessage   string `json:"last_error_message"`
-		IPAddress          string `json:"ip_address"`
+		URL                string   `json:"url"`
+		PendingUpdateCount int      `json:"pending_update_count"`
+		AllowedUpdates     []string `json:"allowed_updates"`
+		LastErrorDate      int64    `json:"last_error_date"`
+		LastErrorMessage   string   `json:"last_error_message"`
+		IPAddress          string   `json:"ip_address"`
 	}
 	if err := json.Unmarshal(raw, &info); err != nil {
 		return common.WebhookInfo{}, err
 	}
 	out := common.WebhookInfo{
-		URL: info.URL, PendingUpdateCount: info.PendingUpdateCount,
+		URL: info.URL, PendingUpdateCount: info.PendingUpdateCount, AllowedUpdates: info.AllowedUpdates,
 		LastErrorMessage: info.LastErrorMessage, IPAddress: info.IPAddress,
 	}
 	if info.LastErrorDate > 0 {

@@ -250,7 +250,7 @@ Telegram принципиально не умеет доставлять обн�
 curl -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
   -d "url=https://your-host.example/telegram/webhook" \
   -d "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
-  -d 'allowed_updates=["message","callback_query","poll_answer","my_chat_member","pre_checkout_query"]'
+  -d 'allowed_updates=["message","callback_query","poll","poll_answer","my_chat_member","pre_checkout_query"]'
 ```
 
 Адрес обязательно должен быть доступен по IPv4: Telegram
@@ -332,7 +332,10 @@ outbox. Из коробки каталог событий обновляется
 выбранной группы. Для повторного голосования откройте
 `Настройки → Сообщения → Опросы о настройках` и отправьте нужный вопрос отдельно.
 Это доступно пользователям с правом управления настройками группы.
-Если итоги не пришли, см. [диагностику опросов](docs/OBSERVABILITY.md#settings-surveys).
+Если итоги не пришли, администратор Telegram может ответить командой `/survey_result`
+на исходный закрытый опрос. Бот сверит группу, сообщение, варианты и голоса с данными
+Telegram. Повторное закрытие уже учтённого опроса не создаёт вторую сводку.
+Если сводка всё ещё не появилась, см. [диагностику опросов](docs/OBSERVABILITY.md#settings-surveys).
 
 ### Баллы по формату серии
 
