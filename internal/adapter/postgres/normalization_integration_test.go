@@ -19,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func normalizationFixture(t *testing.T) (*pgxpool.Pool, context.Context, competition.Match) {
+func normalizationFixture(t testing.TB) (*pgxpool.Pool, context.Context, competition.Match) {
 	t.Helper()
 	pool, ctx := newTestPool(t)
 	catalog := pg.NewCompetitionRepository(pool)
