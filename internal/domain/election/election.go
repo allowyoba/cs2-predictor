@@ -53,7 +53,8 @@ type Store interface {
 	Pending(context.Context) ([]Ballot, error)
 	Create(context.Context, Ballot) (bool, error)
 	Sent(context.Context, Ballot) error
-	Observe(context.Context, string, int64, bool, []int) error
+	FindByPollID(context.Context, string) (*Ballot, error)
+	CloseBallot(context.Context, string, []int) (bool, error)
 	Finish(context.Context, Ballot) (bool, error)
 	Awards(context.Context, int64) ([]Award, error)
 }
