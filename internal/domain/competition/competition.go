@@ -289,6 +289,7 @@ type MapScore struct {
 }
 
 type Match struct {
+	Round                  PlayoffRound `json:"-"`
 	Maps                   []MapScore
 	ID                     common.MatchID
 	EventID                common.EventID
