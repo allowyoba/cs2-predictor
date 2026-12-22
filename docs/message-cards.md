@@ -14,6 +14,10 @@ these choices alone. Existing posts stay as published.
 Migration 130 changes untouched NONE rows created by migration 84 to PHOTO.
 Later changes, recorded opt-outs and ambiguous restores are preserved. Missing
 settings use the same defaults in Telegram, the Mini App and the delivery code.
+The poll preview starts with a still image even when animation is selected.
+Choose **Play animation** to load the GIF. If playback fails, the preview
+returns to the still image. Previewing a format leaves chat settings unchanged
+until an administrator saves it.
 
 ## Layout and delivery
 

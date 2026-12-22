@@ -9,13 +9,6 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// Every notification screen in the bot is this file. Three audiences —
-// a chat's managers, a person in their own DM, an operator of the bot
-// itself — but one rule: nothing is on until somebody turns it on here,
-// and everything turned on here is reversible in one tap from the same
-// screen. A person who regrets a switch must not have to go looking for
-// where they flipped it.
-
 // switchboard resolves the preference store. Like the other personal ports
 // it is an assertion, since the same postgres repository implements every
 // chat port; a deployment wired without it gets an error screen rather
@@ -192,7 +185,7 @@ func (h *UpdateHandler) chatPreferenceCategoryMenu(ctx context.Context, target r
 		return err
 	}
 	rows := [][]InlineButton{}
-	mediaRows, err := h.pollMediaRows(ctx, id, locale, category)
+	mediaRows, err := h.pollMediaRows(ctx, id, locale, category, prefs)
 	if err != nil {
 		return err
 	}
@@ -369,13 +362,13 @@ func (h *UpdateHandler) setPollMedia(ctx context.Context, target replyTarget, id
 	return h.chatPreferenceCategoryMenu(ctx, target, id, locale, "polls")
 }
 
-func (h *UpdateHandler) pollMediaRows(ctx context.Context, id common.ChatID, locale common.LocaleCode, category string) ([][]InlineButton, error) {
+func (h *UpdateHandler) pollMediaRows(ctx context.Context, id common.ChatID, locale common.LocaleCode, category string, prefs map[string]bool) ([][]InlineButton, error) {
 	rows := [][]InlineButton{}
 	if category == "polls" {
-		if modes, ok := h.Chats.(interface {
+		if _, ok := h.Chats.(interface {
 			PollMediaMode(context.Context, common.ChatID) (string, error)
 		}); ok {
-			mode, err := modes.PollMediaMode(ctx, id)
+			mode, err := common.ConfiguredPollMedia(ctx, h.Chats, id, prefs)
 			if err != nil {
 				return nil, err
 			}

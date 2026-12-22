@@ -176,3 +176,21 @@ type SubscriptionPoll struct {
 	MessageID int64
 	TopicID   *int64
 }
+
+// An explicit poll format takes precedence over legacy notification switches.
+func ConfiguredPollMedia(ctx context.Context, source any, id ChatID, prefs map[string]bool) (string, error) {
+	if modes, ok := source.(interface {
+		PollMediaMode(context.Context, ChatID) (string, error)
+	}); ok {
+		if mode, err := modes.PollMediaMode(ctx, id); err != nil || mode != "" {
+			return mode, err
+		}
+	}
+	if !ChatNotificationEnabled(prefs, ChatPollMedia) {
+		return "NONE", nil
+	}
+	if prefs[string(ChatWidgetMotion)] && prefs[string(ChatPollMedia)] {
+		return "ANIMATION", nil
+	}
+	return "PHOTO", nil
+}

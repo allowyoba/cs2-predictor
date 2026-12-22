@@ -148,3 +148,52 @@ func TestLegacyAIRevealIsDiscarded(t *testing.T) {
 		t.Fatalf("AI reply must be discarded: %v", err)
 	}
 }
+
+type matchMediaChats struct {
+	*fakeChats
+	modes map[int64]string
+}
+
+func (s matchMediaChats) PollMediaMode(_ context.Context, id common.ChatID) (string, error) {
+	return s.modes[id.Value], nil
+}
+
+func TestMatchCardUsesEachChatsPollMode(t *testing.T) {
+	chats := matchMediaChats{newFakeChats(), map[int64]string{-2: "ANIMATION", -3: "NONE", -4: "PHOTO"}}
+	g := PollGateway{chats: chats, Cards: &CardManager{Switches: chats}}
+	event := &competition.Event{Name: "Open"}
+	match := &competition.Match{
+		ID:         common.NewMatchID(),
+		FirstTeam:  &competition.Team{ID: common.NewTeamID(), Name: "Blue"},
+		SecondTeam: &competition.Team{ID: common.NewTeamID(), Name: "星"},
+	}
+	for _, tc := range []struct {
+		id          int64
+		want, magic string
+		prefs       map[string]bool
+	}{
+		{-1, "photo", "\x89PNG", nil},
+		{-2, "animation", "GIF89a", map[string]bool{"poll_media": false}},
+		{-3, "", "", map[string]bool{"poll_media": true}},
+		{-4, "photo", "\x89PNG", map[string]bool{"widget_motion": true, "poll_media": true}},
+		{-1, "photo", "\x89PNG", map[string]bool{"widget_motion": true}},
+	} {
+		id := common.ChatID{Value: tc.id}
+		poll := prediction.Poll{ChatID: id, MatchID: match.ID}
+		payload := map[string]any{}
+		if err := g.pollOptionsForMatch(t.Context(), poll, payload, match, event, tc.prefs, &chat.Settings{ChatID: id}); err != nil {
+			t.Fatal(err)
+		}
+		media, ok := payload["media"].(map[string]any)
+		file, attached := payload["poll_card"].(inputFile)
+		if tc.want == "" {
+			if ok || attached {
+				t.Fatal("disabled poll contains media")
+			}
+			continue
+		}
+		if !ok || media["type"] != tc.want || !attached || !strings.HasPrefix(string(file.Data), tc.magic) {
+			t.Fatalf("expected a %s attachment", tc.want)
+		}
+	}
+}

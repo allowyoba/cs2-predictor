@@ -3139,19 +3139,35 @@
     card.append(save);
   }
 
+  function cardPreview(className, alt, still, animation) {
+    const image = el('img', className);
+    image.alt = alt;
+    const play = animation && el('button', 'wide-link', t('ui.play_card_animation'));
+    if (play) {
+      play.type = 'button';
+      play.addEventListener('click', () => {
+        image.src = still;
+        requestAnimationFrame(() => { if (image.isConnected) image.src = animation; });
+      });
+    }
+    image.addEventListener('error', () => {
+      if (play) play.remove();
+      if (animation && image.getAttribute('src') === animation) image.src = still;
+      else image.remove();
+    });
+    image.src = still;
+    return { image, play };
+  }
+
   function menuMessage(message, surface) {
     const card = el('article', 'settings-card menu-card');
     if (message.rich_message?.blocks) for (const block of message.rich_message.blocks) card.append(richMenuBlock(block));
     else if (message.text) card.append(safeMenuText(message.text));
     if (message.image) {
-      const image = el('img', 'menu-chart'); image.src = message.image; image.alt = t('ui.menu_chart');
+      const { image, play } = cardPreview('menu-chart', t('ui.menu_chart'), message.image, message.animation);
       if (surface === 'duels') card.prepend(image); else card.append(image);
       if (message.record_card) recordActions(card, message.image);
-      if (message.animation) {
-        const play = el('button', 'wide-link', t('ui.play_card_animation'));
-        play.addEventListener('click', () => { image.src = message.image; requestAnimationFrame(() => { image.src = message.animation; }); });
-        card.append(play);
-      }
+      if (play) card.append(play);
     }
     for (const buttons of message.reply_markup?.inline_keyboard || []) {
       if (surface === 'duels' && buttons.some((item) => item.callback_data?.startsWith('season:month:'))
@@ -3475,7 +3491,7 @@
     const keys = {NONE:'ui.media_none',PHOTO:'ui.media_photo',ANIMATION:'ui.media_animation'};
     const enabled = chat.notify?.find((entry) => entry.kind === 'poll_media')?.on;
     const motion = chat.notify?.find((entry) => entry.kind === 'widget_motion')?.on;
-    const current = chat.poll_media_mode || (enabled ? (motion ? 'ANIMATION' : 'PHOTO') : 'NONE');
+    const current = chat.poll_media_mode || (enabled === false ? 'NONE' : enabled && motion ? 'ANIMATION' : 'PHOTO');
     for (const mode of ['NONE','PHOTO','ANIMATION']) {
       const option = el('option', null, t(keys[mode])); option.value = mode; option.selected = mode === current; select.append(option);
     }
@@ -3487,12 +3503,12 @@
         el('p', null, 'Team A · VS · Team B'), el('p', 'field-hint', t(keys[select.value])),
         el('p', 'field-hint', t('ui.media_preview_hint')));
       if (chat.preview_match_id && select.value !== 'NONE') {
-        const card = el('img', 'poll-media-preview');
-        card.alt = t('ui.preview_poll');
-        const params = new URLSearchParams({tz:chat.timezone || 'Europe/Moscow',lang:chat.locale === 'EN' ? 'en' : 'ru',motion:select.value === 'ANIMATION' ? '1' : '0'});
-        card.src = '/api/miniapp/v1/matches/' + encodeURIComponent(chat.preview_match_id) + '/card?' + params;
-        card.addEventListener('error', () => card.remove());
-        preview.prepend(card);
+        const params = new URLSearchParams({tz:chat.timezone || 'Europe/Moscow',lang:chat.locale === 'EN' ? 'en' : 'ru'});
+        const url = '/api/miniapp/v1/matches/' + encodeURIComponent(chat.preview_match_id) + '/card?' + params + '&motion=';
+        const { image, play } = cardPreview('poll-media-preview', t('ui.preview_poll'), url + '0',
+          select.value === 'ANIMATION' ? url + '1' : null);
+        preview.prepend(image);
+        if (play) image.after(play);
       }
       apply.disabled = select.value === current;
     };

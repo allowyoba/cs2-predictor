@@ -182,7 +182,7 @@ func (g *ElectionGateway) electionMedia(ctx context.Context, b election.Ballot, 
 	if err != nil {
 		return err
 	}
-	mode, err := configuredPollMedia(ctx, g.Cards.Switches, id, prefs)
+	mode, err := common.ConfiguredPollMedia(ctx, g.Cards.Switches, id, prefs)
 	if err != nil || mode == "NONE" {
 		return err
 	}
