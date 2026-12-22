@@ -63,6 +63,12 @@ func (h *UpdateHandler) surveyHistory(ctx context.Context, cb *CallbackQuery, ta
 func (h *UpdateHandler) surveyReport(item common.SurveyReport, s chat.Settings, no int) string {
 	title := bold(fmt.Sprintf("%d. %s", no, escapeHTML(truncate(item.Question, 300))))
 	if !item.Completed {
+		switch item.ClosureIssue {
+		case "options":
+			return title + "\n" + h.Texts.Get("setup.reject_options", s.Locale)
+		case "totals":
+			return title + "\n" + h.Texts.Get("setup.reject_totals", s.Locale)
+		}
 		if item.CloseDate <= 0 {
 			return title + "\n" + h.Texts.Get("setup.unknown", s.Locale)
 		}

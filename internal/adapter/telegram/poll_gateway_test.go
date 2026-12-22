@@ -438,6 +438,9 @@ func sendTestPollForGame(t *testing.T, catalog competition.Catalog, enrichmentSo
 
 	for _, c := range *calls {
 		if c["__method"] == "sendPoll" {
+			if c["is_anonymous"] != false || c["allows_multiple_answers"] != false || c["allows_revoting"] != true {
+				t.Fatal("match poll must accept a single changeable prediction per user")
+			}
 			q, _ := c["question"].(string)
 			d, _ := c["description"].(string)
 			return sentPoll{question: q, description: d, closeDate: c["close_date"]}

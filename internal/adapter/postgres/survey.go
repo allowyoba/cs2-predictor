@@ -18,6 +18,14 @@ func (o *Outbox) TrackSettingsSurvey(ctx context.Context, pollID string, chatID 
 	return err
 }
 
+// Only record the failure category for known open surveys, never partial totals.
+func (o *Outbox) RecordIncompleteSurvey(ctx context.Context, pollID string) error {
+	_, err := executor(ctx, o.pool).Exec(ctx, `
+ UPDATE settings_survey_poll SET payload=payload || jsonb_build_object('closureIssue','totals','rejectedAt',now())
+ WHERE poll_id=$1 AND completed_at IS NULL AND NOT (payload ? 'closureIssue')`, pollID)
+	return err
+}
+
 func (o *Outbox) CompleteSettingsSurvey(ctx context.Context, result common.SurveyClosure) (bool, error) {
 	if len(result.Counts) == 0 || len(result.Counts) != len(result.Options) {
 		return false, nil
@@ -45,18 +53,22 @@ func (o *Outbox) CompleteSettingsSurvey(ctx context.Context, result common.Surve
 	changed := false
 	err = RunInTx(ctx, o.pool, func(txCtx context.Context) error {
 		var payload string
+		var valid bool
 		err := executor(txCtx, o.pool).QueryRow(txCtx, `
- UPDATE settings_survey_poll SET completed_at=now(),
- payload=payload || jsonb_build_object('counts',$2::jsonb,'countsSource',$3::text,'reconciledAt',now())
-  || CASE WHEN $7::integer IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('totalVoters',$7::integer,'multiple',$8::boolean) END
- WHERE poll_id=$1 AND completed_at IS NULL AND payload->'options'=$4::jsonb
- AND ($5::bigint=0 OR (chat_id=$5 AND payload->'messageId'=to_jsonb($6::bigint)))
- RETURNING (payload || jsonb_build_object('chatId',chat_id))::text`,
-			result.PollID, string(encoded), source, string(options), result.ChatID.Value, result.MessageID, result.TotalVoters, result.Multiple).Scan(&payload)
+ UPDATE settings_survey_poll SET
+ completed_at=CASE WHEN payload->'options'=$4::jsonb THEN now() END,
+ payload=payload || CASE WHEN payload->'options'=$4::jsonb THEN
+    jsonb_build_object('counts',$2::jsonb,'countsSource',$3::text,'reconciledAt',now())
+    || CASE WHEN $7::integer IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('totalVoters',$7::integer,'multiple',$8::boolean) END
+  ELSE jsonb_build_object('closureIssue','options','rejectedAt',now()) END
+ WHERE poll_id=$1 AND completed_at IS NULL
+ AND ($5::bigint=0 OR (chat_id=$5 AND payload->'messageId'=to_jsonb($6::bigint) AND payload->'options'=$4::jsonb))
+ RETURNING completed_at IS NOT NULL, (payload || jsonb_build_object('chatId',chat_id))::text`,
+			result.PollID, string(encoded), source, string(options), result.ChatID.Value, result.MessageID, result.TotalVoters, result.Multiple).Scan(&valid, &payload)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
-		if err != nil {
+		if err != nil || !valid {
 			return err
 		}
 		_, err = o.Enqueue(txCtx, "SURVEY", result.PollID, "telegram.settings-survey-result", payload)
@@ -112,6 +124,7 @@ func (o *Outbox) SurveyReports(ctx context.Context, id common.ChatID, limit, off
    COALESCE((payload->>'resultMessageId')::bigint,0),
    (payload->>'topic')::bigint,COALESCE((payload->>'closeDate')::bigint,0),
    completed_at IS NOT NULL,payload ? 'resultSentAt',
+   CASE WHEN completed_at IS NULL THEN COALESCE(payload->>'closureIssue','') ELSE '' END,
    completed_at IS NOT NULL AND COALESCE(payload->>'countsSource','') NOT IN ('telegram_reply','telegram_update')
  FROM settings_survey_poll WHERE chat_id=$1
  ORDER BY (completed_at IS NULL) DESC, (payload->>'closeDate')::bigint DESC NULLS LAST,
@@ -124,7 +137,7 @@ func (o *Outbox) SurveyReports(ctx context.Context, id common.ChatID, limit, off
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (common.SurveyReport, error) {
 		var v common.SurveyReport
 		err := row.Scan(&v.Question, &v.Options, &v.Counts, &v.TotalVoters, &v.MessageID, &v.ResultMessageID,
-			&v.Topic, &v.CloseDate, &v.Completed, &v.Delivered, &v.Archived)
+			&v.Topic, &v.CloseDate, &v.Completed, &v.Delivered, &v.ClosureIssue, &v.Archived)
 		return v, err
 	})
 }

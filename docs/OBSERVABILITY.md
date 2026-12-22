@@ -207,7 +207,12 @@ WHERE completed_at IS NULL;
    the Telegram response. Check the target topic and actual chat before retrying.
 2. **Poll closed, results missing in the database.** Check receipt of the closed
    Telegram `poll` update, its poll ID and the number of options. The handler requires
-   the original option order and consistent counts. An admin can reply
+   the original option order and consistent counts. For an open record, a
+   `closureIssue` of `totals` indicates missing or inconsistent voter counts.
+   A value of `options` indicates different labels or order. The bot stores
+   the category and `rejectedAt` without copying the unverified votes. A later
+   valid closure takes precedence. The rejection stays in the database for
+   diagnostics. No marker means that no such rejection was recorded. An admin can reply
    `/survey_result` to the original closed poll. Check `countsSource` for
    `telegram_reply` or `telegram_update` and `resultSentAt` for the stored delivery
    receipt. A missing update is not evidence of zero votes. If the process stops
