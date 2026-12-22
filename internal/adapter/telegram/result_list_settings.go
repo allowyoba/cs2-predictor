@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"strconv"
+	"strings"
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/platform/common"
@@ -54,51 +55,55 @@ func (h *UpdateHandler) setResultListVisibility(ctx context.Context, cb *Callbac
 	return true, h.resultListVisibilityView(ctx, target, saved)
 }
 
-func (h *UpdateHandler) eventTableLabel(mode chat.EventTableMode, locale common.LocaleCode) string {
-	switch mode {
-	case chat.EventTableFull:
-		return h.Texts.Get("settings.event_table_1", locale)
-	case chat.EventTableTopFive:
-		return h.Texts.Get("settings.event_table_2", locale)
-	case chat.EventTableCompact:
-		return h.Texts.Get("settings.event_table_3", locale)
+func (h *UpdateHandler) reportLabel(key string, mode int, locale common.LocaleCode) string {
+	return h.Texts.Get(reportKey(key)+"_"+strconv.Itoa(mode), locale)
+}
+func reportKey(key string) string { return "settings." + key }
+
+func reportOptionRoute(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	key, raw, change := strings.Cut(strings.TrimPrefix(data, "settings:"), ":")
+	switch key {
+	case "notification_mode":
+		return reportOption(h, ctx, cb, target, settings, key, raw, change, chat.NotifyMinimal, func(row *chat.Settings) *chat.NotificationMode { return &row.NotificationMode })
+	case "event_table":
+		return reportOption(h, ctx, cb, target, settings, key, raw, change, chat.EventTableCompact, func(row *chat.Settings) *chat.EventTableMode { return &row.EventTableMode })
 	default:
-		return h.Texts.Get("settings.event_table_0", locale)
+		return false, newValidationError("unknown report option")
 	}
 }
 
-func (h *UpdateHandler) eventTableView(ctx context.Context, target replyTarget, settings chat.Settings) error {
+func reportOption[T ~int16](h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, key, raw string, change bool, last T, field func(*chat.Settings) *T) (bool, error) {
+	if change {
+		value, err := strconv.ParseInt(raw, 10, 16)
+		if err != nil || value < 0 || value > int64(last) {
+			return false, newValidationError("invalid report option")
+		}
+		mode := T(value)
+		changed := false
+		settings, err = chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+			current := field(next)
+			changed = *current != mode
+			*current = mode
+			return changed
+		})
+		if err != nil {
+			return false, err
+		}
+		if changed {
+			h.logAdminAction(ctx, settings.ChatID, &cb.From, key, h.reportLabel(key, int(mode), settings.Locale))
+		}
+		if err := h.toast(ctx, cb.ID, h.Texts.Get("settings.result_saved", settings.Locale)); err != nil {
+			return false, err
+		}
+	}
 	var rows [][]InlineButton
-	for mode := chat.EventTableDefault; mode <= chat.EventTableCompact; mode++ {
-		label := h.eventTableLabel(mode, settings.Locale)
-		if mode == settings.EventTableMode {
+	for mode := T(0); mode <= last; mode++ {
+		label := h.reportLabel(key, int(mode), settings.Locale)
+		if mode == *field(&settings) {
 			label = "✅ " + label
 		}
-		rows = append(rows, []InlineButton{button(label, "settings:event_table:"+strconv.Itoa(int(mode)))})
+		rows = append(rows, []InlineButton{button(label, "settings:"+key+":"+strconv.Itoa(int(mode)))})
 	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:messages")})
-	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("settings.event_table_help", settings.Locale)), &InlineKeyboard{InlineKeyboard: rows})
-}
-
-func (h *UpdateHandler) setEventTable(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, raw string) (bool, error) {
-	value, err := strconv.ParseInt(raw, 10, 16)
-	mode := chat.EventTableMode(value)
-	if err != nil || !mode.Valid() {
-		return false, newValidationError("invalid event table mode")
-	}
-	saved, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
-		changed := next.EventTableMode != mode
-		next.EventTableMode = mode
-		return changed
-	})
-	if err != nil {
-		return false, err
-	}
-	if settings.EventTableMode != mode {
-		h.logAdminAction(ctx, settings.ChatID, &cb.From, "event_table", h.eventTableLabel(mode, settings.Locale))
-	}
-	if err := h.toast(ctx, cb.ID, h.Texts.Get("settings.result_saved", settings.Locale)); err != nil {
-		return false, err
-	}
-	return true, h.eventTableView(ctx, target, saved)
+	return change, h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get(reportKey(key)+"_help", settings.Locale)), &InlineKeyboard{InlineKeyboard: rows})
 }

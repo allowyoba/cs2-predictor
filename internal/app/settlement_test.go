@@ -430,3 +430,16 @@ func TestResultSettlementService_WithoutRecapsEnqueuesOnlyTheGroupNotification(t
 		t.Fatalf("outbox.enqueued = %v, want only the group notification", outbox.enqueued)
 	}
 }
+
+func TestPredictionSummaryUsesOutcomesEvenInExactOnlyMode(t *testing.T) {
+	poll := prediction.Poll{PointsMode: competition.PointsExact, Options: []prediction.Option{
+		{Index: 3, Score: competition.MatchScore{First: 2}},
+		{Index: 4, Score: competition.MatchScore{First: 2, Second: 1}},
+		{Index: 7, Score: competition.MatchScore{Second: 2}},
+	}}
+	votes := []prediction.Vote{{OptionIndex: 7}, {OptionIndex: 4}, {OptionIndex: 4}, {OptionIndex: 3}, {OptionIndex: 100}}
+	got := summarizePredictions(poll, votes, competition.MatchScore{First: 2, Second: 1})
+	if got.Votes != 4 || got.Correct != 3 || got.Exact != 2 {
+		t.Fatalf("incorrect summary %+v", got)
+	}
+}

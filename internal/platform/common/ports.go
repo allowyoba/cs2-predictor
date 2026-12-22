@@ -167,7 +167,14 @@ type MatchResultBaseline struct {
 
 // MatchResultNotification is the payload for the "telegram.match-result"
 // outbox event type.
+type PredictionSummary struct {
+	Votes   int `json:"votes"`
+	Correct int `json:"correct"`
+	Exact   int `json:"exact"`
+}
+
 type MatchResultNotification struct {
+	Summary          *PredictionSummary     `json:"summary,omitempty"`
 	Corrected        bool                   `json:"corrected,omitempty"`
 	Baseline         *MatchResultBaseline   `json:"baseline,omitempty"`
 	MajorFinal       bool                   `json:"majorFinal,omitempty"`

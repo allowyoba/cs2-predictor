@@ -85,3 +85,40 @@ func paintMilestone(p painter, mask *image.Alpha, s Scene) error {
 	}
 	return p.lines(s.First, 500, 502, 882, 49, 56, foreground)
 }
+
+func paintScores(p painter, mask *image.Alpha, s Scene) error {
+	if err := p.text(s.Footer, 500, 124, 866, 46); err != nil {
+		return err
+	}
+	corrected := false
+	for i, r := range s.Scores[:min(6, len(s.Scores))] {
+		y := 201 + i*92
+		p.rule(y - 48)
+		if err := p.text(r.First, 225, y+13, 344, 37); err != nil {
+			return err
+		}
+		if err := p.text(r.Second, 775, y+13, 344, 37); err != nil {
+			return err
+		}
+		score, ink := r.Score, green
+		if r.Corrected {
+			score += "*"
+			ink = gold
+			corrected = true
+		}
+		if err := p.ink(score, 500, y+15, 188, 43, ink); err != nil {
+			return err
+		}
+		bar := image.Rect(444, y+30, 556, y+33)
+		draw.Draw(p.image, bar, image.NewUniform(ink), image.Point{}, draw.Src)
+		draw.Draw(mask, bar, image.Opaque, image.Point{}, draw.Src)
+	}
+	if !corrected {
+		return nil
+	}
+	label := "* Счёт исправлен"
+	if s.English {
+		label = "* Corrected score"
+	}
+	return p.ink(label, 500, p.image.Bounds().Dy()-25, 810, 29, muted)
+}

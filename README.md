@@ -34,6 +34,7 @@ run unattended for months.
 - Reminders, match results, tournament notices and operator alerts get a two-minute head start in the delivery queue. Older background messages catch up, and ready messages for the same recipient keep their order.
 - **Personal stats**: current streak, best streak ever, form over the last 10 predictions, per-team accuracy, and a
   30-day trend comparison.
+- **Result notifications** default to standard. Detailed adds vote totals and map scores. Compact updates an hourly post and minimal updates a daily post. A post covers up to six matches in one tournament and topic, in local time. Corrections stay with their original results. Split finals and messages with an AI forecast remain separate. Individual notifications still require an opt-in.
 - **Tournament results** can use the existing layout, show the full standings, show five leaders with a full-ranking button, or use compact text for three leaders. This setting is separate from the table after each match and keeps collapsed lists private until expanded.
 - **Monthly/yearly digests** are due at 20:00 local time on the first day of the next month. January 1 includes one year-end wrap
   with six awards. Scheduled through the outbox, with retries and per-chat notification switches.
