@@ -227,19 +227,7 @@ func encodeScene(ctx context.Context, s Scene, motion bool) (Media, error) {
 	return Media{data.Bytes(), "image/gif", "card.gif"}, nil
 }
 func paintScene(s Scene) (*image.RGBA, *image.Alpha, error) {
-	height := 600
-	if s.Kind == "scores" || s.Kind == "schedule" {
-		height = 222 + min(6, len(s.Scores))*92
-	}
-	if s.Kind == "match" {
-		height = 500
-	}
-	if s.Kind == "result" {
-		height = 360
-	}
-	if s.Kind == "award" {
-		height = 800
-	}
+	height := sceneHeight(s)
 	im := image.NewRGBA(image.Rect(0, 0, 1000, height))
 	draw.Draw(im, im.Bounds(), image.NewUniform(background), image.Point{}, draw.Src)
 	mask := image.NewAlpha(im.Bounds())
@@ -254,6 +242,8 @@ func paintScene(s Scene) (*image.RGBA, *image.Alpha, error) {
 	switch s.Kind {
 	case "match", "result":
 		err = paintMatch(p, mask, s)
+	case "player":
+		err = paintPlayer(p, mask, s)
 	case "ranking":
 		err = paintRanking(p, mask, s)
 	case "scores", "schedule":
@@ -487,4 +477,21 @@ func paletteSample(base *image.RGBA, mask *image.Alpha) *image.RGBA {
 		}
 	}
 	return sample
+}
+
+func sceneHeight(s Scene) int {
+	switch s.Kind {
+	case "scores", "schedule":
+		return 222 + min(6, len(s.Scores))*92
+	case "player":
+		return 420
+	case "match":
+		return 500
+	case "result":
+		return 360
+	case "award":
+		return 800
+	default:
+		return 600
+	}
 }
