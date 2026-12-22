@@ -356,11 +356,19 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | Group | `/topic here` | Binds the current Topic as the chat's default (managers only) |
 | Group panel in DM | `Settings → Access → Moderators` | Lists moderators; `/moderator add`/`remove` (reply to their message) appoints/removes, removal now asks to confirm |
 | DM | `/start`, `/menu` | Opens your personal dashboard or the administration hub, depending on your role |
+| DM | `/duels` | **My day → Duels**. Pick a group-local day, tournament or a subset of the next 12 open polls. Copy a private link and share it with one group member. The first other member who confirms before the first deadline (at most 24 hours) takes the seat. The sender can revoke an unused link. |
 | DM | `/today` | **My day** opens the next unanswered polls first, then your pending predictions and the latest results. Switch groups or open the Mini App. After a poll closes you can see how many chose the same score. Rank movement compares all-time places with the start of your local day. |
 | DM | `/stats` | Opens your results across every group you've voted in — all-time/yearly/monthly/per-chat. Votes in different chats count separately; a tournament tracked by two of your chats counts once toward your combined numbers. |
 | DM | `🔥 My Form` | Streaks/form/accuracy/trend; Mini App analytics is a separate row near the bottom of the personal cabinet |
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |
 | Any | Unsubscribe | Needs the second confirmation described above, except the bulk "clean up finished tournaments" flow |
+
+In the Mini App, use **Results → Duels** for the same controls.
+Duels use the original group polls. Both picks appear only after closure.
+The duel sums settled points, counts missed picks as zero and follows
+corrections and cancellations without awarding extra leaderboard points.
+Day and tournament duels also include newly published polls. Reopen
+**Duels** to see your invitations and head-to-head history.
 
 Opted-in chats receive the monthly top three and the year-to-date top three through the end
 of that month. The January 1 post includes December, the year and six yearly awards.
