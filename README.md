@@ -487,6 +487,8 @@ set.
 - The bot writes structured JSON to stdout. Log records contain operation descriptions, release metadata,
   selected aggregate counts, durations and error categories. Telegram identifiers, webhook URLs, raw
   provider errors, request data and unstructured dependency output are omitted even at debug level.
+- The dispatcher and provider sync store error categories. Operator views and webhook alerts
+  also filter older failures before display. HTTP and Telegram status codes remain visible.
 - Graceful shutdown on SIGINT/SIGTERM: stop new requests → wait for background jobs (sync, outbox) to finish →
   close the database pool.
 - A 429 from the Bot API retries automatically (up to 3×, honoring `retry_after`, capped at 30s) — never a plain

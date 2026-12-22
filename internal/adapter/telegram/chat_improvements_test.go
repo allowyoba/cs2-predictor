@@ -245,3 +245,25 @@ func TestHostPressureRendersMeasuredCPUSteal(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyAlertHidesProviderAndWebhookPayloads(t *testing.T) {
+	for _, kind := range []common.AdminAlertKind{common.AdminAlertWebhookBroken, common.AdminAlertProviderDown} {
+		server, calls := newRecordingServer(t)
+		h, chats := newTestHandler(t, server)
+		n := common.AdminAlertNotification{ChatID: 7, Kind: kind, Provider: "test", Detail: "HTTP 502 private response"}
+		raw, err := json.Marshal(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		publisher := NewAdminAlertPublisher(h.Client, chats, h.Texts, nil)
+		err = publisher.Publish(t.Context(), common.OutboxMessage{Payload: string(raw)})
+		server.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := findSendMessageText(t, *calls)
+		if strings.Contains(body, "private response") || !strings.Contains(body, "http_502") {
+			t.Fatal("unfiltered legacy alert")
+		}
+	}
+}

@@ -93,7 +93,7 @@ func (a *AdminAlerter) ProviderDown(ctx context.Context, provider string, failur
 	a.fanOut(ctx, "PROVIDER_HEALTH", provider+":down", func(chatID int64) common.AdminAlertNotification {
 		return common.AdminAlertNotification{
 			ChatID: chatID, Kind: common.AdminAlertProviderDown, Provider: provider,
-			Failures: failures, Detail: common.TruncateForLog([]byte(lastError)),
+			Failures: failures, Detail: common.FailureCategory(lastError),
 		}
 	})
 }
@@ -124,7 +124,7 @@ func (a *AdminAlerter) WebhookBroken(ctx context.Context, pending int, lastError
 	a.fanOut(ctx, "WEBHOOK", "broken", func(chatID int64) common.AdminAlertNotification {
 		return common.AdminAlertNotification{
 			ChatID: chatID, Kind: common.AdminAlertWebhookBroken, Count: pending,
-			Detail: common.TruncateForLog([]byte(lastError)),
+			Detail: common.FailureCategory(lastError),
 		}
 	})
 }

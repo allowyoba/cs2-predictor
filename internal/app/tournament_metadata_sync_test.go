@@ -217,7 +217,7 @@ func TestTournamentMetadataSync_RecordsFailureWhenSubscriptionsLookupErrors(t *t
 	sync := &TournamentMetadataSync{
 		Provider:      &fakeTournamentProvider{},
 		Catalog:       &fakeTournamentCatalog{},
-		Subscriptions: &erroringSubs{err: errors.New("db down")},
+		Subscriptions: &erroringSubs{err: context.DeadlineExceeded},
 		Metadata:      store, State: store,
 		Lock: fakeClusterLock{}, Log: slog.Default(),
 	}
@@ -227,8 +227,8 @@ func TestTournamentMetadataSync_RecordsFailureWhenSubscriptionsLookupErrors(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.ConsecutiveFailures != 1 || st.LastError != "db down" {
-		t.Fatalf("state = %+v, want ConsecutiveFailures=1 LastError=\"db down\"", st)
+	if st.ConsecutiveFailures != 1 || st.LastError != "timeout" {
+		t.Fatal("sync state must only retain a failure category")
 	}
 }
 
