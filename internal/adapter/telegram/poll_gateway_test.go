@@ -1051,3 +1051,24 @@ func TestStopFinalizesPermanentlyUnavailablePoll(t *testing.T) {
 		})
 	}
 }
+
+func TestPollOptionIDsBindByUniqueLabel(t *testing.T) {
+	request := []map[string]string{{"text": "2:0 (1.45)"}, {"text": "0:2 (2.31)"}}
+	var response ElectionPoll
+	if err := json.Unmarshal([]byte(`{"options":[{"text":"0:2 (2.31)","persistent_id":"b"},{"text":"2:0 (1.45)","persistent_id":"a"}]}`), &response); err != nil {
+		t.Fatal(err)
+	}
+	if got := pollOptionIDs(request, response.Options); len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatal("reordered options were not mapped back to original scores")
+	}
+	first, second := response.Options[1], response.Options[0]
+	for _, sent := range [][]ElectionOption{
+		nil, {first}, {first, first}, {first, {Text: second.Text, PersistentID: first.PersistentID}},
+		{first, {Text: first.Text, PersistentID: second.PersistentID}},
+		{first, {Text: second.Text}}, {first, {Text: "0:2", PersistentID: second.PersistentID}},
+	} {
+		if got := pollOptionIDs(request, sent); got != nil {
+			t.Fatal("accepted ambiguous or incomplete option mapping")
+		}
+	}
+}

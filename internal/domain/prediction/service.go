@@ -171,6 +171,11 @@ func (s *Service) send(ctx context.Context, stored Poll, retry *competition.Matc
 		}
 		poll.TelegramPollID = &sent.PollID
 		poll.TelegramMessageID = &sent.MessageID
+		if len(sent.OptionPersistentIDs) == len(poll.Options) {
+			for i, id := range sent.OptionPersistentIDs {
+				poll.Options[i].PersistentID = id
+			}
+		}
 		poll.TopicID = sent.TopicID
 		delivered, err = s.repo.SavePoll(ctx, poll)
 		if err != nil {
@@ -246,25 +251,22 @@ func retryMatches(p Poll, m competition.Match) bool {
 	return true
 }
 
-// RecordVote applies a Telegram poll_answer update. optionIds with anything
-// other than exactly one valid option index is treated as a withdrawal
-// (Telegram sends an empty list when the user retracts their vote); a
-// single invalid index is silently dropped, leaving any prior vote intact.
-// Both "poll not found" and "poll not open / already past closesAt" are
-// silent no-ops.
-func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string) (resultErr error) {
-	return s.recordVote(ctx, telegramPollID, userID, optionIDs, username, displayName, s.clock.Now(), nil)
+// RecordVote accepts legacy numeric choices. An empty choice withdraws the vote.
+func (s *Service) RecordVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string) error {
+	return s.recordVote(ctx, telegramPollID, TelegramVote{
+		UserID: userID, OptionIDs: optionIDs, Username: username, DisplayName: displayName, ReceivedAt: s.clock.Now(),
+	}, false)
 }
 
-func (s *Service) RecordTelegramVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string, updateID int64, receivedAt time.Time) error {
-	return s.recordVote(ctx, telegramPollID, userID, optionIDs, username, displayName, receivedAt, &updateID)
+func (s *Service) RecordTelegramVote(ctx context.Context, telegramPollID string, vote TelegramVote) error {
+	return s.recordVote(ctx, telegramPollID, vote, true)
 }
 
 type telegramVoteOrderRepository interface {
 	AcceptTelegramVote(context.Context, common.PollID, common.UserID, int64) (bool, error)
 }
 
-func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID common.UserID, optionIDs []int, username *string, displayName string, receivedAt time.Time, updateID *int64) (resultErr error) {
+func (s *Service) recordVote(ctx context.Context, telegramPollID string, vote TelegramVote, ordered bool) (resultErr error) {
 	start := time.Now()
 	result := "accepted"
 	defer func() {
@@ -277,16 +279,17 @@ func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID 
 		}
 		s.observe("vote", result, start, count)
 	}()
+	if !vote.validChoice() {
+		result = "invalid_option"
+		return nil
+	}
 	poll, err := s.repo.FindByTelegramPollID(ctx, telegramPollID)
 	if err != nil {
 		return err
 	}
-	if poll == nil && updateID != nil {
+	if poll == nil && ordered {
 		if repo, ok := s.repo.(earlyTelegramVoteRepository); ok {
-			buffered, err := repo.BufferEarlyVote(ctx, telegramPollID, EarlyTelegramVote{
-				UserID: userID, UpdateID: *updateID, OptionIDs: optionIDs,
-				Username: username, DisplayName: displayName, ReceivedAt: receivedAt,
-			})
+			buffered, err := repo.BufferEarlyVote(ctx, telegramPollID, vote)
 			if err != nil {
 				return err
 			}
@@ -308,7 +311,7 @@ func (s *Service) recordVote(ctx context.Context, telegramPollID string, userID 
 		if err := s.applyEarlyVotes(ctx, poll); err != nil {
 			return err
 		}
-		return s.applyReceivedVote(ctx, poll, userID, optionIDs, username, displayName, receivedAt, &result, updateID)
+		return s.applyReceivedVote(ctx, poll, vote, &result, ordered)
 	})
 }
 
@@ -317,7 +320,8 @@ type delayedVoteRepository interface {
 	QueueVoteRecount(context.Context, common.PollID) error
 }
 
-func (s *Service) applyReceivedVote(ctx context.Context, poll Poll, userID common.UserID, optionIDs []int, username *string, displayName string, at time.Time, result *string, updateID *int64) error {
+func (s *Service) applyReceivedVote(ctx context.Context, poll Poll, vote TelegramVote, result *string, ordered bool) error {
+	at := vote.ReceivedAt
 	if poll.Status == PollCancelled || !at.Before(poll.ClosesAt) {
 		*result = "closed"
 		return nil
@@ -328,12 +332,12 @@ func (s *Service) applyReceivedVote(ctx context.Context, poll Poll, userID commo
 			return err
 		}
 		if allowed {
-			return s.applyVote(ctx, poll, userID, optionIDs, username, displayName, at, result, updateID)
+			return s.applyVote(ctx, poll, vote, result, ordered)
 		}
 	}
 
 	repo, ok := s.repo.(delayedVoteRepository)
-	if !ok || updateID == nil || !poll.BotManagedDeadline {
+	if !ok || !ordered || !poll.BotManagedDeadline {
 		*result = "closed"
 		return nil
 	}
@@ -342,7 +346,7 @@ func (s *Service) applyReceivedVote(ctx context.Context, poll Poll, userID commo
 		*result = "closed"
 		return err
 	}
-	if err := s.applyVote(ctx, poll, userID, optionIDs, username, displayName, at, result, updateID); err != nil {
+	if err := s.applyVote(ctx, poll, vote, result, ordered); err != nil {
 		return err
 	}
 	if *result == "accepted" || *result == "withdrawn" {
@@ -351,49 +355,37 @@ func (s *Service) applyReceivedVote(ctx context.Context, poll Poll, userID commo
 	return nil
 }
 
-func (s *Service) applyVote(ctx context.Context, poll Poll, userID common.UserID, optionIDs []int, username *string, displayName string, now time.Time, result *string, updateID *int64) error {
-	if len(optionIDs) == 1 {
-		valid := false
-		for _, option := range poll.Options {
-			if option.Index == optionIDs[0] {
-				valid = true
-				break
-			}
-		}
-		if !valid {
-			*result = "invalid_option"
-			return nil
-		}
+func (s *Service) applyVote(ctx context.Context, poll Poll, vote TelegramVote, result *string, ordered bool) error {
+	option, valid := vote.optionIndex(poll.Options)
+	if !valid {
+		*result = "invalid_option"
+		return nil
 	}
-	if updateID != nil {
+	if ordered {
 		if repo, ok := s.repo.(telegramVoteOrderRepository); ok {
-			accepted, err := repo.AcceptTelegramVote(ctx, poll.ID, userID, *updateID)
+			accepted, err := repo.AcceptTelegramVote(ctx, poll.ID, vote.UserID, vote.UpdateID)
 			if err != nil || !accepted {
 				*result = "stale_update"
 				return err
 			}
 		}
 	}
-	if len(optionIDs) != 1 {
+	if option == nil {
 		*result = "withdrawn"
-		if err := s.repo.RemoveVote(ctx, poll.ID, userID); err != nil {
+		if err := s.repo.RemoveVote(ctx, poll.ID, vote.UserID); err != nil {
 			return err
 		}
-		return s.trackVote(ctx, poll, userID, nil, now)
-	}
-	option := optionIDs[0]
-
-	if err := s.repo.SaveVote(ctx, Vote{
+	} else if err := s.repo.SaveVote(ctx, Vote{
 		PollID:      poll.ID,
-		UserID:      userID,
-		OptionIndex: option,
-		Username:    username,
-		DisplayName: displayName,
-		VotedAt:     now,
+		UserID:      vote.UserID,
+		OptionIndex: *option,
+		Username:    vote.Username,
+		DisplayName: vote.DisplayName,
+		VotedAt:     vote.ReceivedAt,
 	}); err != nil {
 		return err
 	}
-	return s.trackVote(ctx, poll, userID, &option, now)
+	return s.trackVote(ctx, poll, vote.UserID, option, vote.ReceivedAt)
 }
 
 func (s *Service) trackVote(ctx context.Context, poll Poll, user common.UserID, option *int, at time.Time) error {

@@ -75,23 +75,21 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 	withdrew := common.UserID{Value: 42}
 	inbound := prediction.NewService(polls, nil, clock)
 	gateway := earlyVoteGateway{send: func() (prediction.SentPoll, error) {
-		for _, answer := range []struct {
-			user    common.UserID
-			update  int64
-			options []int
-		}{
-			{voter, 10, []int{0}},
-			{voter, 12, []int{1}},
-			{voter, 11, []int{0}},
-			{withdrew, 13, []int{0}},
-			{withdrew, 14, nil},
+		for _, answer := range []prediction.TelegramVote{
+			{UserID: voter, UpdateID: 10, OptionIDs: []int{0}},
+			{UserID: voter, UpdateID: 12, OptionIDs: []int{0}, OptionPersistentIDs: []string{"second"}},
+			{UserID: voter, UpdateID: 11, OptionIDs: []int{0}},
+			{UserID: withdrew, UpdateID: 13, OptionPersistentIDs: []string{"third"}},
+			{UserID: withdrew, UpdateID: 14, OptionIDs: []int{}},
 		} {
 			clock.now = clock.now.Add(time.Millisecond)
-			if err := inbound.RecordTelegramVote(ctx, telegramPoll, answer.user, answer.options, nil, "Voter", answer.update, clock.now); err != nil {
+			answer.ReceivedAt, answer.DisplayName = clock.now, "Voter"
+			if err := inbound.RecordTelegramVote(ctx, telegramPoll, answer); err != nil {
 				return prediction.SentPoll{}, err
 			}
 		}
-		return prediction.SentPoll{PollID: telegramPoll, MessageID: 1}, nil
+		return prediction.SentPoll{PollID: telegramPoll, MessageID: 1,
+			OptionPersistentIDs: []string{"first", "second", "third", "fourth"}}, nil
 	}}
 	service := prediction.NewService(polls, gateway, clock)
 	if replayFails {
@@ -106,6 +104,18 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 	}
 	if poll.TelegramPollID == nil || *poll.TelegramPollID != telegramPoll {
 		t.Fatalf("publication did not bind Telegram poll: %+v", poll)
+	}
+	stored, err := polls.FindByTelegramPollID(ctx, telegramPoll)
+	if err != nil || stored == nil || len(stored.Options) != 4 || stored.Options[1].PersistentID != "second" {
+		t.Fatalf("single poll missing persisted option mapping: %v", err)
+	}
+	stored.Options[1].PersistentID = "changed"
+	if _, err := polls.SavePoll(ctx, *stored); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := polls.PollsForMatch(ctx, match.ID)
+	if err != nil || len(listed) != 1 || len(listed[0].Options) != 4 || listed[0].Options[1].PersistentID != "second" {
+		t.Fatalf("batch read lost published option mapping: %v", err)
 	}
 	if replayFails {
 		var pending int
@@ -208,7 +218,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err != nil || len(claimed) != 1 {
 			t.Fatalf("initial settlement claim: %+v, %v", claimed, err)
 		}
-		if err := inbound.RecordTelegramVote(ctx, telegramPoll, voter, []int{0}, nil, "Voter", 15, actualStart.Add(-2*time.Millisecond)); err != nil {
+		if err := inbound.RecordTelegramVote(ctx, telegramPoll, prediction.TelegramVote{UserID: voter, OptionIDs: []int{0}, DisplayName: "Voter", UpdateID: 15, ReceivedAt: actualStart.Add(-2 * time.Millisecond)}); err != nil {
 			t.Fatal(err)
 		}
 		if err := catalog.ClearPendingSettlement(ctx, claimed[0]); err != nil {
@@ -236,13 +246,13 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err != nil || activeNotices != 1 {
 			t.Fatalf("corrected match result has %d active notices, error %v", activeNotices, err)
 		}
-		if err := inbound.RecordTelegramVote(ctx, telegramPoll, voter, []int{1}, nil, "Voter", 16, actualStart); err != nil {
+		if err := inbound.RecordTelegramVote(ctx, telegramPoll, prediction.TelegramVote{UserID: voter, OptionIDs: []int{1}, DisplayName: "Voter", UpdateID: 16, ReceivedAt: actualStart}); err != nil {
 			t.Fatal(err)
 		}
 		if result, _, err := settlements.Result(ctx, poll.ID); err != nil || result.NeedsVoteRecount {
 			t.Fatalf("vote at kickoff changed settlement: %+v, %v", result, err)
 		}
-		if err := inbound.RecordTelegramVote(ctx, telegramPoll, voter, []int{1}, nil, "Voter", 16, actualStart.Add(-time.Millisecond)); err != nil {
+		if err := inbound.RecordTelegramVote(ctx, telegramPoll, prediction.TelegramVote{UserID: voter, OptionIDs: []int{1}, DisplayName: "Voter", UpdateID: 16, ReceivedAt: actualStart.Add(-time.Millisecond)}); err != nil {
 			t.Fatal(err)
 		}
 		sync.RetryPendingSettlements(ctx)
@@ -380,7 +390,7 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 	if err != nil || len(votes) != 1 || votes[0].UserID != voter || votes[0].OptionIndex != 1 {
 		t.Fatalf("replayed votes = %+v, %v", votes, err)
 	}
-	if buffered, err := polls.BufferEarlyVote(ctx, telegramPoll, prediction.EarlyTelegramVote{}); err != nil || buffered {
+	if buffered, err := polls.BufferEarlyVote(ctx, telegramPoll, prediction.TelegramVote{}); err != nil || buffered {
 		t.Fatalf("published poll was buffered: %v, %v", buffered, err)
 	}
 	var pending int
