@@ -50,7 +50,7 @@ func (p *MatchResultPublisher) resultOdds(ctx context.Context, n *common.MatchRe
 		return nil, true, nil
 	}
 	limit := 5
-	if settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID}); err != nil {
+	if settings, err := deliveryChat(ctx, p.chats, common.ChatID{Value: n.ChatID}); err != nil {
 		return nil, false, err
 	} else if settings != nil && settings.ResultLeaderboardSize != 0 {
 		limit = settings.ResultLeaderboardSize

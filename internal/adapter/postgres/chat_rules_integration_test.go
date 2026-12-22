@@ -21,7 +21,7 @@ func TestChatRulesArchiveTiebreakForCompletedTournament(t *testing.T) {
 	scores := pg.NewScoringRepository(pool)
 	id := common.ChatID{Value: -883}
 	settings, err := chats.Find(ctx, id)
-	if err != nil || settings == nil || settings.QuietSilent || settings.ExactTiebreak || settings.EventTableMode != chat.EventTableDefault {
+	if err != nil || settings == nil || settings.QuietSilent || settings.ExactTiebreak || settings.EventTableMode != chat.EventTableDefault || settings.NotificationMode != chat.NotifyStandard {
 		t.Fatal("expected legacy defaults")
 	}
 	now := time.Now().UTC()
@@ -72,11 +72,12 @@ func TestChatRulesArchiveTiebreakForCompletedTournament(t *testing.T) {
 	settings.ExactTiebreak = true
 	settings.QuietSilent = true
 	settings.EventTableMode = chat.EventTableTopFive
+	settings.NotificationMode = chat.NotifyCompact
 	if _, err := chats.Save(ctx, *settings); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := chats.Find(ctx, id)
-	if err != nil || loaded == nil || !loaded.QuietSilent || !loaded.ExactTiebreak || loaded.EventTableMode != chat.EventTableTopFive {
+	if err != nil || loaded == nil || !loaded.QuietSilent || !loaded.ExactTiebreak || loaded.EventTableMode != chat.EventTableTopFive || loaded.NotificationMode != chat.NotifyCompact {
 		t.Fatal("settings not persisted")
 	}
 	check(event, 2)

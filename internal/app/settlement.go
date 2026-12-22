@@ -307,7 +307,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	}
 	finalStandings := resultStandings(finalAfter, baseline.FinalStandings, nil, nil)
 
-	if err := s.enqueueMatchResult(ctx, event, match, poll, standings, finalStandings, majorFinal, baseline, corrected); err != nil {
+	if err := s.enqueueMatchResult(ctx, event, match, poll, standings, finalStandings, majorFinal, baseline, corrected, summarizePredictions(poll, votes, *match.Score)); err != nil {
 		return err
 	}
 	if err := s.enqueueRecaps(ctx, poll, match, event, votes, deltas); err != nil {
@@ -322,7 +322,29 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	return nil
 }
 
-func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, standings, finalStandings []common.StandingNotification, majorFinal bool, baseline *common.MatchResultBaseline, corrected bool) error {
+func summarizePredictions(poll prediction.Poll, votes []prediction.Vote, score competition.MatchScore) *common.PredictionSummary {
+	summary := &common.PredictionSummary{}
+	byOption := make(map[int]competition.MatchScore, len(poll.Options))
+	for _, o := range poll.Options {
+		byOption[o.Index] = o.Score
+	}
+	for _, vote := range votes {
+		predicted, ok := byOption[vote.OptionIndex]
+		if !ok {
+			continue
+		}
+		summary.Votes++
+		if predicted.Outcome() == score.Outcome() {
+			summary.Correct++
+		}
+		if predicted == score {
+			summary.Exact++
+		}
+	}
+	return summary
+}
+
+func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, standings, finalStandings []common.StandingNotification, majorFinal bool, baseline *common.MatchResultBaseline, corrected bool, summary *common.PredictionSummary) error {
 	var firstName, secondName string
 	if match.FirstTeam != nil {
 		firstName = match.FirstTeam.Name
@@ -331,7 +353,7 @@ func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event 
 		secondName = match.SecondTeam.Name
 	}
 	notification := common.MatchResultNotification{
-		Baseline: baseline, Corrected: corrected,
+		Baseline: baseline, Corrected: corrected, Summary: summary,
 		ChatID: poll.ChatID.Value, TopicID: poll.TopicID, ReplyToMessageID: poll.TelegramMessageID,
 		EventID: event.ID.Value.String(), EventName: event.Name, Stage: match.Stage, Format: match.Format.Label(),
 		FirstTeam: firstName, SecondTeam: secondName, Score: match.Score.String(), Standings: standings, MajorFinal: majorFinal, FinalStandings: finalStandings, MapScores: mapScoreLines(match.Maps),

@@ -269,7 +269,7 @@ func medalFor(rank int) string {
 }
 
 func resolveLocale(ctx context.Context, chats chat.Repository, chatID common.ChatID) common.LocaleCode {
-	settings, err := chats.Find(ctx, chatID)
+	settings, err := deliveryChat(ctx, chats, chatID)
 	if err != nil || settings == nil {
 		return common.LocaleRU
 	}
@@ -513,7 +513,7 @@ func movementIndicator(rank int, previousRank *int, texts *Texts, locale common.
 // them: crest emoji when there is one, else the flag the chat prefers.
 func (p *MatchResultPublisher) teamNames(ctx context.Context, n common.MatchResultNotification) (crestName, crestName) {
 	preferHLTV := false
-	if settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID}); err == nil && settings != nil {
+	if settings, err := deliveryChat(ctx, p.chats, common.ChatID{Value: n.ChatID}); err == nil && settings != nil {
 		preferHLTV = settings.PreferHLTVFlags && n.Game == string(competition.GameCS2)
 	}
 	return p.Crests.name(badgeTeam(n.FirstSide), n.FirstTeam, preferHLTV),
@@ -551,6 +551,19 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 		}
 		n.Corrected = n.Corrected || post.MessageID > 0
 	}
+	settings, err := deliveryChat(ctx, p.chats, common.ChatID{Value: n.ChatID})
+	if err != nil {
+		return err
+	}
+	if settings != nil {
+		ctx = context.WithValue(ctx, deliveryChatKey{}, settings)
+		if store, ok := p.Receipts.(common.ResultGroupStore); ok && useResultGroup(n, post, settings.NotificationMode) {
+			if err := p.sendGroupedResult(ctx, store, message, *settings, n, &post); err != nil {
+				return err
+			}
+			return p.finishResult(ctx, message.ID.String(), n, post)
+		}
+	}
 	if err := p.sendResult(ctx, n, &post); err != nil {
 		return err
 	}
@@ -575,7 +588,7 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	if err != nil {
 		return err
 	}
-	settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID})
+	settings, err := deliveryChat(ctx, p.chats, common.ChatID{Value: n.ChatID})
 	if err != nil {
 		return err
 	}
@@ -622,7 +635,9 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 
 	blocks := p.resultBlocks(n, locale, oddsOnly, settings, layout, title, contextLine)
 	blocks = p.addAIForecast(locale, n.AI, blocks, msgPayload, text)
-	if len(n.MapScores) > 0 {
+	if settings != nil && settings.NotificationMode == chat.NotifyDetailed {
+		blocks = p.detailedResult(locale, n, blocks, msgPayload)
+	} else if len(n.MapScores) > 0 {
 		details := make([]any, 0, len(n.MapScores))
 		for _, score := range n.MapScores {
 			details = append(details, richParagraph(escapeHTML(score)))
@@ -1446,7 +1461,7 @@ func retireChatDestination(ctx context.Context, chats chat.Repository, payload m
 
 func (p *MatchResultPublisher) limitStandings(ctx context.Context, n *common.MatchResultNotification) error {
 	limit := 5
-	if settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID}); err != nil {
+	if settings, err := deliveryChat(ctx, p.chats, common.ChatID{Value: n.ChatID}); err != nil {
 		return err
 	} else if settings != nil && settings.ResultLeaderboardSize != 0 {
 		limit = settings.ResultLeaderboardSize

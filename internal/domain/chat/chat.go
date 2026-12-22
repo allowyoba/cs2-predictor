@@ -42,6 +42,7 @@ type ManagedChatSummary struct {
 }
 
 type Settings struct {
+	NotificationMode      NotificationMode
 	ChatID                common.ChatID
 	Title                 string
 	Locale                common.LocaleCode
