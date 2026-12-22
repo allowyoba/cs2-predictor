@@ -271,7 +271,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	if err := s.restoreVotesAtCutoff(ctx, match, poll); err != nil {
 		return err
 	}
-	awards, err := s.scoringSvc.Settle(ctx, event, match, poll)
+	awards, votes, err := s.scoringSvc.SettleWithVotes(ctx, event, match, poll)
 	if err != nil {
 		return err
 	}
@@ -310,7 +310,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	if err := s.enqueueMatchResult(ctx, event, match, poll, standings, finalStandings, majorFinal, baseline, corrected); err != nil {
 		return err
 	}
-	if err := s.enqueueRecaps(ctx, poll, match, event, match.Score.String(), deltas); err != nil {
+	if err := s.enqueueRecaps(ctx, poll, match, event, votes, deltas); err != nil {
 		return err
 	}
 	// Inside the same transaction as the awards that caused it: a
@@ -409,26 +409,10 @@ func (s *ResultSettlementService) pollAwardPoints(ctx context.Context, poll comm
 	return nil, nil
 }
 
-// enqueueRecaps hands one private result recap to the outbox per voter who
-// asked for them. It runs inside settleOne's transaction, so a recap is
-// never owed for a settlement that rolled back — the same
-// transactional-outbox rule the group notification follows.
-//
-// A vote with no award is still worth a recap: "you had 2:1, it finished
-// 2:0" is the interesting half of the message, and only telling people
-// when they were right makes the feature feel like flattery.
-//
-//nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
+// A recap also goes to opted-in voters who earned no award.
 func (s *ResultSettlementService) enqueueRecaps(ctx context.Context, poll prediction.Poll, match competition.Match,
-	event competition.Event, score string, deltas map[common.UserID]int) error {
-	if s.audience == nil {
-		return nil
-	}
-	votes, err := s.predictions.Votes(ctx, poll.ID)
-	if err != nil {
-		return err
-	}
-	if len(votes) == 0 {
+	event competition.Event, votes []prediction.Vote, deltas map[common.UserID]int) error {
+	if s.audience == nil || len(votes) == 0 {
 		return nil
 	}
 	candidates := make([]common.UserID, 0, len(votes))
@@ -454,6 +438,8 @@ func (s *ResultSettlementService) enqueueRecaps(ctx context.Context, poll predic
 	if s.chatTitles != nil {
 		chatTitle = s.chatTitles(ctx, poll.ChatID)
 	}
+	score := match.Score.String()
+	payloads := make([]string, 0, len(recipients))
 	firstName, secondName := "", ""
 	if match.FirstTeam != nil {
 		firstName = match.FirstTeam.Name
@@ -478,11 +464,9 @@ func (s *ResultSettlementService) enqueueRecaps(ctx context.Context, poll predic
 		if err != nil {
 			return err
 		}
-		if _, err := s.outbox.Enqueue(ctx, "MATCH_POLL", poll.ID.Value.String(), "telegram.result-recap", string(payload)); err != nil {
-			return err
-		}
+		payloads = append(payloads, string(payload))
 	}
-	return nil
+	return enqueuePollMessages(ctx, s.outbox, poll.ID, "telegram.result-recap", payloads)
 }
 
 func (s *ResultSettlementService) logf(msg string, args ...any) {
