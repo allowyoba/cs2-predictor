@@ -2231,7 +2231,7 @@
     [match.first_team, match.second_team].forEach((team, index) => {
       const row = el('div', 'bracket-side');
       if (team) row.append(teamMark(game.toLowerCase(), team));
-      else row.append(el('span', 'team-logo', '?'));
+      else row.append(el('span', 'team-logo missing', '?'));
       row.append(el('strong', null, team || t('ui.bracket_pending')));
       if (score?.length === 2) {
         const win = score[index] > score[1 - index];
@@ -2244,7 +2244,8 @@
     if (match.points != null) details.push(t('ui.playoffs_points', match.points));
     if (details.length) card.append(el('p', 'bracket-summary', details.join(' · ')));
     if (match.corrected) card.append(el('p', 'field-hint', t('ui.score_recalculated')));
-    if (scope.chat < 0 && match.poll_url?.startsWith('https://t.me/') && Date.parse(match.closes_at) > Date.now()) {
+    if (scope.chat < 0 && match.first_team && match.second_team && !match.actual
+      && match.poll_url?.startsWith('https://t.me/') && Date.parse(match.closes_at) > Date.now()) {
       const link = pollLink(match.poll_url, t(match.predicted ? 'ui.change_pick' : 'ui.vote'));
       link.addEventListener('click', (event) => {
         if (Date.parse(match.closes_at) <= Date.now()) {
@@ -2257,7 +2258,102 @@
     return card;
   }
 
-  function renderPlayoffs(root, body) {
+  function finalEntry(game, team, label) {
+    const row = el('div', 'final-entry');
+    row.append(teamMark(game.toLowerCase(), team.name));
+    const meta = el('div');
+    meta.append(el('span', 'bracket-meta', label), el('strong', null, team.name));
+    row.append(meta);
+    return row;
+  }
+
+  function finalForm(pick, eventID) {
+    const form = el('form', 'final-form');
+    function selector(title, prefill) {
+      const field = el('label', 'final-label', title);
+      const select = el('select', 'bracket-picker');
+      select.required = true;
+      select.append(new Option(t('ui.finals_team'), ''));
+      for (const team of pick.candidates) select.append(new Option(team.name, team.id));
+      if (prefill && pick.candidates.some((team) => team.id === prefill.id)) select.value = prefill.id;
+      field.append(select);
+      form.append(field);
+      return select;
+    }
+    const winner = selector(t('ui.finals_champion'), pick.saved?.winner);
+    const other = selector(t('ui.finals_runner'), pick.saved?.other);
+    const save = el('button', 'primary-button', t('ui.finals_save'));
+    save.type = 'submit';
+    form.append(save);
+    let pending = false;
+    const valid = () => winner.value && other.value && winner.value !== other.value
+      && (winner.value !== pick.saved?.winner.id || other.value !== pick.saved?.other.id);
+    function refresh() {
+      if (winner.value && other.value === winner.value) other.value = '';
+      for (const option of other.options) option.disabled = !!option.value && option.value === winner.value;
+      save.disabled = pending || !valid();
+    }
+    winner.addEventListener('change', refresh);
+    other.addEventListener('change', refresh);
+    refresh();
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (pending || !valid() || !form.isConnected) return;
+      if (Date.parse(pick.closes_at) <= Date.now()) { void loadPlayoffs(); return; }
+      const body = { winner: winner.value, other: other.value, key: pick.key };
+      pending = true;
+      save.textContent = t('ui.saving');
+      save.disabled = winner.disabled = other.disabled = true;
+      const revision = loadVersions.get('playoffs');
+      let notice;
+      try {
+        const path = '/api/miniapp/v1/me/playoffs/pick' + scopeQuery({ event: eventID });
+        const response = await fetchJSON(path, { signed: true, method: 'POST', body });
+        notice = t(response.saved ? 'ui.finals_saved' : 'ui.finals_unverified');
+      } catch (error) {
+        notice = t(error.status === 409 ? 'ui.finals_refresh' : 'ui.finals_unverified');
+      }
+      if (!revoked && !suspended && form.isConnected && revision === loadVersions.get('playoffs')) void loadPlayoffs(notice);
+    });
+    return form;
+  }
+
+  function finalPanel(pick, eventID, game, notice) {
+    const panel = el('section', 'final-panel');
+    panel.append(el('h3', 'final-heading', t('ui.finals_title')));
+    if (typeof notice === 'string' && notice) {
+      const line = el('p', 'final-notice', notice);
+      line.setAttribute('role', 'status');
+      panel.append(line);
+    }
+    if (pick.saved) {
+      panel.append(finalEntry(game, pick.saved.winner, t('ui.finals_champion')),
+        finalEntry(game, pick.saved.other, t('ui.finals_runner')));
+    }
+    if (pick.actual) panel.append(el('p', 'progress-info', t('ui.finals_result', pick.actual.winner.name, pick.actual.other.name)));
+    if (pick.late) panel.append(el('p', 'progress-info', t('ui.finals_late')));
+    else if (pick.grade) {
+      const result = t(pick.grade.champion ? 'ui.finals_right' : 'ui.finals_wrong');
+      panel.append(el('strong', 'final-verdict', result + ' · ' + t('ui.finals_count', pick.grade.finalists)));
+    }
+    const before = Date.parse(pick.closes_at) > Date.now();
+    if (before && pick.key && !pick.closed && pick.candidates?.length >= 2) {
+      panel.append(el('strong', 'final-until', t('ui.finals_until', startsAtText(pick.closes_at))));
+      const form = finalForm(pick, eventID);
+      if (pick.saved) {
+        const edit = el('details', 'final-edit');
+        edit.append(el('summary', null, t('ui.finals_change')), form);
+        panel.append(edit);
+      } else panel.append(form);
+    } else if (!pick.actual && !pick.late) {
+      const ended = pick.closed || (pick.closes_at && !before);
+      panel.append(el('p', 'progress-info', t(ended ? 'ui.finals_closed' : 'ui.finals_unavailable')));
+    }
+    if (pick.saved || pick.key) panel.append(el('p', 'progress-info', t('ui.finals_info')));
+    return panel;
+  }
+
+  function renderPlayoffs(root, body, notice) {
     const events = body.events || [];
     const matches = body.entries || [];
     playoffEvent = body.selected || '';
@@ -2277,6 +2373,15 @@
       });
       root.append(picker, el('h2', 'bracket-title', current?.name || t('ui.bracket_tournament')));
     } else if (matches.length) root.append(el('h2', 'bracket-title', matches[0].event));
+    const deadlines = matches.map((m) => Date.parse(m.closes_at));
+    if (body.final?.key) deadlines.push(Date.parse(body.final.closes_at));
+    const next = Math.min(...deadlines.filter((ts) => ts > Date.now()));
+    if (Number.isFinite(next)) playoffTimer = setTimeout(() => {
+      if (!revoked && !suspended && activeScreen() === 'playoffs') void loadPlayoffs();
+    }, Math.min(2147483647, Math.max(50, next - Date.now() + 50)));
+    if (current && body.final && (body.final.saved || !body.final.closed || notice)) {
+      root.append(finalPanel(body.final, playoffEvent, game, notice));
+    }
     if (!matches.length) {
       root.append(emptyLine(t(current ? 'ui.bracket_no_rounds' : 'ui.playoffs_empty')));
       return;
@@ -2316,13 +2421,10 @@
     }
     root.append(list);
     draw();
-    const next = Math.min(...matches.map((m) => Date.parse(m.closes_at)).filter((ts) => ts > Date.now()));
-    if (Number.isFinite(next)) playoffTimer = setTimeout(() => {
-      if (!revoked && !suspended && activeScreen() === 'playoffs') void loadPlayoffs();
-    }, Math.min(2147483647, Math.max(50, next - Date.now() + 50)));
+
   }
 
-  async function loadPlayoffs() {
+  async function loadPlayoffs(notice = '') {
     const root = document.querySelector('#playoffRounds');
     const revision = (loadVersions.get('playoffs') || 0) + 1;
     loadVersions.set('playoffs', revision);
@@ -2336,7 +2438,7 @@
       const path = '/api/miniapp/v1/me/playoffs' + scopeQuery({ event: playoffEvent });
       const body = await fetchJSON(path, { signed: true, requestKey: 'playoffs' });
       if (revision !== loadVersions.get('playoffs')) return;
-      renderPlayoffs(root, body);
+      renderPlayoffs(root, body, notice);
     } catch (error) {
       if (revision === loadVersions.get('playoffs')) root.replaceChildren(failedLine(describeFailure(error, t('ui.playoff_rounds')), loadPlayoffs));
     }
