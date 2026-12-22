@@ -12,7 +12,24 @@ type PlayoffRound struct {
 	Slot int
 }
 
-var roundLabel = regexp.MustCompile(`^(?:(upper|lower) bracket )?(grand final|quarterfinals?|semifinals?|finals?|round of (?:16|32|64)|round [1-9][0-9]?|third place|3rd place|third place decider)(?: (?:match )?([1-9][0-9]?))?$`)
+var roundLabel = regexp.MustCompile(`^(?:(upper|lower) bracket )?(grand final|quarterfinals?|semifinals?|finals?|round of (?:16|32|64)|round [1-9][0-9]?|third place)(?: (?:match )?([1-9][0-9]?))?$`)
+
+var roundWords = strings.NewReplacer("quarter final", "quarterfinal", "semi final", "semifinal", "grandfinal", "grand final", "3rd place", "third place")
+var quarterSlot = regexp.MustCompile(`^((?:(?:upper|lower) bracket )?quarterfinal)(?: 1 match )?([1-9][0-9]?)$`)
+
+func placementRound(label string) string {
+	switch label {
+	case "third place match", "third place decider":
+		return "third_place"
+	case "5th place decider":
+		return "fifth_place"
+	case "6th place decider":
+		return "sixth_place"
+	case "5th 6th place decider":
+		return "fifth_sixth_place"
+	}
+	return ""
+}
 
 // Only the prefix of a match title in a playoff stage can identify a round.
 func ParsePlayoffRound(stage, name string) PlayoffRound {
@@ -27,15 +44,16 @@ func ParsePlayoffRound(stage, name string) PlayoffRound {
 		}
 		label = normalize(prefix)
 	}
-	label = strings.NewReplacer("quarter final", "quarterfinal", "semi final", "semifinal", "grandfinal", "grand final").Replace(label)
+	label = roundWords.Replace(label)
+	if placement := placementRound(label); placement != "" {
+		return PlayoffRound{Code: placement}
+	}
+	label = quarterSlot.ReplaceAllString(label, "$1 $2")
 	parts := roundLabel.FindStringSubmatch(label)
 	if parts == nil {
 		return PlayoffRound{}
 	}
 	round := strings.TrimSuffix(parts[2], "s")
-	if round == "3rd place" || round == "third place decider" {
-		round = "third place"
-	}
 	if parts[1] != "" {
 		if round == "grand final" || round == "third place" {
 			return PlayoffRound{}

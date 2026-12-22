@@ -2211,12 +2211,14 @@
     const bracket = code?.match(/^(upper|lower)_(.+)$/);
     const key = bracket ? bracket[2] : code;
     const number = key?.match(/^round_(of_)?(\d+)$/);
-    let name = fallback || t('ui.playoffs');
+    let name = !code && /^playoffs?$/i.test(fallback?.trim()) ? t('ui.round_unknown') : (fallback || t('ui.playoffs'));
     if (number) name = t(number[1] ? 'ui.round_of' : 'ui.round_number', number[2]);
     else {
       const labels = new Map([
         ['quarterfinal', 'ui.round_quarterfinal'], ['semifinal', 'ui.round_semifinal'],
         ['grand_final', 'ui.round_grand_final'], ['final', 'ui.round_final'], ['third_place', 'ui.round_third_place'],
+        ['fifth_place', 'ui.round_fifth_place'], ['sixth_place', 'ui.round_sixth_place'],
+        ['fifth_sixth_place', 'ui.round_fifth_sixth_place'],
       ]);
       if (labels.has(key)) name = t(labels.get(key));
     }

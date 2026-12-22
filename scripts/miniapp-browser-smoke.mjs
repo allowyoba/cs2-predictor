@@ -263,6 +263,8 @@ try {
       return route.fulfill({ json: { events, selected, final, entries: selected === 'summer' ? [] : [
         { ...poll, closes_at: new Date(Date.now() - 1000).toISOString(), round: 'semifinal', slot: 1, series: 'BO3',
           stage: 'Playoffs', event: 'Cup', first_team: 'Alpha', second_team: 'Beta', predicted: '2:0', actual: '2:0', points: 2, corrected: true },
+        { stage: 'Playoffs', round: 'third_place', series: 'BO3', first_team: 'Beta', second_team: 'Delta' },
+        { stage: 'Playoffs', series: 'BO1', first_team: 'Gamma', second_team: 'Alpha' },
         { ...poll, round: 'grand_final', series: 'BO5', stage: 'Playoffs', event: 'Cup', first_team: 'Alpha', second_team: 'Gamma', predicted: '3:1' },
       ] } });
     }
@@ -431,6 +433,10 @@ try {
   await bracket.locator('.bracket-heading').getByText('Semifinal').waitFor();
   assert.equal(await bracket.getByRole('link').count(), 0);
   assert.equal(await bracket.locator('.bracket-winner').textContent(), '✓ 2');
+  await bracket.getByRole('button', { name: 'Third place' }).click();
+  assert.equal(await bracket.locator('.bracket-heading').textContent(), 'Third place');
+  await bracket.getByRole('button', { name: 'Round to be confirmed' }).click();
+  assert.equal(await bracket.locator('.bracket-match').count(), 1);
   await bracket.getByRole('button', { name: 'Grand final' }).click();
   assert.equal(await bracket.locator('.bracket-heading').count(), 1);
   await simulateResume();
