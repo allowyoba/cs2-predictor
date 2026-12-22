@@ -1093,11 +1093,7 @@ func TestChatRepository_DefaultTopTierOnlyRoundTrips(t *testing.T) {
 	}
 }
 
-// Every switch the bot has starts off — for chats and people that already
-// exist, not only for new ones. The store answers that without a row
-// having to be written first, which is what makes "off by default" a
-// property of the schema rather than of whatever seeded it.
-func TestChatRepository_EverySwitchStartsOffAndRoundTrips(t *testing.T) {
+func TestChatRepository_DefaultSwitchesAndRoundTrip(t *testing.T) {
 	pool, ctx := newTestPool(t)
 	chats := pg.NewChatRepository(pool)
 	chatID := common.ChatID{Value: -995}
@@ -1110,8 +1106,9 @@ func TestChatRepository_EverySwitchStartsOffAndRoundTrips(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if on {
-			t.Fatalf("%s is on for a chat that never asked for it", kind)
+		want := kind == common.ChatPlayerYear || kind == common.ChatVisualCards || kind == common.ChatPollMedia
+		if on != want {
+			t.Fatalf("%s default is %t, want %t", kind, on, want)
 		}
 	}
 

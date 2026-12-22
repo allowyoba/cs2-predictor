@@ -550,24 +550,18 @@ func (r *ChatRepository) Recipients(ctx context.Context, kind common.Notificatio
 
 var _ common.NotifySwitchboard = (*ChatRepository)(nil)
 
-// NotifyEnabled answers for one switch. No row means off, which is how a
-// chat or a person the bot has never stored a preference for gets the
-// default without anything having to seed one.
+// NotifyEnabled respects explicit choices before applying chat defaults.
 func (r *ChatRepository) NotifyEnabled(ctx context.Context, scope common.NotifyScope, subject int64, kind string) (bool, error) {
 	if scope == common.ScopeChat && kind == string(common.ChatPollMedia) {
-		var enabled bool
-		err := executor(ctx, r.pool).QueryRow(ctx, `SELECT mode<>'NONE' FROM chat_poll_media WHERE chat_id=$1`, subject).Scan(&enabled)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-		return enabled, err
+		mode, err := r.PollMediaMode(ctx, common.ChatID{Value: subject})
+		return err == nil && mode != "NONE", err
 	}
 	var on bool
 	err := executor(ctx, r.pool).QueryRow(ctx,
 		`SELECT enabled FROM notification_preference WHERE scope = $1 AND subject_id = $2 AND kind = $3`,
 		string(scope), subject, kind).Scan(&on)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return scope == common.ScopeChat && common.ChatNotificationEnabled(nil, common.ChatNotificationKind(kind)), nil
 	}
 	return on, err
 }
@@ -627,10 +621,15 @@ func (r *ChatRepository) NotifySubjects(ctx context.Context, scope common.Notify
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT subject_id FROM notification_preference
-		  WHERE scope = $1 AND kind = $2 AND enabled AND subject_id = ANY($3)`,
-		string(scope), kind, candidates)
+	query := `SELECT subject_id FROM notification_preference
+		  WHERE scope = $1 AND kind = $2 AND enabled AND subject_id = ANY($3)`
+	if scope == common.ScopeChat && common.ChatNotificationEnabled(nil, common.ChatNotificationKind(kind)) {
+		query = `SELECT c.id FROM telegram_chat c
+    LEFT JOIN notification_preference p ON p.scope=$1 AND p.subject_id=c.id AND p.kind=$2
+    LEFT JOIN chat_poll_media m ON m.chat_id=c.id
+    WHERE c.id=ANY($3) AND CASE WHEN $2='poll_media' THEN COALESCE(m.mode,'PHOTO')<>'NONE' ELSE COALESCE(p.enabled,true) END`
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, query, string(scope), kind, candidates)
 	if err != nil {
 		return nil, err
 	}

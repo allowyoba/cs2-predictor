@@ -134,9 +134,7 @@ func KnownAdminAlert(kind AdminAlertKind) bool {
 // NotifySwitchboard stores explicit choices. Membership alerts apply their
 // default through OperatorAlertEnabled, so an explicit false stays muted.
 type NotifySwitchboard interface {
-	// NotifyEnabled answers for one subject and kind. An unknown subject
-	// is off rather than an error: the bot asks this about chats and
-	// people it may never have stored a preference for.
+	// NotifyEnabled applies chat defaults. Personal switches stay opt-in.
 	NotifyEnabled(ctx context.Context, scope NotifyScope, subject int64, kind string) (bool, error)
 	// NotifySettings returns explicit choices, including disabled switches.
 	NotifySettings(ctx context.Context, scope NotifyScope, subject int64) (map[string]bool, error)
@@ -160,7 +158,7 @@ func ChatNotificationEnabled(prefs map[string]bool, kind ChatNotificationKind) b
 	if on, exists := prefs[string(kind)]; exists {
 		return on
 	}
-	return kind == ChatPlayerYear
+	return kind == ChatPlayerYear || kind == ChatVisualCards || kind == ChatPollMedia
 }
 
 type SubscriptionOverview struct {

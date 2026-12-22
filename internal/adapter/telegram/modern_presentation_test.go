@@ -12,7 +12,7 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-func TestModernPollOptionsAreOptIn(t *testing.T) {
+func TestPollCardsDefaultToPhotoAndHiddenResultsAreOptIn(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		t.Run(map[bool]string{false: "default", true: "enabled"}[on], func(t *testing.T) {
 			ctx := context.Background()
@@ -20,7 +20,7 @@ func TestModernPollOptionsAreOptIn(t *testing.T) {
 			id := common.ChatID{Value: -100}
 			if on {
 				for _, kind := range []common.ChatNotificationKind{common.ChatHidePollResults, common.ChatPollMedia} {
-					if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, id.Value, string(kind), true); err != nil {
+					if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, id.Value, string(kind), kind == common.ChatHidePollResults); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -35,11 +35,11 @@ func TestModernPollOptionsAreOptIn(t *testing.T) {
 				t.Fatalf("hidden results: %v", payload)
 			}
 			media, exists := payload["media"]
-			if exists != on {
+			if exists == on {
 				t.Fatalf("media: %v", payload)
 			}
-			if on {
-				if got := media.(map[string]any)["media"]; got != "https://example.org/api/miniapp/v1/matches/"+matchID.Value.String()+"/card?tz=Europe%2FMoscow&v=5" {
+			if exists {
+				if got := media.(map[string]any)["media"]; got != "https://example.org/api/miniapp/v1/matches/"+matchID.Value.String()+"/card?tz=Europe%2FMoscow&v=6" {
 					t.Fatalf("media URL %v", got)
 				}
 			}
