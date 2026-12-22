@@ -17,6 +17,8 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+const noticeCutoff = 30 * time.Minute
+
 const eventEveDelivered = "EVENT_EVE_DELIVERED"
 
 // MatchPublication holds polls until the tournament's day-before announcement is delivered.
@@ -119,6 +121,10 @@ func (p *MatchPublication) insideWindow(ctx context.Context, match competition.M
 	if first == nil || first.After(p.Eve.Clock.Now().Add(DefaultEventEveLead)) {
 		return false, nil
 	}
+	// A delayed announcement must leave time for predictions.
+	if !first.After(p.Eve.Clock.Now().Add(noticeCutoff)) {
+		return true, nil
+	}
 	return p.afterNotice(ctx, settings, match.EventID, matches, *first)
 }
 
@@ -184,6 +190,13 @@ func (p *EventEveDelivery) Publish(ctx context.Context, message common.OutboxMes
 		return err
 	}
 	if !delivered {
+		expired, err := p.noticeExpired(ctx, eventID)
+		if err != nil {
+			return err
+		}
+		if expired {
+			return nil
+		}
 		if err := p.Publisher.Publish(ctx, message); err != nil {
 			return err
 		}
@@ -226,4 +239,26 @@ func (p *EventEveDelivery) release(ctx context.Context, chatID common.ChatID, ev
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func (p *EventEveDelivery) noticeExpired(ctx context.Context, id common.EventID) (bool, error) {
+	event, err := p.Publication.event(ctx, id)
+	if err != nil || event == nil || event.Status != competition.EventUpcoming {
+		return true, err
+	}
+	matches, err := p.Publication.matches(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	cutoff := p.Publication.Eve.Clock.Now().Add(noticeCutoff)
+	scheduled := false
+	for _, m := range matches {
+		if m.ScheduledAt != nil {
+			scheduled = true
+			if !m.ScheduledAt.After(cutoff) {
+				return true, nil
+			}
+		}
+	}
+	return !scheduled, nil
 }
