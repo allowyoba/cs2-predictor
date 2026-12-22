@@ -30,6 +30,7 @@ type ChatMember struct {
 }
 
 type Message struct {
+	Poll               *ElectionPoll      `json:"poll"`
 	Date               int64              `json:"date"`
 	Photo              json.RawMessage    `json:"photo"`
 	Animation          json.RawMessage    `json:"animation"`

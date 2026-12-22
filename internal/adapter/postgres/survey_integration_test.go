@@ -20,12 +20,12 @@ func TestSettingsSurveyClosureQueuesOneResultInOriginalTopic(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, counts := range [][]int{nil, {3}} {
-		if err := outbox.CompleteSettingsSurvey(ctx, poll, counts); err != nil {
+		if _, err := outbox.CompleteSettingsSurvey(ctx, common.SurveyClosure{PollID: poll, Options: []string{"One", "Two"}, Counts: counts}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, votes := range [][]int{{3, 5}, {0, 0}} {
-		if err := outbox.CompleteSettingsSurvey(ctx, poll, votes); err != nil {
+		if _, err := outbox.CompleteSettingsSurvey(ctx, common.SurveyClosure{PollID: poll, Options: []string{"One", "Two"}, Counts: votes}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -75,5 +75,42 @@ func TestInitialSurveyClaimAndReplay(t *testing.T) {
 		if err != nil || sent != (key == "1") {
 			t.Fatalf("sent=%t key=%s err=%v", sent, key, err)
 		}
+	}
+}
+
+func TestSurveyRecoveryRequiresOriginalMessageAndOrder(t *testing.T) {
+	pool, ctx, _ := normalizationFixture(t)
+	o := pg.NewOutbox(pool)
+	id := common.ChatID{Value: -883}
+	if err := o.TrackSettingsSurvey(ctx, "recovery", id, []byte(`{"messageId":42,"options":["One","Two"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	good := common.SurveyClosure{PollID: "recovery", ChatID: id, MessageID: 42, Options: []string{"One", "Two"}, Counts: []int{2, 3}}
+	for _, change := range []func(*common.SurveyClosure){
+		func(x *common.SurveyClosure) { x.MessageID++ },
+		func(x *common.SurveyClosure) { x.ChatID.Value++ },
+		func(x *common.SurveyClosure) { x.Options = []string{"Two", "One"} },
+		func(x *common.SurveyClosure) { x.Counts = []int{-1, 2} },
+	} {
+		x := good
+		change(&x)
+		if added, err := o.CompleteSettingsSurvey(ctx, x); err != nil || added {
+			t.Fatalf("invalid result %v %v", added, err)
+		}
+	}
+	for _, want := range []bool{true, false} {
+		if added, err := o.CompleteSettingsSurvey(ctx, good); err != nil || added != want {
+			t.Fatalf("recovery %v %v", added, err)
+		}
+	}
+	if err := o.MarkSurveyResultSent(ctx, good.PollID); err != nil {
+		t.Fatal(err)
+	}
+	if sent, err := o.SurveyResultSent(ctx, good.PollID); err != nil || !sent {
+		t.Fatalf("missing receipt %v", err)
+	}
+	var source string
+	if err := pool.QueryRow(ctx, "SELECT payload->>'countsSource' FROM settings_survey_poll WHERE poll_id='recovery'").Scan(&source); err != nil || source != "telegram_reply" {
+		t.Fatalf("source=%s err=%v", source, err)
 	}
 }
