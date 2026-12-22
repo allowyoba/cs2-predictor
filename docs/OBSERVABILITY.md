@@ -14,7 +14,7 @@
 | Scheduler | `scheduled_job_runs_total`, `scheduled_job_duration_seconds`, `scheduled_job_running`, `scheduled_job_last_run_timestamp_seconds` | Callback duration, concurrency, returned/canceled/timeout/panic; **returned does not mean business success** |
 | Odds eligibility | `prediction_odds_preparations_total` | ready, waiting, pending, disabled, unconfigured, event_missing, incomplete, provider_error, error |
 | Odds retrieval | `odds_fetches_total` | cache_hit, cache_invalid, fetched, quota_exhausted, error; cache hits consume no requests |
-| Cached domain state | `bot_database_state` | Due/deferred/exhausted messages, oldest due message age, pending match settlements and their oldest age, priced polls, enabled event/chat pairs, UTC daily/monthly OddsPapi attempts |
+| Cached domain state | `bot_database_state` | Due/deferred/exhausted messages, oldest due message age, pending match settlements and their oldest age, overdue settings surveys, priced polls, enabled event/chat pairs, UTC daily/monthly OddsPapi attempts |
 | Snapshot health | `bot_database_sampler_up`, `bot_database_sampler_last_success_timestamp_seconds` | 60-second background sampling, 10-second timeout, previous values retained on failure |
 | Business operations | `bot_business_operations_total`, `bot_business_operation_duration_seconds`, `bot_business_items_total` | Poll creation/reuse, accepted/ignored/withdrawn votes, closing/rescheduling, settlement, completion, follow delivery and roster writes; item counts represent handled operations, not unique users |
 | Match snapshot | Business metrics with operation `match_snapshot_fetch` or `match_snapshot_apply` | Measure provider fetch and local processing separately. Item totals count matches fetched and matches processed successfully. Compare `partial` and `timeout` outcomes when investigating a slow run. |
@@ -45,6 +45,42 @@ sum by (provider, result) (increase(external_http_requests_total[1h]))
 
 Metrics cannot guarantee detection of every semantic error. In particular, a callback can log and recover an error while returning normally; use existing business/provider outcomes alongside scheduler signals. This implementation does not add distributed tracing, per-subscription delivery tracing, ranking freshness SLOs or automatic monitoring deployment. End-to-end alert delivery must be tested in the target monitoring environment.
 
+
+## Settings surveys
+
+`PredictorSurveyOverdue` checks `bot_database_state{state="survey_overdue"}`.
+The [sampler](../internal/adapter/postgres/database_metrics.go) counts surveys with no
+`completed_at` whose numeric `closeDate` is more than five minutes in the past.
+The [alert](../monitoring/alerts.yml) requires a positive count and
+`bot_database_sampler_up == 1` for one minute. Check sampler freshness first.
+Older rows without a numeric deadline are outside this metric.
+
+Use this read-only query to distinguish overdue surveys from records without a usable deadline.
+
+```sql
+SELECT
+  count(*) FILTER (
+    WHERE jsonb_typeof(payload->'closeDate') = 'number'
+      AND payload->'closeDate' < to_jsonb(extract(epoch FROM now() - interval '5 minutes'))
+  ) AS overdue,
+  count(*) FILTER (
+    WHERE jsonb_typeof(payload->'closeDate') IS DISTINCT FROM 'number'
+  ) AS unknown_deadline
+FROM settings_survey_poll
+WHERE completed_at IS NULL;
+```
+
+1. **No poll in the chat.** For initial setup, inspect delivery of `telegram.setup-survey`.
+   A queued question has no tracked poll until publication succeeds and the bot stores
+   the Telegram response. Check the target topic and actual chat before retrying.
+2. **Poll closed, results missing in the database.** Check receipt of the closed
+   Telegram `poll` update, its poll ID and the number of options. The handler requires
+   one count per stored option. A missing update is not evidence of zero votes.
+3. **Results stored, no summary in the chat.** Check `telegram.settings-survey-result`
+   in the outbox and the original topic. Replaying a closed update skips completed rows.
+   Verify delivery before retrying a failed message to avoid duplicate summaries.
+4. **Summary delivered, settings unchanged.** This is expected. An administrator
+   [applies the decision manually](../README.md#setting-up-a-group-by-vote).
 
 ## Tournament forecast coverage
 
