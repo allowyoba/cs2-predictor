@@ -3,6 +3,7 @@ package pandascore
 import "time"
 
 type namedDTO struct {
+	Type     string `json:"type"`
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
 	Location string `json:"location"`

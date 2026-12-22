@@ -32,6 +32,7 @@ type Map struct {
 }
 
 type Match struct {
+	ID                     common.MatchID
 	First, Second          common.TeamID
 	StartedAt, AvailableAt time.Time
 	Format                 competition.SeriesFormat
@@ -214,16 +215,19 @@ func update(ratings map[common.TeamID]rating, first, second common.TeamID, outco
 }
 
 func (m model) prematch(match Match) map[competition.MatchScore]float64 {
-	n := MapLimit(match.Format)
+	return scoreDistribution(match.Format, m.mapProbability(match))
+}
+
+func scoreDistribution(format competition.SeriesFormat, p float64) map[competition.MatchScore]float64 {
+	n := MapLimit(format)
 	if n == 0 {
 		return nil
 	}
-	p := m.mapProbability(match)
 	maps := make([]float64, n)
 	for i := range maps {
 		maps[i] = p
 	}
-	distribution, _ := Series(match.Format, maps)
+	distribution, _ := Series(format, maps)
 	return distribution
 }
 

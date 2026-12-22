@@ -11,7 +11,7 @@ import (
 
 func (r *OddsRepository) OddsModelHistory(ctx context.Context, game competition.GameCode, from, until time.Time, includeMarket bool) ([]oddsmodel.Match, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-SELECT m.id::text,t1.team_id,t2.team_id,COALESCE(m.actual_started_at,m.scheduled_at),availability.at,
+SELECT m.id,t1.team_id,t2.team_id,COALESCE(m.actual_started_at,m.scheduled_at),availability.at,
        m.series_kind,m.series_size,m.first_score,m.second_score,
        COALESCE(ms.name,''),COALESCE(ms.first_score,0),COALESCE(ms.second_score,0),ms.observed_at,
        CASE WHEN historical.prices IS NOT NULL AND (legacy.at IS NULL OR historical.at>=legacy.at) THEN historical.prices ELSE legacy.prices END,
@@ -60,22 +60,20 @@ ORDER BY availability.at,m.id,ms.position`,
 	}
 	defer rows.Close()
 	var history []oddsmodel.Match
-	lastID := ""
 	for rows.Next() {
 		var match oddsmodel.Match
-		var id, name string
+		var name string
 		var score competition.MatchScore
 		var marketAt, mapAt *time.Time
-		if err := rows.Scan(&id, &match.First.Value, &match.Second.Value, &match.StartedAt, &match.AvailableAt, &match.Format.Kind,
+		if err := rows.Scan(&match.ID.Value, &match.First.Value, &match.Second.Value, &match.StartedAt, &match.AvailableAt, &match.Format.Kind,
 			&match.Format.Size, &match.Final.First, &match.Final.Second, &name, &score.First, &score.Second, &mapAt, &match.MarketPrices, &marketAt); err != nil {
 			return nil, err
 		}
-		if id != lastID {
+		if len(history) == 0 || history[len(history)-1].ID != match.ID {
 			if marketAt != nil {
 				match.MarketObservedAt = *marketAt
 			}
 			history = append(history, match)
-			lastID = id
 		}
 		if score.First != score.Second {
 			current := &history[len(history)-1]
