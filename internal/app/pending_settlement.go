@@ -65,32 +65,40 @@ func (s *CompetitionSynchronization) RetryPendingSettlements(ctx context.Context
 		return
 	}
 	for i := 0; i < pendingSettlementBatch && ctx.Err() == nil; i++ {
-		start := time.Now()
-		var claimed bool
-		acquired, err := s.Lock.Execute(ctx, "cs2predictor:"+matchSyncLock, func(ctx context.Context) error {
-			s.observeSettlementWork("settlement_lock", "success", start, 0)
+		var wait time.Duration
+		if i == 0 {
+			wait = 750 * time.Millisecond
+		}
+		var more bool
+		_, err := s.withMatchLock(ctx, "settlement_lock", wait, 125*time.Millisecond, func(ctx context.Context) error {
 			var retryErr error
-			claimed, retryErr = s.claimAndSettle(ctx, store)
+			more, retryErr = s.claimAndSettle(ctx, store, i == 0)
 			return retryErr
 		})
-		if !acquired {
-			result := "lock_busy"
-			if err != nil {
-				result = "error"
-			}
-			s.observeSettlementWork("settlement_lock", result, start, 0)
-		}
 		if err != nil {
 			s.Log.Warn("settlement retry failed", "error", err)
 		}
-		if !claimed {
+		if !more {
 			return
 		}
 	}
 }
 
-// Release the snapshot lock between matches so urgent deadline checks can run.
-func (s *CompetitionSynchronization) claimAndSettle(ctx context.Context, store pendingSettlementStore) (claimed bool, err error) {
+func (s *CompetitionSynchronization) deadlineNear(ctx context.Context) (bool, error) {
+	if s.DeadlineChecks == nil {
+		return false, nil
+	}
+	now := s.Clock.Now()
+	if store, ok := s.DeadlineChecks.(interface {
+		PollDeadlineNear(context.Context, time.Time, time.Time) (bool, error)
+	}); ok {
+		return store.PollDeadlineNear(ctx, now, now.Add(deadlineCheckLead))
+	}
+	return s.DeadlineChecks.PollDeadlineCheckPending(ctx, now, now.Add(deadlineCheckLead))
+}
+
+// During a dense deadline window, reserve one short slot for old, already closed polls.
+func (s *CompetitionSynchronization) claimAndSettle(ctx context.Context, store pendingSettlementStore, first bool) (more bool, err error) {
 	start := time.Now()
 	result, count := "empty", 0
 	defer func() {
@@ -99,20 +107,34 @@ func (s *CompetitionSynchronization) claimAndSettle(ctx context.Context, store p
 		}
 		s.observeSettlementWork("settlement_retry", result, start, count)
 	}()
-	if s.DeadlineChecks != nil {
-		now := s.Clock.Now()
-		pending, checkErr := s.DeadlineChecks.PollDeadlineCheckPending(ctx, now, now.Add(deadlineCheckLead))
-		if checkErr != nil || pending {
-			result = "deadline"
-			return false, checkErr
-		}
+	near, err := s.deadlineNear(ctx)
+	if err != nil {
+		return false, err
 	}
-	items, err := store.ClaimPendingSettlements(ctx, 1)
+	var items []scoring.PendingSettlement
+	if near {
+		result = "deadline"
+		aged, ok := store.(interface {
+			ClaimAgedClosedSettlement(context.Context) ([]scoring.PendingSettlement, error)
+		})
+		if !first || !ok {
+			return false, nil
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		items, err = aged.ClaimAgedClosedSettlement(ctx)
+	} else {
+		items, err = store.ClaimPendingSettlements(ctx, 1)
+	}
 	if err != nil || len(items) == 0 {
 		return false, err
 	}
 	result, count = "success", 1
-	return true, s.retryMatchSettlement(ctx, store, items[0])
+	if near {
+		result = "aged"
+	}
+	return !near, s.retryMatchSettlement(ctx, store, items[0])
 }
 
 func (s *CompetitionSynchronization) retryMatchSettlement(ctx context.Context, store pendingSettlementStore, item scoring.PendingSettlement) error {
