@@ -46,7 +46,7 @@ func TestMiniappHistory_ServesTheSignedUsersOwnFeedWithContext(t *testing.T) {
 		historyBet(competition.GameCS2, "IEM Katowice", true, now),
 		historyBet(competition.GameDota2, "The International", false, now.Add(-time.Hour)),
 	}}
-	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), history)
+	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), history, nil)
 	initData := signInitData(t, `{"id":7,"first_name":"Root"}`, now)
 
 	recorder := httptest.NewRecorder()
@@ -81,7 +81,7 @@ func TestMiniappHistory_FiltersByGameAndResult(t *testing.T) {
 		historyBet(competition.GameCS2, "IEM", false, now),
 		historyBet(competition.GameDota2, "TI", true, now),
 	}}
-	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), history)
+	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), history, nil)
 	initData := signInitData(t, `{"id":7,"first_name":"Root"}`, now)
 
 	decode := func(query string) historyDTO {
@@ -120,7 +120,7 @@ func TestMiniappHistory_FiltersByGameAndResult(t *testing.T) {
 // The feed is personal, so the same two gates apply as everywhere else.
 func TestMiniappHistory_RequiresASignedLaunchAndAccess(t *testing.T) {
 	history := &stubHistory{}
-	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}), history)
+	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}), history, nil)
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/miniapp/v1/me/history", nil))
@@ -156,7 +156,7 @@ func TestMiniappHistory_MergesTheSamePredictionMadeInSeveralChats(t *testing.T) 
 	if limited.Count != 1 || limited.Entries[0].Chats != 2 || limited.Entries[0].Points != 2*same.Points {
 		t.Fatalf("entry at the response limit lost a matching chat: %+v", limited)
 	}
-	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), history)
+	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), history, nil)
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, miniAppRequest(t, "/api/miniapp/v1/me/history",
@@ -200,7 +200,7 @@ func TestMiniappHistoryRoundTripsPageCursor(t *testing.T) {
 	bet := historyBet(competition.GameCS2, "Cup", true, now)
 	bet.MatchID = common.NewMatchID()
 	history := &pagedHistoryStub{stubHistory: stubHistory{bets: []scoring.UserBet{bet}}}
-	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), history)
+	handler := historyHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), history, nil)
 	initData := signInitData(t, `{"id":7,"first_name":"Root"}`, now)
 
 	get := func(query string) *httptest.ResponseRecorder {
@@ -221,5 +221,43 @@ func TestMiniappHistoryRoundTripsPageCursor(t *testing.T) {
 	}
 	if invalid := get("?cursor=malformed"); invalid.Code != http.StatusBadRequest {
 		t.Fatalf("malformed cursor status=%d, want 400", invalid.Code)
+	}
+}
+
+type groupedHistory struct {
+	stubHistory
+	queries int
+}
+
+func (s *groupedHistory) ClosedConsensus(_ context.Context, user common.UserID, id common.ChatID, matches []common.MatchID) (map[common.MatchID]*scoring.PollConsensus, error) {
+	s.queries++
+	out := map[common.MatchID]*scoring.PollConsensus{}
+	if id.Value == -10 && user.Value == 7 {
+		for _, m := range matches {
+			out[m] = &scoring.PollConsensus{Total: 3, SameScore: 2, Majority: competition.OutcomeFirst, Agreed: true, Votes: 2}
+		}
+	}
+	return out, nil
+}
+
+func TestHistoryConsensusRequiresOneCurrentGroup(t *testing.T) {
+	history := &groupedHistory{}
+	member := &testScheduleMembership{}
+	id, user := common.ChatID{Value: -10}, common.UserID{Value: 7}
+	rows := []historyEntryDTO{{matchID: common.NewMatchID(), Chats: 1}, {matchID: common.NewMatchID(), Chats: 2}}
+	addHistoryConsensus(t.Context(), history, member, user, nil, rows)
+	addHistoryConsensus(t.Context(), history, member, user, &id, rows)
+	if history.queries != 0 || member.calls != 1 || rows[0].Consensus != nil {
+		t.Fatal("read after leaving")
+	}
+	member.allowed = true
+	addHistoryConsensus(t.Context(), history, member, user, &id, rows)
+	if history.queries != 1 || rows[0].Consensus == nil || rows[1].Consensus != nil {
+		t.Fatal("wrong group aggregation")
+	}
+	raw, _ := json.Marshal(rows)
+	var decoded []map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil || decoded[0]["matchID"] != nil || decoded[0]["consensus"] == nil {
+		t.Fatal("identity leak or comparison missing")
 	}
 }

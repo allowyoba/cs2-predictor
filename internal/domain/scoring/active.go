@@ -17,6 +17,7 @@ import (
 
 // ActivePrediction is one vote on a match still to come.
 type ActivePrediction struct {
+	Consensus              *PollConsensus
 	SameChoice, TotalVotes int
 	MarketPrices           string
 	ModelPrices            string

@@ -359,7 +359,7 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | DM | `/league` | This group’s monthly league, qualification, division changes and archive. |
 | DM | `/weekly` | Weekly goals, badges and previous weeks, starting each Monday in the group time zone. |
 | DM | `/duels` | **My day → Duels**. Pick a group-local day, tournament or a subset of the next 12 open polls. Copy a private link and share it with one group member. The first other member who confirms before the first deadline (at most 24 hours) takes the seat. The sender can revoke an unused link. |
-| DM | `/today` | **My day** opens the next unanswered polls first, then your pending predictions and the latest results. Switch groups or open the Mini App. After a poll closes you can see how many chose the same score. Rank movement compares all-time places with the start of your local day. |
+| DM | `/today` | **My day** opens the next unanswered polls first, then your pending predictions and the latest results. Switch groups or open the Mini App. After a poll closes, see who had a strict majority of outcome picks, including draws, and how many chose your score. The Mini App includes this comparison in active picks and single-group history. Rank movement compares all-time places with the start of your local day. |
 | DM | `/stats` | Opens your results across every group you've voted in — all-time/yearly/monthly/per-chat. Votes in different chats count separately; a tournament tracked by two of your chats counts once toward your combined numbers. |
 | DM | `🔥 My Form` | Streaks/form/accuracy/trend; Mini App analytics is a separate row near the bottom of the personal cabinet |
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |

@@ -1211,6 +1211,14 @@
     return details;
   }
 
+  function showConsensus(parent, entry) {
+    const group = entry.consensus;
+    if (!group || group.total < 2 || entry.voting_open || entry.chats > 1) return;
+    const side = { FIRST: entry.first_team, SECOND: entry.second_team, DRAW: t('ui.draw_result') }[group.majority];
+    const label = side ? t(group.agreed ? 'ui.with_group' : 'ui.against_group', side, group.votes, group.total) : t('ui.no_majority');
+    parent.append(el('p', 'field-hint group-choice', label + ' · ' + t('ui.same_score', group.same_score, group.total)));
+  }
+
   function activeRow(entry) {
     const row = el('article', 'match-row active-row');
     const main = el('div', 'match-main');
@@ -1220,6 +1228,7 @@
     meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
       el('span', null, entry.live ? t('ui.live_now') : matchStartText(entry)));
     main.append(teams, meta);
+    showConsensus(main, entry);
     if (entry.model_prices) main.append(el('p', 'field-hint', t('ui.preview_model') + ' · ' + entry.model_prices));
     if (entry.market_prices) main.append(el('p', 'field-hint', t('ui.preview_provider') + ' · ' + entry.market_prices));
     if (entry.ai) main.append(aiForecastDetails(entry.ai));
@@ -1884,7 +1893,9 @@
     const foot = el('div', 'history-foot');
     const where = entry.chats > 1 ? t('ui.and_more', entry.chat, entry.chats - 1) : entry.chat || '';
     foot.append(el('span', null, entry.event || ''), el('span', null, where));
-    card.append(status, matchup, foot, scoreDetails(entry));
+    card.append(status, matchup);
+    showConsensus(card, entry);
+    card.append(foot, scoreDetails(entry));
     return card;
   }
 

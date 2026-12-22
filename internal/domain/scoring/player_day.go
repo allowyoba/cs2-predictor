@@ -17,6 +17,7 @@ type PlayerDay struct {
 }
 
 type DayResult struct {
+	Consensus           *PollConsensus
 	First, Second       string
 	Predicted, Actual   competition.MatchScore
 	Points, Same, Total int

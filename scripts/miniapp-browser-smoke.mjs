@@ -83,7 +83,7 @@ try {
         { ...open, closes_at: new Date(Date.now() - 2000).toISOString() }] : [];
       return route.fulfill({ json: { count: 1, unanswered, entries: [{
         game: 'CS2', event: 'Active Cup', first_team: 'Alpha', second_team: 'Beta',
-        predicted: '2:0', status: 'POSTPONED', starts_at: '2026-12-04T20:00:00Z',
+        predicted: '2:0', consensus: { total: 4, same_score: 1, majority: 'SECOND', votes: 3, agreed: false }, status: 'POSTPONED', starts_at: '2026-12-04T20:00:00Z',
       }] } });
     }
     if (routePath.endsWith('/access')) {
@@ -222,6 +222,7 @@ try {
     await page.locator('#app[data-state="ready"]').waitFor();
     assert.equal(requests.filter((name) => name.includes('/me/dashboard')).length, previous + 1);
   };
+  await page.locator('#activeList').getByText('Against the majority · Beta (3/4)', { exact: false }).waitFor();
   assert.equal(await page.locator('#openPollList .unanswered-row').count(), 2);
   assert.equal(await page.locator('#openPollList .unanswered-row').first().getByRole('link').getAttribute('href'), 'https://t.me/c/1123456789/17/42');
   await page.locator('#openPollList summary').click();
