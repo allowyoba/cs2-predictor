@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/url"
 	"sort"
 	"strconv"
@@ -117,11 +116,4 @@ type authenticatedUser struct {
 	ID      common.UserID
 	Profile InitDataUser
 	Locale  common.LocaleCode
-}
-
-// describeForLog renders the user for a log line without repeating
-// anything Telegram would consider personal beyond the id the bot already
-// stores everywhere.
-func (u authenticatedUser) describeForLog() string {
-	return fmt.Sprintf("user %d", u.ID.Value)
 }

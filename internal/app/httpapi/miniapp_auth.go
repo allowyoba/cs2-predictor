@@ -71,7 +71,7 @@ func authenticate(deps MiniAppDeps, requireAccess bool, next miniAppHandler) htt
 				w.WriteHeader(http.StatusForbidden)
 				writeJSONBody(w, accessDTO{Status: string(status), Operator: false})
 				if deps.Log != nil {
-					deps.Log.Info("mini app access refused", "who", user.describeForLog(), "status", status)
+					deps.Log.Info("mini app access refused", "status", status)
 				}
 				return
 			}
