@@ -84,7 +84,7 @@ func navigationSection(data string) string {
 		}
 	}
 	switch area {
-	case "season", "duel", "stats", "schedule", "events", "settings", "odds", "menu", "notify", "hub", "manage", "survey", "miniapp", "help", "invite":
+	case "season", "duel", "team", "stats", "schedule", "events", "settings", "odds", "menu", "notify", "hub", "manage", "survey", "miniapp", "help", "invite":
 		return area
 	default:
 		return "other"

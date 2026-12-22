@@ -357,6 +357,7 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | Group panel in DM | `Settings → Access → Moderators` | Lists moderators; `/moderator add`/`remove` (reply to their message) appoints/removes, removal now asks to confirm |
 | DM | `/start`, `/menu` | Opens your personal dashboard or the administration hub, depending on your role |
 | DM | `/league` | This group’s monthly league, qualification, division changes and archive. |
+| DM | `/teams` · `/teams <name>` | Personal favorites, a team’s group leaderboard and reminder filters. |
 | DM | `/records` | All-time records in one group. Request a separate card without names or a group title to forward yourself. |
 | DM | `/weekly` | Weekly goals, badges and previous weeks, starting each Monday in the group time zone. |
 | DM | `/duels` | **My day → Duels**. Pick a group-local day, tournament or a subset of the next 12 open polls. Copy a private link and share it with one group member. The first other member who confirms before the first deadline (at most 24 hours) takes the seat. The sender can revoke an unused link. |
@@ -365,6 +366,10 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | DM | `🔥 My Form` | Streaks/form/accuracy/trend; Mini App analytics is a separate row near the bottom of the personal cabinet |
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |
 | Any | Unsubscribe | Needs the second confirmation described above, except the bulk "clean up finished tournaments" flow |
+
+**My teams** is available from My day in a DM, and through the schedule, profile and settings in the Mini App. Saving a team adds it to your personal schedule, including the calendar export. A match involving two favorites appears once. Group follows are managed separately by the group’s managers. Results use scored, closed polls, including draws. Your own place is shown even outside the top five.
+
+Reminders remain opt-in for previously active players. Choose all matches, favorites only or off. With no favorites the favorites-only filter sends nothing. Both queueing and delivery check the current favorite list. A global reminder switch preserves the chosen filter.
 
 **Analytics** includes a 70-day calendar of settled predictions by match date. Select a day for picks and points.
 Choosing a group shows daily rank with its configured tie rule, using the full opening balance and that group’s time zone.

@@ -29,6 +29,7 @@ try {
   let adminAllowed = true;
   let duelActions = 0;
   let calendarOversize = false;
+  let favoriteActions = 0;
   let failedScopedActive = false;
   let cs2LogoCatalogRequests = 0;
   page.on('pageerror', (error) => errors.push(error.message));
@@ -109,6 +110,23 @@ try {
           { game: 'DOTA2', predictions: url.searchParams.has('game') ? 2 : 0, accuracy: 50, recent: [false, true] }],
         chats: [{ id: -555, title: 'Test Chat', chat: 'Test Chat' }, { id: -556, title: 'Other Chat', chat: 'Other Chat' }],
       } });
+    }
+    if (routePath.endsWith('/me/favorites')) {
+      assert.equal(route.request().method(), 'GET');
+      const personal = !url.searchParams.has('chat');
+      return route.fulfill({ json: { messages: [{ text: personal ? 'Personal list' : 'Visible teams' }] } });
+    }
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.startsWith('team:')) {
+      const action = route.request().postDataJSON();
+      favoriteActions++;
+      if (action.search) {
+        assert.equal(action.search, 'Alpha');
+        assert.equal(action.callback, 'team:home:-fg:0');
+        return route.fulfill({ json: { messages: [{ text: 'Search results', reply_markup: { inline_keyboard: [
+          [{ text: 'Open team', callback_data: 'team:info:-fg:fixture' }],
+        ] } }] } });
+      }
+      return route.fulfill({ json: { messages: [{ text: 'Group rank 3' }] } });
     }
     if (routePath.endsWith('/me/progress')) {
       const group = url.searchParams.has('chat');
@@ -329,6 +347,23 @@ try {
   const download = page.waitForEvent('download');
   await page.locator('#exportSchedule').click();
   assert.equal((await download).suggestedFilename(), 'cs2-predictor.ics');
+  await page.locator('section[data-screen="schedule"] [data-go="favorites"]').click();
+  const teamsView = page.locator('#favoritesSurface');
+  await teamsView.getByText('Visible teams').waitFor();
+  await page.locator('#favoriteName').fill('Alpha');
+  await page.locator('#favoriteSearch button').click();
+  await teamsView.getByText('Open team').click();
+  await teamsView.getByText('Group rank 3').waitFor();
+  await simulateResume();
+  await teamsView.getByText('Visible teams').waitFor();
+  assert.equal(favoriteActions, 2);
+  await chatScope.getByRole('button', { name: 'My subscriptions' }).click();
+  await teamsView.getByText('Personal list').waitFor();
+  assert.equal(await page.locator('#favoriteName').inputValue(), '');
+  await chatScope.getByRole('button', { name: 'Other Chat' }).click();
+  await teamsView.getByText('Visible teams').waitFor();
+  await page.locator('#appBack').click();
+  await page.getByText('Alpha · Beta').waitFor();
   calendarOversize = true;
   await page.locator('#exportSchedule').click();
   await page.getByText('Select a game and export again.', { exact: false }).waitFor();

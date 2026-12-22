@@ -107,6 +107,7 @@
           <h1 id="schedule-title" data-i18n="ui.personal_schedule">Расписание подписок</h1>
           <button class="filter-button" id="exportSchedule" data-i18n="ui.schedule_export">Скачать .ics</button>
         </div>
+        <button class="wide-link" data-go="favorites" data-i18n="ui.favorites_open">Команды и напоминания</button>
         <div class="match-list" id="scheduleList"></div>
       </section>
 
@@ -295,6 +296,21 @@
         </section>
       </section>
 
+      <section class="screen" data-screen="favorites" aria-labelledby="favorites-title">
+        <div class="section-heading">
+          <h1 id="favorites-title" data-i18n="ui.favorites_home">Мои команды</h1>
+          <button class="filter-button" id="favoritesHome" data-i18n="ui.favorites_reload">К списку</button>
+        </div>
+        <p class="progress-info" data-i18n="ui.favorites_hint">Выберите группу для просмотра рейтинга.</p>
+        <form id="favoriteSearch" class="favorite-search">
+          <label for="favoriteName" data-i18n="ui.favorites_name">Название команды</label>
+          <input type="search" id="favoriteName" maxlength="64" required autocomplete="off">
+          <button class="filter-button" type="submit" data-i18n="ui.favorites_find">Найти</button>
+        </form>
+        <p id="favoritesStatus" class="inline-status" role="status" aria-live="polite" hidden></p>
+        <div id="favoritesSurface" class="section-block"></div>
+      </section>
+
       <section class="screen" data-screen="duels" aria-labelledby="duels-title">
         <div class="section-heading">
           <h1 id="duels-title" data-i18n="ui.competition_heading">Соревнования</h1>
@@ -385,6 +401,7 @@
         <section class="section-block">
           <div class="section-title-row"><div><div class="eyebrow" data-i18n="ui.just_you">ТОЛЬКО ВЫ</div><h2 data-i18n="ui.personal">Личные</h2></div></div>
           <button class="wide-link" data-go="menu" data-i18n="ui.menu_open">Меню бота</button>
+          <button class="wide-link" data-go="favorites" data-i18n="ui.favorites_open">Команды и напоминания</button>
           <div class="settings-group" id="personalSettings"></div>
           <div class="theme-setting">
             <label for="themePicker" data-i18n="ui.theme">Тема</label>
@@ -426,6 +443,7 @@
           <div class="team-table" id="profileTeams"></div>
         </section>
 
+        <button class="wide-link" data-go="favorites" data-i18n="ui.favorites_open">Команды и напоминания</button>
         <button class="wide-link" data-go="achievements" data-i18n="ui.awards">Награды</button>
         <button class="wide-link" data-go="analytics" data-i18n="ui.breakdown_by_games_and_teams">Разбор по играм и командам <span>→</span></button>
         <button class="wide-link" data-go="help" data-i18n="ui.help">Справка <span>→</span></button>

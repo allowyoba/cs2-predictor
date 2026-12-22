@@ -18,6 +18,7 @@ type MenuAction struct {
 	Callback      string  `json:"callback,omitempty"`
 	Text          string  `json:"text,omitempty"`
 	Prompt        string  `json:"prompt,omitempty"`
+	Search        string  `json:"search,omitempty"`
 }
 type MenuView struct {
 	Messages []json.RawMessage `json:"messages"`

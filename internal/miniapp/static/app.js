@@ -2310,6 +2310,7 @@
     switch (name) {
       case 'dashboard': void loadActive(preview?.active); void loadOverviewHistory(false, preview?.history); break;
       case 'schedule': void loadSchedule(); break;
+      case 'favorites': void loadMenu({}, 'favorites'); break;
       case 'duels': void loadMenu({}, 'duels'); break;
       case 'playoffs': void loadPlayoffs(); break;
       case 'analytics': void loadProgress(); void loadSegments(); void loadOverviewHistory(true); break;
@@ -2388,6 +2389,7 @@
     ++screenEpoch;
     clearUnanswered();
     document.querySelector('#progressBody')?.replaceChildren();
+    invalidateGroupMenus();
     for (const [key, version] of loadVersions) {
       if ((key === 'settings' && keepSettings) || (key === 'dashboard' && keepDashboard)) continue;
       loadVersions.set(key, version + 1);
@@ -2430,7 +2432,7 @@
     revalidating = true;
     settings = null;
     yearAwardsLoaded = false; yearAwards = [];
-    for (const selector of ['#adminSurface', '#duelsSurface', '#duelsStatus', '#menuSurface', '#menuStatus', '#adminStatus', '#adminChat', '#chatSettings', '#personalSettings', '#yearElection']) {
+    for (const selector of ['#adminSurface', '#favoritesSurface', '#favoritesStatus', '#duelsSurface', '#duelsStatus', '#menuSurface', '#menuStatus', '#adminStatus', '#adminChat', '#chatSettings', '#personalSettings', '#yearElection']) {
       document.querySelector(selector)?.replaceChildren();
     }
     document.querySelector('#adminOpen').hidden = true;
@@ -2794,6 +2796,20 @@
   const menuBusy = new Map();
   let menuEpoch = 0;
 
+  function invalidateGroupMenus() {
+    for (const surface of ['favorites', 'duels']) {
+      cancelRequest('landing-' + surface);
+      menuBusy.delete(surface);
+      const root = document.querySelector('#' + surface + 'Surface');
+      root?.removeAttribute('aria-busy');
+      root?.replaceChildren();
+      document.querySelector('#' + surface + 'Status')?.replaceChildren();
+    }
+    const form = document.querySelector('#favoriteSearch');
+    form?.reset();
+    for (const field of document.querySelectorAll('#favoritesHome, #favoriteSearch input, #favoriteSearch button, #duelsHome, [data-competition]')) field.disabled = false;
+  }
+
   async function loadAdminEntry() {
     const entry = document.querySelector('#adminOpen');
     try {
@@ -2808,29 +2824,31 @@
   async function loadMenu(action = {}, surface = 'menu') {
     const isAdmin = surface === 'admin';
     const isDuels = surface === 'duels';
+    const isTeams = surface === 'favorites';
     const targets = {
       admin: ['#adminSurface', '#adminStatus', '#adminHome'],
+      favorites: ['#favoritesSurface', '#favoritesStatus', '#favoritesHome'],
       duels: ['#duelsSurface', '#duelsStatus', '#duelsHome'],
       menu: ['#menuSurface', '#menuStatus', '#menuHome'],
     };
     const [root, notice, home] = targets[surface].map((selector) => document.querySelector(selector));
     if (!root || menuBusy.has(surface)) return;
-    menuBusy.set(surface, menuEpoch); root.setAttribute('aria-busy', 'true');
+    const generation = ++menuEpoch;
+    menuBusy.set(surface, generation); root.setAttribute('aria-busy', 'true');
     notice.classList.remove('is-error'); notice.textContent = t('ui.loading_menu'); notice.hidden = false;
     const focusedControl = document.activeElement; const focusAction = focusedControl?.dataset.menuAction;
-    const generation = menuEpoch;
-    const controls = [home, ...(isDuels ? competitionChoices : []), ...root.querySelectorAll('button, input')].filter(Boolean);
+    const controls = [home, ...(isTeams ? document.querySelectorAll('#favoriteSearch input, #favoriteSearch button') : []), ...(isDuels ? competitionChoices : []), ...root.querySelectorAll('button, input')].filter(Boolean);
     const disabled = controls.map((control) => control.disabled);
     controls.forEach((control) => { control.disabled = true; });
     const previousHeading = root.querySelector('.menu-copy')?.textContent;
     try {
-      const landing = (isAdmin || isDuels) && !Object.keys(action).length;
-      const chat = isDuels && Number(scope.chat) < 0 ? '?chat=' + encodeURIComponent(scope.chat) : '';
+      const landing = (isAdmin || isDuels || isTeams) && !Object.keys(action).length;
+      const chat = (isDuels || isTeams) && Number(scope.chat) < 0 ? '?chat=' + encodeURIComponent(scope.chat) : '';
       const section = isDuels ? competitionSection : surface;
       const view = landing
-        ? await fetchJSON('/api/miniapp/v1/me/' + section + chat, { signed: true })
+        ? await fetchJSON('/api/miniapp/v1/me/' + section + chat, { signed: true, requestKey: 'landing-' + surface })
         : await fetchJSON('/api/miniapp/v1/me/menu', { signed: true, method: 'POST', body: action });
-      if (generation !== menuEpoch || revoked) return;
+      if (generation !== menuBusy.get(surface) || revoked) return;
       if (isDuels && action.callback) {
         if (action.callback.startsWith('duel:')) selectCompetition('duels');
         if (action.callback.startsWith('season:records:')) selectCompetition('records');
@@ -2853,17 +2871,18 @@
         }
       }
     } catch (error) {
-      if (generation !== menuEpoch || revoked) return;
+      if (generation !== menuBusy.get(surface) || revoked) return;
       const message = error instanceof RequestError && error.status < 500 || error instanceof ForbiddenError || error instanceof UnauthenticatedError ? describeFailure(error, t('ui.menu_title')) : t('ui.menu_failed');
       notice.classList.add('is-error'); notice.replaceChildren(document.createTextNode(message));
       const retry = el('button', 'text-action', t(isDuels ? 'ui.duels_home' : isAdmin ? 'ui.admin_home' : 'ui.menu_home'));
       retry.addEventListener('click', () => { void loadMenu({}, surface); }); notice.append(retry); notice.hidden = false;
     } finally {
-      if (menuBusy.get(surface) === generation) {
+      const owns = menuBusy.get(surface) === generation;
+      if (owns) {
         menuBusy.delete(surface); root.removeAttribute('aria-busy');
         controls.forEach((control, i) => { if (control.isConnected) control.disabled = disabled[i]; });
       }
-      if (generation === menuEpoch && document.activeElement === document.body && activeScreen() === surface) {
+      if (owns && document.activeElement === document.body && activeScreen() === surface) {
         const focus = focusedControl?.isConnected ? focusedControl : [...root.querySelectorAll('[data-menu-action]')].find((button) => button.dataset.menuAction === focusAction);
         if (focus && !focus.disabled) focus.focus({ preventScroll: true });
       }
@@ -3352,7 +3371,7 @@
   const navButtons = [...document.querySelectorAll('.bottom-nav button')];
   const screenStack = [];
   const screenScroll = new Map();
-  const parentTab = { schedule: 'dashboard', playoffs: 'results', duels: 'results', history: 'results', achievements: 'profile', settings: 'profile', admin: 'profile', 'admin-settings': 'profile', help: 'profile' };
+  const parentTab = { favorites: 'profile', schedule: 'dashboard', playoffs: 'results', duels: 'results', history: 'results', achievements: 'profile', settings: 'profile', admin: 'profile', 'admin-settings': 'profile', help: 'profile' };
 
   function activeScreen() { return screens.find((screen) => screen.classList.contains('is-active'))?.dataset.screen || 'dashboard'; }
 
@@ -3365,10 +3384,10 @@
   function updateContextFilters() {
     const wrap = document.querySelector('#filterBar'); if (!wrap) return;
     const current = activeScreen();
-    setText('#chatRail button[data-chat-id=""] span', t(current === 'schedule' ? 'ui.personal_subscriptions' : 'ui.all_chats'));
+    setText('#chatRail button[data-chat-id=""] span', t(current === 'schedule' ? 'ui.personal_subscriptions' : current === 'favorites' ? 'ui.favorites_choose' : 'ui.all_chats'));
     const hasChat = !document.querySelector('#chatRailRow')?.hidden;
-    const hasGame = !document.querySelector('#gameRailRow')?.hidden;
-    const scoped = ['dashboard', 'analytics', 'schedule', 'results', 'playoffs', 'history', 'achievements', 'profile'].includes(current);
+    const hasGame = current !== 'favorites' && !document.querySelector('#gameRailRow')?.hidden;
+    const scoped = ['dashboard', 'favorites', 'analytics', 'schedule', 'results', 'playoffs', 'history', 'achievements', 'profile'].includes(current);
     wrap.hidden = document.querySelector('main').hidden || !(scoped && (hasChat || hasGame));
   }
 
@@ -3511,6 +3530,17 @@
       selectCompetition(tab.dataset.competition);
       document.querySelector('#duelsSurface').replaceChildren();
       void loadMenu({}, 'duels');
+    });
+    document.querySelector('#favoritesHome').addEventListener('click', () => {
+      document.querySelector('#favoriteSearch').reset();
+      void loadMenu({}, 'favorites');
+    });
+    document.querySelector('#favoriteSearch').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const search = document.querySelector('#favoriteName').value.trim();
+      if (!search) return;
+      const group = Number(scope.chat) < 0 ? Number(scope.chat).toString(36) : '0';
+      void loadMenu({ callback: 'team:home:' + group + ':0', search }, 'favorites');
     });
     document.querySelector('#duelsHome').addEventListener('click', () => { void loadMenu({}, 'duels'); });
     document.querySelector('#adminHome').addEventListener('click', () => { void loadMenu({}, 'admin'); });

@@ -30,14 +30,17 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 			UNION
 			SELECT u.id FROM followed_teams ft JOIN match_team mt ON mt.team_id=ft.team_id
 			JOIN upcoming u ON u.id=mt.match_id
-		), scheduled AS (
+		), favorite_matches AS (
+   SELECT u.id FROM favorite_team f JOIN match_team mt ON mt.team_id=f.team_id
+   JOIN upcoming u ON u.id=mt.match_id WHERE $1>0 AND f.user_id=$1
+  ), scheduled AS (
 			SELECT m.id, g.code, e.name, m.scheduled_at, m.status, m.version
-			FROM visible_matches v JOIN esport_match m ON m.id=v.id
+			FROM (SELECT id FROM visible_matches UNION SELECT id FROM favorite_matches) v JOIN esport_match m ON m.id=v.id
 			JOIN tournament_event e ON e.id=m.event_id
 			JOIN game g ON g.id=e.game_id
-			JOIN telegram_chat c ON c.id=$1 AND c.active
-			JOIN chat_enabled_game ceg ON ceg.chat_id=c.id AND ceg.game_id=e.game_id
-			WHERE ($2::text='' OR g.code=$2)
+			LEFT JOIN telegram_chat c ON c.id=$1 AND c.active
+			LEFT JOIN chat_enabled_game ceg ON ceg.chat_id=c.id AND ceg.game_id=e.game_id
+			WHERE ($2::text='' OR g.code=$2) AND (ceg.chat_id IS NOT NULL OR v.id IN (SELECT id FROM favorite_matches))
 			ORDER BY m.scheduled_at, m.id LIMIT $4
 		)
 		SELECT m.id, m.code, m.name, COALESCE(t1.name, ''), COALESCE(t2.name, ''),
