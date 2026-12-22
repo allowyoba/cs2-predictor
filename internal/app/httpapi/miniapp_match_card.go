@@ -2,13 +2,16 @@ package httpapi
 
 import (
 	"context"
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/enrichment"
-	"github.com/google/uuid"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
+	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/platform/common"
 	"cs2predictor/internal/platform/matchcard"
 )
@@ -53,9 +56,9 @@ func matchCardHandler(catalog competition.Catalog, logosOpt ...MiniAppLogos) htt
 			http.Error(w, "card unavailable", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", media.MIME)
-		w.Header().Set("Cache-Control", "public, max-age=300")
-		_, _ = w.Write(media.Data)
+		// Reschedules and corrected scores keep the same match URL.
+		digest := fmt.Sprintf("%x", sha256.Sum256(media.Data))
+		servePublicImage(w, r, media.MIME, digest, "public, no-cache", media.Data)
 	})
 }
 

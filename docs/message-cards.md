@@ -25,7 +25,12 @@ Match posters keep the tournament above the teams, each transparent emblem above
 its centered name, and the local date/time and series format below. The timezone
 comes from the chat and its UTC offset is printed. Final results replace VS with
 the score and color the winning name green. Draws have no highlighted winner.
-The result image shows the score. The accompanying message contains the standings.
+Results show the series format under the score. Forfeits have a separate label
+and show a score only when it identifies a winner. Cancelled or postponed
+matches and pending scores show their status without an obsolete start time.
+Public card URLs revalidate the image on each request so corrections and
+reschedules take effect as soon as the client reloads.
+The accompanying message contains the standings.
 The existing text standings, navigation buttons and reply/topic context are retained.
 When a caption exceeds 1,000 characters, the bot keeps the image and the full
 list together in one rich message. Links, Telegram timestamps, buttons and
