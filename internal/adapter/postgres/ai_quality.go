@@ -2,22 +2,23 @@ package postgres
 
 import (
 	"context"
+	"sort"
+
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
-	"sort"
 )
 
 func (r *ScoringRepository) AIQuality(ctx context.Context, user common.UserID, period scoring.StatsPeriod) (*common.AIQuality, error) {
 	clause, extra := userPeriodClause(period)
 	args := append([]any{user.Value}, extra...)
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT m.id,g.code,m.series_kind,m.series_size,
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT g.code,m.series_kind,m.series_size,array_agg(p.points_mode::text),
  f.first_score,f.second_score,m.first_score,m.second_score,t1.team_id=f.first_team_id,f.confidence,
- floor(EXTRACT(EPOCH FROM (COALESCE(m.actual_started_at,m.scheduled_at) - f.predicted_at)))::bigint`+aiForecastMatchFrom+`
- JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1
+ floor(EXTRACT(EPOCH FROM (COALESCE(m.actual_started_at,m.scheduled_at) - f.predicted_at)))::bigint`+aiComparisonFrom+`
+ JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1 AND v.voted_at<`+beforeStart+`
  JOIN telegram_chat c ON c.id=p.chat_id
  JOIN tournament_event e ON e.id=m.event_id JOIN game g ON g.id=e.game_id
- WHERE `+aiSettledForecastEligible+clause, args...)
+ WHERE `+aiComparisonEligible+clause+` GROUP BY m.id,g.code,f.match_id,t1.team_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -27,35 +28,28 @@ func (r *ScoringRepository) AIQuality(ctx context.Context, user common.UserID, p
 	bins := map[int]*common.AIConfidenceBin{}
 	horizons := []common.AIQualityHorizon{{Window: "under_15m"}, {Window: "15m_1h"}, {Window: "1h_plus"}}
 	for rows.Next() {
-		var id, game string
+		var game string
+		var modes []string
 		var format competition.SeriesFormat
 		var predicted, actual competition.MatchScore
 		var aligned bool
 		var confidence *int
 		var seconds int64
-		if err := rows.Scan(&id, &game, &format.Kind, &format.Size, &predicted.First, &predicted.Second, &actual.First, &actual.Second, &aligned, &confidence, &seconds); err != nil {
+		if err := rows.Scan(&game, &format.Kind, &format.Size, &modes, &predicted.First, &predicted.Second, &actual.First, &actual.Second, &aligned, &confidence, &seconds); err != nil {
 			return nil, err
 		}
 		if !aligned {
 			predicted.First, predicted.Second = predicted.Second, predicted.First
 		}
-		points, kind, correct := scoring.Calculate(predicted, actual, format)
 		key := game + ":" + format.Label()
 		group := groups[key]
 		if group == nil {
 			group = &common.AIQualityGroup{Game: game, Format: format.Label()}
 			groups[key] = group
 		}
-		group.Predictions++
-		group.Points += points
-		if correct {
-			group.Correct++
-		}
-		if kind == scoring.AwardExactScore {
-			group.Exact++
-		}
-		addAIHorizon(horizons, seconds, kind == scoring.AwardExactScore)
-		addAIConfidence(group, bins, confidence, kind == scoring.AwardExactScore)
+		addAIForecast(group, predicted, actual, format, modes)
+		addAIHorizon(horizons, seconds, predicted == actual)
+		addAIConfidence(group, bins, confidence, predicted == actual)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -79,6 +73,22 @@ func (r *ScoringRepository) AIQuality(ctx context.Context, user common.UserID, p
 		}
 	}
 	return out, nil
+}
+
+func addAIForecast(group *common.AIQualityGroup, predicted, actual competition.MatchScore, format competition.SeriesFormat, modes []string) {
+	// One forecast per match, with a separate frozen points policy in each poll.
+	group.Predictions++
+	for _, raw := range modes {
+		points, _, _ := scoring.CalculateWithMode(predicted, actual, format, competition.PointsMode(raw))
+		group.Points += points
+		group.ScoredPolls++
+	}
+	if predicted.Outcome() == actual.Outcome() {
+		group.Correct++
+	}
+	if predicted == actual {
+		group.Exact++
+	}
 }
 
 func addAIHorizon(horizons []common.AIQualityHorizon, seconds int64, exact bool) {

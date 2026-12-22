@@ -2032,6 +2032,9 @@
       const exact = Math.round(group.exact * 100 / group.predictions);
       details.append(el('p', null, `${gameLabel(group.game)} · ${group.format} · n=${group.predictions}`),
         el('p', 'field-hint', t('ui.ai_quality_rates', accuracy, exact, group.points)));
+      if (group.scored_polls > group.predictions) {
+        details.append(el('p', 'field-hint', t('ui.ai_multiple_polls', group.scored_polls)));
+      }
     }
     const horizonLabels = {under_15m: 'ui.ai_horizon_under_15m', '15m_1h': 'ui.ai_horizon_15m_1h', '1h_plus': 'ui.ai_horizon_1h_plus'};
     for (const horizon of quality.horizons || []) {
