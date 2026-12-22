@@ -252,6 +252,10 @@ curl "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo"   # conf
 The app **won't start** without its required secrets (no degraded mode), and `PANDASCORE_TOKEN` specifically must
 never reach a client — it's server-side only.
 
+Operators can compare historical opponent strength and tournament venue against
+the base model with [the read-only feature audit](docs/OBSERVABILITY.md#prematch-feature-audit).
+It uses existing observations, performs no external requests and leaves live odds unchanged.
+
 ### Configuration
 
 Every setting is an environment variable with sane defaults in `internal/app/config.go`. Required:

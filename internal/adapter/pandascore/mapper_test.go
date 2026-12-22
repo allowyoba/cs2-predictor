@@ -8,6 +8,19 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+func TestTournamentVenueUsesOnlyExplicitLocationType(t *testing.T) {
+	for _, venue := range []string{"online", "offline", "online/offline", "", "unverified"} {
+		got := mapMatch(matchDTO{Tournament: &namedDTO{ID: 1, Name: "LAN Finals", Type: venue}}, competition.GameCS2).TournamentVenue
+		want := venue
+		if venue == "unverified" {
+			want = ""
+		}
+		if got != want {
+			t.Fatalf("venue %q became %q", venue, got)
+		}
+	}
+}
+
 func TestMapMatch(t *testing.T) {
 	beginAt := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	endAt := beginAt.Add(time.Hour)
