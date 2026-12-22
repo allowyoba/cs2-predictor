@@ -120,9 +120,10 @@ func Evaluate(history []Match, since time.Time, minMaps int) Evaluation {
 			return
 		}
 		out.Predicted++
-		loss -= math.Log(observed)
+		scoreLoss, outcomeLoss := forecastLoss(distribution, match.Final)
+		loss += scoreLoss
 		uniformLoss += math.Log(float64(len(distribution)))
-		outcomeBrier += brier(distribution, match.Final.Outcome())
+		outcomeBrier += outcomeLoss
 		market.add(match, distribution, observed)
 		if match.hasFreshMarket() {
 			freshMarket.add(match, distribution, observed)

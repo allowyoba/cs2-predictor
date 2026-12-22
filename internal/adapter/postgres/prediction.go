@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/oddsmodel"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/platform/common"
 )
@@ -504,6 +506,12 @@ func (r *PredictionRepository) savePollOdds(ctx context.Context, p prediction.Po
 	tag, err := ex.Exec(ctx, `INSERT INTO poll_odds_snapshot(poll_id,fixture_id,bookmaker,format_kind,format_size,observed_at,trained_before) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(poll_id) DO NOTHING`, p.ID.Value, p.Odds.FixtureID, p.Odds.Bookmaker, p.Odds.FormatKind, p.Odds.FormatSize, oddsObservedAt(p.Odds), p.Odds.TrainedBefore)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
+	}
+	if p.Odds.IsInternal() && p.Odds.TrainedBefore != nil && len(p.Odds.Probabilities) > 0 {
+		snapshot := oddsmodel.Snapshot{Version: strings.TrimPrefix(p.Odds.Bookmaker, prediction.InternalOddsSourcePrefix), TrainedBefore: *p.Odds.TrainedBefore, Probabilities: p.Odds.Probabilities}
+		if _, err := NewOddsRepository(r.pool).SaveInternalOddsSnapshot(ctx, p.ID, snapshot); err != nil {
+			return err
+		}
 	}
 	for _, option := range p.Options {
 		if _, err := ex.Exec(ctx, `INSERT INTO poll_option_odds(poll_id,option_index,price_cents) VALUES($1,$2,$3)`, p.ID.Value, option.Index, p.Odds.Prices[option.Score.String()]); err != nil {

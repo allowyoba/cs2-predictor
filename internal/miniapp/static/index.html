@@ -151,6 +151,7 @@
         <section class="glass-card analytics-card">
           <div class="section-title-row compact-row"><div><div class="eyebrow" data-i18n="ui.by_day">ПО ДНЯМ</div><h2 data-i18n="ui.calendar">Календарь</h2></div></div>
           <div id="progressBody"></div>
+          <button class="wide-link" data-go="comparison" data-i18n="ui.compare">Сравнение прогнозов</button>
         </section>
 
         <section class="glass-card analytics-card">
@@ -256,9 +257,6 @@
       </section>
 
       <section class="screen" data-screen="results" aria-labelledby="results-title">
-        <button class="wide-link" data-go="duels" data-i18n="ui.competitions">Дуэли, лига и задания</button>
-        <button class="wide-link" data-go="playoffs" data-i18n="ui.playoff_rounds">Раунды плей-офф</button>
-        <button class="wide-link" data-go="history" data-i18n="ui.full_history">Вся история</button>
         <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.period">ПЕРИОД</div><h1 id="results-title" data-i18n="ui.results_2">Результаты</h1></div></div>
 
         <!--
@@ -286,6 +284,13 @@
           <article><span data-i18n="ui.points_2">Очки</span><strong id="resultsPoints">—</strong><small data-i18n="ui.in_this_period">за период</small></article>
           <article><span data-i18n="ui.predictions_5">Прогнозов</span><strong id="resultsPredictions">—</strong><small id="resultsAccuracySample" data-i18n="ui.exact_scores_3">точных попаданий</small></article>
           <article><span data-i18n="ui.tournaments_2">Турниров</span><strong id="resultsTournaments">—</strong><small data-i18n="ui.in_this_period">за период</small></article>
+        </div>
+
+        <div class="results-links">
+          <button class="wide-link" data-go="comparison" data-i18n="ui.compare">Сравнение прогнозов</button>
+          <button class="wide-link" data-go="duels" data-i18n="ui.competitions">Дуэли, лига и задания</button>
+          <button class="wide-link" data-go="playoffs" data-i18n="ui.playoff_rounds">Раунды плей-офф</button>
+          <button class="wide-link" data-go="history" data-i18n="ui.full_history">Вся история</button>
         </div>
 
         <section class="section-block">
@@ -326,6 +331,12 @@
         </div>
         <p id="duelsStatus" class="inline-status" role="status" aria-live="polite" hidden></p>
         <div id="duelsSurface" class="section-block"></div>
+        <button class="wide-link" data-go="comparison" data-i18n="ui.compare">Сравнение прогнозов</button>
+      </section>
+
+      <section class="screen" data-screen="comparison" aria-labelledby="comparison-title">
+        <div class="section-heading"><h1 id="comparison-title" data-i18n="ui.compare">Сравнение прогнозов</h1></div>
+        <div id="comparisonBody"></div>
       </section>
 
       <section class="screen" data-screen="playoffs" aria-labelledby="playoffs-title">

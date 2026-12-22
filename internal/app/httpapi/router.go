@@ -125,6 +125,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 	mux.Handle("GET /api/miniapp/v1/me/active", instrument("miniapp_active", activeHandler(deps.MiniApp, deps.MiniAppActive, deps.MiniAppAuthz)))
 	mux.Handle("GET /api/miniapp/v1/me/schedule", instrument("miniapp_schedule", scheduleHandler(deps.MiniApp, deps.MiniAppAuthz)))
 	mux.Handle("GET /api/miniapp/v1/me/schedule/{format}", instrument("miniapp_schedule", scheduleHandler(deps.MiniApp, deps.MiniAppAuthz)))
+	mux.Handle("GET /api/miniapp/v1/me/comparison", instrument("miniapp_comparison", comparisonHandler(deps.MiniApp, deps.MiniAppAuthz)))
 	mux.Handle("GET /api/miniapp/v1/me/progress", instrument("miniapp_progress", progressHandler(deps.MiniApp, deps.MiniAppActive, deps.MiniAppAuthz)))
 	mux.Handle("GET /api/miniapp/v1/me/records", instrument("miniapp_records", menuLanding(deps.MiniApp, deps.Menu, "season:records")))
 	mux.Handle("GET /api/miniapp/v1/me/favorites", instrument("miniapp_favorites", menuLanding(deps.MiniApp, deps.Menu, "team:home")))

@@ -68,7 +68,8 @@ func (m *Metrics) RecordNavigation(surface, section, result string) {
 		return
 	}
 	switch section {
-	case "reminder", "day", "insights", "achievements", "settings", "results", "bets", "player", "stats", "schedule", "events", "odds", "menu", "notify", "hub", "manage", "survey", "miniapp", "help", "invite", "active", "chats", "history", "playoffs", "dashboard", "admin", "segments", "election", "awards":
+	case "reminder", "day", "insights", "achievements", "settings", "results", "bets", "player", "stats", "schedule", "events", "odds", "menu", "notify", "hub", "manage", "survey", "miniapp", "help", "invite", "active", "chats", "history", "playoffs", "dashboard", "admin", "segments", "election", "awards",
+		"season", "duel", "team", "duels", "league", "weekly", "progress", "records", "favorites", "comparison":
 	default:
 		section = "other"
 	}

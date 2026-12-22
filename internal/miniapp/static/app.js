@@ -1743,6 +1743,201 @@
 
   let resultsPeriod = 'all';
 
+  function comparisonPicker(label, options, change) {
+    const field = el('label', 'compare-picker', label);
+    const select = el('select');
+    options.forEach((name, i) => {
+      const option = el('option', null, name);
+      option.value = String(i);
+      select.append(option);
+    });
+    select.addEventListener('change', () => { haptic(); change(select.selectedIndex); });
+    field.append(select);
+    return field;
+  }
+
+  function comparisonBar(share) {
+    const bar = el('span', 'segment-meter');
+    bar.setAttribute('aria-hidden', 'true');
+    const fill = el('i');
+    fill.style.width = percentText(share * 100);
+    bar.append(fill);
+    return bar;
+  }
+
+  function comparisonSample(count, total, key = 'ui.compare_coverage') {
+    const sample = el('div', 'compare-sample');
+    sample.append(el('span', null, t(key, count, total)), comparisonBar(count / total));
+    if (count > 0 && count < MIN_SEGMENT_SAMPLE) sample.append(el('small', null, t('ui.compare_small')));
+    return sample;
+  }
+
+  function comparisonTable(count, entries) {
+    const table = el('table', 'compare-table');
+    const header = table.createTHead().insertRow();
+    for (const key of ['ui.compare_picker', 'ui.compare_outcome', 'ui.compare_score']) {
+      const th = el('th', null, t(key));
+      th.scope = 'col';
+      header.append(th);
+    }
+    const body = table.createTBody();
+    for (const [label, hits] of entries) {
+      const row = body.insertRow();
+      const th = el('th', null, label);
+      th.scope = 'row';
+      th.dir = 'auto';
+      row.append(th);
+      for (const value of [hits.correct, hits.exact]) {
+        const cell = row.insertCell();
+        if (value === undefined) { cell.textContent = '—'; continue; }
+        cell.append(percentText(Math.round(100 * value / count)), el('small', null, t('ui.compare_matched', value, count)));
+      }
+    }
+    return table;
+  }
+
+  function comparisonBlock(key) {
+    const card = el('section', 'glass-card compare-block');
+    card.append(el('h2', null, t(key)));
+    return card;
+  }
+
+  function comparePairs(group) {
+    const card = comparisonBlock('ui.compare_head_to_head');
+    const pairs = [];
+    for (const [label, peer] of [[t('ui.compare_ai'), group.ai], [t('ui.compare_model'), group.model]]) {
+      if (peer?.count) pairs.push({ label, ...peer });
+    }
+    const majority = group.majority;
+    if (majority?.count) pairs.push({ label: t('ui.compare_majority'), count: majority.count,
+      mine: { correct: majority.mine_correct }, other: { correct: majority.majority_correct } });
+    (group.peers || []).forEach((peer, i) => pairs.push({
+      label: peer.name ? t('ui.compare_player', peer.name) : t('ui.compare_peer', i + 1), ...peer,
+    }));
+    if (!pairs.length) {
+      card.append(el('p', 'progress-info', t('ui.compare_no_peers')));
+      return card;
+    }
+    const detail = el('div', 'compare-block');
+    detail.setAttribute('aria-live', 'polite');
+    const show = (i) => {
+      const pair = pairs[i];
+      detail.replaceChildren(comparisonSample(pair.count, group.eligible), comparisonTable(pair.count, [
+        [t('ui.compare_mine'), pair.mine], [pair.label, pair.other],
+      ]));
+    };
+    if (pairs.length > 1) card.append(comparisonPicker(t('ui.compare_who'), pairs.map((p) => p.label), show));
+    card.append(detail);
+    show(0);
+    return card;
+  }
+
+  function compareQuality(group) {
+    const card = comparisonBlock('ui.compare_quality');
+    const q = group.quality;
+    if (!q?.count) {
+      card.append(el('p', 'progress-info', t('ui.compare_quality_none')));
+      return card;
+    }
+    const metrics = el('div', 'compare-loss');
+    const number = new Intl.NumberFormat(i18n.locale.toLowerCase(), { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+    for (const [name, value] of [['Brier', q.outcome_brier], ['Log Loss', q.score_log_loss]]) {
+      const stat = el('div', null, name);
+      stat.append(el('strong', null, number.format(value)));
+      metrics.append(stat);
+    }
+    card.append(comparisonSample(q.count, group.eligible, 'ui.compare_distributions'), metrics, el('p', 'progress-info', t('ui.compare_errors')));
+    if (q.bins?.length) card.append(el('strong', null, t('ui.compare_calibration')));
+    for (const bin of q.bins || []) {
+      const bucket = el('div', 'compare-bin');
+      bucket.append(el('b', null, t('ui.compare_bucket', bin.from, bin.from + 20, bin.count)));
+      for (const [label, probability] of [['ui.compare_expected', bin.mean], ['ui.compare_observed', bin.hits / bin.count]]) {
+        const line = el('div', null, t(label));
+        line.append(el('span', null, percentText(Math.round(100 * probability))), comparisonBar(probability));
+        bucket.append(line);
+      }
+      card.append(bucket);
+    }
+    return card;
+  }
+
+  function renderComparison(root, report) {
+    if (!report.total?.eligible) {
+      root.replaceChildren(emptyLine(t('ui.compare_empty')));
+      return;
+    }
+    const segments = report.groups || [];
+    const panel = el('div', 'compare-block');
+    const show = (group) => {
+      const common = comparisonBlock('ui.compare_base');
+      const s = group.shared;
+      common.append(comparisonSample(s.count, group.eligible));
+      if (s.count) {
+        common.append(comparisonTable(s.count, [
+          [t('ui.compare_mine'), s.mine], [t('ui.compare_majority'), { correct: s.majority_correct }],
+          [t('ui.compare_ai'), s.ai], [t('ui.compare_model'), s.model],
+        ]));
+      } else common.append(el('p', 'progress-info', t('ui.compare_no_shared')));
+      const rules = el('details', 'compare-method');
+      rules.append(el('summary', null, t('ui.compare_about')), el('p', 'progress-info', t('ui.compare_rules')),
+        el('p', 'progress-info', t('ui.compare_method')));
+      common.append(rules);
+      panel.replaceChildren(common, comparePairs(group), compareQuality(group));
+    };
+    root.replaceChildren();
+    const labels = segments.map((g) => {
+      const name = gameLabel(g.game) + ' · ' + g.format;
+      return g.format_kind === 'FIXED_MAPS' && segments.some((other) =>
+        other.game === g.game && other.format === g.format && other.format_kind !== g.format_kind)
+        ? t('ui.compare_fixed', name) : name;
+    });
+    if (labels.length > 1) {
+      root.append(comparisonPicker(t('ui.compare_format'), [t('ui.compare_all'), ...labels],
+        (i) => show(i ? segments[i - 1] : report.total)));
+    } else if (labels.length) root.append(el('div', 'eyebrow', labels[0]));
+    root.append(panel);
+    show(report.total);
+  }
+
+  async function loadComparison() {
+    const root = document.querySelector('#comparisonBody');
+    const key = 'comparison';
+    const version = (loadVersions.get(key) || 0) + 1;
+    loadVersions.set(key, version);
+    if (!(scope.chat < 0)) {
+      const groups = (dashboard?.chats || []).filter((c) => c.id < 0);
+      root.replaceChildren(el('p', 'progress-info', t(groups.length ? 'ui.compare_scope' : 'ui.compare_none')));
+      for (const group of groups) {
+        const choose = el('button', 'wide-link', group.title);
+        choose.addEventListener('click', () => setChat(group.id));
+        root.append(choose);
+      }
+      return;
+    }
+    let label = t('ui.all_time_3');
+    if (resultsPeriod.startsWith('year:')) label = resultsPeriod.slice(5);
+    if (resultsPeriod.startsWith('month:')) {
+      const first = new Date(resultsPeriod.slice(6) + '-01T00:00:00Z');
+      label = first.toLocaleDateString(i18n.locale.toLowerCase(), { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    }
+    const period = el('div', 'compare-period', t('ui.compare_period', label));
+    if (resultsPeriod !== 'all') {
+      const reset = el('button', 'text-action', t('ui.all_time_3'));
+      reset.addEventListener('click', () => { resultsPeriod = 'all'; void loadComparison(); });
+      period.append(reset);
+    }
+    const body = el('div', 'compare-block');
+    body.append(emptyLine(t('ui.loading')));
+    root.replaceChildren(period, body);
+    try {
+      const path = '/api/miniapp/v1/me/comparison' + scopeQuery({ period: resultsPeriod });
+      const report = await fetchJSON(path, { signed: true, requestKey: key });
+      if (version === loadVersions.get(key)) renderComparison(body, report);
+    } catch (error) {
+      if (version === loadVersions.get(key)) body.replaceChildren(failedLine(describeFailure(error, t('ui.compare')), loadComparison));
+    }
+  }
+
   async function loadResults() {
     const revision = (loadVersions.get('results') || 0) + 1; loadVersions.set('results', revision);
     const root = document.querySelector('#resultsChats');
@@ -2523,6 +2718,7 @@
       case 'favorites': void loadMenu({}, 'favorites'); break;
       case 'duels': void loadMenu({}, 'duels'); break;
       case 'playoffs': void loadPlayoffs(); break;
+      case 'comparison': void loadComparison(); break;
       case 'analytics': void loadProgress(); void loadSegments(); void loadOverviewHistory(true); break;
       case 'history': void loadHistory(); break;
       case 'results': void loadResults(); break;
@@ -2601,6 +2797,7 @@
     clearTimeout(playoffTimer);
     document.querySelector('#playoffRounds')?.replaceChildren();
     document.querySelector('#progressBody')?.replaceChildren();
+    document.querySelector('#comparisonBody')?.replaceChildren();
     invalidateGroupMenus();
     for (const [key, version] of loadVersions) {
       if ((key === 'settings' && keepSettings) || (key === 'dashboard' && keepDashboard)) continue;
@@ -3583,7 +3780,7 @@
   const navButtons = [...document.querySelectorAll('.bottom-nav button')];
   const screenStack = [];
   const screenScroll = new Map();
-  const parentTab = { favorites: 'profile', schedule: 'dashboard', playoffs: 'results', duels: 'results', history: 'results', achievements: 'profile', settings: 'profile', admin: 'profile', 'admin-settings': 'profile', help: 'profile' };
+  const parentTab = { favorites: 'profile', schedule: 'dashboard', playoffs: 'results', comparison: 'results', duels: 'results', history: 'results', achievements: 'profile', settings: 'profile', admin: 'profile', 'admin-settings': 'profile', help: 'profile' };
 
   function activeScreen() { return screens.find((screen) => screen.classList.contains('is-active'))?.dataset.screen || 'dashboard'; }
 
@@ -3599,7 +3796,7 @@
     setText('#chatRail button[data-chat-id=""] span', t(current === 'schedule' ? 'ui.personal_subscriptions' : current === 'favorites' ? 'ui.favorites_choose' : 'ui.all_chats'));
     const hasChat = !document.querySelector('#chatRailRow')?.hidden;
     const hasGame = current !== 'favorites' && !document.querySelector('#gameRailRow')?.hidden;
-    const scoped = ['dashboard', 'favorites', 'analytics', 'schedule', 'results', 'playoffs', 'history', 'achievements', 'profile'].includes(current);
+    const scoped = ['dashboard', 'favorites', 'analytics', 'schedule', 'results', 'playoffs', 'comparison', 'history', 'achievements', 'profile'].includes(current);
     wrap.hidden = document.querySelector('main').hidden || !(scoped && (hasChat || hasGame));
   }
 
