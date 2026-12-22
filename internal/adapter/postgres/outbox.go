@@ -304,8 +304,18 @@ func (o *Outbox) ReplayDeadLetters(ctx context.Context) (int, error) {
 }
 
 func (o *Outbox) Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time, reason string) error {
-	_, err := executor(ctx, o.pool).Exec(ctx, `UPDATE outbox_event SET discarded_at = now(), last_error = $3
-		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, outboxErrorText(reason))
+	// Release a cancelled initial question in the same write, never a published one.
+	_, err := executor(ctx, o.pool).Exec(ctx, `
+		WITH cancelled AS (
+		 UPDATE outbox_event SET discarded_at=now(), last_error=$3
+		 WHERE id=$1 AND occurred_at=$2 AND published_at IS NULL AND discarded_at IS NULL
+		 RETURNING event_type,aggregate_id,payload->>'setupKey' AS question
+		)
+		DELETE FROM scheduled_report r USING cancelled c
+		WHERE c.event_type='telegram.setup-survey' AND r.report_type='INITIAL_SURVEY'
+		AND r.chat_id::text=c.aggregate_id AND r.period_key=c.question
+		AND NOT EXISTS (SELECT 1 FROM settings_survey_poll s
+		                WHERE s.chat_id=r.chat_id AND s.payload->>'setupKey'=r.period_key)`, id, occurredAt, outboxErrorText(reason))
 	return err
 }
 

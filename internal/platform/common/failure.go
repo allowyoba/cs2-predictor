@@ -48,7 +48,8 @@ func FailureCategory(detail string) string {
 		return "missing_poll_updates"
 	case "original poll or topic is unavailable", "destination user is unreachable", "destination chat is inactive", "odds destination inactive":
 		return "unavailable"
-	case "digest disabled or superseded", "odds poll no longer open", "odds match changed", "poll reminder is no longer applicable", "poll reply no longer eligible":
+	case "digest disabled or superseded", "odds poll no longer open", "odds match changed", "poll reminder is no longer applicable", "poll reply no longer eligible",
+		"setup confirmation expired", "setup permission revoked", "setup destination changed":
 		return "expired"
 	case "context canceled":
 		return "canceled"

@@ -46,7 +46,8 @@ func TestDuelPrivateLinkAndMembership(t *testing.T) {
 	chats.settings[group.Value] = chat.Settings{ChatID: group, Title: "A & B", Active: true}
 	roles := membershipByGroup{group: chat.RoleMember}
 	h.Authorization = chat.NewAuthorizationService(chats, roles)
-	now := time.Now()
+	// A real deadline like 22:13 contains the hidden score "2:1".
+	now := time.Date(2026, 1, 1, 10, 30, 0, 0, time.UTC)
 	h.Clock = common.FixedClock(now)
 	token := common.NewRequestID()
 	deadline := now.Add(time.Hour)

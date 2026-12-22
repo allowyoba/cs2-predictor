@@ -168,6 +168,9 @@ WHERE completed_at IS NULL;
 ```
 
 1. **No poll in the chat.** For initial setup, inspect delivery of `telegram.setup-survey`.
+   A discarded request with no published poll frees that question for a new preview.
+   Verify that the group is active, the requester is still a Telegram admin and the
+   default topic and language match the preview. A failed membership lookup is retried.
    A queued question has no tracked poll until publication succeeds and the bot stores
    the Telegram response. Check the target topic and actual chat before retrying.
 2. **Poll closed, results missing in the database.** Check receipt of the closed
@@ -180,6 +183,9 @@ WHERE completed_at IS NULL;
    the chat before replaying.
 3. **Results stored, no summary in the chat.** Check `telegram.settings-survey-result`
    in the outbox and the original topic. Replaying a closed update skips completed rows.
+   The summary stays in its original topic even if Telegram rejects the thread.
+   For new closures, `totalVoters` counts participants. For multiple-choice polls
+   this can be less than the sum of `counts`. Older polls may have no participant count.
    Verify delivery before retrying a failed message to avoid duplicate summaries.
 4. **Summary delivered, settings unchanged.** This is expected. An administrator
    [applies the decision manually](../README.md#setting-up-a-group-by-vote).
