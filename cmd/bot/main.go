@@ -338,7 +338,7 @@ func run() error {
 		Predictions: predictionService, Settlement: settlement, EventCompletion: completion, TeamMatch: teamMatch,
 		FollowFeed: targetSubscriptions, TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Metrics: metrics, Log: log,
-		MatchSyncColdInterval: cfg.SyncMatchesColdInterval,
+		MatchSyncColdInterval: cfg.SyncMatchesColdInterval, MatchSyncInterval: cfg.SyncMatchesDelay,
 	}
 	digests := &app.DigestScheduler{
 		Odds:    oddsRepo,
@@ -492,7 +492,7 @@ func run() error {
 	if cfg.SchedulingEnabled {
 		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
 		runBackground("discover-events", cfg.SyncEventsDelay, synchronizer.DiscoverEvents)
-		runBackground("synchronize-matches", cfg.SyncMatchesDelay, synchronizer.SynchronizeMatches)
+		runBackground("synchronize-matches", synchronizer.MatchSyncTick(), synchronizer.SynchronizeMatches)
 		runBackgroundAfter("repair-match-settlements", time.Minute, 7*time.Second, synchronizer.RecoverMissingSettlements)
 		// Offset retries from the five-second deadline checks and minute boundaries.
 		runBackground("retry-match-settlements", 13*time.Second, synchronizer.RetryPendingSettlements)

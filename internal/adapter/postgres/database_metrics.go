@@ -30,6 +30,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var urgent, published, late float64
+	var discoverySamples, discoveryP95, regularRequests, deadlineRequests float64
 	var lost, review, overdueClose, missingScore, delivered, deliveryP95 float64
 	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge, surveyOverdue float64
 	now := time.Now().UTC()
@@ -58,6 +59,15 @@ func (s *StateSampler) Sample(ctx context.Context) {
         count(*) FILTER (WHERE p.published_at>=LEAST(p.closes_at,m.actual_started_at)) AS late
  FROM match_poll p JOIN esport_match m ON m.id=p.match_id
  WHERE p.status<>'CANCELLED' AND p.published_at>=now()-interval '24 hours'
+ ), detected AS (
+ SELECT EXTRACT(EPOCH FROM m.result_observed_at-m.finished_at) AS seconds
+ FROM esport_match m
+ WHERE m.result_observed_at>=now()-interval '24 hours' AND m.finished_at<=m.result_observed_at
+   AND EXISTS(SELECT 1 FROM match_poll p JOIN match_settlement ms ON ms.poll_id=p.id
+     WHERE p.match_id=m.id AND p.status='CLOSED' AND p.telegram_message_id IS NOT NULL AND ms.revision=1)
+ ), requests AS (
+ SELECT count(*) FILTER(WHERE NOT deadline_check) AS regular, count(*) FILTER(WHERE deadline_check) AS urgent
+ FROM pandascore_request WHERE requested_at>now()-interval '1 hour' GROUP BY token_hash
  ), delivered AS (
  SELECT p.id, EXTRACT(EPOCH FROM min(d.created_at)-m.result_observed_at) AS seconds
  FROM outbox_event o
@@ -90,17 +100,22 @@ func (s *StateSampler) Sample(ctx context.Context) {
   WHERE p.status='CLOSED' AND p.telegram_message_id IS NOT NULL AND e.status='FINISHED'
    AND m.status IN ('NOT_STARTED','RUNNING') AND p.closes_at < now()-interval '1 hour'),
  (SELECT samples FROM publications),(SELECT late FROM publications),
+ (SELECT count(*) FROM detected),
+ (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM detected),
+ (SELECT COALESCE(max(regular),0) FROM requests),(SELECT COALESCE(max(urgent),0) FROM requests),
  (SELECT count(*) FROM delivered),
  (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM delivered),
  (SELECT count(*) FROM settings_survey_poll WHERE completed_at IS NULL
   AND jsonb_typeof(payload->'closeDate')='number'
-  AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))) FROM backlog`, common.OutboxMaxAttempts).Scan(&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge, &settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore, &published, &late, &delivered, &deliveryP95, &surveyOverdue)
+  AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))) FROM backlog`, common.OutboxMaxAttempts).Scan(&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge, &settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore, &published, &late, &discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests, &delivered, &deliveryP95, &surveyOverdue)
 	if err != nil {
 		s.up.Set(0)
 		return
 	}
 	for name, value := range map[string]float64{
 		"poll_publication_missing_10m": urgent, "poll_published_24h": published, "poll_published_late_24h": late,
+		"result_detection_samples_24h": discoverySamples, "result_detection_p95_seconds_24h": discoveryP95,
+		"pandascore_regular_peak_1h": regularRequests, "pandascore_deadline_peak_1h": deadlineRequests,
 		"result_delivery_samples_24h": delivered, "result_delivery_p95_seconds_24h": deliveryP95,
 		"settlement_missing_job": lost, "settlement_manual_review": review,
 		"poll_overdue_close": overdueClose, "finished_event_missing_result": missingScore,
