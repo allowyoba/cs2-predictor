@@ -2783,26 +2783,12 @@
     const exactTiebreak = switchRow({ kind: 'exact-tiebreak', on: chat.exact_tiebreak === true }, (on) => patch({ exact_tiebreak: on }), t('ui.exact_tiebreak'));
     const quietSilent = switchRow({ kind: 'quiet-silent', on: chat.quiet_silent === true }, (on) => patch({ quiet_silent: on }), t('ui.quiet_silent'));
     const aiRanked = switchRow({ kind: 'ai-ranked', on: chat.ai_benchmark_ranked === true }, (on) => patch({ai_benchmark_ranked: on}), t('ui.ai_ranked'));
-    const scoring = el('div', 'setting-row');
-    const scoringLabel = el('label', null, t('ui.scoring_mode'));
-    const scoringSelect = el('select');
-    scoringSelect.id = 'scoring-mode-' + chat.id;
-    scoringLabel.htmlFor = scoringSelect.id;
-    const scoringMode = chat.points_mode || 'current';
-    const scoringModes = { current: 'ui.scoring_mode_current', distance: 'ui.scoring_mode_distance', exact: 'ui.scoring_mode_exact', series: 'ui.scoring_mode_series' };
-    for (const [mode, label] of Object.entries(scoringModes)) {
-      const option = el('option', null, t(label));
-      option.value = mode;
-      option.selected = mode === scoringMode;
-      scoringSelect.append(option);
-    }
-    scoringSelect.addEventListener('change', async () => {
-      scoringSelect.disabled = true;
-      try { await patch({ points_mode: scoringSelect.value }); announce('ui.saved'); }
-      catch (error) { scoringSelect.value = scoringMode; settingsSaveError(card, error); }
-      finally { scoringSelect.disabled = false; }
-    });
-    scoring.append(scoringLabel, scoringSelect);
+    const scoring = settingSelect(card, 'scoring-mode-' + chat.id, 'ui.scoring_mode', chat.points_mode || 'current', {
+      current: 'ui.scoring_mode_current', distance: 'ui.scoring_mode_distance', exact: 'ui.scoring_mode_exact', series: 'ui.scoring_mode_series',
+    }, (value) => patch({ points_mode: value }));
+    const eventTable = settingSelect(card, 'event-table-' + chat.id, 'ui.event_table', String(chat.event_table_mode ?? 0), {
+      0: 'ui.event_table_0', 1: 'ui.event_table_1', 2: 'ui.event_table_2', 3: 'ui.event_table_3',
+    }, (value) => patch({ event_table_mode: Number(value) }));
     const leaderboard = el('div', 'setting-row');
     const leaderboardLabel = el('label', null, t('ui.participants_in_match_results'));
     const leaderboardSelect = el('select'); leaderboardSelect.id = 'leaderboard-size-' + chat.id; leaderboardLabel.htmlFor = leaderboardSelect.id;
@@ -2849,7 +2835,7 @@
       settingsSection(t('ui.odds_section'), oddsControls, chat.id + ':odds', false),
       categorySection('ai'),
       settingsSection(t('ui.notification_settings'), [presets,
-        categorySection('matches', [resultFormat, matchUpdates, aiRanked, leaderboard]), categorySection('tournaments'), categorySection('standings', [yearPreview]),
+        categorySection('matches', [resultFormat, matchUpdates, aiRanked, leaderboard]), categorySection('tournaments', [eventTable]), categorySection('standings', [yearPreview]),
         settingsSection(t('ui.quiet_hours'), [quietSetting(chat, patch), quietSilent, el('p', 'field-hint', t('ui.quiet_scope_hint'))], chat.id + ':notify:quiet', false)], chat.id + ':notify', false),
       categorySection('appearance'),
       categorySection('experimental'),
@@ -2873,6 +2859,28 @@
 
   /** choiceRow is a setting with a value. Without onTap it is read-only and
    * says where it is changed instead of looking broken. */
+  function settingSelect(card, id, labelKey, current, choices, write) {
+    const row = el('div', 'setting-row');
+    const label = el('label', null, t(labelKey));
+    const select = el('select');
+    select.id = id;
+    label.htmlFor = id;
+    for (const [value, key] of Object.entries(choices)) {
+      const option = el('option', null, t(key));
+      option.value = value;
+      option.selected = value === current;
+      select.append(option);
+    }
+    select.addEventListener('change', async () => {
+      select.disabled = true;
+      try { await write(select.value); current = select.value; announce('ui.saved'); }
+      catch (error) { select.value = current; settingsSaveError(card, error); }
+      finally { select.disabled = false; }
+    });
+    row.append(label, select);
+    return row;
+  }
+
   function choiceRow(label, value, onTap, hint, controlKey) {
     const row = el(onTap ? 'button' : 'div', 'setting-row' + (onTap ? '' : ' is-static'));
     if (controlKey) row.dataset.settingsControl = controlKey;
