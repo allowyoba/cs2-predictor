@@ -41,6 +41,15 @@ func (o *Outbox) Enqueue(ctx context.Context, aggregateType, aggregateID, eventT
 	return id, err
 }
 
+func (o *Outbox) EnqueueBatch(ctx context.Context, aggregateType, aggregateID, eventType string, payloads []string) error {
+	if len(payloads) == 0 {
+		return nil
+	}
+	_, err := executor(ctx, o.pool).Exec(ctx, `INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at)
+ SELECT gen_random_uuid(),$1,$2,$3,body::jsonb,now() FROM unnest($4::text[]) AS batch(body)`, aggregateType, aggregateID, eventType, payloads)
+	return err
+}
+
 const outboxDestination = `COALESCE(
 	NULLIF(NULLIF(payload->>'chatId', '0'), ''),
 	NULLIF(NULLIF(payload->>'chat_id', '0'), ''),

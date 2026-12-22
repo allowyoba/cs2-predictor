@@ -5795,9 +5795,13 @@ func TestPollReminderDeadlineUsesCurrentVoteAndSchedule(t *testing.T) {
 	if err := chats.SetNotifyEnabled(ctx, common.ScopeUser, userID.Value, string(common.NotifyPollReminders), true); err != nil {
 		t.Fatal(err)
 	}
+	if err := chats.SetEnabledGames(ctx, common.ChatID{Value: -1001234567890}, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
 	assertDeadline := func(at, claimedAt, want time.Time) {
 		t.Helper()
-		got, link, err := repo.PollReminderDeadline(ctx, pollID, userID, at, at.Add(repo.ReminderLead), claimedAt)
+		target, err := repo.PollReminderTarget(ctx, pollID, userID, at, at.Add(repo.ReminderLead), claimedAt)
+		got, link := target.ClosesAt, target.Link
 		expected := "https://t.me/c/1234567890/17/42"
 		if want.IsZero() {
 			expected = ""
@@ -5894,7 +5898,7 @@ func pendingPollFixture(t *testing.T) (*pgxpool.Pool, context.Context, common.Po
 	return pool, ctx, pollID
 }
 
-func TestNextPendingPoll(t *testing.T) {
+func TestPendingPolls(t *testing.T) {
 	pool, ctx, id := pendingPollFixture(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	deadline := now.Add(time.Hour)
@@ -5906,15 +5910,19 @@ func TestNextPendingPoll(t *testing.T) {
 	}
 	repo := pg.NewScoringRepository(pool)
 	for _, user := range []int64{101, 102, 103, 104} {
-		poll, err := repo.NextPendingPoll(ctx, common.UserID{Value: user}, now)
-		if err != nil || (poll != nil) != (user == 101) {
-			t.Fatalf("user %d poll=%v err=%v", user, poll, err)
+		polls, err := repo.PendingPolls(ctx, common.UserID{Value: user}, now, 4)
+		if err != nil || len(polls) > 1 || (len(polls) == 1) != (user == 101) {
+			t.Fatal("unexpected pending poll count")
 		}
+		if len(polls) == 0 {
+			continue
+		}
+		poll := &polls[0]
 		if poll != nil && (poll.TopicID == nil || *poll.TopicID != 17 || poll.MessageID != 42 || poll.First != "A" || poll.Second != "B") {
 			t.Fatalf("poll=%v", poll)
 		}
 	}
-	if poll, err := repo.NextPendingPoll(ctx, common.UserID{Value: 101}, deadline); err != nil || poll != nil {
+	if poll, err := repo.PendingPolls(ctx, common.UserID{Value: 101}, deadline, 4); err != nil || len(poll) != 0 {
 		t.Fatalf("closed poll=%v err=%v", poll, err)
 	}
 }
@@ -5933,6 +5941,9 @@ func TestPollReminderDeliversToOptedInParticipantInTheirLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	chats := pg.NewChatRepository(pool)
+	if err := chats.SetEnabledGames(ctx, common.ChatID{Value: -883}, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
 	if err := chats.SetUserLocale(ctx, common.UserID{Value: 101}, common.LocaleEN); err != nil {
 		t.Fatal(err)
 	}
@@ -5953,6 +5964,17 @@ func TestPollReminderDeliversToOptedInParticipantInTheirLanguage(t *testing.T) {
 
 	deliveredText := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bot-test/getChatMember" {
+			var member struct {
+				ChatID int64 `json:"chat_id"`
+				UserID int64 `json:"user_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&member); err != nil || member.ChatID != -883 || member.UserID != 101 {
+				t.Error("membership checked for wrong recipient")
+			}
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"status":"member"}}`)
+			return
+		}
 		var req struct {
 			ChatID int64  `json:"chat_id"`
 			Text   string `json:"text"`

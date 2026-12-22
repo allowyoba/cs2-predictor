@@ -255,10 +255,13 @@ check runs every minute (`DIGEST_CHECK_DELAY_MS=60000`).
   time. The buttons show the deadline in the group time zone, which may differ from kickoff.
 - **DM:** open `/start` or `/menu`. The bot looks for the earliest unanswered poll in
   groups where you have voted. It checks current membership before showing the shortcut.
-  If that candidate is inaccessible or verification fails, the regular menu still opens.
-  Use the group schedule to find other polls.
+  If a group is unavailable, the bot tries the next closest deadline across up to four groups
+  within a 700 ms budget. It rechecks your vote and the time before showing the link.
+  The regular menu remains available when no link can be verified.
 - **Opt-in reminders** link to the original poll in its topic when possible. Otherwise
-  the reminder includes a text hint. To vote, select a score in the poll itself.
+  the reminder includes a text hint. The bot queues reminders in a batch per poll, checks live
+  membership and rechecks the deadline, notification preference and vote before sending.
+  Leave the group or vote and the pending reminder is skipped. To vote, select a score in the poll.
 
 ## Setting up a group by vote
 

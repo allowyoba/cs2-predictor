@@ -9,7 +9,7 @@ import (
 )
 
 type pendingPollReader interface {
-	NextPendingPoll(context.Context, common.UserID, time.Time) (*scoring.PendingPoll, error)
+	PendingPolls(context.Context, common.UserID, time.Time, int) ([]scoring.PendingPoll, error)
 }
 
 func (h *UpdateHandler) personalLanding(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, title string, rows [][]InlineButton) error {
@@ -30,18 +30,34 @@ func (h *UpdateHandler) pendingPollLink(ctx context.Context, user common.UserID,
 	// A slow membership lookup must not block the rest of the menu.
 	ctx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
 	defer cancel()
-	poll, err := reader.NextPendingPoll(ctx, user, h.Clock.Now())
-	if err != nil || poll == nil {
+	const maxChats = 4
+	candidates, err := reader.PendingPolls(ctx, user, h.Clock.Now(), maxChats)
+	if err != nil {
 		return "", ""
 	}
-	link := common.TelegramMessageURL(poll.ChatID.Value, &poll.MessageID, poll.TopicID)
-	if link == "" {
-		return "", ""
+	for _, candidate := range candidates {
+		if !h.Clock.Now().Before(candidate.ClosesAt) || common.TelegramMessageURL(candidate.ChatID.Value, &candidate.MessageID, candidate.TopicID) == "" {
+			continue
+		}
+		member, err := h.Authorization.IsMember(ctx, candidate.ChatID, user)
+		if err != nil || !member {
+			continue
+		}
+		latest, err := reader.PendingPolls(ctx, user, h.Clock.Now(), maxChats)
+		if err != nil || ctx.Err() != nil {
+			return "", ""
+		}
+		for _, poll := range latest {
+			if poll.ChatID != candidate.ChatID || !h.Clock.Now().Before(poll.ClosesAt) {
+				continue
+			}
+			link := common.TelegramMessageURL(poll.ChatID.Value, &poll.MessageID, poll.TopicID)
+			if link == "" {
+				continue
+			}
+			deadline := nativeTime(poll.ClosesAt, poll.ClosesAt.UTC().Format("02.01 15:04 UTC"))
+			return bold(escapeHTML(poll.First+" — "+poll.Second)) + "\n" + escapeHTML(poll.ChatTitle) + "\n" + h.Texts.Get("private.vote_before", locale, deadline), link
+		}
 	}
-	member, err := h.Authorization.IsMember(ctx, poll.ChatID, user)
-	if err != nil || !member || !h.Clock.Now().Before(poll.ClosesAt) {
-		return "", ""
-	}
-	deadline := nativeTime(poll.ClosesAt, poll.ClosesAt.UTC().Format("02.01 15:04 UTC"))
-	return bold(escapeHTML(poll.First+" — "+poll.Second)) + "\n" + escapeHTML(poll.ChatTitle) + "\n" + h.Texts.Get("private.vote_before", locale, deadline), link
+	return "", ""
 }
