@@ -14,6 +14,17 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+type EventTableMode int16
+
+const (
+	EventTableDefault EventTableMode = iota
+	EventTableFull
+	EventTableTopFive
+	EventTableCompact
+)
+
+func (m EventTableMode) Valid() bool { return m >= EventTableDefault && m <= EventTableCompact }
+
 type ResultListVisibility int16
 
 const (
@@ -40,6 +51,7 @@ type Settings struct {
 	ResultLeaderboardSize int
 	ResultPlainText       bool
 	ResultListVisibility  ResultListVisibility
+	EventTableMode        EventTableMode
 	PointsMode            competition.PointsMode
 	ExactTiebreak         bool
 	QuietSilent           bool

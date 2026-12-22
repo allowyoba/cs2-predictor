@@ -305,14 +305,14 @@ func TestMiniappSettings_PatchTouchesOnlyWhatItNames(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	mux.ServeHTTP(recorder, settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/chats/-100/settings",
 		signInitData(t, `{"id":42,"first_name":"Аня"}`, time.Now()), map[string]any{
-			"prefer_hltv_flags": true, "points_mode": "series", "quiet_silent": true, "exact_tiebreak": true,
+			"prefer_hltv_flags": true, "points_mode": "series", "quiet_silent": true, "exact_tiebreak": true, "event_table_mode": 2,
 		}))
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body)
 	}
 	saved := store.settings[-100]
-	if !saved.PreferHLTVFlags || !saved.QuietSilent || !saved.ExactTiebreak || saved.PointsMode != competition.PointsSeries {
+	if !saved.PreferHLTVFlags || !saved.QuietSilent || !saved.ExactTiebreak || saved.EventTableMode != chat.EventTableTopFive || saved.PointsMode != competition.PointsSeries {
 		t.Fatal("the named field was not saved")
 	}
 	if !saved.DefaultTopTierOnly || saved.Timezone != chat.DefaultTimezone {
@@ -602,5 +602,13 @@ func TestMiniAppAdminSettingsAuditNamesTheVerifiedActor(t *testing.T) {
 	action := audit.actions[0]
 	if action.ChatID != id || action.ActorID.Value != 42 || action.ActorName != "Sam Lee" || action.Kind != "miniapp_settings" {
 		t.Fatalf("unexpected action: %+v", action)
+	}
+}
+
+func TestUnknownTournamentLayoutRejectedBeforeWrite(t *testing.T) {
+	store := newStubSettings()
+	invalid := chat.EventTableMode(42)
+	if err := applyChatPatch(t.Context(), store, nil, chat.Settings{}, chatPatch{EventTableMode: &invalid}); err != errInvalidSetting {
+		t.Fatal("accepted invalid report choice")
 	}
 }

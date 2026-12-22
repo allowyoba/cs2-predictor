@@ -7,6 +7,7 @@ import (
 	"time"
 
 	pg "cs2predictor/internal/adapter/postgres"
+	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
@@ -20,7 +21,7 @@ func TestChatRulesArchiveTiebreakForCompletedTournament(t *testing.T) {
 	scores := pg.NewScoringRepository(pool)
 	id := common.ChatID{Value: -883}
 	settings, err := chats.Find(ctx, id)
-	if err != nil || settings == nil || settings.QuietSilent || settings.ExactTiebreak {
+	if err != nil || settings == nil || settings.QuietSilent || settings.ExactTiebreak || settings.EventTableMode != chat.EventTableDefault {
 		t.Fatal("expected legacy defaults")
 	}
 	now := time.Now().UTC()
@@ -70,11 +71,12 @@ func TestChatRulesArchiveTiebreakForCompletedTournament(t *testing.T) {
 	check(event, 1)
 	settings.ExactTiebreak = true
 	settings.QuietSilent = true
+	settings.EventTableMode = chat.EventTableTopFive
 	if _, err := chats.Save(ctx, *settings); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := chats.Find(ctx, id)
-	if err != nil || loaded == nil || !loaded.QuietSilent || !loaded.ExactTiebreak {
+	if err != nil || loaded == nil || !loaded.QuietSilent || !loaded.ExactTiebreak || loaded.EventTableMode != chat.EventTableTopFive {
 		t.Fatal("settings not persisted")
 	}
 	check(event, 2)
