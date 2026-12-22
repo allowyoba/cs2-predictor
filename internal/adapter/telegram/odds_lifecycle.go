@@ -22,6 +22,10 @@ type oddsContestStore interface {
 
 // OddsNoticePublisher sends a single companion card; later prices never overwrite a frozen quote.
 type OddsNoticePublisher struct {
+	Market interface {
+		PendingMarketNotice(context.Context, common.PollID, time.Time) (*prediction.OddsSnapshot, error)
+		MarkMarketPreview(context.Context, common.PollID, int64) error
+	}
 	Catalog competition.Catalog
 	Client  *Client
 	Chats   chat.Repository
@@ -54,6 +58,9 @@ func (p *OddsNoticePublisher) Publish(ctx context.Context, event common.OutboxMe
 	if !noticePollOpen(poll, n.ChatID, p.Clock.Now()) {
 		return &common.DiscardedError{Reason: "odds poll no longer open"}
 	}
+	if n.Market {
+		return p.marketNotice(ctx, *poll)
+	}
 	_, sent, err := p.Store.OddsNoticeState(ctx, pid)
 	if err != nil {
 		return err
@@ -65,7 +72,34 @@ func (p *OddsNoticePublisher) Publish(ctx context.Context, event common.OutboxMe
 	if err != nil || !enabled {
 		return err
 	}
-	payload, err := p.payload(ctx, *poll)
+	return p.deliverNotice(ctx, *poll, p.Store.MarkOddsNotice)
+}
+
+func (p *OddsNoticePublisher) marketNotice(ctx context.Context, poll prediction.Poll) error {
+	prefs, ok := p.Chats.(common.NotifySwitchboard)
+	if !ok || p.Market == nil {
+		return nil
+	}
+	switches, err := prefs.NotifySettings(ctx, common.ScopeChat, poll.ChatID.Value)
+	if err != nil || !switches[string(common.ChatMarketOdds)] || !switches[string(common.ChatMarketLate)] {
+		return err
+	}
+	q, err := p.Market.PendingMarketNotice(ctx, poll.ID, p.Clock.Now())
+	if err != nil || q == nil || q.IsInternal() || q.ObservedAt.IsZero() || !q.ObservedAt.Before(poll.ClosesAt) {
+		return err
+	}
+	for _, o := range poll.Options {
+		if q.Prices[o.Score.String()] <= 100 {
+			return nil
+		}
+	}
+	poll.Odds = q
+	poll.OddsMode = prediction.OddsInfo
+	return p.deliverNotice(ctx, poll, p.Market.MarkMarketPreview)
+}
+
+func (p *OddsNoticePublisher) deliverNotice(ctx context.Context, poll prediction.Poll, mark func(context.Context, common.PollID, int64) error) error {
+	payload, err := p.payload(ctx, poll)
 	if err != nil {
 		return err
 	}
@@ -82,7 +116,7 @@ func (p *OddsNoticePublisher) Publish(ctx context.Context, event common.OutboxMe
 	if response.MessageID <= 0 {
 		return fmt.Errorf("odds notice has no message ID")
 	}
-	return p.Store.MarkOddsNotice(ctx, pid, response.MessageID)
+	return mark(ctx, poll.ID, response.MessageID)
 }
 func noticePollOpen(poll *prediction.Poll, chatID int64, now time.Time) bool {
 	return poll != nil && poll.ChatID.Value == chatID && poll.TelegramMessageID != nil &&

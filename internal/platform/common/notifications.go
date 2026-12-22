@@ -49,6 +49,8 @@ const (
 	ChatOddsMissing     ChatNotificationKind = "odds_missing"
 	ChatAIParticipant   ChatNotificationKind = "ai_participant"
 	ChatModelOdds       ChatNotificationKind = "model_odds"
+	ChatMarketOdds      ChatNotificationKind = "market_odds"
+	ChatMarketLate      ChatNotificationKind = "market_late"
 	// ChatNotifyMilestones is the congratulation when somebody in the room
 	// passes a round number of exactly-right predictions.
 	ChatNotifyMilestones ChatNotificationKind = "milestones"
@@ -78,6 +80,8 @@ var ChatNotificationKinds = []ChatNotificationKind{
 	ChatOddsMissing,
 	ChatAIParticipant,
 	ChatModelOdds,
+	ChatMarketOdds,
+	ChatMarketLate,
 	ChatNotifyMilestones,
 	ChatNotifyTargetCrossSell,
 }

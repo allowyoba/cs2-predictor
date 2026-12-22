@@ -110,18 +110,25 @@ func TestInformationalOddsRequireChatOptIn(t *testing.T) {
 	store := &oddsModesStore{poll: &poll}
 	publisher := &OddsNoticePublisher{Client: h.Client, Chats: chats, Polls: store, Store: store, Texts: h.Texts, Clock: h.Clock}
 	gateway := NewPollGateway(h.Client, nil, chats, h.Texts, h.Log, PollEnrichmentSources{})
+	disclosure := func() bool {
+		prefs, err := gateway.pollPreferences(ctx, poll.ChatID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return showOddsDisclosure(poll, prefs)
+	}
 	raw, err := json.Marshal(prediction.OddsNotice{PollID: poll.ID.Value.String(), ChatID: chatID.Value})
 	if err != nil {
 		t.Fatal(err)
 	}
 	event := common.OutboxMessage{Payload: string(raw)}
-	if err := publisher.Publish(ctx, event); err != nil || len(*calls) != 0 || gateway.showOddsDisclosure(ctx, poll) {
+	if err := publisher.Publish(ctx, event); err != nil || len(*calls) != 0 || disclosure() {
 		t.Fatalf("unexpected informational odds by default: calls=%v err=%v", *calls, err)
 	}
 	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(common.ChatOddsInfo), true); err != nil {
 		t.Fatal(err)
 	}
-	if err := publisher.Publish(ctx, event); err != nil || len(*calls) != 1 || !gateway.showOddsDisclosure(ctx, poll) {
+	if err := publisher.Publish(ctx, event); err != nil || len(*calls) != 1 || !disclosure() {
 		t.Fatalf("missing opted-in informational odds: calls=%v err=%v", *calls, err)
 	}
 }

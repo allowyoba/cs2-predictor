@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"cs2predictor/internal/adapter/oddspapi"
 	"cs2predictor/internal/adapter/openrouter"
 	"cs2predictor/internal/adapter/pandascore"
 	pg "cs2predictor/internal/adapter/postgres"
@@ -117,6 +118,7 @@ func run() error {
 	oddsRepo := pg.NewOddsRepository(pool)
 	oddsRepo.Bookmaker = app.InternalOddsSource
 	internalOdds := app.NewInternalOdds(oddsRepo, clock)
+	market := pg.NewMarketPreviews(pool, cfg.Enrichment.OddsBookmaker)
 	completion := app.NewEventCompletionService(catalog, subscriptions, chats, scoringRepo, scoringRepo, outbox, clock, runTx, log).
 		WithPersonalRecaps(chats).WithSwitches(chats)
 	completion.Odds = oddsRepo
@@ -205,6 +207,9 @@ func run() error {
 	}
 	pollGateway := telegram.NewPollGateway(telegramClient, catalog, chats, texts, log, pollEnrichment)
 	pollGateway.InternalOdds = internalOdds
+	if cfg.Enrichment.OddsPAPIKey != "" {
+		pollGateway.Market = market
+	}
 	pollGateway.MediaBaseURL = cfg.MiniAppURL
 	pollGateway.StreamRecorder = predictionsRepo
 	pollGateway.SerialReads = pg.InTransaction
@@ -387,7 +392,7 @@ func run() error {
 	dispatcher := &app.OutboxDispatcher{
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
 		Publishers: []common.OutboxPublisher{
-			&telegram.OddsNoticePublisher{Catalog: catalog, Client: telegramClient, Chats: chats, Polls: predictionsRepo, Store: oddsRepo, Texts: texts, Clock: clock},
+			&telegram.OddsNoticePublisher{Market: market, Catalog: catalog, Client: telegramClient, Chats: chats, Polls: predictionsRepo, Store: oddsRepo, Texts: texts, Clock: clock},
 			telegram.WithQuietHours(&telegram.PollMessagePublisher{Client: telegramClient, Chats: chats, Store: pollMessages, Texts: texts, Clock: clock}, chats, clock),
 			telegram.WithQuietHours(resultPublisher, chats, clock),
 			// Quiet hours apply to the proactive, non-urgent messages a
@@ -501,6 +506,13 @@ func run() error {
 		runBackgroundAfter("roster-sync", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 75*time.Second), rosters.Dispatch)
 		oddsLifecycle := &app.OddsLifecycle{Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
+		if cfg.Enrichment.OddsPAPIKey != "" {
+			client := newHTTPClient(cfg.HTTP, false)
+			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			provider := &oddspapi.Provider{Metrics: metrics, BaseURL: "https://api.oddspapi.io/v4", Key: cfg.Enrichment.OddsPAPIKey, Bookmaker: cfg.Enrichment.OddsBookmaker, Client: client, Cache: market, Clock: clock}
+			previews := &app.OddsLifecycle{Store: market, Catalog: catalog, Provider: provider, Lock: clusterLock, Clock: clock, Log: log}
+			runBackground("market-previews", time.Minute, previews.RefreshPreviews)
+		}
 		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
 		runBackground("check-poll-deadlines", 5*time.Second, synchronizer.CheckPollDeadlines)
 		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)

@@ -54,6 +54,7 @@ type PollGateway struct {
 	MediaBaseURL string
 	Cards        *CardManager
 	InternalOdds internalOddsEstimator
+	Market       marketPreviewStore
 }
 
 func NewPollGateway(client *Client, catalog competition.Catalog, chats chat.Repository, texts *Texts, log *slog.Logger, enrichmentSources PollEnrichmentSources) *PollGateway {
@@ -84,6 +85,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	// poll-send hot path.
 	var event *competition.Event
 	var settings *chat.Settings
+	var prefs map[string]bool
 	var facts competition.MatchFacts
 	var haveFacts bool
 	var rankings, hltvRankings map[common.TeamID]enrichment.TeamRanking
@@ -102,6 +104,11 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	group.Go(func() error {
 		s, err := g.chats.Find(gctx, poll.ChatID)
 		settings = s
+		return err
+	})
+	group.Go(func() error {
+		var err error
+		prefs, err = g.pollPreferences(gctx, poll.ChatID)
 		return err
 	})
 	if factsCatalog, ok := g.catalog.(competition.MatchFactsCatalog); ok {
@@ -279,7 +286,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	case competition.PointsExact:
 		description = g.texts.Get("poll.points_exact", locale) + "\n" + description
 	}
-	if g.showOddsDisclosure(ctx, poll) {
+	if showOddsDisclosure(poll, prefs) {
 		description += "\n" + g.texts.Get("odds.disclosure."+string(poll.OddsMode), locale)
 	}
 	if poll.Odds != nil {
@@ -288,9 +295,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 			description += "\n" + g.texts.Get("odds.asof", locale, poll.Odds.ObservedAt.UTC().Format("02.01 15:04 UTC"))
 		}
 	}
-	if line := g.internalOddsLine(ctx, poll, *match, event.Game, locale); line != "" {
-		description = line + "\n" + description
-	}
+	description = g.previewDescription(ctx, poll, *match, event.Game, locale, description, prefs)
 	options := make([]map[string]string, len(poll.Options))
 	for i, o := range poll.Options {
 		options[i] = map[string]string{"text": poll.Odds.Label(o.Score)}
@@ -315,7 +320,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		payload["question_entities"] = questionEntities
 	}
 	if description != "" {
-		payload["description"] = truncate(description, telegramPollDescriptionLimit)
+		payload["description"] = pollDescription(description)
 		payload["description_parse_mode"] = "HTML"
 	}
 	// Telegram cannot move a previously published close_date.
@@ -327,7 +332,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		payload["message_thread_id"] = *poll.TopicID
 	}
 
-	if err := g.pollOptionsForMatch(ctx, poll, payload, match, event); err != nil {
+	if err := g.pollOptionsForMatch(ctx, poll, payload, match, event, prefs, settings); err != nil {
 		return prediction.SentPoll{}, err
 	}
 	result, err := callPoll(ctx, g.client, payload)

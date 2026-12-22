@@ -112,6 +112,8 @@ var chatPreferenceLabels = map[common.ChatNotificationKind]string{
 	common.ChatNotifyDigests:         "notify.chat.digests",
 	common.ChatHidePollResults:       "notify.chat.hide_poll_results",
 	common.ChatModelOdds:             "notify.chat.model_odds",
+	common.ChatMarketOdds:            "notify.chat.market_odds",
+	common.ChatMarketLate:            "notify.chat.market_late",
 	common.ChatAIParticipant:         "notify.chat.ai_participant",
 	common.ChatOddsInfo:              "notify.chat.odds_info",
 	common.ChatOddsMissing:           "notify.chat.odds_missing",

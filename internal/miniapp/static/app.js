@@ -1137,6 +1137,8 @@
     meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
       el('span', null, entry.live ? t('ui.live_now') : matchStartText(entry)));
     main.append(teams, meta);
+    if (entry.model_prices) main.append(el('p', 'field-hint', t('ui.preview_model') + ' · ' + entry.model_prices));
+    if (entry.market_prices) main.append(el('p', 'field-hint', t('ui.preview_provider') + ' · ' + entry.market_prices));
     if (entry.ai) main.append(aiForecastDetails(entry.ai));
     else if (entry.ai_state && entry.ai_state.status !== 'DISABLED') {
       const stateKeys = {SAVED:'ui.ai_saved',REQUESTED:'ui.ai_requested',FAILED:'ui.ai_failed',STALE:'ui.ai_stale',INTERRUPTED:'ui.ai_interrupted',INSUFFICIENT:'ui.ai_insufficient',WAITING:'ui.ai_waiting',UNAVAILABLE:'ui.ai_unavailable',QUOTA:'ui.ai_quota',PENDING:'ui.ai_pending'};
@@ -2548,6 +2550,8 @@
     get streams() { return t('ui.stream_link'); },
     get pin_polls() { return t('ui.pin_polls'); },
     get hide_poll_results() { return t('ui.hide_poll_results'); },
+    get market_odds() { return t('ui.market_odds'); },
+    get market_late() { return t('ui.market_late'); },
     get model_odds() { return t('ui.model_odds'); },
     get ai_participant() { return t('ui.ai_participant'); },
     get odds_info() { return t('ui.odds_info'); },
@@ -2812,7 +2816,7 @@
       gameControls.push(switchRow({ kind: game.game, on: game.enabled }, (on) => patch({ game: { game: game.game, enabled: on } }), label));
       if (game.enabled) gameControls.push(switchRow({ kind: game.game + ':auto', on: game.auto_subscribe }, (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
     }
-    const grouped = groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'model_odds'), (entry, on) => patch({ notify: { kind: entry.kind, on } }));
+    const grouped = groupPreferences((chat.notify || []).filter((entry) => !['model_odds','market_odds','market_late'].includes(entry.kind)), (entry, on) => patch({ notify: { kind: entry.kind, on } }));
     const categorySection = (category, extra = []) => settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'),
       [...(grouped.get(category) || []), ...extra, el('p', 'field-hint', t(PREFERENCE_HINTS[category]))], chat.id + ':' + category, false);
     const presetKeys={minimal:'ui.preset_minimal',basic:'ui.preset_basic',all:'ui.preset_all',custom:'ui.preset_custom'};
@@ -2827,11 +2831,14 @@
     yearPreview.append(yearButton, el('p', 'field-hint', t('ui.year_hint')));
     const advanced = [topic];
     if (hasCS2(chat)) advanced.unshift(choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'), () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }), t('ui.other_games_always_use_the_match_provider')));
-    const modelOdds = (chat.notify || []).find((entry) => entry.kind === 'model_odds');
+    const previewOptions = new Map((chat.notify || []).map((entry) => [entry.kind, entry]));
     const oddsControls = [oddsPolicySetting(chat, patch)];
-    if (modelOdds && hasCS2(chat)) {
-      oddsControls.push(switchRow(modelOdds, (on) => patch({ notify: { kind: modelOdds.kind, on } }), t('ui.model_odds')));
+    for (const kind of ['model_odds', 'market_odds', 'market_late']) {
+      const entry = previewOptions.get(kind);
+      if (!entry || (kind === 'model_odds' && !hasCS2(chat)) || (kind === 'market_late' && !previewOptions.get('market_odds')?.on)) continue;
+      oddsControls.push(switchRow(entry, (on) => patch({ notify: { kind, on } }), t('ui.' + kind)));
     }
+    oddsControls.push(el('p', 'field-hint', t('ui.odds_preview_help')));
     card.append(
       settingsSection(t('ui.game_settings'), [topTier, ...gameControls], chat.id + ':games', false),
       settingsSection(t('ui.poll_settings'), [publication, scoring, exactTiebreak, el('p', 'field-hint', t('ui.scoring_hint')), pollMediaSetting(chat, patch), ...(groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'poll_media'), (entry, on) => patch({notify:{kind:entry.kind,on}})).get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
