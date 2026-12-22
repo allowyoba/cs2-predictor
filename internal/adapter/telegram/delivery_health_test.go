@@ -38,7 +38,7 @@ func TestDeliveryViewRequiresPrivateOperatorAndFreshData(t *testing.T) {
 	defer server.Close()
 	h, _ := newTestHandler(t, server)
 	user := common.UserID{Value: 42}
-	fake := &resultInspection{sample: common.DeliveryHealth{At: h.Clock.Now(), Published: 1000, Late: 1, DetectionSamples: 7, DetectionP95: 24}}
+	fake := &resultInspection{sample: common.DeliveryHealth{At: h.Clock.Now(), Published: 1000, Late: 1, DetectionSamples: 7, DetectionP95: 24, Votes: 875, MissingVotes: 12, AwardErrors: 31}}
 	h.DeliveryHealth = fake
 	target := sendTarget(common.ChatID(user), nil)
 	if err := h.deliveryView(t.Context(), target, user, common.LocaleEN); !errors.Is(err, chat.ErrAccessDenied) {
@@ -53,6 +53,9 @@ func TestDeliveryViewRequiresPrivateOperatorAndFreshData(t *testing.T) {
 			t.Fatal(err)
 		}
 		body := (*calls)[len(*calls)-1]["text"].(string)
+		if !strings.Contains(body, "875") || !strings.Contains(body, "· 12") || !strings.Contains(body, "· 31") {
+			t.Fatal("missing vote integrity information")
+		}
 		if !strings.Contains(strings.ReplaceAll(body, ",", "."), "99.90%") || !strings.Contains(body, "24 ") || !strings.Contains(body, "p95 · —") || strings.Contains(body, "delivery.") {
 			t.Fatal("misleading sample")
 		}
