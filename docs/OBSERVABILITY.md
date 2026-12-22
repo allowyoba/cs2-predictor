@@ -52,6 +52,34 @@ Missing or future end times are excluded. Check `result_detection_samples_24h` b
 interpreting this value. This includes provider lag. The separate delivery metric starts
 when the score is recorded and ends at the Telegram receipt.
 
+## Player activity
+
+The private system menu for root operators and the internal `bot_activity{window,measure}`
+gauges use one read every 15 minutes. Check `bot_activity_sampler_up` and
+`bot_activity_last_success_timestamp_seconds`. A failed read preserves the previous
+snapshot. The menu hides a snapshot older than one hour.
+
+- For `1d`, `7d` and `30d`, the current UTC day is included. Each remaining vote in
+  an open or closed match poll is one prediction at its latest accepted timestamp.
+  A changed pick replaces its earlier version. Withdrawals and cancelled polls are excluded.
+- `players` counts distinct voters across the installation. `first_players` counts
+  those with their earliest retained prediction inside the window.
+  `predictions_per_player` divides `predictions` by `players`. It is zero for an empty
+  window. `settled_predictions` over `closed_predictions` measures settlement coverage.
+- For D1, D7 and D30, `retention_eligible` counts players whose first retained prediction
+  falls in the latest 30 UTC start dates with a fully observed return day. A prediction
+  on exactly that offset adds one to `retention_returned`. An empty denominator has no rate.
+- `notifications_on` and `notifications_off` count actual changes of personal switches
+  since migration 0139. Each day stores two totals, without individual activity records.
+- For `24h`, `reminders_sent` counts published reminders still in the delivery queue
+  history for valid polls. `reminders_answered` counts those with a later retained
+  vote by the recipient before closing. These values measure association only.
+- `bot_navigation_total{surface,section,result}` counts Telegram menu taps and
+  Mini App API reads, including retries. Use `surface="private",section="reminder"`
+  for the explicit **My day** shortcut in a reminder. A native URL button does not
+  produce a callback. Only fixed labels reach the counters. Names, links, IDs, choices
+  and raw callback payloads are excluded.
+
 ## Investigation
 
 - Database snapshot stale: check database connectivity and migration version, SQL error rate and pool saturation. Do not treat retained domain gauges as current until sampling recovers.

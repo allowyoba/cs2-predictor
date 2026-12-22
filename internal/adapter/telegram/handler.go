@@ -85,10 +85,13 @@ type UpdateHandler struct {
 	Subscriptions subscription.Repository
 	Odds          OddsStore
 	Scoring       scoring.Repository
-	Texts         *Texts
-	Client        *Client
-	Clock         common.Clock
-	Log           *slog.Logger
+	Activity      interface {
+		Activity() (scoring.Activity, bool)
+	}
+	Texts  *Texts
+	Client *Client
+	Clock  common.Clock
+	Log    *slog.Logger
 	// PendingApprovals backs the DM fan-out confirmation flow for
 	// unsubscribe — see chat.PendingApprovalRepository.
 	PendingApprovals chat.PendingApprovalRepository
