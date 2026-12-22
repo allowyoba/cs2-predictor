@@ -122,7 +122,7 @@ func (s *ResultSettlementService) Settle(ctx context.Context, event competition.
 		if poll.BotManagedDeadline {
 			hash = fmt.Sprintf("%x", sha256.Sum256([]byte(hash+":"+voteCutoff(aligned, poll).UTC().Format(time.RFC3339Nano))))
 		}
-		changed, err := s.settleChangedPoll(ctx, event, aligned, poll, scoring.SettlementResult{Hash: hash, ExactPoints: aligned.Format.ExactPoints()})
+		changed, err := s.settleChangedPoll(ctx, event, aligned, poll, scoring.SettlementResult{Hash: hash, ExactPoints: poll.PointsMode.ExactAward(aligned.Format)})
 		if err != nil {
 			failures = append(failures, fmt.Errorf("poll %s: %w", poll.ID.Value, err))
 			continue
