@@ -191,11 +191,11 @@ whatever `.env` a previous `deploy.yml` run already assembled and wrote to the V
 
 ### Preflight credential
 
-`preflight.yml` runs on every pull request (`pull_request_target`, unreviewed — see its own comment for why that's still
-safe) while `deploy.yml` and
-`webhook.yml` are manual and gated by the environment's required reviewers (see "Environment protection" below). Sharing
-one SSH key between an automatic, unreviewed trigger and a manual, reviewed one means the automatic path holds the same
-access as the reviewed one — worth avoiding once the environment actually has a reviewer configured.
+`preflight.yml` runs from the default branch after successful pull request CI (`workflow_run`). It publishes
+`Deployment preflight` on the exact `workflow_run.head_sha`. Push builds, cancelled checks and failed CI skip the
+probe. The workflow never checks out code or reads artifacts from the pull request. Manual dispatch from `main`
+checks reachability without posting a commit status. Set production environment protection separately.
+A dedicated SSH credential limits the access held by this automatic job.
 
 Set `PREFLIGHT_DEPLOY_KEY`/`PREFLIGHT_KNOWN_HOSTS`/`PREFLIGHT_DEPLOY_USER` to give preflight a separate key for a
 dedicated account; `preflight.yml` falls back to `DEPLOY_KEY`/`KNOWN_HOSTS`/`DEPLOY_USER` when they're unset, so
