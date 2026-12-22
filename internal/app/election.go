@@ -125,7 +125,7 @@ func (s *ElectionService) advance(ctx context.Context, b election.Ballot) error 
 		}
 		b.Counts = counts
 		b.Closed = true
-		if err := s.Store.Observe(ctx, b.PollID, int64(^uint64(0)>>1), true, counts); err != nil {
+		if saved, err := s.Store.CloseBallot(ctx, b.PollID, counts); err != nil || !saved {
 			return err
 		}
 	}

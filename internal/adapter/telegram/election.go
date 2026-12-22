@@ -35,21 +35,57 @@ type ElectionOption struct {
 	VoterCount   *int   `json:"voter_count"`
 }
 
-func (p ElectionPoll) Counts() []int {
-	out := make([]int, len(p.Options))
-	for i, o := range p.Options {
-		if o.VoterCount != nil {
-			out[i] = *o.VoterCount
-		}
+func candidateLabel(i int, c election.Candidate) string {
+	return fmt.Sprintf("%c · %s", 'A'+i, truncate(c.Name, 90))
+}
+
+// Telegram can display the candidates in any order. Keep the letter with the name.
+func (p ElectionPoll) electionCounts(b election.Ballot) ([]int, bool) {
+	if p.ID != b.PollID || p.Multiple || len(p.Options) != len(b.Candidates) || len(p.Options) < 2 || len(p.Options) > 3 {
+		return nil, false
 	}
-	return out
+	result, ok := p.surveyClosure()
+	if !ok {
+		return nil, false
+	}
+	byLabel := make(map[string]int, len(result.Options))
+	for i, label := range result.Options {
+		byLabel[strings.TrimSpace(label)] = result.Counts[i]
+	}
+	counts := make([]int, len(b.Candidates))
+	for i, candidate := range b.Candidates {
+		n, found := byLabel[strings.TrimSpace(candidateLabel(i, candidate))]
+		if !found {
+			return nil, false
+		}
+		counts[i] = n
+	}
+	return counts, true
+}
+
+func (h *UpdateHandler) closeAnnualPoll(ctx context.Context, p ElectionPoll, reply *Message) (bool, error) {
+	if h.Elections == nil || !p.IsClosed || len(p.Options) == 0 || !strings.Contains(p.Options[0].Text, " · ") {
+		return false, nil
+	}
+	b, err := h.Elections.FindByPollID(ctx, p.ID)
+	if err != nil || b == nil || b.Closed || b.Finished {
+		return false, err
+	}
+	if reply != nil && (reply.Chat.ID != b.ChatID || reply.MessageID != b.MessageID) {
+		return false, nil
+	}
+	counts, valid := p.electionCounts(*b)
+	if !valid {
+		return false, nil
+	}
+	return h.Elections.CloseBallot(ctx, p.ID, counts)
 }
 
 func (g *ElectionGateway) OpenElection(ctx context.Context, settings chat.Settings, b election.Ballot) (string, int64, error) {
 	options := make([]map[string]any, len(b.Candidates))
 	var lines []string
 	for i, c := range b.Candidates {
-		options[i] = map[string]any{"text": fmt.Sprintf("%c · %s", 'A'+i, truncate(c.Name, 90))}
+		options[i] = map[string]any{"text": candidateLabel(i, c)}
 		lines = append(lines, g.Texts.Get("election.candidate", settings.Locale, fmt.Sprintf("%c · %s", 'A'+i, escapeHTML(truncate(c.Name, 60))), c.Points, candidateAccuracy(c), c.Exact, c.Podiums))
 	}
 	duration := 72
@@ -107,7 +143,11 @@ func (g *ElectionGateway) CloseElection(ctx context.Context, b election.Ballot) 
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
-	return p.Counts(), nil
+	counts, ok := p.electionCounts(b)
+	if !ok {
+		return nil, fmt.Errorf("unverified annual election totals")
+	}
+	return counts, nil
 }
 func (g *ElectionGateway) UnpinElection(ctx context.Context, b election.Ballot) {
 	unpinPoll(ctx, g.Client, b.ChatID, &b.MessageID)

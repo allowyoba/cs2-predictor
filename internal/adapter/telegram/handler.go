@@ -1017,10 +1017,8 @@ func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) er
 			return err
 		}
 	}
-	if h.Elections == nil {
-		return nil
-	}
-	return h.Elections.Observe(ctx, update.Poll.ID, update.UpdateID, update.Poll.IsClosed, update.Poll.Counts())
+	_, err := h.closeAnnualPoll(ctx, *update.Poll, nil)
+	return err
 }
 
 func eventSearchGame(msg *Message) competition.GameCode {
