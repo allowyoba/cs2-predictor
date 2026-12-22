@@ -31,6 +31,11 @@ func (f deadlineCheckFixture) PollDeadlineCheckPending(context.Context, time.Tim
 	return true, nil
 }
 
+func (f deadlineCheckFixture) PollDeadlineCurrent(_ context.Context, check competition.MatchDeadlineCheck, _ time.Time) (bool, error) {
+	m := f.catalog.matches[check.MatchID]
+	return m.Status == competition.MatchNotStarted && m.ScheduledAt != nil && m.ScheduledAt.Equal(check.Deadline), nil
+}
+
 func (f deadlineCheckFixture) ClaimPollDeadlineChecks(context.Context, time.Time, time.Time, int) ([]competition.MatchDeadlineCheck, error) {
 	return []competition.MatchDeadlineCheck{f.check}, nil
 }

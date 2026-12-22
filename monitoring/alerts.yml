@@ -119,6 +119,12 @@ groups:
           severity: critical
         annotations:
           summary: A published poll remains open past its deadline
+      - alert: PredictorPollDeadlineLockTimeout
+        expr: increase(bot_business_operations_total{operation="poll_deadline_lock",result="timeout"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: A pre-match schedule response could not acquire the write lock before voting closed
       - alert: PredictorSettlementBacklog
         expr: bot_database_state{state="settlement_oldest_age_seconds"} > 900 and on(job, instance) bot_database_sampler_up == 1
         for: 5m

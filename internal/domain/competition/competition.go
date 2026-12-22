@@ -394,6 +394,7 @@ func (m Match) InTeamOrder(first, second common.TeamID) (Match, bool) {
 }
 
 type MatchDeadlineCheck struct {
+	Version    int64
 	MatchID    common.MatchID
 	EventID    common.EventID
 	ExternalID string
