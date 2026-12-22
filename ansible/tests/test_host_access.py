@@ -185,6 +185,8 @@ esac
                               "APIFY_TOKEN=\n"
                               "APIFY_RANKING_CHECK_INTERVAL=\n"
                               "APIFY_MAX_TEAMS=\n"
+                              "ODDSPAPI_KEY=\n"
+                              "ODDSPAPI_BOOKMAKER=\n"
                               "OPENDOTA_ENABLED=\n"
                               "PANDASCORE_MAP_SCORES_ENABLED=\n"
                               "EVENT_EVE_LEAD=\n"

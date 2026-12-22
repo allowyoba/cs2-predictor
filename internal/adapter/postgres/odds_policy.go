@@ -38,12 +38,19 @@ func (r *OddsRepository) QuoteForMatch(ctx context.Context, m competition.Match)
 func (r *OddsRepository) QuoteForLock(ctx context.Context, m competition.Match) (*prediction.OddsSnapshot, error) {
 	return r.quoteForMatch(ctx, m, true)
 }
+func (r *OddsRepository) searchTable() string {
+	if r.preview {
+		return "market_odds_search"
+	}
+	return "match_odds_search"
+}
+
 func (r *OddsRepository) quoteForMatch(ctx context.Context, m competition.Match, locked bool) (*prediction.OddsSnapshot, error) {
 	if !m.ParticipantsKnown() || m.ScheduledAt == nil {
 		return nil, nil
 	}
 	var raw []byte
-	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT quote FROM match_odds_search WHERE match_id=$1 AND first_team_id=$2 AND second_team_id=$3 AND series_kind=$4 AND series_size=$5 AND scheduled_at=$6 AND checked_at>now()-interval '24 hours' AND (NOT $7 OR (search_window=4 AND checked_at>=scheduled_at-interval '1 hour')) AND ($8='' OR bookmaker=$8)`, m.ID.Value, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, m.Format.Kind, m.Format.Size, m.ScheduledAt, locked, r.Bookmaker).Scan(&raw)
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT quote FROM `+r.searchTable()+` WHERE match_id=$1 AND first_team_id=$2 AND second_team_id=$3 AND series_kind=$4 AND series_size=$5 AND scheduled_at=$6 AND checked_at>now()-interval '24 hours' AND (NOT $7 OR (search_window=4 AND checked_at>=scheduled_at-interval '1 hour')) AND ($8='' OR bookmaker=$8)`, m.ID.Value, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, m.Format.Kind, m.Format.Size, m.ScheduledAt, locked, r.Bookmaker).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -64,6 +71,9 @@ func (r *OddsRepository) quoteForMatch(ctx context.Context, m competition.Match,
 	return &q, nil
 }
 func (r *OddsRepository) OddsWork(ctx context.Context, now time.Time) ([]prediction.OddsWork, error) {
+	if r.preview {
+		return r.marketWork(ctx, now)
+	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `WITH candidates AS (
  SELECT m.id,m.scheduled_at,m.series_kind,m.series_size,t1.team_id first_team,t2.team_id second_team,
  EXISTS(SELECT 1 FROM match_poll p JOIN poll_odds_policy op ON op.poll_id=p.id WHERE p.match_id=m.id AND op.mode='LATE' AND op.state='WAITING') late,
@@ -84,6 +94,10 @@ func (r *OddsRepository) OddsWork(ctx context.Context, now time.Time) ([]predict
 	if err != nil {
 		return nil, err
 	}
+	return scanOddsWork(rows)
+}
+
+func scanOddsWork(rows pgx.Rows) ([]prediction.OddsWork, error) {
 	defer rows.Close()
 	out := []prediction.OddsWork{}
 	for rows.Next() {
@@ -106,11 +120,11 @@ func (r *OddsRepository) RecordOddsSearch(ctx context.Context, m competition.Mat
 	}
 	return RunInTx(ctx, r.pool, func(txCtx context.Context) error {
 		ex := executor(txCtx, r.pool)
-		_, err := ex.Exec(txCtx, `INSERT INTO match_odds_search(match_id,first_team_id,second_team_id,series_kind,series_size,scheduled_at,search_window,quote,checked_at,bookmaker) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(match_id) DO UPDATE SET first_team_id=excluded.first_team_id,second_team_id=excluded.second_team_id,series_kind=excluded.series_kind,series_size=excluded.series_size,scheduled_at=excluded.scheduled_at,search_window=excluded.search_window,quote=CASE WHEN excluded.quote IS NULL AND excluded.search_window=4
- AND match_odds_search.first_team_id=excluded.first_team_id AND match_odds_search.second_team_id=excluded.second_team_id
- AND match_odds_search.series_kind=excluded.series_kind AND match_odds_search.series_size=excluded.series_size
- AND match_odds_search.scheduled_at=excluded.scheduled_at AND match_odds_search.bookmaker=excluded.bookmaker
- THEN match_odds_search.quote ELSE excluded.quote END,checked_at=excluded.checked_at,bookmaker=excluded.bookmaker`, m.ID.Value, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, m.Format.Kind, m.Format.Size, m.ScheduledAt, window, raw, now, r.Bookmaker)
+		_, err := ex.Exec(txCtx, `INSERT INTO `+r.searchTable()+` AS recent(match_id,first_team_id,second_team_id,series_kind,series_size,scheduled_at,search_window,quote,checked_at,bookmaker) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(match_id) DO UPDATE SET first_team_id=excluded.first_team_id,second_team_id=excluded.second_team_id,series_kind=excluded.series_kind,series_size=excluded.series_size,scheduled_at=excluded.scheduled_at,search_window=excluded.search_window,quote=CASE WHEN excluded.quote IS NULL AND excluded.search_window=4
+ AND recent.first_team_id=excluded.first_team_id AND recent.second_team_id=excluded.second_team_id
+ AND recent.series_kind=excluded.series_kind AND recent.series_size=excluded.series_size
+ AND recent.scheduled_at=excluded.scheduled_at AND recent.bookmaker=excluded.bookmaker
+ THEN recent.quote ELSE excluded.quote END,checked_at=excluded.checked_at,bookmaker=excluded.bookmaker`, m.ID.Value, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, m.Format.Kind, m.Format.Size, m.ScheduledAt, window, raw, now, r.Bookmaker)
 		if err != nil || q == nil || q.IsInternal() || q.ObservedAt.IsZero() || !q.ObservedAt.Before(*m.ScheduledAt) || !q.Matches(m.Format) {
 			return err
 		}

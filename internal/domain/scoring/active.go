@@ -17,6 +17,8 @@ import (
 
 // ActivePrediction is one vote on a match still to come.
 type ActivePrediction struct {
+	MarketPrices  string
+	ModelPrices   string
 	Live          bool
 	Status        competition.MatchStatus
 	PollID        common.PollID

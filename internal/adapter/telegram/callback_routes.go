@@ -100,11 +100,11 @@ var callbackRoutes = []callbackRoute{
 	{match: exact("settings:odds:toggle"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
 		return h.toggleOdds(ctx, cb, target, settings)
 	}},
-	{match: exact("settings:odds:model"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
-		if err := h.flipChatNotification(ctx, settings.ChatID, common.ChatModelOdds); err != nil {
+	{match: func(data string) bool { return previewKind(data) != "" }, guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		if err := h.flipChatNotification(ctx, settings.ChatID, previewKind(data)); err != nil {
 			return false, err
 		}
-		h.logAdminAction(ctx, settings.ChatID, &cb.From, "notify", string(common.ChatModelOdds))
+		h.logAdminAction(ctx, settings.ChatID, &cb.From, "notify", string(previewKind(data)))
 		return false, h.oddsSettings(ctx, target, settings)
 	}},
 	{match: prefixed("settings:odds:policy:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {

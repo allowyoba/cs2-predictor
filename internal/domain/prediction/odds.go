@@ -65,3 +65,29 @@ type OddsSettings interface {
 	SetOddsEnabled(context.Context, common.ChatID, bool) error
 	FreezeOddsMode(context.Context, common.ChatID, common.EventID) (bool, error)
 }
+
+// PreviewPrices renders a complete set in the current team order.
+func PreviewPrices(format competition.SeriesFormat, reverse bool, prices map[string]int, probabilities map[string]float64) string {
+	if prices == nil && probabilities == nil {
+		return ""
+	}
+	var labels []string
+	for _, score := range format.PossibleScores() {
+		key := score
+		if reverse {
+			key.First, key.Second = key.Second, key.First
+		}
+		price := float64(prices[key.String()]) / 100
+		if probabilities != nil {
+			p := probabilities[key.String()]
+			if !(p > 0 && p <= 1) {
+				return ""
+			}
+			price = 1 / p
+		} else if price <= 1 {
+			return ""
+		}
+		labels = append(labels, fmt.Sprintf("%s %.2f", score, price))
+	}
+	return strings.Join(labels, " · ")
+}

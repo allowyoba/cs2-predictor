@@ -45,6 +45,10 @@ run unattended for months.
   — PandaScore alone is the source of truth for events, matches, and results. Providers are swappable with a
   circuit breaker: a failing one is skipped with exponentially growing cooldown.
 - **Optional [odds and rankings](docs/ODDS_MODES.md)** are enabled per group.
+  Under **Odds and rankings**, independently enable a CS2 model preview and
+  provider prices in Telegram and the Mini App. Both are off by default. A
+  separate opt-in sends missing market prices once if they arrive before the
+  poll closes. Market prices have no effect on points.
   The bot does not guess links between PandaScore teams and HLTV pages.
 
 <details>

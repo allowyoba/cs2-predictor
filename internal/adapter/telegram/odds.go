@@ -17,6 +17,24 @@ type OddsStore interface {
 	scoring.OddsLeaderboard
 }
 
+var previewSwitches = []struct {
+	kind     common.ChatNotificationKind
+	callback string
+}{
+	{common.ChatModelOdds, "settings:odds:model"},
+	{common.ChatMarketOdds, "settings:odds:market"},
+	{common.ChatMarketLate, "settings:odds:market_late"},
+}
+
+func previewKind(data string) common.ChatNotificationKind {
+	for _, entry := range previewSwitches {
+		if entry.callback == data {
+			return entry.kind
+		}
+	}
+	return ""
+}
+
 func (h *UpdateHandler) oddsSettings(ctx context.Context, target replyTarget, settings chat.Settings) error {
 	if h.Odds == nil {
 		return nil
@@ -31,13 +49,13 @@ func (h *UpdateHandler) oddsSettings(ctx context.Context, target replyTarget, se
 	}
 	text := h.Texts.Get("odds.settings", settings.Locale, state)
 	rows := [][]InlineButton{h.switchRow(settings.Locale, "odds.toggle", "settings:odds:toggle", enabled)}
-	if prefs, ok := h.Chats.(common.NotifySwitchboard); ok && settings.GameEnabled(competition.GameCS2) {
-		model, err := prefs.NotifyEnabled(ctx, common.ScopeChat, settings.ChatID.Value, string(common.ChatModelOdds))
+	if prefs, ok := h.Chats.(common.NotifySwitchboard); ok {
+		values, err := prefs.NotifySettings(ctx, common.ScopeChat, settings.ChatID.Value)
 		if err != nil {
 			return err
 		}
-		rows = append(rows, h.switchRow(settings.Locale, "notify.chat.model_odds", "settings:odds:model", model))
-		text += "\n\n" + h.Texts.Get("odds.model_help", settings.Locale)
+		rows = append(rows, h.previewRows(settings, values)...)
+		text += "\n\n" + h.Texts.Get("odds.preview_help", settings.Locale)
 	}
 	if store, ok := h.Odds.(prediction.OddsPolicyStore); ok {
 		policy, err := store.OddsPolicy(ctx, settings.ChatID)
@@ -140,4 +158,18 @@ func oddsModeLabel(mode prediction.OddsMode) string {
 }
 func oddsRankingLabel(value string) string {
 	return map[string]string{"BOTH": "odds.rankings.BOTH", "STANDARD": "odds.rankings.STANDARD", "ODDS": "odds.rankings.ODDS"}[value]
+}
+
+func (h *UpdateHandler) previewRows(settings chat.Settings, values map[string]bool) [][]InlineButton {
+	var rows [][]InlineButton
+	for _, entry := range previewSwitches {
+		if entry.kind == common.ChatModelOdds && !settings.GameEnabled(competition.GameCS2) {
+			continue
+		}
+		if entry.kind == common.ChatMarketLate && !values[string(common.ChatMarketOdds)] {
+			continue
+		}
+		rows = append(rows, h.switchRow(settings.Locale, chatNotifyLabelKey(entry.kind), entry.callback, values[string(entry.kind)]))
+	}
+	return rows
 }

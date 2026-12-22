@@ -86,6 +86,7 @@ type OddsWork struct {
 	Late    bool
 }
 type OddsNotice struct {
+	Market bool   `json:"market,omitempty"`
 	PollID string `json:"pollId"`
 	ChatID int64  `json:"chatId"`
 }

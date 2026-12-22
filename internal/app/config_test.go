@@ -20,7 +20,7 @@ var configEnvVars = []string{
 	"OUTBOX_DELAY_MS", "OUTBOX_BATCH_SIZE", "APP_SCHEDULING_ENABLED", "APP_JOB_TIMEOUT",
 	"WEBHOOK_RATE_LIMIT_RPS", "WEBHOOK_RATE_LIMIT_BURST", "APP_LOG_LEVEL",
 	"VALVE_VRS_ENABLED", "VALVE_VRS_SYNC_INTERVAL",
-	"OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED",
+	"ODDSPAPI_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED",
 	"RETENTION_SWEEP_INTERVAL", "RETENTION_PROCESSED_UPDATES_TTL",
 	"RETENTION_PUBLISHED_OUTBOX_TTL", "RETENTION_RESOLVED_REQUESTS_TTL",
 	"GRID_ENABLED", "GRID_API_KEY", "GRID_SYNC_INTERVAL",
@@ -263,8 +263,8 @@ func TestLoadConfig_DatabasePoolIsWiderThanTheJobCount(t *testing.T) {
 	})
 }
 
-func TestOptionalDotaAndMapsAcceptEmptyOrUnset(t *testing.T) {
-	vars := []string{"OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED"}
+func TestOptionalOddsDotaAndMapsAcceptEmptyOrUnset(t *testing.T) {
+	vars := []string{"ODDSPAPI_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED"}
 	for _, unset := range []bool{false, true} {
 		withEnv(t, validEnv(), func() {
 			for _, key := range vars {
@@ -279,7 +279,7 @@ func TestOptionalDotaAndMapsAcceptEmptyOrUnset(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.Enrichment.OpenDotaEnabled || cfg.PandaScore.MapScoresEnabled {
+			if cfg.Enrichment.OddsPAPIKey != "" || cfg.Enrichment.OddsBookmaker != "unibet" || cfg.Enrichment.OpenDotaEnabled || cfg.PandaScore.MapScoresEnabled {
 				t.Fatal("unsafe defaults")
 			}
 		})
