@@ -376,8 +376,13 @@ func run() error {
 	resultPublisher.Receipts = mediaFiles
 	monthly := telegram.NewMonthlyDigestPublisher(telegramClient, chats, texts)
 	annual := telegram.NewAnnualDigestPublisher(telegramClient, chats, texts)
+	eventFinished := telegram.NewEventFinishedPublisher(telegramClient, chats, texts)
+	eventFinished.Cards = cards
+	milestonePublisher := telegram.NewMilestonePublisher(telegramClient, chats, texts)
+	milestonePublisher.Cards = cards
 	monthly.Receipts = mediaFiles
 	annual.Receipts = mediaFiles
+	monthly.Cards, annual.Cards = cards, cards
 
 	dispatcher := &app.OutboxDispatcher{
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
@@ -388,7 +393,7 @@ func run() error {
 			// Quiet hours apply to the proactive, non-urgent messages a
 			// chat receives; see telegram/quiet_hours.go for what is
 			// deliberately left out of that list.
-			telegram.WithQuietHours(telegram.NewEventFinishedPublisher(telegramClient, chats, texts), chats, clock),
+			telegram.WithQuietHours(eventFinished, chats, clock),
 			telegram.WithQuietHours(&telegram.SetupSurveyPublisher{Client: telegramClient, Store: outbox, Clock: clock, Chats: chats}, chats, clock),
 			telegram.WithQuietHours(&telegram.SettingsSurveyPublisher{Store: outbox, Client: telegramClient, Chats: chats, Texts: texts}, chats, clock),
 			// The personal half of that recap is a DM, and quiet hours are
@@ -406,7 +411,7 @@ func run() error {
 			telegram.NewTeamMatchOperatorPingPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewAdminAlertPublisher(telegramClient, chats, texts, metrics),
 			telegram.WithQuietHours(&app.EventEveDelivery{Publisher: telegram.NewEventEvePublisher(telegramClient, chats, texts), Publication: publication}, chats, clock),
-			telegram.WithQuietHours(telegram.NewMilestonePublisher(telegramClient, chats, texts), chats, clock),
+			telegram.WithQuietHours(milestonePublisher, chats, clock),
 			telegram.NewSuggestionPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewMiniAppAccessPublisher(telegramClient, chats, texts, metrics),
 		},

@@ -6,8 +6,8 @@ these choices alone. Existing posts stay as published.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| Message image cards (`visual_cards`) | On | Images for results, rankings, the annual award and finalist previews |
-| Card animations (`widget_motion`) | Off | Logo and statuette highlights and ranking motion |
+| Message image cards (`visual_cards`) | On | Images for results, open standings, digests, milestones, the annual award and finalist previews |
+| Card animations (`widget_motion`) | Off | Highlights on logos, medals, standings and the statuette |
 | Poll image (`chat_poll_media.mode`) | PHOTO | Match and annual election polls accept NONE, PHOTO or ANIMATION independently of result cards |
 | Interactive cards (`widgets`) | Off | Experimental HTML for standings, upcoming matches, results and annual candidates |
 
@@ -38,9 +38,14 @@ The renderers produce PNG and GIF locally. Text measurement and drawing share
 the same DejaVu Sans and [Noto Sans CJK](../internal/platform/matchcard/assets/NOTICE.md)
 font selection. Unsupported decorative symbols are omitted from images. Telegram
 captions retain the original names.
-Highlights affect emblem pixels or gold surfaces only. Text and the backdrop stay
-still. GIFs contain about 1.4 seconds of motion and a final hold, and request no
-looping; Telegram clients can choose their own playback behavior. Mini App shows
+The first points page, visible tournament results and scheduled digests include up
+to three leaders. Shared places use separate rows. A hidden board stays out of
+the image. Buttons and full standings stay in the message. An explicitly enabled
+widget takes priority on a new message. Card navigation edits the existing menu.
+
+Text stays still throughout a three-second GIF. The first frame shows current
+positions, including ties. Highlights move over emblems, metal and row accents.
+The file requests one playback. Telegram clients control the actual playback. Mini App shows
 PNG first and only plays GIF after an explicit button press, including on devices
 requesting reduced motion. Widgets respect `prefers-reduced-motion`, remember local
 motion preferences and expose a replay button for result movement.
