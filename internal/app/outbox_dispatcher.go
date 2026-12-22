@@ -200,7 +200,7 @@ func (d *OutboxDispatcher) publishOne(ctx context.Context, message common.Outbox
 		}
 	}
 	if publisher == nil {
-		if err := d.Outbox.Failed(ctx, message.ID, message.OccurredAt, "no publisher for "+message.Type); err != nil {
+		if err := d.Outbox.Failed(ctx, message.ID, message.OccurredAt, "unsupported"); err != nil {
 			d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
 			d.Log.Error("failed to record outbox failure", "error", err)
 			return nil
@@ -219,13 +219,13 @@ func (d *OutboxDispatcher) publishOne(ctx context.Context, message common.Outbox
 		var discarded *common.DiscardedError
 		if errors.As(err, &discarded) {
 			if store, ok := d.Outbox.(common.OutboxDiscarder); ok {
-				if discardErr := store.Discard(ctx, message.ID, message.OccurredAt, discarded.Reason); discardErr != nil {
+				if discardErr := store.Discard(ctx, message.ID, message.OccurredAt, common.FailureCategory(discarded.Reason)); discardErr != nil {
 					d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
 					d.Log.Error("could not discard outbox message", "error", discardErr)
 					return nil
 				}
 				d.Metrics.OutboxEvents.WithLabelValues("discarded", message.Type).Inc()
-				d.Log.Info("outbox destination unavailable", "eventId", message.ID, "reason", discarded.Reason)
+				d.Log.Info("outbox destination unavailable", "eventId", message.ID, "reason", common.FailureCategory(discarded.Reason))
 				return nil
 			}
 		}
@@ -236,7 +236,7 @@ func (d *OutboxDispatcher) publishOne(ctx context.Context, message common.Outbox
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			return nil
 		}
-		if saveErr := d.Outbox.Failed(ctx, message.ID, message.OccurredAt, err.Error()); saveErr != nil {
+		if saveErr := d.Outbox.Failed(ctx, message.ID, message.OccurredAt, common.OperationalFailure(err)); saveErr != nil {
 			d.Metrics.OutboxEvents.WithLabelValues("persistence_error", message.Type).Inc()
 			d.Log.Error("failed to record outbox failure", "error", saveErr)
 			return nil

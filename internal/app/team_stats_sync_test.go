@@ -224,7 +224,7 @@ func TestTeamStatsSync_RecordsFailureWhenCatalogLookupErrors(t *testing.T) {
 	sync := &TeamStatsSync{
 		TeamStats:     &fakeTeamStatsProvider{},
 		MatchStats:    &fakeMatchStatsProvider{},
-		Catalog:       &fakeTeamStatsCatalog{err: errors.New("db down")},
+		Catalog:       &fakeTeamStatsCatalog{err: context.DeadlineExceeded},
 		Subscriptions: &fakeTeamStatsSubs{eventIDs: []common.EventID{common.NewEventID()}},
 		Form:          store, H2H: store, State: store,
 		Lock: fakeClusterLock{}, Log: slog.Default(),
@@ -235,8 +235,8 @@ func TestTeamStatsSync_RecordsFailureWhenCatalogLookupErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.ConsecutiveFailures != 1 || st.LastError != "db down" {
-		t.Fatalf("state = %+v, want ConsecutiveFailures=1 LastError=\"db down\"", st)
+	if st.ConsecutiveFailures != 1 || st.LastError != "timeout" {
+		t.Fatal("sync state must only retain a failure category")
 	}
 }
 

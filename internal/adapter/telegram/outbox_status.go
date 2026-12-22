@@ -42,7 +42,7 @@ func (h *UpdateHandler) outboxStatusView(ctx context.Context, target replyTarget
 		total += g.Count
 		line := "• " + code(escapeHTML(g.EventType)) + " — " + bold(itoa(g.Count))
 		if g.LastError != "" {
-			line += "\n  " + italic(escapeHTML(truncate(g.LastError, 120)))
+			line += "\n  " + italic(escapeHTML(common.FailureCategory(g.LastError)))
 		}
 		lines = append(lines, line)
 	}

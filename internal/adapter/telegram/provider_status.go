@@ -181,7 +181,7 @@ func (h *UpdateHandler) enrichmentRow(locale common.LocaleCode, source enrichmen
 		}
 		lines = append(lines, h.Texts.Get(label, locale)+": "+h.age(locale, now, st.LastErrorAt))
 		if msg := strings.TrimSpace(st.LastError); msg != "" {
-			lines = append(lines, code(escapeHTML(truncate(msg, 120))))
+			lines = append(lines, code(escapeHTML(common.FailureCategory(msg))))
 		}
 	}
 	return providerRow{severity: severity, text: strings.Join(lines, "\n")}

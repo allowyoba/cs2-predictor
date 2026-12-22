@@ -252,7 +252,7 @@ func TestValveVRSSync_RecordsFailureWhenProviderFetchErrors(t *testing.T) {
 	store := newFakeEnrichmentStore()
 	sync := &RankingSync{
 		Source:   enrichment.SourceValveVRS,
-		Provider: &fakeRankingProvider{err: errors.New("valve unreachable")},
+		Provider: &fakeRankingProvider{err: errors.New("unavailable: HTTP 503 private data")},
 		Teams:    &fakeTeamLister{},
 		Rankings: store, Identity: store, State: store,
 		Lock: fakeClusterLock{}, Log: slog.Default(),
@@ -263,8 +263,8 @@ func TestValveVRSSync_RecordsFailureWhenProviderFetchErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.ConsecutiveFailures != 1 || st.LastError != "valve unreachable" {
-		t.Fatalf("state = %+v, want ConsecutiveFailures=1 LastError=%q", st, "valve unreachable")
+	if st.ConsecutiveFailures != 1 || st.LastError != "http_503" {
+		t.Fatal("sync state must only retain a failure category")
 	}
 	if st.LastSuccessAt != nil {
 		t.Fatalf("RecordSuccess must not be called on a fetch failure, state = %+v", st)

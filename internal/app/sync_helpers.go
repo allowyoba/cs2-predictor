@@ -29,7 +29,7 @@ func guardedDispatch(ctx context.Context, lock common.ClusterLock, lockKey strin
 // record the failure is merely logged, never escalated).
 func recordSyncFailure(ctx context.Context, state enrichment.SyncStateRepository, source enrichment.Source, log *slog.Logger, jobName string, err error) {
 	log.Warn(jobName+" sync failed, keeping cached data", "source", source, "error", err)
-	if stateErr := state.RecordFailure(ctx, source, err.Error()); stateErr != nil {
+	if stateErr := state.RecordFailure(ctx, source, common.OperationalFailure(err)); stateErr != nil {
 		log.Error(jobName+" sync state record-failure failed", "source", source, "error", stateErr)
 	}
 }
