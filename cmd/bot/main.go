@@ -478,7 +478,9 @@ func run() error {
 		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
 		runBackground("discover-events", cfg.SyncEventsDelay, synchronizer.DiscoverEvents)
 		runBackground("synchronize-matches", cfg.SyncMatchesDelay, synchronizer.SynchronizeMatches)
-		runBackground("retry-match-settlements", time.Minute, synchronizer.RetryPendingSettlements)
+		runBackgroundAfter("repair-match-settlements", time.Minute, 7*time.Second, synchronizer.RecoverMissingSettlements)
+		// Offset retries from the five-second deadline checks and minute boundaries.
+		runBackground("retry-match-settlements", 13*time.Second, synchronizer.RetryPendingSettlements)
 		// Reuses the event-discovery cadence: this is a cheap DB-only sweep,
 		// not another provider call, so it needs no config of its own.
 		runBackgroundAfter("reconcile-event-completions", cfg.SyncEventsDelay, min(cfg.SyncEventsDelay, 20*time.Second), synchronizer.ReconcileEventCompletions)

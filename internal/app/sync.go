@@ -317,19 +317,26 @@ func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, mat
 			incomplete[id] = true
 		}
 	}
+	start := time.Now()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		acquired, err := s.Lock.Execute(ctx, "cs2predictor:"+matchSyncLock, func(ctx context.Context) error {
+			s.observeSettlementWork("match_snapshot_lock", "success", start, 0)
 			var err error
 			report, err = s.processMatches(ctx, matches, incomplete)
 			return err
 		})
-		if acquired || err != nil {
+		if acquired {
+			return report, err
+		}
+		if err != nil {
+			s.observeSettlementWork("match_snapshot_lock", "error", start, 0)
 			return report, err
 		}
 		select {
 		case <-ctx.Done():
+			s.observeSettlementWork("match_snapshot_lock", "timeout", start, 0)
 			return report, ctx.Err()
 		case <-ticker.C:
 		}

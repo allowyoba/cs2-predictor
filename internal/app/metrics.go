@@ -171,12 +171,12 @@ func (m *Metrics) RecordOddsFetch(result string) {
 func (m *Metrics) RecordBusiness(operation, result string, duration time.Duration, items int) {
 	switch operation {
 	case "roster_store", "poll_ensure", "vote", "poll_close_due", "poll_close_match", "poll_reschedule", "settlement", "completion", "follow_delivery",
-		"match_snapshot_fetch", "match_snapshot_apply":
+		"match_snapshot_fetch", "match_snapshot_apply", "match_snapshot_lock", "settlement_repair", "settlement_retry", "settlement_lock":
 	default:
 		operation = "other"
 	}
 	switch result {
-	case "success", "error", "timeout", "partial", "created", "reused", "accepted", "withdrawn", "unknown_poll", "closed", "invalid_option", "unchanged", "skipped", "disabled":
+	case "success", "error", "timeout", "partial", "created", "reused", "accepted", "withdrawn", "unknown_poll", "closed", "invalid_option", "unchanged", "skipped", "disabled", "lock_busy", "deadline", "empty":
 	default:
 		result = "other"
 	}

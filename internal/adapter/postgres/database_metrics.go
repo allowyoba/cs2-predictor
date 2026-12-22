@@ -29,6 +29,7 @@ func NewStateSampler(reg *prometheus.Registry, pool *pgxpool.Pool) *StateSampler
 func (s *StateSampler) Sample(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	var lost, review, overdueClose, missingScore, delivered, deliveryP95 float64
 	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge, surveyOverdue float64
 	err := s.pool.QueryRow(ctx, `WITH unavailable AS (`+unavailableOutboxRecipients+`), backlog AS (
  SELECT attempts, occurred_at, CASE WHEN attempts<$1 THEN
@@ -40,6 +41,22 @@ func (s *StateSampler) Sample(ctx context.Context) {
  ), settlement_backlog AS (
  SELECT count(*) AS pending, COALESCE(EXTRACT(EPOCH FROM now()-min(enqueued_at)),0) AS oldest_age
  FROM pending_match_settlement
+ ), gaps AS (
+ SELECT count(*) FILTER (WHERE u.scored AND u.teams_match AND q.match_id IS NULL) AS lost,
+        count(*) FILTER (WHERE NOT u.teams_match OR NOT u.scored) AS review
+ FROM (`+unsettledPublishedPolls+`) u
+ LEFT JOIN pending_match_settlement q ON q.match_id=u.match_id
+ ), delivered AS (
+ SELECT p.id, EXTRACT(EPOCH FROM min(d.created_at)-m.result_observed_at) AS seconds
+ FROM outbox_event o
+ JOIN telegram_delivery_receipt d ON d.delivery_key=o.id::text
+ JOIN match_poll p ON p.id::text=o.aggregate_id
+ JOIN match_settlement s ON s.poll_id=p.id AND s.revision=1
+ JOIN esport_match m ON m.id=p.match_id
+ WHERE o.event_type='telegram.match-result' AND o.occurred_at>=now()-interval '24 hours'
+   AND m.result_observed_at IS NOT NULL AND m.result_observed_at<=o.occurred_at
+   AND d.created_at>=o.occurred_at AND p.telegram_message_id IS NOT NULL
+ GROUP BY p.id,m.result_observed_at
  )
  SELECT count(*) FILTER (WHERE ready), count(*) FILTER (WHERE NOT ready),
         count(*) FILTER (WHERE attempts>=$1),
@@ -53,14 +70,27 @@ func (s *StateSampler) Sample(ctx context.Context) {
    (SELECT min(created_at) FROM private_menu_message))),0)),
  (SELECT pending FROM settlement_backlog),
  (SELECT oldest_age FROM settlement_backlog),
+ (SELECT lost FROM gaps), (SELECT review FROM gaps),
+ (SELECT count(*) FROM match_poll WHERE status='OPEN' AND closes_at < now()-interval '1 minute'
+  AND telegram_message_id IS NOT NULL),
+ (SELECT count(DISTINCT p.match_id) FROM match_poll p JOIN esport_match m ON p.match_id=m.id
+  JOIN tournament_event e ON e.id=m.event_id
+  WHERE p.status='CLOSED' AND p.telegram_message_id IS NOT NULL AND e.status='FINISHED'
+   AND m.status IN ('NOT_STARTED','RUNNING') AND p.closes_at < now()-interval '1 hour'),
+ (SELECT count(*) FROM delivered),
+ (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM delivered),
  (SELECT count(*) FROM settings_survey_poll WHERE completed_at IS NULL
   AND jsonb_typeof(payload->'closeDate')='number'
-  AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))) FROM backlog`, common.OutboxMaxAttempts).Scan(&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge, &settlementCount, &settlementAge, &surveyOverdue)
+  AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))) FROM backlog`, common.OutboxMaxAttempts).Scan(&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge, &settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore, &delivered, &deliveryP95, &surveyOverdue)
 	if err != nil {
 		s.up.Set(0)
 		return
 	}
-	for name, value := range map[string]float64{"survey_overdue": surveyOverdue, "outbox_due": due, "outbox_deferred": deferred, "outbox_exhausted": dead, "outbox_oldest_due_age_seconds": age, "odds_priced_polls": priced, "odds_enabled_event_chat_pairs": modes, "odds_requests_today": budgetDay, "odds_requests_month": budgetMonth, "menu_oldest_age_seconds": menuAge, "settlement_pending": settlementCount, "settlement_oldest_age_seconds": settlementAge} {
+	for name, value := range map[string]float64{
+		"result_delivery_samples_24h": delivered, "result_delivery_p95_seconds_24h": deliveryP95,
+		"settlement_missing_job": lost, "settlement_manual_review": review,
+		"poll_overdue_close": overdueClose, "finished_event_missing_result": missingScore,
+		"survey_overdue": surveyOverdue, "outbox_due": due, "outbox_deferred": deferred, "outbox_exhausted": dead, "outbox_oldest_due_age_seconds": age, "odds_priced_polls": priced, "odds_enabled_event_chat_pairs": modes, "odds_requests_today": budgetDay, "odds_requests_month": budgetMonth, "menu_oldest_age_seconds": menuAge, "settlement_pending": settlementCount, "settlement_oldest_age_seconds": settlementAge} {
 		s.values.WithLabelValues(name).Set(value)
 	}
 	s.up.Set(1)

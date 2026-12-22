@@ -428,6 +428,15 @@ event-completion, advisory locks (настоящая проверка взаим
   `competition_provider_latency_seconds`, `prediction_polls_total`, `outbox_events_total`, `http_requests_total`,
   `http_request_duration_seconds` и `http_panics_recovered_total` для того, что стоит под observability-middleware
   (webhook и Mini App API).
+- Раз в минуту бот восстанавливает потерянные задачи начисления для опубликованных и не отменённых
+  опросов с итоговым счётом и совпадающими командами. Повтор обрабатывает один матч за раз, уступает
+  проверкам дедлайнов и сохраняет уже взятые задачи. В `bot_database_state` доступны `settlement_missing_job`,
+  `settlement_manual_review`, `poll_overdue_close` и `finished_event_missing_result`. При расхождении команд
+  проверьте соответствие у провайдера. Метрики операций разделяют время ожидания блокировки при записи
+  матчей, занятую блокировку начисления и задержку из-за проверок дедлайнов.
+  `result_delivery_p95_seconds_24h` измеряет время от получения счёта до подтверждения Telegram для
+  первых начислений за сутки с учётом тихих часов. `result_delivery_samples_24h` показывает объём
+  выборки. Исправления и записи без подтверждения исключены. Оповещение срабатывает от 20 наблюдений.
 - `GET /version` отдаёт версию/коммит/время сборки — подставляются через `-ldflags` в `make build`/`docker build`;
   обычный `go run` покажет по всем трём просто `dev`/`unknown`.
 - Встроенный Docker `HEALTHCHECK` и healthcheck в `docker/compose.yml` опрашивают `/healthz/live`; продакшен вместо
