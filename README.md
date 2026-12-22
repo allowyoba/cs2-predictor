@@ -322,6 +322,10 @@ Only newly created match polls inherit the change. Existing polls keep their sco
 | BO2, including draws | 2 | — | — | 0 |
 | BO1 | 2 | — | — | 0 |
 
+In BO2, a 1–1 pick counts as a draw. It extends an outcome streak only on a draw.
+A draw doesn’t count as a victory or a predicted win for either team.
+A wrong outcome breaks the streak even if the match or the pick was a draw.
+
 For a **3–0** BO5 result, 3–1 earns 3 points, 3–2 earns 1 and 2–3 earns 0.
 Other formats retain standard scoring. See [odds modes](docs/ODDS_MODES.md) for separate odds rules.
 

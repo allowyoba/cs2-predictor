@@ -27,17 +27,17 @@ type PredictionFact struct {
 	Stage string
 	// Format is the series shape: BO1, BO3 and so on.
 	Format competition.SeriesFormat
-	// PickedTeam is the side this person called to win; Opponent is the
-	// other one.
+	// Both team names are empty for a predicted draw.
 	PickedTeam   string
 	OpponentTeam string
 	// PickedRank and OpponentRank are the teams' global ranking positions
 	// when both are known. Nil is the common case rather than an error:
 	// rankings cover the teams a feed lists, and most matches have at
 	// least one side outside it.
-	PickedRank   *int
-	OpponentRank *int
-	Correct      bool
+	PickedRank    *int
+	OpponentRank  *int
+	Correct       bool
+	PredictedDraw bool
 }
 
 // Ranked reports whether this match can be read as favourite against
