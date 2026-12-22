@@ -55,6 +55,7 @@ func privateCommands(locale common.LocaleCode) []BotCommand {
 		return []BotCommand{
 			{Command: "start", Description: "Open the home screen"},
 			{Command: "menu", Description: "Open the home screen"},
+			{Command: "teams", Description: "Favorite teams, group rank and reminder filters"},
 			{Command: "league", Description: "This month’s league, divisions and archive"},
 			{Command: "weekly", Description: "Weekly challenges and badges"},
 			{Command: "records", Description: "Personal records and a card to share"},
@@ -71,6 +72,7 @@ func privateCommands(locale common.LocaleCode) []BotCommand {
 	return []BotCommand{
 		{Command: "start", Description: "Открыть главный экран"},
 		{Command: "menu", Description: "Открыть главный экран"},
+		{Command: "teams", Description: "Избранные команды, рейтинг и напоминания"},
 		{Command: "league", Description: "Лига месяца, уровни и архив"},
 		{Command: "weekly", Description: "Задания недели и значки"},
 		{Command: "records", Description: "Личные рекорды и карточка для пересылки"},

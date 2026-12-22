@@ -42,6 +42,11 @@ func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale c
 	switch {
 	case action.TopicID != nil:
 		err = h.menuTopic(ctx, userID, action)
+	case strings.HasPrefix(action.Callback, "team:"):
+		if action.Search != "" && action.Callback != "team:home" && !strings.HasPrefix(action.Callback, "team:home:") {
+			return view, newValidationError("invalid team search")
+		}
+		err = h.favoritesScreen(ctx, target, userID, locale, action.Callback, strings.TrimSpace(action.Search))
 	case strings.HasPrefix(action.Callback, "season:"):
 		err = h.seasonScreen(ctx, target, userID, locale, action.Callback)
 	case strings.HasPrefix(action.Callback, "duel:"):

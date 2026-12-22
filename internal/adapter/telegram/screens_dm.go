@@ -8,6 +8,7 @@ import (
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -203,6 +204,9 @@ func (h *UpdateHandler) privateSettingsMenu(ctx context.Context, target replyTar
 		{button(h.Texts.Get("notify.title", locale), "notify:menu"), button(h.Texts.Get("dm.language", locale), "pstats:locale")},
 		{button(h.Texts.Get("dm.timezone", locale), "pstats:timezone")},
 		{button(h.Texts.Get("dm.rename", locale), "pstats:rename")},
+	}
+	if _, ok := h.Chats.(subscription.FavoriteRepository); ok {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("favorites.title", locale), "team:home")})
 	}
 	rows = append(rows,
 		[]InlineButton{button(h.Texts.Get("idea.title", locale), "idea:menu")},
