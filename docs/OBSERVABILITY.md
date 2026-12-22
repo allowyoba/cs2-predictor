@@ -245,6 +245,23 @@ of completed results available strictly before that hour. Each team needs
 ten maps. The stored odds snapshot records the model version and training
 cutoff. The optional CS2 preview uses the same rating.
 
+The Mini App comparison uses the forecast saved for each poll. New internal
+quotes retain the unrounded score probabilities, training cutoff and database
+recording time. Earlier snapshots with no verified recording time are excluded
+from probability metrics. A complete internal quote observed before the cutoff
+can still identify a unique shortest price. External prices and AI confidence
+never supply probabilities for this report.
+
+The cutoff is the earlier of poll closing and actual kickoff. Both the AI
+forecast and its group entry must predate it. Reversed team order is resolved
+against the original poll. The comparison excludes pending recounts, missing
+team anchors and incomplete settlements. It uses actual outcomes independent
+of a chat's scoring policy. The outcome Brier score sums squared errors over
+the outcomes. Exact-score log loss is the negative natural logarithm of the
+probability of the observed score. Tied favourites count towards both loss
+metrics but have no point pick or calibration bin. Calibration uses 20-point
+bands, inclusive at the lower end. A small sample flag appears below ten picks.
+
 Training tracks when results and map scores were observed or corrected.
 For historical results without observation timestamps, the audit uses the
 recorded finish time or first settlement as a proxy. The replay fits only
