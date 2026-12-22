@@ -14,6 +14,11 @@ try {
   page.setDefaultTimeout(5000);
   const errors = [];
   const requests = [];
+  let releaseDashboard;
+  const firstDashboard = new Promise((resolve) => { releaseDashboard = resolve; });
+  let firstLoad = true;
+  let changedSettings = 0;
+  let locale = 'EN';
   let failedHistory = false;
   let accessRequests = 0;
   let accessStatus = 'NONE';
@@ -29,6 +34,7 @@ try {
     window.Telegram = { WebApp: {
       initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark',
       onEvent(name, callback) { this[name] = callback; },
+      BackButton: { show() {}, hide() {}, onClick(callback) { this.click = callback; } },
       setHeaderColor(color) { this.headerColor = color; },
     } };
   });
@@ -47,6 +53,11 @@ try {
       return route.fulfill({ contentType, body: await readFile(new URL(file, staticRoot)) });
     }
     requests.push(routePath + url.search);
+    if (route.request().method() === 'PATCH') changedSettings++;
+    if (routePath.includes('/me/')) {
+      assert.equal(route.request().headers().authorization === 'tma fixture', true);
+      assert.equal(url.searchParams.has('init_data'), false);
+    }
     if (routePath.endsWith('/teams') && url.searchParams.get('game') === 'cs2') {
       if (!url.searchParams.has('name') && ++cs2LogoCatalogRequests === 1) {
         return route.fulfill({ status: 503 });
@@ -73,9 +84,10 @@ try {
       return route.fulfill({ json: { status: accessStatus } });
     }
     if (routePath.endsWith('/dashboard')) {
+      if (firstLoad) { firstLoad = false; await firstDashboard; }
       if (url.searchParams.get('chat') === '-555') return route.fulfill({status:403, json:{status:'PENDING'}});
       return route.fulfill({ json: {
-        user: { display_name: 'Tester', locale: 'EN' },
+        user: { display_name: 'Tester', locale },
         summary: { predictions: 1, accuracy: 100, correct: 1, exact: 1, points: 2, tournaments: 1 },
         form: { recent: [true], current_streak: 1, best_streak: 1 },
         games: [{ game: 'CS2', predictions: 2, accuracy: 50, recent: [true, false] },
@@ -159,9 +171,29 @@ try {
     if (routePath.endsWith('/year-awards')) return route.fulfill({ json: [] });
     return route.fulfill({ json: { entries: [], chats: [], awards: [], teams: [], games: [] } });
   });
+  const earlyActive = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/active'));
+  const earlyHistory = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/history'));
   await page.goto('https://app.test/app/?api=https://wrong-api.test');
+  await Promise.all([earlyActive, earlyHistory]);
+  assert.equal(await page.locator('main').isHidden(), true);
+  assert.equal(await page.locator('.active-row').count(), 0);
+  releaseDashboard();
   await page.locator('#app[data-state="ready"]').waitFor();
   await page.locator('#activeList').getByText('Postponed · tentative start', { exact: false }).waitFor();
+  assert.equal(requests.filter((name) => name.endsWith('/active')).length, 1);
+  const simulateResume = async () => {
+    const checked = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/dashboard'));
+    const previous = requests.filter((name) => name.includes('/me/dashboard')).length;
+    await page.evaluate(() => window.Telegram.WebApp.deactivated());
+    assert.equal(await page.locator('main').isHidden(), true);
+    await page.evaluate(() => {
+      window.Telegram.WebApp.activated();
+      window.dispatchEvent(new Event('pageshow'));
+    });
+    await checked;
+    await page.locator('#app[data-state="ready"]').waitFor();
+    assert.equal(requests.filter((name) => name.includes('/me/dashboard')).length, previous + 1);
+  };
   const alphaCrest = page.locator('#activeList [data-crest-name="Alpha"] img');
   await alphaCrest.waitFor();
   assert.equal(await alphaCrest.getAttribute('src'), '/app/brand.svg');
@@ -249,6 +281,11 @@ try {
   await page.locator('[data-go="settings"]').click();
   await page.locator('#personalSettings').getByText('Language', { exact: true }).waitFor();
   await page.locator('[data-setting-key="personal-timezone"]').fill('Europe/Moscow');
+  const writes = changedSettings;
+  await simulateResume();
+  await page.locator('[data-setting-key="personal-timezone"]').waitFor();
+  assert.equal(await page.locator('[data-setting-key="personal-timezone"]').inputValue(), 'Europe/Moscow');
+  assert.equal(writes, changedSettings);
   const personalSaved = page.waitForResponse((response) =>
     new URL(response.url()).searchParams.get('view') === 'personal' && response.request().method() === 'PATCH');
   await page.locator('form').filter({ has: page.locator('[data-setting-key="personal-timezone"]') }).getByRole('button', { name: 'Save' }).click();
@@ -273,7 +310,8 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('predictor.theme')), 'dark');
   await picker.selectOption('auto');
   assert.equal(await colorScheme(), 'light');
-  await page.locator('[data-target="profile"]').click();
+  await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
+  await page.locator('[data-screen="profile"].is-active').waitFor();
   await page.getByRole('button', { name: 'Administration', exact: true }).click();
   await page.getByRole('button', { name: 'Manage groups' }).click();
   await page.locator('#adminSurface').getByText('Managed groups').waitFor();
@@ -324,6 +362,60 @@ try {
   await access.getByRole('button', { name: 'Try again' }).click();
   await access.getByText('Your access request has been sent.', { exact: false }).waitFor();
   assert.equal(accessRequests, 2);
+  assert.equal(await page.locator('main').textContent(), '');
+  assert.equal(await page.locator('#chatRail').textContent(), '');
+  assert.equal(await page.locator('#profilePill').textContent(), '');
+  for (const language of ['RU', 'EN']) {
+    locale = language;
+    await page.goto('https://app.test/app/');
+    await page.locator('#activeList .active-row').waitFor();
+    assert.equal(await page.locator('html').getAttribute('lang'), language.toLowerCase());
+    await page.evaluate(() => {
+      const labels = [...document.querySelectorAll('h1,h2,h3,button,span,strong,p,small,a,input,select,.match-meta')];
+      const sizes = labels.map((node) => parseFloat(getComputedStyle(node).fontSize) * 1.35);
+      labels.forEach((node, i) => { node.style.fontSize = sizes[i] + 'px'; });
+    });
+    for (const width of [320, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      await telegramScheme(width === 390 ? 'light' : 'dark');
+      await page.waitForFunction((width) => window.innerWidth === width &&
+        document.documentElement.scrollWidth <= width &&
+        [...document.querySelectorAll('.bottom-nav span,.match-meta,.match-teams strong,.quick-metrics small')]
+          .every((node) => !node.clientWidth || node.scrollWidth <= node.clientWidth + 1), width);
+    }
+  }
+
+  const isolation = await page.evaluate(async () => {
+    const { fetchJSON, cancelRequest, UnauthenticatedError } = window.PredictorNetwork;
+    const original = window.fetch;
+    try {
+      let reads = 0, release;
+      const options = { signed: true, requestKey: 'fixture' };
+      const path = '/api/miniapp/v1/me/active?game=CS2&chat=-556';
+      window.fetch = async (_, config) => {
+        reads++;
+        if (config.cache !== 'no-store' || config.redirect !== 'error') throw new Error('unsafe cache');
+        return { status: 200, ok: true, headers: new Headers(), json: () => new Promise((resolve) => { release = resolve; }) };
+      };
+      const first = fetchJSON(path, options);
+      const duplicate = fetchJSON(path, options);
+      await Promise.resolve();
+      const shared = reads === 1 && first === duplicate;
+      cancelRequest('fixture');
+      release({});
+      const cancelled = await first.catch((error) => error.name === 'AbortError');
+      const pending = fetchJSON(path, options);
+      await Promise.resolve();
+      window.Telegram.WebApp.initData = 'replacement';
+      release({});
+      const changed = await pending.catch((error) => error instanceof UnauthenticatedError);
+      return shared && cancelled === true && changed === true && reads === 2;
+    } finally { window.fetch = original; }
+  });
+  assert.equal(isolation, true);
+  await page.evaluate(() => { window.Telegram.WebApp.deactivated(); window.Telegram.WebApp.activated(); });
+  await page.locator('#app[data-state="unauthenticated"]').waitFor();
+  assert.equal(await page.locator('main').textContent(), '');
   assert.deepEqual(unexpectedAPIRequests, []);
   assert.deepEqual(errors, []);
   console.log('Mini App browser smoke passed');

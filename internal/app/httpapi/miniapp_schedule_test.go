@@ -78,17 +78,17 @@ func TestScheduleChatChecksCurrentGroupMembership(t *testing.T) {
 	private := common.ChatID{Value: 6}
 	group := common.ChatID{Value: -10}
 	authz := &testScheduleMembership{}
-	if got, err := scheduleChat(ctx, user, nil, authz); err != nil || got == nil || got.Value != user.Value {
+	if got, err := memberChat(ctx, user, nil, authz); err != nil || got == nil || got.Value != user.Value {
 		t.Fatalf("personal schedule scope = %v, %v", got, err)
 	}
-	if got, err := scheduleChat(ctx, user, &private, authz); err != nil || got != nil || authz.calls != 0 {
+	if got, err := memberChat(ctx, user, &private, authz); err != nil || got != nil || authz.calls != 0 {
 		t.Fatalf("another user's private scope = %v, %v, calls=%d", got, err, authz.calls)
 	}
-	if got, err := scheduleChat(ctx, user, &group, authz); err != nil || got != nil || authz.calls != 1 {
+	if got, err := memberChat(ctx, user, &group, authz); err != nil || got != nil || authz.calls != 1 {
 		t.Fatalf("nonmember scope = %v, %v, calls=%d", got, err, authz.calls)
 	}
 	authz.allowed = true
-	if got, err := scheduleChat(ctx, user, &group, authz); err != nil || got == nil || *got != group || authz.calls != 2 {
+	if got, err := memberChat(ctx, user, &group, authz); err != nil || got == nil || *got != group || authz.calls != 2 {
 		t.Fatalf("member scope = %v, %v, calls=%d", got, err, authz.calls)
 	}
 }

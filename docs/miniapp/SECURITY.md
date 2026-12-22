@@ -28,6 +28,13 @@ A saved personal language overrides the signed user's `language_code`; UI use of
 - Operator status does not authorize reading another user's personal stats.
 - Chat-setting writes recheck the acting user's chat permissions every time.
 
+- Active predictions and annual elections recheck membership before returning group data.
+  Private history survives departure. Annual awards omit poll links when access cannot be verified.
+  Election counts remain hidden until closure is confirmed.
+- The client may share a pending signed GET only within the same launch, screen and complete query.
+  It clears the request on completion and rechecks the launch and cancellation after decoding.
+  A global denial removes personal content. A single group's denial affects only its controls.
+
 ## Data and rendering
 
 Personal JSON uses `Cache-Control: no-store`. Public team catalogues and cached

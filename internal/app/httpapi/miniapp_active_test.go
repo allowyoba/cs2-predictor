@@ -47,12 +47,12 @@ func TestMiniappActive_ShowsWhatIsStillRunningWithItsBroadcast(t *testing.T) {
 			StreamURL:      "https://twitch.tv/esl_csgo",
 		},
 		{
-			Live: true, ChatTitle: "Прогнозы", Game: competition.GameDota2, EventName: "TI",
+			ChatID: common.ChatID{Value: -1001234567890}, Live: true, ChatTitle: "Прогнозы", Game: competition.GameDota2, EventName: "TI",
 			ScheduledAt: &started, ClosesAt: started, FirstTeamName: "Spirit", SecondTeamName: "Tundra",
 			PredictedScore: competition.MatchScore{First: 2, Second: 1},
 		},
 	}}
-	handler := activeHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), active)
+	handler := activeHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), active, &testScheduleMembership{allowed: true})
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, miniAppRequest(t, "/api/miniapp/v1/me/active",
@@ -85,6 +85,47 @@ func TestMiniappActive_ShowsWhatIsStillRunningWithItsBroadcast(t *testing.T) {
 	}
 	if body.Entries[1].Stream != "" {
 		t.Fatal("no broadcast published means no link, not an empty one")
+	}
+}
+
+type liveForecastReader struct {
+	stubActive
+	requested int
+}
+
+func (s *liveForecastReader) AIForecasts(_ context.Context, ids []common.PollID) (map[common.PollID]*common.AIForecast, error) {
+	s.requested += len(ids)
+	return nil, nil
+}
+
+func TestActiveReauthorizesBeforeReadingForecasts(t *testing.T) {
+	now := time.Now()
+	id := common.ChatID{Value: -1001234567890}
+	msg := int64(42)
+	rows := &liveForecastReader{stubActive: stubActive{active: []scoring.ActivePrediction{
+		{ChatID: id, PollMessageID: &msg, ChatTitle: "Group"},
+		{ChatID: id, PollMessageID: &msg, ChatTitle: "Group"},
+	}}}
+	authz := &testScheduleMembership{allowed: true}
+	handler := activeHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), rows, authz)
+	for i, allowed := range []bool{true, false, true} {
+		authz.allowed = allowed
+		got := httptest.NewRecorder()
+		before := rows.requested
+		handler.ServeHTTP(got, miniAppRequest(t, "/api/miniapp/v1/me/active", signInitData(t, `{"id":7,"first_name":"Root"}`, now)))
+		var body activeDTO
+		want := 0
+		if allowed {
+			want = 2
+		}
+		if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &body) != nil || body.Count != want || len(body.Entries) != want || rows.requested-before != want || authz.calls != i+1 || got.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("incorrect read after membership change")
+		}
+	}
+	personal := []scoring.ActivePrediction{{ChatID: common.ChatID{Value: 8}}, {ChatID: id}, {ChatID: common.ChatID{Value: 7}}}
+	got, err := accessiblePredictions(t.Context(), common.UserID{Value: 7}, personal, nil)
+	if err != nil || len(got) != 1 || got[0].ChatID.Value != 7 {
+		t.Fatal("unverified group or foreign private scope")
 	}
 }
 
@@ -129,7 +170,7 @@ func TestMiniappChats_ReportsMedalsWhereTheyWereWon(t *testing.T) {
 func TestMiniappActiveAndChats_RequireASignedLaunchAndAccess(t *testing.T) {
 	deps := miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{})
 	for name, handler := range map[string]http.Handler{
-		"active": activeHandler(deps, &stubActive{}),
+		"active": activeHandler(deps, &stubActive{}, nil),
 		"chats":  chatsHandler(deps, &stubActive{}),
 	} {
 		recorder := httptest.NewRecorder()
