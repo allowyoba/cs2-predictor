@@ -169,7 +169,7 @@ func newEveFixture(t *testing.T, now time.Time, startsIn time.Duration, matches 
 	outbox := &eveOutbox{}
 	store := newEveStore()
 	chats := &eveChats{
-		settings: []chat.Settings{{ChatID: chatID, Locale: common.LocaleRU, Timezone: "UTC", Active: true}},
+		settings: []chat.Settings{{ChatID: chatID, Locale: common.LocaleRU, Timezone: "UTC", Active: true, EnabledGames: []competition.GameCode{competition.GameCS2}}},
 		topics:   map[common.EventID]int64{},
 	}
 	return &eveFixture{
@@ -178,7 +178,7 @@ func newEveFixture(t *testing.T, now time.Time, startsIn time.Duration, matches 
 			Chats: chats, ChatSettings: chats,
 			Subscriptions: &eveSubs{byChat: map[common.ChatID][]common.EventID{chatID: {eventID}}},
 			Catalog: &eveCatalog{
-				events:  map[common.EventID]competition.Event{eventID: {ID: eventID, Name: "Major", Status: competition.EventUpcoming}},
+				events:  map[common.EventID]competition.Event{eventID: {ID: eventID, Name: "Major", Game: competition.GameCS2, Status: competition.EventUpcoming}},
 				matches: map[common.EventID][]competition.Match{eventID: matches},
 			},
 			Scoring: &eveScoring{standings: map[common.EventID][]scoring.UserStanding{}},
