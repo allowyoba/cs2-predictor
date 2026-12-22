@@ -38,9 +38,14 @@ const aiForecastMatchFrom = `
 
 const aiComparisonFrom = aiForecastMatchFrom + ` LEFT JOIN match_settlement ms ON ms.poll_id=p.id`
 
-const aiSettledForecastEligible = `m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL AND p.status<>'CANCELLED'
+const aiTimelyForecast = `p.match_id=x.match_id
+ AND f.predicted_at<p.closes_at AND x.enrolled_at<p.closes_at
+ AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at)
+ AND x.enrolled_at<COALESCE(m.actual_started_at,m.scheduled_at)`
+
+const aiSettledForecastEligible = `m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL AND p.status='CLOSED'
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
- AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at) AND x.enrolled_at<COALESCE(m.actual_started_at,m.scheduled_at)
+ AND ` + aiTimelyForecast + `
  AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
  AND ` + pollTeamsMatch + ` AND ` + aiOptedIn
 
@@ -52,7 +57,7 @@ const aiComparisonEligible = aiSettledForecastEligible + `
 func aiComparisonQuery(chatID common.ChatID, period scoring.StatsPeriod, zone *time.Location, userID *common.UserID) (string, []any) {
 	clause, args := periodClause(period, zone)
 	args = append([]any{chatID.Value}, args...)
-	voteJoin := "v.poll_id=p.id"
+	voteJoin := "v.poll_id=p.id AND v.voted_at<" + beforeStart
 	if userID != nil {
 		args = append(args, userID.Value)
 		voteJoin += " AND v.user_id=$" + strconv.Itoa(len(args))
@@ -148,7 +153,7 @@ func (r *ScoringRepository) aiForecasts(ctx context.Context, ids []common.PollID
  WHERE p.id=ANY($1) AND p.status<>'CANCELLED' AND m.status NOT IN ('CANCELLED','FORFEIT')
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
- AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at)
+ AND `+aiTimelyForecast+`
  AND (p.status<>'OPEN' OR p.closes_at<=now()) AND `+pollTeamsMatch+` AND `+aiOptedIn, values, pollOrder)
 	if err != nil {
 		return nil, err
@@ -173,7 +178,7 @@ func (r *ScoringRepository) UserAIComparison(ctx context.Context, user common.Us
 func (r *ScoringRepository) UserAIComparisonsByChat(ctx context.Context, user common.UserID, period scoring.StatsPeriod) (common.AIComparisonsByChat, error) {
 	ex := executor(ctx, r.pool)
 	rows, err := ex.Query(ctx, `SELECT DISTINCT p.chat_id, c.timezone`+aiComparisonFrom+`
- JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1
+ JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1 AND v.voted_at<`+beforeStart+`
  JOIN telegram_chat c ON c.id=p.chat_id
  WHERE ($2::bigint IS NULL OR p.chat_id=$2) AND `+aiComparisonEligible, user.Value, chatValue(period.ChatID))
 	if err != nil {

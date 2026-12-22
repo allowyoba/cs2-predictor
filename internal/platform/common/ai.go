@@ -50,6 +50,7 @@ type AIState struct {
 	Status string `json:"status"`
 }
 type AIQualityGroup struct {
+	ScoredPolls     int    `json:"scored_polls,omitempty"`
 	Game            string `json:"game"`
 	Format          string `json:"format"`
 	Predictions     int    `json:"predictions"`

@@ -14,7 +14,8 @@ func (r *ScoringRepository) AIStates(ctx context.Context, user common.UserID, id
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT p.id,CASE
  WHEN NOT `+aiOptedIn+` THEN 'DISABLED'
  WHEN f.match_id IS NOT NULL AND (m.series_kind<>f.series_kind OR m.series_size<>f.series_size
- OR NOT COALESCE(f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at),false)
+ OR NOT COALESCE(f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at) AND f.predicted_at<p.closes_at,false)
+ OR EXISTS(SELECT 1 FROM ai_poll_entry x WHERE x.poll_id=p.id AND NOT (`+aiTimelyForecast+`))
  OR NOT EXISTS(SELECT 1 FROM match_team t1 JOIN match_team t2 ON t2.match_id=t1.match_id AND t2.position=2
  WHERE t1.match_id=m.id AND t1.position=1 AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t1.team_id=f.second_team_id AND t2.team_id=f.first_team_id)))) THEN 'STALE'
  WHEN f.match_id IS NOT NULL THEN 'SAVED'
