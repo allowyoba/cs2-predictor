@@ -316,6 +316,11 @@ invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-acti
    for predictions allows multiple answers. The bot posts option counts in the same
    topic after closing.
 
+Open **Initial setup → Polls and results** in a private admin session to see
+open deadlines and saved results. Admin rights are checked on each page. The
+original poll and its summary have separate links when available. The bot hides
+counts until the poll closes and keeps archived results without reposting them.
+
 **Apply decisions manually** in the selected group's settings. To repeat one question,
 use `Settings → Messages → Settings surveys` with permission to manage group settings.
 A Telegram admin can reply to the original closed settings poll with `/survey_result`.

@@ -174,6 +174,16 @@ The [alert](../monitoring/alerts.yml) requires a positive count and
 `bot_database_sampler_up == 1` for one minute. Check sampler freshness first.
 Older rows without a numeric deadline are outside this metric.
 
+`PredictorSurveySummaryOverdue` checks `survey_summary_overdue` after the results
+have arrived. It counts closures received by webhook or an admin reply more
+than five minutes ago with no recorded summary receipt. An initial delivery
+deferred until later, such as a quiet-hours hold, is excluded until due. An
+unsuccessful retry, discarded event or lost queue entry stays visible. Manually
+restored archive rows are excluded. The bot stores the confirmation time and
+the returned summary message ID with the poll. Use **Initial setup → Polls and
+results** in a private admin session to check the original topic before taking
+any action. An absent receipt alone cannot establish that sending failed.
+
 Use this read-only query to distinguish overdue surveys from records without a usable deadline.
 
 ```sql

@@ -49,6 +49,13 @@ groups:
           severity: warning
         annotations:
           summary: Settings survey results missing after the closing deadline
+      - alert: PredictorSurveySummaryOverdue
+        expr: bot_database_state{state="survey_summary_overdue"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Saved survey results have no confirmed summary delivery
       - alert: PredictorPollPublicationMissing
         expr: bot_database_state{state="poll_publication_missing_10m"} > 0 and on(job, instance) bot_database_sampler_up == 1
         for: 1m
