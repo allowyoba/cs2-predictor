@@ -62,7 +62,7 @@ func TestResultReceiptSurvivesCancellationAfterSend(t *testing.T) {
 
 	receipt := &deliveryReceiptFake{}
 	p := MatchResultPublisher{Receipts: receipt, PinQueue: receipt}
-	if err := p.finishResult(ctx, "result", common.MatchResultNotification{}); err == nil {
+	if err := p.finishResult(ctx, "result", common.MatchResultNotification{}, common.PublishedPost{}); err == nil {
 		t.Fatal("expected queue failure")
 	}
 	if receipt.raw == nil {

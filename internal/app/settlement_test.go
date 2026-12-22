@@ -207,6 +207,25 @@ func TestResultSettlementService_SettlesVotedPollAndEnqueuesNotification(t *test
 	if len(scoringRepo.awards[pollID]) != 1 || scoringRepo.awards[pollID][0].Points != match.Format.ExactPoints() {
 		t.Fatalf("awards = %+v, want one award worth %d points", scoringRepo.awards[pollID], match.Format.ExactPoints())
 	}
+	var initial common.MatchResultNotification
+	if err := json.Unmarshal([]byte(outbox.payloads[0]), &initial); err != nil || initial.Corrected {
+		t.Fatal("first result marked as corrected")
+	}
+	match.Score = &competition.MatchScore{Second: 2}
+	if count, err := settlementSvc.Settle(context.Background(), event, match); err != nil || count != 1 {
+		t.Fatal("correction not settled")
+	}
+	if len(outbox.payloads) != 2 {
+		t.Fatal("expected one correction")
+	}
+	var amended common.MatchResultNotification
+	if err := json.Unmarshal([]byte(outbox.payloads[1]), &amended); err != nil || !amended.Corrected || amended.Score == initial.Score {
+		t.Fatal("missing updated score or correction marker")
+	}
+	if count, err := settlementSvc.Settle(context.Background(), event, match); err != nil || count != 0 || len(outbox.payloads) != 2 {
+		t.Fatal("duplicate correction")
+	}
+
 }
 
 func TestResultSettlementServiceSkipsCancelledAndSupersededPolls(t *testing.T) {
