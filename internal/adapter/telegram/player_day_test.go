@@ -104,3 +104,21 @@ func TestPlayerDayInitialAccessAndWrongScopes(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayerMajorityDescriptions(t *testing.T) {
+	server, _ := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	draw := scoring.Consensus(5, 3, 1, 1, competition.MatchScore{First: 1, Second: 1})
+	if text := h.consensusLine(common.LocaleRU, draw, "First", "Second", 3, 5); !strings.Contains(text, "ничья") || !strings.Contains(text, "3/5") {
+		t.Fatal("draw comparison")
+	}
+	split := scoring.Consensus(4, 1, 2, 2, competition.MatchScore{First: 2})
+	if text := h.consensusLine(common.LocaleEN, split, "First", "Second", 1, 4); !strings.Contains(text, "No majority") {
+		t.Fatal("split treated as a majority")
+	}
+	oppose := scoring.Consensus(5, 1, 1, 4, competition.MatchScore{First: 2})
+	if text := h.consensusLine(common.LocaleEN, oppose, "First", "A & B", 1, 5); !strings.Contains(text, "Against the majority") || !strings.Contains(text, "&amp;") {
+		t.Fatal("escaping or agreement")
+	}
+}

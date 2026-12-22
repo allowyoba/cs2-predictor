@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 	"cs2predictor/internal/platform/matchcard"
@@ -199,7 +200,7 @@ func (h *UpdateHandler) dayWaiting(view *playerView, locale common.LocaleCode, f
 		name := escapeHTML(truncate(item.FirstTeamName, 21) + " — " + truncate(item.SecondTeamName, 21))
 		lines = append(lines, name+" · "+code(item.PredictedScore.String()))
 		if full && item.TotalVotes > 1 {
-			lines = append(lines, italic(h.Texts.Get("day.same", locale, item.SameChoice, item.TotalVotes)))
+			lines = append(lines, h.consensusLine(locale, item.Consensus, item.FirstTeamName, item.SecondTeamName, item.SameChoice, item.TotalVotes))
 		}
 		if !full {
 			break
@@ -222,7 +223,7 @@ func (h *UpdateHandler) dayResults(view *playerView, locale common.LocaleCode, f
 			}
 			lines = append(lines, line)
 			if item.Total > 1 {
-				lines = append(lines, italic(h.Texts.Get("day.same", locale, item.Same, item.Total)))
+				lines = append(lines, h.consensusLine(locale, item.Consensus, item.First, item.Second, item.Same, item.Total))
 			}
 		}
 	}
@@ -235,4 +236,26 @@ func (h *UpdateHandler) dayResults(view *playerView, locale common.LocaleCode, f
 		lines = append(lines, h.Texts.Get("day.form", locale, row.AccuracyPercent(), row.Predictions, view.Streak))
 	}
 	return lines
+}
+
+func (h *UpdateHandler) consensusLine(locale common.LocaleCode, c *scoring.PollConsensus, first, second string, same, total int) string {
+	text := h.Texts.Get("day.same", locale, same, total)
+	if c == nil {
+		return italic(text)
+	}
+	if c.Majority == "" {
+		return italic(text + " · " + h.Texts.Get("day.split", locale))
+	}
+	name := h.Texts.Get("day.draw", locale)
+	if c.Majority == competition.OutcomeFirst {
+		name = escapeHTML(truncate(first, 20))
+	}
+	if c.Majority == competition.OutcomeSecond {
+		name = escapeHTML(truncate(second, 20))
+	}
+	key := "day.agreed"
+	if !c.Agreed {
+		key = "day.opposite"
+	}
+	return italic(text + " · " + h.Texts.Get(key, locale, name, c.Votes, c.Total))
 }

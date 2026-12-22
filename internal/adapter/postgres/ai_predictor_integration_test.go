@@ -23,6 +23,13 @@ import (
 )
 
 func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
+	for _, mode := range []competition.PointsMode{competition.PointsCurrent, competition.PointsSeries} {
+		t.Run(string(mode), func(t *testing.T) { checkVirtualParticipant(t, mode) })
+	}
+}
+
+func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
+	t.Helper()
 	pool, ctx := newTestPool(t)
 	catalog := pg.NewCompetitionRepository(pool)
 	chats := pg.NewChatRepository(pool)
@@ -35,7 +42,7 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	start := now.Add(10 * time.Minute)
 	chatID := common.ChatID{Value: -901}
 	user := common.UserID{Value: 901}
-	if _, err := chats.Save(ctx, chat.Settings{ChatID: chatID, Title: "AI test", Locale: common.LocaleRU, Timezone: "UTC", Active: true}); err != nil {
+	if _, err := chats.Save(ctx, chat.Settings{ChatID: chatID, Title: "AI test", PointsMode: mode, Locale: common.LocaleRU, Timezone: "UTC", Active: true}); err != nil {
 		t.Fatal(err)
 	}
 	event := competition.Event{ID: common.NewEventID(), Game: competition.GameCS2, Name: "AI event", ExternalID: "ai-event", Provider: "PANDASCORE", Status: competition.EventRunning}
@@ -62,11 +69,21 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		for j, score := range format.PossibleScores() {
 			p.Options = append(p.Options, prediction.Option{Index: j, Score: score})
 		}
-		if _, err := polls.SavePoll(ctx, p); err != nil {
-			t.Fatal(err)
+		stored, err := polls.SavePoll(ctx, p)
+		if err != nil || stored.PointsMode != mode {
+			t.Fatalf("mode not saved: %v", err)
 		}
+		p = stored
 		matches = append(matches, m)
 		savedPolls = append(savedPolls, p)
+	}
+	settings, err := chats.Find(ctx, chatID)
+	if err != nil || settings == nil {
+		t.Fatal("missing chat")
+	}
+	settings.PointsMode = competition.PointsExact
+	if _, err := chats.Save(ctx, *settings); err != nil {
+		t.Fatal(err)
 	}
 	var pins int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox_event WHERE event_type='telegram.poll-pin'`).Scan(&pins); err != nil || pins != 4 {
@@ -305,8 +322,8 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 			}
 		}
 		p.Status = prediction.PollClosed
-		if _, err := polls.SavePoll(ctx, p); err != nil {
-			t.Fatal(err)
+		if stored, err := polls.SavePoll(ctx, p); err != nil || stored.PointsMode != mode {
+			t.Fatalf("closure changed points mode: %v", err)
 		}
 		m := matches[i]
 		m.Status = competition.MatchFinished
@@ -441,7 +458,11 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Users[user] == nil || c.Users[user].Delta != 3 || c.Users[user].Common != 2 || c.Users[user].Predictions != 3 || c.Users[user].Points != 2 {
+	expectedDelta, afterCancellation := 3, -1
+	if mode == competition.PointsSeries {
+		expectedDelta, afterCancellation = 5, -2
+	}
+	if c.Users[user] == nil || c.Users[user].Delta != expectedDelta || c.Users[user].Common != 2 || c.Users[user].Predictions != 3 || c.Users[user].Points != 2 {
 		t.Fatalf("cumulative common matches: %+v", c.Users[user])
 	}
 	if err := catalog.QueueMatchSettlement(ctx, matches[0].ID, true); err != nil {
@@ -487,7 +508,7 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		t.Fatalf("poll result forecast lost its original team order: %+v %v", anchored, err)
 	}
 	standing, err := stats.UserStats(ctx, user, scoring.AllTime())
-	if err != nil || standing.AI == nil || standing.AI.Delta != 3 {
+	if err != nil || standing.AI == nil || standing.AI.Delta != expectedDelta || standing.Points != 3*mode.ExactAward(format) {
 		t.Fatalf("personal comparison %+v %v", standing, err)
 	}
 	if rows, err := stats.Leaderboard(ctx, chatID, scoring.AllTime()); err != nil || len(rows) != 1 || rows[0].AI == nil {
@@ -510,7 +531,7 @@ func TestVirtualParticipantCumulativeCommonMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err = stats.AIComparisons(ctx, chatID, scoring.AllTime())
-	if err != nil || c.Users[user].Common != 1 || c.Users[user].Delta != -1 {
+	if err != nil || c.Users[user].Common != 1 || c.Users[user].Delta != afterCancellation {
 		t.Fatalf("cancelled match %+v %v", c.Users[user], err)
 	}
 	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, chatID.Value, string(common.ChatAIParticipant), false); err != nil {

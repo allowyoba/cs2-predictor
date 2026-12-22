@@ -230,7 +230,7 @@ WITH event_votes AS (
            COALESCE(a.kind IN ('EXACT_SCORE','OUTCOME'), false) AS correct,
            -- Which side this vote backed, derived from the option's own
            -- scoreline: the higher number is the predicted winner.
-           CASE WHEN o.first_score > o.second_score THEN 1 ELSE 2 END AS picked_side
+           sign(o.first_score-o.second_score) AS picked_side
       FROM prediction_vote v
       JOIN match_poll p ON p.id = v.poll_id
       JOIN esport_match m ON m.id = p.match_id
@@ -246,7 +246,8 @@ WITH event_votes AS (
     -- "was the only one who saw it".
     SELECT poll_id,
            COUNT(*) FILTER (WHERE picked_side = 1) AS side_one,
-           COUNT(*) FILTER (WHERE picked_side = 2) AS side_two,
+           COUNT(*) FILTER (WHERE picked_side = -1) AS side_two,
+           COUNT(*) FILTER (WHERE picked_side = 0) AS draws,
            COUNT(*) FILTER (WHERE correct) AS correct_voters,
            COUNT(*) AS voters
       FROM event_votes
@@ -270,8 +271,9 @@ SELECT e.user_id,
        MIN(e.display_name) AS display_name,
        COUNT(*) FILTER (
            WHERE e.correct
-             AND ((e.picked_side = 1 AND s.side_one < s.side_two)
-               OR (e.picked_side = 2 AND s.side_two < s.side_one))
+             AND ((e.picked_side <> 1 AND s.side_one * 2 > s.voters)
+               OR (e.picked_side <> -1 AND s.side_two * 2 > s.voters)
+               OR (e.picked_side <> 0 AND s.draws * 2 > s.voters))
        )::int AS contrarian_wins,
        -- "The only one who saw it" needs a crowd to be alone against:
        -- in a poll two people voted on, being the only one right is a coin

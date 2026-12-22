@@ -48,7 +48,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
                   (SELECT jsonb_object_agg(o.first_score::text||':'||o.second_score::text,pr.price_cents)
                    FROM poll_option o JOIN poll_option_odds pr USING(poll_id,option_index)
                    WHERE o.poll_id=p.id) END,
-               COALESCE(tally.same_choice,0),COALESCE(tally.total,0)
+               `+voteTotals+`
 		  FROM prediction_vote v
 		  JOIN match_poll p ON p.id = v.poll_id
 		  JOIN telegram_chat c ON c.id = p.chat_id AND c.active
@@ -66,10 +66,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
           AND mp.first_team_id=p.first_team_id AND mp.second_team_id=p.second_team_id
           LEFT JOIN poll_internal_odds_snapshot ip ON ip.poll_id=p.id AND use_model.enabled
           LEFT JOIN poll_odds_snapshot ps ON ps.poll_id=p.id AND use_model.enabled
-          LEFT JOIN LATERAL (
-            SELECT count(*) FILTER(WHERE other.option_index=v.option_index) same_choice,count(*) total
-            FROM prediction_vote other WHERE p.status='CLOSED' AND other.poll_id=p.id
-          ) tally ON true
+          `+voteTally+`
 		 WHERE v.user_id = $1
 		   AND p.status <> 'CANCELLED' AND `+pollTeamsMatch+`
 		   AND ($3::text = '' OR g.code = $3)
@@ -98,7 +95,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 	for rows.Next() {
 		var row scoring.ActivePrediction
 		var streamLanguage, locale string
-		var predictedFirst, predictedSecond int
+		var predictedFirst, predictedSecond, firstVotes, secondVotes int
 		var streamsRaw []byte
 		var preview activePreview
 		if err := rows.Scan(&row.PollID.Value, &row.ChatID.Value, &row.ChatTitle, &streamLanguage, &locale,
@@ -106,12 +103,13 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 			&row.PollMessageID, &row.PollTopicID, &row.Status, &row.VotingOpen,
 			&row.FirstTeamName, &row.SecondTeamName,
 			&predictedFirst, &predictedSecond, &streamsRaw,
-			&preview.format.Kind, &preview.format.Size, &preview.reverse, &preview.market, &preview.model, &preview.prices, &row.SameChoice, &row.TotalVotes); err != nil {
+			&preview.format.Kind, &preview.format.Size, &preview.reverse, &preview.market, &preview.model, &preview.prices, &row.SameChoice, &row.TotalVotes, &firstVotes, &secondVotes); err != nil {
 			return nil, err
 		}
 		row.Live = row.Status == competition.MatchRunning
 		row.MarketPrices, row.ModelPrices = preview.labels()
 		row.PredictedScore = competition.MatchScore{First: predictedFirst, Second: predictedSecond}
+		row.Consensus = scoring.Consensus(row.TotalVotes, row.SameChoice, firstVotes, secondVotes, row.PredictedScore)
 		row.StreamURL = streamFor(streamsRaw, streamLanguage, locale)
 		out = append(out, row)
 	}
