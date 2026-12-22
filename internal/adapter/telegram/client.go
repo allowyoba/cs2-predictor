@@ -281,6 +281,7 @@ type apiEnvelope struct {
 // generic APIError without the underlying error text (see APIError's doc)
 // and is NOT retried, for the same reason.
 func (c *Client) Call(ctx context.Context, method string, payload any) (json.RawMessage, error) {
+	payload = silentPayload(ctx, method, payload)
 	if raw, handled, err := prepareMediaPresentation(ctx, method, payload); handled || err != nil {
 		return raw, err
 	}
@@ -417,7 +418,14 @@ func (c *Client) SendPhoto(ctx context.Context, chatID int64, filename string, i
 		return &APIError{Method: "sendPhoto", Message: "telegram token is not configured"}
 	}
 
-	body, contentType, err := buildSendPhotoForm(chatID, filename, imgData, caption, topicID, photoSurfaceFields(ctx, chatID))
+	fields := photoSurfaceFields(ctx, chatID)
+	if silent, ok := ctx.Value(silentChatKey{}).(int64); ok && silent == chatID && silent != 0 {
+		if fields == nil {
+			fields = map[string]any{}
+		}
+		fields["disable_notification"] = true
+	}
+	body, contentType, err := buildSendPhotoForm(chatID, filename, imgData, caption, topicID, fields)
 	if err != nil {
 		return err
 	}

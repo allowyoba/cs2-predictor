@@ -64,11 +64,8 @@ type StatsPeriod struct {
 	// one is measured against two different fields, and a merged number
 	// belongs to neither.
 	ChatID *common.ChatID
-	// TeamID narrows every figure to matches that team played in; nil
-	// means every match. This is the team-scoped cut a team subscription
-	// grants (subscription.ResolveChatStatsScope) for a chat that hasn't
-	// also subscribed to the tournament itself.
-	TeamID     *common.TeamID
+	// TeamIDs limits matches to either side in the set. Nil means unrestricted.
+	TeamIDs    []common.TeamID
 	FollowKind string
 	FollowID   string
 }
@@ -89,7 +86,10 @@ func (p StatsPeriod) ForChat(chatID *common.ChatID) StatsPeriod {
 // ForTeam narrows a period to one team's matches; nil widens it back to
 // every match.
 func (p StatsPeriod) ForTeam(teamID *common.TeamID) StatsPeriod {
-	p.TeamID = teamID
+	p.TeamIDs = nil
+	if teamID != nil {
+		p.TeamIDs = []common.TeamID{*teamID}
+	}
 	return p
 }
 
@@ -107,6 +107,7 @@ type StatsMonth struct {
 }
 
 type UserStanding struct {
+	ExactTiebreak      bool                 `json:"-"`
 	AI                 *common.AIComparison `json:"ai,omitempty"`
 	UserID             common.UserID
 	DisplayName        string
@@ -293,11 +294,8 @@ type SettlementRepository interface {
 	MarkSettled(ctx context.Context, pollID common.PollID, result SettlementResult, at time.Time) error
 }
 
-// DenseRank sorts rows by points desc, exactPredictions desc, predictions
-// desc, userID asc, then assigns a 1-based dense rank: the rank only
-// advances when points differ between consecutive rows in that sorted
-// order, so equal-points rows always share a rank even though the
-// tie-breakers still fix their relative order deterministically.
+// DenseRank uses the board's configured tie rule. Prediction volume
+// and user ID only stabilize display order.
 func DenseRank(rows []UserStanding) []UserStanding {
 	sorted := make([]UserStanding, len(rows))
 	copy(sorted, rows)
@@ -316,12 +314,10 @@ func DenseRank(rows []UserStanding) []UserStanding {
 	})
 
 	rank := 0
-	var previousPoints *int
 	for i := range sorted {
-		if previousPoints == nil || sorted[i].Points != *previousPoints {
+		if i == 0 || sorted[i].Points != sorted[i-1].Points ||
+			(sorted[i].ExactTiebreak && sorted[i].ExactPredictions != sorted[i-1].ExactPredictions) {
 			rank++
-			p := sorted[i].Points
-			previousPoints = &p
 		}
 		sorted[i].Rank = rank
 	}

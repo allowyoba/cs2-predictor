@@ -308,6 +308,9 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		"is_anonymous":            false,
 		"allows_multiple_answers": false,
 	}
+	if settings != nil && settings.SilentAt(time.Now()) {
+		ctx = silentDelivery(ctx, poll.ChatID.Value)
+	}
 	if len(questionEntities) > 0 {
 		payload["question_entities"] = questionEntities
 	}

@@ -88,7 +88,8 @@ func (r *ScoringRepository) EventCompletion(ctx context.Context, chatID common.C
 
 func (r *ScoringRepository) MarkEventCompleted(ctx context.Context, chatID common.ChatID, eventID common.EventID, result scoring.EventCompletion, at time.Time) error {
 	_, err := executor(ctx, r.pool).Exec(ctx,
-		`INSERT INTO event_chat_completion(chat_id, event_id, result_hash, stats_hash, completed_at) VALUES ($1, $2, $3, $4, $5)
+		`INSERT INTO event_chat_completion(chat_id, event_id, result_hash, stats_hash, completed_at, exact_tiebreak)
+		 VALUES ($1, $2, $3, $4, $5, (SELECT exact_tiebreak FROM telegram_chat WHERE id=$1))
 		 ON CONFLICT (chat_id, event_id) DO UPDATE SET result_hash=excluded.result_hash, stats_hash=excluded.stats_hash`,
 		chatID.Value, eventID.Value, result.ResultHash, result.StatsHash, at)
 	return err
@@ -107,6 +108,10 @@ func (r *ScoringRepository) LockEventCompletion(ctx context.Context, chatID comm
 	// each placeholder's wire type from how it's used in the query, and a
 	// bigint arg cast to ::text inline like "$1::text || ..." doesn't
 	// resolve to a type pgx already has an int64-to-text encode plan for.
+	// Keep the rule read by the final leaderboard stable until it is archived.
+	if _, err := executor(ctx, r.pool).Exec(ctx, "SELECT id FROM telegram_chat WHERE id=$1 FOR SHARE", chatID.Value); err != nil {
+		return err
+	}
 	key := fmt.Sprintf("%d:%s", chatID.Value, eventID.Value)
 	_, err := executor(ctx, r.pool).Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key)
 	return err

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/election"
@@ -55,6 +56,9 @@ func (g *ElectionGateway) OpenElection(ctx context.Context, settings chat.Settin
 		duration = 24
 	}
 	payload := map[string]any{"chat_id": b.ChatID, "question": g.Texts.Get("election.question", settings.Locale, b.Year), "options": options, "is_anonymous": true, "allows_multiple_answers": false, "hide_results_until_closes": true, "shuffle_options": true, "close_date": b.Deadline.Unix(), "description": strings.Join(lines, "\n") + "\n\n" + g.Texts.Get("election.description", settings.Locale, duration), "description_parse_mode": "HTML", "protect_content": true}
+	if settings.SilentAt(time.Now()) {
+		payload["disable_notification"] = true
+	}
 	if b.TopicID != nil {
 		payload["message_thread_id"] = *b.TopicID
 	}
