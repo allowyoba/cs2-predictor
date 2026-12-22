@@ -30,6 +30,8 @@ func TestMatchPublicationWindow(t *testing.T) {
 		{name: "muted notice allows at window", lead: 24 * time.Hour, muted: true, want: true},
 		{name: "late subscription", lead: time.Hour, want: true},
 		{name: "late queued notice must arrive first", lead: time.Hour, queued: true},
+		{name: "delayed announcement at cutoff", lead: noticeCutoff, queued: true, want: true},
+		{name: "announcement before cutoff", lead: noticeCutoff + time.Second, queued: true},
 		{name: "running tournament", lead: 48 * time.Hour, running: true, want: true},
 		{name: "team follower does not get tournament notice", lead: 20 * time.Hour, followsOnly: true, want: true},
 	} {
@@ -179,5 +181,16 @@ func TestPublicationSharesMatchesWithinOnePass(t *testing.T) {
 	}
 	if catalog.reads != 2 {
 		t.Fatal("next pass reused a stale snapshot")
+	}
+}
+
+func TestSuppressLateTournamentAnnouncement(t *testing.T) {
+	now := time.Now()
+	f := newEveFixture(t, now, noticeCutoff)
+	publisher := &publicationPublisher{gateway: &recordingGateway{}, t: t}
+	d := &EventEveDelivery{Publisher: publisher, Publication: &MatchPublication{Eve: f.scheduler}}
+	payload := mustPublicationPayload(t, common.EventEveNotification{EventID: f.eventID.Value.String(), ChatID: f.chatID.Value})
+	if err := d.Publish(t.Context(), common.OutboxMessage{Payload: payload}); err != nil || publisher.calls != 0 {
+		t.Fatalf("calls=%d err=%v", publisher.calls, err)
 	}
 }
