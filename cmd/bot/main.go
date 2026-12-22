@@ -300,9 +300,11 @@ func run() error {
 	electionGateway := &telegram.ElectionGateway{Cards: cards, Widgets: widgets, Client: telegramClient, Chats: chats, Texts: texts}
 	elections := &app.ElectionService{Chats: chats, Active: chats, Scoring: scoringRepo, Store: electionRepo, Switches: chats, Gateway: electionGateway, Clock: clock, Lock: clusterLock, Outbox: outbox, RunTx: runTx, Log: log}
 	activity := pg.NewActivitySampler(registry, pool, clock)
+	stateSampler := pg.NewStateSampler(registry, pool)
 	updateHandler := &telegram.UpdateHandler{
-		Activity:  activity,
-		Schedules: mediaFiles, ScheduleLock: clusterLock,
+		Activity:       activity,
+		DeliveryHealth: stateSampler,
+		Schedules:      mediaFiles, ScheduleLock: clusterLock,
 		Cards:              cards,
 		Widgets:            widgets,
 		Elections:          electionRepo,
@@ -491,7 +493,6 @@ func run() error {
 		runBackgroundAfter(name, delay, 0, job)
 	}
 
-	stateSampler := pg.NewStateSampler(registry, pool)
 	runBackground("database-state", time.Minute, stateSampler.Sample)
 	runBackground("player-activity", 15*time.Minute, activity.Sample)
 	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
@@ -538,6 +539,16 @@ func run() error {
 			runBackground("event-eve", cfg.DigestCheckDelay, eve.Dispatch)
 		}
 		runBackground("outbox", cfg.OutboxDelay, dispatcher.Dispatch)
+		runBackgroundAfter("confirm-results", time.Minute, 21*time.Second, func(ctx context.Context) {
+			start := time.Now()
+			n, err := outbox.AcknowledgeResults(ctx, 32)
+			result := "success"
+			if err != nil {
+				log.Warn("result acknowledgement failed", "error", err)
+				result = "error"
+			}
+			metrics.RecordBusiness("result_acknowledgement", result, time.Since(start), n)
+		})
 		// Defer recurring enrichment to let match synchronization start first.
 		for i, job := range enrichmentBuilt.Jobs {
 			initialDelay := min(job.interval, 3*time.Minute+time.Duration(i)*15*time.Second)

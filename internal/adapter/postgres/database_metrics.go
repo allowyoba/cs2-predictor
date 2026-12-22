@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"cs2predictor/internal/platform/common"
@@ -13,6 +14,7 @@ import (
 // StateSampler publishes one complete snapshot; failed reads preserve the last good values.
 type StateSampler struct {
 	pool   *pgxpool.Pool
+	health atomic.Pointer[common.DeliveryHealth]
 	values *prometheus.GaugeVec
 	up     prometheus.Gauge
 	last   prometheus.Gauge
@@ -26,7 +28,15 @@ func NewStateSampler(reg *prometheus.Registry, pool *pgxpool.Pool) *StateSampler
 	reg.MustRegister(s.values, s.up, s.last)
 	return s
 }
+func (s *StateSampler) DeliveryHealth() (common.DeliveryHealth, bool) {
+	if h := s.health.Load(); h != nil {
+		return *h, true
+	}
+	return common.DeliveryHealth{}, false
+}
+
 func (s *StateSampler) Sample(ctx context.Context) {
+	var health common.DeliveryHealth
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var urgent, published, late float64
@@ -36,6 +46,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	now := time.Now().UTC()
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM (`+duePollPublications+`) due WHERE scheduled_at<=$2`, now, now.Add(10*time.Minute)).Scan(&urgent)
 	if err != nil {
+		s.health.Store(nil)
 		s.up.Set(0)
 		return
 	}
@@ -54,7 +65,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
         count(*) FILTER (WHERE NOT u.teams_match OR NOT u.scored) AS review
  FROM (`+unsettledPublishedPolls+`) u
  LEFT JOIN pending_match_settlement q ON q.match_id=u.match_id
- ), publications AS (
+ ), deliveries AS (`+resultDeliveryState+`), publications AS (
  SELECT count(*) AS samples,
         count(*) FILTER (WHERE p.published_at>=LEAST(p.closes_at,m.actual_started_at)) AS late
  FROM match_poll p JOIN esport_match m ON m.id=p.match_id
@@ -95,10 +106,13 @@ func (s *StateSampler) Sample(ctx context.Context) {
  (SELECT lost FROM gaps), (SELECT review FROM gaps),
  (SELECT count(*) FROM match_poll WHERE status='OPEN' AND closes_at < now()-interval '1 minute'
   AND telegram_message_id IS NOT NULL),
- (SELECT count(DISTINCT p.match_id) FROM match_poll p JOIN esport_match m ON p.match_id=m.id
-  JOIN tournament_event e ON e.id=m.event_id
-  WHERE p.status='CLOSED' AND p.telegram_message_id IS NOT NULL AND e.status='FINISHED'
-   AND m.status IN ('NOT_STARTED','RUNNING') AND p.closes_at < now()-interval '1 hour'),
+ (SELECT count(DISTINCT match_id) FROM (`+archivedWithoutResult+`) a),
+ (SELECT count(*) FROM deliveries WHERE state='ready'),
+ (SELECT count(*) FROM deliveries WHERE state='held'),
+ (SELECT count(*) FROM deliveries WHERE state='retry'),
+ (SELECT count(*) FROM deliveries WHERE state='deferred'),
+ (SELECT count(*) FROM deliveries WHERE state='confirmed'),
+ (SELECT count(*) FROM deliveries WHERE state='uncertain'),
  (SELECT samples FROM publications),(SELECT late FROM publications),
  (SELECT count(*) FROM detected),
  (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM detected),
@@ -107,12 +121,23 @@ func (s *StateSampler) Sample(ctx context.Context) {
  (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM delivered),
  (SELECT count(*) FROM settings_survey_poll WHERE completed_at IS NULL
   AND jsonb_typeof(payload->'closeDate')='number'
-  AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))) FROM backlog`, common.OutboxMaxAttempts).Scan(&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge, &settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore, &published, &late, &discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests, &delivered, &deliveryP95, &surveyOverdue)
+  AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))) FROM backlog`, common.OutboxMaxAttempts).Scan(&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge, &settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore, &health.Ready, &health.Held, &health.Retry, &health.Deferred, &health.Confirmed, &health.Uncertain, &published, &late, &discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests, &delivered, &deliveryP95, &surveyOverdue)
 	if err != nil {
+		s.health.Store(nil)
 		s.up.Set(0)
 		return
 	}
+	health.At = now
+	health.Missing, health.Published, health.Late, health.Overdue = int(urgent), int(published), int(late), int(overdueClose)
+	health.Pending, health.Lost, health.Review, health.Archived = int(settlementCount), int(lost), int(review), int(missingScore)
+	health.OldestSeconds = settlementAge
+	health.DetectionSamples, health.DetectionP95 = int(discoverySamples), discoveryP95
+	health.DeliverySamples, health.DeliveryP95 = int(delivered), deliveryP95
+	s.health.Store(&health)
 	for name, value := range map[string]float64{
+		"result_delivery_ready": float64(health.Ready), "result_delivery_held": float64(health.Held),
+		"result_delivery_retry": float64(health.Retry), "result_delivery_deferred": float64(health.Deferred),
+		"result_delivery_confirmed_pending": float64(health.Confirmed), "result_delivery_uncertain": float64(health.Uncertain),
 		"poll_publication_missing_10m": urgent, "poll_published_24h": published, "poll_published_late_24h": late,
 		"result_detection_samples_24h": discoverySamples, "result_detection_p95_seconds_24h": discoveryP95,
 		"pandascore_regular_peak_1h": regularRequests, "pandascore_deadline_peak_1h": deadlineRequests,
