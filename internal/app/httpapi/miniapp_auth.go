@@ -31,6 +31,7 @@ func withMiniAppAuthAllowingClosed(deps MiniAppDeps, next miniAppHandler) http.H
 
 func authenticate(deps MiniAppDeps, requireAccess bool, next miniAppHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		if deps.BotToken == "" || deps.Stats == nil || deps.Access == nil || deps.Clock == nil {
 			http.Error(w, errMiniAppUnavailable.Error(), http.StatusServiceUnavailable)
 			return

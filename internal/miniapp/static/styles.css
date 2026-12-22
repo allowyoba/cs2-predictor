@@ -387,3 +387,32 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 .theme-setting{display:grid;grid-template-columns:1fr minmax(0,1.4fr);gap:12px;align-items:center;margin-top:12px;color:var(--text-2)}
 .theme-setting select{width:100%;min-height:var(--control-height);padding:0 12px;border:1px solid var(--border-strong);border-radius:var(--radius-control);background:var(--surface);color:var(--text)}
+
+/* Let the event time, team names and poll actions use the full row. */
+.match-row { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.match-teams { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto minmax(0, 1fr); }
+.match-teams strong, .match-meta, .quick-metrics small, .quick-metrics span {
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
+}
+.match-meta { display: block; margin-top: 9px; }
+.match-meta span + span { margin-inline-start: .45em; }
+.match-result, .match-result.pending {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; text-align: left;
+  border-top: 1px solid var(--border); padding-top: 10px;
+}
+.match-result span { margin-top: 0; }
+.match-result strong { font-size: 15px; }
+.match-result .stream-link:first-of-type { margin-inline-start: auto; }
+.stream-link { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; margin-top: 0; padding: 8px 14px; }
+.bottom-nav .tab-short { display: none; }
+@media (max-width: 430px) {
+  .bottom-nav .tab-full { display: none; }
+  .bottom-nav .tab-short { display: block; }
+  .bottom-nav button span { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+}
+@media (max-width: 359px) {
+  .match-teams { grid-template-columns: auto minmax(0, 1fr); }
+  .match-teams .vs { display: none; }
+  .quick-metrics article { padding: 12px 8px; }
+}
+.wide-link > span { flex-shrink: 0; }

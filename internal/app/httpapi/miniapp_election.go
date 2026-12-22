@@ -23,7 +23,7 @@ type electionViewDTO struct {
 	Counts            []int                `json:"counts"`
 }
 
-func electionViewHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
+func electionViewHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAuthorizer) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		if active == nil || deps.YearRanking == nil || deps.Elections == nil {
 			http.Error(w, "election unavailable", http.StatusServiceUnavailable)
@@ -50,15 +50,21 @@ func electionViewHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 			http.Error(w, "access denied", http.StatusForbidden)
 			return
 		}
-		year := deps.Clock.Now().Year()
-		if raw := r.URL.Query().Get("year"); raw != "" {
-			year, err = strconv.Atoi(raw)
-			if err != nil || year < 2000 || year > deps.Clock.Now().Year() {
-				http.Error(w, "invalid year", http.StatusBadRequest)
-				return
-			}
+		year, ok := electionYear(r.URL.Query().Get("year"), deps.Clock.Now().Year())
+		if !ok {
+			http.Error(w, "invalid year", http.StatusBadRequest)
+			return
 		}
-		view, err := loadElectionView(r, deps, user.ID, common.ChatID{Value: chatID}, title, year)
+		group, err := memberChat(r.Context(), user.ID, &common.ChatID{Value: chatID}, authz)
+		if err != nil {
+			miniAppError(w, deps.Log, "membership check unavailable", err)
+			return
+		}
+		if group == nil {
+			http.Error(w, "access denied", http.StatusForbidden)
+			return
+		}
+		view, err := loadElectionView(r, deps, user.ID, *group, title, year)
 		if err != nil {
 			miniAppError(w, deps.Log, "election unavailable", err)
 			return
@@ -66,6 +72,15 @@ func electionViewHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		writeJSON(w, view)
 	})
 }
+
+func electionYear(raw string, current int) (int, bool) {
+	if raw == "" {
+		return current, true
+	}
+	year, err := strconv.Atoi(raw)
+	return year, err == nil && year >= 2000 && year <= current
+}
+
 func loadElectionView(r *http.Request, deps MiniAppDeps, userID common.UserID, chatID common.ChatID, title string, year int) (electionViewDTO, error) {
 	view := electionViewDTO{Year: year, Chat: title, Stage: "qualifying", PredictionsNeeded: 50, TournamentsNeeded: 3, Candidates: []election.Candidate{}, Counts: []int{}}
 	rows, err := deps.YearRanking.Leaderboard(r.Context(), chatID, scoring.ForYear(year))
@@ -106,8 +121,14 @@ func loadElectionView(r *http.Request, deps MiniAppDeps, userID common.UserID, c
 }
 func applyBallotView(view electionViewDTO, b election.Ballot, now time.Time) electionViewDTO {
 	view.Candidates = b.Candidates
-	view.Counts = b.Counts
-	view.WinnerID = b.WinnerID
+	view.Counts = []int{}
+	view.WinnerID = nil
+	if b.Closed || b.Finished {
+		view.Counts = b.Counts
+	}
+	if b.Finished {
+		view.WinnerID = b.WinnerID
+	}
 	view.Stage = "prepared"
 	if b.PollID != "" {
 		view.Deadline = &b.Deadline
