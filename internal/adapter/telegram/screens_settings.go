@@ -77,6 +77,9 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 			rows = section.rows
 		}
 	}
+	if category == "" {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.title", locale), "setup:pick:0")})
+	}
 	if dmContext && category == "" {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("settings.apply_all", locale), "bulk:menu")})
 	}
