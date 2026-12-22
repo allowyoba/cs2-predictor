@@ -95,6 +95,12 @@ type PollPublication struct {
 	TopicID *int64
 }
 
+type ReminderTarget struct {
+	ChatID   common.ChatID
+	ClosesAt time.Time
+	Link     string
+}
+
 type ReminderPoll struct {
 	ID       common.PollID
 	ChatID   common.ChatID

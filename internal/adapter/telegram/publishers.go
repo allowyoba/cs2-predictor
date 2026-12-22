@@ -875,21 +875,22 @@ func NewResultRecapPublisher(client *Client, chats chat.Repository, texts *Texts
 }
 
 type pollReminderStore interface {
-	PollReminderDeadline(context.Context, common.PollID, common.UserID, time.Time, time.Time, time.Time) (time.Time, string, error)
+	PollReminderTarget(context.Context, common.PollID, common.UserID, time.Time, time.Time, time.Time) (prediction.ReminderTarget, error)
 }
 
 type pollReminderPublisher struct {
-	client  *Client
-	chats   chat.Repository
-	texts   *Texts
-	metrics AdminMetrics
-	store   pollReminderStore
-	clock   common.Clock
-	lead    time.Duration
+	client        *Client
+	chats         chat.Repository
+	texts         *Texts
+	metrics       AdminMetrics
+	authorization *chat.AuthorizationService
+	store         pollReminderStore
+	clock         common.Clock
+	lead          time.Duration
 }
 
 func NewPollReminderPublisher(client *Client, chats chat.Repository, texts *Texts, metrics AdminMetrics, store pollReminderStore, clock common.Clock, lead time.Duration) common.OutboxPublisher {
-	return &pollReminderPublisher{client: client, chats: chats, texts: texts, metrics: metrics, store: store, clock: clock, lead: lead}
+	return &pollReminderPublisher{authorization: chat.NewAuthorizationService(chats, NewMembershipAdapter(client)), client: client, chats: chats, texts: texts, metrics: metrics, store: store, clock: clock, lead: lead}
 }
 
 func (p *pollReminderPublisher) Supports(eventType string) bool {
@@ -905,25 +906,26 @@ func (p *pollReminderPublisher) Publish(ctx context.Context, message common.Outb
 	if err != nil {
 		return &common.DiscardedError{Reason: "poll reminder has no valid poll ID"}
 	}
-	now := p.clock.Now()
 	claimedAt := message.OccurredAt
 	if n.ClaimedAt != nil {
 		claimedAt = *n.ClaimedAt
 	}
-	deadline, link, err := p.store.PollReminderDeadline(ctx, common.PollID{Value: id}, common.UserID{Value: n.UserID}, now, now.Add(p.lead), claimedAt)
-	if err != nil {
-		return err
+	user := common.UserID{Value: n.UserID}
+	if user.Value <= 0 {
+		return &common.DiscardedError{Reason: "invalid reminder recipient"}
 	}
-	if deadline.IsZero() {
-		return &common.DiscardedError{Reason: "poll reminder is no longer applicable"}
-	}
-	minutes := max(1, int(math.Round(deadline.Sub(now).Minutes())))
 	locale := common.LocaleFrom(n.Locale)
-	if userLocale, err := p.chats.UserLocale(ctx, common.UserID{Value: n.UserID}); err != nil {
+	if userLocale, err := p.chats.UserLocale(ctx, user); err != nil {
 		return err
 	} else if userLocale != nil {
 		locale = *userLocale
 	}
+	target, err := p.verifiedTarget(ctx, common.PollID{Value: id}, user, claimedAt)
+	if err != nil {
+		return err
+	}
+	minutes := max(1, int(math.Round(target.ClosesAt.Sub(p.clock.Now()).Minutes())))
+	link := target.Link
 	text := p.texts.Get("reminder.title", locale, minutes) + "\n" +
 		bold(escapeHTML(n.FirstTeam)) + " — " + bold(escapeHTML(n.SecondTeam))
 	if n.ChatTitle != "" {
@@ -936,6 +938,38 @@ func (p *pollReminderPublisher) Publish(ctx context.Context, message common.Outb
 		request["text"] = text + "\n\n" + p.texts.Get("reminder.hint", locale)
 	}
 	return sendPersonalNotification(ctx, p.client, p.chats, p.metrics, request)
+}
+
+func (p *pollReminderPublisher) verifiedTarget(ctx context.Context, id common.PollID, user common.UserID, claimedAt time.Time) (prediction.ReminderTarget, error) {
+	lookup := func() (prediction.ReminderTarget, error) {
+		now := p.clock.Now()
+		return p.store.PollReminderTarget(ctx, id, user, now, now.Add(p.lead), claimedAt)
+	}
+	var empty prediction.ReminderTarget
+	expired := &common.DiscardedError{Reason: "poll reminder is no longer applicable"}
+	target, err := lookup()
+	if err != nil {
+		return empty, err
+	}
+	if target.ClosesAt.IsZero() || target.ChatID.Value == 0 {
+		return empty, expired
+	}
+	member, err := p.authorization.IsMember(ctx, target.ChatID, user)
+	if err != nil {
+		return empty, err
+	}
+	if !member {
+		return empty, expired
+	}
+	// The participant may have voted while getChatMember was in flight.
+	latest, err := lookup()
+	if err != nil {
+		return empty, err
+	}
+	if latest.ChatID != target.ChatID || !p.clock.Now().Before(latest.ClosesAt) {
+		return empty, expired
+	}
+	return latest, nil
 }
 
 // NewTeamMatchOperatorPingPublisher delivers the one-line "a new team-match
