@@ -25,6 +25,33 @@ Provider labels are a finite host allowlist; unknown hosts become `other`. Neith
 
 The domain sampler performs one SQL statement for a consistent snapshot. Scrapes never execute SQL. `odds_priced_polls` and enabled event/chat pairs are cumulative retained data, not current-tournament coverage. Budget counts are local reserved attempts, not provider billing. Oldest due message age excludes intentionally deferred deliveries (including quiet hours). No score, balance or secret is exported.
 
+## Match refresh and provider capacity
+
+The default scheduler checks subscribed events on three time scales.
+
+- Every 45 seconds, check events with an unsettled published poll from five minutes before
+  a scheduled start. Stop the extra checks after six hours without a start or twelve
+  hours of live play. A provider cooldown or 600 regular requests on one token in
+  the last hour pauses extra batches. Every actual request still passes the shared
+  reservation check, including the dedicated deadline pool.
+- Every three minutes, refresh upcoming events inside 90 minutes of kickoff, live events,
+  incomplete snapshots and retries. Older unfinished matches in events reported as over
+  move to the full pass after a day.
+- Every 30 minutes, check all subscribed events for changes, including corrected scores.
+  Intervals are fixed delays after work completes. Check job duration when investigating lag.
+
+The `match_refresh_extra` business operation records selection attempts and event counts.
+A `skipped` outcome indicates budget pressure and `empty` means no extra fetch was needed.
+Use `external_http_requests_total` for actual requests. A batch can span several events or pages.
+`bot_database_state` reports the highest per-token regular and deadline counts over a rolling
+hour under `pandascore_regular_peak_1h` and `pandascore_deadline_peak_1h`. No token labels are exposed.
+
+`result_detection_p95_seconds_24h` measures the gap between the provider's end time and
+the first recorded score for a match with an initial settlement. Each match counts once.
+Missing or future end times are excluded. Check `result_detection_samples_24h` before
+interpreting this value. This includes provider lag. The separate delivery metric starts
+when the score is recorded and ends at the Telegram receipt.
+
 ## Investigation
 
 - Database snapshot stale: check database connectivity and migration version, SQL error rate and pool saturation. Do not treat retained domain gauges as current until sampling recovers.

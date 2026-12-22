@@ -254,6 +254,12 @@ HTTP timeouts, provider ordering, outbox batch sizes). Defaults: event catalog r
 (`SYNC_EVENTS_DELAY_MS=3600000`), matches sync every 3 minutes (`SYNC_MATCHES_DELAY_MS=180000`), digest-timing
 check runs every minute (`DIGEST_CHECK_DELAY_MS=60000`).
 
+With the default intervals, tournaments with a published poll receive extra checks
+every 45 seconds near kickoff and while playing. These checks pause when provider
+capacity is low. A full pass still checks all subscribed tournaments every 30 minutes,
+including completed events. Setting `SYNC_MATCHES_COLD_INTERVAL_MS=0` keeps one
+full pass per configured match interval.
+
 ## Finding an open prediction
 
 - **Group:** open `/menu → Matches` and choose a game if prompted. Up to three buttons
