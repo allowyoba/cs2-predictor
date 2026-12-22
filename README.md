@@ -336,6 +336,7 @@ does not queue a second summary. If the summary is still missing, see [survey di
 ### Chat images
 
 New match and Player of the Year polls include a static image by default.
+Long lists stay together with their image in a single rich message.
 Choose a still image, animation or no image in Polls. Results, rankings and awards
 have separate card and animation switches in Cards and animations. Cards default to on and
 animations default to off. Explicit chat settings and previously posted messages

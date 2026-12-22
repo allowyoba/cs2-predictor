@@ -27,8 +27,11 @@ comes from the chat and its UTC offset is printed. Final results replace VS with
 the score and color the winning name green. Draws have no highlighted winner.
 The result image shows the score. The accompanying message contains the standings.
 The existing text standings, navigation buttons and reply/topic context are retained.
-Captions that would exceed Telegram's limit keep the complete ordinary message
-instead of silently truncating participants.
+When a caption exceeds 1,000 characters, the bot keeps the image and the full
+list together in one rich message. Links, Telegram timestamps, buttons and
+topic context stay with it. An explicit media refusal or unsupported rich
+message method falls back to the full text. An uncertain send is never
+retried in another format.
 
 The annual preview numbers up to three candidates by their preliminary rank.
 An empty shortlist displays a text explanation. During voting, the image and
