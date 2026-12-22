@@ -31,11 +31,16 @@ matches and pending scores show their status without an obsolete start time.
 Public card URLs revalidate the image on each request so corrections and
 reschedules take effect as soon as the client reloads.
 The accompanying message contains the standings.
+The chat’s choice of plain text or tables controls the standings layout.
+Match cards still show the teams and score when the rankings are collapsed.
+Compact tournament reports use only visible standings for the image. When
+every board is hidden, the tournament report stays text-only.
 The existing text standings, navigation buttons and reply/topic context are retained.
 When a caption exceeds 1,000 characters, the bot keeps the image and the full
 list together in one rich message. Links, Telegram timestamps, buttons and
-topic context stay with it. An explicit media refusal or unsupported rich
-message method falls back to the full text. An uncertain send is never
+topic context stay with it. If the rich message method is unavailable, the bot
+tries the selected media with a short caption. Longer lists fall back to their
+full HTML text when it fits in a standard Telegram message. An uncertain send is never
 retried in another format.
 
 The annual preview numbers up to three candidates by their preliminary rank.

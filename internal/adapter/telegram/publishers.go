@@ -329,6 +329,7 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 	visibility := configuredListVisibility(settings, splitMajor)
 	layout := resultBoardLayout{format: format, visibility: visibility, hasFinal: len(n.FinalStandings) > 0}
 	mode := eventTable(settings, &n, &layout)
+	ctx = p.standingsCard(ctx, n, locale, layout, oddsOnly)
 	if mode == chat.EventTableCompact {
 		payload := p.eventTablePayload(n, locale, mode, p.compactSummary(n, locale, layout, oddsOnly))
 		return sendToChat(ctx, p.client, p.chats, payload)
@@ -357,7 +358,6 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 	if visibility != chat.ResultListsOpen && settings != nil && settings.ResultPlainText && len(text) <= 4096 {
 		return sendToChat(ctx, p.client, p.chats, msgPayload)
 	}
-	ctx = p.standingsCard(ctx, n, locale, layout, oddsOnly)
 	return sendToChat(richContext(ctx, blocks), p.client, p.chats, msgPayload)
 }
 
@@ -645,13 +645,13 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 		blocks = append(blocks, richDetails(p.texts.Get("rich.maps", locale), details))
 	}
 	blocks = appendOddsPreview(p.texts, locale, oddsPreview, blocks, msgPayload, visibility != chat.ResultListsOpen)
+	ctx = withCard(ctx, p.Cards, common.ChatID{Value: n.ChatID}, matchResultCard(ctx, p.Cards, n, locale))
 	if n.MajorFinal || visibility == chat.ResultListsHidden {
 		plain := settings != nil && settings.ResultPlainText
 		useRich := !plain || len(stringValue(msgPayload["text"])) > 4096 ||
 			(visibility == chat.ResultListsOpen && format == scoring.MajorFinalFocus && layout.hasFinal && n.MajorFinal)
 		if useRich {
 			ctx = richContext(ctx, blocks)
-			ctx = withCard(ctx, p.Cards, common.ChatID{Value: n.ChatID}, matchResultCard(ctx, p.Cards, n, locale))
 		}
 		return publishPost(ctx, p.client, p.chats, msgPayload, post)
 	}
@@ -675,7 +675,6 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 		periodForWidget = scoring.ForEvent(common.EventID{Value: id})
 	}
 	ctx = withWidget(ctx, p.Widgets, common.ChatID{Value: n.ChatID}, widget.View{Kind: "result", Title: stripHTML(title), Locale: string(locale), Period: periodForWidget, Panels: panels})
-	ctx = withCard(ctx, p.Cards, common.ChatID{Value: n.ChatID}, matchResultCard(ctx, p.Cards, n, locale))
 	if settings == nil || !settings.ResultPlainText {
 		ctx = richContext(ctx, blocks)
 	}
