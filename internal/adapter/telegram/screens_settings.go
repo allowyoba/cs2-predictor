@@ -316,8 +316,8 @@ func settingsCategoryForCallback(data string) string {
 		name    string
 		actions []string
 	}{
-		{"tournaments", []string{"games", "top_tier", "auto_subscribe", "defer_matches", "odds", "scoring"}},
-		{"messages", []string{"notify", "match_updates", "ai_ranked", "result_format", "result_size", "result_lists", "quiet", "timezone", "tz", "stream_language"}},
+		{"tournaments", []string{"games", "top_tier", "auto_subscribe", "defer_matches", "odds", "scoring", "exact_tiebreak"}},
+		{"messages", []string{"notify", "match_updates", "ai_ranked", "result_format", "result_size", "result_lists", "quiet", "quiet_silent", "timezone", "tz", "stream_language"}},
 		{"appearance", []string{"locale", "flags"}},
 		{"access", []string{"moderators", "history"}},
 	} {
@@ -372,4 +372,38 @@ func (h *UpdateHandler) toggleAIRanked(ctx context.Context, cb *CallbackQuery, t
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "ai_ranked", h.settingState(saved.AIBenchmarkRanked, saved.Locale))
 	return false, h.settingsView(ctx, target, saved, false)
+}
+
+func (h *UpdateHandler) ruleButton(name string, on bool, locale common.LocaleCode) InlineButton {
+	key := ternary(name == "quiet_silent", "settings.quiet_silent", "settings.exact_tiebreak")
+	label := h.Texts.Get(key, locale, h.settingState(on, locale))
+	return button(label, "settings:"+name+":"+ternary(on, "off", "on"))
+}
+
+func (h *UpdateHandler) setDeliveryOrRankRule(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	key, state, ok := strings.Cut(strings.TrimPrefix(data, "settings:"), ":")
+	if !ok || (state != "on" && state != "off") || (key != "exact_tiebreak" && key != "quiet_silent") {
+		return false, newValidationError("invalid setting")
+	}
+	on := state == "on"
+	var changed bool
+	saved, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		field := &next.ExactTiebreak
+		if key == "quiet_silent" {
+			field = &next.QuietSilent
+		}
+		changed = *field != on
+		*field = on
+		return changed
+	})
+	if err != nil {
+		return false, err
+	}
+	if changed {
+		h.logAdminAction(ctx, saved.ChatID, &cb.From, key, h.settingState(on, saved.Locale))
+	}
+	if key == "quiet_silent" {
+		return false, h.quietHoursView(ctx, target, saved)
+	}
+	return false, h.pointsModeView(ctx, target, saved)
 }

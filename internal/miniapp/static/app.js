@@ -2780,6 +2780,8 @@
     const publication = switchRow({ kind: 'publication', on: chat.publish_matches_immediately }, (on) => patch({ publish_matches_immediately: on }), t('ui.publication_immediate'));
     const resultFormat = choiceRow(t('ui.result_format'), t(chat.result_plain_text ? 'ui.result_text' : 'ui.result_table'), () => patch({result_plain_text: !chat.result_plain_text}));
     const matchUpdates = switchRow({ kind: 'match-updates', on: chat.match_updates_immediate !== false }, (on) => patch({match_updates_immediate: on}), t('ui.match_updates'));
+    const exactTiebreak = switchRow({ kind: 'exact-tiebreak', on: chat.exact_tiebreak === true }, (on) => patch({ exact_tiebreak: on }), t('ui.exact_tiebreak'));
+    const quietSilent = switchRow({ kind: 'quiet-silent', on: chat.quiet_silent === true }, (on) => patch({ quiet_silent: on }), t('ui.quiet_silent'));
     const aiRanked = switchRow({ kind: 'ai-ranked', on: chat.ai_benchmark_ranked === true }, (on) => patch({ai_benchmark_ranked: on}), t('ui.ai_ranked'));
     const scoring = el('div', 'setting-row');
     const scoringLabel = el('label', null, t('ui.scoring_mode'));
@@ -2843,12 +2845,12 @@
     }
     card.append(
       settingsSection(t('ui.game_settings'), [topTier, ...gameControls], chat.id + ':games', false),
-      settingsSection(t('ui.poll_settings'), [publication, scoring, pollMediaSetting(chat, patch), ...(groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'poll_media'), (entry, on) => patch({notify:{kind:entry.kind,on}})).get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
+      settingsSection(t('ui.poll_settings'), [publication, scoring, exactTiebreak, el('p', 'field-hint', t('ui.scoring_hint')), pollMediaSetting(chat, patch), ...(groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'poll_media'), (entry, on) => patch({notify:{kind:entry.kind,on}})).get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
       settingsSection(t('ui.odds_section'), oddsControls, chat.id + ':odds', false),
       categorySection('ai'),
       settingsSection(t('ui.notification_settings'), [presets,
         categorySection('matches', [resultFormat, matchUpdates, aiRanked, leaderboard]), categorySection('tournaments'), categorySection('standings', [yearPreview]),
-        settingsSection(t('ui.quiet_hours'), [quietSetting(chat, patch), el('p', 'field-hint', t('ui.quiet_scope_hint'))], chat.id + ':notify:quiet', false)], chat.id + ':notify', false),
+        settingsSection(t('ui.quiet_hours'), [quietSetting(chat, patch), quietSilent, el('p', 'field-hint', t('ui.quiet_scope_hint'))], chat.id + ':notify:quiet', false)], chat.id + ':notify', false),
       categorySection('appearance'),
       categorySection('experimental'),
       settingsSection(t('ui.language_time'), [language, stream, zone], chat.id + ':time', false),

@@ -176,7 +176,7 @@ func (s *ElectionService) open(ctx context.Context, settings chat.Settings, b el
 	if !enabled && b.Round == 1 {
 		return nil
 	}
-	if _, quiet := settings.QuietUntil(s.Clock.Now()); quiet {
+	if _, quiet := settings.QuietUntil(s.Clock.Now()); quiet && !settings.QuietSilent {
 		return nil
 	}
 	duration := 72 * time.Hour

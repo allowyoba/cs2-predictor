@@ -68,7 +68,7 @@ func (s *TournamentScopeService) Resolve(ctx context.Context, chatID common.Chat
 		return TournamentStatsView{Scope: scope, Standings: standings}, nil
 	}
 
-	standings, err := s.mergedTeamScopedStandings(ctx, chatID, eventID, scope.TeamIDs)
+	standings, err := s.teamScopedStandings(ctx, chatID, eventID, scope.TeamIDs)
 	if err != nil {
 		return TournamentStatsView{}, err
 	}
@@ -119,45 +119,15 @@ func (s *TournamentScopeService) participantsOf(ctx context.Context, eventID com
 	return participants, nil
 }
 
-// mergedTeamScopedStandings sums each user's team-scoped contribution
-// across every team the chat's subscriptions grant a cut for in this
-// tournament — a chat following two teams that both play in the same
-// event sees one combined "matches involving either of my teams" table
-// rather than two separate, harder-to-read ones.
-func (s *TournamentScopeService) mergedTeamScopedStandings(ctx context.Context, chatID common.ChatID, eventID common.EventID, teamKeys []string) ([]scoring.UserStanding, error) {
-	if len(teamKeys) == 0 {
+func (s *TournamentScopeService) teamScopedStandings(ctx context.Context, chatID common.ChatID, eventID common.EventID, teamKeys []string) ([]scoring.UserStanding, error) {
+	period := scoring.ForEvent(eventID)
+	for _, key := range teamKeys {
+		if parsed, err := uuid.Parse(key); err == nil {
+			period.TeamIDs = append(period.TeamIDs, common.TeamID{Value: parsed})
+		}
+	}
+	if len(period.TeamIDs) == 0 {
 		return nil, nil
 	}
-	byUser := map[common.UserID]*scoring.UserStanding{}
-	for _, key := range teamKeys {
-		parsed, err := uuid.Parse(key)
-		if err != nil {
-			// Not a well-formed team id (should not happen for a real
-			// TargetTeam subscription) — skip rather than fail the whole
-			// merge over one bad row.
-			continue
-		}
-		teamID := common.TeamID{Value: parsed}
-		rows, err := s.Scoring.Leaderboard(ctx, chatID, scoring.ForEvent(eventID).ForTeam(&teamID))
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			entry, ok := byUser[row.UserID]
-			if !ok {
-				copyRow := row
-				byUser[row.UserID] = &copyRow
-				continue
-			}
-			entry.Points += row.Points
-			entry.ExactPredictions += row.ExactPredictions
-			entry.CorrectPredictions += row.CorrectPredictions
-			entry.Predictions += row.Predictions
-		}
-	}
-	out := make([]scoring.UserStanding, 0, len(byUser))
-	for _, v := range byUser {
-		out = append(out, *v)
-	}
-	return scoring.DenseRank(out), nil
+	return s.Scoring.Leaderboard(ctx, chatID, period)
 }
