@@ -10,6 +10,7 @@ import (
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 	"cs2predictor/internal/platform/matchcard"
 )
@@ -123,8 +124,17 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 	if row := h.competitionsRow(locale, view.group.ChatID); len(row) > 0 {
 		rows = append(rows, row)
 	}
+	var tools []InlineButton
 	if _, ok := h.Scoring.(scoring.PlayerProgressReader); ok {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("records.title", locale), seasonRoute("records", view.group.ChatID, 0))})
+		tools = append(tools, button(h.Texts.Get("records.title", locale), seasonRoute("records", view.group.ChatID, 0)))
+
+	}
+	if _, ok := h.Chats.(subscription.FavoriteRepository); ok {
+		tools = append(tools, button(h.Texts.Get("favorites.title", locale), favoriteRoute("home", view.group.ChatID, "0")))
+
+	}
+	if len(tools) > 0 {
+		rows = append(rows, tools)
 	}
 	if row := h.miniAppRow(ctx, user, locale); row != nil {
 		rows = append(rows, row)

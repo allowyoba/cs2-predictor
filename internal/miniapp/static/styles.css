@@ -322,6 +322,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{o
 .menu-copy code { padding: 1px 4px; border-radius: 4px; background: var(--surface-2); font-size: .95em; }
 .menu-copy pre { overflow-x: auto; padding: 12px; background: var(--bg-elev); border-radius: var(--radius-control); }
 .menu-copy blockquote { margin: 10px 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--accent); color: var(--text-2); }
+html[data-screen="favorites"] #gameRailRow{display:none}
+.screen[data-screen="favorites"] .section-heading{align-items:center;flex-wrap:wrap;gap:8px}
+.screen[data-screen="favorites"] h1{font-size:1.55rem;overflow-wrap:anywhere}
+.favorite-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-block:14px}
+.favorite-search label{grid-column:1/-1;color:var(--text-2);font-size:.88rem}
+.favorite-search input{min-width:0;width:100%;font-size:1rem;color:var(--text);background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-control);padding:10px}
 .competition-switch {
   display: flex;
   flex-wrap: wrap;

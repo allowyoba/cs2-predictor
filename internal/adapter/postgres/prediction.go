@@ -280,7 +280,7 @@ func (r *PredictionRepository) PollReminderTarget(ctx context.Context, pollID co
 		AND (NOT p.bot_managed_deadline OR p.closes_at=m.scheduled_at)
   AND NOT EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id = p.id AND v.user_id = $2)
 		AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id = p.telegram_poll_id AND v.user_id = $2)
-	`, pollID.Value, user.Value, now, latest, string(common.NotifyPollReminders), queuedAt).Scan(&closesAt, &chatID, &msg, &topic)
+	`+reminderTeamFilter("$2", "p.id"), pollID.Value, user.Value, now, latest, string(common.NotifyPollReminders), queuedAt).Scan(&closesAt, &chatID, &msg, &topic)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return prediction.ReminderTarget{}, nil
 	}
@@ -298,7 +298,7 @@ func (r *PredictionRepository) PendingReminderParticipants(ctx context.Context, 
 	return r.queryChatParticipants(ctx, `
 		AND NOT EXISTS (SELECT 1 FROM prediction_vote current_vote WHERE current_vote.poll_id = $3 AND current_vote.user_id = v.user_id)
 		AND NOT EXISTS (SELECT 1 FROM early_telegram_vote ev JOIN match_poll current_poll ON current_poll.telegram_poll_id = ev.telegram_poll_id
-			WHERE current_poll.id = $3 AND ev.user_id = v.user_id)`, chatID.Value, since, pollID.Value)
+			WHERE current_poll.id = $3 AND ev.user_id = v.user_id)`+reminderTeamFilter("v.user_id", "$3"), chatID.Value, since, pollID.Value)
 }
 
 func (r *PredictionRepository) queryChatParticipants(ctx context.Context, condition string, args ...any) ([]common.UserID, error) {

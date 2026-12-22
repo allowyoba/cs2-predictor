@@ -22,7 +22,7 @@ func menuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {
 		var action common.MenuAction
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&action); err != nil || len(action.Callback) > 128 || utf8.RuneCountInString(action.Text) > 4000 || len(action.Prompt) > 8192 || (action.Callback != "" && action.Text != "") || (action.TopicID != nil && (action.Callback != "" || action.Text != "")) {
+		if err := decoder.Decode(&action); err != nil || !validMenuAction(action) {
 			http.Error(w, "invalid action", http.StatusBadRequest)
 			return
 		}
@@ -69,6 +69,8 @@ func menuLanding(deps MiniAppDeps, menu common.MenuSurface, entry string) http.H
 			}
 			if selected.ChatID != nil {
 				action.Callback += ":" + strconv.FormatInt(selected.ChatID.Value, 36) + ":0"
+			} else if entry == "team:home" {
+				action.Callback += ":0:0"
 			}
 		}
 		view, err := menu.Menu(r.Context(), user.ID, user.Locale, action)
@@ -82,4 +84,21 @@ func menuLanding(deps MiniAppDeps, menu common.MenuSurface, entry string) http.H
 		}
 		writeJSON(w, view)
 	})
+}
+
+func validMenuSearch(action common.MenuAction) bool {
+	if action.Search == "" {
+		return true
+	}
+	return utf8.RuneCountInString(action.Search) <= 64 && (action.Callback == "team:home" || strings.HasPrefix(action.Callback, "team:home:"))
+}
+
+func validMenuAction(action common.MenuAction) bool {
+	if len(action.Callback) > 128 || utf8.RuneCountInString(action.Text) > 4000 || len(action.Prompt) > 8192 || !validMenuSearch(action) {
+		return false
+	}
+	if action.TopicID != nil {
+		return action.Callback == "" && action.Text == ""
+	}
+	return action.Callback == "" || action.Text == ""
 }
