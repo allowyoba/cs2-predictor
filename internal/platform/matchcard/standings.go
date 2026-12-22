@@ -100,6 +100,18 @@ func paintScores(p painter, mask *image.Alpha, s Scene) error {
 		if err := p.text(r.Second, 775, y+13, 344, 37); err != nil {
 			return err
 		}
+		if s.Kind == "schedule" {
+			if err := p.ink(r.Date, 500, y-9, 186, 26, muted); err != nil {
+				return err
+			}
+			if err := p.ink(r.Score, 500, y+29, 186, 40, gold); err != nil {
+				return err
+			}
+			bar := image.Rect(444, y+35, 556, y+38)
+			draw.Draw(p.image, bar, image.NewUniform(gold), image.Point{}, draw.Src)
+			draw.Draw(mask, bar, image.Opaque, image.Point{}, draw.Src)
+			continue
+		}
 		score, ink := r.Score, green
 		if r.Corrected {
 			score += "*"

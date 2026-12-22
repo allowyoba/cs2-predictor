@@ -45,7 +45,7 @@ func prefixed(want string) func(string) bool {
 // "guardManager" / "guardTelegramAdmin" / "guardPermission(X)" instead of a
 // differently-indented inline call repeated at ~25 call sites.
 
-func guardOddsMember(h *UpdateHandler, ctx context.Context, id common.ChatID, user common.UserID) error {
+func guardGroupMember(h *UpdateHandler, ctx context.Context, id common.ChatID, user common.UserID) error {
 	if h.Authorization == nil {
 		return chat.ErrAccessDenied
 	}
@@ -119,10 +119,10 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("odds:vote:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.oddsContest(ctx, cb, target, settings, data)
 	}},
-	{match: prefixed("stats:ob:"), guard: guardOddsMember, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("stats:ob:"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.oddsPeriodRoute(ctx, target, settings, data)
 	}},
-	{match: prefixed("stats:odds:"), guard: guardOddsMember, handle: func(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("stats:odds:"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.oddsBoard(ctx, target, settings, data)
 	}},
 	{match: exact("menu:main"), handle: routeMenuMain},
@@ -195,6 +195,9 @@ var callbackRoutes = []callbackRoute{
 	// parent screen the same way costs no legitimate moderator anything.
 	{match: exact("menu:settings"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.settingsView(ctx, target, settings, cb.Message.Chat.Type == "private")
+	}},
+	{match: exact("schedule:refresh"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, _ replyTarget, settings chat.Settings, _ string) (bool, error) {
+		return h.refreshSchedule(ctx, cb, settings)
 	}},
 	{match: exact("menu:upcoming"), handle: simple((*UpdateHandler).upcoming)},
 	{match: prefixed("menu:upcoming:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {

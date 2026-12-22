@@ -45,6 +45,7 @@ type Entry struct {
 }
 type ScoreRow struct {
 	First, Second, Score string
+	Date                 string `json:",omitempty"`
 	Corrected            bool
 }
 
@@ -227,7 +228,7 @@ func encodeScene(ctx context.Context, s Scene, motion bool) (Media, error) {
 }
 func paintScene(s Scene) (*image.RGBA, *image.Alpha, error) {
 	height := 600
-	if s.Kind == "scores" {
+	if s.Kind == "scores" || s.Kind == "schedule" {
 		height = 222 + min(6, len(s.Scores))*92
 	}
 	if s.Kind == "match" {
@@ -255,7 +256,7 @@ func paintScene(s Scene) (*image.RGBA, *image.Alpha, error) {
 		err = paintMatch(p, mask, s)
 	case "ranking":
 		err = paintRanking(p, mask, s)
-	case "scores":
+	case "scores", "schedule":
 		err = paintScores(p, mask, s)
 	case "milestone":
 		err = paintMilestone(p, mask, s)
