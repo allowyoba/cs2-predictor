@@ -81,3 +81,21 @@ func (r *PredictionRepository) RefreshPollDraft(ctx context.Context, id common.P
   RETURNING p.points_mode`, id.Value, closes, topic).Scan(&mode)
 	return mode, err
 }
+
+// AutomaticPublicationCurrent is only called for undelivered polls found during fan-out.
+func (r *CompetitionRepository) AutomaticPublicationCurrent(ctx context.Context, m competition.Match, chatID common.ChatID, topic *int64) (bool, error) {
+	var current bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+ SELECT EXISTS (
+ SELECT 1 FROM esport_match m JOIN tournament_event e ON e.id=m.event_id
+ JOIN telegram_chat c ON c.id=$2 AND c.active
+ JOIN chat_enabled_game g ON g.chat_id=c.id AND g.game_id=e.game_id
+ LEFT JOIN event_topic et ON et.chat_id=c.id AND et.event_id=e.id
+ WHERE m.id=$1 AND m.event_id=$3 AND m.scheduled_at=$4 AND m.status='NOT_STARTED'
+ AND e.status IN ('UPCOMING','RUNNING')
+ AND COALESCE(et.topic_id,c.default_topic_id) IS NOT DISTINCT FROM $5::bigint
+ AND (EXISTS (SELECT 1 FROM event_subscription s WHERE s.event_id=e.id AND s.chat_id=c.id AND s.active)
+ OR EXISTS (SELECT 1 FROM target_follow_match fm JOIN target_subscription ts ON ts.id=fm.subscription_id
+ WHERE fm.match_id=m.id AND ts.chat_id=c.id AND `+currentRecordedFollow+`)))`, m.ID.Value, chatID.Value, m.EventID.Value, m.ScheduledAt, topic).Scan(&current)
+	return current, err
+}
