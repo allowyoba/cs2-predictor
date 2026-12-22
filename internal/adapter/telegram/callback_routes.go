@@ -336,6 +336,8 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("settings:scoring:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.setPointsMode(ctx, cb, target, settings, competition.PointsMode(strings.TrimPrefix(data, "settings:scoring:")))
 	}},
+	{match: prefixed("settings:exact_tiebreak:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setDeliveryOrRankRule},
+	{match: prefixed("settings:quiet_silent:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setDeliveryOrRankRule},
 	{match: exact("settings:match_updates"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
 		return h.toggleMatchUpdates(ctx, cb, target, settings)
 	}},

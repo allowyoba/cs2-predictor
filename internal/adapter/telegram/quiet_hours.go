@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -49,12 +50,37 @@ func (p *quietHoursPublisher) Publish(ctx context.Context, message common.Outbox
 		return p.inner.Publish(ctx, message)
 	}
 	if until, quiet := settings.QuietUntil(p.clock.Now()); quiet {
+		if settings.QuietSilent {
+			return p.inner.Publish(silentDelivery(ctx, envelope.ChatID), message)
+		}
 		if settings.MatchUpdatesImmediate && (message.Type == "telegram.match-result" || strings.HasPrefix(message.Type, "telegram.poll-")) {
 			return p.inner.Publish(ctx, message)
 		}
-		return common.Deferred(until, "quiet hours in chat "+strconv.FormatInt(envelope.ChatID, 10))
+		return common.Deferred(until, "quiet hours")
 	}
 	return p.inner.Publish(ctx, message)
+}
+
+type silentChatKey struct{}
+
+func silentDelivery(ctx context.Context, id int64) context.Context {
+	return context.WithValue(ctx, silentChatKey{}, id)
+}
+
+func silentPayload(ctx context.Context, method string, payload any) any {
+	id, ok := ctx.Value(silentChatKey{}).(int64)
+	if !ok || id == 0 || id != chatIDFromPayload(payload) {
+		return payload
+	}
+	switch method {
+	case "sendMessage", "sendPoll", "sendPhoto", "sendAnimation", "sendRichMessage", "sendDocument", "sendVideo", "sendMediaGroup":
+		if fields, ok := payload.(map[string]any); ok {
+			copy := maps.Clone(fields)
+			copy["disable_notification"] = true
+			return copy
+		}
+	}
+	return payload
 }
 
 // --- the screen ---
@@ -111,6 +137,7 @@ func (h *UpdateHandler) quietHoursView(ctx context.Context, target replyTarget, 
 	}
 	rows = append(rows,
 		[]InlineButton{button(offLabel, cbQuietPreset(-1))},
+		[]InlineButton{h.ruleButton("quiet_silent", settings.QuietSilent, settings.Locale)},
 		[]InlineButton{h.backButton(settings.Locale, "settings:notify")},
 	)
 	text := bold(h.Texts.Get("settings.quiet_title", settings.Locale)) + "\n\n" +

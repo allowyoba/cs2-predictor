@@ -60,7 +60,7 @@ func TestSendPhoto_UploadsTheImageAsAMultipartFile(t *testing.T) {
 	client := NewClient(Config{BaseURL: server.URL, Token: "secret-token"}, server.Client())
 	imgData := []byte("fake-png-bytes")
 	topicID := int64(55)
-	if err := client.SendPhoto(context.Background(), -100, "chart.png", imgData, "My caption", &topicID); err != nil {
+	if err := client.SendPhoto(silentDelivery(context.Background(), -100), -100, "chart.png", imgData, "My caption", &topicID); err != nil {
 		t.Fatal(err)
 	}
 	if gotPath != "/botsecret-token/sendPhoto" {
@@ -77,6 +77,9 @@ func TestSendPhoto_UploadsTheImageAsAMultipartFile(t *testing.T) {
 	}
 	if got := gotForm.Value["message_thread_id"]; len(got) != 1 || got[0] != "55" {
 		t.Fatalf("message_thread_id field = %v, want [55]", got)
+	}
+	if got := gotForm.Value["disable_notification"]; len(got) != 1 || got[0] != "true" {
+		t.Fatal("missing silent photo delivery")
 	}
 	files := gotForm.File["photo"]
 	if len(files) != 1 {

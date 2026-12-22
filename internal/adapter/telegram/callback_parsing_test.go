@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func TestParseChartPeriod_ReadsEveryPeriodEncoding(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != c.want {
+			if !reflect.DeepEqual(got, c.want) {
 				t.Fatalf("parseChartPeriod(%v) = %+v, want %+v", c.parts, got, c.want)
 			}
 		})

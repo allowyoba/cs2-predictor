@@ -304,6 +304,17 @@ Only newly created match polls inherit the change. Existing polls keep their sco
 For a **3–0** BO5 result, 3–1 earns 3 points, 3–2 earns 1 and 2–3 earns 0.
 Other formats retain standard scoring. See [odds modes](docs/ODDS_MODES.md) for separate odds rules.
 
+### Ties and quiet hours
+
+Group admins can adjust both rules in Telegram or the Mini App. By default, equal points
+share a rank. Enable the exact score tie-break in Scoring to rank the player with more
+exact predictions higher. Players tied on both counts still share a rank. A tournament
+keeps the rule used at completion, including when a result is corrected later.
+
+In Quiet hours, enable silent delivery for immediate posts without sound during the
+group's local time window. By default, announcements and digests wait until the window
+ends. Match polls still open on time. Private notification preferences are separate.
+
 ## Using it day to day
 
 | Where | Command / action | What happens |

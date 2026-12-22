@@ -32,7 +32,8 @@ func (h *UpdateHandler) pointsModeView(ctx context.Context, target replyTarget, 
 		label := statsFilterLabel(current == mode, h.pointsModeLabel(mode, locale))
 		rows = append(rows, []InlineButton{button(label, "settings:scoring:"+string(mode))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "settings:section:tournaments")})
+	rows = append(rows, []InlineButton{h.ruleButton("exact_tiebreak", settings.ExactTiebreak, locale)},
+		[]InlineButton{h.backButton(locale, "settings:section:tournaments")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("settings.scoring_help", locale)), &InlineKeyboard{InlineKeyboard: rows})
 }
 

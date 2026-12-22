@@ -41,6 +41,8 @@ type Settings struct {
 	ResultPlainText       bool
 	ResultListVisibility  ResultListVisibility
 	PointsMode            competition.PointsMode
+	ExactTiebreak         bool
+	QuietSilent           bool
 	// DefaultTopTierOnly makes "/events <query>" behave as if "top "/"топ "
 	// had been typed, without needing to type it every time — a manager
 	// toggles it from the settings menu. An explicit "top"/"топ" or
@@ -111,6 +113,14 @@ func (s Settings) AutoSubscribesTo(game competition.GameCode) bool {
 		}
 	}
 	return false
+}
+
+func (s Settings) SilentAt(now time.Time) bool {
+	if !s.QuietSilent {
+		return false
+	}
+	_, quiet := s.QuietUntil(now)
+	return quiet
 }
 
 // QuietHoursSet reports whether this chat has a window at all.
