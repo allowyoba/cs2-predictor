@@ -19,6 +19,7 @@ try {
   let firstLoad = true;
   let showOpenPolls = true;
   let playoffDeadline;
+  let comparisonMode = 'retry';
   let finalPosts = 0;
   let savedFinal;
   let finalClosed = false;
@@ -253,6 +254,31 @@ try {
       finalClosed = true;
       return route.fulfill({ status: 409 });
     }
+    if (routePath.endsWith('/comparison')) {
+      assert.equal(url.searchParams.get('chat'), '-556');
+      if (comparisonMode === 'retry') {
+        comparisonMode = 'full';
+        return route.fulfill({ status: 503 });
+      }
+      if (comparisonMode === 'empty') return route.fulfill({ json: { total: { eligible: 0 }, groups: [] } });
+      const game = url.searchParams.get('game') || 'CS2';
+      const other = { correct: 7, exact: 3 };
+      const mine = { correct: 8, exact: 5 };
+      const model = { count: 15, mine, other };
+      const total = {
+        eligible: 24,
+        shared: { count: 12, mine, ai: other, model: { correct: 6, exact: 4 }, majority_correct: 9 },
+        ai: { count: 18, mine: { correct: 12, exact: 6 }, other: { correct: 11, exact: 5 } },
+        model, majority: { count: 20, mine_correct: 13, majority_correct: 14 },
+        peers: [{ name: 'NorthStar', count: 10, mine, other }, { name: '<img>' + 'LongName'.repeat(9), count: 11, mine, other }],
+        quality: { count: 15, outcome_brier: 0.321, score_log_loss: 1.234,
+          bins: [{ from: 20, mean: 0.32, hits: 1, count: 5 }, { from: 40, mean: 0.51, hits: 4, count: 10 }] },
+      };
+      return route.fulfill({ json: { total, groups: [
+        { ...total, game, format: 'BO3', eligible: 20 },
+        { game, format: 'BO5', eligible: 4, shared: { count: 0 }, ai: { count: 2, mine: { correct: 2, exact: 1 }, other: { correct: 1, exact: 0 } } },
+      ] } });
+    }
     if (routePath.endsWith('/playoffs')) {
       const events = [{ id: 'cup', name: 'Spring Cup', game: 'CS2' }, { id: 'summer', name: 'Summer Cup', game: 'CS2' }];
       const selected = url.searchParams.get('event') || 'cup';
@@ -331,6 +357,38 @@ try {
   const march = page.locator('#resultsPeriodSwitch button').filter({ hasText: 'March 2026' });
   await march.click();
   await march.and(page.locator('[aria-pressed="true"]')).waitFor();
+  const comparison = page.locator('#comparisonBody');
+  await page.locator('section[data-screen="results"] [data-go="comparison"]').click();
+  await comparison.getByRole('button', { name: 'Other Chat' }).waitFor();
+  assert.equal(requests.some((path) => path.includes('/me/comparison')), false);
+  await comparison.getByRole('button', { name: 'Other Chat' }).click();
+  await comparison.getByRole('button', { name: 'Try again' }).click();
+  await comparison.getByText('Shared matches 12 of 24').waitFor();
+  assert.ok(requests.some((path) => {
+    const url = new URL(path, 'https://app.test/');
+    return url.pathname.endsWith('/comparison') && url.searchParams.get('period') === 'month:2026-03' && url.searchParams.get('game') === 'DOTA2';
+  }));
+  assert.equal(await comparison.locator('table').first().getByRole('row').count(), 5);
+  assert.match(await comparison.locator('table').first().innerText(), /67%/);
+  assert.match(await comparison.locator('.compare-loss').innerText(), /0\.321/);
+  assert.equal(await comparison.locator('.compare-bin').count(), 2);
+  await comparison.getByLabel('Compare with').selectOption({ index: 4 });
+  assert.equal(await comparison.locator('img').count(), 0);
+  assert.ok((await comparison.locator('table').last().innerText()).includes('<img>'));
+  await comparison.getByLabel('Game and format').selectOption({ index: 2 });
+  await comparison.getByText('Too few matches', { exact: false }).waitFor();
+  assert.equal(await comparison.locator('.compare-loss').count(), 0);
+  assert.equal(await comparison.locator('table').count(), 1);
+  comparisonMode = 'empty';
+  await simulateResume();
+  await comparison.getByText('No settled matches', { exact: false }).waitFor();
+  assert.equal(await comparison.locator('table').count(), 0);
+  comparisonMode = 'full';
+  await page.locator('#chatRail').getByRole('button', { name: 'All chats' }).click();
+  await comparison.getByRole('button', { name: 'Other Chat' }).waitFor();
+  await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
+  await march.and(page.locator('[aria-pressed="true"]')).waitFor();
+  assert.equal(await comparison.textContent(), '');
   const resetResults = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return url.pathname.endsWith('/results') && url.searchParams.get('game') === 'CS2' && url.searchParams.get('period') === 'all';
@@ -427,6 +485,10 @@ try {
   await duels.getByText('Weekly champion · 5/5').waitFor();
   assert.equal(await page.locator('[data-competition="weekly"]').getAttribute('aria-pressed'), 'true');
   assert.equal(duelActions, 1);
+  await page.locator('section[data-screen="duels"] [data-go="comparison"]').click();
+  await comparison.getByRole('button', { name: 'Other Chat' }).waitFor();
+  await page.locator('#appBack').click();
+  await duels.getByText('Weekly champion · 5/5').waitFor();
   await page.locator('#appBack').click();
   await page.locator('[data-go="playoffs"]').click();
   const bracket = page.locator('#playoffRounds');
@@ -601,6 +663,19 @@ try {
         document.documentElement.scrollWidth <= width &&
         [...document.querySelectorAll('.bottom-nav span,.match-meta,.match-teams strong,.quick-metrics small')]
           .every((node) => !node.clientWidth || node.scrollWidth <= node.clientWidth + 1), width);
+    }
+    await page.locator('[data-target="analytics"]').click();
+    await page.locator('section[data-screen="analytics"] [data-go="comparison"]').click();
+    await comparison.getByRole('button', { name: 'Other Chat' }).click();
+    await comparison.locator('.compare-loss').waitFor();
+    await comparison.locator('select').last().selectOption({ index: 4 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = '135%'; });
+    for (const width of [320, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      await telegramScheme(width === 390 ? 'light' : 'dark');
+      await page.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth &&
+        [...document.querySelectorAll('#comparisonBody :is(table,th,td,button,.compare-bin,.compare-loss,section)')]
+          .every((node) => !node.clientWidth || node.scrollWidth <= node.clientWidth + 1));
     }
   }
 

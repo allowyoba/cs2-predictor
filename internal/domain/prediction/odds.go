@@ -15,6 +15,7 @@ const InternalOddsSourcePrefix = "internal:"
 
 // Prices are decimal odds in hundredths, frozen in the poll's team order.
 type OddsSnapshot struct {
+	Probabilities map[string]float64     `json:"probabilities,omitempty"`
 	TrainedBefore *time.Time             `json:"trainedBefore,omitempty"`
 	ObservedAt    time.Time              `json:"observedAt,omitempty"`
 	FormatKind    competition.SeriesKind `json:"formatKind"`

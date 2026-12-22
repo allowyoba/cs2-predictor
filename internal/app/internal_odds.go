@@ -71,8 +71,10 @@ func modelQuote(match competition.Match, now, cutoff time.Time, distribution map
 	quote := &prediction.OddsSnapshot{
 		FixtureID: match.ID.Value.String(), Bookmaker: InternalOddsSource, ObservedAt: now, TrainedBefore: &cutoff,
 		FormatKind: match.Format.Kind, FormatSize: match.Format.Size, Prices: make(map[string]int, len(distribution)),
+		Probabilities: make(map[string]float64, len(distribution)),
 	}
 	for score, probability := range distribution {
+		quote.Probabilities[score.String()] = probability
 		price := math.Round(100 / probability)
 		quote.Prices[score.String()] = int(max(101, min(10000000, price)))
 	}
