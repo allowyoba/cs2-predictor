@@ -34,6 +34,7 @@ run unattended for months.
 - Reminders, match results, tournament notices and operator alerts get a two-minute head start in the delivery queue. Older background messages catch up, and ready messages for the same recipient keep their order.
 - **Personal stats**: current streak, best streak ever, form over the last 10 predictions, per-team accuracy, and a
   30-day trend comparison.
+- **Tournament results** can use the existing layout, show the full standings, show five leaders with a full-ranking button, or use compact text for three leaders. This setting is separate from the table after each match and keeps collapsed lists private until expanded.
 - **Monthly/yearly digests** are due at 20:00 local time on the first day of the next month. January 1 includes one year-end wrap
   with six awards. Scheduled through the outbox, with retries and per-chat notification switches.
 - **CS2 team crests and flags.** The root operator selects the crest source for the whole deployment

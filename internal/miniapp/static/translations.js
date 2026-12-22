@@ -62,6 +62,11 @@ window.PredictorMessages = {
 "ui.ai_quota":"Лимит запросов ИИ исчерпан.",
 "ui.ai_pending":"Прогноз ИИ ожидает обработки.",
 
+"ui.event_table":"Итоги турнира",
+"ui.event_table_0":"Как раньше",
+"ui.event_table_1":"Полная таблица",
+"ui.event_table_2":"Топ-5 и кнопка рейтинга",
+"ui.event_table_3":"Краткий текст",
 "ui.exact_tiebreak":"При равных баллах выше тот, у кого больше точных счетов",
 "ui.quiet_silent":"Отправлять сразу без звука",
 "ui.scoring_hint":"Шкала применяется к новым опросам. В режиме по формату серии за неверный исход дают 0. При одинаковых баллах и числе точных счетов игроки делят место. Завершённые турниры сохраняют прежнее правило.",
@@ -580,6 +585,11 @@ window.PredictorMessages = {
 "ui.ai_quota":"AI request quota exhausted.",
 "ui.ai_pending":"AI forecast awaiting processing.",
 
+"ui.event_table":"Tournament results",
+"ui.event_table_0":"Keep original layout",
+"ui.event_table_1":"Full standings",
+"ui.event_table_2":"Top 5 and standings button",
+"ui.event_table_3":"Compact text",
 "ui.exact_tiebreak":"Break points ties by exact scores",
 "ui.quiet_silent":"Send immediately without sound",
 "ui.scoring_hint":"The scoring mode applies to new polls. Series scoring awards zero for the wrong outcome. Players tied on points and exact scores share a rank. Completed tournaments keep the original rule.",
