@@ -75,6 +75,9 @@ func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, targ
 	if err != nil || mask < 0 || mask > setupAll || !s.Active {
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", s.Locale))
 	}
+	if action == "history" {
+		return false, h.surveyHistory(ctx, cb, target, s, mask, stamp)
+	}
 	if action == "pick" {
 		return false, h.pickSetup(ctx, target, s, mask)
 	}
@@ -105,6 +108,9 @@ func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, targ
 
 func (h *UpdateHandler) pickSetup(ctx context.Context, target replyTarget, s chat.Settings, mask int) error {
 	var rows [][]InlineButton
+	if _, ok := h.Outbox.(surveyHistoryReader); ok && target.chatID.Value > 0 {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.history", s.Locale), surveyPageData(mask, 0))})
+	}
 	for i := range surveyOptionCounts {
 		q, _ := h.surveyOptions(s.Locale, i+1)
 		bit := 1 << i

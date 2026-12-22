@@ -11,3 +11,18 @@ type SurveyClosure struct {
 	ChatID      ChatID
 	MessageID   int64
 }
+
+// SurveyReport contains the aggregate result and links within one managed group.
+type SurveyReport struct {
+	Question        string
+	Options         []string
+	Counts          []int
+	TotalVoters     *int
+	MessageID       int64
+	ResultMessageID int64
+	Topic           *int64
+	CloseDate       int64
+	Completed       bool
+	Delivered       bool
+	Archived        bool
+}

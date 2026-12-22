@@ -20,7 +20,7 @@ type settingsSurveyStore interface {
 type SettingsSurveyPublisher struct {
 	Store interface {
 		SurveyResultSent(context.Context, string) (bool, error)
-		MarkSurveyResultSent(context.Context, string) error
+		MarkSurveyResultSent(context.Context, string, int64) error
 	}
 	Client *Client
 	Chats  chat.Repository
@@ -71,7 +71,8 @@ func (p *SettingsSurveyPublisher) Publish(ctx context.Context, event common.Outb
 	if result.Topic != nil {
 		request["message_thread_id"] = *result.Topic
 	}
-	if err := p.sendSummary(ctx, request, result.Topic); err != nil {
+	raw, err := p.sendSummary(ctx, request, result.Topic)
+	if err != nil {
 		return err
 	}
 	if p.Store == nil {
@@ -79,19 +80,23 @@ func (p *SettingsSurveyPublisher) Publish(ctx context.Context, event common.Outb
 	}
 	receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	return p.Store.MarkSurveyResultSent(receiptCtx, event.AggregateID)
+	// A successful send still needs a receipt if the link is unavailable.
+	var sent struct {
+		MessageID int64 `json:"message_id"`
+	}
+	_ = json.Unmarshal(raw, &sent)
+	return p.Store.MarkSurveyResultSent(receiptCtx, event.AggregateID, sent.MessageID)
 }
 
-func (p *SettingsSurveyPublisher) sendSummary(ctx context.Context, request map[string]any, topic *int64) error {
+func (p *SettingsSurveyPublisher) sendSummary(ctx context.Context, request map[string]any, topic *int64) (json.RawMessage, error) {
 	if topic == nil {
-		return sendToChat(ctx, p.Client, p.Chats, request)
+		return sendChatMessage(ctx, p.Client, p.Chats, request)
 	}
 	// A missing survey topic must not redirect the results to the whole group.
 	if err := checkChatDestination(ctx, p.Chats, request); err != nil {
-		return err
+		return nil, err
 	}
-	_, err := p.Client.Call(ctx, "sendMessage", request)
-	return err
+	return p.Client.Call(ctx, "sendMessage", request)
 }
 
 const surveyQuestionPrefix = "survey.question."
