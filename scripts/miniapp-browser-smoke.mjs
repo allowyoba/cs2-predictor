@@ -30,6 +30,8 @@ try {
   let accessRequests = 0;
   let accessStatus = 'NONE';
   let autoSubscribe = true;
+  let pollMediaMode;
+  let animationPreviews = 0;
   let rejectGroupSaves = false;
   let personalTimezone = '';
   let adminAllowed = true;
@@ -70,6 +72,15 @@ try {
       return route.fulfill({ contentType, body: await readFile(new URL(file, staticRoot)) });
     }
     requests.push(routePath + url.search);
+    if (routePath === '/api/miniapp/v1/matches/card-fixture/card') {
+      assert.equal(url.searchParams.get('tz'), 'UTC');
+      assert.equal(url.searchParams.get('lang'), 'en');
+      if (url.searchParams.get('motion') === '1') {
+        animationPreviews++;
+        return route.fulfill({ contentType: 'image/gif', body: 'invalid animation' });
+      }
+      return route.fulfill({ contentType: 'image/png', body: await readFile(new URL('brand.png', staticRoot)) });
+    }
     if (route.request().method() === 'PATCH') changedSettings++;
     if (routePath.includes('/me/')) {
       assert.equal(route.request().headers().authorization === 'tma fixture', true);
@@ -183,7 +194,11 @@ try {
     if (routePath === '/api/miniapp/v1/chats/-557/settings') return route.fulfill({ status: 403 });
     if (routePath === '/api/miniapp/v1/chats/-556/settings') {
       if (rejectGroupSaves && route.request().method() === 'PATCH') return route.fulfill({ status: 403 });
+      if (route.request().method() === 'PATCH' && route.request().postDataJSON().poll_media_mode) {
+        pollMediaMode = route.request().postDataJSON().poll_media_mode;
+      }
       return route.fulfill({ json: { id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [],
+        preview_match_id: 'card-fixture', poll_media_mode: pollMediaMode,
         games: [{ game: 'DOTA2', enabled: true, auto_subscribe: autoSubscribe }] } });
     }
     if (routePath.endsWith('/me/settings')) {
@@ -607,6 +622,32 @@ try {
   await page.locator('#adminChat').selectOption('-556');
   const auto = page.locator('#chatSettings').getByRole('switch', { name: 'Dota 2: auto-subscribe to top-tier tournaments', includeHidden: true });
   await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
+  const pollsSection = page.locator('[data-settings-section="-556:polls"]');
+  if (!await pollsSection.evaluate((section) => section.open)) await pollsSection.locator('summary').first().click();
+  const cardMode = pollsSection.locator('select[id^="poll-card-mode-"]');
+  const cardImage = pollsSection.locator('img.poll-media-preview');
+  const saveCard = pollsSection.getByRole('button', { name: 'Save card appearance' });
+  assert.equal(await cardMode.inputValue(), 'PHOTO');
+  assert.equal(await saveCard.isDisabled(), true);
+  await cardImage.waitFor();
+  assert.match(await cardImage.getAttribute('src'), /motion=0$/);
+  await cardMode.selectOption('ANIMATION');
+  assert.match(await cardImage.getAttribute('src'), /motion=0$/);
+  const playCard = pollsSection.getByRole('button', { name: 'Play animation' });
+  assert.equal(animationPreviews, 0);
+  await playCard.click();
+  await playCard.waitFor({ state: 'detached' });
+  assert.equal(animationPreviews, 1);
+  await page.waitForFunction(() => document.querySelector('.poll-media-preview')?.naturalWidth > 0);
+  assert.match(await cardImage.getAttribute('src'), /motion=0$/);
+  await cardMode.selectOption('NONE');
+  await cardImage.waitFor({ state: 'detached' });
+  assert.equal(pollMediaMode, undefined);
+  const saveMode = page.waitForResponse((response) => response.request().method() === 'PATCH' && response.url().endsWith('/chats/-556/settings'));
+  await saveCard.click();
+  assert.equal((await saveMode).status(), 200);
+  await pollsSection.locator('button:disabled').filter({ hasText: 'Save card appearance' }).waitFor({ state: 'attached' });
+  assert.equal(pollMediaMode, 'NONE');
   const timeSection = page.locator('[data-settings-section="-556:time"]');
   await timeSection.locator('summary').click();
   const zone = page.locator('[data-setting-key="chat--556-timezone"]');
@@ -615,6 +656,9 @@ try {
   autoSubscribe = false;
   await page.locator('#adminSettingsOpen').click();
   await auto.and(page.locator('[aria-checked="false"]')).waitFor({ state: 'attached' });
+  assert.equal(await cardMode.inputValue(), 'NONE');
+  assert.equal(await cardImage.count(), 0);
+  assert.equal(animationPreviews, 1);
   const forbiddenSettings = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/miniapp/v1/chats/-557/settings');
   await page.locator('#adminChat').selectOption('-557');
   assert.equal((await forbiddenSettings).status(), 403);
