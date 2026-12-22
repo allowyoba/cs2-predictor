@@ -622,6 +622,7 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 		back = "menu:upcoming"
 	}
 	text := title + "\n\n" + body
+	rows = append(rows, h.upcomingVoteRows(upcoming, settings.Locale)...)
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, back)})
 	kb := InlineKeyboard{InlineKeyboard: rows}
 	ctx = withWidget(ctx, h.Widgets, settings.ChatID, upcomingWidgetView(upcoming, settings, title))
@@ -643,7 +644,11 @@ func (h *UpdateHandler) attachUpcomingPolls(ctx context.Context, chatID common.C
 	now := h.Clock.Now()
 	for i := range upcoming {
 		if poll, ok := polls[upcoming[i].match.ID]; ok {
-			upcoming[i].votingOpen = poll.Status == prediction.PollOpen && now.Before(poll.ClosesAt)
+			m := upcoming[i].match
+			upcoming[i].closesAt = poll.ClosesAt.In(upcoming[i].when.Location())
+			upcoming[i].votingOpen = poll.Status == prediction.PollOpen && now.Before(poll.ClosesAt) &&
+				(m.Status == competition.MatchNotStarted || m.Status == competition.MatchPostponed) &&
+				(m.ActualStartedAt == nil || now.Before(*m.ActualStartedAt))
 			upcoming[i].pollURL = common.TelegramMessageURL(chatID.Value, poll.MessageID, poll.TopicID)
 		}
 	}
@@ -730,7 +735,25 @@ func (h *UpdateHandler) upcomingBody(target replyTarget, settings chat.Settings,
 // fewer characters, but Telegram's message limit is still the ceiling.
 const upcomingMatchLimit = 10
 
+func (h *UpdateHandler) upcomingVoteRows(items []upcomingMatch, locale common.LocaleCode) [][]InlineButton {
+	var open []upcomingMatch
+	for _, item := range items {
+		if item.votingOpen && item.pollURL != "" {
+			open = append(open, item)
+		}
+	}
+	slices.SortStableFunc(open, func(a, b upcomingMatch) int { return a.closesAt.Compare(b.closesAt) })
+	var rows [][]InlineButton
+	for _, item := range open[:min(3, len(open))] {
+		label := h.Texts.Get("upcoming.vote_until", locale, item.closesAt.Format("02.01 15:04"),
+			truncate(formatTeamCompact(item.match.FirstTeam), 12), truncate(formatTeamCompact(item.match.SecondTeam), 12))
+		rows = append(rows, []InlineButton{urlButton(label, item.pollURL)})
+	}
+	return rows
+}
+
 type upcomingMatch struct {
+	closesAt   time.Time
 	pollURL    string
 	votingOpen bool
 	eventName  string
