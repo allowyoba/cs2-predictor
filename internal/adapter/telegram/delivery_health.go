@@ -53,6 +53,7 @@ func (h *UpdateHandler) deliveryText(s common.DeliveryHealth, locale common.Loca
 		h.Texts.Get("delivery.settlement", locale, s.Pending, int(s.OldestSeconds), s.Lost),
 		h.Texts.Get("delivery.queue", locale, s.Ready, s.Held, s.Deferred, s.Retry),
 		h.Texts.Get("delivery.confirmed", locale, s.Confirmed), "",
+		h.Texts.Get("delivery.integrity", locale, s.Votes, s.MissingVotes, s.MismatchedVotes, s.AwardErrors, s.StuckVotes), "",
 		bold(h.Texts.Get("delivery.manual", locale)),
 		h.Texts.Get("delivery.review_counts", locale, s.Review, s.Archived, s.Uncertain),
 	}, "\n")
