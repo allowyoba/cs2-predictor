@@ -20,16 +20,16 @@ func (h *UpdateHandler) startLanding(ctx context.Context, target replyTarget, us
 	if !managesAnyChat && !isOperator {
 		return h.renderPrivateStatsMenu(ctx, target, userID, locale, false)
 	}
-	return h.modeHub(ctx, target, locale)
+	return h.modeHub(ctx, target, userID, locale)
 }
 
-func (h *UpdateHandler) modeHub(ctx context.Context, target replyTarget, locale common.LocaleCode) error {
+func (h *UpdateHandler) modeHub(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	var rows [][]InlineButton
 	rows = append(rows, []InlineButton{button(h.Texts.Get("hub.personal", locale), "hub:personal")})
 	rows = append(rows, []InlineButton{button(h.Texts.Get("hub.admin", locale), "hub:admin")})
 	rows = append(rows, []InlineButton{button(h.Texts.Get("private.settings", locale), "pstats:settings")})
 	rows = append(rows, []InlineButton{button(h.Texts.Get("menu.help", locale), "pstats:help")})
-	return h.respond(ctx, target, bold(h.Texts.Get("hub.title", locale)), &InlineKeyboard{InlineKeyboard: rows})
+	return h.personalLanding(ctx, target, userID, locale, bold(h.Texts.Get("hub.title", locale)), rows)
 }
 
 func (h *UpdateHandler) adminHub(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
