@@ -175,7 +175,7 @@ func TestMiniappContract_ThePageOnlyReadsFieldsTheAPIEmits(t *testing.T) {
 		emitted[key] = true
 	}
 	// The active, chats and medal payloads feed the same page too.
-	for key := range jsonKeys(t, activeDTO{Count: 1, Entries: []activeEntryDTO{sampleActive()}}) {
+	for key := range jsonKeys(t, activeDTO{Count: 1, Entries: []activeEntryDTO{sampleActive()}, Unanswered: []openPredictionDTO{{Series: "BO3"}}}) {
 		emitted[key] = true
 	}
 	for key := range jsonKeys(t, sampleChats()) {

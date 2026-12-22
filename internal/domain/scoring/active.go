@@ -85,3 +85,11 @@ type PendingPoll struct {
 	MessageID                int64
 	TopicID                  *int64
 }
+
+// OpenPrediction is an unanswered poll for an already active participant.
+type OpenPrediction struct {
+	PendingPoll
+	Event  string
+	Game   competition.GameCode
+	Format competition.SeriesFormat
+}
