@@ -65,6 +65,8 @@ type CompetitionSynchronization struct {
 	// run. Only ever read and written by the match sync itself, which one
 	// cluster lock serializes.
 	MatchSyncColdInterval time.Duration
+	MatchSyncInterval     time.Duration
+	lastRegularMatchSync  time.Time
 	lastFullMatchSync     time.Time
 	fullMatchSyncTimedOut bool
 	matchSyncRetries      map[common.EventID]struct{}
@@ -180,7 +182,7 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		// now changes every round. Splitting the two is what keeps the
 		// provider's request budget spent on the matches people are
 		// watching — see selectEventsToSync.
-		activeEvents, fullSweep := s.selectEventsToSync(ctx, activeEvents)
+		activeEvents, fullSweep := s.matchSyncBatch(ctx, activeEvents)
 		if len(activeEvents) == 0 {
 			return nil
 		}
