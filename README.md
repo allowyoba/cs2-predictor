@@ -263,6 +263,14 @@ capacity is low. A full pass still checks all subscribed tournaments every 30 mi
 including completed events. Setting `SYNC_MATCHES_COLD_INTERVAL_MS=0` keeps one
 full pass per configured match interval.
 
+## Result delivery
+
+Root operators can open **Administration → System tools → Result delivery** in a private chat.
+A one-minute snapshot shows publication and closure gaps, settlement backlog and the time
+from the first received score to Telegram's receipt. Open the selected group's review list
+to inspect the original polls. The bot checks current management rights on each page.
+Inspection never resends messages or changes points. [Troubleshooting](docs/OBSERVABILITY.md#result-delivery).
+
 ## Player activity
 
 Root operators can open **Administration → System tools → Player activity** in a private chat.

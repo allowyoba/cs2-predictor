@@ -159,6 +159,10 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.systemToolsMenu(ctx, target, userID, locale)
 	case data == "hub:provider_status":
 		err = h.providerStatusView(ctx, target, userID, locale)
+	case data == "hub:delivery":
+		err = h.deliveryView(ctx, target, userID, locale)
+	case strings.HasPrefix(data, "hub:delivery:"):
+		err = h.deliveryIssues(ctx, target, userID, locale, strings.TrimPrefix(data, "hub:delivery:"))
 	case data == "hub:activity":
 		err = h.activityView(ctx, target, userID, locale)
 	case data == "hub:host_status":
