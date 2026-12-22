@@ -65,14 +65,30 @@ func (r *ElectionRepository) Sent(ctx context.Context, b election.Ballot) error 
 	_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE annual_election SET poll_id=$4,message_id=$5,deadline=$6 WHERE chat_id=$1 AND year=$2 AND round=$3 AND poll_id IS NULL`, b.ChatID, b.Year, b.Round, b.PollID, b.MessageID, b.Deadline)
 	return err
 }
-func (r *ElectionRepository) Observe(ctx context.Context, pollID string, updateID int64, closed bool, counts []int) error {
+func (r *ElectionRepository) FindByPollID(ctx context.Context, id string) (*election.Ballot, error) {
+	return scanBallot(executor(ctx, r.pool).QueryRow(ctx, `SELECT `+ballotColumns+` FROM annual_election WHERE poll_id=$1`, id))
+}
+
+func (r *ElectionRepository) CloseBallot(ctx context.Context, pollID string, counts []int) (bool, error) {
+	if len(counts) < 2 || len(counts) > 3 {
+		return false, nil
+	}
+	for _, n := range counts {
+		if n < 0 {
+			return false, nil
+		}
+	}
 	data, err := json.Marshal(counts)
 	if err != nil {
-		return err
+		return false, err
 	}
-	_, err = executor(ctx, r.pool).Exec(ctx, `UPDATE annual_election SET counts=$3,closed=$4,last_update_id=$2 WHERE poll_id=$1 AND NOT finished AND last_update_id<$2 AND (NOT closed OR $4) AND jsonb_array_length(candidates)=jsonb_array_length($3::jsonb)`, pollID, updateID, data, closed)
-	return err
+	// The terminal update ID also protects the final snapshot after a rollback.
+	return claimOnce(ctx, executor(ctx, r.pool), `UPDATE annual_election
+		SET counts=$2,closed=true,last_update_id=9223372036854775807
+		WHERE poll_id=$1 AND NOT finished AND NOT closed
+		AND jsonb_array_length(candidates)=jsonb_array_length($2::jsonb)`, pollID, data)
 }
+
 func (r *ElectionRepository) Finish(ctx context.Context, b election.Ballot) (bool, error) {
 	tag, err := executor(ctx, r.pool).Exec(ctx, `UPDATE annual_election SET finished=true,winner_id=$4 WHERE chat_id=$1 AND year=$2 AND round=$3 AND NOT finished`, b.ChatID, b.Year, b.Round, b.WinnerID)
 	return tag.RowsAffected() == 1, err

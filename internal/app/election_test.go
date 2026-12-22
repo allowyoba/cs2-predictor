@@ -49,15 +49,16 @@ func (m *electionMemory) Finish(_ context.Context, b election.Ballot) (bool, err
 	m.ballots[k] = b
 	return true, nil
 }
-func (m *electionMemory) Observe(_ context.Context, id string, _ int64, closed bool, counts []int) error {
+func (m *electionMemory) CloseBallot(_ context.Context, id string, counts []int) (bool, error) {
 	for k, b := range m.ballots {
-		if b.PollID == id {
-			b.Closed = closed
+		if b.PollID == id && !b.Closed && !b.Finished {
+			b.Closed = true
 			b.Counts = counts
 			m.ballots[k] = b
+			return true, nil
 		}
 	}
-	return nil
+	return false, nil
 }
 
 type electionWire struct {
