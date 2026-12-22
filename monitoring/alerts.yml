@@ -49,6 +49,34 @@ groups:
           severity: warning
         annotations:
           summary: Settings survey results missing after the closing deadline
+      - alert: PredictorSlowResultDelivery
+        expr: bot_database_state{state="result_delivery_p95_seconds_24h"} > 120 and on(job, instance) bot_database_state{state="result_delivery_samples_24h"} >= 20 and on(job, instance) bot_database_sampler_up == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Initial result delivery p95 exceeds two minutes over the last day
+      - alert: PredictorMissingSettlementJob
+        expr: bot_database_state{state="settlement_missing_job"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: Published polls have missing settlement jobs after the recovery sweep
+      - alert: PredictorSettlementNeedsReview
+        expr: bot_database_state{state="settlement_manual_review"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Check unresolved provider team identities or missing final scores before settlement
+      - alert: PredictorOverduePollClose
+        expr: bot_database_state{state="poll_overdue_close"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: A published poll remains open past its deadline
       - alert: PredictorSettlementBacklog
         expr: bot_database_state{state="settlement_oldest_age_seconds"} > 900 and on(job, instance) bot_database_sampler_up == 1
         for: 5m

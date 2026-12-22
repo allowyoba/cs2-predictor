@@ -78,6 +78,9 @@ func TestSettlementAlignsOnlyVerifiedProviderAliases(t *testing.T) {
 		EventCompletion: app.NewEventCompletionService(catalog, subscriptions, chats, scores, nil, outbox, clock, tx, nil),
 		Lock:            pg.NewClusterLock(pool), Log: slog.Default(),
 	}
+	if n, err := catalog.RecoverMissingSettlements(ctx, 1); err != nil || n != 0 {
+		t.Fatal("recovered an unverified namesake")
+	}
 	if err := catalog.QueueMatchSettlement(ctx, match.ID, true); err != nil {
 		t.Fatal(err)
 	}
