@@ -21,46 +21,22 @@ func (r *ScoringRepository) ScopedUserTeamBias(ctx context.Context, userID commo
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := executor(ctx, r.pool).Query(ctx, `
-WITH picks AS (
-    SELECT g.code AS game,
-           COALESCE(p.first_team_id, mt1.team_id)  AS anchor_first,
-           COALESCE(p.second_team_id, mt2.team_id) AS anchor_second,
-           `+predictedWinnerTeamSQL+` AS picked,
-           `+actualWinnerTeamSQL+` AS winner
-      FROM prediction_vote v
-      JOIN match_poll p ON p.id = v.poll_id
-      JOIN poll_option po ON po.poll_id = v.poll_id AND po.option_index = v.option_index
-      JOIN esport_match m ON m.id = p.match_id
-      JOIN tournament_event e ON e.id = m.event_id
-      JOIN game g ON g.id = e.game_id
-      LEFT JOIN match_team mt1 ON mt1.match_id = m.id AND mt1.position = 1
-      LEFT JOIN match_team mt2 ON mt2.match_id = m.id AND mt2.position = 2
-     WHERE v.user_id = $1
-       AND ($3::text = '' OR g.code = $3)
-       AND ($4::bigint IS NULL OR p.chat_id = $4)
-       AND m.status = 'FINISHED'
-       AND m.first_score IS NOT NULL
-       AND m.second_score IS NOT NULL
-),
+	rows, err := executor(ctx, r.pool).Query(ctx, personalPredictionPicks+`,
 sides AS (
-    SELECT game, picked, winner, anchor_first AS team FROM picks
+    SELECT game,picked,winner,correct,first_id AS team FROM picks
     UNION ALL
-    SELECT game, picked, winner, anchor_second FROM picks
+    SELECT game,picked,winner,correct,second_id FROM picks
 )
 SELECT s.team, COALESCE(t.name, ''), s.game,
        COUNT(*) AS matches,
        COUNT(*) FILTER (WHERE s.picked = s.team) AS picks,
        COUNT(*) FILTER (WHERE s.winner = s.team) AS wins,
-       COUNT(*) FILTER (WHERE s.picked = s.winner) AS correct
+       COUNT(*) FILTER (WHERE s.correct) AS correct
   FROM sides s
   LEFT JOIN team t ON t.id = s.team
- WHERE s.team IS NOT NULL
-   AND s.picked IS NOT NULL
-   AND s.winner IS NOT NULL
  GROUP BY s.team, t.name, s.game
  ORDER BY COUNT(*) DESC, t.name
- LIMIT $2`, userID.Value, limit, string(game), chatValue(chatID))
+ LIMIT $4`, userID.Value, string(game), chatValue(chatID), limit)
 	if err != nil {
 		return nil, err
 	}
