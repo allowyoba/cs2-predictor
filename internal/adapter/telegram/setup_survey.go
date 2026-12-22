@@ -19,28 +19,51 @@ type setupSurveyStore interface {
 }
 
 type SetupSurveyPublisher struct {
-	Client *Client
-	Store  setupSurveyStore
-	Clock  common.Clock
-	Chats  chat.Repository
+	Client        *Client
+	Store         setupSurveyStore
+	Clock         common.Clock
+	Chats         chat.Repository
+	Authorization *chat.AuthorizationService
+}
+
+// Keep the requesting admin in the queue only, outside the poll history.
+type queuedSetupSurvey struct {
+	surveyResult
+	RequestedBy int64             `json:"requestedBy"`
+	Locale      common.LocaleCode `json:"locale"`
 }
 
 func (p *SetupSurveyPublisher) Supports(kind string) bool { return kind == "telegram.setup-survey" }
 func (p *SetupSurveyPublisher) Publish(ctx context.Context, event common.OutboxMessage) error {
-	var q surveyResult
+	var q queuedSetupSurvey
 	if err := json.Unmarshal([]byte(event.Payload), &q); err != nil {
 		return err
 	}
 	id := common.ChatID{Value: q.ChatID}
-	settings, err := p.Chats.Find(ctx, id)
-	if err != nil || settings == nil || !settings.Active {
-		return err
-	}
 	sent, err := p.Store.SetupSurveySent(ctx, id, q.SetupKey)
 	if err != nil || sent {
 		return err
 	}
-	return publishSurvey(ctx, p.Client, p.Store, p.Clock, q)
+	if q.RequestedBy <= 0 {
+		return &common.DiscardedError{Reason: "setup confirmation expired"}
+	}
+	admin, err := p.Authorization.IsTelegramAdmin(ctx, id, common.UserID{Value: q.RequestedBy})
+	if err != nil {
+		return err
+	}
+	if !admin {
+		return &common.DiscardedError{Reason: "setup permission revoked"}
+	}
+	settings, err := p.Chats.Find(ctx, id)
+	if err != nil {
+		return err
+	}
+	if settings == nil || !settings.Active || settings.Locale != q.Locale ||
+		(settings.DefaultTopicID == nil) != (q.Topic == nil) ||
+		(q.Topic != nil && *settings.DefaultTopicID != *q.Topic) {
+		return &common.DiscardedError{Reason: "setup destination changed"}
+	}
+	return publishSurvey(ctx, p.Client, p.Store, p.Clock, q.surveyResult)
 }
 
 const setupAll = 1<<len(surveyOptionCounts) - 1
@@ -117,7 +140,7 @@ func (h *UpdateHandler) queueSetup(ctx context.Context, cb *CallbackQuery, s cha
 	count := 0
 	err := h.RunTx(ctx, func(tx context.Context) error {
 		for _, q := range questions {
-			data, err := json.Marshal(q)
+			data, err := json.Marshal(queuedSetupSurvey{surveyResult: q, RequestedBy: cb.From.ID, Locale: s.Locale})
 			if err != nil {
 				return err
 			}

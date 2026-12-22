@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -47,8 +48,31 @@ func TestClosedSurveyThroughWebhook(t *testing.T) {
 			t.Fatalf("status %d", w.Code)
 		}
 	}
-	if len(store.results) != 1 || store.results[0].Counts[1] != 3 || store.results[0].Options[0] != "A" {
+	if len(store.results) != 1 || store.results[0].Counts[1] != 3 || store.results[0].Options[0] != "A" ||
+		store.results[0].TotalVoters == nil || *store.results[0].TotalVoters != 3 || !store.results[0].Multiple {
 		t.Fatalf("closures=%v", store.results)
+	}
+}
+
+func TestSurveyResultDoesNotLeaveOriginalTopic(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if json.NewDecoder(r.Body).Decode(&payload) != nil || payload["message_thread_id"] != float64(42) ||
+			!strings.Contains(stringValue(payload["text"]), "Проголосовали — 3") {
+			t.Error("summary leaked outside the topic or lost the participant count")
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"message thread not found"}`))
+	}))
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	targetTestChat(t, h, chats, common.ChatID{Value: -883})
+	store := &surveyCapture{}
+	pub := SettingsSurveyPublisher{Client: h.Client, Chats: chats, Texts: h.Texts, Store: store}
+	event := common.OutboxMessage{AggregateID: "test", Payload: `{"chatId":-883,"topic":42,"options":["A","B"],"counts":[2,3],"totalVoters":3,"multiple":true}`}
+	var api *APIError
+	if !errors.As(pub.Publish(t.Context(), event), &api) || !api.IsTopicUnavailable() || store.sent {
+		t.Fatal("expected unresolved topic without a receipt")
 	}
 }
 
