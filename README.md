@@ -342,6 +342,7 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | Group | `/topic here` | Binds the current Topic as the chat's default (managers only) |
 | Group panel in DM | `Settings → Access → Moderators` | Lists moderators; `/moderator add`/`remove` (reply to their message) appoints/removes, removal now asks to confirm |
 | DM | `/start`, `/menu` | Opens your personal dashboard or the administration hub, depending on your role |
+| DM | `/today` | **My day** opens the next unanswered polls first, then your pending predictions and the latest results. Switch groups or open the Mini App. After a poll closes you can see how many chose the same score. Rank movement compares all-time places with the start of your local day. |
 | DM | `/stats` | Opens your results across every group you've voted in — all-time/yearly/monthly/per-chat. Votes in different chats count separately; a tournament tracked by two of your chats counts once toward your combined numbers. |
 | DM | `🔥 My Form` | Streaks/form/accuracy/trend; Mini App analytics is a separate row near the bottom of the personal cabinet |
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |

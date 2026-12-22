@@ -134,3 +134,44 @@ func paintScores(p painter, mask *image.Alpha, s Scene) error {
 	}
 	return p.ink(label, 500, p.image.Bounds().Dy()-25, 810, 29, muted)
 }
+
+func paintPlayer(p painter, mask *image.Alpha, s Scene) error {
+	if err := p.text(s.Footer, 500, 130, 870, 48); err != nil {
+		return err
+	}
+	if len(s.Entries) == 0 {
+		return nil
+	}
+	entry := s.Entries[0]
+	if entry.Predictions <= 0 {
+		return nil
+	}
+	rank := fmt.Sprintf("#%d", entry.Rank)
+	if entry.Previous != nil && *entry.Previous != entry.Rank {
+		rank += fmt.Sprintf(" (%+d)", *entry.Previous-entry.Rank)
+	}
+	accuracy := (entry.Correct*100 + entry.Predictions/2) / entry.Predictions
+	labels := []string{"Место в группе", "Очки за день", "Верные исходы"}
+	if s.English {
+		labels = []string{"Group rank", "Points today", "Outcomes"}
+	}
+	values := []string{rank, fmt.Sprintf("%+d", entry.Points), fmt.Sprintf("%d%%", accuracy)}
+	p.rule(160)
+	for i, label := range labels {
+		x := 195 + 305*i
+		if err := p.ink(label, x, 213, 284, 30, muted); err != nil {
+			return err
+		}
+		ink := green
+		if i == 0 {
+			ink = gold
+		}
+		if err := p.ink(values[i], x, 294, 260, 64, ink); err != nil {
+			return err
+		}
+		bar := image.Rect(x-65, 311, x+65, 314)
+		draw.Draw(p.image, bar, image.NewUniform(ink), image.Point{}, draw.Src)
+		draw.Draw(mask, bar, image.Opaque, image.Point{}, draw.Src)
+	}
+	return p.ink(s.Detail, 500, 376, 890, 32, muted)
+}

@@ -1,0 +1,106 @@
+package telegram
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/platform/common"
+)
+
+type playerDayFake struct {
+	fakeScoring
+	groups []common.ChatID
+	data   scoring.PlayerDay
+	reads  int
+}
+
+func (s *playerDayFake) PlayerGroups(context.Context, common.UserID, time.Time) ([]common.ChatID, error) {
+	return s.groups, nil
+}
+func (s *playerDayFake) PlayerDay(_ context.Context, _ common.UserID, _ common.ChatID, _ time.Time, _ *time.Location, page int) (scoring.PlayerDay, error) {
+	s.reads++
+	if page > 0 {
+		return scoring.PlayerDay{}, nil
+	}
+	return s.data, nil
+}
+func TestPrivateDayRechecksMembershipAndActions(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	now := time.Now()
+	h.Clock = common.FixedClock(now)
+	user := common.UserID{Value: 42}
+	target := sendTarget(common.ChatID(user), nil)
+	id, removed := common.ChatID{Value: -1000000001123}, common.ChatID{Value: -1000000001124}
+	chats.settings[id.Value] = chat.Settings{ChatID: id, Title: "A & B", Active: true}
+	chats.settings[removed.Value] = chat.Settings{ChatID: removed, Title: "Other", Active: true}
+	roles := membershipByGroup{id: chat.RoleMember, removed: chat.RoleLeft}
+	h.Authorization = chat.NewAuthorizationService(chats, roles)
+	reader := &playerDayFake{groups: []common.ChatID{removed, id}}
+	h.Scoring = reader
+	topic := int64(12)
+	for i := range 4 {
+		reader.data.Open = append(reader.data.Open, scoring.PendingPoll{ChatID: id, TopicID: &topic, MessageID: int64(15 + i), First: "Alpha", Second: "Beta", ClosesAt: now.Add(time.Hour)})
+	}
+	reader.data.Waiting = []scoring.ActivePrediction{{ChatID: id, FirstTeamName: "Waiting", PredictedScore: competition.MatchScore{First: 2}}}
+	reader.data.Standing = scoring.UserStanding{Rank: 2, Points: 19, Predictions: 10, CorrectPredictions: 5}
+	reader.data.Results = []scoring.DayResult{{First: "Closed", Second: "Result", Points: 3, Same: 2, Total: 4}}
+	view, err := h.playerView(t.Context(), user, common.ChatID{}, 0, false)
+	if err != nil || view == nil || view.group.ChatID != id || reader.reads != 1 {
+		t.Fatal("did not skip departed chat")
+	}
+	text, rows := h.playerContent(view, common.LocaleEN, true)
+	if strings.Contains(text, "Other") || !strings.Contains(text, "A &amp; B") || !strings.Contains(text, "2 of 4") || strings.Index(text, "Waiting") > strings.Index(text, "Closed") {
+		t.Fatal("invalid day grouping or comparison")
+	}
+	raw, _ := json.Marshal(rows)
+	if strings.Count(string(raw), "/12/") != 3 || !strings.Contains(string(raw), "More polls") || strings.Contains(string(raw), "/12/18") {
+		t.Fatal("wrong number or topic of direct links")
+	}
+	view.Open = nil
+	text, rows = h.playerContent(view, common.LocaleEN, true)
+	raw, _ = json.Marshal(rows)
+	if strings.Contains(string(raw), "t.me/") || strings.Contains(text, "Unanswered") {
+		t.Fatal("voting prompt left after voting")
+	}
+	if err := h.playerCallback(t.Context(), target, user, common.LocaleEN, playerCallback(id, 1)); err != nil || reader.reads != 3 {
+		t.Fatal("did not recover from stale pagination")
+	}
+	if err := h.openPlayerDay(t.Context(), sendTarget(id, nil), user, common.LocaleEN, id, 0, false); !errors.Is(err, chat.ErrAccessDenied) {
+		t.Fatal("rendered private data in group")
+	}
+	outage := errors.New("temporarily unavailable")
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{err: outage})
+	if _, err := h.playerView(t.Context(), user, common.ChatID{}, 0, false); !errors.Is(err, outage) || reader.reads != 3 {
+		t.Fatal("outage treated as absence")
+	}
+	h.Authorization = chat.NewAuthorizationService(chats, roles)
+	roles[id] = chat.RoleKicked
+	if err := h.playerCallback(t.Context(), target, user, common.LocaleEN, playerCallback(id, 0)); err != nil || reader.reads != 3 {
+		t.Fatal("kept reading after departure")
+	}
+	body, _ := json.Marshal((*calls)[len(*calls)-1])
+	if strings.Contains(string(body), "Alpha") || strings.Contains(string(body), "Waiting") {
+		t.Fatal("departed group details visible")
+	}
+}
+
+func TestPlayerDayInitialAccessAndWrongScopes(t *testing.T) {
+	server, _ := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	actor := common.UserID{Value: 2}
+	for _, data := range []string{"pstats:day:invalid", "pstats:day:4:0", "pstats:day:-1:-4", "pstats:day:-1:32000"} {
+		if err := h.playerCallback(t.Context(), sendTarget(common.ChatID(actor), nil), actor, common.LocaleEN, data); err == nil {
+			t.Fatal("invalid player callback")
+		}
+	}
+}
