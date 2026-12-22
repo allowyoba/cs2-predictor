@@ -31,6 +31,7 @@ run unattended for months.
 - **Notifications have individual switches** — chat membership alerts default to on; other notices are opt-in — nudges, recaps, digests and other alerts stay silent until
   asked for. Direct replies to something you just did (a poll result, an unsubscribe confirmation) are not
   switchable — a reply nobody receives is a broken command, not a quiet one.
+- Reminders, match results, tournament notices and operator alerts get a two-minute head start in the delivery queue. Older background messages catch up, and ready messages for the same recipient keep their order.
 - **Personal stats**: current streak, best streak ever, form over the last 10 predictions, per-team accuracy, and a
   30-day trend comparison.
 - **Monthly/yearly digests** are due at 20:00 local time on the first day of the next month. January 1 includes one year-end wrap

@@ -64,9 +64,13 @@ const outboxRecipientReadySQL = `(event_type NOT LIKE 'telegram.%' OR NOT EXISTS
 type pendingOutboxEntry struct {
 	message     common.OutboxMessage
 	destination string
+	priority    time.Time
 }
 
 func (o *Outbox) Pending(ctx context.Context, limit int) ([]common.OutboxMessage, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
 	if err := o.discardUnavailableDestinations(ctx); err != nil {
 		return nil, err
 	}
@@ -87,32 +91,98 @@ func (o *Outbox) Pending(ctx context.Context, limit int) ([]common.OutboxMessage
 	return messages, nil
 }
 
+const urgentOutboxSQL = `event_type IN ('telegram.poll-reminder','telegram.match-result','telegram.event-eve','telegram.admin-alert')`
+const pendingOutboxSQL = `published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()`
+const pendingColumnsSQL = `id, aggregate_id, event_type, payload::text, occurred_at, attempts, ` + outboxDestination + ` AS dest`
+const readyOutboxSQL = ` FROM outbox_event WHERE ` + pendingOutboxSQL + ` AND ` + outboxRecipientReadySQL
+const selectOutboxSQL = `SELECT ` + pendingColumnsSQL + `, CASE WHEN ` + urgentOutboxSQL + ` THEN occurred_at END` + readyOutboxSQL
+
+const priorityLead = 2 * time.Minute
+
 func (o *Outbox) pendingEntries(ctx context.Context, limit int, excluded *string) ([]pendingOutboxEntry, error) {
-	query := `SELECT id, aggregate_id, event_type, payload::text, occurred_at, attempts, ` + outboxDestination + `
-		FROM outbox_event
-		WHERE published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()
-		  AND ` + outboxRecipientReadySQL
+	query := selectOutboxSQL
 	args := []any{common.OutboxMaxAttempts, limit}
 	if excluded != nil {
-		query += ` AND (` + outboxDestination + ` < $3 OR ` + outboxDestination + ` > $3)`
+		query += ` AND ` + outboxDestination + ` <> $3`
 		args = append(args, *excluded)
 	}
-	rows, err := executor(ctx, o.pool).Query(ctx, query+` ORDER BY occurred_at,id LIMIT $2`, args...)
+	batch, err := o.readPending(ctx, query+` ORDER BY occurred_at,id LIMIT $2`, args...)
+	if err != nil {
+		return nil, err
+	}
+	if len(batch) == limit {
+		extra, err := o.priorityCandidates(ctx, limit, excluded, batch[limit-1].message)
+		if err != nil {
+			return nil, err
+		}
+		batch = append(batch, extra...)
+	}
+	prioritizePending(batch)
+	return batch[:min(limit, len(batch))], nil
+}
+
+// Only scan ahead for urgent recipients when a full FIFO batch would hide them.
+// Select their oldest ready message so a later alert cannot overtake its predecessor.
+func (o *Outbox) priorityCandidates(ctx context.Context, limit int, excluded *string, after common.OutboxMessage) ([]pendingOutboxEntry, error) {
+	const later = ` AND (occurred_at,id)>($3,$4) AND occurred_at<$5`
+	const candidates = `WITH urgent_dest AS MATERIALIZED (
+  SELECT ` + outboxDestination + ` AS dest, occurred_at FROM outbox_event WHERE ` + pendingOutboxSQL + `
+  AND ` + outboxRecipientReadySQL + ` AND ` + urgentOutboxSQL + later + `
+  AND ($6::text IS NULL OR ` + outboxDestination + ` <> $6)
+  ORDER BY occurred_at,id LIMIT $2
+ )
+ SELECT first.*, u.urgent_at
+ FROM (SELECT dest,min(occurred_at) AS urgent_at FROM urgent_dest GROUP BY dest) u
+ CROSS JOIN LATERAL (
+ SELECT ` + pendingColumnsSQL + readyOutboxSQL + later + ` AND ` + outboxDestination + `=u.dest
+ ORDER BY occurred_at,id LIMIT 1
+ ) first ORDER BY first.occurred_at,first.id`
+	return o.readPending(ctx, candidates, common.OutboxMaxAttempts, limit, after.OccurredAt, after.ID, after.OccurredAt.Add(priorityLead), excluded)
+}
+
+func (o *Outbox) readPending(ctx context.Context, query string, args ...any) ([]pendingOutboxEntry, error) {
+	rows, err := executor(ctx, o.pool).Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	var entries []pendingOutboxEntry
 	for rows.Next() {
 		var entry pendingOutboxEntry
 		m := &entry.message
-		if err := rows.Scan(&m.ID, &m.AggregateID, &m.Type, &m.Payload, &m.OccurredAt, &m.Attempts, &entry.destination); err != nil {
+		var urgentAt *time.Time
+		if err := rows.Scan(&m.ID, &m.AggregateID, &m.Type, &m.Payload, &m.OccurredAt, &m.Attempts, &entry.destination, &urgentAt); err != nil {
 			return nil, err
+		}
+		entry.priority = m.OccurredAt
+		if urgentAt != nil && urgentAt.Add(-priorityLead).Before(entry.priority) {
+			entry.priority = urgentAt.Add(-priorityLead)
 		}
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
+}
+
+func prioritizePending(entries []pendingOutboxEntry) {
+	// Propagate deadlines backwards only within the same destination.
+	earliest := make(map[string]time.Time)
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := &entries[i]
+		if at, ok := earliest[entry.destination]; ok && at.Before(entry.priority) {
+			entry.priority = at
+		}
+		earliest[entry.destination] = entry.priority
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if !a.priority.Equal(b.priority) {
+			return a.priority.Before(b.priority)
+		}
+		if !a.message.OccurredAt.Equal(b.message.OccurredAt) {
+			return a.message.OccurredAt.Before(b.message.OccurredAt)
+		}
+		return bytes.Compare(a.message.ID[:], b.message.ID[:]) < 0
+	})
 }
 
 func (o *Outbox) rebalancePending(ctx context.Context, batch []pendingOutboxEntry, limit int) ([]pendingOutboxEntry, error) {
@@ -144,13 +214,7 @@ func (o *Outbox) reserveOtherDestinations(ctx context.Context, batch []pendingOu
 			merged = append(merged, entry)
 		}
 	}
-	sort.Slice(merged, func(i, j int) bool {
-		a, b := merged[i].message, merged[j].message
-		if !a.OccurredAt.Equal(b.OccurredAt) {
-			return a.OccurredAt.Before(b.OccurredAt)
-		}
-		return bytes.Compare(a.ID[:], b.ID[:]) < 0
-	})
+	prioritizePending(merged)
 	return merged, nil
 }
 
