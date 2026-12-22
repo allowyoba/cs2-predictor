@@ -155,3 +155,17 @@ func TestMapEvent_AppendsYearWhenNotAlreadyInName(t *testing.T) {
 }
 
 func timePtr(t time.Time) *time.Time { return &t }
+
+func TestMapMatchSeparatesPlayoffRoundFromStage(t *testing.T) {
+	dto := matchDTO{ID: 1, Name: strPtr("Lower bracket semifinal 2: A vs B"), Serie: namedDTO{ID: 2}, Tournament: &namedDTO{ID: 3, Name: "Playoffs"}}
+	for _, game := range []competition.GameCode{competition.GameCS2, competition.GameDota2} {
+		m := mapMatch(dto, game)
+		if m.Stage == nil || *m.Stage != "Playoffs" || m.Round.Code != "lower_semifinal" || m.Round.Slot != 2 {
+			t.Fatal("playoff round missing")
+		}
+	}
+	dto.Tournament.Name = "Group stage"
+	if m := mapMatch(dto, competition.GameCS2); m.Round.Code != "" {
+		t.Fatal("group title treated as playoff")
+	}
+}

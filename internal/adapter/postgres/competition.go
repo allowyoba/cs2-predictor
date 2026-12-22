@@ -503,7 +503,7 @@ const matchSelect = `
 	                                            'main', ms.main, 'official', ms.official)
 	                         ORDER BY ms.official DESC, ms.main DESC, ms.url)
 	          FROM match_stream ms WHERE ms.match_id = m.id) AS streams,
-	       es.name, es.external_id,
+	       es.name, es.external_id,m.playoff_round,m.playoff_slot,
 	       t1.id, t1.name, t1.external_id, t1.location, t1.logo_url, t1.hltv_logo_url, t1.hltv_location,
 	       t2.id, t2.name, t2.external_id, t2.location, t2.logo_url, t2.hltv_logo_url, t2.hltv_location
 	  FROM esport_match m
@@ -526,7 +526,7 @@ func scanMatch(row interface {
 
 	if err := row.Scan(&m.ID.Value, &m.EventID.Value, &m.ExternalID, &m.Status, &m.Format.Kind, &m.Format.Size,
 		&m.ScheduledAt, &m.ActualStartedAt, &m.FinishedAt, &firstScore, &secondScore, &m.PollScheduleObservedAt, &mapsRaw, &streamsRaw,
-		&stageName, &stageExternalID,
+		&stageName, &stageExternalID, &m.Round.Code, &m.Round.Slot,
 		&t1ID, &t1Name, &t1ExternalID, &t1Location, &t1Logo, &t1HLTVLogo, &t1HLTVLocation,
 		&t2ID, &t2Name, &t2ExternalID, &t2Location, &t2Logo, &t2HLTVLogo, &t2HLTVLocation); err != nil {
 		return nil, err
@@ -763,6 +763,9 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 
 		var stageUUID *[16]byte
 		if m.Stage != nil {
+			if m.Round.Code == "" {
+				m.Round = competition.ParsePlayoffRound(*m.Stage, "")
+			}
 			key := *m.Stage
 			if m.StageExternalID != nil {
 				key = *m.StageExternalID
@@ -790,9 +793,10 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 		}
 		saved, err := ex.Exec(ctx,
 			`INSERT INTO esport_match(id, event_id, stage_id, provider_id, external_id, status, series_kind, series_size,
-			    scheduled_at, actual_started_at, finished_at, first_score, second_score, version, created_at, updated_at, result_observed_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,now(),now(),CASE WHEN $6::varchar='FINISHED' AND $12::integer IS NOT NULL THEN now() END)
+			    scheduled_at, actual_started_at, finished_at, first_score, second_score, version, created_at, updated_at, result_observed_at,playoff_round,playoff_slot)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,now(),now(),CASE WHEN $6::varchar='FINISHED' AND $12::integer IS NOT NULL THEN now() END,$14,$15)
 			 ON CONFLICT (id) DO UPDATE SET event_id=excluded.event_id, stage_id=excluded.stage_id,
+      playoff_round=excluded.playoff_round, playoff_slot=excluded.playoff_slot,
 			   provider_id=excluded.provider_id, external_id=excluded.external_id, status=excluded.status,
 			   series_kind=excluded.series_kind, series_size=excluded.series_size, scheduled_at=excluded.scheduled_at,
 			   actual_started_at=excluded.actual_started_at,
@@ -804,14 +808,14 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 			       IS DISTINCT FROM (excluded.status,excluded.first_score,excluded.second_score,excluded.series_kind,excluded.series_size) THEN now()
 			     ELSE esport_match.result_observed_at END,
 			   version=esport_match.version+1, updated_at=now()
- WHERE (esport_match.event_id,esport_match.stage_id,esport_match.provider_id,esport_match.external_id,
+ WHERE (esport_match.event_id,esport_match.stage_id,esport_match.provider_id,esport_match.external_id,esport_match.playoff_round,esport_match.playoff_slot,
         esport_match.status,esport_match.series_kind,esport_match.series_size,esport_match.scheduled_at,
         esport_match.actual_started_at,esport_match.finished_at,esport_match.first_score,esport_match.second_score) IS DISTINCT FROM
-       (excluded.event_id,excluded.stage_id,excluded.provider_id,excluded.external_id,
+       (excluded.event_id,excluded.stage_id,excluded.provider_id,excluded.external_id,excluded.playoff_round,excluded.playoff_slot,
         excluded.status,excluded.series_kind,excluded.series_size,excluded.scheduled_at,
         excluded.actual_started_at,CASE WHEN excluded.status='FINISHED' THEN COALESCE(excluded.finished_at,esport_match.finished_at) END,excluded.first_score,excluded.second_score)`,
 			m.ID.Value, m.EventID.Value, stageUUID, providerID, m.ExternalID, m.Status, m.Format.Kind, m.Format.Size,
-			m.ScheduledAt, m.ActualStartedAt, m.FinishedAt, firstScore, secondScore)
+			m.ScheduledAt, m.ActualStartedAt, m.FinishedAt, firstScore, secondScore, m.Round.Code, m.Round.Slot)
 		if err != nil {
 			return err
 		}

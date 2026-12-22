@@ -262,9 +262,15 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 	}
 	format, _ := competition.NewSeriesFormat(kind, n)
 
+	var round competition.PlayoffRound
 	var stage, stageExternalID *string
 	if dto.Tournament != nil {
 		s := dto.Tournament.Name
+		name := ""
+		if dto.Name != nil {
+			name = *dto.Name
+		}
+		round = competition.ParsePlayoffRound(s, name)
 		stage = &s
 		id := strconv.FormatInt(dto.Tournament.ID, 10)
 		stageExternalID = &id
@@ -281,6 +287,7 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 		FirstTeam:       first,
 		SecondTeam:      second,
 		Stage:           stage,
+		Round:           round,
 		ScheduledAt:     scheduledAt,
 		ActualStartedAt: actualStartedAt,
 		FinishedAt:      finishedAt,
