@@ -260,6 +260,14 @@ capacity is low. A full pass still checks all subscribed tournaments every 30 mi
 including completed events. Setting `SYNC_MATCHES_COLD_INTERVAL_MS=0` keeps one
 full pass per configured match interval.
 
+## Player activity
+
+Root operators can open **Administration → System tools → Player activity** in a private chat.
+The report shows players, first predictions, volume, settlement coverage, notification
+changes and day 1/7/30 returns. It refreshes every 15 minutes. A reminder still opens the
+original poll directly and includes a separate **My day** button. Direct URL clicks are
+invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-activity).
+
 ## Finding an open prediction
 
 - **Group:** open `/menu → Matches` and choose a game if prompted. Up to three buttons

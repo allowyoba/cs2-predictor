@@ -59,6 +59,7 @@ func withObservability(route string, next http.Handler, metrics *app.Metrics, lo
 				}
 			}
 			metrics.HTTPRequests.WithLabelValues(route, method, strconv.Itoa(rec.status)).Inc()
+			recordScreenRequest(metrics, route, method, rec.status)
 			metrics.HTTPDuration.WithLabelValues(route, method).Observe(time.Since(start).Seconds())
 		}()
 		next.ServeHTTP(rec, r)
@@ -90,4 +91,28 @@ func withRateLimit(next http.Handler, cfg app.WebhookRateLimitConfig) http.Handl
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+var miniAppReadSections = map[string]string{
+	"miniapp_election": "election", "miniapp_awards": "awards",
+	"miniapp_dashboard": "dashboard", "miniapp_active": "active", "miniapp_schedule": "schedule", "miniapp_playoffs": "playoffs",
+	"miniapp_chats": "chats", "miniapp_history": "history", "miniapp_results": "results", "miniapp_segments": "segments",
+	"miniapp_settings": "settings", "miniapp_chat_settings": "settings", "miniapp_admin": "admin",
+}
+
+func recordScreenRequest(m *app.Metrics, route, method string, status int) {
+	section, ok := miniAppReadSections[route]
+	if method != "GET" || !ok {
+		return
+	}
+	result := "ok"
+	switch {
+	case status == http.StatusForbidden || status == http.StatusUnauthorized:
+		result = "denied"
+	case status == http.StatusBadRequest || status == http.StatusNotFound:
+		result = "invalid"
+	case status >= 400:
+		result = "error"
+	}
+	m.RecordNavigation("miniapp", section, result)
 }

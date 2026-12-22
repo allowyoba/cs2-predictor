@@ -296,7 +296,9 @@ func run() error {
 	electionRepo := pg.NewElectionRepository(pool)
 	electionGateway := &telegram.ElectionGateway{Cards: cards, Widgets: widgets, Client: telegramClient, Chats: chats, Texts: texts}
 	elections := &app.ElectionService{Chats: chats, Active: chats, Scoring: scoringRepo, Store: electionRepo, Switches: chats, Gateway: electionGateway, Clock: clock, Lock: clusterLock, Outbox: outbox, RunTx: runTx, Log: log}
+	activity := pg.NewActivitySampler(registry, pool, clock)
 	updateHandler := &telegram.UpdateHandler{
+		Activity:  activity,
 		Schedules: mediaFiles, ScheduleLock: clusterLock,
 		Cards:              cards,
 		Widgets:            widgets,
@@ -488,6 +490,7 @@ func run() error {
 
 	stateSampler := pg.NewStateSampler(registry, pool)
 	runBackground("database-state", time.Minute, stateSampler.Sample)
+	runBackground("player-activity", 15*time.Minute, activity.Sample)
 	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
 	if cfg.SchedulingEnabled {
 		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
