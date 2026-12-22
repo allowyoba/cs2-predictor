@@ -468,6 +468,10 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 	if err := catalog.QueueMatchSettlement(ctx, matches[0].ID, true); err != nil {
 		t.Fatal(err)
 	}
+	quality, err = stats.AIQuality(ctx, user, scoring.AllTime())
+	if err != nil || len(quality.Groups) != 1 || quality.Groups[0].Predictions != 1 || quality.Groups[0].ScoredPolls != 1 {
+		t.Fatal("quality included pending recount")
+	}
 	waiting, err := stats.AIComparisons(ctx, chatID, scoring.AllTime())
 	if err != nil || waiting.Summary.Predictions != 2 || waiting.Users[user] == nil || waiting.Users[user].Common != 1 {
 		t.Fatalf("AI comparison included unresolved human awards: %+v, %v", waiting, err)
@@ -525,6 +529,10 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 	c, err = stats.AIComparisons(ctx, chatID, scoring.ForEvent(event.ID))
 	if err != nil || c.Users[user].Delta != 1 {
 		t.Fatalf("correction %+v %v", c.Users[user], err)
+	}
+	quality, err = stats.AIQuality(ctx, user, scoring.AllTime().ForChat(&chatID))
+	if err != nil || len(quality.Groups) != 1 || quality.Groups[0].Points != mode.ExactAward(format) || quality.Groups[0].Predictions != 2 || quality.Groups[0].ScoredPolls != 2 || quality.Groups[0].Exact != 1 {
+		t.Fatalf("corrected AI points did not follow frozen %s rules", mode)
 	}
 	matches[1].Status = competition.MatchCancelled
 	if _, err := catalog.SaveMatch(ctx, matches[1]); err != nil {
