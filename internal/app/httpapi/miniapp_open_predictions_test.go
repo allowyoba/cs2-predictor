@@ -1,0 +1,53 @@
+package httpapi
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/platform/common"
+)
+
+type pendingReader struct {
+	stubActive
+	group common.ChatID
+	until time.Time
+	reads int
+}
+
+func (p *pendingReader) OpenPredictionGroups(context.Context, common.UserID, competition.GameCode, *common.ChatID, time.Time) ([]common.ChatID, error) {
+	return []common.ChatID{p.group}, nil
+}
+func (p *pendingReader) OpenPredictions(_ context.Context, _ common.UserID, _ competition.GameCode, groups []common.ChatID, now time.Time) ([]scoring.OpenPrediction, error) {
+	p.reads++
+	topic := int64(17)
+	open := scoring.OpenPrediction{PendingPoll: scoring.PendingPoll{ChatID: groups[0], ClosesAt: p.until, MessageID: 42, TopicID: &topic}, Game: competition.GameCS2, Format: competition.SeriesFormat{Kind: competition.FixedMaps, Size: 2}}
+	other, wrong, closed := open, open, open
+	other.ChatID = common.ChatID{Value: -111}
+	wrong.Game = competition.GameDota2
+	closed.ClosesAt = now
+	return []scoring.OpenPrediction{open, other, wrong, closed}, nil
+}
+func TestOpenPredictionsRequireLiveScopeAndDeadline(t *testing.T) {
+	id := common.ChatID{Value: -1000000000883}
+	now := time.Now()
+	reader := &pendingReader{group: id, until: now.Add(time.Hour)}
+	reader.active = []scoring.ActivePrediction{{ChatID: id, Game: competition.GameCS2}}
+	authz := &testScheduleMembership{allowed: true}
+	for i, granted := range []bool{true, false} {
+		authz.allowed = granted
+		rows, pending, err := activeView(t.Context(), reader, common.UserID{Value: 42}, scope{Game: competition.GameCS2}, authz, common.FixedClock(now))
+		if err != nil || authz.calls != i+1 || reader.reads != 1 {
+			t.Fatal("repeated membership check or unauthorized lookup")
+		}
+		if granted {
+			if len(rows) != 1 || len(pending) != 1 || pending[0].Series != "BO2" || pending[0].PollURL != "https://t.me/c/883/17/42" {
+				t.Fatal("missing link or stale selection")
+			}
+		} else if len(rows)+len(pending) != 0 {
+			t.Fatal("departed group exposed")
+		}
+	}
+}

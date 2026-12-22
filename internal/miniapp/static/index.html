@@ -52,8 +52,16 @@
       -->
       <section class="screen is-active" data-screen="dashboard" aria-labelledby="dashboard-title">
         <div class="section-heading hero-heading">
-          <div><div class="eyebrow" data-i18n="ui.current_form">АНАЛИТИКА ПРОГНОЗОВ</div><h1 id="dashboard-title" data-i18n="ui.analyst_form">Ваш прогресс</h1></div>
+          <div><div class="eyebrow" data-i18n="ui.current_form">АНАЛИТИКА ПРОГНОЗОВ</div><h1 id="dashboard-title" data-i18n="ui.analyst_form">Мой день</h1></div>
         </div>
+
+        <section id="openPolls" aria-labelledby="openPollTitle" hidden>
+          <div class="section-title-row">
+            <h2 id="openPollTitle" data-i18n="ui.polls_waiting">Без ответа</h2>
+            <span class="sample-chip" id="openPollCount"></span>
+          </div>
+          <div class="match-list" id="openPollList"></div>
+        </section>
 
         <article class="performance-card">
           <div class="performance-top">

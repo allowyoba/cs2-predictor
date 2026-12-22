@@ -492,6 +492,11 @@ tour; that one's the reference manual.
 
 ### Mini App API
 
+**My day** starts with the nearest unanswered poll in a group where you have
+participated and still belong. Expand the list to see more. Links lead directly to
+Telegram, including the original topic. The time shown uses the device time zone.
+The section disappears when there are no eligible polls.
+
 The overview loads the dashboard, active picks and recent results in parallel. On return it
 rechecks access, preserves unsaved fields and refreshes the current screen without resubmitting
 changes. Live picks and annual ballots require current chat membership. Your own past results

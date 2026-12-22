@@ -416,3 +416,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .quick-metrics article { padding: 12px 8px; }
 }
 .wide-link > span { flex-shrink: 0; }
+
+#openPolls { margin-bottom: 20px; }
+.unanswered-row { border-color: rgba(var(--accent-rgb), .42); }
+.unanswered-row .stream-link { background: var(--accent); color: var(--on-accent, var(--bg)); font-weight: 650; }
+.unanswered-row time { display: block; font-size: 13px; flex: 1 1 130px; }
+.more-polls summary { min-height: 44px; padding: 12px 0; color: var(--accent); cursor: pointer; font-weight: 550; }
+.rank-orbit { width: 88px; height: 88px; }
+.rank-orbit-inner strong { font-variant-numeric: tabular-nums; }
+.performance-top { flex-wrap: wrap; gap: 10px; }
+.metric-block { flex: 1 1 146px; }
+.metric-block p { overflow-wrap: anywhere; }

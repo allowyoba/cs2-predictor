@@ -54,6 +54,39 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 		}
 		return day
 	}
+	checkOpen := func(actor common.UserID, game competition.GameCode, expected bool) {
+		t.Helper()
+		candidates, err := repo.OpenPredictionGroups(ctx, actor, game, nil, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open, err := repo.OpenPredictions(ctx, actor, game, []common.ChatID{id}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if expected {
+			if len(candidates) != 1 || candidates[0] != id || len(open) != 1 || open[0].TopicID == nil || *open[0].TopicID != 17 || open[0].Format.Label() != "BO3" || open[0].Game != competition.GameCS2 {
+				t.Fatal("missing eligible pending prediction")
+			}
+		} else if len(candidates) != 0 || len(open) != 0 {
+			t.Fatal("unexpected pending prediction")
+		}
+	}
+	checkOpen(user, competition.GameCS2, true)
+	checkOpen(user, competition.GameDota2, false)
+	checkOpen(common.UserID{Value: 103}, "", false)
+	checkOpen(common.UserID{Value: 104}, "", false)
+	other := common.ChatID{Value: -884}
+	if groups, err := repo.OpenPredictionGroups(ctx, user, "", &other, now); err != nil || len(groups) > 0 {
+		t.Fatal("foreign scope")
+	}
+	run(`UPDATE match_poll p SET first_team_id=b.team_id,second_team_id=a.team_id FROM match_team a
+ JOIN match_team b ON b.match_id=a.match_id AND b.position=2 WHERE p.id=$1 AND p.match_id=a.match_id AND a.position=1`, poll.Value)
+	open, err := repo.OpenPredictions(ctx, user, "", groups, now)
+	if err != nil || len(open) != 1 || open[0].First != "B" || open[0].Second != "A" {
+		t.Fatal("poll order not preserved")
+	}
+	run("UPDATE match_poll SET first_team_id=NULL,second_team_id=NULL WHERE id=$1", poll.Value)
 	d := read(user)
 	if len(d.Open) != 1 || len(d.Waiting) != 0 || d.SettledToday != 0 || d.Standing.Rank != 2 {
 		t.Fatal("unanswered or historical rank")
@@ -62,6 +95,7 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 		t.Fatal("queued early vote asked twice")
 	}
 	run("UPDATE esport_match SET scheduled_at=$1 WHERE id=(SELECT match_id FROM match_poll WHERE id=$2)", deadline.Add(time.Hour), poll.Value)
+	checkOpen(user, "", false)
 	if len(read(user).Open) != 0 {
 		t.Fatal("obsolete deadline remained visible")
 	}
@@ -69,6 +103,7 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 	if err := pg.NewPredictionRepository(pool).SaveVote(ctx, prediction.Vote{UserID: user, DisplayName: "Player", PollID: poll, OptionIndex: 0, VotedAt: now}); err != nil {
 		t.Fatal(err)
 	}
+	checkOpen(user, "", false)
 	d = read(user)
 	if len(d.Open) != 0 || len(d.Waiting) != 1 || len(d.Results) != 0 {
 		t.Fatal("accepted vote should wait privately")
