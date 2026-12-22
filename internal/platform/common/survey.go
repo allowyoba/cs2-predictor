@@ -14,6 +14,7 @@ type SurveyClosure struct {
 
 // SurveyReport contains the aggregate result and links within one managed group.
 type SurveyReport struct {
+	OpenUpdateSeen  bool
 	ClosureIssue    string
 	Question        string
 	Options         []string

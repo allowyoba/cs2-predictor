@@ -13,9 +13,36 @@ import (
 )
 
 type settingsSurveyStore interface {
+	RecordOpenSurvey(context.Context, string) error
 	RecordIncompleteSurvey(context.Context, string) error
 	TrackSettingsSurvey(context.Context, string, common.ChatID, []byte) error
 	CompleteSettingsSurvey(context.Context, common.SurveyClosure) (bool, error)
+}
+
+func (h *UpdateHandler) observeAnonymousPoll(ctx context.Context, p ElectionPoll) error {
+	survey, ok := h.Outbox.(settingsSurveyStore)
+	if !p.IsClosed {
+		if ok {
+			return survey.RecordOpenSurvey(ctx, p.ID)
+		}
+		return nil
+	}
+	if ok {
+		if result, valid := p.surveyClosure(); valid {
+			applied, err := survey.CompleteSettingsSurvey(ctx, result)
+			if err != nil {
+				return err
+			}
+			if applied {
+				loggerFrom(ctx, h.Log).Info("settings survey result queued")
+				return nil
+			}
+		} else if err := survey.RecordIncompleteSurvey(ctx, p.ID); err != nil {
+			return err
+		}
+	}
+	_, err := h.closeAnnualPoll(ctx, p, nil)
+	return err
 }
 
 type SettingsSurveyPublisher struct {
@@ -30,14 +57,14 @@ type SettingsSurveyPublisher struct {
 
 type surveyResult struct {
 	SetupKey    string   `json:"setupKey,omitempty"`
-	Multiple    bool     `json:"multiple,omitempty"`
+	Multiple    bool     `json:"multiple"`
 	ChatID      int64    `json:"chatId"`
 	MessageID   int64    `json:"messageId,omitempty"`
 	CloseDate   int64    `json:"closeDate,omitempty"`
 	Topic       *int64   `json:"topic"`
 	Question    string   `json:"question"`
 	Options     []string `json:"options"`
-	Counts      []int    `json:"counts"`
+	Counts      []int    `json:"counts,omitempty"`
 	TotalVoters *int     `json:"totalVoters,omitempty"`
 }
 

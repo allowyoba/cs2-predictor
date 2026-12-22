@@ -206,10 +206,15 @@ WHERE completed_at IS NULL;
    A queued question has no tracked poll until publication succeeds and the bot stores
    the Telegram response. Check the target topic and actual chat before retrying.
 2. **Poll closed, results missing in the database.** Check receipt of the closed
-   Telegram `poll` update, its poll ID and the number of options. The handler requires
-   the original option order and consistent counts. For an open record, a
+   Telegram `poll` update, its poll ID and the number of options. A stored
+   `openUpdateAt` confirms that the bot saw an update while the anonymous poll
+   was open. Only the first observation time is kept. No open totals or voter
+   identities are recorded. An absent marker does not establish a delivery failure.
+   The handler checks option order, totals and the selection mode for polls
+   that recorded it at publication. For an open record, a
    `closureIssue` of `totals` indicates missing or inconsistent voter counts.
-   A value of `options` indicates different labels or order. The bot stores
+   A value of `options` indicates different labels or order. A value of `mode`
+   indicates an unexpected single- or multiple-choice setting. The bot stores
    the category and `rejectedAt` without copying the unverified votes. A later
    valid closure takes precedence. The rejection stays in the database for
    diagnostics. No marker means that no such rejection was recorded. An admin can reply

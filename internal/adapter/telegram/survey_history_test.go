@@ -112,6 +112,9 @@ func TestSurveyHistoryWaitsForFinalCounts(t *testing.T) {
 		want   string
 	}{
 		{common.SurveyReport{}, "unknown"},
+		{common.SurveyReport{ClosureIssue: "mode"}, "number of choices"},
+		{common.SurveyReport{OpenUpdateSeen: true, CloseDate: now.Add(-6 * time.Minute).Unix()}, "update during voting"},
+		{common.SurveyReport{OpenUpdateSeen: true, CloseDate: now.Add(time.Hour).Unix()}, "Voting closes"},
 		{common.SurveyReport{ClosureIssue: "totals"}, "incomplete or inconsistent totals"},
 		{common.SurveyReport{ClosureIssue: "options"}, "options or their order"},
 		{common.SurveyReport{CloseDate: now.Unix()}, "Waiting for results"},

@@ -9,7 +9,7 @@ import (
 )
 
 func (p ElectionPoll) surveyClosure() (common.SurveyClosure, bool) {
-	if !p.IsClosed || p.ID == "" || len(p.Options) == 0 || p.TotalVoterCount == nil || *p.TotalVoterCount < 0 {
+	if (p.Anonymous != nil && !*p.Anonymous) || !p.IsClosed || p.ID == "" || len(p.Options) == 0 || p.TotalVoterCount == nil || *p.TotalVoterCount < 0 {
 		return common.SurveyClosure{}, false
 	}
 	result := common.SurveyClosure{PollID: p.ID, TotalVoters: p.TotalVoterCount, Multiple: p.Multiple}
