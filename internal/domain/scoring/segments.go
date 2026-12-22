@@ -193,7 +193,7 @@ func TagMistake(fact PredictionFact, seen int) []MistakeTag {
 	if fact.EventTier == "s" || fact.EventTier == "a" {
 		tags = append(tags, MistakeTopTier)
 	}
-	if seen < MistakeMinSeen {
+	if !fact.PredictedDraw && seen < MistakeMinSeen {
 		tags = append(tags, MistakeUnfamiliar)
 	}
 	return tags
