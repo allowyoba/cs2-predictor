@@ -12,9 +12,12 @@ var _ scoring.LeagueReader = (*ScoringRepository)(nil)
 
 // Actual scores use the original poll order. A result without a closed,
 // published poll and its settlement never counts as a missed opportunity.
-const settledGroupPolls = `
+const settledGroupPolls = settledPolls + " AND p.chat_id=$1"
+
+const settledPolls = `
  SELECT p.id,p.chat_id,m.id AS match_id,g.code AS game,
  LEAST(p.closes_at,m.actual_started_at) AS deadline,
+ COALESCE(m.actual_started_at,m.scheduled_at,p.closes_at) AS played,c.exact_tiebreak,
  CASE WHEN p.first_team_id=mt2.team_id THEN m.second_score ELSE m.first_score END AS first_score,
  CASE WHEN p.first_team_id=mt2.team_id THEN m.first_score ELSE m.second_score END AS second_score
  FROM match_poll p
@@ -24,7 +27,7 @@ const settledGroupPolls = `
  JOIN tournament_event e ON e.id=m.event_id JOIN game g ON g.id=e.game_id
  JOIN match_team mt1 ON mt1.match_id=m.id AND mt1.position=1
  JOIN match_team mt2 ON mt2.match_id=m.id AND mt2.position=2
- WHERE p.chat_id=$1 AND p.status='CLOSED' AND p.telegram_poll_id IS NOT NULL
+ WHERE p.status='CLOSED' AND p.telegram_poll_id IS NOT NULL
  AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
  AND ms.settled_at<=$2 AND LEAST(p.closes_at,m.actual_started_at)<=$2 AND ` + matchingPollSides
 

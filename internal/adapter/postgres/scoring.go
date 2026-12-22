@@ -228,6 +228,9 @@ const leaderboardWinsQuery = `
 		  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
 		 WHERE p.chat_id = $1 AND m.status = 'FINISHED'`
 
+const leaderboardTiebreak = `COALESCE((SELECT exact_tiebreak FROM event_chat_completion WHERE chat_id=$1 AND event_id=$%d),
+	                (SELECT exact_tiebreak FROM telegram_chat WHERE id=$1), false)`
+
 const leaderboardWinsSelect = `
 	)
 	SELECT u.id, COALESCE(NULLIF(u.nickname, ''), u.display_name),
@@ -236,8 +239,7 @@ const leaderboardWinsSelect = `
 	       COUNT(scoped.poll_id) FILTER (WHERE scoped.kind IN ('EXACT_SCORE','OUTCOME')) AS correct_count,
 	       COUNT(DISTINCT scoped.poll_id) AS prediction_count,
 	       COUNT(DISTINCT scoped.event_id) AS tournament_count,
-	       COALESCE((SELECT exact_tiebreak FROM event_chat_completion WHERE chat_id=$1 AND event_id=$%d),
-	                (SELECT exact_tiebreak FROM telegram_chat WHERE id=$1), false)
+	       ` + leaderboardTiebreak + `
 	  FROM scoped
 	  JOIN telegram_user u ON u.id = scoped.user_id`
 
@@ -328,6 +330,8 @@ func (r *ScoringRepository) PointsProgression(ctx context.Context, chatID common
 	}
 	clause, extraArgs := periodClause(period, zone)
 	args := append([]any{chatID.Value}, extraArgs...)
+	args = append(args, period.EventID.Value)
+	tiebreak := fmt.Sprintf(leaderboardTiebreak, len(args))
 	args = append(args, scoring.ProgressionMaxRows)
 	limitPlaceholder := fmt.Sprintf("$%d", len(args))
 
@@ -339,7 +343,7 @@ func (r *ScoringRepository) PointsProgression(ctx context.Context, chatID common
 		SELECT * FROM (
 			SELECT v.user_id, COALESCE(NULLIF(u.nickname, ''), u.display_name) AS display_name,
 			       COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
-			       COALESCE(a.points, 0) AS points
+			       COALESCE(a.points, 0) AS points, COALESCE(a.kind='EXACT_SCORE', false), `+tiebreak+`
 			  FROM prediction_vote v
 			  JOIN match_poll p ON p.id = v.poll_id
 			  JOIN esport_match m ON m.id = p.match_id
@@ -359,7 +363,7 @@ func (r *ScoringRepository) PointsProgression(ctx context.Context, chatID common
 	for rows.Next() {
 		var p scoring.ProgressionPoint
 		var userVal int64
-		if err := rows.Scan(&userVal, &p.DisplayName, &p.PlayedAt, &p.Points); err != nil {
+		if err := rows.Scan(&userVal, &p.DisplayName, &p.PlayedAt, &p.Points, &p.Exact, &p.ExactTiebreak); err != nil {
 			return nil, err
 		}
 		p.UserID = common.UserID{Value: userVal}

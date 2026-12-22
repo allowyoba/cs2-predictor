@@ -37,6 +37,10 @@ type pagedMiniAppBets interface {
 	UserBetsPage(context.Context, common.UserID, *common.ChatID, competition.GameCode, string, int, *scoring.UserBetCursor) ([]scoring.UserBet, *scoring.UserBetCursor, error)
 }
 
+type dailyMiniAppBets interface {
+	UserBetsDayPage(context.Context, common.UserID, *common.ChatID, competition.GameCode, string, int, *scoring.UserBetCursor, time.Time) ([]scoring.UserBet, *scoring.UserBetCursor, error)
+}
+
 // historyEntryDTO is one row as the app renders it.
 type historyEntryDTO struct {
 	matchID   common.MatchID
@@ -101,8 +105,20 @@ func historyHandler(deps MiniAppDeps, history MiniAppHistory, authz MiniAppAutho
 }
 
 func readHistory(ctx context.Context, history MiniAppHistory, userID common.UserID, filter historyFilter) (historyDTO, error) {
-	if repo, ok := history.(pagedMiniAppBets); ok {
-		bets, next, err := repo.UserBetsPage(ctx, userID, filter.scope.ChatID, filter.scope.Game, filter.result, filter.limit, filter.after)
+	repo, paged := history.(pagedMiniAppBets)
+	if paged || !filter.day.IsZero() {
+		var bets []scoring.UserBet
+		var next *scoring.UserBetCursor
+		var err error
+		if !filter.day.IsZero() {
+			daily, ok := history.(dailyMiniAppBets)
+			if !ok {
+				return historyDTO{}, errors.New("daily history unavailable")
+			}
+			bets, next, err = daily.UserBetsDayPage(ctx, userID, filter.scope.ChatID, filter.scope.Game, filter.result, filter.limit, filter.after, filter.day)
+		} else {
+			bets, next, err = repo.UserBetsPage(ctx, userID, filter.scope.ChatID, filter.scope.Game, filter.result, filter.limit, filter.after)
+		}
 		if err != nil {
 			return historyDTO{}, err
 		}
@@ -153,6 +169,7 @@ type historyFilter struct {
 	result string
 	limit  int
 	after  *scoring.UserBetCursor
+	day    time.Time
 }
 
 func parseHistoryFilter(r *http.Request) (historyFilter, error) {
@@ -176,6 +193,12 @@ func parseHistoryFilter(r *http.Request) (historyFilter, error) {
 			return historyFilter{}, errInvalidLimit
 		}
 		filter.limit = min(parsed, miniappHistoryLimit)
+	}
+	if raw := r.URL.Query().Get("day"); raw != "" {
+		filter.day, err = time.Parse(time.DateOnly, raw)
+		if err != nil || filter.day.IsZero() {
+			return historyFilter{}, errors.New("invalid calendar date")
+		}
 	}
 	filter.after, err = parseHistoryCursor(r.URL.Query().Get("cursor"))
 	return filter, err
