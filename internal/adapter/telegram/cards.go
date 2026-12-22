@@ -75,8 +75,8 @@ func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matc
 		return nil, err != nil, err
 	}
 	// Long lists and their image fit in one rich message without trimming the text.
-	longCaption := ctx.Value(richKey{}) == nil && utf8.RuneCountInString(plainCardText(stringValue(payload["text"]))) > 1000
-	if longCaption {
+	length := utf8.RuneCountInString(plainCardText(stringValue(payload["text"])))
+	if ctx.Value(richKey{}) == nil && length > 1000 {
 		ctx = richContext(ctx, []any{richParagraph(stringValue(payload["text"]))})
 	}
 	motion := common.ChatNotificationEnabled(prefs, common.ChatWidgetMotion)
@@ -91,10 +91,27 @@ func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matc
 		return nil, false, nil
 	}
 	raw, handled, err := m.sendRendered(ctx, scene, media, payload)
-	if longCaption && richMethodUnavailable(err) {
-		return nil, false, nil
+	if richMethodUnavailable(err) && payload["message_id"] == nil && length > 0 && length <= 4096 {
+		return m.sendWithoutRich(ctx, scene, media, payload, length)
 	}
 	return raw, handled, err
+}
+
+func (m *CardManager) sendWithoutRich(ctx context.Context, scene matchcard.Scene, media matchcard.Media, payload map[string]any, length int) (json.RawMessage, bool, error) {
+	// The method was rejected before sending. Keep the original HTML and topic.
+	plain := context.WithValue(ctx, richKey{}, nil)
+	if length <= 1000 {
+		if raw, handled, err := m.sendRendered(plain, scene, media, payload); handled || err != nil {
+			return raw, handled, err
+		}
+	}
+	raw, err := m.Client.Call(withoutMediaPresentation(plain), "sendMessage", payload)
+	return raw, true, err
+}
+
+func withoutMediaPresentation(ctx context.Context) context.Context {
+	ctx = context.WithValue(ctx, cardIntentKey{}, (*cardIntent)(nil))
+	return context.WithValue(ctx, widgetIntentKey{}, (*widgetIntent)(nil))
 }
 
 func richMethodUnavailable(err error) bool {
@@ -147,9 +164,7 @@ func (m *CardManager) sendMedia(ctx context.Context, media matchcard.Media, capt
 		}
 	}
 	copyCardContext(fields, payload)
-	sendCtx := context.WithValue(callCtx, cardIntentKey{}, (*cardIntent)(nil))
-	sendCtx = context.WithValue(sendCtx, widgetIntentKey{}, (*widgetIntent)(nil))
-	raw, err := m.Client.Call(sendCtx, method, fields)
+	raw, err := m.Client.Call(withoutMediaPresentation(callCtx), method, fields)
 	if err != nil {
 		var api *APIError
 		if errors.As(err, &api) && mediaRefused(api) {
