@@ -84,6 +84,20 @@ groups:
           severity: warning
         annotations:
           summary: Initial result delivery p95 exceeds two minutes over the last day
+      - alert: PredictorResultDeliveryUnconfirmed
+        expr: bot_database_state{state="result_delivery_uncertain"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Check unconfirmed result deliveries before any retry
+      - alert: PredictorResultAcknowledgementDelayed
+        expr: bot_database_state{state="result_delivery_confirmed_pending"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Confirmed Telegram results remain in the queue after the acknowledgement sweep
       - alert: PredictorMissingSettlementJob
         expr: bot_database_state{state="settlement_missing_job"} > 0 and on(job, instance) bot_database_sampler_up == 1
         for: 3m

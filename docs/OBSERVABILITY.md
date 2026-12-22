@@ -52,6 +52,29 @@ Missing or future end times are excluded. Check `result_detection_samples_24h` b
 interpreting this value. This includes provider lag. The separate delivery metric starts
 when the score is recorded and ends at the Telegram receipt.
 
+## Result delivery
+
+The private root operator view and the database gauges use the same one-minute sample.
+A failed read or a sample older than three minutes hides the numbers in Telegram.
+A dash indicates no eligible latency samples. The on-time share only covers published,
+non-cancelled polls. Check missing polls separately. A delivery receipt records Telegram
+acceptance. It cannot establish that a participant opened a message.
+
+The `result_delivery_` states count active groups' closed polls with an outbox event.
+`ready` is due, `held` has a recipient hold, `retry` has a delayed attempt after a failure,
+and `deferred` is a scheduled wait with no failed attempts, including quiet hours.
+`uncertain` covers exhausted events without a receipt and retained events marked published
+in the last 24 hours without a receipt. Inspect the original topic before any manual replay.
+Discarded or superseded events are excluded.
+
+`confirmed_pending` tracks a receipt before the queue has recorded success. Every minute,
+the bot checks up to 32 receipts older than one minute. It matches the chat, original poll
+message and outbox event, then records success and schedules the idempotent unpin in one
+transaction. It never sends a result during this sweep. Check `result_acknowledgement`
+business metrics if the backlog persists. The group review list also shows unresolved teams,
+missing scores and archived matches without results. It requires fresh management access
+and contains no participant names or votes.
+
 ## Player activity
 
 The private system menu for root operators and the internal `bot_activity{window,measure}`

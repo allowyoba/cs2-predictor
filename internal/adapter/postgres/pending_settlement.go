@@ -73,7 +73,7 @@ func (r *PredictionRepository) QueueVoteRecount(ctx context.Context, id common.P
 
 // Reuse the published team binding, including verified provider aliases.
 const unsettledPublishedPolls = `
- SELECT p.match_id, CASE WHEN s.poll_id IS NULL THEN COALESCE(m.result_observed_at,m.finished_at,m.updated_at) ELSE now() END AS observed,
+ SELECT p.id AS poll_id,p.match_id, CASE WHEN s.poll_id IS NULL THEN COALESCE(m.result_observed_at,m.finished_at,m.updated_at) ELSE now() END AS observed,
         (` + pollMatchesResultTeams + `) AS teams_match,
         (m.first_score>=0 AND m.second_score>=0 AND (m.first_score>0 OR m.second_score>0)) IS TRUE AS scored
  FROM match_poll p

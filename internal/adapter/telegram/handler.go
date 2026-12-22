@@ -76,16 +76,19 @@ type UpdateHandler struct {
 	}
 	Donations *donation.Service
 	// Crests is optional; see CrestEmojis.
-	Crests        *CrestEmojis
-	Dedup         common.UpdateDeduplicator
-	Predictions   *prediction.Service
-	Chats         chat.Repository
-	Authorization *chat.AuthorizationService
-	Catalog       competition.Catalog
-	Subscriptions subscription.Repository
-	Odds          OddsStore
-	Scoring       scoring.Repository
-	Activity      interface {
+	Crests         *CrestEmojis
+	Dedup          common.UpdateDeduplicator
+	Predictions    *prediction.Service
+	Chats          chat.Repository
+	Authorization  *chat.AuthorizationService
+	Catalog        competition.Catalog
+	Subscriptions  subscription.Repository
+	Odds           OddsStore
+	Scoring        scoring.Repository
+	DeliveryHealth interface {
+		DeliveryHealth() (common.DeliveryHealth, bool)
+	}
+	Activity interface {
 		Activity() (scoring.Activity, bool)
 	}
 	Texts  *Texts
