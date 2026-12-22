@@ -12,12 +12,36 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"cs2predictor/internal/adapter/pandascore"
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/oddsmodel"
 	"cs2predictor/internal/platform/common"
 )
+
+func runPlayoffArchive(ctx context.Context, dsn string, cfg app.Config, args []string) error {
+	if len(args) > 1 || len(args) == 1 && args[0] != "--apply" {
+		return fmt.Errorf("usage: bot backfill-playoffs [--apply]")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	pool, err := connectDatabase(ctx, dsn, 2)
+	if err != nil {
+		return fmt.Errorf("archive database unavailable: %w", err)
+	}
+	defer pool.Close()
+	config := pandascore.DefaultConfig()
+	config.BaseURL = cfg.PandaScore.BaseURL
+	config.Token = cfg.PandaScore.Token
+	src := pandascore.NewProvider(config, newHTTPClient(cfg.HTTP, true))
+	src.Budget = pg.NewPandaScoreBudget(pool)
+	result, err := pg.NewCompetitionRepository(pool).BackfillPlayoffs(ctx, src, len(args) == 1)
+	if err != nil {
+		return fmt.Errorf("playoff archive failed: %w", err)
+	}
+	return json.NewEncoder(os.Stdout).Encode(result)
+}
 
 func isOddsResearchCommand(command string) bool {
 	return command == "audit-internal-odds" || command == "export-odds-training"

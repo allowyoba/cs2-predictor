@@ -376,6 +376,15 @@ Choosing a group shows daily rank with its configured tie rule, using the full o
 Across chats the calendar uses your own time zone and counts each poll you answered. Records in the calendar respect the game filter.
 The group card covers all games. Sharing uses a local PNG, without automatic posts or public links.
 
+**Results → Playoff rounds** lets you select a tournament and filter its bracket by round.
+In a group, **Vote** and **Change pick** open the original Telegram poll until its deadline.
+The combined view shows your latest pick per match and never links to a group's poll.
+Scores, zero-point picks and corrections appear once settled.
+
+Operators can run `bot backfill-playoffs` to preview missing round labels for up to
+2,000 matches in completed tournaments. Add `--apply` to fill verified empty slots.
+Both modes use the ordinary provider request budget. Neither changes results, votes or points.
+
 In the Mini App, open **Results → Duels, league and challenges**.
 The group league follows local calendar months. Qualify with three or more
 predictions covering at least half the eligible matches since joining.

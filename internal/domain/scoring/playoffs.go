@@ -1,18 +1,47 @@
 package scoring
 
 import (
+	"context"
 	"time"
 
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/platform/common"
 )
 
+type PlayoffEvent struct {
+	ID   common.EventID
+	Name string
+	Game competition.GameCode
+}
+
+type PlayoffScope struct {
+	User  common.UserID
+	Game  competition.GameCode
+	Chat  *common.ChatID
+	Event common.EventID
+	Now   time.Time
+}
+
+type PlayoffBoard struct {
+	Events   []PlayoffEvent
+	Selected common.EventID
+	Matches  []PlayoffMatch
+}
+
+type PlayoffReader interface {
+	PlayoffBoard(context.Context, PlayoffScope) (PlayoffBoard, error)
+}
+
 type PlayoffMatch struct {
-	Event     string
-	Stage     string
-	First     string
-	Second    string
-	StartsAt  *time.Time
-	Predicted *competition.MatchScore
-	Actual    *competition.MatchScore
-	Points    *int
+	Stage             string
+	Round             competition.PlayoffRound
+	Event             string
+	Format            competition.SeriesFormat
+	First, Second     string
+	StartsAt          *time.Time
+	Predicted, Actual *competition.MatchScore
+	Points            *int
+	PollURL           string
+	ClosesAt          *time.Time
+	Corrected         bool
 }

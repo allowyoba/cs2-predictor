@@ -2202,35 +2202,141 @@
     updateContextFilters();
   }
 
+  let playoffTimer;
+  let playoffEvent = '';
+  let playoffGroup = '';
+  let playoffRound = '';
+
+  function roundName(code, fallback) {
+    const bracket = code?.match(/^(upper|lower)_(.+)$/);
+    const key = bracket ? bracket[2] : code;
+    const number = key?.match(/^round_(of_)?(\d+)$/);
+    let name = fallback || t('ui.playoffs');
+    if (number) name = t(number[1] ? 'ui.round_of' : 'ui.round_number', number[2]);
+    else {
+      const labels = new Map([
+        ['quarterfinal', 'ui.round_quarterfinal'], ['semifinal', 'ui.round_semifinal'],
+        ['grand_final', 'ui.round_grand_final'], ['final', 'ui.round_final'], ['third_place', 'ui.round_third_place'],
+      ]);
+      if (labels.has(key)) name = t(labels.get(key));
+    }
+    return bracket ? t(bracket[1] === 'upper' ? 'ui.bracket_upper' : 'ui.bracket_lower', name) : name;
+  }
+
+  function knockoutCard(match, game) {
+    const card = el('article', 'bracket-match');
+    const header = [match.slot && '#' + match.slot, match.series, startsAtText(match.starts_at)].filter(Boolean);
+    card.append(el('div', 'bracket-meta', header.join(' · ')));
+    const score = match.actual?.split(':').map(Number);
+    [match.first_team, match.second_team].forEach((team, index) => {
+      const row = el('div', 'bracket-side');
+      if (team) row.append(teamMark(game.toLowerCase(), team));
+      else row.append(el('span', 'team-logo', '?'));
+      row.append(el('strong', null, team || t('ui.bracket_pending')));
+      if (score?.length === 2) {
+        const win = score[index] > score[1 - index];
+        row.append(el('b', win ? 'bracket-winner' : '', (win ? '✓ ' : '') + score[index]));
+      }
+      card.append(row);
+    });
+    const details = [];
+    if (match.predicted) details.push(t('ui.prediction_3', match.predicted));
+    if (match.points != null) details.push(t('ui.playoffs_points', match.points));
+    if (details.length) card.append(el('p', 'bracket-summary', details.join(' · ')));
+    if (match.corrected) card.append(el('p', 'field-hint', t('ui.score_recalculated')));
+    if (scope.chat < 0 && match.poll_url?.startsWith('https://t.me/') && Date.parse(match.closes_at) > Date.now()) {
+      const link = pollLink(match.poll_url, t(match.predicted ? 'ui.change_pick' : 'ui.vote'));
+      link.addEventListener('click', (event) => {
+        if (Date.parse(match.closes_at) <= Date.now()) {
+          event.preventDefault(); event.stopImmediatePropagation();
+          void loadPlayoffs();
+        }
+      }, { capture: true });
+      card.append(link);
+    }
+    return card;
+  }
+
+  function renderPlayoffs(root, body) {
+    const events = body.events || [];
+    const matches = body.entries || [];
+    playoffEvent = body.selected || '';
+    const current = events.find((entry) => entry.id === playoffEvent);
+    const game = current?.game || currentGame || 'CS2';
+    root.replaceChildren();
+    if (events.length) {
+      const picker = el('select', 'bracket-picker');
+      picker.setAttribute('aria-label', t('ui.bracket_tournament'));
+      if (!current) picker.append(new Option(t('ui.bracket_tournament'), ''));
+      for (const event of events) picker.append(new Option(gameLabel(event.game) + ' · ' + event.name, event.id));
+      picker.value = playoffEvent;
+      picker.addEventListener('change', () => {
+        playoffEvent = picker.value;
+        playoffRound = '';
+        void loadPlayoffs();
+      });
+      root.append(picker, el('h2', 'bracket-title', current?.name || t('ui.bracket_tournament')));
+    } else if (matches.length) root.append(el('h2', 'bracket-title', matches[0].event));
+    if (!matches.length) {
+      root.append(emptyLine(t(current ? 'ui.bracket_no_rounds' : 'ui.playoffs_empty')));
+      return;
+    }
+    if (!(scope.chat < 0)) root.append(el('p', 'progress-info', t('ui.bracket_group')));
+    const rounds = new Map();
+    for (const match of matches) {
+      const key = match.round || match.stage;
+      if (!rounds.has(key)) rounds.set(key, { name: roundName(match.round, match.stage), entries: [] });
+      rounds.get(key).entries.push(match);
+    }
+    if (!rounds.has(playoffRound)) playoffRound = '';
+    const nav = el('div', 'bracket-switch');
+    nav.setAttribute('role', 'group');
+    nav.setAttribute('aria-label', t('ui.playoff_rounds'));
+    const draw = () => {
+      const sections = [];
+      for (const [key, round] of rounds) {
+        if (playoffRound && playoffRound !== key) continue;
+        const section = el('section', 'bracket-stage');
+        section.append(el('h3', 'bracket-heading', round.name));
+        for (const match of round.entries) section.append(knockoutCard(match, game));
+        sections.push(section);
+      }
+      for (const item of nav.children) item.setAttribute('aria-pressed', String(playoffRound === item.dataset.round));
+      list.replaceChildren(...sections);
+    };
+    const list = el('div', 'bracket');
+    if (rounds.size > 1) {
+      for (const [key, round] of [['', { name: t('ui.bracket_all') }], ...rounds]) {
+        const button = el('button', null, round.name);
+        button.dataset.round = key;
+        button.addEventListener('click', () => { playoffRound = key; draw(); });
+        nav.append(button);
+      }
+      root.append(nav);
+    }
+    root.append(list);
+    draw();
+    const next = Math.min(...matches.map((m) => Date.parse(m.closes_at)).filter((ts) => ts > Date.now()));
+    if (Number.isFinite(next)) playoffTimer = setTimeout(() => {
+      if (!revoked && !suspended && activeScreen() === 'playoffs') void loadPlayoffs();
+    }, Math.min(2147483647, Math.max(50, next - Date.now() + 50)));
+  }
+
   async function loadPlayoffs() {
     const root = document.querySelector('#playoffRounds');
     const revision = (loadVersions.get('playoffs') || 0) + 1;
     loadVersions.set('playoffs', revision);
+    clearTimeout(playoffTimer);
+    if (scopeQuery() !== playoffGroup) {
+      playoffGroup = scopeQuery();
+      playoffEvent = playoffRound = '';
+    }
+    root.replaceChildren(emptyLine(t('ui.loading')));
     try {
-      const body = await fetchJSON('/api/miniapp/v1/me/playoffs' + scopeQuery(), { signed: true, requestKey: 'playoffs' });
+      const path = '/api/miniapp/v1/me/playoffs' + scopeQuery({ event: playoffEvent });
+      const body = await fetchJSON(path, { signed: true, requestKey: 'playoffs' });
       if (revision !== loadVersions.get('playoffs')) return;
-      const matches = body.entries;
-      if (!matches.length) {
-        root.replaceChildren(emptyLine(t('ui.playoffs_empty')));
-        return;
-      }
-      const nodes = [el('h2', 'date-label', matches[0].event)];
-      let stage = '';
-      for (const match of matches) {
-        if (match.stage !== stage) {
-          stage = match.stage;
-          nodes.push(el('h3', 'date-label', stage));
-        }
-        const row = el('article', 'match-row');
-        const text = el('div', 'match-main');
-        text.append(el('strong', null, `${match.first_team || '—'} · ${match.second_team || '—'}`),
-          el('p', 'match-meta', match.actual || startsAtText(match.starts_at)));
-        if (match.predicted) text.append(el('p', 'field-hint', t('ui.prediction_3', match.predicted)));
-        if (match.points != null) text.append(el('p', 'field-hint', t('ui.playoffs_points', match.points)));
-        row.append(text);
-        nodes.push(row);
-      }
-      root.replaceChildren(...nodes);
+      renderPlayoffs(root, body);
     } catch (error) {
       if (revision === loadVersions.get('playoffs')) root.replaceChildren(failedLine(describeFailure(error, t('ui.playoff_rounds')), loadPlayoffs));
     }
@@ -2388,6 +2494,8 @@
   function cancelScreenReads({ keepDashboard = false, keepSettings = false } = {}) {
     ++screenEpoch;
     clearUnanswered();
+    clearTimeout(playoffTimer);
+    document.querySelector('#playoffRounds')?.replaceChildren();
     document.querySelector('#progressBody')?.replaceChildren();
     invalidateGroupMenus();
     for (const [key, version] of loadVersions) {

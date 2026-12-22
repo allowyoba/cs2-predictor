@@ -19,7 +19,7 @@ func unchangedFinalSnapshot(previous *competition.Match, incoming competition.Ma
 
 func sameFinalSnapshotMetadata(previous, incoming competition.Match) bool {
 	return previous.ID == incoming.ID && previous.EventID == incoming.EventID && previous.ExternalID == incoming.ExternalID &&
-		previous.Format == incoming.Format && sameOptionalString(previous.Stage, incoming.Stage) &&
+		previous.Format == incoming.Format && previous.Round == incoming.Round && sameOptionalString(previous.Stage, incoming.Stage) &&
 		sameOptionalString(previous.StageExternalID, incoming.StageExternalID) &&
 		sameOptionalTime(previous.ScheduledAt, incoming.ScheduledAt) &&
 		sameOptionalTime(previous.ActualStartedAt, incoming.ActualStartedAt) &&

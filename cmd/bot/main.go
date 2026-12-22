@@ -69,6 +69,9 @@ func run() error {
 		return fmt.Errorf("database configuration: %w", err)
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "backfill-playoffs" {
+		return runPlayoffArchive(ctx, dsn, cfg, os.Args[2:])
+	}
 	if len(os.Args) > 1 && isOddsResearchCommand(os.Args[1]) {
 		return runOddsResearchCommand(ctx, dsn, cfg.DatabasePoolSize, os.Args[1:])
 	}
