@@ -49,6 +49,7 @@ func (p *quietHoursPublisher) Publish(ctx context.Context, message common.Outbox
 	if err != nil || settings == nil {
 		return p.inner.Publish(ctx, message)
 	}
+	ctx = context.WithValue(ctx, deliveryChatKey{}, settings)
 	if until, quiet := settings.QuietUntil(p.clock.Now()); quiet {
 		if settings.QuietSilent {
 			return p.inner.Publish(silentDelivery(ctx, envelope.ChatID), message)
@@ -59,6 +60,15 @@ func (p *quietHoursPublisher) Publish(ctx context.Context, message common.Outbox
 		return common.Deferred(until, "quiet hours")
 	}
 	return p.inner.Publish(ctx, message)
+}
+
+type deliveryChatKey struct{}
+
+func deliveryChat(ctx context.Context, store chat.Repository, id common.ChatID) (*chat.Settings, error) {
+	if cached, ok := ctx.Value(deliveryChatKey{}).(*chat.Settings); ok && cached != nil && cached.ChatID == id {
+		return cached, nil
+	}
+	return store.Find(ctx, id)
 }
 
 type silentChatKey struct{}
