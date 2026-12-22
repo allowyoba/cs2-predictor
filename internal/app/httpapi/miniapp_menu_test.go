@@ -99,3 +99,24 @@ func TestMiniAppAdminLandingUsesVerifiedIdentityAndHidesDeniedMenu(t *testing.T)
 		})
 	}
 }
+
+func TestDuelLandingBindsSignedIdentityAndNeverReplaysActions(t *testing.T) {
+	token := signInitData(t, `{"id":42}`, time.Now())
+	for _, tc := range []struct {
+		query, token, callback string
+		status                 int
+	}{
+		{"", "", "", http.StatusUnauthorized},
+		{"?callback=duel:accept:user&user_id=72", token, "duel:home", http.StatusOK},
+		{"?chat=-556", token, "duel:home:-fg:0", http.StatusOK},
+		{"?chat=20", token, "", http.StatusBadRequest},
+		{"?chat=wrong", token, "", http.StatusBadRequest},
+	} {
+		m := &recordingMenu{}
+		w := httptest.NewRecorder()
+		menuLanding(grantedDeps(), m, "duel:home").ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/duels"+tc.query, tc.token, nil))
+		if w.Code != tc.status || m.action.Callback != tc.callback || (m.calls != 0 && m.actor.Value != 42) {
+			t.Fatalf("invalid duel entry, status %d", w.Code)
+		}
+	}
+}

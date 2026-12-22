@@ -19,10 +19,16 @@ const unvotedSubscription = `
 // Names are read only after the caller has checked current membership.
 func (r *ScoringRepository) PlayerGroups(ctx context.Context, user common.UserID, now time.Time) ([]common.ChatID, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
- WITH known AS (
+ WITH history AS (
  SELECT p.chat_id,max(v.voted_at) recent FROM prediction_vote v
- JOIN match_poll p ON p.id=v.poll_id JOIN telegram_chat c ON c.id=p.chat_id AND c.active
+ JOIN match_poll p ON p.id=v.poll_id
  WHERE v.user_id=$1 AND p.status<>'CANCELLED' GROUP BY p.chat_id
+ UNION ALL
+ SELECT d.chat_id,max(d.accepted_at) FROM player_duel d
+ WHERE $1 IN (d.host_id,d.guest_id) AND d.accepted_at IS NOT NULL GROUP BY d.chat_id
+ ), known AS (
+ SELECT h.chat_id,max(h.recent) recent FROM history h
+ JOIN telegram_chat c ON c.id=h.chat_id AND c.active GROUP BY h.chat_id
  ), due AS (SELECT p.chat_id,min(p.closes_at) closes `+openPollJoins+unvotedSubscription+` GROUP BY p.chat_id)
  SELECT k.chat_id FROM known k LEFT JOIN due d ON d.chat_id=k.chat_id
  ORDER BY d.closes NULLS LAST,k.recent DESC,k.chat_id LIMIT 100`, user.Value, now)
