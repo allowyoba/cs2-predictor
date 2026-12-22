@@ -158,27 +158,6 @@ func (r *OddsRepository) FinishOddsPoll(ctx context.Context, p prediction.Poll, 
 	})
 }
 
-func (r *OddsRepository) OddsPublications(ctx context.Context, now time.Time) ([]prediction.OddsPublication, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `WITH audience AS (
- SELECT m.id match_id,m.event_id,m.scheduled_at,s.chat_id FROM esport_match m JOIN event_subscription s ON s.event_id=m.event_id WHERE s.active AND m.status='NOT_STARTED' AND m.scheduled_at>$1 AND m.scheduled_at<=$1::timestamptz+interval '24 hours'
- UNION SELECT m.id,m.event_id,m.scheduled_at,ts.chat_id FROM esport_match m JOIN target_follow_match fm ON fm.match_id=m.id JOIN target_subscription ts ON ts.id=fm.subscription_id WHERE `+currentRecordedFollow+` AND m.status='NOT_STARTED' AND m.scheduled_at>$1 AND m.scheduled_at<=$1::timestamptz+interval '24 hours')
- SELECT a.match_id,a.chat_id,COALESCE(et.topic_id,c.default_topic_id) FROM audience a JOIN telegram_chat c ON c.id=a.chat_id JOIN chat_odds_setting os ON os.chat_id=a.chat_id LEFT JOIN event_odds_mode eom ON eom.chat_id=a.chat_id AND eom.event_id=a.event_id LEFT JOIN event_topic et ON et.chat_id=a.chat_id AND et.event_id=a.event_id
- WHERE c.active AND COALESCE(eom.enabled,os.enabled) AND os.publication_mode='WAIT' AND NOT EXISTS(SELECT 1 FROM match_poll p WHERE p.match_id=a.match_id AND p.chat_id=a.chat_id) ORDER BY a.scheduled_at LIMIT 100`, now)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []prediction.OddsPublication{}
-	for rows.Next() {
-		var p prediction.OddsPublication
-		if err := rows.Scan(&p.MatchID.Value, &p.ChatID.Value, &p.TopicID); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
-}
-
 func (r *OddsRepository) ProviderBackoff(ctx context.Context, provider string, now time.Time) (bool, error) {
 	var blocked bool
 	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM provider_retry_state WHERE provider=$1 AND retry_after>$2)`, provider, now).Scan(&blocked)

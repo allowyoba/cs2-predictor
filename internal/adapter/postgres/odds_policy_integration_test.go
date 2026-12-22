@@ -234,10 +234,15 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 	if _, err := catalog.SaveMatch(ctx, next); err != nil {
 		t.Fatal(err)
 	}
-	lifecycle.Predictions = service
+	if err := chats.SetEnabledGames(ctx, waitID, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
+	publication := app.MatchPublication{Predictions: service, Eve: &app.EventEveScheduler{Catalog: catalog, Clock: clock, Lock: lifecycle.Lock, Log: lifecycle.Log}}
 	before := gateway.sent
 	lifecycle.Dispatch(ctx)
+	publication.Reconcile(ctx)
 	lifecycle.Dispatch(ctx)
+	publication.Reconcile(ctx)
 	ready, err := polls.FindByMatchAndChat(ctx, next.ID, waitID)
 	if err != nil || ready == nil || ready.Odds == nil || gateway.sent != before+1 {
 		t.Fatalf("wait publication: %+v %v sent=%d", ready, err, gateway.sent)

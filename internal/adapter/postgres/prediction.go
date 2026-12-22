@@ -357,10 +357,12 @@ func (r *PredictionRepository) savePoll(ctx context.Context, p *prediction.Poll)
 		secondTeamVal = &p.SecondTeamID.Value
 	}
 	err := ex.QueryRow(ctx,
-		`INSERT INTO match_poll(id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, stream_url, points_mode, bot_managed_deadline, created_at, updated_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, (SELECT points_mode FROM telegram_chat WHERE id=$2), $12, now(), now())
+		`INSERT INTO match_poll(id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, stream_url, points_mode, bot_managed_deadline, created_at, updated_at, published_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, (SELECT points_mode FROM telegram_chat WHERE id=$2), $12, now(), now(), CASE WHEN $6::bigint IS NOT NULL THEN clock_timestamp() END)
 		 ON CONFLICT (id) DO UPDATE SET topic_id=excluded.topic_id, telegram_poll_id=excluded.telegram_poll_id,
 		   telegram_message_id=excluded.telegram_message_id, status=excluded.status, closes_at=excluded.closes_at,
+     published_at=CASE WHEN match_poll.telegram_message_id IS NULL AND match_poll.telegram_poll_id IS NULL
+          THEN COALESCE(match_poll.published_at,excluded.published_at) ELSE match_poll.published_at END,
 		   stream_url=COALESCE(excluded.stream_url,match_poll.stream_url), bot_managed_deadline=excluded.bot_managed_deadline,
 		   reminded_at=CASE WHEN $13::bigint > 0 AND excluded.status='OPEN' AND excluded.closes_at > match_poll.closes_at
 		       AND excluded.closes_at > match_poll.reminded_at + ($13 * interval '1 microsecond')
