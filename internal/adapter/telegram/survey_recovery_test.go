@@ -16,8 +16,9 @@ import (
 type surveyCapture struct {
 	common.Outbox
 	settingsSurveyStore
-	results []common.SurveyClosure
-	sent    bool
+	results   []common.SurveyClosure
+	sent      bool
+	summaryID int64
 }
 
 func (c *surveyCapture) CompleteSettingsSurvey(_ context.Context, result common.SurveyClosure) (bool, error) {
@@ -25,7 +26,8 @@ func (c *surveyCapture) CompleteSettingsSurvey(_ context.Context, result common.
 	return true, nil
 }
 func (c *surveyCapture) SurveyResultSent(context.Context, string) (bool, error) { return c.sent, nil }
-func (c *surveyCapture) MarkSurveyResultSent(context.Context, string) error {
+func (c *surveyCapture) MarkSurveyResultSent(_ context.Context, _ string, messageID int64) error {
+	c.summaryID = messageID
 	c.sent = true
 	return nil
 }
@@ -110,8 +112,8 @@ func TestSurveyReplyAndReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(*calls) != 1 {
-		t.Fatalf("send count %d", len(*calls))
+	if len(*calls) != 1 || store.summaryID != 1 {
+		t.Fatal("expected one summary and its message receipt")
 	}
 }
 

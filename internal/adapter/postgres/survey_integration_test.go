@@ -5,6 +5,9 @@ package postgres_test
 import (
 	"encoding/json"
 	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/platform/common"
@@ -154,7 +157,7 @@ func TestSurveyRecoveryRequiresOriginalMessageAndOrder(t *testing.T) {
 			t.Fatalf("recovery %v %v", added, err)
 		}
 	}
-	if err := o.MarkSurveyResultSent(ctx, good.PollID); err != nil {
+	if err := o.MarkSurveyResultSent(ctx, good.PollID, 88); err != nil {
 		t.Fatal(err)
 	}
 	if sent, err := o.SurveyResultSent(ctx, good.PollID); err != nil || !sent {
@@ -163,5 +166,89 @@ func TestSurveyRecoveryRequiresOriginalMessageAndOrder(t *testing.T) {
 	var source string
 	if err := pool.QueryRow(ctx, "SELECT payload->>'countsSource' FROM settings_survey_poll WHERE poll_id='recovery'").Scan(&source); err != nil || source != "telegram_reply" {
 		t.Fatalf("source=%s err=%v", source, err)
+	}
+}
+
+func TestSurveyHistorySurvivesQueueCleanup(t *testing.T) {
+	pool, ctx, _ := normalizationFixture(t)
+	o := pg.NewOutbox(pool)
+	id := common.ChatID{Value: -883}
+	run := func(stmt string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, stmt, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg := prometheus.NewRegistry()
+	sampler := pg.NewStateSampler(reg, pool)
+	check := func(overdue, missing int) {
+		t.Helper()
+		sampler.Sample(ctx)
+		if _, ok := sampler.DeliveryHealth(); !ok {
+			t.Fatal("sampler failed")
+		}
+		families, err := reg.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]int{"survey_overdue": overdue, "survey_summary_overdue": missing}
+		for _, f := range families {
+			if f.GetName() != "bot_database_state" {
+				continue
+			}
+			for _, m := range f.Metric {
+				key := m.Label[0].GetValue()
+				if v, ok := want[key]; ok && m.GetGauge().GetValue() == float64(v) {
+					delete(want, key)
+				}
+			}
+		}
+		if len(want) != 0 {
+			t.Fatal("incorrect survey metrics", want)
+		}
+	}
+	const data = `{"messageId":44,"question":"Poll","topic":8,"options":["One","Two"],"counts":[1,1],"totalVoters":2}`
+	for _, key := range []string{"tracked", "archived", "open"} {
+		if err := o.TrackSettingsSurvey(ctx, key, id, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("UPDATE settings_survey_poll SET completed_at=now()-interval '1 month' WHERE poll_id='archived'")
+	run("UPDATE settings_survey_poll SET payload=payload||jsonb_build_object('closeDate',$1::bigint) WHERE poll_id='tracked'", time.Now().Add(-time.Hour).Unix())
+	check(1, 0)
+	reports, err := o.SurveyReports(ctx, id, 1, 0)
+	if err != nil || len(reports) != 1 || reports[0].Completed || reports[0].TotalVoters != nil || len(reports[0].Counts) > 0 {
+		t.Fatal("live counts must stay hidden", err)
+	}
+	total := 7
+	closed, err := o.CompleteSettingsSurvey(ctx, common.SurveyClosure{PollID: "tracked", Options: []string{"One", "Two"}, Counts: []int{4, 3}, TotalVoters: &total})
+	if err != nil || !closed {
+		t.Fatal("failed to close", err)
+	}
+	check(0, 0)
+	run("UPDATE settings_survey_poll SET completed_at=now()-interval '6 minutes' WHERE poll_id='tracked'")
+	check(0, 1)
+	run("UPDATE outbox_event SET next_attempt_at=now()+interval '1 hour' WHERE aggregate_id='tracked'")
+	check(0, 0)
+	run("UPDATE outbox_event SET attempts=1 WHERE aggregate_id='tracked'")
+	check(0, 1)
+	run("DELETE FROM outbox_event WHERE aggregate_id='tracked'")
+	check(0, 1)
+	for _, msg := range []int64{55, 66} {
+		if err := o.MarkSurveyResultSent(ctx, "tracked", msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(0, 0)
+	reports, err = o.SurveyReports(ctx, id, 3, 1)
+	if err != nil || len(reports) != 2 || !reports[1].Archived || reports[1].Delivered {
+		t.Fatal("missing archived poll", err)
+	}
+	r := reports[0]
+	if !r.Completed || !r.Delivered || r.Archived || r.MessageID != 44 || r.ResultMessageID != 55 || r.Topic == nil || *r.Topic != 8 || r.CloseDate == 0 || r.TotalVoters == nil || *r.TotalVoters != 7 || len(r.Counts) != 2 || r.Counts[0] != 4 {
+		t.Fatal("result metadata changed after cleanup")
+	}
+	if other, err := o.SurveyReports(ctx, common.ChatID{Value: -884}, 4, 0); err != nil || len(other) > 0 {
+		t.Fatal("another group returned data")
 	}
 }
