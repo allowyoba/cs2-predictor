@@ -34,7 +34,7 @@ func (r *CompetitionRepository) ClaimPendingSettlements(ctx context.Context, lim
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		WITH due AS (
 			SELECT match_id FROM pending_match_settlement
-			WHERE retry_at <= now() ORDER BY retry_at, match_id LIMIT $1
+			WHERE retry_at <= now() ORDER BY retry_at, enqueued_at, match_id LIMIT $1
 			FOR UPDATE SKIP LOCKED
 		)
 		UPDATE pending_match_settlement p SET retry_at=now()+interval '1 minute', generation=DEFAULT
@@ -69,4 +69,33 @@ func (r *PredictionRepository) QueueVoteRecount(ctx context.Context, id common.P
 		SELECT p.match_id FROM dirty d JOIN match_poll p ON p.id=d.poll_id
 		ON CONFLICT (match_id) DO UPDATE SET generation=excluded.generation, retry_at=now()`, id.Value)
 	return err
+}
+
+// Reuse the published team binding, including verified provider aliases.
+const unsettledPublishedPolls = `
+ SELECT p.match_id, CASE WHEN s.poll_id IS NULL THEN COALESCE(m.result_observed_at,m.finished_at,m.updated_at) ELSE now() END AS observed,
+        (` + pollMatchesResultTeams + `) AS teams_match,
+        (m.first_score>=0 AND m.second_score>=0 AND (m.first_score>0 OR m.second_score>0)) IS TRUE AS scored
+ FROM match_poll p
+ JOIN esport_match m ON m.id=p.match_id
+ LEFT JOIN match_settlement s ON s.poll_id=p.id
+ WHERE p.status<>'CANCELLED' AND p.telegram_message_id IS NOT NULL AND m.status='FINISHED'
+   AND (s.poll_id IS NULL OR s.needs_vote_recount OR p.status='OPEN' OR
+        EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id))`
+
+// RecoverMissingSettlements only restores lost work. A live lease and its
+// generation must survive a concurrent sweep or vote recount.
+func (r *CompetitionRepository) RecoverMissingSettlements(ctx context.Context, limit int) (int, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	tag, err := executor(ctx, r.pool).Exec(ctx, `
+  INSERT INTO pending_match_settlement(match_id,enqueued_at)
+  SELECT u.match_id,least(now(),min(u.observed))
+  FROM (`+unsettledPublishedPolls+`) u
+  WHERE u.teams_match AND u.scored
+    AND NOT EXISTS (SELECT 1 FROM pending_match_settlement q WHERE q.match_id=u.match_id)
+  GROUP BY u.match_id ORDER BY min(u.observed), u.match_id LIMIT $1
+  ON CONFLICT (match_id) DO NOTHING`, limit)
+	return int(tag.RowsAffected()), err
 }

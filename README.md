@@ -354,6 +354,14 @@ set.
   `competition_provider_calls_total` (with a `circuit_open` label), `competition_provider_latency_seconds`,
   `prediction_polls_total`, `outbox_events_total`, `http_requests_total`, `http_request_duration_seconds`,
   `http_panics_recovered_total`.
+- A minute sweep restores missing settlement jobs for published, non-cancelled polls with a final score and
+  matching teams. Retries take one match at a time, yield to deadline checks and preserve active claims.
+  Check `bot_database_state` for `settlement_missing_job`, `settlement_manual_review`, `poll_overdue_close`
+  and `finished_event_missing_result`. Investigate unmatched teams before approving a provider alias.
+  Operation metrics separate snapshot lock time, busy settlement locks and retries deferred by deadlines.
+  `result_delivery_p95_seconds_24h` measures first settlements from observed score to Telegram receipt,
+  including quiet-hour delays. Check `result_delivery_samples_24h` for the number of retained deliveries.
+  Corrections and messages without a receipt are excluded. The alert needs at least 20 samples.
 - `GET /version` — version/commit/build time, injected via `-ldflags` at build time (`dev`/`unknown` on a bare
   `go run`).
 - Docker's `HEALTHCHECK` polls `/healthz/live`; production waits on `/healthz/ready` (needs migrations to have run
