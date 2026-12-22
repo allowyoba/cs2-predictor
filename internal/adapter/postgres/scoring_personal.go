@@ -36,6 +36,9 @@ func userPeriodClause(period scoring.StatsPeriod) (string, []any) {
 		clause = " AND m.event_id = " + next(period.EventID.Value)
 	case scoring.PeriodYear:
 		clause = " AND EXTRACT(YEAR FROM timezone(c.timezone, COALESCE(m.actual_started_at, m.scheduled_at)))::int = " + next(period.Year)
+		if period.Through > 0 {
+			clause += " AND EXTRACT(MONTH FROM timezone(c.timezone, COALESCE(m.actual_started_at, m.scheduled_at)))::int <= " + next(int(period.Through))
+		}
 	case scoring.PeriodMonth:
 		clause = " AND EXTRACT(YEAR FROM timezone(c.timezone, COALESCE(m.actual_started_at, m.scheduled_at)))::int = " + next(period.Year) +
 			" AND EXTRACT(MONTH FROM timezone(c.timezone, COALESCE(m.actual_started_at, m.scheduled_at)))::int = " + next(int(period.Month))

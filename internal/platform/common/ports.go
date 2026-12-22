@@ -235,6 +235,7 @@ type DigestStanding struct {
 }
 
 type MonthlyDigestNotification struct {
+	Revision       int64            `json:"revision,omitempty"`
 	ChatID         int64            `json:"chatId"`
 	TopicID        *int64           `json:"topicId"`
 	Year           int              `json:"year"`
@@ -274,6 +275,7 @@ type AnnualHighlightsNotification struct {
 }
 
 type AnnualDigestNotification struct {
+	Revision          int64                        `json:"revision,omitempty"`
 	ChatID            int64                        `json:"chatId"`
 	TopicID           *int64                       `json:"topicId"`
 	Year              int                          `json:"year"`

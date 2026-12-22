@@ -46,6 +46,7 @@ const (
 )
 
 type StatsPeriod struct {
+	Through    time.Month // Year-to-date cut for a closed monthly digest.
 	MajorFinal bool
 	Kind       PeriodKind
 	Year       int            // PeriodYear
@@ -90,6 +91,12 @@ func (p StatsPeriod) ForTeam(teamID *common.TeamID) StatsPeriod {
 	if teamID != nil {
 		p.TeamIDs = []common.TeamID{*teamID}
 	}
+	return p
+}
+
+func YearThrough(year int, month time.Month) StatsPeriod {
+	p := ForYear(year)
+	p.Through = month
 	return p
 }
 
