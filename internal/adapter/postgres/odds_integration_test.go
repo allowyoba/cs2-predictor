@@ -18,6 +18,13 @@ import (
 )
 
 func TestOddsModeFreezeAndImmutablePrices(t *testing.T) {
+	for _, mode := range []competition.PointsMode{competition.PointsCurrent, competition.PointsSeries} {
+		t.Run(string(mode), func(t *testing.T) { checkOddsMode(t, mode) })
+	}
+}
+
+func checkOddsMode(t *testing.T, pointsMode competition.PointsMode) {
+	t.Helper()
 	pool, ctx := newTestPool(t)
 	odds := pg.NewOddsRepository(pool)
 	chats := pg.NewChatRepository(pool)
@@ -25,7 +32,7 @@ func TestOddsModeFreezeAndImmutablePrices(t *testing.T) {
 	polls := pg.NewPredictionRepository(pool)
 	chatID := common.ChatID{Value: -203}
 	now := time.Now().UTC()
-	if _, err := chats.Save(ctx, chat.Settings{ChatID: chatID, Title: "odds", Locale: common.LocaleRU, Timezone: "UTC", Active: true}); err != nil {
+	if _, err := chats.Save(ctx, chat.Settings{ChatID: chatID, Title: "odds", PointsMode: pointsMode, Locale: common.LocaleRU, Timezone: "UTC", Active: true}); err != nil {
 		t.Fatal(err)
 	}
 	event := competition.Event{ID: common.NewEventID(), Game: competition.GameCS2, Name: "event", ExternalID: "odds-event", Provider: "PANDASCORE", Status: competition.EventRunning}
@@ -81,6 +88,9 @@ func TestOddsModeFreezeAndImmutablePrices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if loaded.PointsMode != pointsMode {
+		t.Fatal("odds replaced the chat scoring mode")
+	}
 	if loaded.Odds.Prices["2:0"] != 164 {
 		t.Fatalf("snapshot changed: %+v", loaded.Odds)
 	}
@@ -123,6 +133,10 @@ func TestOddsModeFreezeAndImmutablePrices(t *testing.T) {
 	}
 	if err := settlements.MarkSettled(ctx, regular.ID, scoring.SettlementResult{Hash: "2:0"}, now); err != nil {
 		t.Fatal(err)
+	}
+	standard, err := pg.NewScoringRepository(pool).Leaderboard(ctx, chatID, scoring.ForEvent(event.ID))
+	if err != nil || len(standard) != 3 || standard[0].Points != pointsMode.ExactAward(format) || standard[2].Points != 1 {
+		t.Fatalf("standard scoring with odds: %v", err)
 	}
 	standings, err := odds.OddsLeaderboard(ctx, chatID, event.ID)
 	if err != nil {

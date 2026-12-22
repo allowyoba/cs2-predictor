@@ -105,10 +105,13 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 	}
 	checkOpen(user, "", false)
 	d = read(user)
-	if len(d.Open) != 0 || len(d.Waiting) != 1 || len(d.Results) != 0 {
+	if len(d.Open) != 0 || len(d.Waiting) != 1 || len(d.Results) != 0 || d.Waiting[0].Consensus != nil {
 		t.Fatal("accepted vote should wait privately")
 	}
 	run("UPDATE match_poll SET status='CLOSED' WHERE id=$1", poll.Value)
+	if waiting := read(user).Waiting; len(waiting) != 1 || waiting[0].Consensus == nil || !waiting[0].Consensus.Agreed {
+		t.Fatal("closed vote missing")
+	}
 	run(`UPDATE esport_match SET status='FINISHED',first_score=2,second_score=0,finished_at=$1 WHERE id=(SELECT match_id FROM match_poll WHERE id=$2)`, now, poll.Value)
 	run("INSERT INTO match_settlement(poll_id,result_hash,settled_at) VALUES($1,'next',$2)", poll.Value, now)
 	run(`INSERT INTO score_award(poll_id,user_id,points,kind,awarded_at)
@@ -117,7 +120,7 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 	if d.PointsToday != 3 || d.SettledToday != 1 || d.Standing.Rank != 1 || d.Standing.PreviousRank == nil || *d.Standing.PreviousRank != 2 || d.Streak != 2 || d.Standing.AccuracyPercent() != 100 {
 		t.Fatal("day boundary, rank, streak or accuracy")
 	}
-	if len(d.Results) != 1 || d.Results[0].Same != 2 || d.Results[0].Total != 2 || len(d.Waiting) != 0 {
+	if len(d.Results) != 1 || d.Results[0].Same != 2 || d.Results[0].Total != 2 || d.Results[0].Consensus == nil || !d.Results[0].Consensus.Agreed || len(d.Waiting) != 0 {
 		t.Fatal("closed poll comparison")
 	}
 	run("UPDATE match_settlement SET revision=revision+1 WHERE poll_id=$1", poll.Value)
