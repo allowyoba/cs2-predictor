@@ -117,24 +117,23 @@ func (r *ScoringRepository) playerRank(ctx context.Context, user common.UserID, 
 func (r *ScoringRepository) playerResults(ctx context.Context, user common.UserID, id common.ChatID, from, until time.Time) ([]scoring.DayResult, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
  WITH latest AS (
- SELECT p.id,p.match_id,v.option_index,p.first_team_id,p.second_team_id,ms.settled_at,ms.revision
+ SELECT p.id,p.status,p.match_id,v.option_index,p.first_team_id,p.second_team_id,ms.settled_at,ms.revision
  FROM match_poll p JOIN match_settlement ms ON ms.poll_id=p.id
  JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1
  WHERE p.chat_id=$2 AND p.status='CLOSED' AND ms.settled_at>=$3 AND ms.settled_at<$4
  ORDER BY ms.settled_at DESC,p.id DESC LIMIT 3
  )
  SELECT a.name,b.name,
- CASE WHEN p.first_team_id=t2.team_id THEN o.second_score ELSE o.first_score END,
- CASE WHEN p.first_team_id=t2.team_id THEN o.first_score ELSE o.second_score END,
+ CASE WHEN p.first_team_id=t2.team_id THEN po.second_score ELSE po.first_score END,
+ CASE WHEN p.first_team_id=t2.team_id THEN po.first_score ELSE po.second_score END,
  m.first_score,m.second_score,COALESCE(w.points,0),p.revision>1,
- tally.same,tally.total
+ `+voteTotals+`
  FROM latest p JOIN esport_match m ON m.id=p.match_id AND m.status='FINISHED'
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN team a ON a.id=t1.team_id
  JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2 JOIN team b ON b.id=t2.team_id
- JOIN poll_option o ON o.poll_id=p.id AND o.option_index=p.option_index
+ JOIN poll_option po ON po.poll_id=p.id AND po.option_index=p.option_index
  LEFT JOIN score_award w ON w.poll_id=p.id AND w.user_id=$1
- JOIN LATERAL (SELECT count(*) FILTER(WHERE v.option_index=p.option_index) same,count(*) total
- FROM prediction_vote v WHERE v.poll_id=p.id) tally ON true
+ `+voteTally+`
  WHERE `+pollTeamsMatch+` AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
  ORDER BY p.settled_at DESC,p.id DESC`, user.Value, id.Value, from, until)
 	if err != nil {
@@ -142,7 +141,9 @@ func (r *ScoringRepository) playerResults(ctx context.Context, user common.UserI
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (scoring.DayResult, error) {
 		var x scoring.DayResult
-		err := row.Scan(&x.First, &x.Second, &x.Predicted.First, &x.Predicted.Second, &x.Actual.First, &x.Actual.Second, &x.Points, &x.Corrected, &x.Same, &x.Total)
+		var first, second int
+		err := row.Scan(&x.First, &x.Second, &x.Predicted.First, &x.Predicted.Second, &x.Actual.First, &x.Actual.Second, &x.Points, &x.Corrected, &x.Same, &x.Total, &first, &second)
+		x.Consensus = scoring.Consensus(x.Total, x.Same, first, second, x.Predicted)
 		return x, err
 	})
 }

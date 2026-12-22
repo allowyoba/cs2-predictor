@@ -39,10 +39,12 @@ type pagedMiniAppBets interface {
 
 // historyEntryDTO is one row as the app renders it.
 type historyEntryDTO struct {
-	PlayedAt time.Time `json:"played_at"`
-	Game     string    `json:"game"`
-	Event    string    `json:"event"`
-	EventID  string    `json:"event_id,omitempty"`
+	matchID   common.MatchID
+	Consensus *scoring.PollConsensus `json:"consensus,omitempty"`
+	PlayedAt  time.Time              `json:"played_at"`
+	Game      string                 `json:"game"`
+	Event     string                 `json:"event"`
+	EventID   string                 `json:"event_id,omitempty"`
 	// Tier is the tournament's own tier, so a Major and a qualifier don't
 	// read as the same row.
 	Tier         string `json:"tier,omitempty"`
@@ -73,7 +75,7 @@ type historyDTO struct {
 const miniappHistoryLimit = 100
 
 // historyHandler serves GET /api/miniapp/v1/me/history.
-func historyHandler(deps MiniAppDeps, history MiniAppHistory) http.Handler {
+func historyHandler(deps MiniAppDeps, history MiniAppHistory, authz MiniAppAuthorizer) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		if history == nil {
 			http.Error(w, "history is not configured", http.StatusServiceUnavailable)
@@ -93,6 +95,7 @@ func historyHandler(deps MiniAppDeps, history MiniAppHistory) http.Handler {
 			miniAppError(w, deps.Log, "history unavailable", err)
 			return
 		}
+		addHistoryConsensus(r.Context(), history, authz, user.ID, filter.scope.ChatID, body.Entries)
 		writeJSON(w, body)
 	})
 }
@@ -226,7 +229,7 @@ func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 			eventID = bet.EventID.Value.String()
 		}
 		body.Entries = append(body.Entries, historyEntryDTO{
-			PlayedAt: bet.PlayedAt, Game: string(bet.Game), Event: bet.EventName, EventID: eventID, Tier: bet.EventTier, Chat: bet.ChatTitle,
+			matchID: bet.MatchID, PlayedAt: bet.PlayedAt, Game: string(bet.Game), Event: bet.EventName, EventID: eventID, Tier: bet.EventTier, Chat: bet.ChatTitle,
 			First: bet.FirstTeamName, Second: bet.SecondTeamName,
 			Predicted: bet.PredictedScore.String(), Actual: bet.ActualScore.String(),
 			Correct: bet.Correct, Points: bet.Points, Chats: 1, AwardKind: bet.AwardKind, Recalculated: bet.Recalculated,
@@ -255,3 +258,34 @@ var (
 	errInvalidHistoryCursor = errors.New("invalid history cursor")
 	errInvalidLimit         = errors.New("invalid limit")
 )
+
+type historyConsensusReader interface {
+	ClosedConsensus(context.Context, common.UserID, common.ChatID, []common.MatchID) (map[common.MatchID]*scoring.PollConsensus, error)
+}
+
+// A personal archive survives leaving a group. Its current vote totals do not.
+func addHistoryConsensus(ctx context.Context, history MiniAppHistory, authz MiniAppAuthorizer, user common.UserID, group *common.ChatID, rows []historyEntryDTO) {
+	reader, ok := history.(historyConsensusReader)
+	if !ok || group == nil || group.Value >= 0 || len(rows) == 0 {
+		return
+	}
+	allowed, err := memberChat(ctx, user, group, authz)
+	if err != nil || allowed == nil {
+		return
+	}
+	matches := make([]common.MatchID, 0, len(rows))
+	for _, r := range rows {
+		if r.Chats == 1 {
+			matches = append(matches, r.matchID)
+		}
+	}
+	values, err := reader.ClosedConsensus(ctx, user, *allowed, matches)
+	if err != nil {
+		return
+	}
+	for i, r := range rows {
+		if r.Chats == 1 {
+			rows[i].Consensus = values[r.matchID]
+		}
+	}
+}
