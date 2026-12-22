@@ -93,6 +93,10 @@ func TestSQLLabelsNeverContainSQL(t *testing.T) {
 
 func TestBusinessMetricLabelsBounded(t *testing.T) {
 	m := NewMetrics(prometheus.NewRegistry())
+	m.RecordBusiness("result_acknowledgement", "success", 0, 3)
+	if testutil.ToFloat64(m.BusinessItems.WithLabelValues("result_acknowledgement")) != 3 {
+		t.Fatal("missing receipt recovery count")
+	}
 	m.RecordBusiness("chat-123-secret", "unexpected-secret", 0, 2)
 	if testutil.ToFloat64(m.BusinessCalls.WithLabelValues("other", "other")) != 1 {
 		t.Fatal("unbounded label")
