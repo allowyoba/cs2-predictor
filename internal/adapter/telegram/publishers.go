@@ -89,43 +89,41 @@ func annualHighlightsText(texts *Texts, locale common.LocaleCode, year int, h co
 // send can be re-aimed; chats (when provided) also learns it, so the
 // next message starts out addressed correctly.
 func sendToChat(ctx context.Context, client *Client, chats chat.Repository, payload map[string]any) error {
+	_, err := sendChatMessage(ctx, client, chats, payload)
+	return err
+}
+
+func sendChatMessage(ctx context.Context, client *Client, chats chat.Repository, payload map[string]any) (json.RawMessage, error) {
 	if err := checkChatDestination(ctx, chats, payload); err != nil {
-		return err
+		return nil, err
 	}
-	_, err := client.Call(ctx, "sendMessage", payload)
-	if err == nil {
-		return nil
-	}
+	raw, err := client.Call(ctx, "sendMessage", payload)
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
-		return err
+		return raw, err
 	}
 	if apiErr.IsTopicUnavailable() || apiErr.IsReplyUnavailable() {
-		delete(payload, "message_thread_id")
+		if apiErr.IsTopicUnavailable() {
+			delete(payload, "message_thread_id")
+		}
 		delete(payload, "reply_parameters")
-		if _, retryErr := client.Call(ctx, "sendMessage", payload); retryErr == nil {
-			return nil
-		} else if !errors.As(retryErr, &apiErr) {
-			return retryErr
+		raw, err = client.Call(ctx, "sendMessage", payload)
+		if !errors.As(err, &apiErr) {
+			return raw, err
 		}
 	}
 	newID, migrated := apiErr.MigratedTo()
 	if !migrated {
-		return retireChatDestination(ctx, chats, payload, apiErr)
+		return nil, retireChatDestination(ctx, chats, payload, apiErr)
 	}
-	oldID, _ := payload["chat_id"].(int64)
+	oldID := chatIDFromPayload(payload)
 	if chats != nil && oldID != 0 {
-		if migrateErr := chats.MigrateChatID(ctx, common.ChatID{Value: oldID}, common.ChatID{Value: newID}); migrateErr != nil {
-			// Worth retrying the send regardless: the message is the
-			// point, and the id will be corrected again next time.
-			_ = migrateErr
-		}
+		_ = chats.MigrateChatID(ctx, common.ChatID{Value: oldID}, common.ChatID{Value: newID})
 	}
 	payload["chat_id"] = newID
-	// A supergroup keeps no forum topic from its predecessor.
 	delete(payload, "message_thread_id")
-	_, err = client.Call(ctx, "sendMessage", payload)
-	return err
+	delete(payload, "reply_parameters")
+	return client.Call(ctx, "sendMessage", payload)
 }
 
 type MonthlyDigestPublisher struct {
@@ -526,14 +524,23 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 	if delivered {
 		return p.queueUnpin(ctx, n)
 	}
-	if err := p.sendResult(ctx, n); err != nil {
+	post := postTarget(n.ChatID, n.TopicID, "")
+	if store, ok := p.Receipts.(common.PublishedPostStore); ok && message.AggregateID != "" {
+		post.Key = "match:" + message.AggregateID
+		post, err = store.FindPost(ctx, post)
+		if err != nil {
+			return err
+		}
+		n.Corrected = n.Corrected || post.MessageID > 0
+	}
+	if err := p.sendResult(ctx, n, &post); err != nil {
 		return err
 	}
-	return p.finishResult(ctx, message.ID.String(), n)
+	return p.finishResult(ctx, message.ID.String(), n, post)
 }
 
 //nolint:gocyclo // result delivery assembles optional media, rankings and AI blocks in one atomic payload.
-func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchResultNotification) error {
+func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchResultNotification, post *common.PublishedPost) error {
 	oddsPreview, oddsOnly, err := p.resultOdds(ctx, &n)
 	if err != nil {
 		return err
@@ -569,7 +576,7 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	contextParts = append(contextParts, escapeHTML(n.Format))
 	contextLine := italic(strings.Join(contextParts, " · "))
 
-	titleText := fmt.Sprintf("%s\n\n%s\n%s", p.texts.Get("result.finished", locale), title, contextLine)
+	titleText := fmt.Sprintf("%s\n\n%s\n%s", p.resultHeading(n, locale), title, contextLine)
 	boardText := p.texts.Get("result.leaderboard", locale) + "\n" + standingsText
 	if n.MajorFinal {
 		boardText = majorBoardsText(p.texts, locale, majorMatchBoards(p.texts, locale, n), layout)
@@ -613,7 +620,7 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 			ctx = richContext(ctx, blocks)
 			ctx = withCard(ctx, p.Cards, common.ChatID{Value: n.ChatID}, matchResultCard(ctx, p.Cards, n, locale))
 		}
-		return sendToChat(ctx, p.client, p.chats, msgPayload)
+		return publishPost(ctx, p.client, p.chats, msgPayload, post)
 	}
 
 	rowsForWidget := []widget.Row{}
@@ -639,15 +646,19 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	if settings == nil || !settings.ResultPlainText {
 		ctx = richContext(ctx, blocks)
 	}
-	if err := sendToChat(ctx, p.client, p.chats, msgPayload); err != nil {
-		return err
+	return publishPost(ctx, p.client, p.chats, msgPayload, post)
+}
+
+func (p *MatchResultPublisher) resultHeading(n common.MatchResultNotification, locale common.LocaleCode) string {
+	if n.Corrected {
+		return p.texts.Get("result.corrected", locale)
 	}
-	return nil
+	return p.texts.Get("result.finished", locale)
 }
 
 func (p *MatchResultPublisher) resultBlocks(n common.MatchResultNotification, locale common.LocaleCode, oddsOnly bool, settings *chat.Settings, layout resultBoardLayout, title, contextLine string) []any {
 	ranked := settings != nil && settings.AIBenchmarkRanked
-	blocks := []any{richParagraph(p.texts.Get("result.finished", locale)), richParagraph(title), richParagraph(contextLine)}
+	blocks := []any{richParagraph(p.resultHeading(n, locale)), richParagraph(title), richParagraph(contextLine)}
 	benchmark := rankedBenchmark(ranked, n.AIBenchmark)
 	switch {
 	case n.MajorFinal:
@@ -1474,11 +1485,17 @@ func (p *MatchResultPublisher) delivered(ctx context.Context, key string) (bool,
 	receipt, err := p.Receipts.Delivery(ctx, key)
 	return receipt != nil, err
 }
-func (p *MatchResultPublisher) finishResult(ctx context.Context, key string, n common.MatchResultNotification) error {
+func (p *MatchResultPublisher) finishResult(ctx context.Context, key string, n common.MatchResultNotification, post common.PublishedPost) error {
 	if p.Receipts != nil {
 		receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
-		if err := p.Receipts.SaveDelivery(receiptCtx, key, json.RawMessage(`{}`)); err != nil {
+		var err error
+		if store, ok := p.Receipts.(common.PublishedPostStore); ok && post.Key != "" {
+			err = store.SavePostDelivery(receiptCtx, key, post)
+		} else {
+			err = p.Receipts.SaveDelivery(receiptCtx, key, json.RawMessage(`{}`))
+		}
+		if err != nil {
 			return err
 		}
 	}

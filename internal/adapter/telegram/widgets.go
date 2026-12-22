@@ -63,24 +63,12 @@ func (m *WidgetManager) send(ctx context.Context, source common.ChatID, view wid
 	if err != nil || !allowed {
 		return nil, err != nil, err
 	}
-	view.Animations, err = m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatWidgetMotion))
-	if err != nil {
-		return nil, true, err
-	}
 	target := chatIDFromPayload(payload)
 	if target == 0 {
 		return nil, false, nil
 	}
-	session := widget.Session{ID: uuid.NewString(), SourceChatID: source.Value, TargetChatID: target, ExpiresAt: m.Clock.Now().Add(30 * 24 * time.Hour), View: view}
-	if target > 0 {
-		session.OwnerID = target
-	}
-
-	state, err := widgetState(session, 0, view.Order, 0)
+	session, state, err := m.prepareSession(ctx, source, target, view)
 	if err != nil {
-		return nil, true, err
-	}
-	if err := m.Store.Save(ctx, session); err != nil {
 		return nil, true, err
 	}
 	request := map[string]any{"chat_id": target, "html": widget.HTML, "width": 0, "height": 0, "allow_queries": true, "is_shared": false, "chat_data": state, "caption": truncate(plainCardText(fmt.Sprint(payload["text"])), 900)}
@@ -107,6 +95,49 @@ func (m *WidgetManager) send(ctx context.Context, source common.ChatID, view wid
 		m.Log.ErrorContext(ctx, "widget sent but binding could not be saved", "session", session.ID, "error", err)
 	}
 	return raw, true, nil
+}
+func (m *WidgetManager) prepareSession(ctx context.Context, source common.ChatID, target int64, view widget.View) (widget.Session, string, error) {
+	motion, err := m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatWidgetMotion))
+	if err != nil {
+		return widget.Session{}, "", err
+	}
+	view.Animations = motion
+	session := widget.Session{ID: uuid.NewString(), SourceChatID: source.Value, TargetChatID: target, ExpiresAt: m.Clock.Now().Add(30 * 24 * time.Hour), View: view}
+	if target > 0 {
+		session.OwnerID = target
+	}
+	state, err := widgetState(session, 0, view.Order, 0)
+	if err != nil {
+		return widget.Session{}, "", err
+	}
+	return session, state, m.Store.Save(ctx, session)
+}
+
+func refreshWidgetData(ctx context.Context, client *Client, intent *widgetIntent, post common.PublishedPost) error {
+	state := ""
+	if intent != nil {
+		m := intent.manager
+		allowed, err := m.allowed(ctx, intent.source, intent.view)
+		if err != nil {
+			return err
+		}
+		if allowed {
+			session, data, err := m.prepareSession(ctx, intent.source, post.ChatID, intent.view)
+			if err != nil {
+				return err
+			}
+			if err := m.Store.Sent(ctx, session.ID, post.MessageID); err != nil {
+				return err
+			}
+			state = data
+		}
+	}
+	_, err := client.Call(ctx, "editMessageWidgetData", map[string]any{"chat_id": post.ChatID, "message_id": post.MessageID, "chat_data": state})
+	var api *APIError
+	if errors.As(err, &api) && api.IsNotModified() {
+		return nil
+	}
+	return err
 }
 func widgetUnsupported(err *APIError) bool {
 	text := strings.ToLower(err.Message)

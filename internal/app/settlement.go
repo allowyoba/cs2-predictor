@@ -291,7 +291,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 		return err
 	}
 
-	baseline, err := s.matchResultBaseline(ctx, poll.ID, before, finalBefore, previousAwards, revising)
+	baseline, corrected, err := s.matchResultBaseline(ctx, poll.ID, before, finalBefore, previousAwards, revising)
 	if err != nil {
 		return err
 	}
@@ -307,7 +307,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	}
 	finalStandings := resultStandings(finalAfter, baseline.FinalStandings, nil, nil)
 
-	if err := s.enqueueMatchResult(ctx, event, match, poll, standings, finalStandings, majorFinal, baseline); err != nil {
+	if err := s.enqueueMatchResult(ctx, event, match, poll, standings, finalStandings, majorFinal, baseline, corrected); err != nil {
 		return err
 	}
 	if err := s.enqueueRecaps(ctx, poll, match, event, match.Score.String(), deltas); err != nil {
@@ -322,7 +322,7 @@ func (s *ResultSettlementService) settleOne(ctx context.Context, event competiti
 	return nil
 }
 
-func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, standings, finalStandings []common.StandingNotification, majorFinal bool, baseline *common.MatchResultBaseline) error {
+func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event competition.Event, match competition.Match, poll prediction.Poll, standings, finalStandings []common.StandingNotification, majorFinal bool, baseline *common.MatchResultBaseline, corrected bool) error {
 	var firstName, secondName string
 	if match.FirstTeam != nil {
 		firstName = match.FirstTeam.Name
@@ -331,8 +331,8 @@ func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event 
 		secondName = match.SecondTeam.Name
 	}
 	notification := common.MatchResultNotification{
-		Baseline: baseline,
-		ChatID:   poll.ChatID.Value, TopicID: poll.TopicID, ReplyToMessageID: poll.TelegramMessageID,
+		Baseline: baseline, Corrected: corrected,
+		ChatID: poll.ChatID.Value, TopicID: poll.TopicID, ReplyToMessageID: poll.TelegramMessageID,
 		EventID: event.ID.Value.String(), EventName: event.Name, Stage: match.Stage, Format: match.Format.Label(),
 		FirstTeam: firstName, SecondTeam: secondName, Score: match.Score.String(), Standings: standings, MajorFinal: majorFinal, FinalStandings: finalStandings, MapScores: mapScoreLines(match.Maps),
 		Game: string(event.Game), FirstSide: teamBadge(match.FirstTeam), SecondSide: teamBadge(match.SecondTeam),
@@ -349,13 +349,13 @@ func (s *ResultSettlementService) enqueueMatchResult(ctx context.Context, event 
 }
 
 func (s *ResultSettlementService) matchResultBaseline(ctx context.Context, pollID common.PollID,
-	before, finalBefore []scoring.UserStanding, awards map[common.UserID]int, revising bool) (*common.MatchResultBaseline, error) {
+	before, finalBefore []scoring.UserStanding, awards map[common.UserID]int, revising bool) (*common.MatchResultBaseline, bool, error) {
 	if store, ok := s.outbox.(interface {
 		DiscardPendingMatchResults(context.Context, common.PollID) (*common.MatchResultBaseline, error)
 	}); ok && revising {
 		baseline, err := store.DiscardPendingMatchResults(ctx, pollID)
 		if err != nil || baseline != nil {
-			return baseline, err
+			return baseline, false, err
 		}
 	}
 	byUser := make(map[int64]int, len(awards))
@@ -364,7 +364,7 @@ func (s *ResultSettlementService) matchResultBaseline(ctx context.Context, pollI
 	}
 	return &common.MatchResultBaseline{
 		Awards: byUser, Standings: standingsByUser(before), FinalStandings: standingsByUser(finalBefore),
-	}, nil
+	}, revising, nil
 }
 
 func standingsByUser(standings []scoring.UserStanding) map[int64]common.ResultStandingBaseline {

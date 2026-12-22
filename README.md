@@ -315,6 +315,14 @@ In Quiet hours, enable silent delivery for immediate posts without sound during 
 group's local time window. By default, announcements and digests wait until the window
 ends. Match polls still open on time. Private notification preferences are separate.
 
+### Corrected results
+
+The bot updates the original result, scorecard and standings when a settled score changes.
+The post is marked **Result corrected**. A score updated before its first delivery produces
+a single final result. For old posts without a saved Telegram message ID or targets that
+Telegram explicitly reports as uneditable, a marked replacement is sent. The stored reference
+belongs to one poll, chat and topic and contains no player names, votes or message text.
+
 ## Using it day to day
 
 | Where | Command / action | What happens |

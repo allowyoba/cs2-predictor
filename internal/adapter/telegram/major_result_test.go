@@ -31,7 +31,7 @@ func TestMajorResultOnePostWithTwoTopThrees(t *testing.T) {
 				n.FinalStandings = append(n.FinalStandings, common.StandingNotification{Rank: rank, DisplayName: fmt.Sprint("Final Player ", rank)})
 			}
 			pub := NewMatchResultPublisher(h.Client, chats, h.Texts, "testbot")
-			if err := pub.sendResult(ctx, n); err != nil {
+			if err := pub.sendResult(ctx, n, &common.PublishedPost{}); err != nil {
 				t.Fatal(err)
 			}
 			if len(*calls) != 1 {
@@ -104,7 +104,7 @@ func TestMajorFullListsPublishFinalFirstWithoutFolding(t *testing.T) {
 				n.FinalStandings = append(n.FinalStandings, common.StandingNotification{Rank: rank, DisplayName: fmt.Sprint("Final Player ", rank)})
 			}
 			pub := NewMatchResultPublisher(h.Client, majorLayoutTestChats{chats, scoring.MajorFinalFull}, h.Texts, "testbot")
-			if err := pub.sendResult(ctx, n); err != nil {
+			if err := pub.sendResult(ctx, n, &common.PublishedPost{}); err != nil {
 				t.Fatal(err)
 			}
 			if len(*calls) != 1 {
@@ -158,7 +158,7 @@ func TestMajorFocusShowsFullFinalAndFoldsWholeMajor(t *testing.T) {
 		n.FinalStandings = append(n.FinalStandings, common.StandingNotification{Rank: rank, DisplayName: fmt.Sprint("Final Player ", rank)})
 	}
 	pub := NewMatchResultPublisher(h.Client, majorLayoutTestChats{chats, scoring.MajorFinalFocus}, h.Texts, "testbot")
-	if err := pub.sendResult(ctx, n); err != nil {
+	if err := pub.sendResult(ctx, n, &common.PublishedPost{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*calls) != 1 || (*calls)[0]["__method"] != "sendRichMessage" {
@@ -229,7 +229,7 @@ func TestResultListVisibility(t *testing.T) {
 					}
 				}
 				pub := NewMatchResultPublisher(h.Client, majorLayoutTestChats{chats, scoring.MajorFinalFocus}, h.Texts, "testbot")
-				if err := pub.sendResult(ctx, n); err != nil {
+				if err := pub.sendResult(ctx, n, &common.PublishedPost{}); err != nil {
 					t.Fatal(err)
 				}
 				if len(*calls) != 1 {

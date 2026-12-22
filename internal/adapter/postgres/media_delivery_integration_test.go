@@ -223,3 +223,45 @@ func TestChatImagesDefaultToStillAndRespectOptOut(t *testing.T) {
 		}
 	}
 }
+
+func TestPublishedPostDeliveryIsAtomicAndScoped(t *testing.T) {
+	pool, ctx, _ := normalizationFixture(t)
+	repo := pg.NewTelegramMedia(pool)
+	post := common.PublishedPost{Key: "match:fixture", ChatID: -883, TopicID: 5, MessageID: 73, Media: "rich_photo"}
+	if err := repo.SavePostDelivery(ctx, "first", post); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := repo.Delivery(ctx, "first"); err != nil || string(raw) != "{}" {
+		t.Fatal("receipt missing or retained message contents")
+	}
+	post.MessageID = 99
+	if err := repo.SavePostDelivery(ctx, "second", post); err != nil {
+		t.Fatal(err)
+	}
+	stale := post
+	stale.MessageID = 73
+	if err := repo.SavePostDelivery(ctx, "first", stale); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := repo.FindPost(ctx, stale); err != nil || saved != post {
+		t.Fatal("replay overwrote newer binding")
+	}
+	for _, other := range []common.PublishedPost{
+		{Key: "match:fixture", ChatID: -883, TopicID: 6},
+		{Key: "match:fixture", ChatID: -884, TopicID: 5},
+		{Key: "match:another", ChatID: -883, TopicID: 5},
+	} {
+		got, err := repo.FindPost(ctx, other)
+		if err != nil || got.MessageID != 0 {
+			t.Fatal("post crossed a chat, topic or poll")
+		}
+	}
+	invalid := post
+	invalid.ChatID = -884
+	if err := repo.SavePostDelivery(ctx, "bad", invalid); err == nil {
+		t.Fatal("missing parent allowed")
+	}
+	if raw, err := repo.Delivery(ctx, "bad"); err != nil || raw != nil {
+		t.Fatal("transaction left a false receipt")
+	}
+}
