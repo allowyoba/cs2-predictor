@@ -198,14 +198,23 @@ func matchResultCard(ctx context.Context, m *CardManager, n common.MatchResultNo
 
 func electionCard(b election.Ballot, locale common.LocaleCode) matchcard.Scene {
 	english := locale.Language() == "en"
-	s := matchcard.Scene{Kind: "finalists", Year: b.Year, English: english, Header: fmt.Sprintf("Игрок года · %d", b.Year), Footer: "Финалисты чата", Detail: "Очки · точность · точные счета"}
+	s := matchcard.Scene{Kind: "finalists", Year: b.Year, English: english, Header: fmt.Sprintf("Игрок года · %d", b.Year), Footer: "Финалисты чата"}
 	if english {
 		s.Header = fmt.Sprintf("Player of the year · %d", b.Year)
 		s.Footer = "Chat finalists"
-		s.Detail = "Points · accuracy · exact scores"
 	}
-	for _, c := range b.Candidates {
-		s.Entries = append(s.Entries, matchcard.Entry{Name: c.Name, Points: c.Points, Correct: c.Correct, Predictions: c.Predictions, Exact: c.Exact})
+	if b.Round == 0 {
+		s.Footer = "Предварительный отбор"
+		if english {
+			s.Footer = "Preliminary ranking"
+		}
+	}
+	for i, c := range b.Candidates[:min(3, len(b.Candidates))] {
+		row := matchcard.Entry{Name: c.Name, Points: c.Points, Correct: c.Correct, Predictions: c.Predictions, Exact: c.Exact}
+		if b.Round == 0 {
+			row.Rank = i + 1
+		}
+		s.Entries = append(s.Entries, row)
 	}
 	if b.WinnerID != nil {
 		for _, c := range b.Candidates {

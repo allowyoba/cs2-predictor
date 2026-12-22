@@ -105,7 +105,7 @@ func pollCardURL(baseURL string, id common.MatchID, zone string, locale common.L
 		return "", fmt.Errorf("invalid public media URL")
 	}
 	base.Path = "/api/miniapp/v1/matches/" + id.Value.String() + "/card"
-	params := url.Values{"v": {"6"}, "tz": {chat.ZoneOrDefault(zone).String()}}
+	params := url.Values{"v": {"7"}, "tz": {chat.ZoneOrDefault(zone).String()}}
 	if locale.Language() == "en" {
 		params.Set("lang", "en")
 	}

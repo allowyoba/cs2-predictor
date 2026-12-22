@@ -2,6 +2,7 @@ package matchcard
 
 import (
 	"bytes"
+	"golang.org/x/image/font"
 	"golang.org/x/image/math/fixed"
 	"image/png"
 	"strings"
@@ -48,5 +49,32 @@ func TestCardTextMeasuresTheGlyphsItDraws(t *testing.T) {
 	}
 	if initials("✨東京チーム") != "東京" {
 		t.Fatal("initials must skip decorative symbols")
+	}
+}
+
+func TestLongUnspacedNamesUseBothLines(t *testing.T) {
+	f, err := cardFont()
+	if err != nil {
+		t.Fatal(err)
+	}
+	face, err := newFace(f, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = face.Close() }()
+	for _, name := range []string{"東京選手東京選手東京選手", "ИмяБезПробелов2026", "LongPlayerHandle2026"} {
+		lines := nameLines(face, name, 362)
+		if len(lines) != 2 || strings.Join(lines, "") != name {
+			t.Fatalf("premature truncation: %q", lines)
+		}
+		for _, line := range lines {
+			if font.MeasureString(face, line).Ceil() > 362 {
+				t.Fatal("name overflow")
+			}
+		}
+	}
+	long := nameLines(face, strings.Repeat("中", 30), 362)
+	if len(long) != 2 || !strings.HasSuffix(long[1], "…") {
+		t.Fatal("missing overflow indicator")
 	}
 }
