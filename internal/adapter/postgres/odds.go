@@ -11,9 +11,15 @@ import (
 type OddsRepository struct {
 	pool      *pgxpool.Pool
 	Bookmaker string
+	preview   bool
 }
 
 func NewOddsRepository(pool *pgxpool.Pool) *OddsRepository { return &OddsRepository{pool: pool} }
+
+// Market previews have their own cache and never enter competitive scoring.
+func NewMarketPreviews(pool *pgxpool.Pool, bookmaker string) *OddsRepository {
+	return &OddsRepository{pool: pool, Bookmaker: bookmaker, preview: true}
+}
 
 func (r *OddsRepository) OddsEnabled(ctx context.Context, chat common.ChatID) (bool, error) {
 	var enabled bool

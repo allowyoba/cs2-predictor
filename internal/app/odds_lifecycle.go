@@ -106,6 +106,23 @@ type OddsLifecycle struct {
 	Log      *slog.Logger
 }
 
+// RefreshPreviews never advances a poll's scoring policy.
+func (s *OddsLifecycle) RefreshPreviews(ctx context.Context) {
+	_, err := s.Lock.Execute(ctx, "cs2predictor:market-previews", func(ctx context.Context) error {
+		now := s.Clock.Now()
+		refreshErr := s.refresh(ctx, now)
+		if store, ok := s.Store.(interface {
+			QueueMarketPreviews(context.Context, time.Time) error
+		}); ok {
+			return errors.Join(refreshErr, store.QueueMarketPreviews(ctx, s.Clock.Now()))
+		}
+		return refreshErr
+	})
+	if err != nil {
+		s.Log.Warn("market preview unavailable", "error", err)
+	}
+}
+
 func (s *OddsLifecycle) Dispatch(ctx context.Context) {
 	_, err := s.Lock.Execute(ctx, "cs2predictor:odds-lifecycle", func(ctx context.Context) error { return s.dispatch(ctx) })
 	if err != nil {

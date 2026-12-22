@@ -108,6 +108,8 @@ type Config struct {
 // grid.gg/open-access and liquipedia.net/api) — the adapters here are
 // unverified against the live APIs until one is configured.
 type EnrichmentConfig struct {
+	OddsPAPIKey     string
+	OddsBookmaker   string
 	OpenDotaEnabled bool
 
 	ValveVRSEnabled      bool
@@ -551,6 +553,8 @@ func LoadConfig() (Config, error) {
 	}
 
 	cfg.OpenRouterAPIKey = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
+	cfg.Enrichment.OddsPAPIKey = strings.TrimSpace(os.Getenv("ODDSPAPI_KEY"))
+	cfg.Enrichment.OddsBookmaker = envString("ODDSPAPI_BOOKMAKER", "unibet")
 	cfg.Enrichment.OpenDotaEnabled = envBool("OPENDOTA_ENABLED", false)
 	cfg.Enrichment.HLTVEnabled = envBool("HLTV_ENABLED", false)
 	cfg.Enrichment.HLTVAPIToken = os.Getenv("APIFY_TOKEN")

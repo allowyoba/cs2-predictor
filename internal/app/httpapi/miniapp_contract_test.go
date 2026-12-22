@@ -103,6 +103,7 @@ func sampleHistory() historyDTO {
 func sampleActive() activeEntryDTO {
 	starts := time.Now()
 	return activeEntryDTO{
+		ModelPrices: "1:0 1.50", MarketPrices: "1:0 1.25",
 		AIState: &common.AIState{Status: "WAITING"}, Game: "CS2", Event: "IEM", Chat: "Прогнозы", First: "G2", Second: "NAVI",
 		Predicted: "2:0", StartsAt: &starts, ClosesAt: starts, Stream: "https://example.invalid", Live: true, PollURL: "https://t.me/c/123/42",
 	}

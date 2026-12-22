@@ -2,7 +2,6 @@ package telegram
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"cs2predictor/internal/domain/competition"
@@ -15,16 +14,51 @@ type internalOddsEstimator interface {
 	EstimateForPoll(context.Context, common.PollID, competition.Match) (*oddsmodel.Snapshot, error)
 }
 
+type marketPreviewStore interface {
+	FreezePreview(context.Context, prediction.Poll, competition.Match, bool) (*prediction.OddsSnapshot, error)
+}
+
+func (g *PollGateway) previewDescription(ctx context.Context, poll prediction.Poll, match competition.Match, game competition.GameCode, locale common.LocaleCode, description string, switches map[string]bool) string {
+	if switches[string(common.ChatModelOdds)] {
+		if line := g.internalOddsLine(ctx, poll, match, game, locale); line != "" {
+			description = line + "\n" + description
+		}
+	}
+	if switches[string(common.ChatMarketOdds)] && (poll.Odds == nil || poll.Odds.IsInternal()) {
+		line := g.marketLine(ctx, poll, match, locale, switches[string(common.ChatMarketLate)])
+		description = line + "\n" + description
+	}
+	return description
+}
+
+func (g *PollGateway) marketLine(ctx context.Context, poll prediction.Poll, match competition.Match, locale common.LocaleCode, late bool) string {
+	if g.Market != nil {
+		q, err := g.Market.FreezePreview(ctx, poll, match, late)
+		if err == nil && q.Matches(match.Format) && !q.IsInternal() && !q.ObservedAt.IsZero() && q.ObservedAt.Before(poll.ClosesAt) {
+			labels := prediction.PreviewPrices(match.Format, false, q.Prices, nil)
+			return g.texts.Get("odds.market_preview", locale, escapeHTML(q.Bookmaker), q.ObservedAt.UTC().Format("02.01 15:04 UTC"), labels)
+		}
+		if err == nil && late {
+			return g.texts.Get("odds.market_wait", locale)
+		}
+	}
+	return g.texts.Get("odds.market_missing", locale)
+}
+
+// Truncate on whole lines to keep HTML tags and entities balanced.
+func pollDescription(description string) string {
+	if len([]rune(description)) <= telegramPollDescriptionLimit {
+		return description
+	}
+	text := string([]rune(description)[:telegramPollDescriptionLimit-1])
+	if i := strings.LastIndexByte(text, '\n'); i > 0 {
+		return text[:i] + "…"
+	}
+	return escapeHTML(truncate(plainCardText(description), telegramPollDescriptionLimit))
+}
+
 func (g *PollGateway) internalOddsLine(ctx context.Context, poll prediction.Poll, match competition.Match, game competition.GameCode, locale common.LocaleCode) string {
 	if g.InternalOdds == nil || game != competition.GameCS2 || poll.Odds.IsInternal() {
-		return ""
-	}
-	prefs, ok := g.chats.(common.NotifySwitchboard)
-	if !ok {
-		return ""
-	}
-	on, err := prefs.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatModelOdds))
-	if err != nil || !on {
 		return ""
 	}
 	snapshot, err := g.InternalOdds.EstimateForPoll(ctx, poll.ID, match)
@@ -35,15 +69,11 @@ func (g *PollGateway) internalOddsLine(ctx context.Context, poll prediction.Poll
 	if snapshot == nil {
 		return ""
 	}
-	labels := make([]string, 0, len(snapshot.Probabilities))
-	for _, score := range match.Format.PossibleScores() {
-		p := snapshot.Probabilities[score.String()]
-		if p <= 0 || p > 1 {
-			return ""
-		}
-		labels = append(labels, fmt.Sprintf("%s %.2f", score, 1/p))
+	labels := prediction.PreviewPrices(match.Format, false, nil, snapshot.Probabilities)
+	if labels == "" {
+		return ""
 	}
-	return g.texts.Get("odds.model_preview", locale, strings.Join(labels, " · "))
+	return g.texts.Get("odds.model_preview", locale, labels)
 }
 
 func oddsSourceLabel(texts *Texts, locale common.LocaleCode, odds *prediction.OddsSnapshot) string {
@@ -53,17 +83,9 @@ func oddsSourceLabel(texts *Texts, locale common.LocaleCode, odds *prediction.Od
 	return escapeHTML(odds.Bookmaker)
 }
 
-func (g *PollGateway) showOddsDisclosure(ctx context.Context, poll prediction.Poll) bool {
-	if poll.OddsMode != prediction.OddsInfo {
-		return poll.OddsMode != ""
+func showOddsDisclosure(poll prediction.Poll, prefs map[string]bool) bool {
+	if poll.OddsMode == prediction.OddsInfo {
+		return prefs[string(common.ChatOddsInfo)]
 	}
-	prefs, ok := g.chats.(common.NotifySwitchboard)
-	if !ok {
-		return false
-	}
-	on, err := prefs.NotifyEnabled(ctx, common.ScopeChat, poll.ChatID.Value, string(common.ChatOddsInfo))
-	if err != nil {
-		loggerFrom(ctx, g.log).Warn("informational odds preference unavailable", "chat", poll.ChatID.Value, "error", err)
-	}
-	return err == nil && on
+	return poll.OddsMode != ""
 }
