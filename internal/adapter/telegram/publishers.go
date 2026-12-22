@@ -976,10 +976,17 @@ func (p *pollReminderPublisher) Publish(ctx context.Context, message common.Outb
 		text += "\n" + italic(escapeHTML(n.ChatTitle))
 	}
 	request := map[string]any{"chat_id": n.UserID, "text": text, "parse_mode": "HTML"}
+	var rows [][]InlineButton
 	if link != "" {
-		request["reply_markup"] = InlineKeyboard{InlineKeyboard: [][]InlineButton{{urlButton(p.texts.Get("reminder.vote", locale), link)}}}
+		rows = append(rows, []InlineButton{urlButton(p.texts.Get("reminder.vote", locale), link)})
 	} else {
 		request["text"] = text + "\n\n" + p.texts.Get("reminder.hint", locale)
+	}
+	if target.ChatID.Value < 0 {
+		rows = append(rows, []InlineButton{button(p.texts.Get("day.title", locale), "pstats:reminder:"+strconv.FormatInt(target.ChatID.Value, 36))})
+	}
+	if len(rows) > 0 {
+		request["reply_markup"] = InlineKeyboard{InlineKeyboard: rows}
 	}
 	return sendPersonalNotification(ctx, p.client, p.chats, p.metrics, request)
 }

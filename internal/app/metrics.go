@@ -36,6 +36,7 @@ type Metrics struct {
 	// AdminActions/DMDeliveries cover the DM admin surface: what managers
 	// do, and whether the confirmation requests aimed at them actually
 	// arrive. Without these, "the bot never told me" has no answer.
+	Navigation   *prometheus.CounterVec
 	AdminActions *prometheus.CounterVec
 	DMDeliveries *prometheus.CounterVec
 	// The three below answer "is this thing still working" rather than
@@ -59,6 +60,26 @@ type Metrics struct {
 }
 
 // RecordAdminAction and RecordDMDelivery implement telegram.AdminMetrics.
+// Navigation never labels a raw callback, user, URL or group.
+func (m *Metrics) RecordNavigation(surface, section, result string) {
+	switch surface {
+	case "private", "group", "miniapp":
+	default:
+		return
+	}
+	switch section {
+	case "reminder", "day", "insights", "achievements", "settings", "results", "bets", "player", "stats", "schedule", "events", "odds", "menu", "notify", "hub", "manage", "survey", "miniapp", "help", "invite", "active", "chats", "history", "playoffs", "dashboard", "admin", "segments", "election", "awards":
+	default:
+		section = "other"
+	}
+	switch result {
+	case "ok", "error", "denied", "invalid":
+	default:
+		result = "error"
+	}
+	m.Navigation.WithLabelValues(surface, section, result).Inc()
+}
+
 func (m *Metrics) RecordAdminAction(action, result string) {
 	m.AdminActions.WithLabelValues(action, result).Inc()
 }
@@ -116,6 +137,7 @@ func NewMetrics(registry *prometheus.Registry) *Metrics {
 		HTTPPanics: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "http_panics_recovered_total", Help: "Panics recovered from an HTTP handler, by route.",
 		}, []string{"route"}),
+		Navigation: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bot_navigation_total", Help: "Menu actions and Mini App reads by fixed section and outcome."}, []string{"surface", "section", "result"}),
 		AdminActions: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "admin_actions_total", Help: "Admin actions attempted, by action and outcome.",
 		}, []string{"action", "result"}),
@@ -140,7 +162,7 @@ func NewMetrics(registry *prometheus.Registry) *Metrics {
 	}, []string{"resource"})
 	registry.MustRegister(m.JobLastRun, m.WebhookState, m.DeadLetters, m.Suggestions, m.HostUsage)
 	registry.MustRegister(m.SyncRuns, m.SyncEntities, m.ProviderCalls, m.ProviderLatency, m.PredictionPolls, m.OutboxEvents,
-		m.HTTPRequests, m.HTTPDuration, m.HTTPPanics, m.AdminActions, m.DMDeliveries)
+		m.HTTPRequests, m.HTTPDuration, m.HTTPPanics, m.AdminActions, m.DMDeliveries, m.Navigation)
 	registry.MustRegister(m.BusinessCalls, m.BusinessDuration, m.BusinessItems, m.RankingOutcomes, m.RankingItems, m.RankingLastSuccess, m.OddsFetch, m.JobRuns, m.JobRunning, m.JobDuration, m.ClientRequests, m.ClientDuration, m.OddsPreparation, m.HTTPInflight)
 	return m
 }
