@@ -327,6 +327,10 @@ func TestAnimationRefusedUsesStillBeforeText(t *testing.T) {
 					t.Fatal(err)
 				}
 				_, err = callPoll(ctx, h.Client, payload)
+				still, renderErr := matchcard.DefaultRenderer.Render(ctx, scene, false)
+				if renderErr != nil || payload["_media_kind"] != "photo" || payload["_media_key"] != mediaKey(still.Data) {
+					t.Fatal("fallback cached under the animation key")
+				}
 			} else {
 				payload["text"] = "Body"
 				_, err = h.Client.Call(withCard(ctx, cards, id, scene), "sendMessage", payload)

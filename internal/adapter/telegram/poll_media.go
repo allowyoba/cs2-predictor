@@ -34,6 +34,10 @@ func callPoll(ctx context.Context, client *Client, payload map[string]any) (json
 			photo["media"] = map[string]any{"type": "photo", "media": "attach://poll_card"}
 			photo["poll_card"] = inputFile{Name: still.Filename, Data: still.Data}
 			raw, err = client.Call(ctx, "sendPoll", photo)
+			if err == nil {
+				payload["_media_key"] = mediaKey(still.Data)
+				payload["_media_kind"] = "photo"
+			}
 			if !pollMediaRejected(err) {
 				return raw, err
 			}

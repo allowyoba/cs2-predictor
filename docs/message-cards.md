@@ -30,13 +30,16 @@ The existing text standings, navigation buttons and reply/topic context are reta
 Captions that would exceed Telegram's limit keep the complete ordinary message
 instead of silently truncating participants.
 
-Annual polls show three equally treated finalists, with points, accuracy and exact
-scores in the same order for everyone. Voting remains a native poll. The annual
-winner receives the selected classical gold player statuette on a dark pedestal.
-The year is the ballot's award year, not the publication date. Names and year are
+The annual preview numbers up to three candidates by their preliminary rank.
+An empty shortlist displays a text explanation. During voting, the image and
+description use the same letters as the native poll options, even when Telegram
+shuffles them. Each row has space for two lines of the name, points, outcome
+accuracy and exact scores. The same layout supports a two-candidate runoff.
+The annual winner receives the gold player statuette on a dark pedestal.
+The displayed year comes from the ballot. Names and year are
 rendered dynamically. The asset in `internal/platform/matchcard/assets/player-year.png`
-was generated with the built-in image generation tool from the selected design;
-it contains no baked-in recipient, year or HLTV branding.
+was generated with the built-in image generation tool from the selected design.
+The asset contains no baked-in recipient, year or HLTV branding.
 
 The renderers produce PNG and GIF locally. Text measurement and drawing share
 the same DejaVu Sans and [Noto Sans CJK](../internal/platform/matchcard/assets/NOTICE.md)
@@ -47,17 +50,18 @@ to three leaders. Shared places use separate rows. A hidden board stays out of
 the image. Buttons and full standings stay in the message. An explicitly enabled
 widget takes priority on a new message. Card navigation edits the existing menu.
 
-Text stays still throughout a three-second GIF. The first frame shows current
+Text stays still throughout a three-second GIF. Thirty frames at 100 ms each
+keep the duration stable during video conversion. The first frame shows current
 positions, including ties. Highlights move over emblems, metal and row accents.
 The file requests one playback. Telegram clients control the actual playback. Mini App shows
 PNG first and only plays GIF after an explicit button press, including on devices
 requesting reduced motion. Widgets respect `prefers-reduced-motion`, remember local
 motion preferences and expose a replay button for result movement.
 
-A shared render gate serializes encodes. The five-minute in-memory cache is bounded
+The renderer runs up to two encodes at a time. The five-minute in-memory cache is bounded
 by sixteen entries and 24 MiB, and distinguishes content, logo revisions, year and
 motion mode. Source logos are decoded only after byte and pixel-size checks.
-The public match-image endpoint contains public match information only; private
+The public match-image endpoint contains public match information only. Private
 rankings, candidate and award media are uploaded directly to Telegram or returned
 through the authenticated, authorized Mini App menu.
 
