@@ -107,8 +107,7 @@ func editPublishedPost(ctx context.Context, client *Client, body map[string]any,
 		return err
 	}
 	// Presentation interceptors can turn an edit into a new send.
-	ctx = context.WithValue(ctx, cardIntentKey{}, (*cardIntent)(nil))
-	ctx = context.WithValue(ctx, widgetIntentKey{}, (*widgetIntent)(nil))
+	ctx = withoutMediaPresentation(ctx)
 	method := "editMessageText"
 	switch post.Media {
 	case "photo", "animation":
