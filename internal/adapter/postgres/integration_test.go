@@ -5862,7 +5862,8 @@ func TestUserLocaleDistinguishesMissingPreferenceFromReadFailure(t *testing.T) {
 	}
 }
 
-func TestPollReminderDeliversToOptedInParticipantInTheirLanguage(t *testing.T) {
+func pendingPollFixture(t *testing.T) (*pgxpool.Pool, context.Context, common.PollID) {
+	t.Helper()
 	pool, ctx, match := normalizationFixture(t)
 	prior := match
 	prior.ID = common.NewMatchID()
@@ -5890,6 +5891,36 @@ func TestPollReminderDeliversToOptedInParticipantInTheirLanguage(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
+	return pool, ctx, pollID
+}
+
+func TestNextPendingPoll(t *testing.T) {
+	pool, ctx, id := pendingPollFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	deadline := now.Add(time.Hour)
+	if err := pg.NewChatRepository(pool).SetEnabledGames(ctx, common.ChatID{Value: -883}, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET closes_at=$2,telegram_message_id=42,topic_id=17 WHERE id=$1", id.Value, deadline); err != nil {
+		t.Fatal(err)
+	}
+	repo := pg.NewScoringRepository(pool)
+	for _, user := range []int64{101, 102, 103, 104} {
+		poll, err := repo.NextPendingPoll(ctx, common.UserID{Value: user}, now)
+		if err != nil || (poll != nil) != (user == 101) {
+			t.Fatalf("user %d poll=%v err=%v", user, poll, err)
+		}
+		if poll != nil && (poll.TopicID == nil || *poll.TopicID != 17 || poll.MessageID != 42 || poll.First != "A" || poll.Second != "B") {
+			t.Fatalf("poll=%v", poll)
+		}
+	}
+	if poll, err := repo.NextPendingPoll(ctx, common.UserID{Value: 101}, deadline); err != nil || poll != nil {
+		t.Fatalf("closed poll=%v err=%v", poll, err)
+	}
+}
+
+func TestPollReminderDeliversToOptedInParticipantInTheirLanguage(t *testing.T) {
+	pool, ctx, pollID := pendingPollFixture(t)
 	ids, err := pg.NewPredictionRepository(pool).PendingReminderParticipants(ctx, common.ChatID{Value: -883}, pollID, time.Now().Add(-time.Hour))
 	if err != nil || len(ids) != 1 || ids[0].Value != 101 {
 		t.Fatalf("pending participants = %v (error: %v)", ids, err)

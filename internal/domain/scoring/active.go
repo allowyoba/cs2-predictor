@@ -73,3 +73,12 @@ type ActiveRepository interface {
 	// the medals already awarded by the bot, not a score recomputed here.
 	UserMedals(ctx context.Context, userID common.UserID) ([]EventMedal, error)
 }
+
+// PendingPoll is a candidate for the private dashboard, subject to a live membership check.
+type PendingPoll struct {
+	ChatID                   common.ChatID
+	ChatTitle, First, Second string
+	ClosesAt                 time.Time
+	MessageID                int64
+	TopicID                  *int64
+}

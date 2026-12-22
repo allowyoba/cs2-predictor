@@ -24,9 +24,7 @@ func (a *MembershipAdapter) Role(ctx context.Context, chatID common.ChatID, user
 	if err != nil {
 		return "", err
 	}
-	var body struct {
-		Status string `json:"status"`
-	}
+	var body ChatMember
 	if err := json.Unmarshal(result, &body); err != nil {
 		return "", err
 	}
@@ -38,6 +36,9 @@ func (a *MembershipAdapter) Role(ctx context.Context, chatID common.ChatID, user
 	case "member":
 		return chat.RoleMember, nil
 	case "restricted":
+		if !chatMemberPresent(body) {
+			return chat.RoleLeft, nil
+		}
 		return chat.RoleRestricted, nil
 	case "kicked":
 		return chat.RoleKicked, nil
