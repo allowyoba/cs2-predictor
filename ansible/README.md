@@ -475,6 +475,17 @@ Compose is invoked with:
 This makes `./Caddyfile` resolve to the deployed configuration directory while keeping application secrets outside that
 directory.
 
+### Local bot image retention
+
+While holding the deployment lock, Ansible records the previous distinct image as
+`rollback_image` in `deployment.json`. Redeploying the same digest keeps that rollback
+target. After deployment or a successful rollback, cleanup checks the healthy Compose
+bot against the record and retains both local digests. It removes only unused,
+untagged digests from the same GHCR repository. Images referenced by any container,
+including stopped containers, are protected. Other services, data volumes, backup
+archives and registry releases are outside this cleanup. Missing or inconsistent
+release records prevent removal. A cleanup failure leaves a healthy deployment running.
+
 ## Backups and failures
 
 Before replacing application configuration, deployment acquires the host lock and creates a unique directory under
