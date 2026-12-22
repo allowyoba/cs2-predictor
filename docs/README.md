@@ -7,6 +7,9 @@
 | Задача | Документ | Источник проверки |
 |---|---|---|
 | Запуск и основные функции | [README.ru.md](../README.ru.md), [README.md](../README.md) | Makefile, команды бота, composition root |
+| Первоначальная настройка, повторные опросы и баллы | [Памятка администратора](../README.ru.md#настройка-группы-голосованием) | Панель управления группой в Telegram |
+| Опрос закрылся без итогов | [OBSERVABILITY.md](OBSERVABILITY.md#settings-surveys) | Метрики БД, правила оповещений и очередь доставки |
+| Коэффициенты и рейтинги | [ODDS_MODES.md](ODDS_MODES.md) | Режимы публикации и расчёта |
 | Переменные и значения по умолчанию | [CONFIGURATION.md](CONFIGURATION.md), [.env.example](../.env.example) | `internal/app/config.go` |
 | Деплой, SSH, backup и rollback | [Ansible README](../ansible/README.md) | workflows, playbooks и roles |
 | Хранение и миграции | [DATABASE.md](DATABASE.md) | PostgreSQL adapters и миграции |

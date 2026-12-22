@@ -35,27 +35,27 @@ run unattended for months.
   30-day trend comparison.
 - **Monthly/yearly digests** post automatically at 20:00 chat-local time; December 31st gets a full year-end wrap
   with six awards. Scheduled through the outbox, with retries and per-chat notification switches.
-- **Team crests/flags are source-selectable** per chat — PandaScore (every game) or HLTV (CS2 only, generally the
-  better-recognized source) — two independent switches, both falling back to the provider when HLTV has no data.
+- **CS2 team crests and flags.** The root operator selects the crest source for the whole deployment
+  in System tools. Each group chooses its flag source under `Settings → Appearance`.
+  Missing HLTV data falls back to the match provider.
 - **Team-data enrichment** (Valve Regional Standings, optionally HLTV ranking / GRID / Liquipedia) is context only
   — PandaScore alone is the source of truth for events, matches, and results. Providers are swappable with a
   circuit breaker: a failing one is skipped with exponentially growing cooldown.
-- **What it deliberately skips:** no guessed links between PandaScore teams and HLTV pages, and no betting odds. Optional ranking enrichment
-  stays separate from the match/result source.
+- **Optional [odds and rankings](docs/ODDS_MODES.md)** are enabled per group.
+  The bot does not guess links between PandaScore teams and HLTV pages.
 
 <details>
 <summary>More features (moderators, unsubscribe flow, tournament search, settings sync, change log, Topics, ops
 infrastructure)</summary>
 
 - **A change log per chat** — who changed the language, timezone, tier filter, subscribed, unsubscribed, or became
-  a moderator, and when. `Settings → Recent changes`.
+  a moderator, and when. `Settings → Access → Recent changes`.
 - **Settings can be copied across every chat you manage** (language, timezone, tier filter), with a confirmation
   screen naming exactly which chats it touches. Permissions are re-checked per chat at apply time, not cached.
 - **Personal and core chat settings live in both the bot and the Mini App**, split the same way in both: what you set for yourself vs.
   what you set for a chat you manage, never mixed on one screen. Every control writes immediately and rolls back
   visibly on failure. Moderator assignment, change logs, target follows and system alerts stay in the bot.
-- **Your own display name** for leaderboards, independent of your real Telegram name — `My stats → ✏️ My name in
-  lists`, one-tap reset back to your Telegram name.
+- **Your own display name** for leaderboards, independent of your real Telegram name — `Settings → ✏️ My name in results`, one-tap reset back to your Telegram name.
 - **Tournament subscriptions**: cleanup of finished tournaments is one button + one confirmation; active ones
   always sort above finished. Search happens in-chat with tier badges (🌟 S, ⭐ A, 🔹 other); `/events top` restricts
   to S/A, `/events all` searches everything. New S/A tournaments are offered to unsubscribed chats that enabled new-tournament notifications.
@@ -167,8 +167,9 @@ When access approval is enabled, users can request it inside the app; a denied d
 
 Match publication is deferred by default for existing and new groups. Turn off
 **Publish matches a day before the tournament** in group settings to restore immediate publication.
-With the day-before notice enabled, polls are released after successful delivery of that notice,
-including retry and quiet-hours delays. With notices disabled, polls open within 24 hours of the
+With the notice enabled, polls normally wait for delivery. When the first match is 30 minutes
+away or closer, a delayed notice is skipped and no longer blocks eligible polls.
+With notices disabled, polls open within 24 hours of the
 first match. Late subscriptions and running tournaments can receive polls immediately.
 Already published polls are preserved. `EVENT_EVE_LEAD` still controls the notice's own lead time.
 
@@ -247,6 +248,49 @@ HTTP timeouts, provider ordering, outbox batch sizes). Defaults: event catalog r
 (`SYNC_EVENTS_DELAY_MS=3600000`), matches sync every 3 minutes (`SYNC_MATCHES_DELAY_MS=180000`), digest-timing
 check runs every minute (`DIGEST_CHECK_DELAY_MS=60000`).
 
+## Finding an open prediction
+
+- **Group:** open `/menu → Matches` and choose a game if prompted. Up to three buttons
+  below the schedule link to open polls among the displayed matches, ordered by closing
+  time. The buttons show the deadline in the group time zone, which may differ from kickoff.
+- **DM:** open `/start` or `/menu`. The bot looks for the earliest unanswered poll in
+  groups where you have voted. It checks current membership before showing the shortcut.
+  If that candidate is inaccessible or verification fails, the regular menu still opens.
+  Use the group schedule to find other polls.
+- **Opt-in reminders** link to the original poll in its topic when possible. Otherwise
+  the reminder includes a text hint. To vote, select a score in the poll itself.
+
+## Setting up a group by vote
+
+1. As a Telegram group admin, open `/start → Administration → Manage groups` in DM.
+   Choose the group and open `Settings → Initial setup`.
+2. Select any of the 13 questions and choose **Review before sending**. Check the
+   group, default topic and options. Refresh the preview if the topic or questions change.
+3. Choose **Launch polls**. The confirmation shows how many questions were queued
+   and how many were skipped. Initial setup queues each question once per group.
+4. Each anonymous poll runs for 24 hours from publication. The question about data
+   for predictions allows multiple answers. The bot posts option counts in the same
+   topic after closing.
+
+**Apply decisions manually** in the selected group's settings. To repeat one question,
+use `Settings → Messages → Settings surveys` with permission to manage group settings.
+For missing results, see [survey diagnostics](docs/OBSERVABILITY.md#settings-surveys).
+
+### Series scoring
+
+Select `Settings → Tournaments → Scoring → Series scoring` in the group panel.
+Only newly created match polls inherit the change. Existing polls keep their scoring rules.
+
+| Format | Exact | Correct outcome, one map off | Correct outcome, two maps off | Wrong outcome |
+|---|---:|---:|---:|---:|
+| BO5 | 5 | 3 | 1 | 0 |
+| BO3 | 3 | 1 | — | 0 |
+| BO2, including draws | 2 | — | — | 0 |
+| BO1 | 2 | — | — | 0 |
+
+For a **3–0** BO5 result, 3–1 earns 3 points, 3–2 earns 1 and 2–3 earns 0.
+Other formats retain standard scoring. See [odds modes](docs/ODDS_MODES.md) for separate odds rules.
+
 ## Using it day to day
 
 | Where | Command / action | What happens |
@@ -254,12 +298,12 @@ check runs every minute (`DIGEST_CHECK_DELAY_MS=60000`).
 | Group | `/menu` | Opens the main menu |
 | Group | `/events Cologne` (`top`/`all` variants) | Search + subscribe; `Tournaments → Add → Search by name` does the same via ForceReply. Already-subscribed events are filtered out. |
 | Group | `/stats` | Latest month/year with data, all-time, per-tournament, a period picker for older data |
-| Group | `/timezone Europe/Moscow` | Sets the chat's timezone (managers only) — or `Settings → Timezone` for 8 common zones one tap away |
+| Group | `/timezone Europe/Moscow` | Sets the chat's timezone (managers only) — or `Settings → Messages → Timezone` for 8 common zones one tap away |
 | Group | `/topic here` | Binds the current Topic as the chat's default (managers only) |
-| Group | `Settings → Moderators` | Lists moderators; `/moderator add`/`remove` (reply to their message) appoints/removes, removal now asks to confirm |
-| DM | `/start`, `/menu` | Opens your personal cabinet — results, form, bets, settings |
+| Group panel in DM | `Settings → Access → Moderators` | Lists moderators; `/moderator add`/`remove` (reply to their message) appoints/removes, removal now asks to confirm |
+| DM | `/start`, `/menu` | Opens your personal dashboard or the administration hub, depending on your role |
 | DM | `/stats` | Opens your results across every group you've voted in — all-time/yearly/monthly/per-chat. Votes in different chats count separately; a tournament tracked by two of your chats counts once toward your combined numbers. |
-| DM | `🔥 Моя форма` | Streaks/form/accuracy/trend; Mini App analytics is a separate row near the bottom of the personal cabinet |
+| DM | `🔥 My Form` | Streaks/form/accuracy/trend; Mini App analytics is a separate row near the bottom of the personal cabinet |
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |
 | Any | Unsubscribe | Needs the second confirmation described above, except the bulk "clean up finished tournaments" flow |
 
