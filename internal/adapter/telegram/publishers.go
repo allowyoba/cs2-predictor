@@ -875,7 +875,7 @@ func NewResultRecapPublisher(client *Client, chats chat.Repository, texts *Texts
 }
 
 type pollReminderStore interface {
-	PollReminderDeadline(context.Context, common.PollID, common.UserID, time.Time, time.Time, time.Time) (time.Time, error)
+	PollReminderDeadline(context.Context, common.PollID, common.UserID, time.Time, time.Time, time.Time) (time.Time, string, error)
 }
 
 type pollReminderPublisher struct {
@@ -910,7 +910,7 @@ func (p *pollReminderPublisher) Publish(ctx context.Context, message common.Outb
 	if n.ClaimedAt != nil {
 		claimedAt = *n.ClaimedAt
 	}
-	deadline, err := p.store.PollReminderDeadline(ctx, common.PollID{Value: id}, common.UserID{Value: n.UserID}, now, now.Add(p.lead), claimedAt)
+	deadline, link, err := p.store.PollReminderDeadline(ctx, common.PollID{Value: id}, common.UserID{Value: n.UserID}, now, now.Add(p.lead), claimedAt)
 	if err != nil {
 		return err
 	}
@@ -929,10 +929,13 @@ func (p *pollReminderPublisher) Publish(ctx context.Context, message common.Outb
 	if n.ChatTitle != "" {
 		text += "\n" + italic(escapeHTML(n.ChatTitle))
 	}
-	text += "\n\n" + p.texts.Get("reminder.hint", locale)
-	return sendPersonalNotification(ctx, p.client, p.chats, p.metrics, map[string]any{
-		"chat_id": n.UserID, "text": text, "parse_mode": "HTML",
-	})
+	request := map[string]any{"chat_id": n.UserID, "text": text, "parse_mode": "HTML"}
+	if link != "" {
+		request["reply_markup"] = InlineKeyboard{InlineKeyboard: [][]InlineButton{{urlButton(p.texts.Get("reminder.vote", locale), link)}}}
+	} else {
+		request["text"] = text + "\n\n" + p.texts.Get("reminder.hint", locale)
+	}
+	return sendPersonalNotification(ctx, p.client, p.chats, p.metrics, request)
 }
 
 // NewTeamMatchOperatorPingPublisher delivers the one-line "a new team-match
