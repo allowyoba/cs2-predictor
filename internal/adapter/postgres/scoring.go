@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"cs2predictor/internal/domain/chat"
@@ -166,17 +167,23 @@ func periodClause(period scoring.StatsPeriod, zone *time.Location) (string, []an
 	if period.MajorFinal {
 		clause += " AND EXISTS (SELECT 1 FROM event_stage es WHERE es.id=m.stage_id AND es.event_id=m.event_id AND " + majorFinalStages + ")"
 	}
-	return clause + gameClause(period.Game, next) + teamClause(period.TeamID, next) + followClause(period, next), args
+	return clause + gameClause(period.Game, next) + teamClause(period.TeamIDs, next) + followClause(period, next), args
 }
 
-// teamClause narrows a period to matches one team played in, either side —
-// the team-scoped cut a team subscription grants (see
-// subscription.ResolveChatStatsScope). nil means every match.
-func teamClause(teamID *common.TeamID, next func(any) string) string {
-	if teamID == nil {
+// EXISTS counts a match once even when both teams are followed.
+func teamClause(teams []common.TeamID, next func(any) string) string {
+	if teams == nil {
 		return ""
 	}
-	return " AND EXISTS (SELECT 1 FROM match_team mt WHERE mt.match_id = m.id AND mt.team_id = " + next(teamID.Value) + ")"
+	const prefix = " AND EXISTS (SELECT 1 FROM match_team mt WHERE mt.match_id = m.id AND mt.team_id = "
+	if len(teams) == 1 {
+		return prefix + next(teams[0].Value) + ")"
+	}
+	ids := make([]uuid.UUID, len(teams))
+	for i, team := range teams {
+		ids[i] = team.Value
+	}
+	return prefix + "ANY(" + next(ids) + "::uuid[]))"
 }
 
 // betweenClause bounds a period by when its matches were played.
@@ -224,7 +231,9 @@ const leaderboardWinsSelect = `
 	       COUNT(scoped.poll_id) FILTER (WHERE scoped.kind = 'EXACT_SCORE') AS exact_count,
 	       COUNT(scoped.poll_id) FILTER (WHERE scoped.kind IN ('EXACT_SCORE','OUTCOME')) AS correct_count,
 	       COUNT(DISTINCT scoped.poll_id) AS prediction_count,
-	       COUNT(DISTINCT scoped.event_id) AS tournament_count
+	       COUNT(DISTINCT scoped.event_id) AS tournament_count,
+	       COALESCE((SELECT exact_tiebreak FROM event_chat_completion WHERE chat_id=$1 AND event_id=$%d),
+	                (SELECT exact_tiebreak FROM telegram_chat WHERE id=$1), false)
 	  FROM scoped
 	  JOIN telegram_user u ON u.id = scoped.user_id`
 
@@ -246,6 +255,8 @@ func (r *ScoringRepository) leaderboard(ctx context.Context, chatID common.ChatI
 		clause += " AND p.status <> 'CANCELLED' AND EXISTS (SELECT 1 FROM match_settlement ms WHERE ms.poll_id=p.id)"
 	}
 	args := append([]any{chatID.Value}, extraArgs...)
+	args = append(args, period.EventID.Value)
+	selectBoard := fmt.Sprintf(leaderboardWinsSelect, len(args))
 	args = append(args, scoring.LeaderboardMaxParticipants)
 	limitPlaceholder := fmt.Sprintf("$%d", len(args))
 
@@ -253,7 +264,7 @@ func (r *ScoringRepository) leaderboard(ctx context.Context, chatID common.ChatI
 	// capped result still keeps the true top LeaderboardMaxParticipants
 	// participants (and in the same relative order DenseRank would produce)
 	// rather than an arbitrary DB-order-dependent subset.
-	rows, err := executor(ctx, r.pool).Query(ctx, leaderboardWinsQuery+clause+leaderboardWinsSelect+`
+	rows, err := executor(ctx, r.pool).Query(ctx, leaderboardWinsQuery+clause+selectBoard+`
 		 GROUP BY u.id, u.display_name
 		 ORDER BY points DESC, exact_count DESC, prediction_count DESC, u.id ASC
 		 LIMIT `+limitPlaceholder, args...)
@@ -267,7 +278,7 @@ func (r *ScoringRepository) leaderboard(ctx context.Context, chatID common.ChatI
 		var s scoring.UserStanding
 		var userVal int64
 		if err := rows.Scan(&userVal, &s.DisplayName, &s.Points, &s.ExactPredictions, &s.CorrectPredictions,
-			&s.Predictions, &s.Tournaments); err != nil {
+			&s.Predictions, &s.Tournaments, &s.ExactTiebreak); err != nil {
 			return nil, err
 		}
 		s.UserID = common.UserID{Value: userVal}
@@ -279,7 +290,7 @@ func (r *ScoringRepository) leaderboard(ctx context.Context, chatID common.ChatI
 	if period.MajorFinal || !details {
 		return scoring.DenseRank(out), nil
 	}
-	medals, err := r.periodMedals(ctx, "em.chat_id", args[:len(args)-1], clause)
+	medals, err := r.periodMedals(ctx, "em.chat_id", args[:len(args)-2], clause)
 	if err != nil {
 		return nil, err
 	}

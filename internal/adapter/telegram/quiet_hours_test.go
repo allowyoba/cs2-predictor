@@ -16,10 +16,14 @@ import (
 // and hold nothing that would be worthless late.
 
 // recordingPublisher stands in for whatever is being wrapped.
-type recordingPublisher struct{ published int }
+type recordingPublisher struct {
+	published  int
+	silentChat int64
+}
 
 func (p *recordingPublisher) Supports(string) bool { return true }
-func (p *recordingPublisher) Publish(context.Context, common.OutboxMessage) error {
+func (p *recordingPublisher) Publish(ctx context.Context, _ common.OutboxMessage) error {
+	p.silentChat, _ = ctx.Value(silentChatKey{}).(int64)
 	p.published++
 	return nil
 }
@@ -137,9 +141,77 @@ func TestQuietHoursView_ShowsThePresetsAndTheWayOut(t *testing.T) {
 		t.Fatalf("expected the chat's zone to be named, got %q", text)
 	}
 	markup, _ := json.Marshal((*calls)[0]["reply_markup"])
-	for _, want := range []string{"23:00–08:00", "settings:quiet:-1"} {
+	for _, want := range []string{"23:00–08:00", "settings:quiet:-1", "settings:quiet_silent:on"} {
 		if !strings.Contains(string(markup), want) {
 			t.Fatalf("expected %q among the choices, got %s", want, markup)
+		}
+	}
+}
+
+func TestQuietHoursSilentDeliveryStaysInItsWindowAndChat(t *testing.T) {
+	chats, message := quietChat(t, minutesAt(23), minutesAt(8))
+	ctx := context.Background()
+	settings, err := chats.Find(ctx, common.ChatID{Value: -1})
+	if err != nil || settings == nil {
+		t.Fatal("missing chat")
+	}
+	settings.QuietSilent = true
+	if _, err := chats.Save(ctx, *settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, hour := range []int{22, 23, 0, 7, 8} {
+		inner := &recordingPublisher{}
+		clock := common.FixedClock(atMoscow(t, hour))
+		if err := WithQuietHours(inner, chats, clock).Publish(ctx, message); err != nil {
+			t.Fatal(err)
+		}
+		quiet := hour == 23 || hour < 8
+		if inner.published != 1 || (inner.silentChat == -1) != quiet || settings.SilentAt(clock.Now()) != quiet {
+			t.Fatalf("unexpected silent delivery at hour %d", hour)
+		}
+	}
+	ctx = silentDelivery(ctx, -1)
+	for _, tc := range []struct {
+		method string
+		chat   int64
+		want   bool
+	}{
+		{"sendMessage", -1, true}, {"sendPhoto", -1, true}, {"sendPoll", -1, true}, {"sendAnimation", -1, true},
+		{"sendMessage", -2, false}, {"editMessageText", -1, false}, {"stopPoll", -1, false},
+	} {
+		body := map[string]any{"chat_id": tc.chat}
+		got := silentPayload(ctx, tc.method, body).(map[string]any)
+		if (got["disable_notification"] == true) != tc.want || body["disable_notification"] != nil {
+			t.Errorf("unexpected payload for %s", tc.method)
+		}
+	}
+}
+
+func TestChatRulesCallbacksRequireManagerAndAreIdempotent(t *testing.T) {
+	srv, _ := newRecordingServer(t)
+	defer srv.Close()
+	handler, chats := newTestHandler(t, srv)
+	ctx := context.Background()
+	id := common.ChatID{Value: -1}
+	if _, err := chats.Save(ctx, chat.Settings{ChatID: id, Locale: common.LocaleRU, Timezone: "UTC", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, manager := range []bool{false, true} {
+		if manager {
+			handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
+		}
+		for _, setting := range []string{"exact_tiebreak", "quiet_silent"} {
+			data := "settings:" + setting + ":on"
+			cb := &CallbackQuery{ID: "test", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: id.Value, Type: "group"}}, Data: &data}
+			for range 2 {
+				if err := handler.handleCallback(ctx, cb); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		got, err := chats.Find(ctx, id)
+		if err != nil || got == nil || got.QuietSilent != manager || got.ExactTiebreak != manager {
+			t.Fatal("incorrect access guard or duplicate toggle")
 		}
 	}
 }

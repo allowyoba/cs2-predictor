@@ -304,13 +304,15 @@ func TestMiniappSettings_PatchTouchesOnlyWhatItNames(t *testing.T) {
 	mux.Handle("PATCH /api/miniapp/v1/chats/{id}/settings", handler)
 	recorder := httptest.NewRecorder()
 	mux.ServeHTTP(recorder, settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/chats/-100/settings",
-		signInitData(t, `{"id":42,"first_name":"Аня"}`, time.Now()), map[string]any{"prefer_hltv_flags": true}))
+		signInitData(t, `{"id":42,"first_name":"Аня"}`, time.Now()), map[string]any{
+			"prefer_hltv_flags": true, "points_mode": "series", "quiet_silent": true, "exact_tiebreak": true,
+		}))
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body)
 	}
 	saved := store.settings[-100]
-	if !saved.PreferHLTVFlags {
+	if !saved.PreferHLTVFlags || !saved.QuietSilent || !saved.ExactTiebreak || saved.PointsMode != competition.PointsSeries {
 		t.Fatal("the named field was not saved")
 	}
 	if !saved.DefaultTopTierOnly || saved.Timezone != chat.DefaultTimezone {

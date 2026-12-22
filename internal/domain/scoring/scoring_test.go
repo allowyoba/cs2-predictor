@@ -184,3 +184,26 @@ func TestSeriesAwards(t *testing.T) {
 		}
 	}
 }
+
+func TestDenseRankOptionalExactTiebreak(t *testing.T) {
+	rows := []UserStanding{
+		{Points: 8, ExactPredictions: 0, Predictions: 10},
+		{Points: 7, ExactPredictions: 3, Predictions: 3},
+		{Points: 8, ExactPredictions: 2, Predictions: 3},
+		{Points: 8, ExactPredictions: 2, Predictions: 8},
+	}
+	for _, tc := range []struct {
+		on   bool
+		want []int
+	}{{false, []int{1, 1, 1, 2}}, {true, []int{1, 1, 2, 3}}} {
+		for i := range rows {
+			rows[i].ExactTiebreak = tc.on
+		}
+		ranked := DenseRank(rows)
+		for i, row := range ranked {
+			if row.Rank != tc.want[i] {
+				t.Fatalf("enabled=%t row %d rank=%d want %d", tc.on, i, row.Rank, tc.want[i])
+			}
+		}
+	}
+}

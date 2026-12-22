@@ -52,10 +52,10 @@ func (f *fakeScoringForScope) ReplaceAwards(context.Context, common.PollID, []sc
 }
 func (f *fakeScoringForScope) Leaderboard(_ context.Context, _ common.ChatID, period scoring.StatsPeriod) ([]scoring.UserStanding, error) {
 	f.calls = append(f.calls, period)
-	if period.TeamID == nil {
+	if period.TeamIDs == nil {
 		return f.full, nil
 	}
-	return f.byTeam[period.TeamID.Value.String()], nil
+	return f.byTeam[period.TeamIDs[0].Value.String()], nil
 }
 func (f *fakeScoringForScope) MedalCounts(context.Context, common.ChatID) (map[common.UserID]scoring.MedalCount, error) {
 	return nil, nil
@@ -154,7 +154,7 @@ func TestTournamentScopeService_TeamOnly_ReturnsScopedNotFull(t *testing.T) {
 	// It must never have asked the scoring repo for the unscoped full
 	// leaderboard.
 	for _, call := range scoringRepo.calls {
-		if call.TeamID == nil {
+		if len(call.TeamIDs) == 0 {
 			t.Fatalf("must not query the full leaderboard when only team-scoped, period=%+v", call)
 		}
 	}
@@ -228,5 +228,23 @@ func TestTournamentScopeService_SubscribedTeamNotInTournament_NoAccess(t *testin
 	}
 	if view.Scope.HasAnyAccess() {
 		t.Fatalf("expected no access for a team not in this tournament's field, got %+v", view.Scope)
+	}
+}
+
+func TestTournamentScopeQueriesBothFollowedTeamsTogether(t *testing.T) {
+	eventID := common.NewEventID()
+	a, b := common.NewTeamID(), common.NewTeamID()
+	matches := map[common.EventID][]competition.Match{eventID: {matchBetween(eventID, a, b)}}
+	repo := &fakeScoringForScope{}
+	targets := []subscription.TargetSubscription{
+		{Kind: subscription.TargetTeam, TargetID: a.Value.String(), Active: true},
+		{Kind: subscription.TargetTeam, TargetID: b.Value.String(), Active: true},
+	}
+	service, chatID := newScopeService(t, nil, targets, matches, repo)
+	if _, err := service.Resolve(context.Background(), chatID, eventID); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.calls) != 1 || len(repo.calls[0].TeamIDs) != 2 {
+		t.Fatal("expected a single query scoped to both teams")
 	}
 }

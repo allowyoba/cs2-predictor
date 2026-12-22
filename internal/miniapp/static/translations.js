@@ -62,7 +62,10 @@ window.PredictorMessages = {
 "ui.ai_quota":"Лимит запросов ИИ исчерпан.",
 "ui.ai_pending":"Прогноз ИИ ожидает обработки.",
 
-"ui.quiet_scope_hint":"Тихие часы откладывают объявления, дайджесты и итоги турниров. Результаты матчей приходят сразу без звука. Разбор ИИ включён в результат матча. Трансляция публикуется не раньше начала матча.",
+"ui.exact_tiebreak":"При равных баллах выше тот, у кого больше точных счетов",
+"ui.quiet_silent":"Отправлять сразу без звука",
+"ui.scoring_hint":"Шкала применяется к новым опросам. В режиме по формату серии за неверный исход дают 0. При одинаковых баллах и числе точных счетов игроки делят место. Завершённые турниры сохраняют прежнее правило.",
+"ui.quiet_scope_hint":"В режиме без звука сообщения приходят сразу. Иначе анонсы и дайджесты ждут конца тихих часов, а результаты зависят от настройки обновлений матчей. Опросы выходят вовремя.",
 
 "ui.ai_forecast":"🤖 Прогноз ИИ · {0}",
 "ui.ai_confidence":"Точный счёт · оценка модели {0}%",
@@ -577,7 +580,10 @@ window.PredictorMessages = {
 "ui.ai_quota":"AI request quota exhausted.",
 "ui.ai_pending":"AI forecast awaiting processing.",
 
-"ui.quiet_scope_hint":"Quiet hours defer announcements, digests and tournament recaps. Match results arrive immediately and silently. AI analysis is included in match results. Broadcasts wait until kickoff.",
+"ui.exact_tiebreak":"Break points ties by exact scores",
+"ui.quiet_silent":"Send immediately without sound",
+"ui.scoring_hint":"The scoring mode applies to new polls. Series scoring awards zero for the wrong outcome. Players tied on points and exact scores share a rank. Completed tournaments keep the original rule.",
+"ui.quiet_scope_hint":"Silent delivery sends messages immediately. Otherwise announcements and digests wait for quiet hours to end. Match results follow the match updates setting. Polls arrive on time.",
 
 "ui.ai_forecast":"🤖 AI forecast · {0}",
 "ui.ai_confidence":"Exact score · model estimate {0}%",

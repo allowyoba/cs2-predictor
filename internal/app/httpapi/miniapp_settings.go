@@ -84,6 +84,8 @@ type chatSettingsDTO struct {
 	QuietFrom             int                    `json:"quiet_from"`
 	QuietTo               int                    `json:"quiet_to"`
 	PointsMode            competition.PointsMode `json:"points_mode"`
+	ExactTiebreak         bool                   `json:"exact_tiebreak"`
+	QuietSilent           bool                   `json:"quiet_silent"`
 	ResultPlainText       bool                   `json:"result_plain_text"`
 	MatchUpdatesImmediate bool                   `json:"match_updates_immediate"`
 	AIBenchmarkRanked     bool                   `json:"ai_benchmark_ranked"`
@@ -222,6 +224,7 @@ func chatSettingsView(ctx context.Context, switches common.NotifySwitchboard, se
 		CanManage:             true,
 		ResultLeaderboardSize: settings.ResultLeaderboardSize,
 		PointsMode:            settings.PointsMode,
+		ExactTiebreak:         settings.ExactTiebreak, QuietSilent: settings.QuietSilent,
 		ResultPlainText:       settings.ResultPlainText,
 		MatchUpdatesImmediate: settings.MatchUpdatesImmediate,
 		AIBenchmarkRanked:     settings.AIBenchmarkRanked,
@@ -448,6 +451,8 @@ type chatPatch struct {
 	QuietFrom                 *int                    `json:"quiet_from"`
 	QuietTo                   *int                    `json:"quiet_to"`
 	PointsMode                *competition.PointsMode `json:"points_mode"`
+	ExactTiebreak             *bool                   `json:"exact_tiebreak"`
+	QuietSilent               *bool                   `json:"quiet_silent"`
 	ResultPlainText           *bool                   `json:"result_plain_text"`
 	MatchUpdatesImmediate     *bool                   `json:"match_updates_immediate"`
 	AIBenchmarkRanked         *bool                   `json:"ai_benchmark_ranked"`
@@ -643,6 +648,12 @@ func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.
 	}
 
 	changed := false
+	if patch.ExactTiebreak != nil {
+		settings.ExactTiebreak, changed = *patch.ExactTiebreak, true
+	}
+	if patch.QuietSilent != nil {
+		settings.QuietSilent, changed = *patch.QuietSilent, true
+	}
 	if patch.PointsMode != nil {
 		settings.PointsMode, changed = *patch.PointsMode, true
 	}

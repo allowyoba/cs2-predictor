@@ -45,7 +45,7 @@ func userPeriodClause(period scoring.StatsPeriod) (string, []any) {
 	if period.ChatID != nil {
 		clause += " AND p.chat_id = " + next(period.ChatID.Value)
 	}
-	return clause + gameClause(period.Game, next) + teamClause(period.TeamID, next) + followClause(period, next), args
+	return clause + gameClause(period.Game, next) + teamClause(period.TeamIDs, next) + followClause(period, next), args
 }
 
 // UserStats aggregates one Telegram user's finished predictions across every
