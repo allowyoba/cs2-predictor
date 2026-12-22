@@ -31,7 +31,7 @@ func chatPreferenceCategory(kind ChatNotificationKind) string {
 		return "standings"
 	case ChatVisualCards, ChatWidgetMotion:
 		return "appearance"
-	case ChatWidgets, ChatModelOdds:
+	case ChatWidgets, ChatModelOdds, ChatMarketOdds, ChatMarketLate:
 		return "experimental"
 	default:
 		return ""

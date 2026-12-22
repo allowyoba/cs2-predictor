@@ -16,16 +16,28 @@ import (
 )
 
 func (g *PollGateway) pollOptions(ctx context.Context, poll prediction.Poll, payload map[string]any) error {
-	return g.pollOptionsForMatch(ctx, poll, payload, nil, nil)
-}
-func (g *PollGateway) pollOptionsForMatch(ctx context.Context, poll prediction.Poll, payload map[string]any, match *competition.Match, event *competition.Event) error {
-	switches, ok := g.chats.(common.NotifySwitchboard)
-	if !ok {
-		return nil
-	}
-	prefs, err := switches.NotifySettings(ctx, common.ScopeChat, poll.ChatID.Value)
+	prefs, err := g.pollPreferences(ctx, poll.ChatID)
 	if err != nil {
 		return err
+	}
+	return g.pollOptionsForMatch(ctx, poll, payload, nil, nil, prefs, nil)
+}
+
+func (g *PollGateway) pollPreferences(ctx context.Context, id common.ChatID) (map[string]bool, error) {
+	switches, ok := g.chats.(common.NotifySwitchboard)
+	if !ok {
+		return nil, nil
+	}
+	prefs, err := switches.NotifySettings(ctx, common.ScopeChat, id.Value)
+	if prefs == nil && err == nil {
+		prefs = map[string]bool{}
+	}
+	return prefs, err
+}
+
+func (g *PollGateway) pollOptionsForMatch(ctx context.Context, poll prediction.Poll, payload map[string]any, match *competition.Match, event *competition.Event, prefs map[string]bool, stored *chat.Settings) error {
+	if prefs == nil {
+		return nil
 	}
 	if prefs[string(common.ChatHidePollResults)] {
 		payload["hide_results_until_closes"] = true
@@ -36,11 +48,14 @@ func (g *PollGateway) pollOptionsForMatch(ctx context.Context, poll prediction.P
 	}
 	if mode != "NONE" {
 		motion := mode == "ANIMATION"
-		settings, err := g.pollPresentation(ctx, poll.ChatID)
-		if err != nil {
-			return err
+		if stored == nil {
+			settings, err := g.pollPresentation(ctx, poll.ChatID)
+			if err != nil {
+				return err
+			}
+			stored = &settings
 		}
-		zone, locale := settings.Timezone, settings.Locale
+		zone, locale := stored.Timezone, stored.Locale
 		if g.Cards != nil && match != nil && event != nil {
 			scene := matchcard.MatchScene(*match, *event, chat.ZoneOrDefault(zone), locale.Language() == "en", g.Cards.logo(ctx, match.FirstTeam.ID.Value.String()), g.Cards.logo(ctx, match.SecondTeam.ID.Value.String()))
 			return g.Cards.attachScene(ctx, payload, scene, motion)

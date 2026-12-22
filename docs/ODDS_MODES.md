@@ -27,6 +27,30 @@ server-side vote writes recheck deadline, match status, teams, format and snapsh
 They use virtual units only: 1000 per prediction, exact-score payout of
 1000 × decimal odds, net result = payouts minus stakes. No real-money transactions.
 
+## Displaying prices alongside a poll
+
+The chat manager can show the CS2 model, the market, both or neither. Both
+preview switches default to off and survive changes to notification presets.
+The poll description labels the sources separately. Active predictions in
+the Mini App show the frozen prices in the current team order. Turning a
+preview off hides it there. Published poll options and scores stay unchanged.
+
+Market previews require an optional `ODDSPAPI_KEY`. An absent or empty key
+disables external requests. `ODDSPAPI_BOOKMAKER` defaults to `unibet`.
+If a matching complete quote is unavailable the poll goes out on time.
+Enable **Send missing odds later** to allow one follow-up when a complete
+quote appears before voting closes. Disabling either switch stops the
+follow-up. The four modes above still control scoring and contest notices.
+
+The worker checks active subscriptions and games within the next 24 hours,
+batches up to three tournaments and shares results across interested groups.
+The local budget is seven HTTP requests per UTC day, including two reserved
+for the last hour, with a ceiling of 220 per calendar month. Actual plan
+limits can be lower. See the [provider's quota rules](https://oddspapi.io/en/docs/requests-and-quota).
+The provider receives sport and tournament filters. Polls, chat data and
+player choices stay with the bot. Market prices are stored separately from
+the scoring cache and never replace an internal quote.
+
 ## Ranking visibility
 
 - BOTH (default): ordinary points and odds net returns remain separate tables.

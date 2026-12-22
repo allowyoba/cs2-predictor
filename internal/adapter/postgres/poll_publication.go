@@ -10,7 +10,7 @@ import (
 )
 
 // Waiting for odds and recovering a missed publication share the same audience.
-const duePollPublications = `
+const publicationAudience = `
  WITH fixtures AS NOT MATERIALIZED (
   SELECT m.id,m.event_id,m.scheduled_at,e.game_id,m.series_kind,m.series_size,
          a.team_id AS team_a,b.team_id AS team_b
@@ -26,6 +26,9 @@ const duePollPublications = `
   SELECT m.id,ts.chat_id FROM fixtures m JOIN target_follow_match fm ON fm.match_id=m.id
   JOIN target_subscription ts ON ts.id=fm.subscription_id WHERE ` + currentRecordedFollow + `
  )
+`
+
+const duePollPublications = publicationAudience + `
  SELECT m.id AS match_id,a.chat_id,COALESCE(et.topic_id,c.default_topic_id) AS topic_id,
         m.scheduled_at,m.event_id,m.team_a,m.team_b,m.series_kind,m.series_size
  FROM fixtures m JOIN audience a ON a.id=m.id
