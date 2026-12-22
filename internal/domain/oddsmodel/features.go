@@ -2,6 +2,8 @@ package oddsmodel
 
 import (
 	"math"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,7 +76,8 @@ type FeatureComparison struct {
 	Days      int          `json:"match_days"`
 	Baseline  *FeatureLoss `json:"baseline"`
 	Candidate *FeatureLoss `json:"candidate"`
-	lastDay   string
+	Paired    *PairedLoss  `json:"candidate_minus_baseline,omitempty"`
+	clusters  []dayLoss
 }
 
 type FeatureLoss struct {
@@ -82,10 +85,28 @@ type FeatureLoss struct {
 	Brier   float64 `json:"outcome_brier"`
 }
 
-func (s *FeatureLoss) add(m Match, p float64, n int) {
+type PairedLoss struct {
+	Mean         FeatureLoss   `json:"mean"`
+	ImprovedDays int           `json:"days_improving_both"`
+	Interval     *LossInterval `json:"bootstrap_95_percent_interval,omitempty"`
+}
+
+type LossInterval struct {
+	LogLoss [2]float64 `json:"exact_score_log_loss"`
+	Brier   [2]float64 `json:"outcome_brier"`
+}
+
+type dayLoss struct {
+	day   string
+	n     int
+	total FeatureLoss
+}
+
+func (s *FeatureLoss) add(m Match, p float64, n int) FeatureLoss {
 	logLoss, brierLoss := forecastLoss(scoreDistribution(m.Format, p), m.Final)
 	s.LogLoss += (logLoss - s.LogLoss) / float64(n)
 	s.Brier += (brierLoss - s.Brier) / float64(n)
+	return FeatureLoss{LogLoss: logLoss, Brier: brierLoss}
 }
 
 func (s *FeatureComparison) observe(m Match, base, signal float64) {
@@ -96,15 +117,64 @@ func (s *FeatureComparison) observe(m Match, base, signal float64) {
 		s.Baseline = &FeatureLoss{}
 		s.Candidate = &FeatureLoss{}
 	}
-	day := m.StartedAt.UTC().Format(time.DateOnly)
-	if s.lastDay != day {
-		s.lastDay = day
-		s.Days++
-	}
 	s.Count++
-	s.Baseline.add(m, base, s.Count)
+	b := s.Baseline.add(m, base, s.Count)
 	// Fixed before looking at holdout results. Each signal is tested independently.
-	s.Candidate.add(m, 0.8*base+0.2*signal, s.Count)
+	c := s.Candidate.add(m, 0.8*base+0.2*signal, s.Count)
+	day := m.StartedAt.UTC().Format(time.DateOnly)
+	// replayPrematch visits matches in kickoff order.
+	if len(s.clusters) == 0 || s.clusters[len(s.clusters)-1].day != day {
+		s.clusters = append(s.clusters, dayLoss{day: day})
+	}
+	d := &s.clusters[len(s.clusters)-1]
+	d.n++
+	d.total.LogLoss += c.LogLoss - b.LogLoss
+	d.total.Brier += c.Brier - b.Brier
+}
+
+func (s *FeatureComparison) summarize() {
+	s.Days = len(s.clusters)
+	if s.Days == 0 {
+		return
+	}
+	s.Paired = &PairedLoss{Mean: FeatureLoss{
+		LogLoss: s.Candidate.LogLoss - s.Baseline.LogLoss,
+		Brier:   s.Candidate.Brier - s.Baseline.Brier,
+	}}
+	for _, d := range s.clusters {
+		if d.total.LogLoss < 0 && d.total.Brier < 0 {
+			s.Paired.ImprovedDays++
+		}
+	}
+	if s.Days > 1 {
+		s.Paired.Interval = dayInterval(s.clusters)
+	}
+	s.clusters = nil
+}
+
+// Resample whole UTC match days, keeping every paired match in the sampled day.
+func dayInterval(days []dayLoss) *LossInterval {
+	const samples = 2000
+	logLoss, brier := make([]float64, samples), make([]float64, samples)
+	rng := rand.New(rand.NewPCG(42, 0)) // #nosec G404 -- reproducible offline resampling
+	for i := range samples {
+		n := 0
+		for range days {
+			d := days[rng.IntN(len(days))]
+			n += d.n
+			logLoss[i] += d.total.LogLoss
+			brier[i] += d.total.Brier
+		}
+		logLoss[i] /= float64(n)
+		brier[i] /= float64(n)
+	}
+	slices.Sort(logLoss)
+	slices.Sort(brier)
+	const lo, hi = samples/40 - 1, samples*39/40 - 1
+	return &LossInterval{
+		LogLoss: [2]float64{logLoss[lo], logLoss[hi]},
+		Brier:   [2]float64{brier[lo], brier[hi]},
+	}
 }
 
 type opponentSample struct {
@@ -193,5 +263,8 @@ func AuditFeatures(history []Match, from time.Time, game competition.GameCode, e
 		}
 		out.Comparisons[venue].observe(m, base, e.venueSignal(history, m))
 	})
+	for i := range out.Comparisons {
+		out.Comparisons[i].summarize()
+	}
 	return out
 }

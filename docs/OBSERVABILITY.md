@@ -341,6 +341,15 @@ single test signal. These are fixed exploratory weights. No parameters are
 fitted to the evaluation window. Look for improvements in **both** losses
 on independent dates before considering any production change.
 
+`candidate_minus_baseline` reports the paired change in each loss and counts
+UTC match days on which both improved. Negative deltas favour the candidate.
+The 95% percentile intervals use 2,000 draws of entire UTC days with replacement.
+All matches from a drawn day stay together. The mean is weighted by matches.
+One day gives a mean only. Without pairs the comparison has no delta.
+Intervals are exploratory. They do not account for repeated teams across days
+or for choosing a signal after inspecting several candidates. Recheck a separate
+time window and data availability at publication before changing live prices.
+
 | Signal | Evidence available before T−15 | Incremental provider cost |
 | --- | --- | --- |
 | Opponent rankings | For each side, take the geometric mean of the published world ranks of opponents in the previous 90 days. The earlier match result must be known by the training cutoff. Each rank must already have been observed before that earlier match's T−15 and published at most 30 days earlier. With mean ranks A and B the first team's signal is B / (A + B). Valve, HLTV and OpenDota are evaluated separately. | No extra requests. The bot stores numeric changes and withdrawals from the ranking cache. Older, dated ranks from the saved AI context use the forecast recording time. |

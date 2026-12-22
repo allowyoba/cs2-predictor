@@ -90,3 +90,53 @@ func TestPrematchFeatureHoldoutUsesSameMatches(t *testing.T) {
 		t.Fatal("prior scores not available at forecast time")
 	}
 }
+
+func TestPairedLossResamplesWholeDays(t *testing.T) {
+	m := Match{StartedAt: time.Date(2026, 12, 1, 23, 0, 0, 0, time.UTC),
+		Format: competition.SeriesFormat{Kind: competition.BestOf, Size: 1},
+		Final:  competition.MatchScore{First: 1},
+	}
+	var empty FeatureComparison
+	empty.observe(m, .5, 0)
+	empty.summarize()
+	if empty.Paired != nil {
+		t.Fatal("no evidence must not produce statistics")
+	}
+	var one FeatureComparison
+	one.observe(m, .5, .9)
+	one.summarize()
+	if one.Paired == nil || one.Paired.ImprovedDays != 1 || one.Paired.Interval != nil {
+		t.Fatal("one day cannot establish a day interval")
+	}
+
+	var s FeatureComparison
+	s.observe(m, .5, .9)
+	m.StartedAt = m.StartedAt.In(time.FixedZone("local", 3*3600))
+	s.observe(m, .5, .9)
+	m.StartedAt = m.StartedAt.Add(time.Hour)
+	s.observe(m, .5, .1)
+	s.summarize()
+	if s.Days != 2 || s.Count != 3 || s.Paired == nil || s.Paired.ImprovedDays != 1 || s.Paired.Interval == nil {
+		t.Fatal("expected a paired comparison over two UTC days")
+	}
+	p := s.Paired
+	if math.Abs(p.Mean.LogLoss-(2*math.Log(.5/.58)+math.Log(.5/.42))/3) > 1e-10 ||
+		math.Abs(p.Mean.Brier-(2*2*.42*.42+2*.58*.58)/3+.5) > 1e-10 {
+		t.Fatal("the estimate should be weighted by matches")
+	}
+	for i, probability := range []float64{.58, .42} {
+		if math.Abs(p.Interval.LogLoss[i]-math.Log(.5/probability)) > 1e-10 ||
+			math.Abs(p.Interval.Brier[i]-(2*(1-probability)*(1-probability)-.5)) > 1e-10 {
+			t.Fatal("interval endpoints should reflect the two day clusters")
+		}
+	}
+}
+
+func TestDayIntervalKeepsWithinDayCorrelation(t *testing.T) {
+	days := []dayLoss{{n: 2, total: FeatureLoss{LogLoss: -1, Brier: .5}},
+		{n: 9, total: FeatureLoss{LogLoss: -4.5, Brier: 2.25}}}
+	i := dayInterval(days)
+	if i.LogLoss != [2]float64{-.5, -.5} || i.Brier != [2]float64{.25, .25} || *i != *dayInterval(days) {
+		t.Fatal("resampling changed a constant daily mean")
+	}
+}
