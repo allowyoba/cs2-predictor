@@ -220,24 +220,21 @@ func (p *MatchPublication) insideWindow(ctx context.Context, match competition.M
 
 func (p *MatchPublication) afterNotice(ctx context.Context, settings chat.Settings, eventID common.EventID, matches []competition.Match, first time.Time) (bool, error) {
 	chatID := settings.ChatID
-	wanted, err := (NotifyGate{Switches: p.Eve.Switches}).ChatWants(ctx, chatID, common.ChatNotifyEventEve)
+	notify, err := p.Eve.notifySubscriber(ctx, chatID, eventID)
 	if err != nil {
 		return false, err
 	}
-	subscribed, err := p.Eve.Subscriptions.Subscriptions(ctx, chatID)
-	if err != nil {
-		return false, err
-	}
-	followsEvent := slices.ContainsFunc(subscribed, func(sub subscription.EventSubscription) bool { return sub.EventID == eventID })
-	if !wanted || !followsEvent || p.Eve.lead() < 0 {
+	if !notify {
 		return true, nil
 	}
-	// Late subscriptions must still receive polls when the tomorrow notice no longer applies.
 	queued, err := p.Eve.Store.Claimed(ctx, chatID, eventEveReportType, eventID.Value.String())
 	if err != nil {
 		return false, err
 	}
-	if !queued && first.Sub(p.Eve.Clock.Now()) < EventEveMinLead {
+	if queued {
+		return false, nil
+	}
+	if first.Sub(p.Eve.Clock.Now()) < EventEveMinLead {
 		return true, nil
 	}
 	upcoming := make([]competition.Match, 0, len(matches))
@@ -266,7 +263,10 @@ func (p *EventEveDelivery) Publish(ctx context.Context, message common.OutboxMes
 		return err
 	}
 	if n.EventID == "" {
-		return p.Publisher.Publish(ctx, message)
+		n.EventID = message.AggregateID
+		if n.EventID == "" {
+			return nil
+		}
 	}
 	parsed, err := uuid.Parse(n.EventID)
 	if err != nil {
@@ -280,13 +280,15 @@ func (p *EventEveDelivery) Publish(ctx context.Context, message common.OutboxMes
 		return err
 	}
 	if !delivered {
-		expired, err := p.noticeExpired(ctx, eventID)
+		fresh, err := p.currentNotice(ctx, chatID, eventID)
+		if err != nil || fresh == nil {
+			return err
+		}
+		payload, err := json.Marshal(fresh)
 		if err != nil {
 			return err
 		}
-		if expired {
-			return nil
-		}
+		message.Payload = string(payload)
 		if err := p.Publisher.Publish(ctx, message); err != nil {
 			return err
 		}
@@ -336,26 +338,63 @@ func (p *EventEveDelivery) release(ctx context.Context, chatID common.ChatID, ev
 	return errors.Join(failures...)
 }
 
-func (p *EventEveDelivery) noticeExpired(ctx context.Context, id common.EventID) (bool, error) {
-	event, err := p.Publication.event(ctx, id)
-	if err != nil || event == nil || event.Status != competition.EventUpcoming {
-		return true, err
+// The outbox payload can predate a quiet window or a schedule correction.
+func (p *EventEveDelivery) currentNotice(ctx context.Context, chatID common.ChatID, id common.EventID) (*common.EventEveNotification, error) {
+	eve := p.Publication.Eve
+	event, err := eve.Catalog.FindEvent(ctx, id)
+	if err != nil || event == nil || event.Status != competition.EventUpcoming || eve.lead() < 0 {
+		return nil, err
 	}
-	matches, err := p.Publication.matches(ctx, id)
+	settings, err := eve.ChatSettings.Find(ctx, chatID)
+	if err != nil || settings == nil || !settings.Active || !settings.GameEnabled(event.Game) {
+		return nil, err
+	}
+	ok, err := eve.notifySubscriber(ctx, chatID, id)
+	if err != nil || !ok {
+		return nil, err
+	}
+	upcoming, err := eve.noticeMatches(ctx, id)
+	if err != nil || len(upcoming) == 0 {
+		return nil, err
+	}
+	fresh, err := eve.build(ctx, *settings, *event, upcoming)
+	if err != nil || !upcoming[0].ScheduledAt.After(eve.Clock.Now().Add(noticeCutoff)) {
+		return nil, err
+	}
+	return &fresh, nil
+}
+
+func (s *EventEveScheduler) noticeMatches(ctx context.Context, id common.EventID) ([]competition.Match, error) {
+	matches, err := s.Catalog.FindUnstartedMatchesForEvents(ctx, []common.EventID{id})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	cutoff := p.Publication.Eve.Clock.Now().Add(noticeCutoff)
-	scheduled := false
+	now := s.Clock.Now()
+	cutoff := now.Add(noticeCutoff)
+	upcoming := make([]competition.Match, 0, len(matches))
 	for _, m := range matches {
-		if m.ScheduledAt != nil {
-			scheduled = true
-			if !m.ScheduledAt.After(cutoff) {
-				return true, nil
-			}
+		if m.ActualStartedAt != nil && !m.ActualStartedAt.After(now) {
+			return nil, nil
 		}
+		if m.ScheduledAt == nil {
+			continue
+		}
+		if !m.ScheduledAt.After(cutoff) {
+			return nil, nil
+		}
+		upcoming = append(upcoming, m)
 	}
-	return !scheduled, nil
+	if len(upcoming) == 0 {
+		return nil, common.Deferred(cutoff, "waiting for tournament schedule")
+	}
+	sortOpeningMatches(upcoming)
+	if at := upcoming[0].ScheduledAt.Add(-s.lead()); at.After(now) {
+		if at.After(cutoff) {
+			at = cutoff
+		}
+		return nil, common.Deferred(at, "tournament rescheduled")
+	}
+	return upcoming, nil
 }
 
 type publicationStore interface {
