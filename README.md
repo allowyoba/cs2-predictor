@@ -33,7 +33,7 @@ run unattended for months.
   switchable — a reply nobody receives is a broken command, not a quiet one.
 - **Personal stats**: current streak, best streak ever, form over the last 10 predictions, per-team accuracy, and a
   30-day trend comparison.
-- **Monthly/yearly digests** post automatically at 20:00 chat-local time; December 31st gets a full year-end wrap
+- **Monthly/yearly digests** are due at 20:00 local time on the first day of the next month. January 1 includes one year-end wrap
   with six awards. Scheduled through the outbox, with retries and per-chat notification switches.
 - **CS2 team crests and flags.** The root operator selects the crest source for the whole deployment
   in System tools. Each group chooses its flag source under `Settings → Appearance`.
@@ -339,8 +339,11 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |
 | Any | Unsubscribe | Needs the second confirmation described above, except the bulk "clean up finished tournaments" flow |
 
-End of month, the bot posts that month's Top-3 plus the year's running Top-3; December 31st at 20:00 adds the six
-yearly awards. The full participant list is one button away, not crammed into the digest itself.
+Opted-in chats receive the monthly top three and the year-to-date top three through the end
+of that month. The January 1 post includes December, the year and six yearly awards.
+A missed run can recover through the seventh day. Matches still running or awaiting scoring
+can delay the first post by up to another day. Later settlements update the original report.
+Each chat can open the full standings with the buttons under the digest.
 
 ## The Makefile
 

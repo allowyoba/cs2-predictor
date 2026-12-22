@@ -4,47 +4,39 @@ import (
 	"testing"
 	"time"
 
+	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
 
-func TestDueAnnualDigest_LocalTwentyHundredAndRecoveryWindow(t *testing.T) {
-	loc := time.FixedZone("test", 3*60*60)
-	cases := []struct {
-		at   time.Time
-		year int
-		due  bool
+func TestClosedDigestPeriods(t *testing.T) {
+	settings := chat.Settings{Timezone: "Europe/Moscow"}
+	local := chat.ZoneOrDefault(settings.Timezone)
+	for _, tc := range []struct {
+		at   string
+		kind string
+		key  string
 	}{
-		{time.Date(2026, time.December, 31, 19, 59, 0, 0, loc), 0, false},
-		{time.Date(2026, time.December, 31, 20, 0, 0, 0, loc), 2026, true},
-		{time.Date(2027, time.January, 1, 5, 59, 0, 0, loc), 2026, true},
-		{time.Date(2027, time.January, 1, 6, 0, 0, 0, loc), 0, false},
-	}
-	for _, tc := range cases {
-		year, due := dueAnnualDigest(tc.at)
-		if year != tc.year || due != tc.due {
-			t.Fatalf("dueAnnualDigest(%s) = (%d,%v), want (%d,%v)", tc.at, year, due, tc.year, tc.due)
+		{"2026-09-30 20:00", "", ""},
+		{"2026-10-01 19:59", "", ""},
+		{"2026-10-01 20:00", "MONTHLY", "2026-09"},
+		{"2026-10-07 23:59", "MONTHLY", "2026-09"},
+		{"2026-10-08 00:00", "", ""},
+		{"2026-12-31 23:59", "", ""},
+		{"2027-01-01 20:00", "ANNUAL", "2026"},
+		{"2027-01-02 05:00", "ANNUAL", "2026"},
+		{"2028-03-01 20:00", "MONTHLY", "2028-02"},
+	} {
+		now, err := time.ParseInLocation("2006-01-02 15:04", tc.at, local)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-}
-
-func TestDueMonthlyDigest_LastDayAndRecoveryWindow(t *testing.T) {
-	loc := time.UTC
-	cases := []struct {
-		at    time.Time
-		year  int
-		month time.Month
-		due   bool
-	}{
-		{time.Date(2026, time.September, 30, 19, 59, 0, 0, loc), 0, 0, false},
-		{time.Date(2026, time.September, 30, 20, 0, 0, 0, loc), 2026, time.September, true},
-		{time.Date(2026, time.October, 1, 5, 59, 0, 0, loc), 2026, time.September, true},
-		{time.Date(2026, time.October, 1, 6, 0, 0, 0, loc), 0, 0, false},
-	}
-	for _, tc := range cases {
-		year, month, due := dueMonthlyDigest(tc.at)
-		if year != tc.year || month != tc.month || due != tc.due {
-			t.Fatalf("dueMonthlyDigest(%s) = (%d,%s,%v), want (%d,%s,%v)", tc.at, year, month, due, tc.year, tc.month, tc.due)
+		job, due := closedPeriod(settings, now.UTC())
+		if due != (tc.kind != "") || job.Kind != tc.kind || job.Key != tc.key {
+			t.Fatalf("incorrect digest at %s", tc.at)
+		}
+		if due && (!job.Until.Before(now) || job.Until.Day() != 1 || job.Until.Hour() != 0 || job.From.Month() != time.January) {
+			t.Fatalf("wrong local bounds at %s", tc.at)
 		}
 	}
 }

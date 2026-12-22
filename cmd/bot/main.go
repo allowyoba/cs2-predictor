@@ -335,8 +335,8 @@ func run() error {
 		MatchSyncColdInterval: cfg.SyncMatchesColdInterval,
 	}
 	digests := &app.DigestScheduler{
-		Odds:  oddsRepo,
-		Chats: chats, Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
+		Odds:    oddsRepo,
+		Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
 	}
 
@@ -374,6 +374,10 @@ func run() error {
 	resultPublisher.Cards = cards
 	resultPublisher.PinQueue = pollMessages
 	resultPublisher.Receipts = mediaFiles
+	monthly := telegram.NewMonthlyDigestPublisher(telegramClient, chats, texts)
+	annual := telegram.NewAnnualDigestPublisher(telegramClient, chats, texts)
+	monthly.Receipts = mediaFiles
+	annual.Receipts = mediaFiles
 
 	dispatcher := &app.OutboxDispatcher{
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
@@ -390,8 +394,8 @@ func run() error {
 			// The personal half of that recap is a DM, and quiet hours are
 			// a chat's setting — somebody's own inbox isn't the room.
 			telegram.NewEventRecapPublisher(telegramClient, chats, texts, metrics),
-			telegram.WithQuietHours(telegram.NewMonthlyDigestPublisher(telegramClient, chats, texts), chats, clock),
-			telegram.WithQuietHours(telegram.NewAnnualDigestPublisher(telegramClient, chats, texts), chats, clock),
+			telegram.WithQuietHours(monthly, chats, clock),
+			telegram.WithQuietHours(annual, chats, clock),
 			telegram.WithQuietHours(electionGateway, chats, clock),
 			telegram.WithQuietHours(telegram.NewBigEventPublisher(telegramClient, chats, texts), chats, clock),
 			telegram.WithQuietHours(telegram.NewTargetCrossSellPublisher(telegramClient, chats, texts), chats, clock),

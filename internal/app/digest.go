@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -31,16 +32,22 @@ type ScheduledReportStore interface {
 	Claim(ctx context.Context, chatID common.ChatID, reportType, periodKey string) (bool, error)
 }
 
+type DigestStore interface {
+	DigestChats(context.Context) ([]chat.Settings, error)
+	ScheduleDigest(context.Context, common.DigestJob) error
+	PendingDigests(context.Context, time.Time) ([]common.DigestJob, error)
+	ClaimDigest(context.Context, common.DigestJob) (bool, error)
+}
+
 // DigestScheduler creates automatic leaderboard digests. Delivery itself goes
 // through the transactional outbox, so a Telegram outage can't lose a report.
 type DigestScheduler struct {
 	Odds interface {
 		OddsLeaderboardPeriod(context.Context, common.ChatID, scoring.StatsPeriod) ([]scoring.UserStanding, error)
 	}
-	Chats    chat.ActiveChatLister
 	Scoring  scoring.Repository
 	Insights scoring.AnnualInsightsRepository
-	Store    ScheduledReportStore
+	Store    DigestStore
 	Outbox   common.Outbox
 	// Switches decides which chats asked for these reports at all.
 	Switches common.NotifySwitchboard
@@ -60,59 +67,77 @@ func (d *DigestScheduler) Dispatch(ctx context.Context) {
 }
 
 func (d *DigestScheduler) dispatch(ctx context.Context) error {
-	chats, err := d.Chats.ListActive(ctx)
+	now := d.Clock.Now()
+	chats, err := d.Store.DigestChats(ctx)
 	if err != nil {
 		return err
 	}
-
+	var failures []error
 	for _, settings := range chats {
-		loc := chat.ZoneOrDefault(settings.Timezone)
-		localNow := d.Clock.Now().In(loc)
-
-		annualYear, annualDue := dueAnnualDigest(localNow)
-		monthlyYear, monthlyMonth, monthlyDue := dueMonthlyDigest(localNow)
-
-		// December's monthly Top-3 is embedded into the annual Dec-31 digest,
-		// so don't send two automatic messages at the same instant.
-		if monthlyDue && (!annualDue || monthlyYear != annualYear || monthlyMonth != time.December) {
-			if err := d.enqueueMonthly(ctx, settings, monthlyYear, monthlyMonth); err != nil {
-				d.Log.Error("monthly digest failed", "chatId", settings.ChatID.Value, "year", monthlyYear, "month", int(monthlyMonth), "error", err)
-			}
-		}
-		if annualDue {
-			if err := d.enqueueAnnual(ctx, settings, annualYear); err != nil {
-				d.Log.Error("annual digest failed", "chatId", settings.ChatID.Value, "year", annualYear, "error", err)
+		if job, due := closedPeriod(settings, now); due {
+			if err := d.Store.ScheduleDigest(ctx, job); err != nil {
+				failures = append(failures, err)
 			}
 		}
 	}
-	return nil
+	pending, err := d.Store.PendingDigests(ctx, now)
+	if err != nil {
+		return errors.Join(err, errors.Join(failures...))
+	}
+	for _, job := range pending {
+		if err := d.prepare(ctx, job); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
 }
 
-// Monthly reports are due from 20:00 local time on the month's last day.
-// A six-hour grace window after midnight lets a short deployment/restart
-// recover the report without backfilling arbitrarily old months.
+func (d *DigestScheduler) prepare(ctx context.Context, job common.DigestJob) error {
+	wanted, err := (NotifyGate{Switches: d.Switches}).ChatWants(ctx, job.ChatID, common.ChatNotifyDigests)
+	if err != nil || !wanted {
+		return err
+	}
+	switch job.Kind {
+	case annualReportType:
+		date, err := time.Parse("2006", job.Key)
+		if err != nil {
+			return err
+		}
+		return d.enqueueAnnual(ctx, job, date.Year())
+	case monthlyReportType:
+		date, err := time.Parse("2006-01", job.Key)
+		if err != nil {
+			return err
+		}
+		return d.enqueueMonthly(ctx, job, date.Year(), date.Month())
+	default:
+		return errors.New("unknown digest period")
+	}
+}
+
+func closedPeriod(settings chat.Settings, now time.Time) (common.DigestJob, bool) {
+	local := now.In(chat.ZoneOrDefault(settings.Timezone))
+	year, month, due := dueMonthlyDigest(local)
+	if !due {
+		return common.DigestJob{}, false
+	}
+	from := time.Date(year, time.January, 1, 0, 0, 0, 0, local.Location())
+	job := common.DigestJob{ChatID: settings.ChatID, TopicID: settings.DefaultTopicID,
+		Kind: monthlyReportType, Key: fmt.Sprintf("%04d-%02d", year, month), From: from, Until: from.AddDate(0, int(month), 0)}
+	if month == time.December {
+		job.Kind = annualReportType
+		job.Key = fmt.Sprintf("%04d", year)
+	}
+	return job, true
+}
+
+// Keep the local 20:00 delivery time, after the entire period has closed.
 func dueMonthlyDigest(local time.Time) (int, time.Month, bool) {
-	lastDay := time.Date(local.Year(), local.Month()+1, 0, 0, 0, 0, 0, local.Location()).Day()
-	if local.Day() == lastDay && local.Hour() >= 20 {
-		return local.Year(), local.Month(), true
+	if local.Day() > 7 || local.Day() == 1 && local.Hour() < 20 {
+		return 0, 0, false
 	}
-	if local.Day() == 1 && local.Hour() < 6 {
-		prev := local.AddDate(0, -1, 0)
-		return prev.Year(), prev.Month(), true
-	}
-	return 0, 0, false
-}
-
-// The annual report is due at 20:00 local time on Dec 31, with the same
-// short recovery window into Jan 1.
-func dueAnnualDigest(local time.Time) (int, bool) {
-	if local.Month() == time.December && local.Day() == 31 && local.Hour() >= 20 {
-		return local.Year(), true
-	}
-	if local.Month() == time.January && local.Day() == 1 && local.Hour() < 6 {
-		return local.Year() - 1, true
-	}
-	return 0, false
+	prev := time.Date(local.Year(), local.Month(), 0, 0, 0, 0, 0, local.Location())
+	return prev.Year(), prev.Month(), true
 }
 
 // digestTopN is how many standings a digest ever shows — every call site
@@ -287,57 +312,49 @@ func buildAnnualHighlights(rows []scoring.UserStanding, specials scoring.AnnualS
 	return out
 }
 
-func (d *DigestScheduler) enqueueMonthly(ctx context.Context, settings chat.Settings, year int, month time.Month) error {
-	periodKey := fmt.Sprintf("%04d-%02d", year, month)
-	if claimed, err := d.Store.Claimed(ctx, settings.ChatID, monthlyReportType, periodKey); err != nil || claimed {
-		return err
-	}
-	monthRows, err := d.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForMonth(year, month))
+func (d *DigestScheduler) enqueueMonthly(ctx context.Context, job common.DigestJob, year int, month time.Month) error {
+	monthRows, err := d.Scoring.Leaderboard(ctx, job.ChatID, scoring.ForMonth(year, month))
 	if err != nil {
 		return err
 	}
 	// No activity in the month means no unsolicited empty message. We still
 	// claim the period below so the scheduler doesn't reconsider it every minute.
-	active, err := d.hasRankingActivity(ctx, settings.ChatID, scoring.ForMonth(year, month), monthRows)
+	active, err := d.hasRankingActivity(ctx, job.ChatID, scoring.ForMonth(year, month), monthRows)
 	if err != nil {
 		return err
 	}
 	if !active {
-		return d.claim(ctx, settings.ChatID, monthlyReportType, periodKey, "", "")
+		return d.claim(ctx, job, "", "")
 	}
-	yearRows, err := d.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForYear(year))
+	yearRows, err := d.Scoring.Leaderboard(ctx, job.ChatID, scoring.YearThrough(year, month))
 	if err != nil {
 		return err
 	}
 
 	n := common.MonthlyDigestNotification{
-		ChatID: settings.ChatID.Value, TopicID: settings.DefaultTopicID,
+		ChatID: job.ChatID.Value, TopicID: job.TopicID, Revision: job.Revision,
 		Year: year, Month: int(month), MonthStandings: digestTop(monthRows), YearStandings: digestTop(yearRows),
 	}
 	payload, err := json.Marshal(n)
 	if err != nil {
 		return err
 	}
-	return d.claim(ctx, settings.ChatID, monthlyReportType, periodKey, "telegram.monthly-digest", string(payload))
+	return d.claim(ctx, job, "telegram.monthly-digest", string(payload))
 }
 
-func (d *DigestScheduler) enqueueAnnual(ctx context.Context, settings chat.Settings, year int) error {
-	periodKey := fmt.Sprintf("%04d", year)
-	if claimed, err := d.Store.Claimed(ctx, settings.ChatID, annualReportType, periodKey); err != nil || claimed {
-		return err
-	}
-	yearRows, err := d.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForYear(year))
+func (d *DigestScheduler) enqueueAnnual(ctx context.Context, job common.DigestJob, year int) error {
+	yearRows, err := d.Scoring.Leaderboard(ctx, job.ChatID, scoring.ForYear(year))
 	if err != nil {
 		return err
 	}
-	active, err := d.hasRankingActivity(ctx, settings.ChatID, scoring.ForYear(year), yearRows)
+	active, err := d.hasRankingActivity(ctx, job.ChatID, scoring.ForYear(year), yearRows)
 	if err != nil {
 		return err
 	}
 	if !active {
-		return d.claim(ctx, settings.ChatID, annualReportType, periodKey, "", "")
+		return d.claim(ctx, job, "", "")
 	}
-	decemberRows, err := d.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForMonth(year, time.December))
+	decemberRows, err := d.Scoring.Leaderboard(ctx, job.ChatID, scoring.ForMonth(year, time.December))
 	if err != nil {
 		return err
 	}
@@ -348,13 +365,13 @@ func (d *DigestScheduler) enqueueAnnual(ctx context.Context, settings chat.Setti
 	}
 	var specials scoring.AnnualSpecials
 	if d.Insights != nil {
-		specials, err = d.Insights.AnnualSpecials(ctx, settings.ChatID, year)
+		specials, err = d.Insights.AnnualSpecials(ctx, job.ChatID, year)
 		if err != nil {
 			return err
 		}
 	}
 	n := common.AnnualDigestNotification{
-		ChatID: settings.ChatID.Value, TopicID: settings.DefaultTopicID, Year: year,
+		ChatID: job.ChatID.Value, TopicID: job.TopicID, Revision: job.Revision, Year: year,
 		DecemberStandings: digestTop(decemberRows), YearStandings: digestTop(yearRows),
 		Participants: len(yearRows), Predictions: predictions,
 		Highlights: buildAnnualHighlights(yearRows, specials),
@@ -363,28 +380,17 @@ func (d *DigestScheduler) enqueueAnnual(ctx context.Context, settings chat.Setti
 	if err != nil {
 		return err
 	}
-	return d.claim(ctx, settings.ChatID, annualReportType, periodKey, "telegram.annual-digest", string(payload))
+	return d.claim(ctx, job, "telegram.annual-digest", string(payload))
 }
 
-func (d *DigestScheduler) claim(ctx context.Context, chatID common.ChatID, reportType, periodKey, eventType, payload string) error {
-	// Asked before the claim rather than after: a chat that doesn't want
-	// digests should not have this period marked as reported, or turning
-	// them on later would start from a month that never arrived.
-	if eventType != "" {
-		wanted, err := (NotifyGate{Switches: d.Switches}).ChatWants(ctx, chatID, common.ChatNotifyDigests)
-		if err != nil || !wanted {
+func (d *DigestScheduler) claim(ctx context.Context, job common.DigestJob, eventType, payload string) error {
+	return d.RunTx(ctx, func(tx context.Context) error {
+		claimed, err := d.Store.ClaimDigest(tx, job)
+		if err != nil || !claimed || eventType == "" {
 			return err
 		}
-	}
-	return d.RunTx(ctx, func(txCtx context.Context) error {
-		claimed, err := d.Store.Claim(txCtx, chatID, reportType, periodKey)
-		if err != nil || !claimed {
-			return err
-		}
-		if eventType == "" {
-			return nil
-		}
-		_, err = d.Outbox.Enqueue(txCtx, "TELEGRAM_CHAT", fmt.Sprintf("%d:%s:%s", chatID.Value, reportType, periodKey), eventType, payload)
+		aggregate := fmt.Sprintf("%d:%s:%s", job.ChatID.Value, job.Kind, job.Key)
+		_, err = d.Outbox.Enqueue(tx, "TELEGRAM_CHAT", aggregate, eventType, payload)
 		return err
 	})
 }
