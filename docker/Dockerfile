@@ -55,6 +55,7 @@ RUN apk upgrade --no-cache && \
 
 WORKDIR /app
 COPY --from=build /out/cs2predictor /app/cs2predictor
+COPY internal/platform/matchcard/assets/OFL.txt internal/platform/matchcard/assets/NOTICE.md /usr/share/licenses/noto-cjk/
 USER app
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=5 \

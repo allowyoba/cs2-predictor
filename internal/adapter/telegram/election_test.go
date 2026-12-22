@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"bytes"
 	"context"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/election"
@@ -50,5 +51,46 @@ func TestAnnualNativePollContract(t *testing.T) {
 	}
 	if len(calls) != 2 || calls[1]["disable_notification"] != true {
 		t.Fatalf("silent pin: %+v", calls)
+	}
+}
+
+type electionMediaPreferences struct {
+	*fakeChats
+	mode string
+}
+
+func (p electionMediaPreferences) PollMediaMode(context.Context, common.ChatID) (string, error) {
+	return p.mode, nil
+}
+
+func TestElectionMediaRespectsPollSettings(t *testing.T) {
+	server, _ := newRecordingServer(t)
+	defer server.Close()
+	handler, chats := newTestHandler(t, server)
+	ctx := context.Background()
+	ballot := election.Ballot{Year: 2026, ChatID: -1, Candidates: []election.Candidate{{Name: "Игрок 東京選手"}, {Name: "Test"}}}
+	for _, tc := range []struct{ mode, kind, magic string }{
+		{"", "photo", "\x89PNG"}, {"NONE", "", ""}, {"PHOTO", "photo", "\x89PNG"}, {"ANIMATION", "animation", "GIF89a"},
+	} {
+		cards := &CardManager{Client: handler.Client, Switches: chats}
+		if tc.mode != "" {
+			cards.Switches = electionMediaPreferences{chats, tc.mode}
+		}
+		gateway := &ElectionGateway{Chats: chats, Client: handler.Client, Texts: handler.Texts, Cards: cards}
+		payload := map[string]any{}
+		if err := gateway.electionMedia(ctx, ballot, payload); err != nil {
+			t.Fatal(err)
+		}
+		if tc.kind == "" {
+			if len(payload) != 0 {
+				t.Fatal("opt-out ignored")
+			}
+			continue
+		}
+		media, ok := payload["media"].(map[string]any)
+		upload, attached := payload["poll_card"].(inputFile)
+		if !ok || !attached || media["type"] != tc.kind || !bytes.HasPrefix(upload.Data, []byte(tc.magic)) {
+			t.Fatalf("unexpected media type for mode %s", tc.mode)
+		}
 	}
 }

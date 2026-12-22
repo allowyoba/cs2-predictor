@@ -185,3 +185,41 @@ func TestRecoverHLTVPublicationRequiresStoredRowsFromSuccessfulImport(t *testing
 	}
 	check(&newer)
 }
+
+func TestChatImagesDefaultToStillAndRespectOptOut(t *testing.T) {
+	pool, ctx, _ := normalizationFixture(t)
+	chats := pg.NewChatRepository(pool)
+	id := common.ChatID{Value: -883}
+	for _, want := range []bool{true, false} {
+		for _, kind := range []common.ChatNotificationKind{common.ChatPollMedia, common.ChatVisualCards} {
+			if !want {
+				if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, id.Value, string(kind), false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			enabled, err := chats.NotifyEnabled(ctx, common.ScopeChat, id.Value, string(kind))
+			if err != nil || enabled != want {
+				t.Fatalf("incorrect effective switch for %s", kind)
+			}
+			subjects, err := chats.NotifySubjects(ctx, common.ScopeChat, string(kind), []int64{id.Value})
+			if err != nil || (len(subjects) == 1) != want {
+				t.Fatal("batch selection disagrees with effective setting")
+			}
+			prefs, err := chats.NotifySettings(ctx, common.ScopeChat, id.Value)
+			if err != nil || common.ChatNotificationEnabled(prefs, kind) != want {
+				t.Fatal("menu disagrees with effective setting")
+			}
+		}
+		mode, err := chats.PollMediaMode(ctx, id)
+		if err != nil || want && mode != "PHOTO" || !want && mode != "NONE" {
+			t.Fatal("unexpected media mode")
+		}
+		if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, id.Value, string(common.ChatWidgetMotion), true); err != nil {
+			t.Fatal(err)
+		}
+		unchanged, err := chats.PollMediaMode(ctx, id)
+		if err != nil || mode != unchanged {
+			t.Fatal("card motion changed poll settings")
+		}
+	}
+}

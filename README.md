@@ -59,7 +59,7 @@ infrastructure)</summary>
 - **Tournament subscriptions**: cleanup of finished tournaments is one button + one confirmation; active ones
   always sort above finished. Search happens in-chat with tier badges (🌟 S, ⭐ A, 🔹 other); `/events top` restricts
   to S/A, `/events all` searches everything. New S/A tournaments are offered to unsubscribed chats that enabled new-tournament notifications.
-- **Optional message cards and animations** — transparent team emblems, native result media, annual finalist cards and the gold Player of the Year statuette; settings in the bot and Mini App. All new presentation options default to off. See [message cards](docs/message-cards.md).
+- **Message cards and optional animations** — transparent team emblems, native result media, annual finalist cards and the gold Player of the Year statuette; settings in the bot and Mini App. Static images are on by default. Motion and experimental widgets are opt-in. See [message cards](docs/message-cards.md).
 - **Polls** support BO1/BO2/BO3/BO5 plus arbitrary formats, close on schedule or the moment a match goes live
   (whichever first), follow reschedules, and void outright on cancellation/forfeit. Fully idempotent against
   duplicate webhook deliveries and duplicate results.
@@ -140,9 +140,8 @@ The bot needs administrator permission to pin messages. New polls are pinned sil
 stay pinned when voting closes, and are individually unpinned after result delivery or cancellation.
 Pin/unpin failures are logged without blocking polls or results. Disabling the option stops new pins;
 existing poll pins are still removed on results or cancellation. Enabling it applies to new polls.
-**Hide results until voting closes** and **Match card in polls** are separate opt-ins, both off by default.
-Cards use locally rendered tournament/team names and the public HTTPS origin from `MINIAPP_URL`.
-No additional configuration or migration is required when these options are unused.
+**Hide results until voting closes** is off by default. Poll images are configured separately.
+The bot renders cards locally and uploads them with the poll. The Mini App can preview match cards.
 
 Telegram menus use ephemeral commands for `/menu` and `/help` in groups. The personal result button
 opens a private overlay; ephemeral screens and charts stay visible only to their recipient.
@@ -280,6 +279,15 @@ use `Settings → Messages → Settings surveys` with permission to manage group
 A Telegram admin can reply to the original closed settings poll with `/survey_result`.
 The bot checks the group, message, option order and Telegram totals. A completed poll
 does not queue a second summary. If the summary is still missing, see [survey diagnostics](docs/OBSERVABILITY.md#settings-surveys).
+
+### Chat images
+
+New match and Player of the Year polls include a static image by default.
+Choose a still image, animation or no image in Polls. Results, rankings and awards
+have separate card and animation switches in Cards and animations. Cards default to on and
+animations default to off. Explicit chat settings and previously posted messages
+are preserved. Polls and captions keep the original names. Cards use the bundled
+Noto Sans CJK fallback for East Asian text without external requests.
 
 ### Series scoring
 

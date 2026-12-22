@@ -18,7 +18,7 @@ func TestReliabilityMigrationPreservesLegacyData(t *testing.T) {
 		}
 	})
 	_, err := pool.Exec(ctx, `
- INSERT INTO telegram_chat(id,title) VALUES(-883,'legacy');
+ INSERT INTO telegram_chat(id,title) VALUES(-883,'legacy'),(-884,'untouched');
  INSERT INTO notification_preference(scope,subject_id,kind,enabled) VALUES('chat',-883,'poll_media',true),('chat',-883,'widget_motion',true),('chat',-883,'poll_mp4',true);
  INSERT INTO tournament_event(id,game_id,provider_id,external_id,name,status)
  SELECT '11111111-1111-1111-1111-111111111883',g.id,p.id,'legacy','legacy','UPCOMING' FROM game g CROSS JOIN data_provider p WHERE g.code='CS2' AND p.code='PANDASCORE';
@@ -38,6 +38,10 @@ func TestReliabilityMigrationPreservesLegacyData(t *testing.T) {
 	}
 	if err := pg.Migrate(ctx, sharedDSN); err != nil {
 		t.Fatal(err)
+	}
+	var legacyDefault string
+	if err := pool.QueryRow(ctx, `SELECT mode FROM chat_poll_media WHERE chat_id=-884`).Scan(&legacyDefault); err != nil || legacyDefault != "PHOTO" {
+		t.Fatalf("unconfigured legacy chat should get static cards: %s %v", legacyDefault, err)
 	}
 	var mode, delivery, status, origin, reason string
 	var confidence int
