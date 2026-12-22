@@ -99,21 +99,29 @@ func editPublishedPost(ctx context.Context, client *Client, body map[string]any,
 	fields["message_id"] = post.MessageID
 	intent, _ := ctx.Value(cardIntentKey{}).(*cardIntent)
 	widget, _ := ctx.Value(widgetIntentKey{}).(*widgetIntent)
+	if strings.HasPrefix(post.Media, "rich_") {
+		if ctx.Value(richKey{}) == nil {
+			ctx = richContext(ctx, []any{richParagraph(stringValue(fields["text"]))})
+		}
+		_, err := client.Call(context.WithValue(ctx, widgetIntentKey{}, (*widgetIntent)(nil)), "editMessageText", fields)
+		return err
+	}
 	// Presentation interceptors can turn an edit into a new send.
 	ctx = context.WithValue(ctx, cardIntentKey{}, (*cardIntent)(nil))
 	ctx = context.WithValue(ctx, widgetIntentKey{}, (*widgetIntent)(nil))
 	method := "editMessageText"
 	switch post.Media {
-	case "photo", "animation", "rich_photo", "rich_animation":
-		if intent == nil && !strings.HasPrefix(post.Media, "rich_") {
-			return errors.New("missing card for result correction")
+	case "photo", "animation":
+		if intent == nil {
+			method = "editMessageCaption"
+			fields["caption"] = fields["text"]
+			delete(fields, "text")
+			break
 		}
-		if intent != nil {
-			var err error
-			method, ctx, err = prepareCardEdit(ctx, intent, fields, post.Media)
-			if err != nil {
-				return err
-			}
+		var err error
+		method, ctx, err = prepareCardEdit(ctx, intent, fields, post.Media)
+		if err != nil {
+			return err
 		}
 	case "widget":
 		if err := refreshWidgetData(ctx, client, widget, post); err != nil {
@@ -131,7 +139,19 @@ func editPublishedPost(ctx context.Context, client *Client, body map[string]any,
 func prepareCardEdit(ctx context.Context, intent *cardIntent, fields map[string]any, kind string) (string, context.Context, error) {
 	render, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	motion := strings.HasSuffix(kind, "animation")
+	motion := kind == "animation"
+	if intent.manager.Switches != nil {
+		prefs, err := intent.manager.Switches.NotifySettings(ctx, common.ScopeChat, intent.source.Value)
+		if err != nil {
+			return "", ctx, err
+		}
+		if !common.ChatNotificationEnabled(prefs, common.ChatVisualCards) {
+			fields["caption"] = fields["text"]
+			delete(fields, "text")
+			return "editMessageCaption", ctx, nil
+		}
+		motion = common.ChatNotificationEnabled(prefs, common.ChatWidgetMotion)
+	}
 	media, err := matchcard.DefaultRenderer.Render(render, intent.scene, motion)
 	if err != nil && motion {
 		media, err = matchcard.DefaultRenderer.Render(render, intent.scene, false)
@@ -145,15 +165,6 @@ func prepareCardEdit(ctx context.Context, intent *cardIntent, fields map[string]
 	}
 	fields["card_media"] = inputFile{Name: media.Filename, Data: media.Data}
 	source := map[string]any{"type": typ, "media": "attach://card_media"}
-	if strings.HasPrefix(kind, "rich_") {
-		rich, _ := ctx.Value(richKey{}).(map[string]any)
-		blocks, _ := rich["blocks"].([]any)
-		if len(blocks) == 0 {
-			blocks = []any{richParagraph(stringValue(fields["text"]))}
-		}
-		first := map[string]any{"type": typ, typ: source}
-		return "editMessageText", richContext(ctx, append([]any{first}, blocks...)), nil
-	}
 	source["caption"] = stringValue(fields["text"])
 	source["parse_mode"] = "HTML"
 	delete(fields, "text")

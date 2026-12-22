@@ -14,7 +14,7 @@ import (
 
 func TestScenesRenderStaticAndAnimatedWithStableEndpoints(t *testing.T) {
 	old := 3
-	for _, kind := range []string{"match", "result", "ranking", "finalists", "award"} {
+	for _, kind := range []string{"match", "result", "ranking", "milestone", "finalists", "award"} {
 		t.Run(kind, func(t *testing.T) {
 			scene := Scene{Kind: kind, Header: "Турнир · CS2", First: strings.Repeat("Длинное имя ", 8), Second: "BetBoom Team", Score: "2 : 1", Winner: 1, Year: 2026, Footer: "Игрок года", Detail: "Пример", Entries: []Entry{{Name: "Алексей", Rank: 1, Previous: &old, Points: 127, Predictions: 10, Correct: 6}}}
 			r := NewRenderer()
@@ -37,7 +37,11 @@ func TestScenesRenderStaticAndAnimatedWithStableEndpoints(t *testing.T) {
 			if animation.Config.Width != 1000 {
 				t.Fatalf("GIF downscaled to %d", animation.Config.Width)
 			}
-			if animation.Config.Width != config.Width || animation.Config.Height != config.Height || animation.Delay[23] != 300 {
+			duration := 0
+			for _, delay := range animation.Delay {
+				duration += delay
+			}
+			if animation.Config.Width != config.Width || animation.Config.Height != config.Height || duration != 300 || animation.Delay[23] < 150 {
 				t.Fatal("unstable animation dimensions or final hold")
 			}
 		})
@@ -47,7 +51,7 @@ func TestShimmerIsConfinedToNonTransparentLogo(t *testing.T) {
 	mark := image.NewRGBA(image.Rect(0, 0, 40, 40))
 	mark.Set(20, 20, color.RGBA{R: 255, A: 255})
 	scene := Scene{Kind: "match", First: "A", Second: "B", FirstLogo: Logo{Image: mark}}
-	base, mask, err := paintScene(scene, 1)
+	base, mask, err := paintScene(scene)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +90,7 @@ func TestRendererCancellationAndYearCacheIsolation(t *testing.T) {
 
 func TestResultCardOmitsFooterAndGIFKeepsExactTextColors(t *testing.T) {
 	scene := Scene{Kind: "result", Header: "Event", First: "A", Second: "B", Score: "2 : 1", Footer: "Матч завершён", Detail: "BO3"}
-	base, _, err := paintScene(scene, 1)
+	base, _, err := paintScene(scene)
 	if err != nil {
 		t.Fatal(err)
 	}

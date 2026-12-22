@@ -59,6 +59,9 @@ func prepareCard(ctx context.Context, method string, payload any) (json.RawMessa
 		}
 		return intent.manager.menu(ctx, intent.source, intent.scene, fields, surface)
 	}
+	if method == "editMessageText" && ctx.Value(richKey{}) == nil {
+		ctx = richContext(ctx, []any{richParagraph(stringValue(fields["text"]))})
+	}
 	return intent.manager.send(ctx, intent.source, intent.scene, fields)
 }
 func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matchcard.Scene, payload map[string]any) (json.RawMessage, bool, error) {
@@ -101,6 +104,7 @@ func (m *CardManager) sendMedia(ctx context.Context, media matchcard.Media, capt
 	if media.MIME == "image/gif" {
 		method, field = "sendAnimation", "animation"
 	}
+	callCtx := ctx
 	key, file := m.mediaFile(ctx, media, field)
 	var value any = inputFile{Name: media.Filename, Data: media.Data}
 	if file != "" {
@@ -120,10 +124,17 @@ func (m *CardManager) sendMedia(ctx context.Context, media matchcard.Media, capt
 				delete(fields, "card_media")
 			}
 			method = "sendRichMessage"
+			if messageID, edit := payload["message_id"]; edit {
+				method = "editMessageText"
+				fields["message_id"] = messageID
+				callCtx = richContext(ctx, richBlocks)
+			}
 		}
 	}
 	copyCardContext(fields, payload)
-	raw, err := m.Client.Call(context.WithValue(ctx, cardIntentKey{}, (*cardIntent)(nil)), method, fields)
+	sendCtx := context.WithValue(callCtx, cardIntentKey{}, (*cardIntent)(nil))
+	sendCtx = context.WithValue(sendCtx, widgetIntentKey{}, (*widgetIntent)(nil))
+	raw, err := m.Client.Call(sendCtx, method, fields)
 	if err != nil {
 		var api *APIError
 		if errors.As(err, &api) && mediaRefused(api) {
@@ -219,10 +230,19 @@ func electionCard(b election.Ballot, locale common.LocaleCode) matchcard.Scene {
 }
 
 func prepareMediaPresentation(ctx context.Context, method string, payload any) (json.RawMessage, bool, error) {
+	// An explicit widget choice takes precedence over the default photo.
+	if method == "sendMessage" {
+		if raw, handled, err := prepareWidget(ctx, method, payload); handled || err != nil {
+			return raw, handled, err
+		}
+	}
 	if raw, handled, err := prepareCard(ctx, method, payload); handled || err != nil {
 		return raw, handled, err
 	}
-	return prepareWidget(ctx, method, payload)
+	if method == "editMessageText" && ctx.Value(cardIntentKey{}) == nil {
+		return prepareWidget(ctx, method, payload)
+	}
+	return nil, false, nil
 }
 
 func (m *CardManager) menu(ctx context.Context, source common.ChatID, scene matchcard.Scene, payload map[string]any, surface *presentation) (json.RawMessage, bool, error) {
