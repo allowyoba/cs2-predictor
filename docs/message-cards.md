@@ -9,7 +9,7 @@ these choices alone. Existing posts stay as published.
 | Message image cards (`visual_cards`) | On | Images for results, open standings, digests, milestones, the annual award and finalist previews |
 | Card animations (`widget_motion`) | Off | Highlights on logos, medals, standings and the statuette |
 | Poll image (`chat_poll_media.mode`) | PHOTO | Match and annual election polls accept NONE, PHOTO or ANIMATION independently of result cards |
-| Interactive cards (`widgets`) | Off | Experimental HTML for standings, upcoming matches, results and annual candidates |
+| Interactive cards (`widgets`) | Off | Private HTML widgets for standings, upcoming matches, results and annual candidates |
 
 Migration 130 changes untouched NONE rows created by migration 84 to PHOTO.
 Later changes, recorded opt-outs and ambiguous restores are preserved. Missing
@@ -48,7 +48,7 @@ captions retain the original names.
 The first points page, visible tournament results and scheduled digests include up
 to three leaders. Shared places use separate rows. A hidden board stays out of
 the image. Buttons and full standings stay in the message. An explicitly enabled
-widget takes priority on a new message. Card navigation edits the existing menu.
+widget takes priority on a new private message. Card navigation edits the existing menu.
 
 Text stays still throughout a three-second GIF. Thirty frames at 100 ms each
 keep the duration stable during video conversion. The first frame shows current
@@ -72,9 +72,12 @@ do not trigger a second send in another format.
 ## Experimental widgets
 
 The implementation follows the official `TelegramMessenger/widget-sandbox` format
-and has been checked in its QuickJS sandbox. Availability on the production Bot API
-is not assumed. Unsupported methods fall back to ordinary messages, with a short
-cooldown for method-not-found errors. Webhook registration retries without widget
+and has been checked in its QuickJS sandbox. The production [sendWidget
+method](https://core.telegram.org/bots/api#sendwidget) accepts private chats only.
+Group messages use their configured image, animation or text without creating a
+widget session. Private widgets use automatic dimensions and protected content.
+Unsupported methods fall back to ordinary messages, with a short cooldown for
+method-not-found errors. Webhook registration retries without widget
 update types only on an explicit unsupported-update error from an older API.
 
 HTML is embedded, network-free, size-bounded and immutable. Persisted snapshots

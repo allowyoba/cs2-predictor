@@ -59,19 +59,20 @@ func prepareWidget(ctx context.Context, method string, payload any) (json.RawMes
 	return intent.manager.send(ctx, intent.source, intent.view, m)
 }
 func (m *WidgetManager) send(ctx context.Context, source common.ChatID, view widget.View, payload map[string]any) (json.RawMessage, bool, error) {
+	// Telegram only accepts new widgets in private chats.
+	target := chatIDFromPayload(payload)
+	if target <= 0 {
+		return nil, false, nil
+	}
 	allowed, err := m.allowed(ctx, source, view)
 	if err != nil || !allowed {
 		return nil, err != nil, err
-	}
-	target := chatIDFromPayload(payload)
-	if target == 0 {
-		return nil, false, nil
 	}
 	session, state, err := m.prepareSession(ctx, source, target, view)
 	if err != nil {
 		return nil, true, err
 	}
-	request := map[string]any{"chat_id": target, "html": widget.HTML, "width": 0, "height": 0, "allow_queries": true, "is_shared": false, "chat_data": state, "caption": truncate(plainCardText(fmt.Sprint(payload["text"])), 900)}
+	request := map[string]any{"chat_id": target, "html": widget.HTML, "protect_content": true, "allow_queries": true, "is_shared": false, "chat_data": state, "caption": truncate(plainCardText(fmt.Sprint(payload["text"])), 900)}
 	for _, key := range []string{"message_thread_id", "reply_parameters", "reply_markup", "disable_notification"} {
 		if value, ok := payload[key]; ok {
 			request[key] = value

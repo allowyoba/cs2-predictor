@@ -62,7 +62,7 @@ func TestWidgetDefaultsOffAndUnsupportedAPIFallsBack(t *testing.T) {
 	h, store, chats := widgetFixture(t, server)
 	id := common.ChatID{Value: -1}
 	ctx := withWidget(context.Background(), h.Widgets, id, widgetView())
-	payload := map[string]any{"chat_id": int64(-1), "text": "Fallback"}
+	payload := map[string]any{"chat_id": int64(42), "text": "Fallback"}
 	if _, err := h.Client.Call(ctx, "sendMessage", payload); err != nil {
 		t.Fatal(err)
 	}
