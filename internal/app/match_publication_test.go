@@ -70,6 +70,7 @@ func TestMatchPublicationWindow(t *testing.T) {
 }
 
 type publicationPublisher struct {
+	last    common.OutboxMessage
 	calls   int
 	fail    bool
 	gateway *recordingGateway
@@ -77,7 +78,8 @@ type publicationPublisher struct {
 }
 
 func (p *publicationPublisher) Supports(kind string) bool { return kind == "telegram.event-eve" }
-func (p *publicationPublisher) Publish(context.Context, common.OutboxMessage) error {
+func (p *publicationPublisher) Publish(_ context.Context, msg common.OutboxMessage) error {
+	p.last = msg
 	p.calls++
 	if p.gateway.sent != 0 {
 		p.t.Fatal("poll reached Telegram before the announcement")
@@ -307,5 +309,115 @@ func TestEventEveChecksEveryDestinationAfterInvalidation(t *testing.T) {
 	}
 	if guard.calls != 2 || gw.sent != 0 {
 		t.Fatal("invalid destination reused after first rejected match")
+	}
+}
+
+func TestEventEveRefreshAfterQuietHours(t *testing.T) {
+	now := time.Date(2026, 11, 2, 2, 0, 0, 0, time.UTC)
+	f := newEveFixture(t, now, 12*time.Hour)
+	f.scheduler.Dispatch(t.Context())
+	if len(f.outbox.sent) != 1 {
+		t.Fatal("notice not enqueued")
+	}
+	old := common.OutboxMessage{Payload: mustPublicationPayload(t, f.outbox.sent[0])}
+	dest := f.scheduler.ChatSettings.(*eveChats)
+	dest.topics[f.eventID] = 17
+	dest.settings[0].Timezone = "Europe/Moscow"
+	catalog := f.scheduler.Catalog.(*eveCatalog)
+	catalog.matches[f.eventID] = []competition.Match{match(f.eventID, now.Add(27*time.Hour), "Later", "Teams"), match(f.eventID, now.Add(26*time.Hour), "New", "Opening")}
+	publisher := &publicationPublisher{gateway: &recordingGateway{}, t: t}
+	delivery := EventEveDelivery{Publisher: publisher, Publication: &MatchPublication{Eve: f.scheduler}}
+	var wait *common.DeferredError
+	if err := delivery.Publish(t.Context(), old); !errors.As(err, &wait) || wait.HoldRecipient || !wait.Until.Equal(now.Add(noticeCutoff)) || publisher.calls != 0 {
+		t.Fatal("postponed release blocked chat or published too early")
+	}
+	f.scheduler.Clock = fixedClock{now: now.Add(6 * time.Hour)}
+	if err := delivery.Publish(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	var got common.EventEveNotification
+	if err := json.Unmarshal([]byte(publisher.last.Payload), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TopicID == nil || *got.TopicID != 17 || got.StartsAt != "03.11 07:00" || got.FirstDayMatches != 2 || len(got.Matches) != 2 || got.Matches[0].FirstTeam != "New" {
+		t.Fatal("stale schedule or destination after quiet window")
+	}
+	if err := delivery.Publish(t.Context(), old); err != nil || publisher.calls != 1 {
+		t.Fatal("duplicate announcement")
+	}
+}
+
+func TestEventEveSkipsInvalidatedNotice(t *testing.T) {
+	now := time.Date(2026, 11, 2, 2, 0, 0, 0, time.UTC)
+	for _, tc := range []string{"inactive", "subscription", "notifications", "game", "started", "cutoff", "disabled"} {
+		t.Run(tc, func(t *testing.T) {
+			f := newEveFixture(t, now, 12*time.Hour)
+			f.scheduler.Dispatch(t.Context())
+			if len(f.outbox.sent) != 1 {
+				t.Fatal("notice not enqueued")
+			}
+			old := common.OutboxMessage{Payload: mustPublicationPayload(t, f.outbox.sent[0])}
+			dest := f.scheduler.ChatSettings.(*eveChats)
+			catalog := f.scheduler.Catalog.(*eveCatalog)
+			switch tc {
+			case "inactive":
+				dest.settings[0].Active = false
+			case "subscription":
+				f.scheduler.Subscriptions = &eveSubs{}
+			case "notifications":
+				f.scheduler.Switches = nil
+			case "game":
+				dest.settings[0].EnabledGames = []competition.GameCode{competition.GameDota2}
+			case "started":
+				catalog.matches[f.eventID][0].ActualStartedAt = &now
+			case "cutoff":
+				f.scheduler.Clock = fixedClock{now: now.Add(12*time.Hour - noticeCutoff)}
+			case "disabled":
+				f.scheduler.Lead = -1
+			}
+			publisher := &publicationPublisher{gateway: &recordingGateway{}, t: t}
+			delivery := EventEveDelivery{Publisher: publisher, Publication: &MatchPublication{Eve: f.scheduler}}
+			if err := delivery.Publish(t.Context(), old); err != nil || publisher.calls != 0 {
+				t.Fatalf("invalid notice sent: %v", err)
+			}
+			if sent, _ := f.store.Claimed(t.Context(), f.chatID, eventEveDelivered, f.eventID.Value.String()); sent {
+				t.Fatal("skipped announcement recorded as delivered")
+			}
+		})
+	}
+}
+
+func TestFailedNoticeCannotBlockFirstPollPastCutoff(t *testing.T) {
+	now := time.Now().UTC()
+	f := newEveFixture(t, now, 12*time.Hour)
+	at := now.Add(12 * time.Hour)
+	m := syncMatch(f.eventID, &at)
+	f.scheduler.Catalog.(*eveCatalog).matches[f.eventID] = []competition.Match{m}
+	f.scheduler.Dispatch(t.Context())
+	if len(f.outbox.sent) != 1 {
+		t.Fatal("notice not enqueued")
+	}
+	gw := &recordingGateway{}
+	cutoff := fixedClock{now: at.Add(-noticeCutoff)}
+	service := prediction.NewService(newMemPolls(), gw, cutoff)
+	policy := &MatchPublication{Eve: f.scheduler, Predictions: service}
+	service.PublicationAllowed = policy.Allowed
+	publisher := &publicationPublisher{gateway: gw, t: t, fail: true}
+	delivery := EventEveDelivery{Publisher: publisher, Publication: policy}
+	msg := common.OutboxMessage{Payload: mustPublicationPayload(t, f.outbox.sent[0])}
+	if err := delivery.Publish(t.Context(), msg); err == nil {
+		t.Fatal("failure lost")
+	}
+	f.scheduler.Clock = cutoff
+	for range 2 {
+		if _, _, err := service.Ensure(t.Context(), m, f.chatID, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := delivery.Publish(t.Context(), msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if gw.sent != 1 || publisher.calls != 1 {
+		t.Fatalf("polls %d, notices %d", gw.sent, publisher.calls)
 	}
 }

@@ -175,6 +175,9 @@ Match publication is deferred by default for existing and new groups. Turn off
 **Publish matches a day before the tournament** in group settings to restore immediate publication.
 With the notice enabled, polls normally wait for delivery. When the first match is 30 minutes
 away or closer, a delayed notice is skipped and no longer blocks eligible polls.
+Before sending a delayed notice the bot checks the subscription, game and topic, then
+rebuilds the message with the current opening matches in the group’s time zone.
+If the tournament has moved outside the notice window, it checks again within 30 minutes.
 With notices disabled, polls open within 24 hours of the
 first match. Late subscriptions and running tournaments can receive polls immediately.
 Already published polls are preserved. `EVENT_EVE_LEAD` still controls the notice's own lead time.
