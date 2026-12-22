@@ -114,7 +114,7 @@ func TestMenuImageEditsOnceAndRespectsSourcePreference(t *testing.T) {
 	}
 }
 
-func TestOptedInWidgetPrecedesDefaultCard(t *testing.T) {
+func TestOptedInPrivateWidgetPrecedesDefaultCard(t *testing.T) {
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
 	h, _, chats := widgetFixture(t, srv)
@@ -124,10 +124,56 @@ func TestOptedInWidgetPrecedesDefaultCard(t *testing.T) {
 	}
 	ctx := withWidget(context.Background(), h.Widgets, id, widgetView())
 	ctx = withCard(ctx, &CardManager{Client: h.Client, Switches: chats}, id, matchcard.Scene{Kind: "ranking"})
-	if _, err := h.Client.Call(ctx, "sendMessage", map[string]any{"chat_id": id.Value, "text": "Board"}); err != nil {
+	if _, err := h.Client.Call(ctx, "sendMessage", map[string]any{"chat_id": int64(42), "text": "Board"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*calls) != 1 || (*calls)[0]["__method"] != "sendWidget" {
 		t.Fatal("default photo overrode widget preference")
+	}
+	req := (*calls)[0]
+	if req["width"] != nil || req["height"] != nil || req["protect_content"] != true || req["is_shared"] != false {
+		t.Fatal("widget should use native sizing and private delivery")
+	}
+}
+
+func TestGroupWidgetPreferenceKeepsConfiguredMediaAndSkipsSessions(t *testing.T) {
+	var methods []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]
+		methods = append(methods, method)
+		if method == "sendPhoto" || method == "sendAnimation" {
+			if r.ParseMultipartForm(8<<20) != nil || r.FormValue("message_thread_id") != "27" ||
+				r.FormValue("caption") != "Board" || r.FormValue("reply_markup") == "" {
+				t.Error("lost topic, text or keyboard")
+			}
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":88}}`))
+	}))
+	defer srv.Close()
+	h, store, chats := widgetFixture(t, srv)
+	id := common.ChatID{Value: -1}
+	toggle := func(kind common.ChatNotificationKind, enabled bool) {
+		t.Helper()
+		if err := chats.SetNotifyEnabled(t.Context(), common.ScopeChat, id.Value, string(kind), enabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	toggle(common.ChatWidgets, true)
+	ctx := withWidget(t.Context(), h.Widgets, id, widgetView())
+	ctx = withCard(ctx, &CardManager{Client: h.Client, Switches: chats, Log: h.Log}, id, matchcard.Scene{Kind: "ranking", Entries: []matchcard.Entry{{Name: "A", Rank: 1}}})
+	send := func() {
+		t.Helper()
+		payload := map[string]any{"chat_id": id.Value, "message_thread_id": int64(27), "reply_markup": &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("Back", "back")}}}, "text": "Board"}
+		if _, err := h.Client.Call(ctx, "sendMessage", payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send()
+	toggle(common.ChatWidgetMotion, true)
+	send()
+	toggle(common.ChatVisualCards, false)
+	send()
+	if strings.Join(methods, ",") != "sendPhoto,sendAnimation,sendMessage" || len(store.sessions) != 0 {
+		t.Fatal("group widget displaced media, created a session or duplicated a post")
 	}
 }
