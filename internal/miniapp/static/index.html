@@ -260,7 +260,7 @@
       </section>
 
       <section class="screen" data-screen="results" aria-labelledby="results-title">
-        <button class="wide-link" data-go="duels" data-i18n="ui.duels">Дуэли</button>
+        <button class="wide-link" data-go="duels" data-i18n="ui.competitions">Дуэли, лига и задания</button>
         <button class="wide-link" data-go="playoffs" data-i18n="ui.playoff_rounds">Раунды плей-офф</button>
         <button class="wide-link" data-go="history" data-i18n="ui.full_history">Вся история</button>
         <div class="section-heading"><div><div class="eyebrow" data-i18n="ui.period">ПЕРИОД</div><h1 id="results-title" data-i18n="ui.results_2">Результаты</h1></div></div>
@@ -302,8 +302,15 @@
 
       <section class="screen" data-screen="duels" aria-labelledby="duels-title">
         <div class="section-heading">
-          <h1 id="duels-title" data-i18n="ui.duels">Дуэли</h1>
-          <button class="text-action" id="duelsHome" data-i18n="ui.duels_home">Мои дуэли</button>
+          <h1 id="duels-title" data-i18n="ui.competition_heading">Соревнования</h1>
+          <button class="icon-button" id="duelsHome" data-i18n-aria-label="ui.duels_home" aria-label="Обновить">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 5v6h-6M20 11a8 8 0 1 0-2 6"/></svg>
+          </button>
+        </div>
+        <div class="competition-switch" role="group" data-i18n-aria-label="ui.competition_heading" aria-label="Соревнования">
+          <button data-competition="duels" aria-pressed="true" data-i18n="ui.duels">Дуэли</button>
+          <button data-competition="league" aria-pressed="false" data-i18n="ui.league">Лига</button>
+          <button data-competition="weekly" aria-pressed="false" data-i18n="ui.weekly">Задания</button>
         </div>
         <p id="duelsStatus" class="inline-status" role="status" aria-live="polite" hidden></p>
         <div id="duelsSurface" class="section-block"></div>
