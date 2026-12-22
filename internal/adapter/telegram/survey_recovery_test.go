@@ -16,11 +16,16 @@ import (
 type surveyCapture struct {
 	common.Outbox
 	settingsSurveyStore
-	results   []common.SurveyClosure
-	sent      bool
-	summaryID int64
+	results    []common.SurveyClosure
+	incomplete int
+	sent       bool
+	summaryID  int64
 }
 
+func (c *surveyCapture) RecordIncompleteSurvey(_ context.Context, _ string) error {
+	c.incomplete++
+	return nil
+}
 func (c *surveyCapture) CompleteSettingsSurvey(_ context.Context, result common.SurveyClosure) (bool, error) {
 	c.results = append(c.results, result)
 	return true, nil
@@ -131,5 +136,34 @@ func TestSurveyClosureRejectsIncompleteTotals(t *testing.T) {
 		if _, ok := p.surveyClosure(); ok {
 			t.Fatal(raw)
 		}
+	}
+}
+
+func TestIncompleteClosureDoesNotPreventLaterTelegramResult(t *testing.T) {
+	srv, _ := newRecordingServer(t)
+	defer srv.Close()
+	h, _ := newTestHandler(t, srv)
+	store := &surveyCapture{}
+	h.Outbox = store
+	var poll ElectionPoll
+	if err := json.Unmarshal([]byte(closedSurveySample), &poll); err != nil {
+		t.Fatal(err)
+	}
+	first := poll.Options[0].VoterCount
+	poll.Options[0].VoterCount = nil
+	for i, closed := range []bool{false, true, true} {
+		poll.IsClosed = closed
+		if i == 2 {
+			poll.Options[0].VoterCount = first
+		}
+		if err := h.Handle(t.Context(), Update{UpdateID: int64(50 + i), Poll: &poll}); err != nil {
+			t.Fatal(err)
+		}
+		if i < 2 && len(store.results) > 0 {
+			t.Fatal("accepted open or incomplete poll")
+		}
+	}
+	if store.incomplete != 1 || len(store.results) != 1 {
+		t.Fatal("incorrect survey recovery")
 	}
 }

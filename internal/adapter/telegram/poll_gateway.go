@@ -311,6 +311,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		"question":                question,
 		"options":                 options,
 		"is_anonymous":            false,
+		"allows_revoting":         true,
 		"allows_multiple_answers": false,
 	}
 	if settings != nil && settings.SilentAt(time.Now()) {
