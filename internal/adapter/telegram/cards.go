@@ -2,7 +2,6 @@ package telegram
 
 import (
 	"context"
-	"cs2predictor/internal/domain/election"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/election"
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/platform/common"
 	"cs2predictor/internal/platform/matchcard"
@@ -188,25 +189,20 @@ func (m *CardManager) logo(ctx context.Context, id string) matchcard.Logo {
 	return matchcard.Logo{}
 }
 func matchResultCard(ctx context.Context, m *CardManager, n common.MatchResultNotification, locale common.LocaleCode) matchcard.Scene {
-	s := matchcard.Scene{Kind: "result", Header: n.EventName + " · " + n.Game, First: n.FirstTeam, Second: n.SecondTeam, Score: n.Score, English: locale.Language() == "en"}
+	s := matchcard.Scene{Kind: "result", Header: n.EventName + " · " + n.Game, First: n.FirstTeam, Second: n.SecondTeam, Score: n.Score, Series: n.Format, English: locale.Language() == "en"}
 	if m != nil {
 		s.FirstLogo = m.logo(ctx, n.FirstSide.TeamID)
 		s.SecondLogo = m.logo(ctx, n.SecondSide.TeamID)
 		s.LogoVersion = s.FirstLogo.Key + ":" + s.SecondLogo.Key
 	}
-	sides := strings.FieldsFunc(n.Score, func(r rune) bool { return r == ':' || r == '-' })
-	if len(sides) == 2 {
-		a, e1 := strconv.Atoi(strings.TrimSpace(sides[0]))
-		b, e2 := strconv.Atoi(strings.TrimSpace(sides[1]))
-		if e1 == nil && e2 == nil {
-			if a > b {
-				s.Winner = 1
-			} else if b > a {
-				s.Winner = 2
-			}
+	left, right, ok := strings.Cut(strings.Replace(n.Score, "-", ":", 1), ":")
+	if ok {
+		a, e1 := strconv.Atoi(strings.TrimSpace(left))
+		b, e2 := strconv.Atoi(strings.TrimSpace(right))
+		if e1 == nil && e2 == nil && a >= 0 && b >= 0 {
+			return s.WithScore(competition.MatchScore{First: a, Second: b})
 		}
 	}
-
 	return s
 }
 

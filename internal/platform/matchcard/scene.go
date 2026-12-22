@@ -52,7 +52,9 @@ type Scene struct {
 	First       string
 	Second      string
 	Score       string
-	Winner      int // 0 for no winner, 1 or 2 for the winning side.
+	StatusLabel string `json:",omitempty"`
+	Series      string `json:",omitempty"`
+	Winner      int    // 0 for no winner, 1 or 2 for the winning side.
 	Footer      string
 	Detail      string
 	Year        int
@@ -250,6 +252,15 @@ func paintMatch(p painter, mask *image.Alpha, s Scene) error {
 		return err
 	}
 	if s.Kind == "result" {
+		if s.Series != "" {
+			if err := p.ink(s.Series, 500, 229, 180, 34, muted); err != nil {
+				return err
+			}
+		}
+		if s.StatusLabel != "" {
+			p.rule(360)
+			return p.ink(s.StatusLabel, 500, 424, 888, 46, gold)
+		}
 		return nil
 	}
 	p.rule(360)
@@ -334,6 +345,9 @@ func sceneHeight(s Scene) int {
 	case "match":
 		return 500
 	case "result":
+		if s.StatusLabel != "" {
+			return 456
+		}
 		return 360
 	case "award":
 		return 800
