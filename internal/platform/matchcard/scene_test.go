@@ -5,6 +5,7 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/gif"
 	"image/png"
 	"strings"
@@ -31,7 +32,7 @@ func TestScenesRenderStaticAndAnimatedWithStableEndpoints(t *testing.T) {
 				t.Fatal(err)
 			}
 			animation, err := gif.DecodeAll(bytes.NewReader(motion.Data))
-			if err != nil || len(animation.Image) != 24 || animation.LoopCount != -1 {
+			if err != nil || len(animation.Image) != 30 || animation.LoopCount != -1 {
 				t.Fatalf("animation %v %v", animation, err)
 			}
 			if animation.Config.Width != 1000 {
@@ -39,10 +40,13 @@ func TestScenesRenderStaticAndAnimatedWithStableEndpoints(t *testing.T) {
 			}
 			duration := 0
 			for _, delay := range animation.Delay {
+				if delay != 10 {
+					t.Fatal("uneven frame delay may be dropped by video transcoders")
+				}
 				duration += delay
 			}
-			if animation.Config.Width != config.Width || animation.Config.Height != config.Height || duration != 300 || animation.Delay[23] < 150 {
-				t.Fatal("unstable animation dimensions or final hold")
+			if animation.Config.Width != config.Width || animation.Config.Height != config.Height || duration != 300 {
+				t.Fatal("unstable animation dimensions or duration")
 			}
 		})
 	}
@@ -55,11 +59,38 @@ func TestShimmerIsConfinedToNonTransparentLogo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	frame := shine(base, mask, .4)
-	for y := 0; y < base.Bounds().Dy(); y++ {
-		for x := 0; x < base.Bounds().Dx(); x++ {
-			if mask.AlphaAt(x, y).A == 0 && frame.RGBAAt(x, y) != base.RGBAAt(x, y) {
-				t.Fatalf("changed outside logo at %d,%d", x, y)
+	media, err := encodeAnimation(t.Context(), base, mask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anim, err := gif.DecodeAll(bytes.NewReader(media.Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := anim.Image[0]
+	canvas := image.NewRGBA(base.Bounds())
+	moved := false
+	for i, frame := range anim.Image {
+		draw.Draw(canvas, frame.Bounds(), frame, frame.Rect.Min, draw.Src)
+		for y := frame.Rect.Min.Y; y < frame.Rect.Max.Y; y++ {
+			for x := frame.Rect.Min.X; x < frame.Rect.Max.X; x++ {
+				if canvas.RGBAAt(x, y) == color.RGBAModel.Convert(first.At(x, y)) {
+					continue
+				}
+				moved = true
+				if mask.AlphaAt(x, y).A == 0 {
+					t.Fatalf("changed outside logo in frame %d at %d,%d", i, x, y)
+				}
+			}
+		}
+	}
+	if !moved {
+		t.Fatal("no highlight on the logo")
+	}
+	for y := 0; y < base.Rect.Dy(); y++ {
+		for x := 0; x < base.Rect.Dx(); x++ {
+			if canvas.RGBAAt(x, y) != color.RGBAModel.Convert(first.At(x, y)) {
+				t.Fatalf("highlight stuck at %d,%d", x, y)
 			}
 		}
 	}

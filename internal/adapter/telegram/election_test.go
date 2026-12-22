@@ -94,3 +94,43 @@ func TestElectionMediaRespectsPollSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestFinalistsMatchNativeOptionLettersAndPreviewsUseRanks(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	settings := targetTestChat(t, h, chats, common.ChatID{Value: -883})
+	candidates := []election.Candidate{{Name: "Same", Points: 100}, {Name: "Same", Points: 50}, {Name: "東京選手", Points: 101}}
+	for _, round := range []int{0, 1, 2} {
+		b := election.Ballot{Year: 2026, Round: round, Candidates: candidates}
+		if round == 2 {
+			b.Candidates = candidates[:2]
+		}
+		scene := electionCard(b, common.LocaleRU)
+		lines := h.electionCandidateLines(settings, b.Candidates, &b)
+		if len(scene.Entries) != len(b.Candidates) {
+			t.Fatal("wrong field size")
+		}
+		for i, r := range scene.Entries {
+			if r.Name != candidates[i].Name || r.Points != candidates[i].Points {
+				t.Fatal("wrong candidate order")
+			}
+			tag := string(rune('A' + i))
+			rank := 0
+			if round == 0 {
+				tag = string(rune('1' + i))
+				rank = i + 1
+			}
+			if !strings.HasPrefix(lines[i], tag+". ") || r.Rank != rank {
+				t.Fatal("wrong candidate label")
+			}
+		}
+	}
+	h.Cards = &CardManager{Client: h.Client, Switches: chats, Log: h.Log}
+	if err := h.electionView(t.Context(), sendTarget(common.ChatID{Value: 42}, nil), settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 1 || (*calls)[0]["__method"] != "sendMessage" {
+		t.Fatal("sent a blank card without candidates")
+	}
+}

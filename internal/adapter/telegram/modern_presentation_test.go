@@ -39,7 +39,7 @@ func TestPollCardsDefaultToPhotoAndHiddenResultsAreOptIn(t *testing.T) {
 				t.Fatalf("media: %v", payload)
 			}
 			if exists {
-				if got := media.(map[string]any)["media"]; got != "https://example.org/api/miniapp/v1/matches/"+matchID.Value.String()+"/card?tz=Europe%2FMoscow&v=6" {
+				if got := media.(map[string]any)["media"]; got != "https://example.org/api/miniapp/v1/matches/"+matchID.Value.String()+"/card?tz=Europe%2FMoscow&v=7" {
 					t.Fatalf("media URL %v", got)
 				}
 			}
