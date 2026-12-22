@@ -48,10 +48,11 @@ func (o *Outbox) CompleteSettingsSurvey(ctx context.Context, result common.Surve
 		err := executor(txCtx, o.pool).QueryRow(txCtx, `
  UPDATE settings_survey_poll SET completed_at=now(),
  payload=payload || jsonb_build_object('counts',$2::jsonb,'countsSource',$3::text,'reconciledAt',now())
+  || CASE WHEN $7::integer IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('totalVoters',$7::integer,'multiple',$8::boolean) END
  WHERE poll_id=$1 AND completed_at IS NULL AND payload->'options'=$4::jsonb
  AND ($5::bigint=0 OR (chat_id=$5 AND payload->'messageId'=to_jsonb($6::bigint)))
  RETURNING (payload || jsonb_build_object('chatId',chat_id))::text`,
-			result.PollID, string(encoded), source, string(options), result.ChatID.Value, result.MessageID).Scan(&payload)
+			result.PollID, string(encoded), source, string(options), result.ChatID.Value, result.MessageID, result.TotalVoters, result.Multiple).Scan(&payload)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

@@ -28,15 +28,16 @@ type SettingsSurveyPublisher struct {
 }
 
 type surveyResult struct {
-	SetupKey  string   `json:"setupKey,omitempty"`
-	Multiple  bool     `json:"multiple,omitempty"`
-	ChatID    int64    `json:"chatId"`
-	MessageID int64    `json:"messageId,omitempty"`
-	CloseDate int64    `json:"closeDate,omitempty"`
-	Topic     *int64   `json:"topic"`
-	Question  string   `json:"question"`
-	Options   []string `json:"options"`
-	Counts    []int    `json:"counts"`
+	SetupKey    string   `json:"setupKey,omitempty"`
+	Multiple    bool     `json:"multiple,omitempty"`
+	ChatID      int64    `json:"chatId"`
+	MessageID   int64    `json:"messageId,omitempty"`
+	CloseDate   int64    `json:"closeDate,omitempty"`
+	Topic       *int64   `json:"topic"`
+	Question    string   `json:"question"`
+	Options     []string `json:"options"`
+	Counts      []int    `json:"counts"`
+	TotalVoters *int     `json:"totalVoters,omitempty"`
 }
 
 func (p *SettingsSurveyPublisher) Supports(kind string) bool {
@@ -59,6 +60,9 @@ func (p *SettingsSurveyPublisher) Publish(ctx context.Context, event common.Outb
 	}
 	locale := resolveLocale(ctx, p.Chats, common.ChatID{Value: result.ChatID})
 	lines := []string{bold(p.Texts.Get("survey.result", locale)), escapeHTML(result.Question)}
+	if result.TotalVoters != nil {
+		lines = append(lines, p.Texts.Get("survey.voters", locale, *result.TotalVoters))
+	}
 	for i, label := range result.Options {
 		lines = append(lines, fmt.Sprintf("• %s · %d", escapeHTML(label), result.Counts[i]))
 	}
@@ -67,7 +71,7 @@ func (p *SettingsSurveyPublisher) Publish(ctx context.Context, event common.Outb
 	if result.Topic != nil {
 		request["message_thread_id"] = *result.Topic
 	}
-	if err := sendToChat(ctx, p.Client, p.Chats, request); err != nil {
+	if err := p.sendSummary(ctx, request, result.Topic); err != nil {
 		return err
 	}
 	if p.Store == nil {
@@ -76,6 +80,18 @@ func (p *SettingsSurveyPublisher) Publish(ctx context.Context, event common.Outb
 	receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	return p.Store.MarkSurveyResultSent(receiptCtx, event.AggregateID)
+}
+
+func (p *SettingsSurveyPublisher) sendSummary(ctx context.Context, request map[string]any, topic *int64) error {
+	if topic == nil {
+		return sendToChat(ctx, p.Client, p.Chats, request)
+	}
+	// A missing survey topic must not redirect the results to the whole group.
+	if err := checkChatDestination(ctx, p.Chats, request); err != nil {
+		return err
+	}
+	_, err := p.Client.Call(ctx, "sendMessage", request)
+	return err
 }
 
 const surveyQuestionPrefix = "survey.question."
@@ -165,8 +181,8 @@ func publishSurvey(ctx context.Context, client *Client, store settingsSurveyStor
 	if err := json.Unmarshal(raw, &message); err != nil {
 		return err
 	}
-	if message.Poll.ID == "" {
-		return fmt.Errorf("settings survey response has no poll ID")
+	if message.Poll.ID == "" || message.MessageID <= 0 {
+		return fmt.Errorf("settings survey response lacks message or poll ID")
 	}
 	result.MessageID = message.MessageID
 	result.CloseDate = closeDate
@@ -174,10 +190,9 @@ func publishSurvey(ctx context.Context, client *Client, store settingsSurveyStor
 	if err != nil {
 		return err
 	}
-	if err := store.TrackSettingsSurvey(ctx, message.Poll.ID, common.ChatID{Value: result.ChatID}, encoded); err != nil {
-		return err
-	}
-	return nil
+	receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	return store.TrackSettingsSurvey(receiptCtx, message.Poll.ID, common.ChatID{Value: result.ChatID}, encoded)
 }
 func (h *UpdateHandler) surveyOptions(locale common.LocaleCode, index int) (string, []string) {
 	prefix := surveyQuestionPrefix + strconv.Itoa(index)

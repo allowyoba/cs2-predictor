@@ -24,13 +24,14 @@ func TestSettingsSurveyClosureQueuesOneResultInOriginalTopic(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, votes := range [][]int{{3, 5}, {0, 0}} {
-		if _, err := outbox.CompleteSettingsSurvey(ctx, common.SurveyClosure{PollID: poll, Options: []string{"One", "Two"}, Counts: votes}); err != nil {
+	for i, votes := range [][]int{{3, 5}, {0, 0}} {
+		voters := []int{6, 0}[i]
+		if _, err := outbox.CompleteSettingsSurvey(ctx, common.SurveyClosure{PollID: poll, Options: []string{"One", "Two"}, Counts: votes, TotalVoters: &voters, Multiple: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var retained bool
-	if err := pool.QueryRow(ctx, "SELECT completed_at IS NOT NULL AND payload->'counts' = '[3,5]'::jsonb FROM settings_survey_poll WHERE poll_id=$1", poll).Scan(&retained); err != nil || !retained {
+	if err := pool.QueryRow(ctx, `SELECT completed_at IS NOT NULL AND payload @> '{"counts":[3,5],"totalVoters":6,"multiple":true}'::jsonb FROM settings_survey_poll WHERE poll_id=$1`, poll).Scan(&retained); err != nil || !retained {
 		t.Fatalf("first result not retained: %v", err)
 	}
 	var count int
@@ -41,14 +42,16 @@ func TestSettingsSurveyClosureQueuesOneResultInOriginalTopic(t *testing.T) {
 		t.Fatalf("survey notifications=%d, error=%v", count, err)
 	}
 	var result struct {
-		ChatID int64
-		Topic  int64
-		Counts []int
+		ChatID      int64
+		Topic       int64
+		Counts      []int
+		TotalVoters int
+		Multiple    bool
 	}
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.ChatID != id.Value || result.Topic != 43 || len(result.Counts) != 2 || result.Counts[0] != 3 || result.Counts[1] != 5 {
+	if result.ChatID != id.Value || result.Topic != 43 || len(result.Counts) != 2 || result.Counts[0] != 3 || result.Counts[1] != 5 || result.TotalVoters != 6 || !result.Multiple {
 		t.Fatalf("wrong survey result: %+v", result)
 	}
 }
@@ -76,6 +79,54 @@ func TestInitialSurveyClaimAndReplay(t *testing.T) {
 			t.Fatalf("sent=%t key=%s err=%v", sent, key, err)
 		}
 	}
+}
+
+func TestDiscardOnlyReleasesUnsentSetupQuestionOnce(t *testing.T) {
+	pool, ctx, _ := normalizationFixture(t)
+	o := pg.NewOutbox(pool)
+	id := common.ChatID{Value: -883}
+	const raw = `{"chatId":-883,"setupKey":"1","options":["A","B"]}`
+	queue := func(want bool) {
+		t.Helper()
+		if added, err := o.QueueSetupSurvey(ctx, id, "1", raw); err != nil || added != want {
+			t.Fatalf("queued=%v expected=%v err=%v", added, want, err)
+		}
+	}
+	getPending := func() common.OutboxMessage {
+		t.Helper()
+		msgs, err := o.Pending(ctx, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, msg := range msgs {
+			if msg.Type == "telegram.setup-survey" {
+				return msg
+			}
+		}
+		t.Fatal("no pending initial survey")
+		return common.OutboxMessage{}
+	}
+	discard := func(msg common.OutboxMessage) {
+		t.Helper()
+		if err := o.Discard(ctx, msg.ID, msg.OccurredAt, "stale"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queue(true)
+	first := getPending()
+	discard(first)
+	queue(true)
+	discard(first)
+	queue(false)
+	second := getPending()
+	if first.ID == second.ID {
+		t.Fatal("cancelled event was replayed")
+	}
+	if err := o.TrackSettingsSurvey(ctx, "sent", id, []byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	discard(second)
+	queue(false)
 }
 
 func TestSurveyRecoveryRequiresOriginalMessageAndOrder(t *testing.T) {
