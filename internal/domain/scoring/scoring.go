@@ -342,9 +342,13 @@ func Calculate(predicted, actual competition.MatchScore, format competition.Seri
 // CalculateWithMode keeps outcome accuracy independent of points.
 func CalculateWithMode(predicted, actual competition.MatchScore, format competition.SeriesFormat, mode competition.PointsMode) (int, AwardKind, bool) {
 	if predicted == actual {
-		return format.ExactPoints(), AwardExactScore, true
+		return mode.ExactAward(format), AwardExactScore, true
 	}
 	correct := predicted.Outcome() == actual.Outcome()
+	if mode == competition.PointsSeries && correct && format.Kind == competition.BestOf && (format.Size == 5 || format.Size == 3) {
+		delta := (predicted.First + predicted.Second) - (actual.First + actual.Second)
+		return max(0, mode.ExactAward(format)-2*max(delta, -delta)), AwardOutcome, true
+	}
 	if mode == competition.PointsDistance {
 		difference := max(predicted.First-actual.First, actual.First-predicted.First) +
 			max(predicted.Second-actual.Second, actual.Second-predicted.Second)

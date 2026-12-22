@@ -2787,7 +2787,7 @@
     scoringSelect.id = 'scoring-mode-' + chat.id;
     scoringLabel.htmlFor = scoringSelect.id;
     const scoringMode = chat.points_mode || 'current';
-    const scoringModes = { current: 'ui.scoring_mode_current', distance: 'ui.scoring_mode_distance', exact: 'ui.scoring_mode_exact' };
+    const scoringModes = { current: 'ui.scoring_mode_current', distance: 'ui.scoring_mode_distance', exact: 'ui.scoring_mode_exact', series: 'ui.scoring_mode_series' };
     for (const [mode, label] of Object.entries(scoringModes)) {
       const option = el('option', null, t(label));
       option.value = mode;

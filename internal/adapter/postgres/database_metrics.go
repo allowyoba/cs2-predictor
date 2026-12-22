@@ -29,7 +29,7 @@ func NewStateSampler(reg *prometheus.Registry, pool *pgxpool.Pool) *StateSampler
 func (s *StateSampler) Sample(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge float64
+	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge, surveyOverdue float64
 	err := s.pool.QueryRow(ctx, `WITH unavailable AS (`+unavailableOutboxRecipients+`), backlog AS (
  SELECT attempts, occurred_at, CASE WHEN attempts<$1 THEN
    next_attempt_at<=now() AND `+outboxRecipientReadySQL+` END AS ready
@@ -52,12 +52,15 @@ func (s *StateSampler) Sample(ctx context.Context) {
    (SELECT min(created_at) FROM chat_menu_message),
    (SELECT min(created_at) FROM private_menu_message))),0)),
  (SELECT pending FROM settlement_backlog),
- (SELECT oldest_age FROM settlement_backlog) FROM backlog`, common.OutboxMaxAttempts).Scan(&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge, &settlementCount, &settlementAge)
+ (SELECT oldest_age FROM settlement_backlog),
+ (SELECT count(*) FROM settings_survey_poll WHERE completed_at IS NULL
+  AND jsonb_typeof(payload->'closeDate')='number'
+  AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))) FROM backlog`, common.OutboxMaxAttempts).Scan(&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge, &settlementCount, &settlementAge, &surveyOverdue)
 	if err != nil {
 		s.up.Set(0)
 		return
 	}
-	for name, value := range map[string]float64{"outbox_due": due, "outbox_deferred": deferred, "outbox_exhausted": dead, "outbox_oldest_due_age_seconds": age, "odds_priced_polls": priced, "odds_enabled_event_chat_pairs": modes, "odds_requests_today": budgetDay, "odds_requests_month": budgetMonth, "menu_oldest_age_seconds": menuAge, "settlement_pending": settlementCount, "settlement_oldest_age_seconds": settlementAge} {
+	for name, value := range map[string]float64{"survey_overdue": surveyOverdue, "outbox_due": due, "outbox_deferred": deferred, "outbox_exhausted": dead, "outbox_oldest_due_age_seconds": age, "odds_priced_polls": priced, "odds_enabled_event_chat_pairs": modes, "odds_requests_today": budgetDay, "odds_requests_month": budgetMonth, "menu_oldest_age_seconds": menuAge, "settlement_pending": settlementCount, "settlement_oldest_age_seconds": settlementAge} {
 		s.values.WithLabelValues(name).Set(value)
 	}
 	s.up.Set(1)

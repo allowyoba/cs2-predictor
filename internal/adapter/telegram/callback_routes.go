@@ -329,6 +329,7 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("moderators:remove:ask:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveAsk},
 	{match: prefixed("moderators:remove:do:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveDo},
 
+	{match: prefixed("setup:"), guard: guardTelegramAdmin, handle: (*UpdateHandler).setupSurvey},
 	{match: exact("settings:survey"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).surveyMenu)},
 	{match: prefixed("settings:survey:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).surveyQuestion},
 	{match: exact("settings:scoring"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).pointsModeView)},
