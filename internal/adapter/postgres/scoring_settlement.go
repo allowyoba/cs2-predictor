@@ -3,9 +3,9 @@ package postgres
 import (
 	"context"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"cs2predictor/internal/domain/competition"
@@ -130,21 +130,34 @@ func (r *ScoringRepository) PollAwardPoints(ctx context.Context, poll common.Pol
 }
 func (r *ScoringRepository) ReplaceAwards(ctx context.Context, pollID common.PollID, awards []scoring.Award) error {
 	ex := executor(ctx, r.pool)
-	if _, err := ex.Exec(ctx, `DELETE FROM score_award WHERE poll_id = $1`, pollID.Value); err != nil {
+	if len(awards) == 0 {
+		_, err := ex.Exec(ctx, `DELETE FROM score_award WHERE poll_id=$1`, pollID.Value)
 		return err
 	}
-	for _, a := range awards {
-		if _, err := ex.Exec(ctx,
-			// The chat, the event, the match and when it started all hang
-			// off the poll — see migration 0049 for why they are no longer
-			// written here as well.
-			`INSERT INTO score_award(poll_id, user_id, points, kind, awarded_at)
-			 VALUES ($1, $2, $3, $4, $5)`,
-			a.PollID.Value, a.UserID.Value, a.Points, a.Kind, a.AwardedAt); err != nil {
-			return err
+	users, points := make([]int64, len(awards)), make([]int, len(awards))
+	kinds, times := make([]string, len(awards)), make([]time.Time, len(awards))
+	for i, a := range awards {
+		if a.PollID != pollID {
+			return errors.New("award belongs to another poll")
 		}
+		users[i], points[i], kinds[i], times[i] = a.UserID.Value, a.Points, string(a.Kind), a.AwardedAt
 	}
-	return nil
+	// A correction can add, change and revoke awards in the same statement.
+	_, err := ex.Exec(ctx, `
+	 WITH incoming AS (
+	  SELECT * FROM unnest($2::bigint[], $3::integer[], $4::text[], $5::timestamptz[])
+	    AS awards(user_id,points,kind,awarded_at)
+	 ), revoked AS (
+	  DELETE FROM score_award a WHERE a.poll_id=$1
+	   AND NOT EXISTS (SELECT 1 FROM incoming i WHERE i.user_id=a.user_id)
+	 )
+	 INSERT INTO score_award AS a(poll_id,user_id,points,kind,awarded_at)
+	 SELECT $1,user_id,points,kind,awarded_at FROM incoming
+	 ON CONFLICT (poll_id,user_id) DO UPDATE
+	 SET points=excluded.points,kind=excluded.kind,awarded_at=excluded.awarded_at
+	 WHERE (a.points,a.kind,a.awarded_at) IS DISTINCT FROM
+	       (excluded.points,excluded.kind,excluded.awarded_at)`, pollID.Value, users, points, kinds, times)
+	return err
 }
 
 // chatTimezone resolves a chat's IANA zone, falling back to

@@ -81,7 +81,7 @@ func TestMain(m *testing.M) {
 // happens in t.Cleanup rather than up front, so a test that fails mid-run
 // still leaves the database clean for whatever runs after it, and a panic
 // inside the test still gets a chance to clean up before the pool closes.
-func newTestPool(t *testing.T) (*pgxpool.Pool, context.Context) {
+func newTestPool(t testing.TB) (*pgxpool.Pool, context.Context) {
 	t.Helper()
 	ctx := context.Background()
 
