@@ -37,13 +37,15 @@ func (r *adminAlertOutbox) Enqueue(_ context.Context, _, _, eventType, payload s
 }
 
 type fakeReleaseStore struct {
-	claimed map[string]bool
-	err     error
+	claimed  map[string]bool
+	firstErr error
+	attempts int
 }
 
 func (f *fakeReleaseStore) Claim(_ context.Context, version, commit string) (bool, error) {
-	if f.err != nil {
-		return false, f.err
+	f.attempts++
+	if f.attempts == 1 && f.firstErr != nil {
+		return false, f.firstErr
 	}
 	key := version + "-" + commit
 	if f.claimed[key] {
@@ -126,20 +128,15 @@ func TestAdminAlerter_ReportsReleaseEnqueueFailure(t *testing.T) {
 func TestAdminAlerter_RetriesReleaseAnnouncement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		outbox := &adminAlertOutbox{}
-		releases := &fakeReleaseStore{err: errors.New("temporary database failure")}
+		releases := &fakeReleaseStore{firstErr: errors.New("temporary database failure")}
 		alerter := newAlerter(outbox, releases, 10)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			alerter.RunReleaseAnnouncement(t.Context(), "test-release", "test-commit", time.Second)
-		}()
-
-		synctest.Wait()
-		if len(outbox.messages) != 0 {
-			t.Fatal("notification queued despite claim failure")
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		defer cancel()
+		start := time.Now()
+		alerter.RunReleaseAnnouncement(ctx, "test-release", "test-commit", time.Second)
+		if elapsed := time.Since(start); elapsed != time.Minute || releases.attempts != 2 {
+			t.Fatalf("retried after %s with %d attempts, want 1m and 2 attempts", elapsed, releases.attempts)
 		}
-		releases.err = nil
-		<-done
 		if len(outbox.messages) != 1 {
 			t.Fatalf("queued %d notifications, want 1", len(outbox.messages))
 		}
