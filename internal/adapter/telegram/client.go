@@ -59,6 +59,13 @@ type APIError struct {
 
 func (e *APIError) Error() string { return e.Message }
 
+func (e *APIError) TelegramStatus() int {
+	if e == nil {
+		return 0
+	}
+	return e.ErrorCode
+}
+
 func (e *APIError) isDescriptionContains(substrings ...string) bool {
 	lower := strings.ToLower(e.Message)
 	for _, s := range substrings {

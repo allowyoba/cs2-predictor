@@ -448,7 +448,7 @@ func (s *RankingSync) recordChannel(ctx context.Context, channel string, teams [
 	}
 	detail := ""
 	if err != nil {
-		detail = err.Error()
+		detail = common.OperationalFailure(err)
 	}
 
 	if err := s.ChannelState.RecordRankingChannel(ctx, s.Source, channel, latestRankingPublication(teams), detail); err != nil {

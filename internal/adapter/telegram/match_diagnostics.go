@@ -51,7 +51,7 @@ func (h *UpdateHandler) matchDiagnostics(ctx context.Context, target replyTarget
 		}
 		line := h.Texts.Get("match_diagnostics.state", locale, starts, poll.ClosesAt.UTC().Format(time.RFC3339), escapeHTML(poll.Status), state, retry)
 		if poll.LastError != "" && h.isRootTeamMatchOperator(userID) {
-			line += "\n" + escapeHTML(truncate(poll.LastError, 200))
+			line += "\n" + escapeHTML(common.FailureCategory(poll.LastError))
 		} else if poll.Failed {
 			line += "\n" + h.Texts.Get("match_diagnostics.delivery_failed", locale)
 		}

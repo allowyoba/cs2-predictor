@@ -2,14 +2,11 @@ package main
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log"
 	"log/slog"
-	"net"
-	"strconv"
 
-	"cs2predictor/internal/adapter/telegram"
+	"cs2predictor/internal/platform/common"
 )
 
 func installLogger(w io.Writer, level slog.Level) *slog.Logger {
@@ -77,25 +74,4 @@ func operationalAttr(a slog.Attr) (slog.Attr, bool) {
 	return slog.Attr{}, false
 }
 
-func operationalFailure(err error) string {
-	var api *telegram.APIError
-	var network net.Error
-	var database interface{ SQLState() string }
-	switch {
-	case errors.Is(err, context.Canceled):
-		return "canceled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
-	case errors.As(err, &api) && api != nil:
-		if api.ErrorCode >= 400 && api.ErrorCode <= 599 {
-			return "telegram_" + strconv.Itoa(api.ErrorCode)
-		}
-		return "telegram"
-	case errors.As(err, &database):
-		return "database"
-	case errors.As(err, &network):
-		return "network"
-	default:
-		return "other"
-	}
-}
+func operationalFailure(err error) string { return common.OperationalFailure(err) }
