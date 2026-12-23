@@ -11,6 +11,7 @@ import (
 
 // startLanding adds the administration entry for users with management access.
 func (h *UpdateHandler) startLanding(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
+	ctx = h.Authorization.WithMenuMembership(ctx, userID)
 	if !h.hasHubAccess(ctx, userID) {
 		return h.renderPrivateStatsMenu(ctx, target, userID, locale, false)
 	}

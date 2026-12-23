@@ -86,3 +86,59 @@ func TestCheckAccessRejectsPartialResultsAndCancelledReads(t *testing.T) {
 		t.Fatal("missed cancellation")
 	}
 }
+
+type changingRole struct {
+	role MemberRole
+	err  error
+}
+
+func (g *changingRole) Role(context.Context, common.ChatID, common.UserID) (MemberRole, error) {
+	return g.role, g.err
+}
+
+func TestMenuMembershipIsBoundToOneReadOnlyView(t *testing.T) {
+	id, user := common.ChatID{Value: -1}, common.UserID{Value: 42}
+	gateway := &changingRole{role: RoleOwner}
+	auth := NewAuthorizationService(fakeRepo{}, gateway)
+	ctx := auth.WithMenuMembership(t.Context(), user)
+	if ok, err := auth.CanManage(ctx, id, user); err != nil || !ok {
+		t.Fatal("missing initial role")
+	}
+	gateway.role = RoleLeft
+	if ok, err := auth.IsMember(ctx, id, user); err != nil || !ok {
+		t.Fatal("lost proof on same read")
+	}
+	if ok, err := auth.IsMember(ctx, id, common.UserID{Value: 43}); err != nil || ok {
+		t.Fatal("crossed users")
+	}
+	if ok, err := auth.IsMember(ctx, common.ChatID{Value: -2}, user); err != nil || ok {
+		t.Fatal("crossed groups")
+	}
+	if ok, err := NewAuthorizationService(fakeRepo{}, gateway).IsMember(ctx, id, user); err != nil || ok {
+		t.Fatal("crossed services")
+	}
+	if ok, err := auth.IsMember(t.Context(), id, user); err != nil || ok {
+		t.Fatal("crossed requests")
+	}
+	if err := auth.RequirePermission(ctx, id, user, PermissionManageGroupSettings); !errors.Is(err, ErrAccessDenied) {
+		t.Fatal("stale permission")
+	}
+	if err := auth.RequireTelegramAdmin(ctx, id, user); !errors.Is(err, ErrAccessDenied) {
+		t.Fatal("stale administrator")
+	}
+	if err := auth.RequireManager(ctx, id, user); !errors.Is(err, ErrAccessDenied) {
+		t.Fatal("stale manager")
+	}
+	if ok, err := auth.IsMember(ctx, id, user); err != nil || ok {
+		t.Fatal("newer result lost")
+	}
+	ctx = auth.WithMenuMembership(t.Context(), user)
+	gateway.err = errors.New("temporary")
+	if _, err := auth.CanManage(ctx, id, user); !errors.Is(err, gateway.err) {
+		t.Fatal("missed role error")
+	}
+	gateway.role, gateway.err = RoleMember, nil
+	if ok, err := auth.IsMember(ctx, id, user); err != nil || !ok {
+		t.Fatal("failure cached as denial")
+	}
+}

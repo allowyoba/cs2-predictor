@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -359,5 +360,49 @@ func TestPersonalLandingSurvivesRevocationAndTemporaryRoleFailure(t *testing.T) 
 		if containsPrefix(keys, "hub:admin") || !containsPrefix(keys, "pstats:settings") || !containsPrefix(keys, "pstats:help") {
 			t.Fatal("unavailable group blocked personal actions or left stale administration")
 		}
+	}
+}
+
+type landingRole struct {
+	role  chat.MemberRole
+	calls atomic.Int64
+}
+
+func (g *landingRole) Role(context.Context, common.ChatID, common.UserID) (chat.MemberRole, error) {
+	g.calls.Add(1)
+	return g.role, nil
+}
+
+func TestLandingSharesMembershipOnceAndRechecksNextTap(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	group := common.ChatID{Value: -31}
+	chats.settings[-31] = chat.Settings{ChatID: group, Active: true, Locale: common.LocaleRU}
+	chats.managed[[2]int64{-31, 1}] = true
+	roles := &landingRole{}
+	h.Authorization = chat.NewAuthorizationService(chats, roles)
+	reader := &playerDayFake{groups: []common.ChatID{group}}
+	h.Scoring = reader
+	for i, role := range []chat.MemberRole{chat.RoleAdministrator, chat.RoleMember, chat.RoleLeft} {
+		*calls = nil
+		roles.role = role
+		if err := h.handlePrivateMessage(t.Context(), startMsg()); err != nil {
+			t.Fatal(err)
+		}
+		keys, _ := findKeyboardButtons(*calls)
+		if containsPrefix(keys, "hub:admin") != (i == 0) || reader.reads != min(i+1, 2) {
+			t.Fatal("stale role or day visible")
+		}
+		if n := roles.calls.Load(); n != int64(i+1) {
+			t.Errorf("role checks = %d, want %d", n, i+1)
+		}
+	}
+	roles.role = chat.RoleAdministrator
+	if err := h.handleCallback(t.Context(), teamMatchPrivateCB(1, "hub:personal")); err != nil {
+		t.Fatal(err)
+	}
+	if roles.calls.Load() != 4 || reader.reads != 3 {
+		t.Fatal("personal button did not check a fresh role once")
 	}
 }

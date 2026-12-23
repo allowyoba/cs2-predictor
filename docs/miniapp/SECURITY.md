@@ -30,6 +30,9 @@ A saved personal language overrides the signed user's `language_code`; UI use of
   the server checks the current Telegram role and any applicable moderator permission.
   A settings list requires `manage_group_settings`. Full and summary reads use the same policy.
   Each request checks a group once per list, with up to four concurrent checks.
+  When the personal menu also shows today's matches, a live role lookup can confirm
+  membership for that same user and group within this render. The next action checks
+  again. This shortcut never authorizes a settings change.
 - Group settings reads and writes require an active group with a negative ID. The server
   checks permissions again on each request. Legacy personal writes verify the allowed list
   before starting the database transaction. Personal-only reads and writes skip groups.
