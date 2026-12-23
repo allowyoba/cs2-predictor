@@ -627,6 +627,12 @@ participated and still belong. Expand the list to see more. Links lead directly 
 Telegram, including the original topic. The time shown uses the device time zone.
 The section disappears when there are no eligible polls.
 
+Each saved pick shows the group and tournament. After checking membership, the bot
+reads saved picks and unanswered polls together so a vote change cannot put one
+poll in both lists. When the start time changes or disappears, the old deadline
+and the action to change the pick disappear too. Group comparisons and AI picks
+become visible once the poll is confirmed closed.
+
 The overview loads the dashboard, active picks and recent results in parallel. On return it
 rechecks access, preserves unsaved fields and refreshes the current screen without resubmitting
 changes. Live picks and annual ballots require current chat membership. Your own past results

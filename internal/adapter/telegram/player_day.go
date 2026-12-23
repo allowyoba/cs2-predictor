@@ -212,7 +212,7 @@ func (h *UpdateHandler) dayWaiting(view *playerView, locale common.LocaleCode, f
 		}
 		name := escapeHTML(truncate(item.FirstTeamName, 21) + " — " + truncate(item.SecondTeamName, 21))
 		lines = append(lines, name+" · "+code(item.PredictedScore.String()))
-		if full && item.TotalVotes > 1 {
+		if full && item.PollClosed && !item.VotingOpen && item.TotalVotes > 1 {
 			lines = append(lines, h.consensusLine(locale, item.Consensus, item.FirstTeamName, item.SecondTeamName, item.SameChoice, item.TotalVotes))
 		}
 		if !full {

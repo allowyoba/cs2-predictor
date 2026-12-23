@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"net/http"
-	"slices"
 	"time"
 
 	"cs2predictor/internal/domain/competition"
@@ -22,7 +21,8 @@ import (
 
 // MiniAppActive is the read behind both.
 type MiniAppActive interface {
-	ActivePredictions(ctx context.Context, userID common.UserID, limit int) ([]scoring.ActivePrediction, error)
+	PredictionChats(context.Context, common.UserID, competition.GameCode, *common.ChatID, time.Time) ([]common.ChatID, error)
+	PredictionsForChats(context.Context, common.UserID, competition.GameCode, []common.ChatID, time.Time) ([]scoring.ActivePrediction, []scoring.OpenPrediction, error)
 	UserMedals(ctx context.Context, userID common.UserID) ([]scoring.EventMedal, error)
 	UserChatStats(ctx context.Context, userID common.UserID) ([]scoring.UserChatStanding, error)
 }
@@ -34,6 +34,7 @@ type activeEntryDTO struct {
 	AIState    *common.AIState    `json:"ai_state,omitempty"`
 	AI         *common.AIForecast `json:"ai,omitempty"`
 	VotingOpen bool               `json:"voting_open"`
+	PollClosed bool               `json:"poll_closed"`
 	PollURL    string             `json:"poll_url,omitempty"`
 	Game       string             `json:"game"`
 	Event      string             `json:"event"`
@@ -43,7 +44,7 @@ type activeEntryDTO struct {
 	Predicted  string             `json:"predicted"`
 	StartsAt   *time.Time         `json:"starts_at,omitempty"`
 	Status     string             `json:"status"`
-	ClosesAt   time.Time          `json:"closes_at"`
+	ClosesAt   time.Time          `json:"closes_at,omitzero"`
 	// Stream is the broadcast to watch it on, absent when none is
 	// published — which is most matches until shortly before they start.
 	Stream string `json:"stream,omitempty"`
@@ -125,44 +126,45 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAuthoriz
 			}
 		}
 		forecasts := activeForecasts(r.Context(), active, rows, deps)
+		now := deps.Clock.Now()
 		for _, row := range rows {
 			state, hasState := states[row.PollID]
 			var statePtr *common.AIState
 			if hasState {
 				statePtr = &state
 			}
-			forecast := forecasts[row.PollID]
-			if !row.PollClosed || row.VotingOpen {
-				row.Consensus, forecast = nil, nil
-			}
-			body.Entries = append(body.Entries, activeEntryDTO{Scoring: pollScoring(row.PointsMode, row.Format), Consensus: row.Consensus, AIState: statePtr, PollPrices: row.PollPrices,
-				AI: forecast, Game: string(row.Game), Event: row.EventName, Chat: row.ChatTitle,
-				First: row.FirstTeamName, Second: row.SecondTeamName,
-				Predicted: row.PredictedScore.String(), StartsAt: row.ScheduledAt,
-				ClosesAt: row.ClosesAt, Stream: row.StreamURL, Status: string(row.Status),
-				VotingOpen: row.VotingOpen,
-				PollURL:    common.TelegramMessageURL(row.ChatID.Value, row.PollMessageID, row.PollTopicID),
-				Live:       row.Live,
-			})
+			body.Entries = append(body.Entries, activeEntry(row, now, statePtr, forecasts[row.PollID]))
 		}
 		body.Count = len(body.Entries)
 		writeJSON(w, body)
 	})
 }
 
-func readActivePredictions(ctx context.Context, active MiniAppActive, userID common.UserID, selected scope) ([]scoring.ActivePrediction, error) {
-	if reader, ok := active.(interface {
-		ScopedActivePredictions(context.Context, common.UserID, competition.GameCode, *common.ChatID, int) ([]scoring.ActivePrediction, error)
-	}); ok {
-		return reader.ScopedActivePredictions(ctx, userID, selected.Game, selected.ChatID, scoring.ActivePredictionsMax)
+func activeEntry(row scoring.ActivePrediction, now time.Time, state *common.AIState, forecast *common.AIForecast) activeEntryDTO {
+	closed := row.PollClosed && !row.VotingOpen
+	if !closed {
+		row.Consensus, forecast = nil, nil
 	}
-	rows, err := active.ActivePredictions(ctx, userID, scoring.ActivePredictionsMax)
-	if err != nil {
-		return nil, err
+	var deadline time.Time
+	if row.ScheduledAt != nil && row.ScheduledAt.Equal(row.ClosesAt) {
+		deadline = row.ClosesAt
+	} else {
+		row.PollPrices = scoring.PollPrices{}
 	}
-	return slices.DeleteFunc(slices.Clone(rows), func(row scoring.ActivePrediction) bool {
-		return !selected.keepsActive(row)
-	}), nil
+	open := row.VotingOpen && !row.PollClosed && !row.Live && now.Before(deadline)
+	if !open && !closed {
+		row.PollMessageID = nil
+	}
+	return activeEntryDTO{
+		Scoring: pollScoring(row.PointsMode, row.Format), Consensus: row.Consensus,
+		AIState: state, AI: forecast, PollPrices: row.PollPrices,
+		Game: string(row.Game), Event: row.EventName, Chat: row.ChatTitle,
+		First: row.FirstTeamName, Second: row.SecondTeamName,
+		Predicted: row.PredictedScore.String(), StartsAt: row.ScheduledAt,
+		ClosesAt: deadline, Stream: row.StreamURL, Status: string(row.Status),
+		VotingOpen: open, PollClosed: closed, Live: row.Live,
+		PollURL: common.TelegramMessageURL(row.ChatID.Value, row.PollMessageID, row.PollTopicID),
+	}
 }
 
 // chatsHandler serves GET /api/miniapp/v1/me/chats: the per-chat record,

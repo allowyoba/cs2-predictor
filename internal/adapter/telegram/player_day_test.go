@@ -122,3 +122,18 @@ func TestPlayerMajorityDescriptions(t *testing.T) {
 		t.Fatal("escaping or agreement")
 	}
 }
+
+func TestPrivateDayShowsConsensusOnlyAfterClosure(t *testing.T) {
+	srv, _ := newRecordingServer(t)
+	defer srv.Close()
+	h, _ := newTestHandler(t, srv)
+	id := common.ChatID{Value: -1}
+	v := &playerView{group: chat.Settings{ChatID: id}}
+	for _, tc := range []struct{ closed, open, want bool }{{false, false, false}, {false, true, false}, {true, true, false}, {true, false, true}} {
+		v.Waiting = []scoring.ActivePrediction{{ChatID: id, FirstTeamName: "Team", SecondTeamName: "Rival", TotalVotes: 4, SameChoice: 2, PollClosed: tc.closed, VotingOpen: tc.open}}
+		text := strings.Join(h.dayWaiting(v, common.LocaleEN, true), "\n")
+		if !strings.Contains(text, "Team") || strings.Contains(text, "2 of 4") != tc.want {
+			t.Fatal("incorrect consensus visibility")
+		}
+	}
+}
