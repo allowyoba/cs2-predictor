@@ -28,23 +28,22 @@ type MiniAppActive interface {
 }
 
 type activeEntryDTO struct {
-	Scoring      *pollScoringDTO        `json:"scoring,omitempty"`
-	Consensus    *scoring.PollConsensus `json:"consensus,omitempty"`
-	MarketPrices string                 `json:"market_prices,omitempty"`
-	ModelPrices  string                 `json:"model_prices,omitempty"`
-	AIState      *common.AIState        `json:"ai_state,omitempty"`
-	AI           *common.AIForecast     `json:"ai,omitempty"`
-	VotingOpen   bool                   `json:"voting_open"`
-	PollURL      string                 `json:"poll_url,omitempty"`
-	Game         string                 `json:"game"`
-	Event        string                 `json:"event"`
-	Chat         string                 `json:"chat"`
-	First        string                 `json:"first_team"`
-	Second       string                 `json:"second_team"`
-	Predicted    string                 `json:"predicted"`
-	StartsAt     *time.Time             `json:"starts_at,omitempty"`
-	Status       string                 `json:"status"`
-	ClosesAt     time.Time              `json:"closes_at"`
+	Scoring   *pollScoringDTO        `json:"scoring,omitempty"`
+	Consensus *scoring.PollConsensus `json:"consensus,omitempty"`
+	scoring.PollPrices
+	AIState    *common.AIState    `json:"ai_state,omitempty"`
+	AI         *common.AIForecast `json:"ai,omitempty"`
+	VotingOpen bool               `json:"voting_open"`
+	PollURL    string             `json:"poll_url,omitempty"`
+	Game       string             `json:"game"`
+	Event      string             `json:"event"`
+	Chat       string             `json:"chat"`
+	First      string             `json:"first_team"`
+	Second     string             `json:"second_team"`
+	Predicted  string             `json:"predicted"`
+	StartsAt   *time.Time         `json:"starts_at,omitempty"`
+	Status     string             `json:"status"`
+	ClosesAt   time.Time          `json:"closes_at"`
 	// Stream is the broadcast to watch it on, absent when none is
 	// published — which is most matches until shortly before they start.
 	Stream string `json:"stream,omitempty"`
@@ -135,7 +134,7 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAuthoriz
 			if row.VotingOpen {
 				row.Consensus = nil
 			}
-			body.Entries = append(body.Entries, activeEntryDTO{Scoring: pollScoring(row.PointsMode, row.Format), Consensus: row.Consensus, AIState: statePtr, MarketPrices: row.MarketPrices, ModelPrices: row.ModelPrices,
+			body.Entries = append(body.Entries, activeEntryDTO{Scoring: pollScoring(row.PointsMode, row.Format), Consensus: row.Consensus, AIState: statePtr, PollPrices: row.PollPrices,
 				AI: forecasts[row.PollID], Game: string(row.Game), Event: row.EventName, Chat: row.ChatTitle,
 				First: row.FirstTeamName, Second: row.SecondTeamName,
 				Predicted: row.PredictedScore.String(), StartsAt: row.ScheduledAt,

@@ -29,6 +29,9 @@ type TeamBalance struct {
 type MatchFacts struct {
 	FirstEventBalance  TeamBalance
 	SecondEventBalance TeamBalance
+	FirstForm          TeamBalance `json:"-"`
+	SecondForm         TeamBalance `json:"-"`
+	HeadToHead         TeamBalance `json:"-"`
 }
 
 // MatchFactsCatalog is an optional extension implemented by catalogs that can

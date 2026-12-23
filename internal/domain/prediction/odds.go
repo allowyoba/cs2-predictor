@@ -67,13 +67,31 @@ type OddsSettings interface {
 	FreezeOddsMode(context.Context, common.ChatID, common.EventID) (bool, error)
 }
 
-// PreviewPrices renders a complete set in the current team order.
-func PreviewPrices(format competition.SeriesFormat, reverse bool, prices map[string]int, probabilities map[string]float64) string {
-	if prices == nil && probabilities == nil {
-		return ""
+type PreviewColumn []struct {
+	Score string
+	Price string
+}
+
+func (c PreviewColumn) String() string {
+	labels := make([]string, len(c))
+	for i, value := range c {
+		labels[i] = value.Score + " " + value.Price
 	}
-	var labels []string
-	for _, score := range format.PossibleScores() {
+	return strings.Join(labels, " · ")
+}
+
+func PreviewPrices(format competition.SeriesFormat, reverse bool, prices map[string]int, probabilities map[string]float64) string {
+	return PreviewValues(format, reverse, prices, probabilities).String()
+}
+
+// PreviewValues keeps the published score aligned with a complete set of prices.
+func PreviewValues(format competition.SeriesFormat, reverse bool, prices map[string]int, probabilities map[string]float64) PreviewColumn {
+	if prices == nil && probabilities == nil {
+		return nil
+	}
+	scores := format.PossibleScores()
+	values := make(PreviewColumn, len(scores))
+	for i, score := range scores {
 		key := score
 		if reverse {
 			key.First, key.Second = key.Second, key.First
@@ -82,13 +100,14 @@ func PreviewPrices(format competition.SeriesFormat, reverse bool, prices map[str
 		if probabilities != nil {
 			p := probabilities[key.String()]
 			if !(p > 0 && p <= 1) {
-				return ""
+				return nil
 			}
 			price = 1 / p
 		} else if price <= 1 {
-			return ""
+			return nil
 		}
-		labels = append(labels, fmt.Sprintf("%s %.2f", score, price))
+		values[i].Score = score.String()
+		values[i].Price = fmt.Sprintf("%.2f", price)
 	}
-	return strings.Join(labels, " · ")
+	return values
 }

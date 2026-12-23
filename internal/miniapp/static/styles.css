@@ -473,6 +473,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .wide-link > span { flex-shrink: 0; }
 
 #openPolls { margin-bottom: 20px; }
+.match-row .score-details { margin-top: 0; }
+.match-row .score-details summary { min-height: 44px; padding-block: 12px; overflow-wrap: anywhere; }
+.odds-table { width: 100%; border-collapse: collapse; color: var(--text); font-size: .82rem; font-variant-numeric: tabular-nums; }
+.odds-table :is(th,td) { text-align: right; padding: 8px 6px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.odds-table th:first-child { text-align: left; }
+.odds-table thead th { font-weight: 550; color: var(--text-2); background: var(--surface-2); }
+.odds-table tbody th { font-weight: 600; }
+.odds-table tbody tr:last-child > * { border-bottom: 0; }
 .unanswered-row { border-color: rgba(var(--accent-rgb), .42); }
 .unanswered-row .stream-link { background: var(--accent); color: var(--on-accent, var(--bg)); font-weight: 650; }
 .unanswered-row time { display: block; font-size: 13px; flex: 1 1 130px; }

@@ -23,7 +23,7 @@ func (p *pendingReader) OpenPredictionGroups(context.Context, common.UserID, com
 func (p *pendingReader) OpenPredictions(_ context.Context, _ common.UserID, _ competition.GameCode, groups []common.ChatID, now time.Time) ([]scoring.OpenPrediction, error) {
 	p.reads++
 	topic := int64(17)
-	open := scoring.OpenPrediction{PointsMode: competition.PointsSeries, PendingPoll: scoring.PendingPoll{ChatID: groups[0], ClosesAt: p.until, MessageID: 42, TopicID: &topic}, Game: competition.GameCS2, Format: competition.SeriesFormat{Kind: competition.FixedMaps, Size: 2}}
+	open := scoring.OpenPrediction{PollPrices: scoring.PollPrices{MarketPrices: "provider", ModelPrices: "model", Source: "example", Rows: []scoring.PriceRow{{Score: "2:0", Model: "1.50", Market: "1.25"}}}, PointsMode: competition.PointsSeries, PendingPoll: scoring.PendingPoll{ChatID: groups[0], ClosesAt: p.until, MessageID: 42, TopicID: &topic}, Game: competition.GameCS2, Format: competition.SeriesFormat{Kind: competition.FixedMaps, Size: 2}}
 	other, wrong, closed := open, open, open
 	other.ChatID = common.ChatID{Value: -111}
 	wrong.Game = competition.GameDota2
@@ -45,6 +45,9 @@ func TestOpenPredictionsRequireLiveScopeAndDeadline(t *testing.T) {
 		if granted {
 			if len(rows) != 1 || len(pending) != 1 || pending[0].Series != "BO2" || pending[0].PollURL != "https://t.me/c/883/17/42" {
 				t.Fatal("missing link or stale selection")
+			}
+			if pending[0].ModelPrices != "model" || pending[0].MarketPrices != "provider" || len(pending[0].Rows) != 1 || pending[0].Source != "example" {
+				t.Fatal("missing pre-vote prices")
 			}
 			if rule := pending[0].Scoring; rule == nil || rule.Mode != competition.PointsSeries || len(rule.Awards) != 2 || rule.Awards[0] != 2 {
 				t.Fatal("missing BO2 scoring")

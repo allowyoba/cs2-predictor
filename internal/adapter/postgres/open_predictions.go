@@ -43,18 +43,27 @@ func (r *ScoringRepository) OpenPredictions(ctx context.Context, user common.Use
 		ids[i] = id.Value
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `WITH candidates AS (
- SELECT p.id,p.chat_id,c.title,`+pollTeamNames+`,
+ SELECT p.id,p.chat_id,p.first_team_id,p.second_team_id,c.title,`+pollTeamNames+`,
  p.closes_at,p.telegram_message_id,p.topic_id,e.game_id,e.name,m.series_kind,m.series_size,p.points_mode
  `+pendingScope+` AND p.chat_id=ANY($4)
  ORDER BY p.closes_at,p.id LIMIT 12)
- SELECT x.chat_id,x.title,x.first_name,x.second_name,x.closes_at,x.telegram_message_id,x.topic_id,d.code,x.name,x.series_kind,x.series_size,x.points_mode
- FROM candidates x JOIN game d ON d.id=x.game_id ORDER BY x.closes_at,x.id`, user.Value, now, string(game), ids)
+ SELECT p.chat_id,p.title,p.first_name,p.second_name,p.closes_at,p.telegram_message_id,p.topic_id,d.code,p.name,p.series_kind,p.series_size,p.points_mode,
+ `+previewFields+`
+ FROM candidates p JOIN game d ON d.id=p.game_id
+ `+previewJoins+`
+ ORDER BY p.closes_at,p.id`, user.Value, now, string(game), ids)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (scoring.OpenPrediction, error) {
 		var item scoring.OpenPrediction
-		err := row.Scan(&item.ChatID.Value, &item.ChatTitle, &item.First, &item.Second, &item.ClosesAt, &item.MessageID, &item.TopicID, &item.Game, &item.Event, &item.Format.Kind, &item.Format.Size, &item.PointsMode)
-		return item, err
+		var preview pollPreview
+		err := row.Scan(&item.ChatID.Value, &item.ChatTitle, &item.First, &item.Second, &item.ClosesAt, &item.MessageID, &item.TopicID, &item.Game, &item.Event, &item.Format.Kind, &item.Format.Size, &item.PointsMode, &preview.market, &preview.model, &preview.prices)
+		if err != nil {
+			return item, err
+		}
+		// Unanswered rows already display the order used by the poll.
+		item.PollPrices = preview.labels(item.Format, item.ClosesAt)
+		return item, nil
 	})
 }

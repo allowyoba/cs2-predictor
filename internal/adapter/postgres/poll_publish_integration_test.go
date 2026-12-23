@@ -3,10 +3,12 @@
 package postgres_test
 
 import (
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,10 +49,27 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prior := match
+	prior.ID, prior.ExternalID = common.NewMatchID(), "earlier"
+	played := now.Add(-time.Hour)
+	prior.ScheduledAt, prior.Status = &played, competition.MatchFinished
+	prior.Score = &competition.MatchScore{First: 2, Second: 1}
+	if _, err := catalog.SaveMatch(ctx, prior); err != nil {
+		t.Fatal(err)
+	}
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/bot-test/sendPoll" {
 			t.Errorf("unexpected Telegram request: %s", r.URL.Path)
+		}
+		var body struct {
+			Description string `json:"description"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if !strings.Contains(body.Description, "1–0 · 0–1") || !strings.Contains(body.Description, "H2H: 1–0") {
+			t.Error("poll omitted local form or head-to-head")
 		}
 		calls.Add(1)
 		_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":123,"poll":{"id":"managed"}}}`)

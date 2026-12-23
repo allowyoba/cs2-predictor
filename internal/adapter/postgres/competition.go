@@ -857,44 +857,65 @@ func (r *CompetitionRepository) saveTeam(ctx context.Context, gameID, providerID
 	return err
 }
 
-// MatchFacts derives compact pre-match facts from the local PostgreSQL cache,
-// scoped to the already-loaded match (the caller is expected to have fetched
-// it already, e.g. via FindMatch, so this doesn't repeat that lookup). The
-// balance is scoped to the current event/series, which is complete for a
-// subscribed event and therefore doesn't require extra PandaScore requests.
+// The last ten meetings can fall outside both teams' last ten series.
+const matchFactsSQL = `
+WITH target AS (
+ SELECT m.id, m.event_id, e.game_id, least(statement_timestamp(), m.scheduled_at, m.actual_started_at) AS cutoff
+ FROM esport_match m JOIN tournament_event e ON e.id=m.event_id
+ WHERE m.id=$1 AND m.event_id=$2
+), played AS (
+ SELECT s.side, m.id, m.event_id=t.event_id AS same_event, other.team_id=$4 AS against_second,
+        coalesce(m.actual_started_at,m.scheduled_at,m.finished_at) AS played_at,
+        CASE WHEN mt.position=1 THEN m.first_score-m.second_score ELSE m.second_score-m.first_score END AS margin
+ FROM (VALUES (1,$3::uuid),(2,$4::uuid)) s(side,team_id)
+ JOIN match_team mt ON mt.team_id=s.team_id
+ JOIN match_team other ON other.match_id=mt.match_id AND other.position<>mt.position
+ JOIN esport_match m ON m.id=mt.match_id
+ JOIN tournament_event e ON e.id=m.event_id
+ JOIN target t ON t.game_id=e.game_id AND t.id<>m.id
+ WHERE m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
+ AND coalesce(m.actual_started_at,m.scheduled_at,m.finished_at)<t.cutoff
+ AND (m.finished_at IS NULL OR m.finished_at<t.cutoff)
+ AND coalesce(m.result_observed_at,m.updated_at)<t.cutoff
+ AND CASE m.series_kind
+     WHEN 'FIXED_MAPS' THEN m.first_score+m.second_score=m.series_size
+     WHEN 'BEST_OF' THEN greatest(m.first_score,m.second_score)=m.series_size/2+1 AND m.first_score<>m.second_score
+     WHEN 'FIRST_TO' THEN greatest(m.first_score,m.second_score)=m.series_size AND m.first_score<>m.second_score
+     ELSE false END
+), samples AS (
+ SELECT side AS slot, margin FROM played WHERE same_event
+ UNION ALL (SELECT 3, margin FROM played WHERE side=1 ORDER BY played_at DESC,id LIMIT 10)
+ UNION ALL (SELECT 4, margin FROM played WHERE side=2 ORDER BY played_at DESC,id LIMIT 10)
+ UNION ALL (SELECT 5, margin FROM played WHERE side=1 AND against_second ORDER BY played_at DESC,id LIMIT 10)
+)
+SELECT slot, count(*) FILTER (WHERE margin>0), count(*) FILTER (WHERE margin<0), count(*) FILTER (WHERE margin=0)
+FROM samples GROUP BY slot`
+
 func (r *CompetitionRepository) MatchFacts(ctx context.Context, m *competition.Match) (competition.MatchFacts, error) {
 	var facts competition.MatchFacts
-	var err error
+	var first, second *uuid.UUID
 	if m.FirstTeam != nil {
-		facts.FirstEventBalance, err = r.eventTeamBalance(ctx, m.EventID, m.FirstTeam.ID, m.ID)
-		if err != nil {
-			return competition.MatchFacts{}, err
-		}
+		first = &m.FirstTeam.ID.Value
 	}
 	if m.SecondTeam != nil {
-		facts.SecondEventBalance, err = r.eventTeamBalance(ctx, m.EventID, m.SecondTeam.ID, m.ID)
-		if err != nil {
+		second = &m.SecondTeam.ID.Value
+	}
+	if first == nil && second == nil {
+		return facts, nil
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, matchFactsSQL, m.ID.Value, m.EventID.Value, first, second)
+	if err != nil {
+		return facts, err
+	}
+	defer rows.Close()
+	slots := [...]*competition.TeamBalance{&facts.FirstEventBalance, &facts.SecondEventBalance, &facts.FirstForm, &facts.SecondForm, &facts.HeadToHead}
+	for rows.Next() {
+		var slot int
+		var b competition.TeamBalance
+		if err := rows.Scan(&slot, &b.Wins, &b.Losses, &b.Draws); err != nil {
 			return competition.MatchFacts{}, err
 		}
+		*slots[slot-1] = b
 	}
-	return facts, nil
-}
-
-func (r *CompetitionRepository) eventTeamBalance(ctx context.Context, eventID common.EventID, teamID common.TeamID, beforeMatch common.MatchID) (competition.TeamBalance, error) {
-	var b competition.TeamBalance
-	err := executor(ctx, r.pool).QueryRow(ctx, `
-		SELECT
-		  COUNT(*) FILTER (WHERE (mt.position = 1 AND m.first_score > m.second_score) OR (mt.position = 2 AND m.second_score > m.first_score)) AS wins,
-		  COUNT(*) FILTER (WHERE (mt.position = 1 AND m.first_score < m.second_score) OR (mt.position = 2 AND m.second_score < m.first_score)) AS losses,
-		  COUNT(*) FILTER (WHERE m.first_score = m.second_score) AS draws
-		FROM esport_match m
-		JOIN match_team mt ON mt.match_id = m.id
-		JOIN esport_match target ON target.id = $3
-		WHERE m.event_id = $1
-		  AND mt.team_id = $2
-		  AND m.status = 'FINISHED'
-		  AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
-		  AND (target.scheduled_at IS NULL OR m.scheduled_at IS NULL OR m.scheduled_at < target.scheduled_at)`,
-		eventID.Value, teamID.Value, beforeMatch.Value).Scan(&b.Wins, &b.Losses, &b.Draws)
-	return b, err
+	return facts, rows.Err()
 }

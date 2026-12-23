@@ -22,10 +22,8 @@ import (
 // PollEnrichmentSources bundles the optional (nil-safe) enrichment caches
 // Send may read from when building a poll's insight lines. Every field
 // may be nil independently, e.g. a provider that isn't configured. Send
-// treats a nil source, a lookup error, or no cached data for a
-// team/pair the same way: omit that line. All reads are cache-only; Send
-// never calls an external provider directly, only a background sync job
-// does.
+// falls back to local results for missing form or head-to-head data.
+// No provider requests are made during publication.
 type PollEnrichmentSources struct {
 	Rankings enrichment.RankingRepository
 	Form     enrichment.FormRepository
@@ -115,11 +113,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		group.Go(func() error {
 			f, factsErr := factsCatalog.MatchFacts(gctx, match)
 			if factsErr != nil {
-				// Non-fatal: the poll still goes out without the balance
-				// line, but a persistently failing MatchFacts query would
-				// otherwise silently and permanently drop this enrichment
-				// with no trace in the logs to explain why.
-				g.log.Warn("match facts lookup failed, sending poll without balance line", "matchId", match.ID.Value, "error", factsErr)
+				g.log.Warn("match facts lookup failed", "error", factsErr)
 				return nil
 			}
 			facts, haveFacts = f, true
@@ -150,7 +144,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		group.Go(func() error {
 			f, formErr := g.enrichment.Form.FindForm(gctx, match.FirstTeam.ID, enrichment.SourceGRID)
 			if formErr != nil {
-				g.log.Warn("team form lookup failed, sending poll without form line", "matchId", match.ID.Value, "team", match.FirstTeam.ID.Value, "error", formErr)
+				g.log.Warn("team form lookup failed", "error", formErr)
 				return nil
 			}
 			homeForm = f
@@ -159,7 +153,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		group.Go(func() error {
 			f, formErr := g.enrichment.Form.FindForm(gctx, match.SecondTeam.ID, enrichment.SourceGRID)
 			if formErr != nil {
-				g.log.Warn("team form lookup failed, sending poll without form line", "matchId", match.ID.Value, "team", match.SecondTeam.ID.Value, "error", formErr)
+				g.log.Warn("team form lookup failed", "error", formErr)
 				return nil
 			}
 			awayForm = f
@@ -170,7 +164,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		group.Go(func() error {
 			h, h2hErr := g.enrichment.H2H.FindHeadToHead(gctx, match.FirstTeam.ID, match.SecondTeam.ID, enrichment.SourceGRID)
 			if h2hErr != nil {
-				g.log.Warn("head-to-head lookup failed, sending poll without H2H line", "matchId", match.ID.Value, "error", h2hErr)
+				g.log.Warn("head-to-head lookup failed", "error", h2hErr)
 				return nil
 			}
 			h2h = h
@@ -258,8 +252,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		vrsUpdated = rankingUpdatedLabel(rankings, match.FirstTeam.ID, match.SecondTeam.ID, loc)
 		hltvUpdated = rankingUpdatedLabel(hltvRankings, match.FirstTeam.ID, match.SecondTeam.ID, loc)
 	}
-	formLine := formatForm(homeForm, awayForm)
-	h2hLine := formatH2H(h2h)
+	formLine, h2hLine := pollHistory(g.texts, locale, facts, homeForm, awayForm, h2h)
 	description := composePollDescription(g.texts, locale, eventName, stage, match.Format.Label(), "", timeWhen,
 		vrsLine, vrsUpdated, hltvLine, hltvUpdated, formLine, h2hLine)
 
@@ -590,30 +583,31 @@ func formatRankingSide(texts *Texts, locale common.LocaleCode, rank, points, pre
 	return value
 }
 
-// formatForm renders each side's recent-form win-loss record ("4–1 · 3–2")
-// for whichever side(s) have cached data — a side with none
-// contributes nothing rather than a "—" placeholder. Returns "" when
-// neither side has one, so the caller omits the whole line.
-func formatForm(home, away *enrichment.RecentForm) string {
-	var homeStr, awayStr string
-	if home != nil {
-		homeStr = fmt.Sprintf("%d–%d", home.Wins, home.Losses)
+func pollHistory(texts *Texts, locale common.LocaleCode, facts competition.MatchFacts, first, second *enrichment.RecentForm, h2h *enrichment.HeadToHead) (string, string) {
+	record := func(b competition.TeamBalance) string {
+		if b.Draws == 0 {
+			return formatTeamRecord(b)
+		}
+		return texts.Get("poll.record_draws", locale, b.Wins, b.Losses, b.Draws)
 	}
-	if away != nil {
-		awayStr = fmt.Sprintf("%d–%d", away.Wins, away.Losses)
+	form := func(cached *enrichment.RecentForm, local competition.TeamBalance) string {
+		if cached != nil && cached.Wins+cached.Losses > 0 {
+			return record(competition.TeamBalance{Wins: cached.Wins, Losses: cached.Losses})
+		}
+		return record(local)
 	}
-	return joinNonEmpty(homeStr, awayStr)
-}
-
-// formatH2H renders "teamAWins–teamBWins", matching the match's own
-// first/second order (HeadToHeadRepository.FindHeadToHead already
-// remaps TeamAWins/TeamBWins to whichever order it was asked for). Returns
-// "" when there's no cached record, or a zero-sample one (nothing played).
-func formatH2H(h2h *enrichment.HeadToHead) string {
-	if h2h == nil || h2h.Sample == 0 {
-		return ""
+	a, b := form(first, facts.FirstForm), form(second, facts.SecondForm)
+	// Preserve the side when only one team has results.
+	if a == "" && b != "" {
+		a = "—"
+	} else if b == "" && a != "" {
+		b = "—"
 	}
-	return fmt.Sprintf("%d–%d", h2h.TeamAWins, h2h.TeamBWins)
+	meetings := facts.HeadToHead
+	if h2h != nil && h2h.Sample > 0 {
+		meetings = competition.TeamBalance{Wins: h2h.TeamAWins, Losses: h2h.TeamBWins}
+	}
+	return joinNonEmpty(a, b), record(meetings)
 }
 
 // clearTopic clears whichever topic override matched what was
