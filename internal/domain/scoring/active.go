@@ -15,24 +15,37 @@ import (
 // matches haven't been played, which is what a person wants to
 // see when they open the app on a match day.
 
+type PriceRow struct {
+	Score  string `json:"score"`
+	Model  string `json:"model,omitempty"`
+	Market string `json:"market,omitempty"`
+}
+
+type PollPrices struct {
+	Rows   []PriceRow `json:"price_rows,omitempty"`
+	Source string     `json:"price_source,omitempty"`
+	// Keep the text fields for existing Mini App sessions.
+	MarketPrices string `json:"market_prices,omitempty"`
+	ModelPrices  string `json:"model_prices,omitempty"`
+}
+
 // ActivePrediction is one vote on a match still to come.
 type ActivePrediction struct {
 	PointsMode             competition.PointsMode
 	Format                 competition.SeriesFormat
 	Consensus              *PollConsensus
 	SameChoice, TotalVotes int
-	MarketPrices           string
-	ModelPrices            string
-	Live                   bool
-	Status                 competition.MatchStatus
-	PollID                 common.PollID
-	PollMessageID          *int64
-	VotingOpen             bool
-	PollTopicID            *int64
-	ChatID                 common.ChatID
-	ChatTitle              string
-	Game                   competition.GameCode
-	EventName              string
+	PollPrices
+	Live          bool
+	Status        competition.MatchStatus
+	PollID        common.PollID
+	PollMessageID *int64
+	VotingOpen    bool
+	PollTopicID   *int64
+	ChatID        common.ChatID
+	ChatTitle     string
+	Game          competition.GameCode
+	EventName     string
 	// ScheduledAt is nil for a match whose time the provider hasn't
 	// published yet — a real state, not a missing value, and one the
 	// screen says out loud rather than guessing at.
@@ -91,6 +104,7 @@ type PendingPoll struct {
 
 // OpenPrediction is an unanswered poll for an already active participant.
 type OpenPrediction struct {
+	PollPrices
 	PointsMode competition.PointsMode
 	PendingPoll
 	Event  string

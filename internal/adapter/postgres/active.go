@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
@@ -42,13 +43,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		                         ORDER BY ms.official DESC, ms.main DESC, ms.url)
 		          FROM match_stream ms WHERE ms.match_id = m.id),
                m.series_kind,m.series_size,p.points_mode,COALESCE(p.first_team_id=t2.team_id,false),
-               CASE WHEN p.closes_at=m.scheduled_at AND use_market.enabled THEN mp.quote END,
-               CASE WHEN p.closes_at=m.scheduled_at AND use_model.enabled THEN ip.snapshot END,
-               CASE WHEN p.closes_at=m.scheduled_at AND use_model.enabled AND ip.snapshot IS NULL
-                  AND ps.bookmaker LIKE 'internal:%' THEN
-                  (SELECT jsonb_object_agg(o.first_score::text||':'||o.second_score::text,pr.price_cents)
-                   FROM poll_option o JOIN poll_option_odds pr USING(poll_id,option_index)
-                   WHERE o.poll_id=p.id) END,
+               `+previewFields+`,
                `+voteTotals+`
 		  FROM prediction_vote v
 		  JOIN match_poll p ON p.id = v.poll_id
@@ -61,12 +56,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		  LEFT JOIN match_team t2 ON t2.match_id = m.id AND t2.position = 2
 		  LEFT JOIN team team1 ON team1.id = t1.team_id
 		  LEFT JOIN team team2 ON team2.id = t2.team_id
-          LEFT JOIN notification_preference use_market ON use_market.scope='chat' AND use_market.subject_id=c.id AND use_market.kind='market_odds'
-          LEFT JOIN notification_preference use_model ON use_model.scope='chat' AND use_model.subject_id=c.id AND use_model.kind='model_odds'
-          LEFT JOIN poll_market_preview mp ON mp.poll_id=p.id AND use_market.enabled AND mp.scheduled_at=p.closes_at
-          AND mp.first_team_id=p.first_team_id AND mp.second_team_id=p.second_team_id
-          LEFT JOIN poll_internal_odds_snapshot ip ON ip.poll_id=p.id AND use_model.enabled
-          LEFT JOIN poll_odds_snapshot ps ON ps.poll_id=p.id AND use_model.enabled
+          `+previewJoins+`
           `+voteTally+`
 		 WHERE v.user_id = $1
 		   AND p.status <> 'CANCELLED' AND `+pollTeamsMatch+`
@@ -98,7 +88,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		var streamLanguage, locale string
 		var predictedFirst, predictedSecond, firstVotes, secondVotes int
 		var streamsRaw []byte
-		var preview activePreview
+		var preview pollPreview
 		if err := rows.Scan(&row.PollID.Value, &row.ChatID.Value, &row.ChatTitle, &streamLanguage, &locale,
 			&row.Game, &row.EventName, &row.ScheduledAt, &row.ClosesAt,
 			&row.PollMessageID, &row.PollTopicID, &row.Status, &row.VotingOpen,
@@ -108,8 +98,9 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 			return nil, err
 		}
 		row.Live = row.Status == competition.MatchRunning
-		preview.format = row.Format
-		row.MarketPrices, row.ModelPrices = preview.labels()
+		if row.ScheduledAt != nil && row.ScheduledAt.Equal(row.ClosesAt) {
+			row.PollPrices = preview.labels(row.Format, row.ClosesAt)
+		}
 		row.PredictedScore = competition.MatchScore{First: predictedFirst, Second: predictedSecond}
 		row.Consensus = scoring.Consensus(row.TotalVotes, row.SameChoice, firstVotes, secondVotes, row.PredictedScore)
 		row.StreamURL = streamFor(streamsRaw, streamLanguage, locale)
@@ -170,22 +161,50 @@ func (r *ScoringRepository) UserMedals(ctx context.Context, userID common.UserID
 	return out, rows.Err()
 }
 
-type activePreview struct {
-	format  competition.SeriesFormat
+const previewFields = `mp.quote,ip.snapshot,
+ CASE WHEN ip.snapshot IS NULL AND ps.bookmaker LIKE 'internal:%' THEN
+   (SELECT jsonb_object_agg(o.first_score::text||':'||o.second_score::text,pr.price_cents)
+    FROM poll_option o JOIN poll_option_odds pr USING(poll_id,option_index)
+    WHERE o.poll_id=p.id) END`
+
+const previewJoins = `
+ LEFT JOIN notification_preference use_market ON use_market.scope='chat' AND use_market.subject_id=p.chat_id AND use_market.kind='market_odds'
+ LEFT JOIN notification_preference use_model ON use_model.scope='chat' AND use_model.subject_id=p.chat_id AND use_model.kind='model_odds'
+ LEFT JOIN poll_market_preview mp ON mp.poll_id=p.id AND use_market.enabled AND mp.scheduled_at=p.closes_at
+   AND mp.first_team_id=p.first_team_id AND mp.second_team_id=p.second_team_id
+ LEFT JOIN poll_internal_odds_snapshot ip ON ip.poll_id=p.id AND use_model.enabled AND ip.recorded_at<p.closes_at
+ LEFT JOIN poll_odds_snapshot ps ON ps.poll_id=p.id AND use_model.enabled AND ps.observed_at<p.closes_at`
+
+type pollPreview struct {
 	reverse bool
 	market  *prediction.OddsSnapshot
 	model   *oddsmodel.Snapshot
 	prices  map[string]int
 }
 
-func (p activePreview) labels() (string, string) {
-	var market string
-	if p.market.Matches(p.format) && !p.market.IsInternal() {
-		market = p.market.Bookmaker + " · " + p.market.ObservedAt.UTC().Format("02.01 15:04 UTC") + " · " + prediction.PreviewPrices(p.format, p.reverse, p.market.Prices, nil)
+func (p pollPreview) labels(format competition.SeriesFormat, closesAt time.Time) scoring.PollPrices {
+	var out scoring.PollPrices
+	var market prediction.PreviewColumn
+	if p.market.Matches(format) && !p.market.IsInternal() && !p.market.ObservedAt.IsZero() && p.market.ObservedAt.Before(closesAt) {
+		market = prediction.PreviewValues(format, p.reverse, p.market.Prices, nil)
+		out.Source = p.market.Bookmaker + " · " + p.market.ObservedAt.UTC().Format("02.01 15:04 UTC")
+		out.MarketPrices = out.Source + " · " + market.String()
 	}
 	var probabilities map[string]float64
-	if p.model != nil {
+	if p.model != nil && p.model.TrainedBefore.Before(closesAt) {
 		probabilities = p.model.Probabilities
 	}
-	return market, prediction.PreviewPrices(p.format, p.reverse, p.prices, probabilities)
+	model := prediction.PreviewValues(format, p.reverse, p.prices, probabilities)
+	out.ModelPrices = model.String()
+	for i := range max(len(market), len(model)) {
+		var row scoring.PriceRow
+		if i < len(market) {
+			row.Score, row.Market = market[i].Score, market[i].Price
+		}
+		if i < len(model) {
+			row.Score, row.Model = model[i].Score, model[i].Price
+		}
+		out.Rows = append(out.Rows, row)
+	}
+	return out
 }

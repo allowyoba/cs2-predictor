@@ -44,6 +44,11 @@ run unattended for months.
 - **Team-data enrichment** (Valve Regional Standings, optionally HLTV ranking / GRID / Liquipedia) is context only
   — PandaScore alone is the source of truth for events, matches, and results. Providers are swappable with a
   circuit breaker: a failing one is skipped with exponentially growing cooldown.
+- The record beside each team covers the current tournament. If GRID has no
+  cached result, the poll description uses up to ten completed series per team
+  and ten meetings between the two teams from the local history of that game.
+  The figures show wins and losses, with draws listed separately. A dash
+  preserves the position of a team with no history.
 - **Optional [odds and rankings](docs/ODDS_MODES.md)** are enabled per group.
   Under **Odds and rankings**, independently enable a CS2 model preview and
   provider prices in Telegram and the Mini App. Both are off by default. A

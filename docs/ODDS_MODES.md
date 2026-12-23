@@ -31,9 +31,12 @@ They use virtual units only: 1000 per prediction, exact-score payout of
 
 The chat manager can show the CS2 model, the market, both or neither. Both
 preview switches default to off and survive changes to notification presets.
-The poll description labels the sources separately. Active predictions in
-the Mini App show the frozen prices in the current team order. Turning a
-preview off hides it there. Published poll options and scores stay unchanged.
+The poll description labels the sources separately. In the Mini App, expand
+**Match odds** on an unanswered poll or an active prediction to see frozen
+prices. Unanswered rows follow the order of the published poll. After a vote
+the screen uses the current fixture order for both teams and prices. Each
+source can be turned off independently. When neither has prices the section
+is hidden. Published options and scoring stay unchanged.
 
 Market previews require an optional `ODDSPAPI_KEY`. An absent or empty key
 disables external requests. `ODDSPAPI_BOOKMAKER` defaults to `unibet`.
