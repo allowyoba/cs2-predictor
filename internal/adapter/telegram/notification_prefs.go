@@ -202,7 +202,7 @@ func (h *UpdateHandler) chatPreferenceCategoryMenu(ctx context.Context, target r
 		return newValidationError("unknown preference category")
 	}
 	if category == "standings" && h.Elections != nil {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("election.preview", locale, h.Clock.Now().Year()), "settings:year:")})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("election.open", locale), "settings:year:")})
 	}
 	back := "settings:notify"
 	switch category {

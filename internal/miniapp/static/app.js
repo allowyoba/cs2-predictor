@@ -1557,42 +1557,101 @@
     };
   }
 
+  function showYearBallot(body, data) {
+    const stageKeys = {
+      qualifying: 'ui.year_stage_qualifying', prepared: 'ui.year_stage_prepared',
+      voting: 'ui.year_stage_voting', runoff: 'ui.year_stage_runoff', winner: 'ui.year_stage_winner',
+      no_winner: 'ui.year_stage_no_winner', insufficient: 'ui.year_stage_insufficient',
+      closing: 'ui.year_stage_closing', disabled: 'ui.year_stage_disabled',
+    };
+    const until = Date.parse(data.deadline);
+    const scheduled = ['voting', 'runoff'].includes(data.stage);
+    const voting = scheduled && until > Date.now();
+    const stage = scheduled && !voting ? 'closing' : data.stage;
+    const results = ['winner', 'no_winner'].includes(stage);
+    const labelled = ['prepared', 'voting', 'runoff', 'closing', 'winner', 'no_winner'].includes(stage);
+    body.replaceChildren(el('h3', null, t(stageKeys[stage] || stageKeys.qualifying)));
+    if (voting) {
+      body.append(el('p', 'field-hint', t('ui.year_deadline', new Date(until).toLocaleString(i18n.tag))));
+      annualTimer = setTimeout(() => {
+        if (!revoked && !suspended && body.isConnected && activeScreen() === 'achievements') void renderYearElection();
+      }, Math.min(2147483647, Math.max(50, until - Date.now() + 50)));
+    }
+    if (stage === 'qualifying') {
+      body.append(el('p', null, data.eligible ? t('ui.year_eligible') : t('ui.year_remaining', data.predictions_needed, data.tournaments_needed)));
+    }
+    for (const [i, candidate] of (data.candidates || []).entries()) {
+      const winner = stage === 'winner' && data.winner_id != null && candidate.user_id === data.winner_id;
+      const label = labelled ? String.fromCharCode(65 + i) : i + 1;
+      const count = data.counts?.[i];
+      const votes = results && Number.isInteger(count) && count >= 0 ? ' · ' + t('ui.year_votes', count) : '';
+      const row = el('p', winner ? 'year-winner' : 'year-candidate');
+      row.append(el('b', null, (winner ? '🏆 ' : '') + label + ' · ' + candidate.name),
+        el('span', null, Math.round(candidate.score) + '/100' + votes));
+      body.append(row);
+    }
+    const link = voting
+      ? pollLink(data.poll_url, t('ui.vote'), data.deadline, renderYearElection)
+      : results || stage === 'closing' ? pollLink(data.poll_url, t(results ? 'ui.view_results' : 'ui.open_poll')) : null;
+    if (link) {
+      link.className = 'wide-link';
+      body.append(link);
+    }
+    body.append(el('p', 'field-hint', t('ui.year_rules')));
+  }
+
   async function renderYearElection() {
-    const root = document.querySelector('#yearElection'); if (!root) return;
+    clearTimeout(annualTimer);
+    const revision = ++annualRevision;
+    const root = document.querySelector('#yearElection');
+    if (!root) return;
     const groups = annualChats.filter((chat) => scope.chat === null || scope.chat === chat.id);
     if (!groups.length) { root.replaceChildren(emptyLine(t('ui.year_no_chats'))); return; }
-    if (!groups.some((chat) => String(chat.id) === String(annualChat))) annualChat = groups[0].id;
-    const controls=el('div','year-controls');
-    const group=el('select'); group.setAttribute('aria-label', t('ui.chat'));
-    for (const chat of groups) {const option=el('option',null,chat.title);option.value=chat.id;option.selected=String(chat.id)===String(annualChat);group.append(option);}
-    const year=el('select');year.setAttribute('aria-label',t('ui.year_label'));
-    for (const value of [new Date().getFullYear(),new Date().getFullYear()-1]) {const option=el('option',null,String(value));option.value=value;option.selected=value===annualYear;year.append(option);}
-    group.addEventListener('change',()=>{annualChat=group.value;void renderYearElection();});
-    year.addEventListener('change',()=>{annualYear=Number(year.value);void renderYearElection();});controls.append(group,year);
-    const body=el('div');body.append(emptyLine(t('ui.loading_menu')));root.replaceChildren(controls,body);
-    const revision=++annualRevision;
+    if (!groups.some((chat) => String(chat.id) === String(annualChat))) {
+      annualChat = groups[0].id;
+      annualYear = null;
+    }
+    const controls = el('div', 'year-controls');
+    const group = el('select');
+    group.setAttribute('aria-label', t('ui.chat'));
+    for (const chat of groups) {
+      const option = el('option', null, chat.title);
+      option.value = chat.id;
+      option.selected = String(chat.id) === String(annualChat);
+      group.append(option);
+    }
+    const year = el('select');
+    year.setAttribute('aria-label', t('ui.year_label'));
+    const current = new Date().getFullYear();
+    for (const value of [current, current - 1]) {
+      const option = el('option', null, String(value));
+      option.value = value;
+      option.selected = value === annualYear;
+      year.append(option);
+    }
+    group.addEventListener('change', () => { annualChat = group.value; annualYear = null; void renderYearElection(); });
+    year.addEventListener('change', () => { annualYear = Number(year.value); void renderYearElection(); });
+    controls.append(group, year);
+    const body = el('div');
+    body.append(emptyLine(t('ui.loading_menu')));
+    root.replaceChildren(controls, body);
     try {
-      const data=await fetchJSON('/api/miniapp/v1/me/year-election?chat='+encodeURIComponent(annualChat)+'&year='+annualYear,{signed:true,requestKey:'year-election'});
-      if (revision!==annualRevision) return;
-      const stageKeys={qualifying:'ui.year_stage_qualifying',prepared:'ui.year_stage_prepared',voting:'ui.year_stage_voting',runoff:'ui.year_stage_runoff',winner:'ui.year_stage_winner',no_winner:'ui.year_stage_no_winner',insufficient:'ui.year_stage_insufficient',closing:'ui.year_stage_closing',disabled:'ui.year_stage_disabled'};
-      body.replaceChildren(el('h3',null,t(stageKeys[data.stage] || stageKeys.qualifying)),el('p','field-hint',t('ui.year_rules')));
-      if (data.stage==='qualifying') body.append(el('p',null,data.eligible?t('ui.year_eligible'):t('ui.year_remaining',data.predictions_needed,data.tournaments_needed)));
-      for (let i=0;i<(data.candidates||[]).length;i++) {const candidate=data.candidates[i];const winner=candidate.user_id===data.winner_id;body.append(el('p',winner?'year-winner':'', (winner?'🏆 ':'')+candidate.name+' · '+Math.round(candidate.score)+'/100'+(data.counts?.[i]!==undefined?' · '+t('ui.year_votes',data.counts[i]):'')));}
-      if (data.deadline&&!['winner','no_winner','insufficient'].includes(data.stage)) body.append(el('p','field-hint',t('ui.year_deadline',new Date(data.deadline).toLocaleString(i18n.tag))));
-      const link = ['voting', 'runoff'].includes(data.stage)
-        ? pollLink(data.poll_url, t('ui.vote'), data.deadline, renderYearElection)
-        : pollLink(data.poll_url, t('ui.view_results'));
-      if (link) {
-        link.className = 'wide-link';
-        body.append(link);
-      }
-    } catch (error) {if(revision===annualRevision)body.replaceChildren(failedLine(describeFailure(error,t('ui.player_of_year')),renderYearElection));}
+      const query = new URLSearchParams({chat: annualChat});
+      if (annualYear) query.set('year', annualYear);
+      const data = await fetchJSON('/api/miniapp/v1/me/year-election?' + query, {signed: true, requestKey: 'year-election'});
+      if (revision !== annualRevision) return;
+      if (data.year) year.value = String(data.year);
+      showYearBallot(body, data);
+    } catch (error) {
+      if (revision === annualRevision) body.replaceChildren(failedLine(describeFailure(error, t('ui.player_of_year')), renderYearElection));
+    }
   }
 
   let annualChats = [];
- let annualYear = new Date().getFullYear();
- let annualChat = null;
- let annualRevision = 0;
+  let annualYear = null;
+  let annualChat = null;
+  let annualTimer;
+  let annualRevision = 0;
   let yearAwards = [];
   let yearAwardsLoaded = false;
   let yearAwardsBusy = false;
@@ -2880,6 +2939,7 @@
     }
     for (const key of ['active', 'recent-history', 'admin-entry', 'year-election', 'year-awards']) cancelRequest(key);
     ++annualRevision;
+    clearTimeout(annualTimer);
     yearAwardsBusy = false;
     if (!keepSettings) {
       ++adminChatRevision;

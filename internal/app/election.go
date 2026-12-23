@@ -38,7 +38,7 @@ type ElectionService struct {
 func (s *ElectionService) Dispatch(ctx context.Context) {
 	_, err := s.Lock.Execute(ctx, "cs2predictor:annual-election", func(ctx context.Context) error { return s.dispatch(ctx) })
 	if err != nil {
-		s.Log.Error("annual election dispatch failed", "error", err)
+		s.Log.Error("annual election dispatch failed", "reason", common.OperationalFailure(err))
 	}
 }
 func (s *ElectionService) dispatch(ctx context.Context) error {
@@ -56,7 +56,7 @@ func (s *ElectionService) dispatch(ctx context.Context) error {
 			continue
 		}
 		if err := s.prepare(ctx, settings, now.Year()-1); err != nil {
-			s.Log.Error("prepare annual election", "chatId", settings.ChatID.Value, "error", err)
+			s.Log.Error("prepare annual election", "reason", common.OperationalFailure(err))
 		}
 	}
 	pending, err := s.Store.Pending(ctx)
@@ -65,7 +65,7 @@ func (s *ElectionService) dispatch(ctx context.Context) error {
 	}
 	for _, b := range pending {
 		if err := s.advance(ctx, b); err != nil {
-			s.Log.Error("advance annual election", "chatId", b.ChatID, "year", b.Year, "round", b.Round, "error", err)
+			s.Log.Error("advance annual election", "year", b.Year, "round", b.Round, "reason", common.OperationalFailure(err))
 		}
 	}
 	return nil
@@ -188,5 +188,7 @@ func (s *ElectionService) open(ctx context.Context, settings chat.Settings, b el
 	if err != nil {
 		return err
 	}
-	return s.Store.Sent(ctx, b)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	return s.Store.Sent(saveCtx, b)
 }

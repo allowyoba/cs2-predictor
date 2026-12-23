@@ -39,7 +39,8 @@ func (r *ElectionRepository) Find(ctx context.Context, chatID int64, year, round
 	return scanBallot(executor(ctx, r.pool).QueryRow(ctx, `SELECT `+ballotColumns+` FROM annual_election WHERE chat_id=$1 AND year=$2 AND round=$3`, chatID, year, round))
 }
 func (r *ElectionRepository) Pending(ctx context.Context) ([]election.Ballot, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT `+ballotColumns+` FROM annual_election WHERE NOT finished ORDER BY deadline`)
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT `+ballotColumns+` FROM annual_election
+		WHERE NOT finished AND (poll_id IS NULL OR closed OR closure_check_at IS NULL) ORDER BY deadline`)
 	if err != nil {
 		return nil, err
 	}
@@ -62,14 +63,43 @@ func (r *ElectionRepository) Create(ctx context.Context, b election.Ballot) (boo
 	return claimOnce(ctx, executor(ctx, r.pool), `INSERT INTO annual_election(chat_id,year,round,candidates,topic_id,deadline,finished) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, b.ChatID, b.Year, b.Round, data, b.TopicID, b.Deadline, b.Finished)
 }
 func (r *ElectionRepository) Sent(ctx context.Context, b election.Ballot) error {
-	_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE annual_election SET poll_id=$4,message_id=$5,deadline=$6 WHERE chat_id=$1 AND year=$2 AND round=$3 AND poll_id IS NULL`, b.ChatID, b.Year, b.Round, b.PollID, b.MessageID, b.Deadline)
+	// Older published ballots without a queued check still use the legacy close path.
+	_, err := executor(ctx, r.pool).Exec(ctx, `
+		WITH sent AS (
+			UPDATE annual_election SET poll_id=$4,message_id=$5,deadline=$6,
+				closure_check_at=$6::timestamptz+interval '2 minutes'
+			WHERE chat_id=$1 AND year=$2 AND round=$3 AND poll_id IS NULL AND NOT closed AND NOT finished
+			RETURNING chat_id,topic_id,poll_id,message_id,closure_check_at
+		)
+		INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,next_attempt_at)
+		SELECT gen_random_uuid(),'ELECTION',poll_id,'telegram.annual-election-check',
+			jsonb_build_object('chatId',chat_id,'messageId',message_id,'topic',topic_id),now(),closure_check_at
+		FROM sent`, b.ChatID, b.Year, b.Round, b.PollID, b.MessageID, b.Deadline)
 	return err
 }
 func (r *ElectionRepository) FindByPollID(ctx context.Context, id string) (*election.Ballot, error) {
 	return scanBallot(executor(ctx, r.pool).QueryRow(ctx, `SELECT `+ballotColumns+` FROM annual_election WHERE poll_id=$1`, id))
 }
 
+const dueElectionCheck = `chat_id=@chat AND message_id=@message AND topic_id IS NOT DISTINCT FROM @topic::bigint
+	AND closure_check_at<=now() AND deadline BETWEEN now()-interval '1 day' AND now()-interval '2 minutes'
+	AND EXISTS(SELECT 1 FROM telegram_chat c WHERE c.id=annual_election.chat_id AND c.active)`
+
+func (r *ElectionRepository) BeginElectionCheck(ctx context.Context, pollID string, id common.ChatID, messageID int64, topic *int64) (*election.Ballot, error) {
+	return scanBallot(executor(ctx, r.pool).QueryRow(ctx, `SELECT `+ballotColumns+` FROM annual_election
+		WHERE poll_id=@poll AND NOT closed AND NOT finished AND `+dueElectionCheck,
+		pgx.NamedArgs{"poll": pollID, "chat": id.Value, "message": messageID, "topic": topic}))
+}
+
+func (r *ElectionRepository) CompleteElectionCheck(ctx context.Context, b election.Ballot, counts []int) (bool, error) {
+	return r.closeBallot(ctx, b.PollID, counts, &b)
+}
+
 func (r *ElectionRepository) CloseBallot(ctx context.Context, pollID string, counts []int) (bool, error) {
+	return r.closeBallot(ctx, pollID, counts, nil)
+}
+
+func (r *ElectionRepository) closeBallot(ctx context.Context, pollID string, counts []int, checked *election.Ballot) (bool, error) {
 	if len(counts) < 2 || len(counts) > 3 {
 		return false, nil
 	}
@@ -83,10 +113,16 @@ func (r *ElectionRepository) CloseBallot(ctx context.Context, pollID string, cou
 		return false, err
 	}
 	// The terminal update ID also protects the final snapshot after a rollback.
-	return claimOnce(ctx, executor(ctx, r.pool), `UPDATE annual_election
-		SET counts=$2,closed=true,last_update_id=9223372036854775807
-		WHERE poll_id=$1 AND NOT finished AND NOT closed
-		AND jsonb_array_length(candidates)=jsonb_array_length($2::jsonb)`, pollID, data)
+	update := `UPDATE annual_election
+		SET counts=@counts,closed=true,last_update_id=9223372036854775807
+		WHERE poll_id=@poll AND NOT finished AND NOT closed
+		AND jsonb_array_length(candidates)=jsonb_array_length(@counts::jsonb)`
+	args := pgx.NamedArgs{"poll": pollID, "counts": data}
+	if checked != nil {
+		update += " AND " + dueElectionCheck
+		args["chat"], args["message"], args["topic"] = checked.ChatID, checked.MessageID, checked.TopicID
+	}
+	return claimOnce(ctx, executor(ctx, r.pool), update, args)
 }
 
 func (r *ElectionRepository) Finish(ctx context.Context, b election.Ballot) (bool, error) {

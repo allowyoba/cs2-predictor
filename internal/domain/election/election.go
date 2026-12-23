@@ -40,6 +40,14 @@ type Ballot struct {
 	TopicID    *int64      `json:"topic_id,omitempty"`
 }
 
+func (b Ballot) HasFinalists() bool {
+	return b.Round == 2 || (b.Round == 1 && len(b.Candidates) >= 3)
+}
+
+func (b Ballot) VotingOpen(now time.Time) bool {
+	return b.PollID != "" && !b.Closed && !b.Finished && b.Deadline.After(now)
+}
+
 type Award struct {
 	PollURL   string `json:"poll_url,omitempty"`
 	Votes     int    `json:"votes"`
@@ -57,6 +65,27 @@ type Store interface {
 	CloseBallot(context.Context, string, []int) (bool, error)
 	Finish(context.Context, Ballot) (bool, error)
 	Awards(context.Context, int64) ([]Award, error)
+}
+
+// January elections are held for the previous year. An explicit year always wins.
+func SelectedBallot(ctx context.Context, store Store, chatID int64, year int, januaryDefault bool) (*Ballot, error) {
+	if store == nil {
+		return nil, nil
+	}
+	latest := func(y int) (*Ballot, error) {
+		b, err := store.Find(ctx, chatID, y, 2)
+		if err != nil || b != nil {
+			return b, err
+		}
+		return store.Find(ctx, chatID, y, 1)
+	}
+	if januaryDefault {
+		b, err := latest(year - 1)
+		if err != nil || (b != nil && (!b.Finished || b.PollID != "")) {
+			return b, err
+		}
+	}
+	return latest(year)
 }
 
 // Ranking compares qualified players on percentile ranks; a 20-prediction prior

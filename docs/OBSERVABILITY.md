@@ -191,6 +191,20 @@ The [alert](../monitoring/alerts.yml) requires a positive count and
 `bot_database_sampler_up == 1` for one minute. Check sampler freshness first.
 Older rows without a numeric deadline are outside this metric.
 
+The same deadline applies to `PredictorAnnualElectionOverdue` and
+`bot_database_state{state="annual_election_overdue"}`. It counts published
+Player of the Year ballots without a confirmed closure. Drafts, confirmed
+rounds and completed elections are excluded. For new ballots, recording the
+poll ID queues one `telegram.annual-election-check` for two minutes after
+closing. It is valid for the original active destination until one day after
+the deadline. A successful `stopPoll` can confirm a zero tally. After native
+closure or an incomplete tally, a message edit can only confirm a positive
+total with matching candidate letters and names. If confirmation is still
+missing, an administrator can reply with `/survey_result` in the original
+topic. The election worker finalizes the first confirmed tally and queues the
+summary once. The existing worker still closes ballots published before the
+migration.
+
 `PredictorSurveySummaryOverdue` checks `survey_summary_overdue` after the results
 have arrived. It counts closures received by webhook, message check or admin reply more
 than five minutes ago with no recorded summary receipt. An initial delivery

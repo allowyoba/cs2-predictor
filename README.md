@@ -659,8 +659,16 @@ The unique winner receives a permanent “Player of the Year · YYYY” badge fo
 that chat, visible in the bot and Mini App. The result and award commit atomically
 with their outbox notification. The bot accepts the first verified closure and matches
 each option by letter and name. The counts must add up to Telegram's voter total.
-If the final update is missing, a Telegram admin can reply to the original
-closed ballot with `/survey_result`. A duplicate cannot change the award.
+If the final update is missing two minutes after the deadline, the bot tries
+to close the original poll. When Telegram already closed it, the bot can
+verify its tally by briefly adding a button to that message. An empty or
+incomplete edit response cannot settle the election. A Telegram admin
+can reply to the original closed ballot with `/survey_result`. Repeating
+the command cannot change the award.
+
+In January the election view opens the previous year's vote when available.
+The year selector still opens the current ranking. The Mini App uses the same
+candidate letters as Telegram and hides the voting action at the deadline.
 
 **Rollout:** after deploying this feature, run the existing **Register webhook**
 workflow once. It adds `poll` to `allowed_updates` without dropping pending

@@ -4,17 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/election"
 	"cs2predictor/internal/platform/common"
 )
 
-// SurveyCheckPublisher only edits the bot's own overdue settings poll.
+// SurveyCheckPublisher verifies only the bot's own overdue polls.
 type SurveyCheckPublisher struct {
 	Store interface {
 		BeginSurveyCheck(context.Context, string, common.ChatID, int64, *int64) (common.SurveyReport, error)
 		CompleteSettingsSurvey(context.Context, common.SurveyClosure) (bool, error)
+	}
+	Elections interface {
+		BeginElectionCheck(context.Context, string, common.ChatID, int64, *int64) (*election.Ballot, error)
+		CompleteElectionCheck(context.Context, election.Ballot, []int) (bool, error)
 	}
 	Client *Client
 	Chats  chat.Repository
@@ -22,7 +28,7 @@ type SurveyCheckPublisher struct {
 }
 
 func (p *SurveyCheckPublisher) Supports(kind string) bool {
-	return kind == "telegram.settings-survey-check"
+	return kind == "telegram.settings-survey-check" || kind == "telegram.annual-election-check"
 }
 
 func (p *SurveyCheckPublisher) Publish(ctx context.Context, event common.OutboxMessage) error {
@@ -32,6 +38,9 @@ func (p *SurveyCheckPublisher) Publish(ctx context.Context, event common.OutboxM
 	}
 	if target.ChatID >= 0 || target.MessageID <= 0 || event.AggregateID == "" || (target.Topic != nil && *target.Topic <= 0) {
 		return &common.DiscardedError{Reason: "invalid survey destination"}
+	}
+	if event.Type == "telegram.annual-election-check" {
+		return p.checkElection(ctx, event.AggregateID, target)
 	}
 	id := common.ChatID{Value: target.ChatID}
 	report, err := p.Store.BeginSurveyCheck(ctx, event.AggregateID, id, target.MessageID, target.Topic)
@@ -53,6 +62,46 @@ func (p *SurveyCheckPublisher) Publish(ctx context.Context, event common.OutboxM
 	return err
 }
 
+func (p *SurveyCheckPublisher) checkElection(ctx context.Context, pollID string, target surveyResult) error {
+	id := common.ChatID{Value: target.ChatID}
+	b, err := p.Elections.BeginElectionCheck(ctx, pollID, id, target.MessageID, target.Topic)
+	if err != nil || b == nil {
+		return err
+	}
+	counts, err := stopAnnualPoll(ctx, p.Client, *b)
+	edited := false
+	if err != nil {
+		var api *APIError
+		closed := errors.As(err, &api) && api.ErrorCode == 400 && api.IsPollAlreadyClosed()
+		if !closed && !errors.Is(err, errUnverifiedBallot) {
+			return pollCheckError(err)
+		}
+		raw, err := p.requestSurveyCheck(ctx, target, resolveLocale(ctx, p.Chats, id))
+		if err != nil {
+			return err
+		}
+		// The chat language may have changed since publication.
+		poll, ok := target.checkedPoll(raw, pollID, b.Deadline.Unix(),
+			p.Texts.Get("election.question", common.LocaleRU, b.Year),
+			p.Texts.Get("election.question", common.LocaleEN, b.Year))
+		if !ok {
+			return nil
+		}
+		if counts, ok = poll.electionCounts(*b); !ok {
+			return nil
+		}
+		edited = true
+	}
+
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	saved, err := p.Elections.CompleteElectionCheck(saveCtx, *b, counts)
+	if saved && edited {
+		_, _ = target.editSurveyButtons(ctx, p.Client, [][]InlineButton{})
+	}
+	return err
+}
+
 func (p *SurveyCheckPublisher) requestSurveyCheck(ctx context.Context, target surveyResult, locale common.LocaleCode) (json.RawMessage, error) {
 	hint := InlineButton{Text: p.Texts.Get("survey.copy_recovery", locale), CopyText: &CopyTextButton{Text: "/survey_result"}}
 	raw, err := target.editSurveyButtons(ctx, p.Client, [][]InlineButton{{hint}})
@@ -61,13 +110,18 @@ func (p *SurveyCheckPublisher) requestSurveyCheck(ctx context.Context, target su
 		// A prior edit may have succeeded before its response was lost.
 		raw, err = target.editSurveyButtons(ctx, p.Client, [][]InlineButton{})
 	}
-	if errors.As(err, &api) {
-		if api.ErrorCode == 400 || api.ErrorCode == 403 {
-			return nil, &common.DiscardedError{Reason: "unavailable"}
-		}
-		return nil, errors.New(common.OperationalFailure(err))
+	return raw, pollCheckError(err)
+}
+
+func pollCheckError(err error) error {
+	var api *APIError
+	if !errors.As(err, &api) {
+		return err
 	}
-	return raw, err
+	if api.ErrorCode == 400 || api.ErrorCode == 403 {
+		return &common.DiscardedError{Reason: "unavailable"}
+	}
+	return errors.New(common.OperationalFailure(err))
 }
 
 func (s surveyResult) sameSurveyTopic(m Message) bool {
@@ -80,7 +134,7 @@ func (s surveyResult) sameSurveyTopic(m Message) bool {
 	return *s.Topic == *m.MessageThreadID
 }
 
-func (s surveyResult) checkedSurvey(raw json.RawMessage, pollID string, report common.SurveyReport) (common.SurveyClosure, bool) {
+func (s surveyResult) checkedPoll(raw json.RawMessage, pollID string, deadline int64, questions ...string) (ElectionPoll, bool) {
 	var m struct {
 		Message
 		EditDate int64 `json:"edit_date"`
@@ -91,15 +145,26 @@ func (s surveyResult) checkedSurvey(raw json.RawMessage, pollID string, report c
 			AllowsMultiple *bool  `json:"allows_multiple_answers"`
 		} `json:"poll"`
 	}
-	if json.Unmarshal(raw, &m) != nil || m.EditDate < report.CloseDate || !s.sameSurveyTopic(m.Message) || m.MessageID != s.MessageID ||
+	if json.Unmarshal(raw, &m) != nil || m.EditDate < deadline || !s.sameSurveyTopic(m.Message) || m.MessageID != s.MessageID ||
 		m.Poll == nil || m.Poll.ID != pollID || m.Poll.Anonymous == nil || !*m.Poll.Anonymous || m.Poll.AllowsMultiple == nil ||
-		m.Poll.Question != report.Question || m.Poll.Kind != "regular" {
-		return common.SurveyClosure{}, false
+		!slices.Contains(questions, m.Poll.Question) || m.Poll.Kind != "regular" || !m.Poll.IsClosed {
+		return ElectionPoll{}, false
 	}
 	// A cached hidden tally may report zero. Leave zero confirmation to the webhook or admin.
+	if m.Poll.TotalVoterCount == nil || *m.Poll.TotalVoterCount <= 0 {
+		return ElectionPoll{}, false
+	}
 	m.Poll.Multiple = *m.Poll.AllowsMultiple
-	result, valid := m.Poll.surveyClosure()
-	if !valid || *result.TotalVoters == 0 {
+	return m.Poll.ElectionPoll, true
+}
+
+func (s surveyResult) checkedSurvey(raw json.RawMessage, pollID string, report common.SurveyReport) (common.SurveyClosure, bool) {
+	poll, ok := s.checkedPoll(raw, pollID, report.CloseDate, report.Question)
+	if !ok {
+		return common.SurveyClosure{}, false
+	}
+	result, valid := poll.surveyClosure()
+	if !valid {
 		return common.SurveyClosure{}, false
 	}
 	result.ChatID = common.ChatID{Value: s.ChatID}

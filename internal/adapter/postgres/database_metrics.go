@@ -42,7 +42,8 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	var urgent, published, late float64
 	var discoverySamples, discoveryP95, regularRequests, deadlineRequests float64
 	var lost, review, overdueClose, missingScore, delivered, deliveryP95 float64
-	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge, surveyOverdue, summaryOverdue float64
+	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge float64
+	var surveyOverdue, summaryOverdue, electionOverdue float64
 	now := time.Now().UTC()
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM (`+duePollPublications+`) due WHERE scheduled_at<=$2`, now, now.Add(10*time.Minute)).Scan(&urgent)
 	if err != nil {
@@ -130,12 +131,14 @@ func (s *StateSampler) Sample(ctx context.Context) {
   AND NOT (s.payload ? 'resultSentAt')
   AND NOT EXISTS (SELECT 1 FROM outbox_event e WHERE e.aggregate_id=s.poll_id
         AND e.event_type='telegram.settings-survey-result' AND e.attempts=0 AND e.next_attempt_at>now()
-        AND e.published_at IS NULL AND e.discarded_at IS NULL)) FROM backlog`, common.OutboxMaxAttempts).Scan(
+        AND e.published_at IS NULL AND e.discarded_at IS NULL)),
+ (SELECT count(*) FROM annual_election WHERE NOT closed AND NOT finished AND poll_id IS NOT NULL
+  AND deadline<now()-interval '5 minutes') FROM backlog`, common.OutboxMaxAttempts).Scan(
 		&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge,
 		&settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore,
 		&health.Ready, &health.Held, &health.Retry, &health.Deferred, &health.Confirmed, &health.Uncertain,
 		&published, &late, &health.Votes, &health.MissingVotes, &health.MismatchedVotes, &health.AwardErrors, &health.StuckVotes,
-		&discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests, &delivered, &deliveryP95, &surveyOverdue, &summaryOverdue)
+		&discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests, &delivered, &deliveryP95, &surveyOverdue, &summaryOverdue, &electionOverdue)
 	if err != nil {
 		s.health.Store(nil)
 		s.up.Set(0)
@@ -161,7 +164,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		"result_delivery_samples_24h": delivered, "result_delivery_p95_seconds_24h": deliveryP95,
 		"settlement_missing_job": lost, "settlement_manual_review": review,
 		"poll_overdue_close": overdueClose, "finished_event_missing_result": missingScore,
-		"survey_overdue": surveyOverdue, "survey_summary_overdue": summaryOverdue,
+		"survey_overdue": surveyOverdue, "survey_summary_overdue": summaryOverdue, "annual_election_overdue": electionOverdue,
 		"outbox_due": due, "outbox_deferred": deferred, "outbox_exhausted": dead, "outbox_oldest_due_age_seconds": age, "odds_priced_polls": priced, "odds_enabled_event_chat_pairs": modes, "odds_requests_today": budgetDay, "odds_requests_month": budgetMonth, "menu_oldest_age_seconds": menuAge, "settlement_pending": settlementCount, "settlement_oldest_age_seconds": settlementAge} {
 		s.values.WithLabelValues(name).Set(value)
 	}
