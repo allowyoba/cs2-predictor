@@ -12,10 +12,40 @@ import (
 )
 
 func (o *Outbox) TrackSettingsSurvey(ctx context.Context, pollID string, chatID common.ChatID, payload []byte) error {
-	_, err := executor(ctx, o.pool).Exec(ctx,
-		"INSERT INTO settings_survey_poll(poll_id,chat_id,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING",
+	// A native timer can close the poll without a final webhook.
+	_, err := executor(ctx, o.pool).Exec(ctx, `
+ WITH tracked AS (
+   INSERT INTO settings_survey_poll(poll_id,chat_id,payload) VALUES($1,$2,$3::jsonb)
+   ON CONFLICT DO NOTHING RETURNING poll_id,chat_id,payload
+ )
+ INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,next_attempt_at)
+ SELECT gen_random_uuid(),'SURVEY',poll_id,'telegram.settings-survey-check',
+   jsonb_build_object('chatId',chat_id,'messageId',payload->'messageId','topic',payload->'topic'),
+   now(),to_timestamp((payload->>'closeDate')::bigint)+interval '2 minutes'
+ FROM tracked WHERE chat_id<0 AND payload->'chatId'=to_jsonb(chat_id)
+   AND jsonb_typeof(payload->'multiple')='boolean' AND length(payload->>'question')>0
+   AND jsonb_typeof(payload->'messageId')='number' AND payload->>'messageId' ~ '^[1-9][0-9]{0,15}$'
+   AND jsonb_typeof(payload->'closeDate')='number' AND payload->>'closeDate' ~ '^[1-9][0-9]{9}$'`,
 		pollID, chatID.Value, string(payload))
 	return err
+}
+
+// Check the saved destination again after any retries or chat migration.
+func (o *Outbox) BeginSurveyCheck(ctx context.Context, pollID string, id common.ChatID, messageID int64, topic *int64) (common.SurveyReport, error) {
+	var report common.SurveyReport
+	err := executor(ctx, o.pool).QueryRow(ctx, `
+ UPDATE settings_survey_poll s SET payload=payload||jsonb_build_object('recheckAt',now())
+ WHERE poll_id=$1 AND chat_id=$2 AND completed_at IS NULL
+   AND payload->'chatId'=to_jsonb($2::bigint) AND payload->'messageId'=to_jsonb($3::bigint)
+   AND payload->>'topic' IS NOT DISTINCT FROM ($4::bigint)::text
+   AND payload->'closeDate' BETWEEN to_jsonb(extract(epoch FROM now()-interval '1 day'))
+                               AND to_jsonb(extract(epoch FROM now()-interval '2 minutes'))
+   AND EXISTS(SELECT 1 FROM telegram_chat c WHERE c.id=s.chat_id AND c.active)
+ RETURNING (payload->>'closeDate')::bigint,payload->>'question'`, pollID, id.Value, messageID, topic).Scan(&report.CloseDate, &report.Question)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return common.SurveyReport{}, nil
+	}
+	return report, err
 }
 
 // Only the first open update matters. Hidden tallies never enter storage.
@@ -34,21 +64,30 @@ func (o *Outbox) RecordIncompleteSurvey(ctx context.Context, pollID string) erro
 	return err
 }
 
+func surveyCountsSource(result common.SurveyClosure) string {
+	switch {
+	case result.ChatID.Value == 0 && result.MessageID == 0 && !result.FromCheck:
+		return "telegram_update"
+	case result.ChatID.Value == 0 || result.MessageID <= 0:
+		return ""
+	case !result.FromCheck:
+		return "telegram_reply"
+	case result.TotalVoters == nil || *result.TotalVoters <= 0:
+		return ""
+	default:
+		return "telegram_edit"
+	}
+}
+
 func (o *Outbox) CompleteSettingsSurvey(ctx context.Context, result common.SurveyClosure) (bool, error) {
-	if len(result.Counts) == 0 || len(result.Counts) != len(result.Options) {
+	source := surveyCountsSource(result)
+	if source == "" || len(result.Counts) == 0 || len(result.Counts) != len(result.Options) {
 		return false, nil
 	}
 	for _, v := range result.Counts {
 		if v < 0 {
 			return false, nil
 		}
-	}
-	source := "telegram_update"
-	if result.ChatID.Value != 0 || result.MessageID != 0 {
-		if result.ChatID.Value == 0 || result.MessageID <= 0 {
-			return false, nil
-		}
-		source = "telegram_reply"
 	}
 	options, err := json.Marshal(result.Options)
 	if err != nil {
@@ -69,6 +108,7 @@ func (o *Outbox) CompleteSettingsSurvey(ctx context.Context, result common.Surve
     WHEN payload ? 'multiple' AND payload->'multiple' IS DISTINCT FROM to_jsonb($8::boolean) THEN 'mode'
   END AS issue
   FROM settings_survey_poll WHERE poll_id=$1 AND completed_at IS NULL
+    AND ($3::text <> 'telegram_edit' OR payload ? 'recheckAt')
     AND ($5::bigint=0 OR (chat_id=$5 AND payload->'messageId'=to_jsonb($6::bigint)))
   FOR UPDATE
  )
@@ -79,7 +119,8 @@ func (o *Outbox) CompleteSettingsSurvey(ctx context.Context, result common.Surve
     || CASE WHEN $7::integer IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('totalVoters',$7::integer,'multiple',$8::boolean) END
   ELSE jsonb_build_object('closureIssue',checked.issue,'rejectedAt',now()) END
  FROM checked WHERE s.poll_id=checked.poll_id AND ($5=0 OR checked.issue IS NULL)
- RETURNING completed_at IS NOT NULL, (s.payload || jsonb_build_object('chatId',s.chat_id))::text`,
+ RETURNING completed_at IS NOT NULL, (CASE WHEN s.payload->'chatId'=to_jsonb(s.chat_id)
+     THEN s.payload ELSE s.payload-'recheckAt' END || jsonb_build_object('chatId',s.chat_id))::text`,
 			result.PollID, string(encoded), source, string(options), result.ChatID.Value, result.MessageID, result.TotalVoters, result.Multiple).Scan(&valid, &payload)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -141,7 +182,7 @@ func (o *Outbox) SurveyReports(ctx context.Context, id common.ChatID, limit, off
    (payload->>'topic')::bigint,COALESCE((payload->>'closeDate')::bigint,0),
    completed_at IS NOT NULL,payload ? 'resultSentAt',payload ? 'openUpdateAt',
    CASE WHEN completed_at IS NULL THEN COALESCE(payload->>'closureIssue','') ELSE '' END,
-   completed_at IS NOT NULL AND COALESCE(payload->>'countsSource','') NOT IN ('telegram_reply','telegram_update')
+   completed_at IS NOT NULL AND COALESCE(payload->>'countsSource','') NOT IN ('telegram_reply','telegram_update','telegram_edit')
  FROM settings_survey_poll WHERE chat_id=$1
  ORDER BY (completed_at IS NULL) DESC, (payload->>'closeDate')::bigint DESC NULLS LAST,
           completed_at DESC, poll_id DESC

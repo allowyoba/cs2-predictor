@@ -1,7 +1,6 @@
 package common
 
-// SurveyClosure carries the option order received from Telegram. Only an
-// admin reply identifies a source message as well as a poll ID.
+// Replies and checks of the original message also identify its destination.
 type SurveyClosure struct {
 	PollID      string
 	Options     []string
@@ -10,6 +9,7 @@ type SurveyClosure struct {
 	Multiple    bool
 	ChatID      ChatID
 	MessageID   int64
+	FromCheck   bool
 }
 
 // SurveyReport contains the aggregate result and links within one managed group.

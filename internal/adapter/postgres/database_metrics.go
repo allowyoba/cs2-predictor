@@ -126,7 +126,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
   AND (payload->'closeDate') < to_jsonb(extract(epoch FROM now()-interval '5 minutes'))),
  (SELECT count(*) FROM settings_survey_poll s
   WHERE s.completed_at<now()-interval '5 minutes'
-  AND s.payload->>'countsSource' IN ('telegram_reply','telegram_update')
+  AND s.payload->>'countsSource' IN ('telegram_reply','telegram_update','telegram_edit')
   AND NOT (s.payload ? 'resultSentAt')
   AND NOT EXISTS (SELECT 1 FROM outbox_event e WHERE e.aggregate_id=s.poll_id
         AND e.event_type='telegram.settings-survey-result' AND e.attempts=0 AND e.next_attempt_at>now()

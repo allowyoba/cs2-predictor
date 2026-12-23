@@ -332,7 +332,11 @@ so a new choice replaces the old one in scoring.
 
 **Apply decisions manually** in the selected group's settings. To repeat one question,
 use `Settings → Messages → Settings surveys` with permission to manage group settings.
-A Telegram admin can reply to the original closed settings poll with `/survey_result`.
+
+If Telegram has not sent a confirmed result two minutes after a new settings poll
+closes, the bot tries to check the original message. A button can appear to copy
+`/survey_result`. A Telegram admin can paste the command as a reply to the closed
+poll if the summary is missing. Pressing the button only copies the command.
 The bot checks the group, message, option order and Telegram totals. A completed poll
 does not queue a second summary. If the summary is still missing, see [survey diagnostics](docs/OBSERVABILITY.md#settings-surveys).
 
