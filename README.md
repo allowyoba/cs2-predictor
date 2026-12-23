@@ -333,7 +333,7 @@ counts until the poll closes and keeps archived results without reposting them.
 If Telegram sends inconsistent totals or the options no longer match, the history
 shows the reason. A verified result can still arrive later.
 
-If Telegram may have accepted an initial setup poll or a results summary but the
+If Telegram may have accepted a settings poll or a results summary but the
 receipt is missing, **Review deliveries** appears in this private view. Check the
 group and topic shown. If you see the bot's original message, reply to it with
 `/survey_result`. For a poll this restores tracking, and for a summary it restores
@@ -347,6 +347,12 @@ so a new choice replaces the old one in scoring.
 
 **Apply decisions manually** in the selected group's settings. To repeat one question,
 use `Settings → Messages → Settings surveys` with permission to manage group settings.
+Confirm the group, topic and options on the preview. Use a new preview to repeat a
+closed question. One confirmation is valid for a day and can queue the question once.
+The bot skips the same question when it is queued or already open in that topic.
+It checks permissions again at delivery. The 24-hour voting period starts when the
+poll is published. An unconfirmed send uses the same review process as
+initial setup.
 
 If Telegram has not sent a confirmed result two minutes after a new settings poll
 closes, the bot tries to check the original message. A button can appear to copy

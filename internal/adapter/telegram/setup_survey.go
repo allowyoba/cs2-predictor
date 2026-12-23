@@ -27,9 +27,10 @@ type SetupSurveyPublisher struct {
 	Authorization *chat.AuthorizationService
 }
 
-// Keep the requesting admin in the queue only, outside the poll history.
+// Keep the requester in the queue only, outside the poll history.
 type queuedSetupSurvey struct {
 	surveyResult
+	InTopic     bool              `json:"inTopic,omitempty"`
 	RequestedBy int64             `json:"requestedBy"`
 	Locale      common.LocaleCode `json:"locale"`
 }
@@ -51,23 +52,58 @@ func (p *SetupSurveyPublisher) Publish(ctx context.Context, event common.OutboxM
 	if q.RequestedBy <= 0 {
 		return &common.DiscardedError{Reason: "setup confirmation expired"}
 	}
-	admin, err := p.Authorization.IsTelegramAdmin(ctx, id, common.UserID{Value: q.RequestedBy})
+	allowed, err := q.allowed(ctx, p.Authorization)
 	if err != nil {
 		return err
 	}
-	if !admin {
+	if !allowed {
 		return &common.DiscardedError{Reason: "setup permission revoked"}
 	}
 	settings, err := p.Chats.Find(ctx, id)
 	if err != nil {
 		return err
 	}
-	if settings == nil || !settings.Active || settings.Locale != q.Locale ||
-		(settings.DefaultTopicID == nil) != (q.Topic == nil) ||
-		(q.Topic != nil && *settings.DefaultTopicID != *q.Topic) {
+	if !q.matchesDestination(settings) {
 		return &common.DiscardedError{Reason: "setup destination changed"}
 	}
 	return sendSurveyOnce(ctx, p.Store, event, func() error { return publishSurvey(ctx, p.Client, p.Store, p.Clock, q.surveyResult) })
+}
+
+func (q queuedSetupSurvey) allowed(ctx context.Context, auth *chat.AuthorizationService) (bool, error) {
+	id, user := common.ChatID{Value: q.ChatID}, common.UserID{Value: q.RequestedBy}
+	if q.QuestionKey != "" && strings.HasPrefix(q.SetupKey, "s") {
+		return auth.HasPermission(ctx, id, user, chat.PermissionManageGroupSettings)
+	}
+	return auth.IsTelegramAdmin(ctx, id, user)
+}
+
+func (q queuedSetupSurvey) matchesDestination(s *chat.Settings) bool {
+	if s == nil || s.ChatID.Value != q.ChatID || !s.Active || s.Locale != q.Locale {
+		return false
+	}
+	if q.InTopic {
+		return q.QuestionKey != "" && q.Topic != nil && *q.Topic > 0
+	}
+	if s.DefaultTopicID == nil || q.Topic == nil {
+		return s.DefaultTopicID == q.Topic
+	}
+	return *s.DefaultTopicID == *q.Topic
+}
+
+func (q queuedSetupSurvey) enqueue(ctx context.Context, store setupSurveyStore) (bool, error) {
+	data, err := json.Marshal(q)
+	if err != nil {
+		return false, err
+	}
+	return store.QueueSetupSurvey(ctx, common.ChatID{Value: q.ChatID}, q.SetupKey, string(data))
+}
+
+func surveyStamp(value any) (string, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(encoded))[:12], nil
 }
 
 const setupAll = 1<<len(surveyOptionCounts) - 1
@@ -91,11 +127,10 @@ func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, targ
 		return false, newValidationError("empty survey selection")
 	}
 	questions := h.selectedQuestions(mask, s)
-	encoded, err := json.Marshal(questions)
+	signature, err := surveyStamp(questions)
 	if err != nil {
 		return false, err
 	}
-	signature := fmt.Sprintf("%x", sha256.Sum256(encoded))[:12]
 	if action == "review" {
 		return false, h.reviewSetup(ctx, target, s, questions, value, signature)
 	}
@@ -111,8 +146,9 @@ func (h *UpdateHandler) selectedQuestions(mask int, s chat.Settings) []surveyRes
 		if mask&(1<<i) == 0 {
 			continue
 		}
-		q, labels := h.surveyOptions(s.Locale, i+1)
-		questions = append(questions, surveyResult{ChatID: s.ChatID.Value, Topic: s.DefaultTopicID, SetupKey: strconv.Itoa(i + 1), Question: q, Options: labels, Multiple: i == 4})
+		q := h.surveyForGroup(s, i+1)
+		q.SetupKey = strconv.Itoa(i + 1)
+		questions = append(questions, q)
 	}
 	return questions
 }
@@ -157,11 +193,8 @@ func (h *UpdateHandler) queueSetup(ctx context.Context, cb *CallbackQuery, s cha
 	count := 0
 	err := h.RunTx(ctx, func(tx context.Context) error {
 		for _, q := range questions {
-			data, err := json.Marshal(queuedSetupSurvey{surveyResult: q, RequestedBy: cb.From.ID, Locale: s.Locale})
-			if err != nil {
-				return err
-			}
-			added, err := store.QueueSetupSurvey(tx, s.ChatID, q.SetupKey, string(data))
+			job := queuedSetupSurvey{surveyResult: q, RequestedBy: cb.From.ID, Locale: s.Locale}
+			added, err := job.enqueue(tx, store)
 			if err != nil {
 				return err
 			}

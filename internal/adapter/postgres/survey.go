@@ -149,9 +149,37 @@ func (o *Outbox) MarkSurveyResultSent(ctx context.Context, pollID string, messag
 	return err
 }
 
+// Serialize confirmations for the group, including two admins using different previews.
+func (o *Outbox) surveyInProgress(ctx context.Context, id common.ChatID, raw string) (bool, error) {
+	ex := executor(ctx, o.pool)
+	var active bool
+	err := ex.QueryRow(ctx, `SELECT active FROM telegram_chat WHERE id=$1 FOR NO KEY UPDATE`, id.Value).Scan(&active)
+	if err != nil || !active {
+		return true, err
+	}
+	var busy bool
+	err = ex.QueryRow(ctx, `
+ WITH requests AS (
+    SELECT payload FROM outbox_event
+     WHERE event_type='telegram.setup-survey' AND aggregate_id=$1::bigint::text
+       AND published_at IS NULL AND discarded_at IS NULL
+    UNION ALL
+    SELECT payload FROM settings_survey_poll
+     WHERE chat_id=$1 AND completed_at IS NULL AND payload->'closeDate'>to_jsonb(extract(epoch FROM now()))
+ )
+ SELECT EXISTS (SELECT 1 FROM requests
+  WHERE payload->>'topic' IS NOT DISTINCT FROM $2::jsonb->>'topic'
+    AND (coalesce(payload->>'questionKey',payload->>'setupKey')=coalesce($2::jsonb->>'questionKey',$2::jsonb->>'setupKey')
+      OR (payload->>'question'=$2::jsonb->>'question' AND payload->'options'=$2::jsonb->'options')))`, id.Value, raw).Scan(&busy)
+	return busy, err
+}
+
 func (o *Outbox) QueueSetupSurvey(ctx context.Context, chatID common.ChatID, key, payload string) (bool, error) {
 	var added bool
 	err := RunInTx(ctx, o.pool, func(tx context.Context) error {
+		if busy, err := o.surveyInProgress(tx, chatID, payload); err != nil || busy {
+			return err
+		}
 		claimed, err := NewScheduledReportRepository(o.pool).Claim(tx, chatID, "INITIAL_SURVEY", key)
 		if err != nil || !claimed {
 			return err
