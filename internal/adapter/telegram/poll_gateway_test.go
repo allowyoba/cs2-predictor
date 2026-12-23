@@ -276,42 +276,44 @@ func TestFormatRankingCombined_NilTeamOmitsLine(t *testing.T) {
 	}
 }
 
-// --- formatForm / formatH2H ---
-
-func TestFormatForm_BothTeamsHaveForm(t *testing.T) {
-	home := &enrichment.RecentForm{Wins: 4, Losses: 1}
-	away := &enrichment.RecentForm{Wins: 3, Losses: 2}
-	if got, want := formatForm(home, away), "4–1 · 3–2"; got != want {
-		t.Fatalf("formatForm = %q, want %q", got, want)
+func TestPollHistoryUsesCachedDataPerSide(t *testing.T) {
+	texts, err := LoadTexts()
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestFormatForm_OneTeamMissingShowsOnlyTheOther(t *testing.T) {
-	home := &enrichment.RecentForm{Wins: 4, Losses: 1}
-	if got, want := formatForm(home, nil), "4–1"; got != want {
-		t.Fatalf("formatForm = %q, want %q", got, want)
+	first := &enrichment.RecentForm{Wins: 4, Losses: 1}
+	second := &enrichment.RecentForm{Wins: 3, Losses: 2}
+	pair := &enrichment.HeadToHead{TeamAWins: 6, TeamBWins: 4, Sample: 10}
+	local := competition.MatchFacts{
+		FirstForm:  competition.TeamBalance{Wins: 1, Draws: 2},
+		SecondForm: competition.TeamBalance{Losses: 2},
+		HeadToHead: competition.TeamBalance{Draws: 1},
 	}
-}
-
-func TestFormatForm_NeitherTeamOmitsLine(t *testing.T) {
-	if got := formatForm(nil, nil); got != "" {
-		t.Fatalf("formatForm = %q, want empty", got)
+	empty := competition.MatchFacts{}
+	for _, tt := range []struct {
+		name           string
+		facts          competition.MatchFacts
+		a, b           *enrichment.RecentForm
+		pair           *enrichment.HeadToHead
+		form, meetings string
+	}{
+		{"cached", local, first, second, pair, "4–1 · 3–2", "6–4"},
+		{"missing first", empty, nil, second, nil, "— · 3–2", ""},
+		{"missing second", empty, first, nil, &enrichment.HeadToHead{}, "4–1 · —", ""},
+		{"no results", empty, nil, nil, nil, "", ""},
+		{"local", local, nil, nil, nil, "1–0 (+2 нич.) · 0–2", "0–0 (+1 нич.)"},
+		{"partial", local, first, &enrichment.RecentForm{}, &enrichment.HeadToHead{}, "4–1 · 0–2", "0–0 (+1 нич.)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			form, meetings := pollHistory(texts, common.LocaleRU, tt.facts, tt.a, tt.b, tt.pair)
+			if form != tt.form || meetings != tt.meetings {
+				t.Fatalf("form %q, H2H %q", form, meetings)
+			}
+		})
 	}
-}
-
-func TestFormatH2H_RendersTeamAAndTeamBWins(t *testing.T) {
-	h2h := &enrichment.HeadToHead{TeamAWins: 6, TeamBWins: 4, Sample: 10}
-	if got, want := formatH2H(h2h), "6–4"; got != want {
-		t.Fatalf("formatH2H = %q, want %q", got, want)
-	}
-}
-
-func TestFormatH2H_NilOrZeroSampleOmitsLine(t *testing.T) {
-	if got := formatH2H(nil); got != "" {
-		t.Fatalf("formatH2H(nil) = %q, want empty", got)
-	}
-	if got := formatH2H(&enrichment.HeadToHead{Sample: 0}); got != "" {
-		t.Fatalf("formatH2H(zero-sample) = %q, want empty", got)
+	form, h2h := pollHistory(texts, common.LocaleEN, local, nil, nil, nil)
+	if form != "1–0 (+2 D) · 0–2" || h2h != "0–0 (+1 D)" {
+		t.Fatalf("English form %q, H2H %q", form, h2h)
 	}
 }
 

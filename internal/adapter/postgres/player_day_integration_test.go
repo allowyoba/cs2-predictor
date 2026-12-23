@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +88,50 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 	if err != nil || len(open) != 1 || open[0].PointsMode != competition.PointsSeries || open[0].First != "B" || open[0].Second != "A" {
 		t.Fatal("poll order not preserved")
 	}
+	run(`INSERT INTO poll_market_preview(poll_id,first_team_id,second_team_id,scheduled_at,quote,allow_late)
+ SELECT id,first_team_id,second_team_id,closes_at,
+ jsonb_build_object('observedAt',$2::timestamptz,'fixtureId','fixture','bookmaker','demo','formatKind','BEST_OF','formatSize',3,
+ 'prices','{"2:0":225,"2:1":350,"1:2":450,"0:2":570}'::jsonb),false
+ FROM match_poll WHERE id=$1`, poll.Value, now)
+	run(`INSERT INTO poll_internal_odds_snapshot(poll_id,snapshot) VALUES($1,'{"probabilities":{"2:0":0.5,"2:1":0.25,"1:2":0.15,"0:2":0.1}}')`, poll.Value)
+	prices := func(provider, model bool) {
+		t.Helper()
+		entries, err := repo.OpenPredictions(ctx, user, "", groups, now)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("open poll: %v", err)
+		}
+		got := entries[0]
+		if provider || model {
+			if len(got.Rows) != 4 || got.Rows[0].Score != "2:0" || provider != (got.Rows[0].Market == "2.25") ||
+				model != (got.Rows[0].Model == "2.00") || provider != (got.Source != "") {
+				t.Fatal("wrong price table")
+			}
+			for _, row := range got.Rows {
+				if provider != (row.Market != "") || model != (row.Model != "") {
+					t.Fatal("partial price column")
+				}
+			}
+		} else if len(got.Rows) != 0 || got.Source != "" {
+			t.Fatal("unexpected preview")
+		}
+		if provider != strings.Contains(got.MarketPrices, "2:0 2.25") || model != strings.Contains(got.ModelPrices, "2:0 2.00") ||
+			!provider && got.MarketPrices != "" || !model && got.ModelPrices != "" {
+			t.Fatal("prices not in published order or source disabled")
+		}
+	}
+	prices(false, false)
+	run(`INSERT INTO notification_preference(scope,subject_id,kind,enabled) VALUES('chat',$1,'model_odds',true)`, id.Value)
+	prices(false, true)
+	run(`INSERT INTO notification_preference(scope,subject_id,kind,enabled) VALUES('chat',$1,'market_odds',true)`, id.Value)
+	prices(true, true)
+	run(`UPDATE poll_internal_odds_snapshot SET recorded_at=$2 WHERE poll_id=$1`, poll.Value, deadline)
+	prices(true, false)
+	run(`UPDATE poll_internal_odds_snapshot SET recorded_at=$2 WHERE poll_id=$1`, poll.Value, now)
+	prices(true, true)
+	run(`UPDATE notification_preference SET enabled=false WHERE subject_id=$1 AND kind='model_odds'`, id.Value)
+	prices(true, false)
+	run(`UPDATE poll_market_preview SET quote=quote||jsonb_build_object('observedAt',scheduled_at) WHERE poll_id=$1`, poll.Value)
+	prices(false, false)
 	run("UPDATE match_poll SET first_team_id=NULL,second_team_id=NULL WHERE id=$1", poll.Value)
 	d := read(user)
 	if len(d.Open) != 1 || len(d.Waiting) != 0 || d.SettledToday != 0 || d.Standing.Rank != 2 {
