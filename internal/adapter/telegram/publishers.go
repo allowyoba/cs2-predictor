@@ -97,6 +97,10 @@ func sendChatMessage(ctx context.Context, client *Client, chats chat.Repository,
 	if err := checkChatDestination(ctx, chats, payload); err != nil {
 		return nil, err
 	}
+	return sendCheckedChatMessage(ctx, client, chats, payload)
+}
+
+func sendCheckedChatMessage(ctx context.Context, client *Client, chats chat.Repository, payload map[string]any) (json.RawMessage, error) {
 	raw, err := client.Call(ctx, "sendMessage", payload)
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {

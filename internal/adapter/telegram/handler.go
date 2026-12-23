@@ -146,6 +146,7 @@ type UpdateHandler struct {
 	// a group's admin panel off to a DM. Left empty, deep-link buttons
 	// aren't rendered (see dmDeepLink).
 	BotUsername string
+	BotID       int64
 
 	// --- team-identity review (see internal/app.TeamMatchService) ---
 

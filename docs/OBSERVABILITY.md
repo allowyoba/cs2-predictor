@@ -215,6 +215,34 @@ the returned summary message ID with the poll. Use **Initial setup → Polls and
 results** in a private admin session to check the original topic before taking
 any action. An absent receipt alone cannot establish that sending failed.
 
+### Unconfirmed survey sends
+
+For queued initial setup questions and settings summaries, the outbox records a
+single attempt before calling Telegram. A definite refusal releases that attempt.
+A rate limit defers the recipient. A lost response, gateway failure or receipt
+write error can mean that the message is already visible. The job then appears
+under undelivered messages as `survey_unconfirmed`. A restart checks for an
+existing receipt first. Bulk replay skips outstanding attempts and preserves the
+original question reservation.
+
+Use **Initial setup → Polls and results → Review deliveries** in a private admin
+session. Check the original group and topic at the time shown. If the bot's
+message exists, reply to that message in Telegram with `/survey_result`. The
+bot checks admin rights, author, group, topic, time and the original question,
+answer options or full summary. Forwarded or ambiguous matches cannot serve as
+receipts. If the job remains unresolved, keep it on hold until the original
+message can be verified. Only when the message is definitely absent should an
+admin select **Message is missing · retry**. The button becomes available five
+minutes after the attempt and can release that attempt once. The initial poll
+still needs its original requester's admin rights and the same locale and topic
+when dispatched. These safeguards apply to the queued paths. A question
+sent directly from the individual poll menu has no delivery job.
+
+Before rolling back to a build without these safeguards, check for unresolved
+attempts. Do not bulk replay the old queue until those rows have been reconciled.
+
+### Survey diagnostics
+
 Use this read-only query to distinguish overdue surveys from records without a usable deadline.
 
 ```sql

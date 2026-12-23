@@ -17,7 +17,8 @@ import (
 
 type testSetupStore struct {
 	common.Outbox
-	setupSurveyStore
+	settingsSurveyStore
+	acceptedSurveyDelivery
 	keys     []string
 	jobs     []common.OutboxMessage
 	receipts map[string]surveyResult
