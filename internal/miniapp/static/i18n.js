@@ -8,12 +8,13 @@
     let text = messages[locale][key];
     if (typeof text !== 'string') throw new Error(`Missing ${locale} message: ${key}`);
     if (locale === 'EN') {
-      text = text.replace(/\{(\d+)\} (predictions|points|tournaments|exact scores)/g,
+      text = text.replace(/\{(\d+)\} (predictions|points|tournaments|exact scores|votes)/g,
         (match, index, noun) => Number(args[index]) === 1 ? `{${index}} ${noun.slice(0, -1)}` : match);
     } else {
       const forms = { 'прогнозов': ['прогноз', 'прогноза', 'прогнозов'], 'очков': ['очко', 'очка', 'очков'],
+        'турниров': ['турнир', 'турнира', 'турниров'], 'голосов': ['голос', 'голоса', 'голосов'],
         'точных счётов': ['точный счёт', 'точных счёта', 'точных счётов'] };
-      text = text.replace(/\{(\d+)\} (прогнозов|очков|точных счётов)/g, (match, index, noun) => {
+      text = text.replace(/\{(\d+)\} (прогнозов|очков|точных счётов|турниров|голосов)/g, (match, index, noun) => {
         const category = new Intl.PluralRules('ru').select(Number(args[index]));
         return `{${index}} ${forms[noun][category === 'one' ? 0 : category === 'few' ? 1 : 2]}`;
       });

@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -72,7 +73,8 @@ func (h *UpdateHandler) closeAnnualPoll(ctx context.Context, p ElectionPoll, rep
 	if err != nil || b == nil || b.Closed || b.Finished {
 		return false, err
 	}
-	if reply != nil && (reply.Chat.ID != b.ChatID || reply.MessageID != b.MessageID) {
+	target := surveyResult{ChatID: b.ChatID, Topic: b.TopicID, MessageID: b.MessageID}
+	if reply != nil && (!target.sameSurveyTopic(*reply) || reply.MessageID != target.MessageID) {
 		return false, nil
 	}
 	counts, valid := p.electionCounts(*b)
@@ -121,22 +123,27 @@ func (g *ElectionGateway) OpenElection(ctx context.Context, settings chat.Settin
 		return "", 0, fmt.Errorf("missing election poll identifiers")
 	}
 	if _, err := g.Client.Call(ctx, "pinChatMessage", map[string]any{"chat_id": b.ChatID, "message_id": msg.MessageID, "disable_notification": true}); err != nil {
-		slog.WarnContext(ctx, "pin annual election failed", "chatId", b.ChatID, "error", err)
+		slog.WarnContext(ctx, "pin annual election failed", "reason", common.OperationalFailure(err))
 	}
 	if g.Widgets != nil {
+		b.MessageID = msg.MessageID
 		view := electionWidgetView(b, settings.Locale, g.Texts)
-		for i := range view.Panels[0].Rows {
-			view.Panels[0].Rows[i].Link = common.TelegramMessageURL(b.ChatID, &msg.MessageID, b.TopicID)
-		}
 		_, _, widgetErr := g.Widgets.send(ctx, settings.ChatID, view, map[string]any{"chat_id": b.ChatID, "message_thread_id": b.TopicID, "text": g.Texts.Get("election.question", settings.Locale, b.Year)})
 		if widgetErr != nil {
-			slog.WarnContext(ctx, "election widget unavailable", "error", widgetErr)
+			slog.WarnContext(ctx, "election widget unavailable", "reason", common.OperationalFailure(widgetErr))
 		}
 	}
 	return msg.Poll.ID, msg.MessageID, nil
 }
+
+var errUnverifiedBallot = errors.New("unverified annual election totals")
+
 func (g *ElectionGateway) CloseElection(ctx context.Context, b election.Ballot) ([]int, error) {
-	raw, err := g.Client.Call(ctx, "stopPoll", map[string]any{"chat_id": b.ChatID, "message_id": b.MessageID})
+	return stopAnnualPoll(ctx, g.Client, b)
+}
+
+func stopAnnualPoll(ctx context.Context, client *Client, b election.Ballot) ([]int, error) {
+	raw, err := client.Call(ctx, "stopPoll", map[string]any{"chat_id": b.ChatID, "message_id": b.MessageID})
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +153,7 @@ func (g *ElectionGateway) CloseElection(ctx context.Context, b election.Ballot) 
 	}
 	counts, ok := p.electionCounts(b)
 	if !ok {
-		return nil, fmt.Errorf("unverified annual election totals")
+		return nil, errUnverifiedBallot
 	}
 	return counts, nil
 }
@@ -217,7 +224,15 @@ func (g *ElectionGateway) Publish(ctx context.Context, msg common.OutboxMessage)
 func electionWidgetView(b election.Ballot, locale common.LocaleCode, texts *Texts) widget.View {
 	rows := []widget.Row{}
 	for i, c := range b.Candidates {
-		rows = append(rows, widget.Row{UserID: c.UserID, Name: c.Name, Rank: i + 1, Points: c.Points, Note: fmt.Sprintf("%.1f/100", c.Score), Correct: c.Correct, Predictions: c.Predictions, Exact: c.Exact, Medals: c.Podiums})
+		row := widget.Row{UserID: c.UserID, Name: c.Name, Rank: i + 1, Points: c.Points, Note: fmt.Sprintf("%.1f/100", c.Score), Correct: c.Correct, Predictions: c.Predictions, Exact: c.Exact, Medals: c.Podiums}
+		if b.HasFinalists() {
+			row.Name, row.Rank = candidateLabel(i, c), 0
+			row.Link = common.TelegramMessageURL(b.ChatID, &b.MessageID, b.TopicID)
+			if b.Closed && i < len(b.Counts) {
+				row.Note += fmt.Sprintf(" · %d 🗳", b.Counts[i])
+			}
+		}
+		rows = append(rows, row)
 	}
 	return widget.View{Kind: "election", Title: texts.Get("election.question", locale, b.Year), Locale: string(locale), Period: scoring.ForYear(b.Year), Panels: []widget.Panel{{Title: texts.Get("rich.participant", locale), Rows: rows}}}
 }

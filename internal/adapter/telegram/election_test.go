@@ -134,3 +134,59 @@ func TestFinalistsMatchNativeOptionLettersAndPreviewsUseRanks(t *testing.T) {
 		t.Fatal("sent a blank card without candidates")
 	}
 }
+
+type annualScreenStore struct {
+	election.Store
+	ballot election.Ballot
+}
+
+func (s *annualScreenStore) Find(_ context.Context, id int64, year, round int) (*election.Ballot, error) {
+	if s.ballot.ChatID != id || s.ballot.Year != year || s.ballot.Round != round {
+		return nil, nil
+	}
+	return &s.ballot, nil
+}
+
+func TestAnnualScreenDeadlineTopicAndDuplicateNames(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	settings := targetTestChat(t, h, chats, common.ChatID{Value: -1000000000883})
+	now := time.Date(2027, 1, 6, 9, 0, 0, 0, time.UTC)
+	h.Clock = common.FixedClock(now)
+	topic := int64(9)
+	store := &annualScreenStore{ballot: election.Ballot{ChatID: settings.ChatID.Value, TopicID: &topic, Year: 2026, Round: 2, Deadline: now.Add(-time.Hour), Candidates: []election.Candidate{{UserID: 1, Name: "Same"}, {UserID: 2, Name: "Same"}}, Counts: []int{2, 1}}}
+	h.Elections = store
+	render := func(key string, linked, totals bool) {
+		t.Helper()
+		if err := h.electionView(t.Context(), sendTarget(common.ChatID{Value: 42}, nil), settings, ""); err != nil {
+			t.Fatal(err)
+		}
+		m := (*calls)[len(*calls)-1]
+		text, _ := m["text"].(string)
+		want := h.Texts.Get(key, settings.Locale)
+		if key == "election.active" {
+			want = h.Texts.Get(key, settings.Locale, store.ballot.Deadline.In(chat.ZoneOrDefault(settings.Timezone)).Format("02.01.2006 15:04 MST"))
+		}
+		if !strings.Contains(text, want) || !strings.Contains(text, "2026") || strings.Contains(text, "2 🗳") != totals {
+			t.Fatal("unexpected year, stage or tally")
+		}
+		raw, _ := json.Marshal(m["reply_markup"])
+		if strings.Contains(string(raw), "https://t.me/c/883/9/18") != linked {
+			t.Fatal("incorrect link")
+		}
+		rows := electionWidgetView(store.ballot, settings.Locale, h.Texts).Panels[0].Rows
+		if len(rows) != 2 || rows[0].Name != "A · Same" || rows[1].Name != "B · Same" || rows[0].Rank != 0 || strings.Contains(rows[0].Note, "2 🗳") != totals || (rows[0].Link != "") != linked {
+			t.Fatal("incorrect widget totals, link or candidate label")
+		}
+	}
+	render("election.queued", false, false)
+	store.ballot.PollID, store.ballot.MessageID = "example", 18
+	render("election.closing", true, false)
+	store.ballot.Deadline = now.Add(24 * time.Hour)
+	render("election.active", true, false)
+	store.ballot.Closed = true
+	render("election.closing", true, true)
+	store.ballot.Finished = true
+	render("election.finished", true, true)
+}
