@@ -1399,7 +1399,7 @@
     addScoring(main, entry);
     showConsensus(main, entry);
     addOddsPreview(main, entry);
-    if (entry.ai) main.append(aiForecastDetails(entry.ai));
+    if (entry.ai && !entry.voting_open && entry.ai_state?.status !== 'DISABLED') main.append(aiForecastDetails(entry.ai));
     else if (entry.ai_state && entry.ai_state.status !== 'DISABLED') {
       const stateKeys = {SAVED:'ui.ai_saved',REQUESTED:'ui.ai_requested',FAILED:'ui.ai_failed',STALE:'ui.ai_stale',INTERRUPTED:'ui.ai_interrupted',INSUFFICIENT:'ui.ai_insufficient',WAITING:'ui.ai_waiting',UNAVAILABLE:'ui.ai_unavailable',QUOTA:'ui.ai_quota',PENDING:'ui.ai_pending'};
       main.append(el('p', 'field-hint', t(stateKeys[entry.ai_state.status] || 'ui.ai_unavailable')));

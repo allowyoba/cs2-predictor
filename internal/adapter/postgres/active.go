@@ -32,7 +32,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		       g.code, e.name,
 		       m.scheduled_at, p.closes_at,
 	       CASE WHEN p.status='CLOSED' OR p.closes_at=m.scheduled_at THEN p.telegram_message_id END,
-	       CASE WHEN p.status='CLOSED' OR p.closes_at=m.scheduled_at THEN p.topic_id END, m.status,
+	       CASE WHEN p.status='CLOSED' OR p.closes_at=m.scheduled_at THEN p.topic_id END, m.status, p.status='CLOSED',
 	       (p.status='OPEN' AND p.closes_at=m.scheduled_at AND p.closes_at>now() AND m.status IN ('NOT_STARTED','POSTPONED')
 	        AND (m.actual_started_at IS NULL OR m.actual_started_at > now())),
 		       COALESCE(team1.name, ''), COALESCE(team2.name, ''),
@@ -91,7 +91,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		var preview pollPreview
 		if err := rows.Scan(&row.PollID.Value, &row.ChatID.Value, &row.ChatTitle, &streamLanguage, &locale,
 			&row.Game, &row.EventName, &row.ScheduledAt, &row.ClosesAt,
-			&row.PollMessageID, &row.PollTopicID, &row.Status, &row.VotingOpen,
+			&row.PollMessageID, &row.PollTopicID, &row.Status, &row.PollClosed, &row.VotingOpen,
 			&row.FirstTeamName, &row.SecondTeamName,
 			&predictedFirst, &predictedSecond, &streamsRaw,
 			&row.Format.Kind, &row.Format.Size, &row.PointsMode, &preview.reverse, &preview.market, &preview.model, &preview.prices, &row.SameChoice, &row.TotalVotes, &firstVotes, &secondVotes); err != nil {

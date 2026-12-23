@@ -344,6 +344,23 @@ func plainCardText(text string) string {
 	return strings.TrimSpace(html.UnescapeString(cardTags.ReplaceAllString(text, "")))
 }
 
+// Existing media cannot switch to a long rich message on correction.
+func boundedHTMLCaption(text string) string {
+	const limit = 1024
+	plain := plainCardText(text)
+	if utf8.RuneCountInString(plain) <= limit {
+		return text
+	}
+	before, rest, spoiler := strings.Cut(text, "<tg-spoiler>")
+	visible := plainCardText(before)
+	left := limit - utf8.RuneCountInString(visible) - 2
+	if !spoiler || left <= 0 {
+		return escapeHTML(truncate(visible, limit-1)) + "…"
+	}
+	// Keep all remaining content hidden if truncation crosses a spoiler.
+	return escapeHTML(visible) + "\n<tg-spoiler>" + escapeHTML(truncate(plainCardText(rest), left)) + "…</tg-spoiler>"
+}
+
 func copyCardContext(fields, payload map[string]any) {
 	for _, key := range []string{"message_thread_id", "reply_parameters", "reply_markup", "disable_notification", "protect_content"} {
 		if value, ok := payload[key]; ok && value != nil {

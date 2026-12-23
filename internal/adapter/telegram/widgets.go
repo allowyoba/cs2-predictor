@@ -72,7 +72,8 @@ func (m *WidgetManager) send(ctx context.Context, source common.ChatID, view wid
 	if err != nil {
 		return nil, true, err
 	}
-	request := map[string]any{"chat_id": target, "html": widget.HTML, "protect_content": true, "allow_queries": true, "is_shared": false, "chat_data": state, "caption": truncate(plainCardText(fmt.Sprint(payload["text"])), 900)}
+	request := map[string]any{"chat_id": target, "html": widget.HTML, "protect_content": true, "allow_queries": true, "is_shared": false, "chat_data": state}
+	setWidgetCaption(request, payload)
 	for _, key := range []string{"message_thread_id", "reply_parameters", "reply_markup", "disable_notification"} {
 		if value, ok := payload[key]; ok {
 			request[key] = value
@@ -97,6 +98,17 @@ func (m *WidgetManager) send(ctx context.Context, source common.ChatID, view wid
 	}
 	return raw, true, nil
 }
+
+func setWidgetCaption(fields, payload map[string]any) {
+	text := stringValue(payload["text"])
+	if payload["parse_mode"] == "HTML" && strings.Contains(text, "<tg-spoiler>") {
+		fields["caption"], fields["parse_mode"] = boundedHTMLCaption(text), "HTML"
+		return
+	}
+	fields["caption"] = truncate(plainCardText(text), 900)
+	delete(fields, "parse_mode")
+}
+
 func (m *WidgetManager) prepareSession(ctx context.Context, source common.ChatID, target int64, view widget.View) (widget.Session, string, error) {
 	motion, err := m.Switches.NotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatWidgetMotion))
 	if err != nil {

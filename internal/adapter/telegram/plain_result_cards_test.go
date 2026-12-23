@@ -17,12 +17,15 @@ import (
 
 func TestCardPreferenceIndependentOfStandingsLayout(t *testing.T) {
 	for _, tc := range []struct {
-		name                             string
-		event, major, animated, disabled bool
-		mode                             chat.EventTableMode
-		visibility                       chat.ResultListVisibility
-		method                           string
+		name                                                         string
+		event, major, animated, disabled, detailed, corrected, aiOff bool
+		mode                                                         chat.EventTableMode
+		visibility                                                   chat.ResultListVisibility
+		method                                                       string
 	}{
+		{name: "open", method: "sendPhoto"},
+		{name: "corrected detailed", detailed: true, corrected: true, method: "sendPhoto"},
+		{name: "muted before delivery", aiOff: true, method: "sendPhoto"},
 		{name: "folded", visibility: chat.ResultListsHidden, method: "sendPhoto"},
 		{name: "folded with opt out", visibility: chat.ResultListsHidden, disabled: true, method: "sendMessage"},
 		{name: "major with animation", major: true, animated: true, method: "sendAnimation"},
@@ -84,6 +87,25 @@ func TestCardPreferenceIndependentOfStandingsLayout(t *testing.T) {
 						t.Error("lost reply")
 					}
 				}
+				if tc.aiOff && (strings.Contains(text, "&lt;form&gt;") || strings.Contains(text, "67%")) {
+					t.Error("AI remained after opt-out")
+				}
+				if tc.detailed && !strings.Contains(text, "Map &amp; score") {
+					t.Error("missing map details")
+				}
+				if tc.corrected && !strings.Contains(text, "Result corrected") {
+					t.Error("missing correction label")
+				}
+				if !tc.event && !tc.aiOff {
+					before, spoiler, found := strings.Cut(text, "<tg-spoiler>")
+					explanation, after, end := strings.Cut(spoiler, "</tg-spoiler>")
+					if !found || !end || !strings.Contains(before, "Cup") || !strings.Contains(explanation, "1:2") ||
+						!strings.Contains(explanation, "&lt;form&gt;") || !strings.Contains(explanation, "67%") ||
+						!strings.Contains(after, "PrivateRow") || strings.Count(text, "&lt;form&gt;") != 1 ||
+						strings.Contains(text, "<form>") || strings.Contains(text, "OtherLanguage") {
+						t.Error("lost AI spoiler, localization or standings")
+					}
+				}
 				if tc.visibility != chat.ResultListsOpen {
 					open, folded, ok := strings.Cut(text, "<blockquote expandable><tg-spoiler>")
 					if !ok || strings.Contains(open, "PrivateRow") || !strings.Contains(folded, "PrivateRow") {
@@ -96,7 +118,14 @@ func TestCardPreferenceIndependentOfStandingsLayout(t *testing.T) {
 			h, chats := newTestHandler(t, server)
 			ctx := t.Context()
 			id := common.ChatID{Value: -1}
-			_, err := chats.Save(ctx, chat.Settings{ChatID: id, Active: true, Locale: common.LocaleEN, ResultPlainText: true, ResultListVisibility: tc.visibility, EventTableMode: tc.mode})
+			settings := chat.Settings{ChatID: id, Active: true, Locale: common.LocaleEN, ResultPlainText: true, ResultListVisibility: tc.visibility, EventTableMode: tc.mode}
+			if tc.detailed {
+				settings.NotificationMode = chat.NotifyDetailed
+			}
+			if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, id.Value, string(common.ChatAIParticipant), !tc.aiOff); err != nil {
+				t.Fatal(err)
+			}
+			_, err := chats.Save(ctx, settings)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,6 +138,12 @@ func TestCardPreferenceIndependentOfStandingsLayout(t *testing.T) {
 			cards := &CardManager{Client: h.Client, Switches: chats, Log: h.Log}
 			topic, reply := int64(7), int64(13)
 			n := common.MatchResultNotification{ChatID: id.Value, TopicID: &topic, ReplyToMessageID: &reply, EventID: common.NewEventID().Value.String(), EventName: "Cup", FirstTeam: "One", SecondTeam: "Two", Score: "2:1", Format: "BO3", MajorFinal: tc.major, Standings: []common.StandingNotification{{Rank: 1, DisplayName: "PrivateRow", Points: 7}}}
+			n.Corrected = tc.corrected
+			if tc.detailed {
+				n.MapScores = []string{"Map & score"}
+			}
+			confidence := 67
+			n.AI = &common.AIForecast{Score: "1:2", Reason: "OtherLanguage", ReasonEN: "<form>", Model: "model", Confidence: &confidence}
 			if tc.major {
 				n.FinalStandings = []common.StandingNotification{{Rank: 1, DisplayName: "FinalRow", Points: 3}}
 			}
@@ -135,6 +170,29 @@ func TestCardPreferenceIndependentOfStandingsLayout(t *testing.T) {
 				t.Fatalf("expected one publication, got %d", sent.Load())
 			}
 		})
+	}
+}
+
+func TestBoundedHTMLCaptionPreservesSpoilersAndEscaping(t *testing.T) {
+	short := "<b>Result</b>\n\n<tg-spoiler>AI &amp; form</tg-spoiler>"
+	if boundedHTMLCaption(short) != short {
+		t.Fatal("changed a short caption")
+	}
+	for _, text := range []string{
+		short + "\n\n" + strings.Repeat("&lt;team&gt;🏆", 200),
+		"<b>Result</b>\n\n<tg-spoiler>" + strings.Repeat("AI &amp; 👀", 200) + "</tg-spoiler>",
+		"<b>Result</b>" + strings.Repeat("ю", 1023) + "<tg-spoiler>AI</tg-spoiler>",
+	} {
+		caption := boundedHTMLCaption(text)
+		visible, hidden, hasSpoiler := strings.Cut(caption, "<tg-spoiler>")
+		if len([]rune(plainCardText(caption))) > 1024 || !strings.HasPrefix(visible, "Result") ||
+			strings.Contains(visible, "AI") || strings.Contains(caption, "<team>") {
+			t.Fatal("invalid or exposed caption")
+		}
+		if hasSpoiler != strings.Contains(text, "AI &amp;") ||
+			hasSpoiler && (!strings.Contains(hidden, "AI &amp;") || !strings.HasSuffix(hidden, "…</tg-spoiler>")) {
+			t.Fatal("unbalanced spoiler")
+		}
 	}
 }
 

@@ -110,12 +110,14 @@ try {
         market_prices: 'Demo <b>line</b> · 18.12 15:00 UTC · 2:0 2.20 · 2:1 3.10 · 1:2 4.60 · 0:2 5.60' };
       const unanswered = showOpenPolls ? [{ ...open, ...prices }, { ...open, poll_url: '', series: 'BO2', scoring: { mode: 'series', series: 'BO2', awards: [2, 0] } },
         { ...open, closes_at: new Date(Date.now() - 2000).toISOString() }] : [];
-      const voting = showOpenPolls ? [{ ...open, model_prices: prices.model_prices, scoring: undefined, voting_open: true, predicted: '2:1' }] : [];
+      const voting = showOpenPolls ? [{ ...open, model_prices: prices.model_prices, scoring: undefined, voting_open: true, predicted: '2:1',
+        ai_state: { status: 'SAVED' }, ai: { score: '1:2', reason: 'Unconfirmed forecast' } }] : [];
       return route.fulfill({ json: { count: 1 + voting.length, unanswered, entries: [...voting, {
         poll_url: 'https://t.me/c/1123456789/40', voting_open: false, closes_at: new Date(Date.now() - 1000).toISOString(),
         scoring: { mode: 'series', series: 'BO5', awards: [5, 3, 1, 0] },
         game: 'CS2', event: 'Active Cup', first_team: 'Alpha', second_team: 'Beta',
-        predicted: '2:0', consensus: { total: 4, same_score: 1, majority: 'SECOND', votes: 3, agreed: false }, status: 'POSTPONED', starts_at: '2026-12-04T20:00:00Z',
+        ai: { score: '3:1', reason: 'Причина', reason_en: 'Observed <form> & maps', confidence: 35 },
+        predicted: '3:0', consensus: { total: 4, same_score: 1, majority: 'SECOND', votes: 3, agreed: false }, status: 'POSTPONED', starts_at: '2026-12-04T20:00:00Z',
       }] } });
     }
     if (routePath.endsWith('/access')) {
@@ -375,6 +377,14 @@ try {
   assert.ok(await odds.getByText('Demo <b>line</b>', { exact: false }).isVisible());
   assert.equal(await odds.locator('b').count(), 0);
   assert.equal(await page.locator('#activeList .odds-preview p').count(), 1);
+  const forecasts = page.locator('#activeList');
+  assert.equal(await forecasts.getByText('Unconfirmed forecast').count(), 0);
+  await forecasts.getByText('AI forecast saved', { exact: false }).waitFor();
+  const forecast = forecasts.getByText('Observed <form> & maps', { exact: true });
+  assert.equal(await forecast.isVisible(), false);
+  await forecasts.getByText('AI forecast · 3:1', { exact: false }).click();
+  await forecast.waitFor();
+  await forecasts.getByText('model estimate 35%', { exact: false }).waitFor();
   await page.locator('#openPollList').getByText('BO3 · Points 3 / 1 / 0').click();
   await page.locator('#openPollList').getByText('A wrong outcome earns 0.', { exact: false }).waitFor();
   await page.locator('#activeList').getByText('BO5 · Points 5 / 3 / 1 / 0').click();
