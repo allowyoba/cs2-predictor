@@ -43,7 +43,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildTime=${BUILD_TIME}" \
     -o /out/cs2predictor ./cmd/bot
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 # curl backs the HEALTHCHECK below, ca-certificates the outbound HTTPS
 # calls to Telegram and PandaScore, tzdata the IANA zone names chats
