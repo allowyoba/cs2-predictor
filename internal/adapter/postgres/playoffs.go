@@ -81,7 +81,8 @@ func (r *ScoringRepository) PlayoffBoard(ctx context.Context, s scoring.PlayoffS
 
 const playoffRows = `
 WITH links AS (
- SELECT DISTINCT ON (m.id) m.id,p.telegram_message_id,p.topic_id,p.closes_at
+ SELECT DISTINCT ON (m.id) m.id,p.telegram_message_id,p.topic_id,p.closes_at,
+ (` + pollTeamsReversed + `) AS reversed
  ` + openPollJoins + visiblePollSubscription + `
  AND p.chat_id=$3 AND p.chat_id<0 AND m.event_id=$4 AND p.closes_at=m.scheduled_at
  ORDER BY m.id,p.closes_at,p.id
@@ -93,8 +94,10 @@ WITH links AS (
  AND (m.playoff_round<>'' OR ` + majorStageName + ` IN ('playoff','playoffs'))
 )
 SELECT e.name,m.stage,m.playoff_round,m.playoff_slot,m.series_kind,m.series_size,
- COALESCE(t1.name,''),COALESCE(t2.name,''),m.scheduled_at,
- pick.first_score,pick.second_score,
+ COALESCE(CASE WHEN l.reversed THEN t2.name ELSE t1.name END,''),
+ COALESCE(CASE WHEN l.reversed THEN t1.name ELSE t2.name END,''),m.scheduled_at,
+ CASE WHEN l.reversed THEN pick.second_score ELSE pick.first_score END,
+ CASE WHEN l.reversed THEN pick.first_score ELSE pick.second_score END,
  CASE WHEN m.status='FINISHED' THEN m.first_score END,
  CASE WHEN m.status='FINISHED' THEN m.second_score END,
  pick.points,COALESCE(pick.corrected,false),l.telegram_message_id,l.topic_id,l.closes_at

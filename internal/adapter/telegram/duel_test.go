@@ -80,6 +80,18 @@ func TestDuelPrivateLinkAndMembership(t *testing.T) {
 	if body := open(guest, "accept"); !strings.Contains(body, "In progress") || strings.Contains(body, "2:1") || store.accepted != 1 {
 		t.Fatal("invalid accepted screen")
 	}
+	if body := open(guest, "view"); strings.Contains(body, "11:30") || !strings.Contains(body, "Waiting for an update") || strings.Contains(body, "2:1") {
+		t.Error("stale voting deadline or hidden prediction displayed")
+	}
+	message, topic := int64(42), int64(17)
+	store.duel.Matches[0].MessageID, store.duel.Matches[0].TopicID = &message, &topic
+	if body := open(guest, "view"); !strings.Contains(body, "11:30") || !strings.Contains(body, "/17/42") || strings.Contains(body, "2:1") {
+		t.Error("missing valid poll link or hidden prediction displayed")
+	}
+	h.Clock = common.FixedClock(deadline)
+	if body := open(guest, "view"); strings.Contains(body, "/17/42") || !strings.Contains(body, "Waiting for an update") {
+		t.Error("link remained at the deadline")
+	}
 	store.duel.Matches[0].Closed = true
 	if body := open(guest, "view"); !strings.Contains(body, "2:1") {
 		t.Fatal("closed comparison missing")
