@@ -56,16 +56,17 @@ type SettingsSurveyPublisher struct {
 }
 
 type surveyResult struct {
-	SetupKey    string   `json:"setupKey,omitempty"`
-	Multiple    bool     `json:"multiple"`
-	ChatID      int64    `json:"chatId"`
-	MessageID   int64    `json:"messageId,omitempty"`
-	CloseDate   int64    `json:"closeDate,omitempty"`
-	Topic       *int64   `json:"topic"`
-	Question    string   `json:"question"`
-	Options     []string `json:"options"`
-	Counts      []int    `json:"counts,omitempty"`
-	TotalVoters *int     `json:"totalVoters,omitempty"`
+	RecheckAt   *time.Time `json:"recheckAt,omitempty"`
+	SetupKey    string     `json:"setupKey,omitempty"`
+	Multiple    bool       `json:"multiple"`
+	ChatID      int64      `json:"chatId"`
+	MessageID   int64      `json:"messageId,omitempty"`
+	CloseDate   int64      `json:"closeDate,omitempty"`
+	Topic       *int64     `json:"topic"`
+	Question    string     `json:"question"`
+	Options     []string   `json:"options"`
+	Counts      []int      `json:"counts,omitempty"`
+	TotalVoters *int       `json:"totalVoters,omitempty"`
 }
 
 func (p *SettingsSurveyPublisher) Supports(kind string) bool {
@@ -109,11 +110,15 @@ func (p *SettingsSurveyPublisher) Publish(ctx context.Context, event common.Outb
 	receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	// A successful send still needs a receipt if the link is unavailable.
-	var sent struct {
-		MessageID int64 `json:"message_id"`
-	}
+	var sent Message
 	_ = json.Unmarshal(raw, &sent)
-	return p.Store.MarkSurveyResultSent(receiptCtx, event.AggregateID, sent.MessageID)
+	if err := p.Store.MarkSurveyResultSent(receiptCtx, event.AggregateID, sent.MessageID); err != nil {
+		return err
+	}
+	if result.RecheckAt != nil && chatIDFromPayload(request) == result.ChatID {
+		p.linkSurveySummary(receiptCtx, result, sent, locale)
+	}
+	return nil
 }
 
 func (p *SettingsSurveyPublisher) sendSummary(ctx context.Context, request map[string]any, topic *int64) (json.RawMessage, error) {

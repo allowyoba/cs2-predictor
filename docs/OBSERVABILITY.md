@@ -167,6 +167,23 @@ flags an explicit filter that excludes `poll` or `poll_answer`. Re-register the
 webhook using the trusted workflow, preserving pending updates. A healthy queue
 alone cannot confirm receipt of both update types.
 
+Telegram's [local timer](https://github.com/tdlib/td/blob/efc8bd090f5e26358dab9019714202c79ce5723e/td/telegram/PollManager.cpp#L1865-L1889)
+can mark a poll as closed without generating a bot update. A server update can
+still arrive. New settings polls schedule one `telegram.settings-survey-check`
+in the same write as registration. It is due two minutes after the native
+24-hour deadline. Existing polls receive no backfill. The check skips completed,
+inactive, redirected or mismatched destinations and expires one day after closing.
+
+On a missing result, [editMessageReplyMarkup](https://core.telegram.org/bots/api#editmessagereplymarkup)
+adds a button that copies `/survey_result`. The edit sends no new message.
+`recheckAt` records the attempt. The returned message must match the group,
+topic, message, poll, question, mode and options. The poll must be anonymous,
+closed and edited after the deadline, with a consistent positive tally. A
+missing or zero tally in this response still needs a webhook or an admin reply.
+The first verified result queues the summary. Once the receipt is stored, the
+bot tries to replace the helper with a link to the summary or remove it in
+basic groups. A failed button update must never replay the summary.
+
 `PredictorSurveyOverdue` checks `bot_database_state{state="survey_overdue"}`.
 The [sampler](../internal/adapter/postgres/database_metrics.go) counts surveys with no
 `completed_at` whose numeric `closeDate` is more than five minutes in the past.
@@ -175,7 +192,7 @@ The [alert](../monitoring/alerts.yml) requires a positive count and
 Older rows without a numeric deadline are outside this metric.
 
 `PredictorSurveySummaryOverdue` checks `survey_summary_overdue` after the results
-have arrived. It counts closures received by webhook or an admin reply more
+have arrived. It counts closures received by webhook, message check or admin reply more
 than five minutes ago with no recorded summary receipt. An initial delivery
 deferred until later, such as a quiet-hours hold, is excluded until due. An
 unsuccessful retry, discarded event or lost queue entry stays visible. Manually
@@ -219,7 +236,7 @@ WHERE completed_at IS NULL;
    valid closure takes precedence. The rejection stays in the database for
    diagnostics. No marker means that no such rejection was recorded. An admin can reply
    `/survey_result` to the original closed poll. Check `countsSource` for
-   `telegram_reply` or `telegram_update` and `resultSentAt` for the stored delivery
+   `telegram_reply`, `telegram_update` or `telegram_edit` and `resultSentAt` for the stored delivery
    receipt. A missing update is not evidence of zero votes. If the process stops
    between Telegram accepting the message and recording the receipt, inspect
    the chat before replaying.
