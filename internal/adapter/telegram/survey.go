@@ -61,6 +61,7 @@ type surveyResult struct {
 	AttemptAt   time.Time  `json:"surveyAttemptAt,omitzero"`
 	RecheckAt   *time.Time `json:"recheckAt,omitempty"`
 	SetupKey    string     `json:"setupKey,omitempty"`
+	QuestionKey string     `json:"questionKey,omitempty"`
 	Multiple    bool       `json:"multiple"`
 	ChatID      int64      `json:"chatId"`
 	MessageID   int64      `json:"messageId,omitempty"`
@@ -166,52 +167,6 @@ func (h *UpdateHandler) surveyMenu(ctx context.Context, target replyTarget, sett
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func (h *UpdateHandler) surveyQuestion(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	action, raw, _ := strings.Cut(strings.TrimPrefix(data, "settings:survey:"), ":")
-	index, err := strconv.Atoi(raw)
-	if err != nil || index < 1 || index > len(surveyOptionCounts) {
-		return false, fmt.Errorf("invalid survey question")
-	}
-	id := strconv.Itoa(index)
-	question, options := h.surveyOptions(settings.Locale, index)
-	switch action {
-	case "preview":
-		return false, h.surveyPreview(ctx, target, settings, id, question, options)
-	case "send":
-		return h.sendSurveyQuestion(ctx, cb, settings, target, question, options, index == 5)
-	default:
-		return false, fmt.Errorf("invalid survey action")
-	}
-}
-
-func (h *UpdateHandler) surveyPreview(ctx context.Context, target replyTarget, settings chat.Settings, id, question string, options []string) error {
-	lines := []string{bold(escapeHTML(question))}
-	for _, option := range options {
-		lines = append(lines, "• "+escapeHTML(option))
-	}
-	rows := [][]InlineButton{
-		{button(h.Texts.Get("survey.send", settings.Locale), "settings:survey:send:"+id)},
-		{h.backButton(settings.Locale, "settings:survey")},
-	}
-	return h.respond(ctx, target, managedScreenContext(target, settings, strings.Join(lines, "\n")), &InlineKeyboard{InlineKeyboard: rows})
-}
-
-func (h *UpdateHandler) sendSurveyQuestion(ctx context.Context, cb *CallbackQuery, settings chat.Settings, target replyTarget, question string, options []string, multiple bool) (bool, error) {
-	topic := settings.DefaultTopicID
-	if target.chatID == settings.ChatID && target.topicID != nil {
-		topic = target.topicID
-	}
-	store, ok := h.Outbox.(settingsSurveyStore)
-	if !ok {
-		return false, fmt.Errorf("settings survey storage is unavailable")
-	}
-	result := surveyResult{ChatID: settings.ChatID.Value, Topic: topic, Question: question, Options: options, Multiple: multiple}
-	if err := publishSurvey(ctx, h.Client, store, h.Clock, result); err != nil {
-		return false, err
-	}
-	return true, h.toast(ctx, cb.ID, h.Texts.Get("survey.sent", settings.Locale))
-}
-
 func publishSurvey(ctx context.Context, client *Client, store settingsSurveyStore, clock common.Clock, result surveyResult) error {
 	options := make([]map[string]string, len(result.Options))
 	for i, label := range result.Options {
@@ -251,6 +206,11 @@ func publishSurvey(ctx context.Context, client *Client, store settingsSurveyStor
 	defer cancel()
 	return store.TrackSettingsSurvey(receiptCtx, message.Poll.ID, common.ChatID{Value: result.ChatID}, encoded)
 }
+func (h *UpdateHandler) surveyForGroup(s chat.Settings, n int) surveyResult {
+	question, labels := h.surveyOptions(s.Locale, n)
+	return surveyResult{ChatID: s.ChatID.Value, Topic: s.DefaultTopicID, Question: question, Options: labels, Multiple: n == 5}
+}
+
 func (h *UpdateHandler) surveyOptions(locale common.LocaleCode, index int) (string, []string) {
 	prefix := surveyQuestionPrefix + strconv.Itoa(index)
 	labels := make([]string, surveyOptionCounts[index-1])
