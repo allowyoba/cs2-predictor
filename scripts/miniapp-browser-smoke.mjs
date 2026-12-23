@@ -281,7 +281,11 @@ try {
     }
     if (routePath.endsWith('/year-election')) {
       const selected = url.searchParams.get('chat') === '-556';
-      return route.fulfill({ json: { stage: selected ? 'runoff' : 'winner', candidates: [],
+      const year = new Date().getFullYear();
+      const explicit = url.searchParams.get('year') === String(year);
+      return route.fulfill({ json: { year: explicit ? year : year - 1, stage: selected ? (explicit ? 'closing' : 'runoff') : 'winner',
+        candidates: [{user_id: 1, name: 'Same', score: 76}, {user_id: 2, name: 'Same', score: 68}],
+        counts: [1, 2], winner_id: 2,
         poll_url: selected ? 'https://t.me/c/1123456789/17/43' : 'https://t.me/c/1123456789/41',
         deadline: new Date(Date.now() + (selected ? 1800000 : -1000)).toISOString() } });
     }
@@ -665,10 +669,22 @@ try {
   const yearLink = page.locator('#yearElection a');
   await yearLink.waitFor();
   assert.equal(await yearLink.getAttribute('href'), 'https://t.me/c/1123456789/17/43');
+  const ballot = page.locator('#yearElection');
+  const currentYear = new Date().getFullYear();
+  assert.equal(await ballot.locator('select').last().inputValue(), String(currentYear - 1));
+  assert.deepEqual(await ballot.locator('.year-candidate b').allTextContents(), ['A · Same', 'B · Same']);
+  assert.doesNotMatch(await ballot.innerText(), /1 vote|2 votes|🏆/);
   await checkDeadline(yearLink, '/year-election');
+  await ballot.locator('select').last().selectOption(String(currentYear));
+  await ballot.getByText('Counting the results').waitFor();
+  assert.equal(await yearLink.innerText(), 'Open poll');
+  assert.doesNotMatch(await ballot.innerText(), /Voting until|1 vote|2 votes|🏆/);
   await chatScope.getByRole('button', { name: 'All chats' }).click();
   await page.locator('#yearElection select').first().selectOption('-555');
   await page.locator('#yearElection a[href$="/41"]').click();
+  assert.match(await ballot.locator('.year-winner').innerText(), /🏆 B · Same/);
+  assert.match(await ballot.locator('.year-winner').innerText(), /2 votes/);
+  assert.match(await ballot.locator('.year-candidate').innerText(), /1 vote$/);
   assert.equal(await page.evaluate(() => window.Telegram.WebApp.openedPolls.at(-1)), 'https://t.me/c/1123456789/41');
   await chatScope.getByRole('button', { name: 'Other Chat' }).click();
   await page.locator('#yearElection a[href$="/43"]').waitFor();

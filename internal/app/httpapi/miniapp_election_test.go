@@ -75,3 +75,53 @@ func TestElectionShowsCountsOnlyAfterConfirmedClosure(t *testing.T) {
 		t.Fatal("confirmed winner missing")
 	}
 }
+
+func TestYearPreparedIsNotClosing(t *testing.T) {
+	now := time.Now()
+	winner := int64(1)
+	b := election.Ballot{Round: 2, Deadline: now.Add(-time.Minute), Counts: []int{9, 0}, WinnerID: &winner}
+	assertState := func(stage string, deadline bool) {
+		t.Helper()
+		got := applyBallotView(electionViewDTO{}, b, now)
+		if got.Stage != stage || (got.Deadline != nil) != deadline || len(got.Counts) != 0 || got.WinnerID != nil {
+			t.Errorf("expected %s, got %s or leaked unverified data", stage, got.Stage)
+		}
+	}
+	assertState("prepared", false)
+	b.PollID = "runoff"
+	assertState("closing", false)
+	b.Deadline = now.Add(time.Hour)
+	assertState("runoff", true)
+	b.Finished = true
+	assertState("closing", false)
+}
+
+type januaryRunoff struct {
+	election.Store
+}
+
+func (januaryRunoff) Find(_ context.Context, id int64, year, round int) (*election.Ballot, error) {
+	if id != -100 || year != 2026 || round != 2 {
+		return nil, nil
+	}
+	return &election.Ballot{ChatID: id, Year: year, Round: round, PollID: "final", Deadline: time.Date(2027, 1, 6, 12, 0, 0, 0, time.UTC)}, nil
+}
+
+func TestJanuaryShowsPreviousYearElectionUnlessYearSelected(t *testing.T) {
+	deps := grantedDeps()
+	deps.Clock = common.FixedClock(time.Date(2027, 1, 5, 12, 0, 0, 0, time.UTC))
+	deps.Elections = januaryRunoff{}
+	deps.YearRanking = &annualStats{}
+	for _, tc := range []struct {
+		query string
+		year  int
+		stage string
+	}{{"", 2026, "runoff"}, {"?year=2027", 2027, "qualifying"}, {"?year=2026", 2026, "runoff"}} {
+		r := httptest.NewRequest(http.MethodGet, "/test"+tc.query, nil)
+		year, _ := electionYear(r.URL.Query().Get("year"), deps.Clock.Now().Year())
+		v, err := loadElectionView(r, deps, common.UserID{Value: 42}, common.ChatID{Value: -100}, "Sample", year)
+		if err != nil || v.Stage != tc.stage || v.Year != tc.year {
+			t.Errorf("stage %s, year %d, err %v", v.Stage, v.Year, err)
+		}
+	}
+}

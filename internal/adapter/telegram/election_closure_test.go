@@ -113,12 +113,13 @@ func TestOnlyAdminCanRecoverAnnualBallotInOriginalChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	group := Chat{ID: b.ChatID, Type: "supergroup"}
+	topic := int64(17)
 	msg := &Message{From: &User{ID: 99}, Chat: group, ReplyToMessage: &Message{Chat: group, MessageID: b.MessageID, Poll: &p}}
 	if err := h.recoverSurvey(t.Context(), msg, s); !errors.Is(err, chat.ErrAccessDenied) {
 		t.Fatalf("non-admin: %v", err)
 	}
 	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
-	for _, reply := range []*Message{{Chat: group, MessageID: b.MessageID + 1}, {Chat: Chat{ID: b.ChatID - 1}, MessageID: b.MessageID}} {
+	for _, reply := range []*Message{{Chat: group, MessageID: b.MessageID, MessageThreadID: &topic}, {Chat: group, MessageID: b.MessageID + 1}, {Chat: Chat{ID: b.ChatID - 1}, MessageID: b.MessageID}} {
 		if added, err := h.closeAnnualPoll(t.Context(), p, reply); added || err != nil {
 			t.Fatal("unrelated reply matched")
 		}

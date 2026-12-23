@@ -49,6 +49,13 @@ groups:
           severity: warning
         annotations:
           summary: Settings survey results missing after the closing deadline
+      - alert: PredictorAnnualElectionOverdue
+        expr: bot_database_state{state="annual_election_overdue"} > 0 and on(job, instance) bot_database_sampler_up == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Player of the Year ballot is missing a confirmed tally
       - alert: PredictorSurveySummaryOverdue
         expr: bot_database_state{state="survey_summary_overdue"} > 0 and on(job, instance) bot_database_sampler_up == 1
         for: 1m
