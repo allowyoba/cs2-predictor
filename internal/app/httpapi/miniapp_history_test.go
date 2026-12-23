@@ -146,7 +146,10 @@ func TestMiniappHistory_MergesTheSamePredictionMadeInSeveralChats(t *testing.T) 
 	now := time.Now()
 	same := historyBet(competition.GameCS2, "IEM Katowice", true, now)
 	same.MatchID = common.NewMatchID()
+	same.PointsMode = competition.PointsCurrent
+	same.Format = competition.SeriesFormat{Kind: competition.BestOf, Size: 3}
 	inAnotherChat := same
+	inAnotherChat.PointsMode = competition.PointsSeries
 	inAnotherChat.ChatTitle = "Второй чат"
 	other := same
 	other.MatchID = common.NewMatchID()
@@ -171,6 +174,9 @@ func TestMiniappHistory_MergesTheSamePredictionMadeInSeveralChats(t *testing.T) 
 	}
 	if body.Entries[0].Chats != 2 {
 		t.Fatalf("chats = %d, want the merged row to say it was two", body.Entries[0].Chats)
+	}
+	if body.Entries[0].Scoring != nil || !body.Entries[0].MixedScoring || body.Entries[1].Scoring == nil || body.Entries[1].Scoring.Mode != competition.PointsCurrent {
+		t.Fatal("history presented a single rule for different scales")
 	}
 	// The points from both chats belong to the person either way.
 	if body.Entries[0].Points != same.Points+inAnotherChat.Points {

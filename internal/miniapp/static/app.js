@@ -237,6 +237,28 @@
     return wrap;
   }
 
+  function addScoring(parent, entry, expanded = false) {
+    const rule = entry.scoring;
+    if (!rule?.awards?.length) {
+      if (entry.mixed_scoring) parent.append(el('p', 'field-hint', t('ui.scoring_mixed')));
+      return;
+    }
+    const distance = rule.mode === 'distance';
+    const title = distance ? t('ui.scoring_max', rule.series, rule.awards[0])
+      : t('ui.scoring_scale', rule.series, rule.awards.join(' / '));
+    const hint = distance ? 'ui.scoring_distance_hint'
+      : rule.awards.length === 4 ? 'ui.scoring_maps_hint'
+        : rule.awards.length === 3 ? 'ui.scoring_outcome_hint' : 'ui.scoring_exact_hint';
+    const body = el('p', 'field-hint', t(hint));
+    if (expanded) {
+      parent.append(el('p', 'scoring-scale', title), body);
+    } else {
+      const details = el('details', 'score-details scoring-scale');
+      details.append(el('summary', null, title), body);
+      parent.append(details);
+    }
+  }
+
   function scoreDetails(entry) {
     const details = el('details', 'score-details');
     details.append(el('summary', null, t('ui.score_details')));
@@ -244,6 +266,7 @@
     const awardReason = {EXACT_SCORE:'ui.score_reason_exact',OUTCOME:'ui.score_reason_correct',DISTANCE:'ui.score_reason_distance'}[entry.award_kind];
     const reasonKey = awardReason || {exact:'ui.score_reason_exact',correct:'ui.score_reason_correct',wrong:'ui.score_reason_wrong'}[resultOf(entry)];
     details.append(el('p', 'field-hint', t(reasonKey)));
+    addScoring(details, entry, true);
     if (entry.recalculated) details.append(el('p', 'field-hint', t('ui.score_recalculated')));
     if (entry.chats > 1) details.append(el('p', 'field-hint', t('ui.score_multiple', entry.chats)));
     return details;
@@ -1213,6 +1236,7 @@
     const main = el('div', 'match-main');
     const context = [entry.chat, gameLabel(entry.game), entry.series, entry.event].filter(Boolean).join(' · ');
     main.append(teamPair(entry), el('div', 'match-meta', context));
+    addScoring(main, entry);
     const actions = el('div', 'match-result');
     const date = new Date(entry.closes_at);
     const clock = date.toLocaleString(i18n.tag, { day: 'numeric', month: 'short',
@@ -1323,6 +1347,7 @@
     meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
       el('span', null, entry.live ? t('ui.live_now') : matchStartText(entry)));
     main.append(teams, meta);
+    addScoring(main, entry);
     showConsensus(main, entry);
     if (entry.model_prices) main.append(el('p', 'field-hint', t('ui.preview_model') + ' · ' + entry.model_prices));
     if (entry.market_prices) main.append(el('p', 'field-hint', t('ui.preview_provider') + ' · ' + entry.market_prices));

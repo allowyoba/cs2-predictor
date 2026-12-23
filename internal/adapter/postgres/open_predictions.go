@@ -44,17 +44,17 @@ func (r *ScoringRepository) OpenPredictions(ctx context.Context, user common.Use
  SELECT p.id,p.chat_id,c.title,
  CASE WHEN p.first_team_id=mt2.team_id THEN t2.name ELSE t1.name END AS first_name,
  CASE WHEN p.first_team_id=mt2.team_id THEN t1.name ELSE t2.name END AS second_name,
- p.closes_at,p.telegram_message_id,p.topic_id,e.game_id,e.name,m.series_kind,m.series_size
+ p.closes_at,p.telegram_message_id,p.topic_id,e.game_id,e.name,m.series_kind,m.series_size,p.points_mode
  `+pendingScope+` AND p.chat_id=ANY($4)
  ORDER BY p.closes_at,p.id LIMIT 12)
- SELECT x.chat_id,x.title,x.first_name,x.second_name,x.closes_at,x.telegram_message_id,x.topic_id,d.code,x.name,x.series_kind,x.series_size
+ SELECT x.chat_id,x.title,x.first_name,x.second_name,x.closes_at,x.telegram_message_id,x.topic_id,d.code,x.name,x.series_kind,x.series_size,x.points_mode
  FROM candidates x JOIN game d ON d.id=x.game_id ORDER BY x.closes_at,x.id`, user.Value, now, string(game), ids)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (scoring.OpenPrediction, error) {
 		var item scoring.OpenPrediction
-		err := row.Scan(&item.ChatID.Value, &item.ChatTitle, &item.First, &item.Second, &item.ClosesAt, &item.MessageID, &item.TopicID, &item.Game, &item.Event, &item.Format.Kind, &item.Format.Size)
+		err := row.Scan(&item.ChatID.Value, &item.ChatTitle, &item.First, &item.Second, &item.ClosesAt, &item.MessageID, &item.TopicID, &item.Game, &item.Event, &item.Format.Kind, &item.Format.Size, &item.PointsMode)
 		return item, err
 	})
 }
