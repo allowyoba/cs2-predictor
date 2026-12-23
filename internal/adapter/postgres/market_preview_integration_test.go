@@ -138,6 +138,11 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 		if (market == "" && rows[0].MarketPrices != "") || !strings.Contains(rows[0].MarketPrices, market) || !strings.Contains(rows[0].ModelPrices, model) {
 			t.Fatal("incorrect prices or ordering")
 		}
+		preview := rows[0].PollPrices
+		if len(preview.Rows) != 4 || preview.Rows[0].Score != "2:0" || preview.Rows[0].Model != strings.TrimPrefix(model, "2:0 ") ||
+			preview.Rows[0].Market != strings.TrimPrefix(market, "2:0 ") || (preview.Source != "") != (market != "") {
+			t.Fatal("comparison rows did not follow the displayed order and settings")
+		}
 	}
 	labels("2:0 2.50", "2:0 2.00")
 	toggle(common.ChatMarketOdds, false)

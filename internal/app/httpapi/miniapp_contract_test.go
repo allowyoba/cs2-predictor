@@ -103,9 +103,9 @@ func sampleHistory() historyDTO {
 func sampleActive() activeEntryDTO {
 	starts := time.Now()
 	return activeEntryDTO{Scoring: pollScoring(competition.PointsSeries, competition.SeriesFormat{Kind: competition.BestOf, Size: 3}),
-		Consensus:   &scoring.PollConsensus{Total: 3, SameScore: 2},
-		ModelPrices: "1:0 1.50", MarketPrices: "1:0 1.25",
-		AIState: &common.AIState{Status: "WAITING"}, Game: "CS2", Event: "IEM", Chat: "Прогнозы", First: "G2", Second: "NAVI",
+		Consensus:  &scoring.PollConsensus{Total: 3, SameScore: 2},
+		PollPrices: scoring.PollPrices{ModelPrices: "1:0 1.50", MarketPrices: "1:0 1.25", Source: "fixture", Rows: []scoring.PriceRow{{Score: "1:0", Model: "1.50", Market: "1.25"}}},
+		AIState:    &common.AIState{Status: "WAITING"}, Game: "CS2", Event: "IEM", Chat: "Прогнозы", First: "G2", Second: "NAVI",
 		Predicted: "2:0", StartsAt: &starts, ClosesAt: starts, Stream: "https://example.invalid", Live: true, PollURL: "https://t.me/c/123/42",
 	}
 }

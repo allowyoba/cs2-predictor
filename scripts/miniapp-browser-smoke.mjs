@@ -104,9 +104,13 @@ try {
         scoring: { mode: 'series', series: 'BO3', awards: [3, 1, 0] },
         series: 'BO3', chat: 'Test Chat', event: 'Open Cup', closes_at: new Date(Date.now() + 1800000).toISOString(),
         poll_url: 'https://t.me/c/1123456789/17/42' };
-      const unanswered = showOpenPolls ? [open, { ...open, poll_url: '', series: 'BO2', scoring: { mode: 'series', series: 'BO2', awards: [2, 0] } },
+      const price_rows = [['2:0', '2.50', '2.20'], ['2:1', '3.50', '3.10'], ['1:2', '4.50', '4.60'], ['0:2', '5.50', '5.60']]
+        .map(([score, model, market]) => ({ score, model, market }));
+      const prices = { price_rows, price_source: 'Demo <b>line</b> · 18.12 15:00 UTC', model_prices: '2:0 2.50 · 2:1 3.50 · 1:2 4.50 · 0:2 5.50',
+        market_prices: 'Demo <b>line</b> · 18.12 15:00 UTC · 2:0 2.20 · 2:1 3.10 · 1:2 4.60 · 0:2 5.60' };
+      const unanswered = showOpenPolls ? [{ ...open, ...prices }, { ...open, poll_url: '', series: 'BO2', scoring: { mode: 'series', series: 'BO2', awards: [2, 0] } },
         { ...open, closes_at: new Date(Date.now() - 2000).toISOString() }] : [];
-      const voting = showOpenPolls ? [{ ...open, scoring: undefined, voting_open: true, predicted: '2:1' }] : [];
+      const voting = showOpenPolls ? [{ ...open, model_prices: prices.model_prices, scoring: undefined, voting_open: true, predicted: '2:1' }] : [];
       return route.fulfill({ json: { count: 1 + voting.length, unanswered, entries: [...voting, {
         poll_url: 'https://t.me/c/1123456789/40', voting_open: false, closes_at: new Date(Date.now() - 1000).toISOString(),
         scoring: { mode: 'series', series: 'BO5', awards: [5, 3, 1, 0] },
@@ -362,6 +366,15 @@ try {
   await page.locator('#activeList').getByText('Against the majority · Beta (3/4)', { exact: false }).waitFor();
   assert.equal(await page.locator('#openPollList .unanswered-row').count(), 2);
   assert.equal(await page.locator('#openPollList .unanswered-row').first().getByRole('link').getAttribute('href'), 'https://t.me/c/1123456789/17/42');
+  const odds = page.locator('#openPollList .odds-preview');
+  assert.equal(await odds.count(), 1);
+  await odds.getByText('Match odds').click();
+  assert.deepEqual(await odds.locator('thead th').allTextContents(), ['Score','Model','Provider']);
+  assert.deepEqual(await odds.locator('tbody tr').first().locator('th,td').allTextContents(), ['2:0','2.50','2.20']);
+  assert.equal(await odds.getByRole('rowheader').count(), 4);
+  assert.ok(await odds.getByText('Demo <b>line</b>', { exact: false }).isVisible());
+  assert.equal(await odds.locator('b').count(), 0);
+  assert.equal(await page.locator('#activeList .odds-preview p').count(), 1);
   await page.locator('#openPollList').getByText('BO3 · Points 3 / 1 / 0').click();
   await page.locator('#openPollList').getByText('A wrong outcome earns 0.', { exact: false }).waitFor();
   await page.locator('#activeList').getByText('BO5 · Points 5 / 3 / 1 / 0').click();

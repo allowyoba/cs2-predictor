@@ -1245,12 +1245,47 @@
     return entry.voting_open && !entry.live && Date.parse(entry.closes_at) > Date.now();
   }
 
+  function addOddsPreview(parent, entry) {
+    const rows = entry.price_rows;
+    if (!rows?.length && !entry.model_prices && !entry.market_prices) return;
+    const details = el('details', 'score-details odds-preview');
+    details.append(el('summary', null, t('ui.preview_prices')));
+    if (rows?.length) {
+      const table = el('table', 'odds-table');
+      table.setAttribute('aria-label', t('ui.preview_prices'));
+      const columns = [['score', 'ui.preview_score'], ['model', 'ui.preview_model'], ['market', 'ui.preview_provider']]
+        .filter(([key]) => rows.every((item) => item[key]));
+      const header = table.createTHead().insertRow();
+      for (const [, label] of columns) {
+        const th = el('th', null, t(label));
+        th.scope = 'col';
+        header.append(th);
+      }
+      const body = table.createTBody();
+      for (const item of rows) {
+        const row = body.insertRow();
+        for (const [key] of columns) {
+          const cell = el(key === 'score' ? 'th' : 'td', null, item[key]);
+          if (key === 'score') cell.scope = 'row';
+          row.append(cell);
+        }
+      }
+      details.append(table);
+      if (entry.price_source) details.append(el('p', 'field-hint', entry.price_source));
+    } else {
+      if (entry.model_prices) details.append(el('p', 'field-hint', t('ui.preview_model') + ' · ' + entry.model_prices));
+      if (entry.market_prices) details.append(el('p', 'field-hint', t('ui.preview_provider') + ' · ' + entry.market_prices));
+    }
+    parent.append(details);
+  }
+
   function unansweredRow(entry) {
     const row = el('article', 'match-row unanswered-row');
     const main = el('div', 'match-main');
     const context = [entry.chat, gameLabel(entry.game), entry.series, entry.event].filter(Boolean).join(' · ');
     main.append(teamPair(entry), el('div', 'match-meta', context));
     addScoring(main, entry);
+    addOddsPreview(main, entry);
     const actions = el('div', 'match-result');
     const date = new Date(entry.closes_at);
     const clock = date.toLocaleString(i18n.tag, { day: 'numeric', month: 'short',
@@ -1363,8 +1398,7 @@
     main.append(teams, meta);
     addScoring(main, entry);
     showConsensus(main, entry);
-    if (entry.model_prices) main.append(el('p', 'field-hint', t('ui.preview_model') + ' · ' + entry.model_prices));
-    if (entry.market_prices) main.append(el('p', 'field-hint', t('ui.preview_provider') + ' · ' + entry.market_prices));
+    addOddsPreview(main, entry);
     if (entry.ai) main.append(aiForecastDetails(entry.ai));
     else if (entry.ai_state && entry.ai_state.status !== 'DISABLED') {
       const stateKeys = {SAVED:'ui.ai_saved',REQUESTED:'ui.ai_requested',FAILED:'ui.ai_failed',STALE:'ui.ai_stale',INTERRUPTED:'ui.ai_interrupted',INSUFFICIENT:'ui.ai_insufficient',WAITING:'ui.ai_waiting',UNAVAILABLE:'ui.ai_unavailable',QUOTA:'ui.ai_quota',PENDING:'ui.ai_pending'};

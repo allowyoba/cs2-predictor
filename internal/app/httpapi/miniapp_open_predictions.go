@@ -11,6 +11,7 @@ import (
 )
 
 type openPredictionDTO struct {
+	scoring.PollPrices
 	Scoring  *pollScoringDTO `json:"scoring,omitempty"`
 	Game     string          `json:"game"`
 	Event    string          `json:"event"`
@@ -67,8 +68,9 @@ func openEntries(polls []scoring.OpenPrediction, selected scope, groups []common
 			continue
 		}
 		entries = append(entries, openPredictionDTO{
-			Scoring: pollScoring(poll.PointsMode, poll.Format),
-			Game:    string(poll.Game), Event: poll.Event, Chat: poll.ChatTitle, Series: poll.Format.Label(), First: poll.First, Second: poll.Second,
+			Scoring:    pollScoring(poll.PointsMode, poll.Format),
+			PollPrices: poll.PollPrices,
+			Game:       string(poll.Game), Event: poll.Event, Chat: poll.ChatTitle, Series: poll.Format.Label(), First: poll.First, Second: poll.Second,
 			ClosesAt: poll.ClosesAt, PollURL: common.TelegramMessageURL(poll.ChatID.Value, &poll.MessageID, poll.TopicID),
 		})
 	}
