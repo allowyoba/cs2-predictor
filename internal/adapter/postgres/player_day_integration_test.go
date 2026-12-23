@@ -3,9 +3,14 @@
 package postgres_test
 
 import (
+	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/domain/competition"
@@ -154,6 +159,11 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 	if len(d.Open) != 0 || len(d.Waiting) != 1 || d.Waiting[0].PointsMode != competition.PointsSeries || d.Waiting[0].Format.Size != 3 || len(d.Results) != 0 || d.Waiting[0].Consensus != nil {
 		t.Fatal("accepted vote should wait privately")
 	}
+	run("UPDATE esport_match SET scheduled_at=NULL WHERE id=(SELECT match_id FROM match_poll WHERE id=$1)", poll.Value)
+	if waiting := read(user).Waiting; len(waiting) != 1 || waiting[0].PollClosed || waiting[0].VotingOpen || waiting[0].PollMessageID != nil || waiting[0].ScheduledAt != nil || waiting[0].Consensus != nil {
+		t.Fatal("missing or stale pending prediction at unknown start")
+	}
+	run("UPDATE esport_match SET scheduled_at=$1 WHERE id=(SELECT match_id FROM match_poll WHERE id=$2)", deadline, poll.Value)
 	run("UPDATE match_poll SET status='CLOSED' WHERE id=$1", poll.Value)
 	if waiting := read(user).Waiting; len(waiting) != 1 || waiting[0].Consensus == nil || !waiting[0].Consensus.Agreed {
 		t.Fatal("closed vote missing")
@@ -289,6 +299,14 @@ func TestPollLinksUsePublishedOrderAndRejectStaleSchedules(t *testing.T) {
 	}
 	run("UPDATE match_poll SET closes_at=$1 WHERE id=$2", deadline.Add(time.Hour), poll.Value)
 	check("updated date", true)
+	run("UPDATE tournament_event SET status='FINISHED' WHERE id=$1", event.Value)
+	check("finished tournament", false)
+	active, err = repo.ActivePredictions(ctx, common.UserID{Value: 102}, 5)
+	if err != nil || len(active) != 1 || active[0].VotingOpen || active[0].PollClosed {
+		t.Error("finished event must preserve the pick without offering a vote")
+	}
+	run("UPDATE tournament_event SET status='RUNNING' WHERE id=$1", event.Value)
+	check("event resumed", true)
 	run("UPDATE esport_match SET actual_started_at=$1 WHERE id=(SELECT match_id FROM match_poll WHERE id=$2)", now, poll.Value)
 	check("early start", false)
 	run("UPDATE esport_match SET actual_started_at=NULL WHERE id=(SELECT match_id FROM match_poll WHERE id=$1)", poll.Value)
@@ -298,5 +316,106 @@ func TestPollLinksUsePublishedOrderAndRejectStaleSchedules(t *testing.T) {
 	active, err = repo.ActivePredictions(ctx, common.UserID{Value: 102}, 5)
 	if err != nil || len(active) != 1 || active[0].VotingOpen || !active[0].PollClosed {
 		t.Error("confirmed poll closure missing from active predictions")
+	}
+}
+
+type betweenPredictionReads struct {
+	once   sync.Once
+	change func()
+}
+type predictionReadKey struct{}
+
+func (p *betweenPredictionReads) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(strings.TrimSpace(data.SQL), "SELECT") {
+		return context.WithValue(ctx, predictionReadKey{}, true)
+	}
+	return ctx
+}
+func (p *betweenPredictionReads) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if ctx.Value(predictionReadKey{}) == true && data.Err == nil {
+		p.once.Do(p.change)
+	}
+}
+
+func TestPredictionSnapshotKeepsVotesInOneSection(t *testing.T) {
+	for _, surface := range []string{"app", "private"} {
+		t.Run(surface, func(t *testing.T) {
+			pool, ctx, poll := pendingPollFixture(t)
+			now := time.Now().UTC().Truncate(time.Second)
+			deadline := now.Add(time.Hour)
+			group, user := common.ChatID{Value: -883}, common.UserID{Value: 101}
+			if err := pg.NewChatRepository(pool).SetEnabledGames(ctx, group, []competition.GameCode{competition.GameCS2}); err != nil {
+				t.Fatal(err)
+			}
+			run := func(sql string, args ...any) {
+				t.Helper()
+				if _, err := pool.Exec(ctx, sql, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run("UPDATE esport_match SET status='FINISHED' WHERE external_id='prior-reminder-match'")
+			run(`WITH scheduled AS (UPDATE esport_match SET scheduled_at=$2
+			 WHERE id=(SELECT match_id FROM match_poll WHERE id=$1) RETURNING event_id)
+			 INSERT INTO event_subscription(chat_id,event_id,subscribed_at,active) SELECT -883,event_id,now(),true FROM scheduled`, poll.Value, deadline)
+			run("UPDATE match_poll SET closes_at=$2,telegram_message_id=42,topic_id=17 WHERE id=$1", poll.Value, deadline)
+			repo := pg.NewScoringRepository(pool)
+			groups, err := repo.PredictionChats(ctx, user, competition.GameCS2, nil, now)
+			if err != nil || len(groups) != 1 || groups[0] != group {
+				t.Fatal("missing initial poll")
+			}
+			for _, ids := range [][]common.ChatID{nil, {}, {{Value: -885}}} {
+				active, open, err := repo.PredictionsForChats(ctx, user, "", ids, now)
+				if err != nil || len(active)+len(open) != 0 {
+					t.Fatal("read unauthorized group")
+				}
+			}
+			if all, err := repo.PredictionChats(ctx, user, competition.GameDota2, nil, now); err != nil || len(all) != 0 {
+				t.Fatal("foreign game")
+			}
+			changed := false
+			cfg := pool.Config()
+			cfg.ConnConfig.Tracer = &betweenPredictionReads{change: func() {
+				run("INSERT INTO prediction_vote(poll_id,user_id,option_index,voted_at) VALUES($1,$2,0,now())", poll.Value, user.Value)
+				changed = true
+			}}
+			traced, err := pgxpool.NewWithConfig(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer traced.Close()
+			reader := pg.NewScoringRepository(traced)
+			if surface == "app" {
+				active, open, err := reader.PredictionsForChats(ctx, user, competition.GameCS2, groups, now)
+				if err != nil || len(active) != 0 || len(open) != 1 || open[0].MessageID != 42 {
+					t.Fatal("inconsistent app sections")
+				}
+			} else {
+				day, err := reader.PlayerDay(ctx, user, group, now, time.UTC, 0)
+				if err != nil || len(day.Waiting) != 0 || len(day.Open) != 1 || day.Open[0].MessageID != 42 {
+					t.Fatal("inconsistent private sections")
+				}
+			}
+			if !changed {
+				t.Fatal("vote was not inserted during the read")
+			}
+			groups, err = repo.PredictionChats(ctx, user, competition.GameCS2, &group, now)
+			if err != nil || len(groups) != 1 || groups[0] != group {
+				t.Fatal("missing active vote")
+			}
+			active, open, err := repo.PredictionsForChats(ctx, user, competition.GameCS2, groups, now)
+			if err != nil || len(active) != 1 || !active[0].VotingOpen || active[0].PollID != poll || len(open) != 0 {
+				t.Fatal("vote lost on refresh")
+			}
+			run("UPDATE esport_match SET scheduled_at=NULL WHERE id=(SELECT match_id FROM match_poll WHERE id=$1)", poll.Value)
+			active, open, err = repo.PredictionsForChats(ctx, user, "", groups, now)
+			if err != nil || len(active) != 1 || active[0].VotingOpen || active[0].PollClosed || active[0].PollMessageID != nil || len(open) != 0 {
+				t.Fatal("undated match lost the pick or kept a stale link")
+			}
+			run("UPDATE event_subscription SET active=false WHERE chat_id=$1", group.Value)
+			active, open, err = repo.PredictionsForChats(ctx, user, "", groups, now)
+			if err != nil || len(active)+len(open) != 0 {
+				t.Fatal("unsubscribe not applied")
+			}
+		})
 	}
 }

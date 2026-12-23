@@ -90,3 +90,15 @@ func runTransaction(ctx context.Context, tx pgx.Tx, fn func(context.Context) err
 	committed = err == nil
 	return err
 }
+
+// A vote or settlement may arrive between the sections of a single screen.
+func readSnapshot(ctx context.Context, pool *pgxpool.Pool, fn func(context.Context) error) error {
+	if InTransaction(ctx) {
+		return fn(ctx)
+	}
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return err
+	}
+	return runTransaction(ctx, tx, fn)
+}

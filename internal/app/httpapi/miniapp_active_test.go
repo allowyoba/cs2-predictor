@@ -23,8 +23,15 @@ type stubActive struct {
 	standings []scoring.UserChatStanding
 }
 
-func (s *stubActive) ActivePredictions(context.Context, common.UserID, int) ([]scoring.ActivePrediction, error) {
-	return s.active, nil
+func (s *stubActive) PredictionChats(context.Context, common.UserID, competition.GameCode, *common.ChatID, time.Time) ([]common.ChatID, error) {
+	var ids []common.ChatID
+	for _, row := range s.active {
+		ids = append(ids, row.ChatID)
+	}
+	return ids, nil
+}
+func (s *stubActive) PredictionsForChats(context.Context, common.UserID, competition.GameCode, []common.ChatID, time.Time) ([]scoring.ActivePrediction, []scoring.OpenPrediction, error) {
+	return s.active, nil, nil
 }
 func (s *stubActive) UserMedals(context.Context, common.UserID) ([]scoring.EventMedal, error) {
 	return s.medals, nil
@@ -43,7 +50,7 @@ func TestMiniappActive_ShowsWhatIsStillRunningWithItsBroadcast(t *testing.T) {
 			ChatID: common.ChatID{Value: -1001234567890}, PollMessageID: &message, PollTopicID: &topic,
 			ChatTitle: "Прогнозы", Game: competition.GameCS2, EventName: "IEM",
 			PointsMode: competition.PointsSeries, Format: competition.SeriesFormat{Kind: competition.BestOf, Size: 3},
-			ScheduledAt: &soon, ClosesAt: soon, FirstTeamName: "G2", SecondTeamName: "NAVI",
+			ScheduledAt: &soon, ClosesAt: soon, VotingOpen: true, FirstTeamName: "G2", SecondTeamName: "NAVI",
 			PredictedScore: competition.MatchScore{First: 2, Second: 0},
 			StreamURL:      "https://twitch.tv/esl_csgo",
 		},
@@ -150,11 +157,11 @@ func TestActiveForecastsOnlyForConfirmedClosedPolls(t *testing.T) {
 	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &body) != nil || len(body.Entries) != 3 {
 		t.Fatal("missing active entries")
 	}
-	if rows.requested != 1 || body.Entries[2].AI == nil || body.Entries[2].Consensus == nil {
+	if rows.requested != 1 || !body.Entries[2].PollClosed || body.Entries[2].AI == nil || body.Entries[2].Consensus == nil {
 		t.Fatal("only a confirmed closed poll should load its forecast")
 	}
 	for _, e := range body.Entries[:2] {
-		if e.AI != nil || e.Consensus != nil {
+		if e.PollClosed || e.AI != nil || e.Consensus != nil {
 			t.Fatal("unconfirmed voting result exposed")
 		}
 	}
@@ -215,5 +222,97 @@ func TestMiniappActiveAndChats_RequireASignedLaunchAndAccess(t *testing.T) {
 		if recorder.Code != http.StatusForbidden {
 			t.Fatalf("%s: status = %d, want 403", name, recorder.Code)
 		}
+	}
+}
+
+type changingMembership struct {
+	testScheduleMembership
+	onCheck func()
+}
+
+func (m *changingMembership) IsMember(context.Context, common.ChatID, common.UserID) (bool, error) {
+	m.calls++
+	m.onCheck()
+	return m.allowed, nil
+}
+
+func TestActiveRechecksVoteDuringMembershipLookup(t *testing.T) {
+	now := time.Now().UTC()
+	user := common.UserID{Value: 7}
+	group := common.ChatID{Value: -1000000000883}
+	deadline := now.Add(time.Hour)
+	msg := int64(42)
+	old := scoring.ActivePrediction{ChatID: group, PollID: common.NewPollID(), VotingOpen: true, ScheduledAt: &deadline, ClosesAt: deadline, PollMessageID: &msg}
+	reader := &stubActive{active: []scoring.ActivePrediction{old}}
+	auth := &changingMembership{testScheduleMembership: testScheduleMembership{allowed: true}, onCheck: func() { reader.active = nil }}
+	rows, _, err := activeView(t.Context(), reader, user, scope{}, auth, common.FixedClock(now))
+	if err != nil || auth.calls != 1 || len(rows) != 0 {
+		t.Fatal("withdrawn vote returned after membership check")
+	}
+	reader.active = []scoring.ActivePrediction{old}
+	auth.onCheck = func() {
+		moved := old
+		moved.ScheduledAt, moved.PollMessageID, moved.VotingOpen = nil, nil, false
+		reader.active = []scoring.ActivePrediction{moved}
+	}
+	rows, _, err = activeView(t.Context(), reader, user, scope{}, auth, common.FixedClock(now))
+	if err != nil || auth.calls != 2 || len(rows) != 1 || rows[0].ScheduledAt != nil || rows[0].PollMessageID != nil || rows[0].VotingOpen {
+		t.Fatal("obsolete poll actions returned after schedule change")
+	}
+}
+
+func TestActiveOmitsObsoleteDeadlineWhileRescheduling(t *testing.T) {
+	now := time.Now()
+	previous := now.Add(time.Hour).Truncate(time.Second)
+	moved := previous.Add(time.Hour)
+	user := common.ChatID{Value: 7}
+	entries := &stubActive{active: []scoring.ActivePrediction{{ChatID: user, ScheduledAt: nil, ClosesAt: previous}, {ChatID: user, ScheduledAt: &moved, ClosesAt: previous}}}
+	handler := activeHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), entries, nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, miniAppRequest(t, "/api/miniapp/v1/me/active", signInitData(t, `{"id":7,"first_name":"Root"}`, now)))
+	var body struct {
+		Entries []map[string]any `json:"entries"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Entries) != 2 {
+		t.Fatal("active list failed")
+	}
+	for _, row := range body.Entries {
+		if row["closes_at"] != nil || row["voting_open"] != false || row["poll_url"] != nil {
+			t.Fatal("obsolete deadline or vote action on a rescheduled match")
+		}
+	}
+}
+
+func TestActiveEntryRequiresCurrentDeadlineOrConfirmedClosure(t *testing.T) {
+	now := time.Now().UTC()
+	start := now.Add(time.Hour)
+	msg := int64(42)
+	row := scoring.ActivePrediction{
+		ChatID: common.ChatID{Value: -1000000000883}, PollMessageID: &msg,
+		ScheduledAt: &start, ClosesAt: start, VotingOpen: true,
+		PollPrices: scoring.PollPrices{ModelPrices: "estimate"}, Consensus: &scoring.PollConsensus{},
+	}
+	ai := &common.AIForecast{}
+	if e := activeEntry(row, now, nil, ai); !e.VotingOpen || e.PollURL == "" || e.ModelPrices == "" || e.Consensus != nil || e.AI != nil {
+		t.Fatal("open poll lost its action or revealed the result")
+	}
+	if e := activeEntry(row, start, nil, ai); e.VotingOpen || e.PollClosed || e.PollURL != "" || e.Consensus != nil || e.AI != nil {
+		t.Fatal("deadline alone must not confirm closure")
+	}
+	row.Live = true
+	if e := activeEntry(row, now, nil, ai); e.VotingOpen || e.PollURL != "" {
+		t.Fatal("live match offered a vote")
+	}
+	row.Live, row.ScheduledAt = false, nil
+	if e := activeEntry(row, now, nil, ai); e.VotingOpen || e.PollURL != "" || e.ModelPrices != "" || !e.ClosesAt.IsZero() {
+		t.Fatal("obsolete poll details survived a missing start time")
+	}
+	row.PollClosed = true
+	if e := activeEntry(row, now, nil, ai); e.VotingOpen || e.PollClosed || e.PollURL != "" || e.Consensus != nil || e.AI != nil {
+		t.Fatal("contradictory status must fail closed")
+	}
+	row.VotingOpen = false
+	if e := activeEntry(row, now, nil, ai); e.VotingOpen || !e.PollClosed || e.PollURL == "" || e.AI == nil || e.Consensus == nil || e.ModelPrices != "" {
+		t.Fatal("confirmed result lost its read-only view")
 	}
 }

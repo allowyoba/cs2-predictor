@@ -17,10 +17,10 @@ type pendingReader struct {
 	reads int
 }
 
-func (p *pendingReader) OpenPredictionGroups(context.Context, common.UserID, competition.GameCode, *common.ChatID, time.Time) ([]common.ChatID, error) {
+func (p *pendingReader) PredictionChats(context.Context, common.UserID, competition.GameCode, *common.ChatID, time.Time) ([]common.ChatID, error) {
 	return []common.ChatID{p.group}, nil
 }
-func (p *pendingReader) OpenPredictions(_ context.Context, _ common.UserID, _ competition.GameCode, groups []common.ChatID, now time.Time) ([]scoring.OpenPrediction, error) {
+func (p *pendingReader) PredictionsForChats(_ context.Context, _ common.UserID, _ competition.GameCode, groups []common.ChatID, now time.Time) ([]scoring.ActivePrediction, []scoring.OpenPrediction, error) {
 	p.reads++
 	topic := int64(17)
 	open := scoring.OpenPrediction{PollPrices: scoring.PollPrices{MarketPrices: "provider", ModelPrices: "model", Source: "example", Rows: []scoring.PriceRow{{Score: "2:0", Model: "1.50", Market: "1.25"}}}, PointsMode: competition.PointsSeries, PendingPoll: scoring.PendingPoll{ChatID: groups[0], ClosesAt: p.until, MessageID: 42, TopicID: &topic}, Game: competition.GameCS2, Format: competition.SeriesFormat{Kind: competition.FixedMaps, Size: 2}}
@@ -28,7 +28,7 @@ func (p *pendingReader) OpenPredictions(_ context.Context, _ common.UserID, _ co
 	other.ChatID = common.ChatID{Value: -111}
 	wrong.Game = competition.GameDota2
 	closed.ClosesAt = now
-	return []scoring.OpenPrediction{open, other, wrong, closed}, nil
+	return p.active, []scoring.OpenPrediction{open, other, wrong, closed}, nil
 }
 func TestOpenPredictionsRequireLiveScopeAndDeadline(t *testing.T) {
 	id := common.ChatID{Value: -1000000000883}
@@ -55,5 +55,22 @@ func TestOpenPredictionsRequireLiveScopeAndDeadline(t *testing.T) {
 		} else if len(rows)+len(pending) != 0 {
 			t.Fatal("departed group exposed")
 		}
+	}
+}
+
+func TestOpenPredictionsKeepEarliestEightGroupsAfterMembershipCheck(t *testing.T) {
+	now := time.Now().UTC()
+	var groups []common.ChatID
+	var polls []scoring.OpenPrediction
+	for i := 1; i <= 9; i++ {
+		id := common.ChatID{Value: -int64(i)}
+		groups = append(groups, id)
+		polls = append(polls, scoring.OpenPrediction{PendingPoll: scoring.PendingPoll{ChatID: id, ClosesAt: now.Add(time.Duration(i) * time.Minute)}})
+	}
+	last := polls[0]
+	last.ClosesAt = now.Add(time.Hour)
+	entries := openEntries(append(polls, last), scope{}, groups, now)
+	if len(entries) != 9 || !entries[7].ClosesAt.Equal(polls[7].ClosesAt) || !entries[8].ClosesAt.Equal(last.ClosesAt) {
+		t.Fatal("group limit dropped a later poll from an included group")
 	}
 }

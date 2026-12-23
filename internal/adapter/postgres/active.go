@@ -23,28 +23,7 @@ func (r *ScoringRepository) ActivePredictions(ctx context.Context, userID common
 	return r.ScopedActivePredictions(ctx, userID, "", nil, limit)
 }
 
-func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID common.UserID, game competition.GameCode, chatID *common.ChatID, limit int) ([]scoring.ActivePrediction, error) {
-	if limit <= 0 {
-		return nil, nil
-	}
-	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT p.id,c.id, c.title, COALESCE(c.stream_language, ''), c.locale,
-		       g.code, e.name,
-		       m.scheduled_at, p.closes_at,
-	       CASE WHEN p.status='CLOSED' OR p.closes_at=m.scheduled_at THEN p.telegram_message_id END,
-	       CASE WHEN p.status='CLOSED' OR p.closes_at=m.scheduled_at THEN p.topic_id END, m.status, p.status='CLOSED',
-	       (p.status='OPEN' AND p.closes_at=m.scheduled_at AND p.closes_at>now() AND m.status IN ('NOT_STARTED','POSTPONED')
-	        AND (m.actual_started_at IS NULL OR m.actual_started_at > now())),
-		       COALESCE(team1.name, ''), COALESCE(team2.name, ''),
-		       CASE WHEN p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id THEN po.second_score ELSE po.first_score END,
- CASE WHEN p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id THEN po.first_score ELSE po.second_score END,
-		       (SELECT jsonb_agg(jsonb_build_object('url', ms.url, 'language', ms.language,
-		                                            'main', ms.main, 'official', ms.official)
-		                         ORDER BY ms.official DESC, ms.main DESC, ms.url)
-		          FROM match_stream ms WHERE ms.match_id = m.id),
-               m.series_kind,m.series_size,p.points_mode,COALESCE(p.first_team_id=t2.team_id,false),
-               `+previewFields+`,
-               `+voteTotals+`
+const activePredictionFrom = `
 		  FROM prediction_vote v
 		  JOIN match_poll p ON p.id = v.poll_id
 		  JOIN telegram_chat c ON c.id = p.chat_id AND c.active
@@ -54,29 +33,60 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		  JOIN game g ON g.id = e.game_id
 		  LEFT JOIN match_team t1 ON t1.match_id = m.id AND t1.position = 1
 		  LEFT JOIN match_team t2 ON t2.match_id = m.id AND t2.position = 2
-		  LEFT JOIN team team1 ON team1.id = t1.team_id
-		  LEFT JOIN team team2 ON team2.id = t2.team_id
-          `+previewJoins+`
-          `+voteTally+`
+`
+
+const activePredictionScope = `
 		 WHERE v.user_id = $1
-		   AND p.status <> 'CANCELLED' AND `+pollTeamsMatch+`
+		   AND p.status <> 'CANCELLED' AND ` + pollTeamsMatch + `
 		   AND ($3::text = '' OR g.code = $3)
-		   AND ($4::bigint IS NULL OR p.chat_id = $4)
 		   AND (m.status IN ('NOT_STARTED', 'RUNNING')
 		        OR (m.status='POSTPONED' AND m.scheduled_at > now() AND m.actual_started_at IS NULL))
-		   AND (
-		     EXISTS (SELECT 1 FROM event_subscription es
-		             WHERE es.chat_id=p.chat_id AND es.event_id=m.event_id AND es.active)
-		     OR EXISTS (
-		       SELECT 1 FROM target_follow_match fm
-		       JOIN target_subscription ts ON ts.id=fm.subscription_id
-		       WHERE fm.match_id=m.id AND ts.chat_id=p.chat_id AND `+currentRecordedFollow+`
-		     )
-		   )
+		  ` + visiblePollSubscription + `
 		   AND EXISTS (SELECT 1 FROM chat_enabled_game ceg
 		                WHERE ceg.chat_id = p.chat_id AND ceg.game_id = e.game_id)
-		 ORDER BY m.scheduled_at ASC NULLS LAST, p.id
-		 LIMIT $2`, userID.Value, limit, string(game), chatValue(chatID))
+`
+
+const activePredictionOrder = ` ORDER BY m.scheduled_at ASC NULLS LAST, p.id `
+
+func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID common.UserID, game competition.GameCode, chatID *common.ChatID, limit int) ([]scoring.ActivePrediction, error) {
+	var groups []int64
+	if chatID != nil {
+		groups = []int64{chatID.Value}
+	}
+	return r.activePredictions(ctx, userID, game, groups, limit)
+}
+
+func (r *ScoringRepository) activePredictions(ctx context.Context, userID common.UserID, game competition.GameCode, groups []int64, limit int) ([]scoring.ActivePrediction, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		SELECT p.id,c.id, c.title, COALESCE(c.stream_language, ''), c.locale,
+		       g.code, e.name,
+		       m.scheduled_at, p.closes_at,
+		       CASE WHEN p.status='CLOSED' OR p.closes_at=m.scheduled_at THEN p.telegram_message_id END,
+		       CASE WHEN p.status='CLOSED' OR p.closes_at=m.scheduled_at THEN p.topic_id END, m.status, p.status='CLOSED',
+		       (p.status='OPEN' AND p.closes_at=m.scheduled_at AND p.closes_at>now()
+		        AND e.status IN ('UPCOMING','RUNNING') AND m.status IN ('NOT_STARTED','POSTPONED')
+		        AND (m.actual_started_at IS NULL OR m.actual_started_at > now())) IS TRUE,
+		       COALESCE(team1.name, ''), COALESCE(team2.name, ''),
+		       CASE WHEN p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id THEN po.second_score ELSE po.first_score END,
+		       CASE WHEN p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id THEN po.first_score ELSE po.second_score END,
+		       (SELECT jsonb_agg(jsonb_build_object('url', ms.url, 'language', ms.language,
+		                                            'main', ms.main, 'official', ms.official)
+		                         ORDER BY ms.official DESC, ms.main DESC, ms.url)
+		          FROM match_stream ms WHERE ms.match_id = m.id),
+		       m.series_kind,m.series_size,p.points_mode,COALESCE(p.first_team_id=t2.team_id,false),
+		       `+previewFields+`,
+		       `+voteTotals+`
+		  `+activePredictionFrom+`
+		  LEFT JOIN team team1 ON team1.id = t1.team_id
+		  LEFT JOIN team team2 ON team2.id = t2.team_id
+		  `+previewJoins+`
+		  `+voteTally+`
+		  `+activePredictionScope+`
+		   AND ($4::bigint[] IS NULL OR p.chat_id=ANY($4))
+		  `+activePredictionOrder+` LIMIT $2`, userID.Value, limit, string(game), groups)
 	if err != nil {
 		return nil, err
 	}
