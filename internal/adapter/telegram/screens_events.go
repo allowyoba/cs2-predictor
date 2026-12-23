@@ -16,6 +16,7 @@ import (
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
+	"cs2predictor/internal/platform/matchcard"
 	"cs2predictor/internal/platform/widget"
 )
 
@@ -626,6 +627,9 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, back)})
 	kb := InlineKeyboard{InlineKeyboard: rows}
 	ctx = withWidget(ctx, h.Widgets, settings.ChatID, upcomingWidgetView(upcoming, settings, title))
+	if h.Cards != nil && len(upcoming) != 0 {
+		ctx = withCard(ctx, h.Cards, settings.ChatID, upcomingCard(upcoming, settings, title))
+	}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }
 
@@ -666,6 +670,15 @@ func (h *UpdateHandler) attachUpcomingPolls(ctx context.Context, chatID common.C
 	return nil
 }
 
+// A confirmed early start overrides the provider's scheduled time on every surface.
+func upcomingKickoff(m competition.Match, now time.Time, loc *time.Location) (competition.Match, time.Time) {
+	if (m.Status == competition.MatchNotStarted || m.Status == competition.MatchRunning) && m.ActualStartedAt != nil && !now.Before(*m.ActualStartedAt) {
+		m.Status = competition.MatchRunning
+		return m, m.ActualStartedAt.In(loc)
+	}
+	return m, m.ScheduledAt.In(loc)
+}
+
 // nearestUpcoming picks the soonest listable matches, in chronological order.
 // mixedGames says the list isn't already narrowed to one game.
 func (h *UpdateHandler) nearestUpcoming(settings chat.Settings, matches []competition.Match, events []competition.Event,
@@ -681,6 +694,7 @@ func (h *UpdateHandler) nearestUpcoming(settings chat.Settings, matches []compet
 	// disambiguate and doesn't need the extra word.
 	multiGame := mixedGames && len(distinctGames(events)) > 1
 
+	now := h.Clock.Now()
 	upcoming := make([]upcomingMatch, 0, len(matches))
 	for _, m := range matches {
 		if m.ScheduledAt == nil {
@@ -699,9 +713,10 @@ func (h *UpdateHandler) nearestUpcoming(settings chat.Settings, matches []compet
 				eventName += " · " + h.Texts.Get(gameShortLabelKey(event.Game), settings.Locale)
 			}
 		}
+		m, when := upcomingKickoff(m, now, loc)
 		upcoming = append(upcoming, upcomingMatch{
 			eventName: eventName,
-			when:      m.ScheduledAt.In(loc), match: m,
+			when:      when, match: m,
 			// HLTV's countries cover Counter-Strike only; elsewhere the
 			// provider's answer is the only one there is.
 			preferHLTVFlags: settings.PreferHLTVFlags && gameOf(byEvent, m.EventID) == competition.GameCS2,
@@ -910,16 +925,34 @@ func formatTeamCompact(team *competition.Team) string {
 	return team.Name
 }
 
+func upcomingCard(items []upcomingMatch, settings chat.Settings, title string) matchcard.Scene {
+	english := settings.Locale.Language() == "en"
+	zone := chatZone(settings)
+	header := zone.String()
+	if len(items) > scheduleLimit {
+		header += fmt.Sprintf(ternary(english, " · First %d of %d", " · Первые %d из %d"), scheduleLimit, len(items))
+	}
+	s := matchcard.Scene{Kind: "schedule", Header: header, Footer: stripHTML(title), English: english}
+	for _, item := range items[:min(len(items), scheduleLimit)] {
+		m := item.match
+		at := item.when
+		row := matchcard.ScoreRow{First: formatTeamCompact(m.FirstTeam), Second: formatTeamCompact(m.SecondTeam), Date: at.Format("02.01"), Score: at.Format("15:04")}
+		switch {
+		case m.Status == competition.MatchRunning:
+			row.Score = ternary(english, "Live", "Идёт")
+		case m.Status == competition.MatchPostponed && !item.votingOpen:
+			row.Date = ternary(english, "Postponed", "Перенос")
+			row.Score = "—"
+		}
+		s.Scores = append(s.Scores, row)
+	}
+	return s
+}
+
 func upcomingWidgetView(upcoming []upcomingMatch, settings chat.Settings, title string) widget.View {
 	rowsForWidget := []widget.Row{}
 	for _, item := range upcoming {
-		first, second := "TBD", "TBD"
-		if item.match.FirstTeam != nil {
-			first = item.match.FirstTeam.Name
-		}
-		if item.match.SecondTeam != nil {
-			second = item.match.SecondTeam.Name
-		}
+		first, second := formatTeamCompact(item.match.FirstTeam), formatTeamCompact(item.match.SecondTeam)
 		note := item.when.Format("02.01 15:04") + " · " + item.match.Format.Label()
 		if item.match.Status == competition.MatchRunning || item.match.Status == competition.MatchPostponed {
 			note = matchStatusIcon(item.match.Status) + " " + note

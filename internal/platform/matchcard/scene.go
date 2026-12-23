@@ -31,6 +31,7 @@ var green = color.RGBA{R: 112, G: 219, B: 173, A: 255}
 var gold = color.RGBA{R: 233, G: 193, B: 113, A: 255}
 
 type Entry struct {
+	Votes       int `json:",omitempty"`
 	Name        string
 	Rank        int
 	Previous    *int
@@ -210,7 +211,7 @@ func paintScene(s Scene) (*image.RGBA, *image.Alpha, error) {
 		err = paintScores(p, mask, s)
 	case "milestone", "record":
 		err = paintMilestone(p, mask, s)
-	case "finalists":
+	case "finalists", "ballot":
 		err = paintFinalists(p, mask, s)
 	case "award":
 		err = paintAward(p, mask, s)

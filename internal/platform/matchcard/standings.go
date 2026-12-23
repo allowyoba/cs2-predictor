@@ -101,7 +101,7 @@ func paintScores(p painter, mask *image.Alpha, s Scene) error {
 			return err
 		}
 		if s.Kind == "schedule" {
-			if err := p.ink(r.Date, 500, y-9, 186, 26, muted); err != nil {
+			if err := p.ink(r.Date, 500, y-9, 186, 32, muted); err != nil {
 				return err
 			}
 			if err := p.ink(r.Score, 500, y+29, 186, 40, gold); err != nil {
