@@ -95,15 +95,13 @@ func silentPayload(ctx context.Context, method string, payload any) any {
 
 // --- the screen ---
 
-// quietPresets are the windows offered on the screen. Presets rather than
-// two free-form time pickers: a chat setting nobody can mis-enter beats a
-// flexible one behind four taps, and every window here is the same answer
-// to the same question — "not overnight".
+// Append presets only. Existing Telegram buttons store their index.
 var quietPresets = []struct{ from, to int }{
 	{22 * 60, 8 * 60},
 	{23 * 60, 8 * 60},
 	{0, 9 * 60},
 	{1 * 60, 7 * 60},
+	{0, 7 * 60},
 }
 
 func cbQuietPreset(index int) string { return "settings:quiet:" + strconv.Itoa(index) }
@@ -133,7 +131,7 @@ func (h *UpdateHandler) quietHoursLabel(settings chat.Settings) string {
 }
 
 func (h *UpdateHandler) quietHoursView(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	rows := make([][]InlineButton, 0, len(quietPresets)+2)
+	rows := make([][]InlineButton, 0, len(quietPresets)+3)
 	for i, preset := range quietPresets {
 		label := formatQuietWindow(preset.from, preset.to)
 		if settings.QuietHoursSet() && *settings.QuietFromMinute == preset.from && *settings.QuietToMinute == preset.to {
@@ -150,7 +148,7 @@ func (h *UpdateHandler) quietHoursView(ctx context.Context, target replyTarget, 
 		[]InlineButton{h.ruleButton("quiet_silent", settings.QuietSilent, settings.Locale)},
 		[]InlineButton{h.backButton(settings.Locale, "settings:notify")},
 	)
-	text := bold(h.Texts.Get("settings.quiet_title", settings.Locale)) + "\n\n" +
+	text := bold(escapeHTML(h.quietHoursLabel(settings))) + "\n\n" +
 		h.Texts.Get("settings.quiet_hint", settings.Locale, code(escapeHTML(settings.Timezone)))
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -170,14 +168,27 @@ func (h *UpdateHandler) setQuietHours(ctx context.Context, cb *CallbackQuery, ta
 		fromMinute, toMinute = &from, &to
 		state = formatQuietWindow(from, to)
 	}
+	changed := false
 	settings, err = chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
+		if fromMinute == nil && !next.QuietHoursSet() {
+			return false
+		}
+		if fromMinute != nil && next.QuietHoursSet() && *next.QuietFromMinute == *fromMinute && *next.QuietToMinute == *toMinute {
+			return false
+		}
 		next.QuietFromMinute, next.QuietToMinute = fromMinute, toMinute
+		changed = true
 		return true
 	})
 	if err != nil {
 		return false, err
 	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "quiet_hours", state)
+	if changed {
+		h.logAdminAction(ctx, settings.ChatID, &cb.From, "quiet_hours", state)
+	}
+	if index < 0 {
+		state = h.Texts.Get("settings.quiet_off", settings.Locale)
+	}
 	if err := h.toast(ctx, cb.ID, "✅ "+state); err != nil {
 		return false, err
 	}
