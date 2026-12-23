@@ -105,7 +105,7 @@ func (o *Outbox) ConfirmSurveyDelivery(ctx context.Context, id common.ChatID, to
    AND (event_type='telegram.setup-survey')=($4::text<>'')
    AND NOT EXISTS (SELECT 1 FROM settings_survey_poll s WHERE s.chat_id=$2
      AND ($5::bigint)::text IN (s.payload->>'messageId',s.payload->>'resultMessageId'))
-   RETURNING event_type,aggregate_id,((payload-'requestedBy'-'locale')||
+   RETURNING event_type,aggregate_id,((payload-'requestedBy'-'locale'-'inTopic')||
     jsonb_build_object('messageId',$5::bigint,'closeDate',$6::bigint))::text`,
 			common.OutboxMaxAttempts, id.Value, token, pollID, messageID, closeDate).Scan(&kind, &aggregate, &payload)
 		if errors.Is(err, pgx.ErrNoRows) {

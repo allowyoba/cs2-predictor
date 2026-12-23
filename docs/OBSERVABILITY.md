@@ -217,7 +217,7 @@ any action. An absent receipt alone cannot establish that sending failed.
 
 ### Unconfirmed survey sends
 
-For queued initial setup questions and settings summaries, the outbox records a
+For initial setup, individual questions and settings summaries, the outbox records a
 single attempt before calling Telegram. A definite refusal releases that attempt.
 A rate limit defers the recipient. A lost response, gateway failure or receipt
 write error can mean that the message is already visible. The job then appears
@@ -235,8 +235,12 @@ message can be verified. Only when the message is definitely absent should an
 admin select **Message is missing · retry**. The button becomes available five
 minutes after the attempt and can release that attempt once. The initial poll
 still needs its original requester's admin rights and the same locale and topic
-when dispatched. These safeguards apply to the queued paths. A question
-sent directly from the individual poll menu has no delivery job.
+when dispatched. Individual questions use the same job type. The requester must
+still have permission to manage group settings. A question requested in a topic
+stays there. A question using the group's default topic expires if that default
+changes before delivery. A group row lock serializes confirmations for the same
+topic and question. A fresh preview can start another round after the first poll
+closes. Reusing the original confirmation cannot start another round.
 
 Before rolling back to a build without these safeguards, check for unresolved
 attempts. Do not bulk replay the old queue until those rows have been reconciled.
@@ -258,10 +262,10 @@ FROM settings_survey_poll
 WHERE completed_at IS NULL;
 ```
 
-1. **No poll in the chat.** For initial setup, inspect delivery of `telegram.setup-survey`.
+1. **No poll in the chat.** For initial setup and individual questions, check `telegram.setup-survey`.
    A discarded request with no published poll frees that question for a new preview.
-   Verify that the group is active, the requester is still a Telegram admin and the
-   default topic and language match the preview. A failed membership lookup is retried.
+   Verify that the group is active, the requester still has the required rights
+   and the topic and language match the preview. A failed membership lookup is retried.
    A queued question has no tracked poll until publication succeeds and the bot stores
    the Telegram response. Check the target topic and actual chat before retrying.
 2. **Poll closed, results missing in the database.** Check receipt of the closed
