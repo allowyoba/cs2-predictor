@@ -148,3 +148,105 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 		t.Fatal("unmatched teams included in the day or rank")
 	}
 }
+
+func TestPollLinksUsePublishedOrderAndRejectStaleSchedules(t *testing.T) {
+	pool, ctx, poll := pendingPollFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	deadline := now.Add(time.Hour)
+	id, user := common.ChatID{Value: -883}, common.UserID{Value: 101}
+	if err := pg.NewChatRepository(pool).SetEnabledGames(ctx, id, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`UPDATE match_poll p SET closes_at=$1,telegram_message_id=42,topic_id=17,first_team_id=b.team_id,second_team_id=a.team_id
+ FROM match_team a JOIN match_team b ON b.match_id=a.match_id AND b.position=2
+ WHERE p.id=$2 AND p.match_id=a.match_id AND a.position=1`, deadline, poll.Value)
+	run("UPDATE esport_match SET scheduled_at=$1 WHERE id=(SELECT match_id FROM match_poll WHERE id=$2)", deadline, poll.Value)
+	run("UPDATE esport_match SET status='FINISHED',finished_at=$1,first_score=2,second_score=0 WHERE id IN (SELECT match_id FROM match_poll WHERE id<>$2)", now.Add(-time.Hour), poll.Value)
+	repo := pg.NewScoringRepository(pool)
+	var event common.EventID
+	if err := pool.QueryRow(ctx, "SELECT m.event_id FROM match_poll p JOIN esport_match m ON m.id=p.match_id WHERE p.id=$1", poll.Value).Scan(&event.Value); err != nil {
+		t.Fatal(err)
+	}
+	check := func(stage string, want bool) {
+		t.Helper()
+		verify := func(label string, rows []scoring.PendingPoll, err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !want {
+				if len(rows) > 0 {
+					t.Errorf("%s: %s kept an obsolete link", stage, label)
+				}
+				return
+			}
+			if len(rows) != 1 || rows[0].First != "B" || rows[0].Second != "A" || rows[0].MessageID != 42 || rows[0].TopicID == nil || *rows[0].TopicID != 17 {
+				t.Errorf("%s: %s differs from the original poll", stage, label)
+			}
+		}
+		day, err := repo.PlayerDay(ctx, user, id, now, time.UTC, 0)
+		verify("day", day.Open, err)
+		shared, err := repo.TopicPolls(ctx, id, now, 17)
+		verify("topic", shared, err)
+		shortcut, err := repo.PendingPolls(ctx, user, now, 5)
+		verify("shortcut", shortcut, err)
+		sub, err := pg.NewSubscriptionRepository(pool).SubscriptionOverview(ctx, id, event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want {
+			if len(sub.Polls) != 1 || sub.Polls[0].First != "B" || sub.Polls[0].Second != "A" || sub.Polls[0].MessageID != 42 || sub.Polls[0].TopicID == nil || *sub.Polls[0].TopicID != 17 {
+				t.Errorf("%s: wrong subscription link", stage)
+			}
+		} else if len(sub.Polls) > 0 {
+			t.Errorf("%s: obsolete subscription link", stage)
+		}
+
+		list, err := repo.SubscriptionSchedule(ctx, id, competition.GameCS2, now, 5, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want {
+			if len(list) != 1 || list[0].MessageID == nil || *list[0].MessageID != 42 || list[0].TopicID == nil || *list[0].TopicID != 17 || list[0].First != "B" || list[0].Second != "A" {
+				t.Errorf("%s: calendar differs from the original poll", stage)
+			}
+		} else if len(list) > 0 && (list[0].TopicID != nil || list[0].MessageID != nil) {
+			t.Errorf("%s: calendar retained an obsolete link", stage)
+		}
+	}
+	check("not subscribed", false)
+	run("INSERT INTO event_subscription(chat_id,event_id,subscribed_at,active) SELECT p.chat_id,m.event_id,now(),true FROM match_poll p JOIN esport_match m ON m.id=p.match_id WHERE p.id=$1", poll.Value)
+	check("reversed provider order", true)
+	var match common.MatchID
+	var first, second common.TeamID
+	if err := pool.QueryRow(ctx, "SELECT match_id,first_team_id,second_team_id FROM match_poll WHERE id=$1", poll.Value).Scan(&match.Value, &first.Value, &second.Value); err != nil {
+		t.Fatal(err)
+	}
+	links, err := pg.NewPredictionRepository(pool).PublishedPollLinksForChat(ctx, []common.MatchID{match}, id)
+	if err != nil || len(links) != 1 || links[0].FirstTeamID != first || links[0].SecondTeamID != second {
+		t.Fatal("group menu lost the published team order")
+	}
+	export, err := repo.SubscriptionSchedule(ctx, id, competition.GameCS2, now, 5, false)
+	if err != nil || len(export) != 1 || export[0].First != "A" || export[0].Second != "B" || export[0].MessageID != nil {
+		t.Fatal("calendar export followed poll metadata")
+	}
+	run("UPDATE esport_match SET scheduled_at=$1,status='POSTPONED' WHERE id=(SELECT match_id FROM match_poll WHERE id=$2)", deadline.Add(time.Hour), poll.Value)
+	check("postponed", false)
+	active, err := repo.ActivePredictions(ctx, common.UserID{Value: 102}, 5)
+	if err != nil || len(active) != 1 || active[0].PollID != poll || active[0].VotingOpen || active[0].PollMessageID != nil || active[0].PollTopicID != nil {
+		t.Error("postponed: active vote should remain without the obsolete link")
+	}
+	run("UPDATE match_poll SET closes_at=$1 WHERE id=$2", deadline.Add(time.Hour), poll.Value)
+	check("updated date", true)
+	run("UPDATE esport_match SET actual_started_at=$1 WHERE id=(SELECT match_id FROM match_poll WHERE id=$2)", now, poll.Value)
+	check("early start", false)
+	run("UPDATE esport_match SET actual_started_at=NULL WHERE id=(SELECT match_id FROM match_poll WHERE id=$1)", poll.Value)
+	run("UPDATE match_poll SET second_team_id=first_team_id WHERE id=$1", poll.Value)
+	check("changed participants", false)
+}

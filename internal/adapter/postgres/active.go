@@ -30,7 +30,8 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		SELECT p.id,c.id, c.title, COALESCE(c.stream_language, ''), c.locale,
 		       g.code, e.name,
 		       m.scheduled_at, p.closes_at,
-	       p.telegram_message_id, p.topic_id, m.status,
+	       CASE WHEN p.status='CLOSED' OR p.closes_at=m.scheduled_at THEN p.telegram_message_id END,
+	       CASE WHEN p.status='CLOSED' OR p.closes_at=m.scheduled_at THEN p.topic_id END, m.status,
 	       (p.status='OPEN' AND p.closes_at=m.scheduled_at AND p.closes_at>now() AND m.status IN ('NOT_STARTED','POSTPONED')
 	        AND (m.actual_started_at IS NULL OR m.actual_started_at > now())),
 		       COALESCE(team1.name, ''), COALESCE(team2.name, ''),
