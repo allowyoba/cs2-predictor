@@ -40,7 +40,7 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 		                                            'main', ms.main, 'official', ms.official)
 		                         ORDER BY ms.official DESC, ms.main DESC, ms.url)
 		          FROM match_stream ms WHERE ms.match_id = m.id),
-               m.series_kind,m.series_size,COALESCE(p.first_team_id=t2.team_id,false),
+               m.series_kind,m.series_size,p.points_mode,COALESCE(p.first_team_id=t2.team_id,false),
                CASE WHEN p.closes_at=m.scheduled_at AND use_market.enabled THEN mp.quote END,
                CASE WHEN p.closes_at=m.scheduled_at AND use_model.enabled THEN ip.snapshot END,
                CASE WHEN p.closes_at=m.scheduled_at AND use_model.enabled AND ip.snapshot IS NULL
@@ -103,10 +103,11 @@ func (r *ScoringRepository) ScopedActivePredictions(ctx context.Context, userID 
 			&row.PollMessageID, &row.PollTopicID, &row.Status, &row.VotingOpen,
 			&row.FirstTeamName, &row.SecondTeamName,
 			&predictedFirst, &predictedSecond, &streamsRaw,
-			&preview.format.Kind, &preview.format.Size, &preview.reverse, &preview.market, &preview.model, &preview.prices, &row.SameChoice, &row.TotalVotes, &firstVotes, &secondVotes); err != nil {
+			&row.Format.Kind, &row.Format.Size, &row.PointsMode, &preview.reverse, &preview.market, &preview.model, &preview.prices, &row.SameChoice, &row.TotalVotes, &firstVotes, &secondVotes); err != nil {
 			return nil, err
 		}
 		row.Live = row.Status == competition.MatchRunning
+		preview.format = row.Format
 		row.MarketPrices, row.ModelPrices = preview.labels()
 		row.PredictedScore = competition.MatchScore{First: predictedFirst, Second: predictedSecond}
 		row.Consensus = scoring.Consensus(row.TotalVotes, row.SameChoice, firstVotes, secondVotes, row.PredictedScore)

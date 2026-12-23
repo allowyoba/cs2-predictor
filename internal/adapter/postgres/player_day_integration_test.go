@@ -35,8 +35,9 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run("UPDATE match_poll SET closes_at=$1,telegram_message_id=42,topic_id=17 WHERE id=$2", deadline, poll.Value)
-	run("UPDATE esport_match SET scheduled_at=$1 WHERE id=(SELECT match_id FROM match_poll WHERE id=$2)", deadline, poll.Value)
+	run("UPDATE match_poll SET points_mode='series',closes_at=$1,telegram_message_id=42,topic_id=17 WHERE id=$2", deadline, poll.Value)
+	run("UPDATE telegram_chat SET points_mode='exact' WHERE id=$1", id.Value)
+	run("UPDATE esport_match SET series_kind='BEST_OF',series_size=3,scheduled_at=$1 WHERE id=(SELECT match_id FROM match_poll WHERE id=$2)", deadline, poll.Value)
 	run(`UPDATE esport_match SET scheduled_at=$1,status='FINISHED',first_score=2,second_score=1,finished_at=$1 WHERE id IN (SELECT match_id FROM match_poll WHERE id<>$2)`, now.Add(-26*time.Hour), poll.Value)
 	run("INSERT INTO match_settlement(poll_id,result_hash,settled_at) SELECT id,'test',$2 FROM match_poll WHERE id<>$1", poll.Value, now.Add(-25*time.Hour))
 	run(`INSERT INTO score_award(poll_id,user_id,points,kind,awarded_at)
@@ -83,7 +84,7 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 	run(`UPDATE match_poll p SET first_team_id=b.team_id,second_team_id=a.team_id FROM match_team a
  JOIN match_team b ON b.match_id=a.match_id AND b.position=2 WHERE p.id=$1 AND p.match_id=a.match_id AND a.position=1`, poll.Value)
 	open, err := repo.OpenPredictions(ctx, user, "", groups, now)
-	if err != nil || len(open) != 1 || open[0].First != "B" || open[0].Second != "A" {
+	if err != nil || len(open) != 1 || open[0].PointsMode != competition.PointsSeries || open[0].First != "B" || open[0].Second != "A" {
 		t.Fatal("poll order not preserved")
 	}
 	run("UPDATE match_poll SET first_team_id=NULL,second_team_id=NULL WHERE id=$1", poll.Value)
@@ -105,7 +106,7 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 	}
 	checkOpen(user, "", false)
 	d = read(user)
-	if len(d.Open) != 0 || len(d.Waiting) != 1 || len(d.Results) != 0 || d.Waiting[0].Consensus != nil {
+	if len(d.Open) != 0 || len(d.Waiting) != 1 || d.Waiting[0].PointsMode != competition.PointsSeries || d.Waiting[0].Format.Size != 3 || len(d.Results) != 0 || d.Waiting[0].Consensus != nil {
 		t.Fatal("accepted vote should wait privately")
 	}
 	run("UPDATE match_poll SET status='CLOSED' WHERE id=$1", poll.Value)
@@ -122,6 +123,14 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 	}
 	if len(d.Results) != 1 || d.Results[0].Same != 2 || d.Results[0].Total != 2 || d.Results[0].Consensus == nil || !d.Results[0].Consensus.Agreed || len(d.Waiting) != 0 {
 		t.Fatal("closed poll comparison")
+	}
+	history, err := repo.UserBets(ctx, user, &id, 10)
+	if err != nil || len(history) < 1 || history[0].PointsMode != competition.PointsSeries || history[0].Format.Size != 3 {
+		t.Fatal("archive lost published scoring")
+	}
+	page, _, err := repo.UserBetsPage(ctx, user, &id, "", "", 10, nil)
+	if err != nil || len(page) < 1 || page[0].PointsMode != competition.PointsSeries || page[0].Format != history[0].Format {
+		t.Fatal("paged archive lost published scoring")
 	}
 	run("UPDATE match_settlement SET revision=revision+1 WHERE poll_id=$1", poll.Value)
 	run("DELETE FROM score_award WHERE poll_id=$1", poll.Value)

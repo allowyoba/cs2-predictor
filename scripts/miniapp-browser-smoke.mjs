@@ -99,11 +99,13 @@ try {
         return route.fulfill({ status: 503 });
       }
       const open = { game: 'CS2', first_team: 'Alpha Academy', second_team: 'Beta Challengers',
+        scoring: { mode: 'series', series: 'BO3', awards: [3, 1, 0] },
         series: 'BO3', chat: 'Test Chat', event: 'Open Cup', closes_at: new Date(Date.now() + 1800000).toISOString(),
         poll_url: 'https://t.me/c/1123456789/17/42' };
-      const unanswered = showOpenPolls ? [open, { ...open, poll_url: '', series: 'BO2' },
+      const unanswered = showOpenPolls ? [open, { ...open, poll_url: '', series: 'BO2', scoring: { mode: 'series', series: 'BO2', awards: [2, 0] } },
         { ...open, closes_at: new Date(Date.now() - 2000).toISOString() }] : [];
       return route.fulfill({ json: { count: 1, unanswered, entries: [{
+        scoring: { mode: 'series', series: 'BO5', awards: [5, 3, 1, 0] },
         game: 'CS2', event: 'Active Cup', first_team: 'Alpha', second_team: 'Beta',
         predicted: '2:0', consensus: { total: 4, same_score: 1, majority: 'SECOND', votes: 3, agreed: false }, status: 'POSTPONED', starts_at: '2026-12-04T20:00:00Z',
       }] } });
@@ -245,7 +247,8 @@ try {
       const older = url.searchParams.get('cursor') === 'older-fixture';
       return route.fulfill({ json: {
         entries: [{ game: 'CS2', first_team: 'Alpha', second_team: 'Beta',
-          event: older ? 'Older Cup' : 'Recent Cup', played_at: '2026-12-03T20:00:00Z',
+          scoring: older ? undefined : { mode: 'distance', series: 'BO3', awards: [2] },
+          mixed_scoring: older, chats: older ? 2 : 1, event: older ? 'Older Cup' : 'Recent Cup', played_at: '2026-12-03T20:00:00Z',
           actual: '2:0', predicted: '2:0', correct: true, points: 2 }],
         next_cursor: older ? undefined : 'older-fixture',
       } });
@@ -339,7 +342,13 @@ try {
   await page.locator('#activeList').getByText('Against the majority · Beta (3/4)', { exact: false }).waitFor();
   assert.equal(await page.locator('#openPollList .unanswered-row').count(), 2);
   assert.equal(await page.locator('#openPollList .unanswered-row').first().getByRole('link').getAttribute('href'), 'https://t.me/c/1123456789/17/42');
-  await page.locator('#openPollList summary').click();
+  await page.locator('#openPollList').getByText('BO3 · Points 3 / 1 / 0').click();
+  await page.locator('#openPollList').getByText('A wrong outcome earns 0.', { exact: false }).waitFor();
+  await page.locator('#activeList').getByText('BO5 · Points 5 / 3 / 1 / 0').click();
+  await page.locator('#activeList').getByText('one or two maps off', { exact: false }).waitFor();
+  await page.locator('#openPollList .more-polls > summary').click();
+  await page.locator('#openPollList').getByText('BO2 · Points 2 / 0').click();
+  await page.locator('#openPollList').getByText('Any other score earns 0.', { exact: false }).waitFor();
   await page.locator('#openPollList').getByText('Open the poll in the group').waitFor();
   showOpenPolls = false;
   const alphaCrest = page.locator('#activeList [data-crest-name="Alpha"] img');
@@ -570,6 +579,11 @@ try {
   await page.getByText('Older Cup').waitFor();
   assert.equal(await page.locator('#historyFeed .history-card').count(), 2);
   assert.equal(await page.locator('#historyFeed .date-label').count(), 1);
+  await page.locator('#historyFeed .score-details summary').first().click();
+  await page.locator('#historyFeed').getByText('BO3 · Maximum 2').waitFor();
+  await page.locator('#historyFeed .score-details summary').last().click();
+  await page.locator('#historyFeed').getByText('These groups used different rules.', { exact: false }).waitFor();
+  assert.equal(await page.locator('#historyFeed .scoring-scale').count(), 1);
   const scopedChat = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return url.pathname.endsWith('/dashboard') && url.searchParams.get('chat') === '-556';

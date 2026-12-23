@@ -17,6 +17,8 @@ import (
 
 // ActivePrediction is one vote on a match still to come.
 type ActivePrediction struct {
+	PointsMode             competition.PointsMode
+	Format                 competition.SeriesFormat
 	Consensus              *PollConsensus
 	SameChoice, TotalVotes int
 	MarketPrices           string
@@ -89,6 +91,7 @@ type PendingPoll struct {
 
 // OpenPrediction is an unanswered poll for an already active participant.
 type OpenPrediction struct {
+	PointsMode competition.PointsMode
 	PendingPoll
 	Event  string
 	Game   competition.GameCode
