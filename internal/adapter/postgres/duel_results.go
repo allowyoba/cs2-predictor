@@ -51,7 +51,7 @@ func (r *ScoringRepository) Duel(ctx context.Context, id common.RequestID, user 
 	if err != nil {
 		return scoring.Duel{}, err
 	}
-	rows, err := ex.Query(ctx, duelMatches, id.Value, user.Value, now, d.Guest.Value)
+	rows, err := ex.Query(ctx, duelMatches, d.Chat.Value, now, id.Value, d.Host.Value, d.Guest.Value)
 	if err != nil {
 		return scoring.Duel{}, err
 	}
@@ -89,15 +89,18 @@ func readDuelMatch(row pgx.CollectableRow) (scoring.DuelMatch, error) {
 
 // Do not join either player's vote before closure. Keep the original poll order.
 const duelMatches = `
- SELECT CASE WHEN p.first_team_id=mt2.team_id THEN t2.name ELSE t1.name END,
- CASE WHEN p.first_team_id=mt2.team_id THEN t1.name ELSE t2.name END,
- p.closes_at,p.telegram_message_id,p.topic_id,p.status='CLOSED',COALESCE(ms.revision>1,false),
+ WITH available AS (
+ SELECT p.id,p.telegram_message_id,p.topic_id ` + eligibleDuelPolls + `
+ )
+ SELECT ` + pollTeamNames + `,
+ p.closes_at,link.telegram_message_id,link.topic_id,p.status='CLOSED',COALESCE(ms.revision>1,false),
  ho.first_score,ho.second_score,go_.first_score,go_.second_score,
- CASE WHEN ms.poll_id IS NOT NULL THEN CASE WHEN p.first_team_id=mt2.team_id THEN m.second_score ELSE m.first_score END END,
- CASE WHEN ms.poll_id IS NOT NULL THEN CASE WHEN p.first_team_id=mt2.team_id THEN m.first_score ELSE m.second_score END END,
+ CASE WHEN ms.poll_id IS NOT NULL THEN CASE WHEN ` + pollTeamsReversed + ` THEN m.second_score ELSE m.first_score END END,
+ CASE WHEN ms.poll_id IS NOT NULL THEN CASE WHEN ` + pollTeamsReversed + ` THEN m.first_score ELSE m.second_score END END,
  COALESCE(ha.points,0),COALESCE(ga.points,0)
  FROM player_duel d
- JOIN match_poll p ON p.chat_id=d.chat_id AND p.status IN ('OPEN','CLOSED') AND p.telegram_message_id>0
+ JOIN match_poll p ON p.chat_id=d.chat_id AND p.status IN ('OPEN','CLOSED')
+ LEFT JOIN available link ON link.id=p.id
  JOIN esport_match m ON m.id=p.match_id AND m.status NOT IN ('CANCELLED','FORFEIT')
  JOIN match_team mt1 ON mt1.match_id=m.id AND mt1.position=1 JOIN team t1 ON t1.id=mt1.team_id
  JOIN match_team mt2 ON mt2.match_id=m.id AND mt2.position=2 JOIN team t2 ON t2.id=mt2.team_id
@@ -108,8 +111,11 @@ const duelMatches = `
  LEFT JOIN match_settlement ms ON ms.poll_id=p.id AND p.status='CLOSED' AND d.accepted_at IS NOT NULL AND m.status='FINISHED'
  LEFT JOIN score_award ha ON ha.poll_id=ms.poll_id AND ha.user_id=hv.user_id
  LEFT JOIN score_award ga ON ga.poll_id=ms.poll_id AND ga.user_id=gv.user_id
- WHERE ` + duelVisible + ` AND ` + duelScopeSQL + ` AND ` + matchingPollSides + ` AND COALESCE(d.guest_id,0)=$4
- AND p.closes_at>COALESCE(d.accepted_at,$3)
- AND (m.actual_started_at IS NULL OR m.actual_started_at>COALESCE(d.accepted_at,$3))
- AND (p.id=ANY(d.initial_polls) OR p.published_at>=d.accepted_at OR (d.accepted_at IS NULL AND p.status='OPEN'))
+ WHERE d.id=$3 AND d.chat_id=$1 AND d.host_id=$4 AND COALESCE(d.guest_id,0)=$5 AND d.revoked_at IS NULL
+ AND ` + duelScopeSQL + ` AND ` + matchingPollSides + `
+ AND p.closes_at>COALESCE(d.accepted_at,$2)
+ AND (m.actual_started_at IS NULL OR m.actual_started_at>COALESCE(d.accepted_at,$2))
+ AND ((d.guest_id IS NULL AND d.expires_at>$2 AND link.id IS NOT NULL
+       AND d.initial_polls <@ ARRAY(SELECT id FROM available))
+   OR (d.guest_id IS NOT NULL AND (p.id=ANY(d.initial_polls) OR (p.published_at>=d.accepted_at AND p.telegram_message_id>0))))
  ORDER BY p.closes_at,p.id`

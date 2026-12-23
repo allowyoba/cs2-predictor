@@ -1213,12 +1213,26 @@
   // have riding right now. This is what the app is opened for on a match
   // day, so it sits above the finished ones rather than behind a tab.
 
-  function pollLink(url, label) {
+  function pollLink(url, label, deadline, reload) {
+    if (!/^https:\/\/t\.me\/c\/[1-9]\d*\/(?:[1-9]\d*\/)?[1-9]\d*$/.test(url)) return null;
+    const validUntil = reload ? Date.parse(deadline) : Infinity;
+    if (!(validUntil > Date.now())) return null;
+    const epoch = screenEpoch;
     const link = el('a', 'stream-link', label);
     link.href = url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.addEventListener('click', (event) => {
+      if (revoked || suspended || epoch !== screenEpoch || !link.isConnected) {
+        event.preventDefault();
+        return;
+      }
+      // A suspended webview may deliver the tap before its deadline timer.
+      if (Date.now() >= validUntil) {
+        event.preventDefault();
+        void reload();
+        return;
+      }
       if (tg?.openTelegramLink) {
         event.preventDefault();
         tg.openTelegramLink(url);
@@ -1244,8 +1258,8 @@
     const deadline = el('time', null, t('ui.poll_deadline', clock));
     deadline.dateTime = date.toISOString();
     actions.append(deadline);
-    if (entry.poll_url) {
-      const link = pollLink(entry.poll_url, t('ui.vote'));
+    const link = pollLink(entry.poll_url, t('ui.vote'), entry.closes_at, loadActive);
+    if (link) {
       link.setAttribute('aria-label', t('ui.poll_match', entry.first_team, entry.second_team, entry.chat));
       actions.append(link);
     } else {
@@ -1359,10 +1373,10 @@
 
     const side = el('div', 'match-result pending');
     side.append(el('strong', null, entry.predicted), el('span', null, t('ui.your_prediction')));
-    if (entry.poll_url) {
-      const poll = pollLink(entry.poll_url, t(votingOpen(entry) ? 'ui.change_pick' : 'ui.open_poll'));
-      side.append(poll);
-    }
+    const poll = entry.voting_open && !entry.live
+      ? pollLink(entry.poll_url, t('ui.change_pick'), entry.closes_at, loadActive)
+      : pollLink(entry.poll_url, t('ui.open_poll'));
+    if (poll) side.append(poll);
     // The broadcast, when there is one: the single most useful thing to
     // offer somebody looking at a match they have money on.
     if (entry.stream) {
@@ -1511,11 +1525,12 @@
 
   async function renderYearElection() {
     const root = document.querySelector('#yearElection'); if (!root) return;
-    if (!annualChats.length) {root.replaceChildren(emptyLine(t('ui.year_no_chats')));return;}
-    if (!annualChats.some((chat)=>String(chat.id)===String(annualChat))) annualChat=annualChats[0].id;
+    const groups = annualChats.filter((chat) => scope.chat === null || scope.chat === chat.id);
+    if (!groups.length) { root.replaceChildren(emptyLine(t('ui.year_no_chats'))); return; }
+    if (!groups.some((chat) => String(chat.id) === String(annualChat))) annualChat = groups[0].id;
     const controls=el('div','year-controls');
     const group=el('select'); group.setAttribute('aria-label', t('ui.chat'));
-    for (const chat of annualChats) {const option=el('option',null,chat.title);option.value=chat.id;option.selected=String(chat.id)===String(annualChat);group.append(option);}
+    for (const chat of groups) {const option=el('option',null,chat.title);option.value=chat.id;option.selected=String(chat.id)===String(annualChat);group.append(option);}
     const year=el('select');year.setAttribute('aria-label',t('ui.year_label'));
     for (const value of [new Date().getFullYear(),new Date().getFullYear()-1]) {const option=el('option',null,String(value));option.value=value;option.selected=value===annualYear;year.append(option);}
     group.addEventListener('change',()=>{annualChat=group.value;void renderYearElection();});
@@ -1530,7 +1545,13 @@
       if (data.stage==='qualifying') body.append(el('p',null,data.eligible?t('ui.year_eligible'):t('ui.year_remaining',data.predictions_needed,data.tournaments_needed)));
       for (let i=0;i<(data.candidates||[]).length;i++) {const candidate=data.candidates[i];const winner=candidate.user_id===data.winner_id;body.append(el('p',winner?'year-winner':'', (winner?'🏆 ':'')+candidate.name+' · '+Math.round(candidate.score)+'/100'+(data.counts?.[i]!==undefined?' · '+t('ui.year_votes',data.counts[i]):'')));}
       if (data.deadline&&!['winner','no_winner','insufficient'].includes(data.stage)) body.append(el('p','field-hint',t('ui.year_deadline',new Date(data.deadline).toLocaleString(i18n.tag))));
-      if (data.poll_url) {const link=el('a','wide-link',t(['voting','runoff'].includes(data.stage)?'ui.vote':'ui.view_results'));link.href=data.poll_url;link.target='_blank';link.rel='noopener noreferrer';body.append(link);}
+      const link = ['voting', 'runoff'].includes(data.stage)
+        ? pollLink(data.poll_url, t('ui.vote'), data.deadline, renderYearElection)
+        : pollLink(data.poll_url, t('ui.view_results'));
+      if (link) {
+        link.className = 'wide-link';
+        body.append(link);
+      }
     } catch (error) {if(revision===annualRevision)body.replaceChildren(failedLine(describeFailure(error,t('ui.player_of_year')),renderYearElection));}
   }
 
@@ -2469,16 +2490,9 @@
     if (match.points != null) details.push(t('ui.playoffs_points', match.points));
     if (details.length) card.append(el('p', 'bracket-summary', details.join(' · ')));
     if (match.corrected) card.append(el('p', 'field-hint', t('ui.score_recalculated')));
-    if (scope.chat < 0 && match.first_team && match.second_team && !match.actual
-      && match.poll_url?.startsWith('https://t.me/') && Date.parse(match.closes_at) > Date.now()) {
-      const link = pollLink(match.poll_url, t(match.predicted ? 'ui.change_pick' : 'ui.vote'));
-      link.addEventListener('click', (event) => {
-        if (Date.parse(match.closes_at) <= Date.now()) {
-          event.preventDefault(); event.stopImmediatePropagation();
-          void loadPlayoffs();
-        }
-      }, { capture: true });
-      card.append(link);
+    if (scope.chat < 0 && match.first_team && match.second_team && !match.actual) {
+      const link = pollLink(match.poll_url, t(match.predicted ? 'ui.change_pick' : 'ui.vote'), match.closes_at, loadPlayoffs);
+      if (link) card.append(link);
     }
     return card;
   }
@@ -2682,10 +2696,8 @@
         const main = el('div', 'match-main');
         main.append(el('strong', null, `${entry.first_team || '—'} · ${entry.second_team || '—'}`),
           el('p', 'match-meta', `${entry.event} · ${gameLabel(entry.game)} · ${matchStartText(entry)}`));
-        if (entry.poll_url) {
-          const link = pollLink(entry.poll_url, t('ui.open_poll'));
-          main.append(link);
-        }
+        const link = pollLink(entry.poll_url, t('ui.open_poll'), entry.starts_at, loadSchedule);
+        if (link) main.append(link);
         row.append(main);
         return row;
       });
@@ -2883,7 +2895,7 @@
     const revision = ++refreshRevision;
     cancelRequest('schedule-export');
     recentEntries = [];
-    for (const selector of ['#scheduleList', '#historyFeed', '#activeList', '#recentMatches', '#rollingChart', '#playoffRounds', '#chatStandings', '#medalList']) {
+    for (const selector of ['#scheduleList', '#historyFeed', '#activeList', '#recentMatches', '#rollingChart', '#playoffRounds', '#chatStandings', '#medalList', '#yearElection']) {
       document.querySelector(selector)?.replaceChildren(emptyLine(t('ui.loading')));
     }
     setText('#activeCount', '');
