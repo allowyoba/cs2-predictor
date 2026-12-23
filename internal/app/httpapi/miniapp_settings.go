@@ -754,11 +754,14 @@ func applyQuietHours(settings *chat.Settings, patch chatPatch) error {
 	if patch.QuietTo != nil {
 		to = *patch.QuietTo
 	}
-	if from < 0 || to < 0 {
+	if from < -1 || to < -1 || from >= minutesPerDay || to >= minutesPerDay {
+		return errInvalidSetting
+	}
+	if (patch.QuietFrom != nil && from == -1) || (patch.QuietTo != nil && to == -1) {
 		settings.QuietFromMinute, settings.QuietToMinute = nil, nil
 		return nil
 	}
-	if from >= minutesPerDay || to >= minutesPerDay {
+	if from < 0 || to < 0 || from == to {
 		return errInvalidSetting
 	}
 	settings.QuietFromMinute, settings.QuietToMinute = &from, &to
