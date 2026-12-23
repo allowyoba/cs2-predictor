@@ -45,7 +45,7 @@ func (inv ModeratorInvitation) Status(now time.Time) InvitationStatus {
 		return InvitationRevoked
 	case inv.UsedAt != nil:
 		return InvitationUsed
-	case now.After(inv.ExpiresAt):
+	case !now.Before(inv.ExpiresAt):
 		return InvitationExpired
 	default:
 		return InvitationPending
@@ -64,5 +64,5 @@ type ModeratorInvitationRepository interface {
 	// (with no error) if the invitation was already used, revoked, or
 	// doesn't exist, so callers can't double-spend it under a race.
 	UseInvitation(ctx context.Context, token string, usedBy common.UserID, usedAt time.Time) (ok bool, err error)
-	RevokeInvitation(ctx context.Context, token string) error
+	RevokeInvitation(ctx context.Context, group common.ChatID, token string) (bool, error)
 }

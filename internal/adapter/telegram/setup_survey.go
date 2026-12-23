@@ -2,7 +2,6 @@ package telegram
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -98,14 +97,6 @@ func (q queuedSetupSurvey) enqueue(ctx context.Context, store setupSurveyStore) 
 	return store.QueueSetupSurvey(ctx, common.ChatID{Value: q.ChatID}, q.SetupKey, string(data))
 }
 
-func surveyStamp(value any) (string, error) {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%x", sha256.Sum256(encoded))[:12], nil
-}
-
 const setupAll = 1<<len(surveyOptionCounts) - 1
 
 func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, target replyTarget, s chat.Settings, data string) (bool, error) {
@@ -113,7 +104,7 @@ func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, targ
 	value, stamp, _ := strings.Cut(raw, ":")
 	mask, err := strconv.Atoi(value)
 	if err != nil || mask < 0 || mask > setupAll || !s.Active {
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", s.Locale))
+		return true, h.expiredButton(ctx, cb.ID, s.Locale)
 	}
 	switch action {
 	case "issues", "show", "redo":
@@ -127,7 +118,7 @@ func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, targ
 		return false, newValidationError("empty survey selection")
 	}
 	questions := h.selectedQuestions(mask, s)
-	signature, err := surveyStamp(questions)
+	signature, err := confirmationStamp(questions)
 	if err != nil {
 		return false, err
 	}
@@ -135,7 +126,7 @@ func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, targ
 		return false, h.reviewSetup(ctx, target, s, questions, value, signature)
 	}
 	if action != "send" || signature != stamp {
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", s.Locale))
+		return true, h.expiredButton(ctx, cb.ID, s.Locale)
 	}
 	return h.queueSetup(ctx, cb, s, questions)
 }

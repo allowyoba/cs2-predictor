@@ -55,6 +55,9 @@ func (s *stubSettings) ManagedChatSummaries(ctx context.Context, userID common.U
 	}
 	summaries := make([]chat.ManagedChatSummary, 0, len(settings))
 	for _, group := range settings {
+		if !group.Active {
+			continue
+		}
 		summaries = append(summaries, chat.ManagedChatSummary{ChatID: group.ChatID, Title: group.Title})
 	}
 	return summaries, nil
@@ -143,11 +146,11 @@ func TestReadSettingsRejectsIncompletePersonalData(t *testing.T) {
 	store := newStubSettings()
 	store.zoneErr = failure
 	userID := common.UserID{Value: 1}
-	if _, err := readSettings(t.Context(), store, nil, userID, common.LocaleEN); !errors.Is(err, failure) {
+	if _, err := readSettings(t.Context(), store, nil, userID, common.LocaleEN, nil); !errors.Is(err, failure) {
 		t.Fatalf("timezone read error = %v, want %v", err, failure)
 	}
 	store.zoneErr = nil
-	if _, err := readSettings(t.Context(), store, &fakeSwitchboard{readErr: failure}, userID, common.LocaleEN); !errors.Is(err, failure) {
+	if _, err := readSettings(t.Context(), store, &fakeSwitchboard{readErr: failure}, userID, common.LocaleEN, nil); !errors.Is(err, failure) {
 		t.Fatalf("notification read error = %v, want %v", err, failure)
 	}
 }
@@ -178,7 +181,7 @@ func (s personalOnlySettingsStore) ManagedChatSummaries(context.Context, common.
 
 func TestMiniappPatchPersonalSettingsSkipsGroups(t *testing.T) {
 	store := personalOnlySettingsStore{newStubSettings()}
-	handler := patchSettingsHandler(grantedDeps(), store, &fakeSwitchboard{})
+	handler := patchSettingsHandler(grantedDeps(), store, &fakeSwitchboard{}, nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/me/settings?view=personal",
 		signInitData(t, `{"id":42,"first_name":"Tester"}`, time.Now()),
@@ -198,9 +201,9 @@ func TestMiniappPatchPersonalSettingsSkipsGroups(t *testing.T) {
 
 func TestMiniappSettingsSummarySkipsGroupDetails(t *testing.T) {
 	store := newStubSettings()
-	store.managed = []chat.Settings{{ChatID: common.ChatID{Value: -100}, Title: "Managed group"}}
+	store.managed = []chat.Settings{{ChatID: common.ChatID{Value: -100}, Active: true, Title: "Managed group"}}
 	switches := &settingsSummarySwitchboard{}
-	handler := settingsHandler(grantedDeps(), store, switches)
+	handler := settingsHandler(grantedDeps(), store, switches, &stubAuthz{allow: true})
 
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/settings?view=summary",
@@ -225,12 +228,12 @@ func TestMiniappSettings_SeparatesWhatIsYoursFromWhatIsTheChats(t *testing.T) {
 	store := newStubSettings()
 	quietFrom, quietTo := 60, 480
 	store.managed = []chat.Settings{{
-		ChatID: common.ChatID{Value: -100}, Title: "Прогнозы", Locale: common.LocaleRU,
+		ChatID: common.ChatID{Value: -100}, Title: "Group", Active: true, Locale: common.LocaleRU,
 		Timezone: chat.DefaultTimezone, EnabledGames: []competition.GameCode{competition.GameCS2},
 		QuietFromMinute: &quietFrom, QuietToMinute: &quietTo,
 	}}
 	switches := &fakeSwitchboard{}
-	handler := settingsHandler(grantedDeps(), store, switches)
+	handler := settingsHandler(grantedDeps(), store, switches, &stubAuthz{allow: true})
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/settings",
@@ -295,7 +298,7 @@ func TestMiniappSettings_RefusesAChatThisPersonDoesNotManage(t *testing.T) {
 func TestMiniappSettings_PatchTouchesOnlyWhatItNames(t *testing.T) {
 	store := newStubSettings()
 	store.settings[-100] = chat.Settings{
-		ChatID: common.ChatID{Value: -100}, Title: "Прогнозы", Locale: common.LocaleRU,
+		ChatID: common.ChatID{Value: -100}, Title: "Group", Active: true, Locale: common.LocaleRU,
 		Timezone: chat.DefaultTimezone, DefaultTopTierOnly: true,
 	}
 	handler := patchChatSettingsHandler(grantedDeps(), store, &fakeSwitchboard{}, &stubAuthz{allow: true})
@@ -328,7 +331,7 @@ func TestMiniappSettings_PatchTouchesOnlyWhatItNames(t *testing.T) {
 // worse than an error.
 func TestMiniappSettings_RefusesValuesItDoesNotUnderstand(t *testing.T) {
 	store := newStubSettings()
-	handler := patchSettingsHandler(grantedDeps(), store, &fakeSwitchboard{})
+	handler := patchSettingsHandler(grantedDeps(), store, &fakeSwitchboard{}, nil)
 	initData := signInitData(t, `{"id":42,"first_name":"Аня"}`, time.Now())
 
 	for name, body := range map[string]any{
@@ -366,7 +369,7 @@ func TestPersonalSettingsPatchRollsBackOnFailure(t *testing.T) {
 		}
 		return err
 	}
-	handler := patchSettingsHandler(deps, store, nil)
+	handler := patchSettingsHandler(deps, store, nil, nil)
 	initData := signInitData(t, `{"id":42,"first_name":"Tester"}`, time.Now())
 	for _, tc := range []struct {
 		name    string
@@ -405,7 +408,7 @@ func (s transactionalSettingsStub) UpdateChatSettings(ctx context.Context, id co
 func TestChatSettingsPatchRollsBackOnReadbackFailure(t *testing.T) {
 	store := transactionalSettingsStub{newStubSettings()}
 	chatID := common.ChatID{Value: -100}
-	store.settings[chatID.Value] = chat.Settings{ChatID: chatID}
+	store.settings[chatID.Value] = chat.Settings{ChatID: chatID, Active: true}
 	failure := errors.New("notification settings read failed")
 	enabled := true
 	_, err := updateManagedChatSettings(t.Context(), store, &fakeSwitchboard{readErr: failure}, chatID, chatPatch{PreferHLTVFlag: &enabled})
@@ -539,7 +542,7 @@ func (s *oddsSettingsStub) SetOddsPolicy(_ context.Context, _ common.ChatID, p p
 }
 func TestOddsPolicySettingsRequirePermissionAndRoundTrip(t *testing.T) {
 	store := &oddsSettingsStub{stubSettings: newStubSettings(), fakeSwitchboard: &fakeSwitchboard{}, policy: prediction.DefaultOddsPolicy()}
-	store.settings[-100] = chat.Settings{ChatID: common.ChatID{Value: -100}, Locale: common.LocaleRU, Timezone: "UTC"}
+	store.settings[-100] = chat.Settings{ChatID: common.ChatID{Value: -100}, Active: true, Locale: common.LocaleRU, Timezone: "UTC"}
 	authz := &stubAuthz{}
 	mux := http.NewServeMux()
 	mux.Handle("PATCH /api/miniapp/v1/chats/{id}/settings", patchChatSettingsHandler(grantedDeps(), store, store, authz))

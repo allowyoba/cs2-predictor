@@ -170,7 +170,7 @@ func (h *UpdateHandler) scopeKeyboard(ctx context.Context, keyboard *InlineKeybo
 
 	scope := callbackScopeFrom(ctx)
 	if dropped := scope.applyToKeyboard(keyboard); dropped > 0 {
-		loggerFrom(ctx, h.Log).Warn("callback data too long to scope, button left unscoped", "buttons", dropped)
+		loggerFrom(ctx, h.Log).Warn("oversized callback replaced with expiry notice", "buttons", dropped)
 	}
 }
 
@@ -238,6 +238,7 @@ func (h *UpdateHandler) backButton(locale common.LocaleCode, data string) Inline
 // to, and the only escape a command typed from memory. Saying no isn't a
 // reason to strand somebody.
 func (h *UpdateHandler) refuse(ctx context.Context, target replyTarget, locale common.LocaleCode, backData string) error {
+	common.DenyNavigation(ctx)
 	if backData == "" {
 		backData = "hub:root"
 	}
@@ -252,4 +253,33 @@ func messageHasCard(m *Message) bool {
 		}
 	}
 	return false
+}
+
+// Keep a failed group action visible only to the person who tapped.
+func (h *UpdateHandler) callbackFeedback(ctx context.Context, id string, locale common.LocaleCode, err error) error {
+	switch navigationResult(nil, err) {
+	case "denied":
+		return h.alert(ctx, id, h.Texts.Get("error.forbidden", locale))
+	case "invalid":
+		return h.expiredButton(ctx, id, locale)
+	default:
+		_ = h.alert(ctx, id, h.Texts.Get("error.generic", locale))
+		return err
+	}
+}
+
+func (h *UpdateHandler) expiredButton(ctx context.Context, id string, locale common.LocaleCode) error {
+	common.InvalidateNavigation(ctx)
+	return h.toast(ctx, id, h.Texts.Get("callback.expired", locale))
+}
+
+func (h *UpdateHandler) unavailableGroup(ctx context.Context, target replyTarget, locale common.LocaleCode) error {
+	common.DenyNavigation(ctx)
+	return h.personalMenuNotice(ctx, target, locale, h.Texts.Get("callback.group_unavailable", locale))
+}
+
+func (h *UpdateHandler) personalMenuNotice(ctx context.Context, target replyTarget, locale common.LocaleCode, text string) error {
+	ctx = withCallbackScope(ctx, callbackScope{})
+	back := button(h.Texts.Get("callback.personal_menu", locale), "pstats:menu")
+	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: [][]InlineButton{{back}}})
 }

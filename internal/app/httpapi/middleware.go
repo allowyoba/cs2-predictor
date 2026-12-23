@@ -1,13 +1,15 @@
 package httpapi
 
 import (
-	"cs2predictor/internal/app"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
 	"golang.org/x/time/rate"
+
+	"cs2predictor/internal/app"
+	"cs2predictor/internal/platform/common"
 )
 
 // statusRecorder captures the status code an inner handler wrote (defaulting
@@ -49,17 +51,31 @@ func withObservability(route string, next http.Handler, metrics *app.Metrics, lo
 		metrics.HTTPInflight.WithLabelValues(route).Inc()
 		defer metrics.HTTPInflight.WithLabelValues(route).Dec()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		section := navigationSection(route, method)
+		if route == "miniapp_admin" && r.URL.Query().Get("view") == "entry" {
+			// Profile visibility probe. No administration screen was opened.
+			section = ""
+		}
+		var observation *common.Navigation
+		if section != "" {
+			ctx, n := common.ObserveNavigation(r.Context())
+			r, observation = r.WithContext(ctx), n
+		}
 		start := time.Now()
 		defer func() {
+			status := rec.status
 			if p := recover(); p != nil {
-				log.Error("panic recovered in http handler", "route", route, "panic", p)
+				status = http.StatusInternalServerError
+				if log != nil {
+					log.Error("panic recovered in http handler", "route", route)
+				}
 				metrics.HTTPPanics.WithLabelValues(route).Inc()
 				if !rec.wroteHeader {
 					rec.WriteHeader(http.StatusInternalServerError)
 				}
 			}
 			metrics.HTTPRequests.WithLabelValues(route, method, strconv.Itoa(rec.status)).Inc()
-			recordScreenRequest(metrics, route, method, rec.status)
+			recordScreenRequest(metrics, section, status, observation)
 			metrics.HTTPDuration.WithLabelValues(route, method).Observe(time.Since(start).Seconds())
 		}()
 		next.ServeHTTP(rec, r)
@@ -102,14 +118,26 @@ var miniAppReadSections = map[string]string{
 	"miniapp_favorites": "favorites", "miniapp_comparison": "comparison",
 }
 
-func recordScreenRequest(m *app.Metrics, route, method string, status int) {
-	section, ok := miniAppReadSections[route]
-	if method != "GET" || !ok {
+func navigationSection(route, method string) string {
+	switch {
+	case method == http.MethodGet:
+		return miniAppReadSections[route]
+	case method == http.MethodPost && route == "miniapp_menu":
+		return "menu"
+	default:
+		return ""
+	}
+}
+
+func recordScreenRequest(m *app.Metrics, section string, status int, observation *common.Navigation) {
+	if section == "" {
 		return
 	}
-	result := "ok"
+	result := observation.Result()
 	switch {
-	case status == http.StatusForbidden || status == http.StatusUnauthorized:
+	case status == http.StatusUnauthorized:
+		result = "unauthenticated"
+	case status == http.StatusForbidden:
 		result = "denied"
 	case status == http.StatusBadRequest || status == http.StatusNotFound:
 		result = "invalid"

@@ -122,7 +122,7 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAuthoriz
 			var err error
 			states, err = reader.AIStates(r.Context(), user.ID, ids)
 			if err != nil && deps.Log != nil {
-				deps.Log.Warn("AI status unavailable", "error", err)
+				deps.Log.Warn("AI status unavailable", miniAppErrorType(err))
 			}
 		}
 		forecasts := activeForecasts(r.Context(), active, rows, deps)
@@ -261,7 +261,7 @@ func activeForecasts(ctx context.Context, active MiniAppActive, rows []scoring.A
 	found, err := reader.AIForecasts(ctx, ids)
 	if err != nil {
 		if deps.Log != nil {
-			deps.Log.Warn("active AI forecasts unavailable", "error", err)
+			deps.Log.Warn("active AI forecasts unavailable", miniAppErrorType(err))
 		}
 		return nil
 	}

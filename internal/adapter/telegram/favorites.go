@@ -64,7 +64,8 @@ func (h *UpdateHandler) favoritesScreen(ctx context.Context, target replyTarget,
 			return err
 		}
 		if group == nil {
-			return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(h.Texts.Get("favorites.title", locale), favoriteRoute("home", common.ChatID{}, "0"))}}})
+			common.DenyNavigation(ctx)
+			return h.respond(ctx, target, h.Texts.Get("callback.group_unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(h.Texts.Get("favorites.title", locale), favoriteRoute("home", common.ChatID{}, "0"))}}})
 		}
 		v.group = *group
 	}

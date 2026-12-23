@@ -22,6 +22,7 @@ import (
 func (h *UpdateHandler) outboxStatusView(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "hub:system")}}}
 	if !h.isRootTeamMatchOperator(userID) {
+		common.DenyNavigation(ctx)
 		return h.respond(ctx, target, h.Texts.Get("error.forbidden", locale), back)
 	}
 	if h.DeadLetters == nil {

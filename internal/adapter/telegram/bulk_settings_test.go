@@ -86,9 +86,9 @@ func TestSettingsView_OffersBulkApplyOnlyInDM(t *testing.T) {
 }
 
 func TestBulkApply_WritesEveryManagedChatButTheSource(t *testing.T) {
-	handler, chats, source, _ := setupBulkTest(t)
+	handler, chats, source, calls := setupBulkTest(t)
 
-	data := "bulk:do:timezone"
+	data := reviewBulkTimezone(t, handler, source, calls)
 	if _, err := handler.routeCallback(context.Background(), bulkCallback(data, true), source, data); err != nil {
 		t.Fatal(err)
 	}
@@ -109,10 +109,10 @@ func TestBulkApply_WritesEveryManagedChatButTheSource(t *testing.T) {
 	}
 }
 
-func TestBulkApply_ReportsWhatWasAppliedAndWhatWasSkipped(t *testing.T) {
+func TestBulkApply_ReportsOnlyReviewedGroups(t *testing.T) {
 	handler, _, source, calls := setupBulkTest(t)
 
-	data := "bulk:do:timezone"
+	data := reviewBulkTimezone(t, handler, source, calls)
 	if _, err := handler.routeCallback(context.Background(), bulkCallback(data, true), source, data); err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +121,8 @@ func TestBulkApply_ReportsWhatWasAppliedAndWhatWasSkipped(t *testing.T) {
 	if !strings.Contains(text, handler.Texts.Get("bulk.applied", common.LocaleRU, bold(handler.Texts.Get(historyKindKey("timezone"), common.LocaleRU)), 1)) {
 		t.Fatalf("expected a report of 1 applied chat, got %q", text)
 	}
-	if !strings.Contains(text, handler.Texts.Get("bulk.skipped", common.LocaleRU, 1)) {
-		t.Fatalf("expected the demoted chat to be reported as skipped, got %q", text)
+	if strings.Contains(text, handler.Texts.Get("bulk.skipped", common.LocaleRU, 1)) {
+		t.Fatalf("unreviewed chat counted as a target, got %q", text)
 	}
 }
 
@@ -137,11 +137,11 @@ func TestBulkConfirm_NamesTheTargetChatsBeforeApplying(t *testing.T) {
 	}
 
 	text := lastText(*calls)
-	if !strings.Contains(text, "Other") || !strings.Contains(text, "Demoted") {
+	if !strings.Contains(text, "Other") || strings.Contains(text, "Demoted") {
 		t.Fatalf("confirmation screen must list the target chats, got %q", text)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "bulk:do:locale") {
+	if !containsPrefix(cds, "bulk:do:locale:") {
 		t.Fatalf("expected an apply button, got %v", cds)
 	}
 	// Nothing may have been written yet.
@@ -152,10 +152,10 @@ func TestBulkConfirm_NamesTheTargetChatsBeforeApplying(t *testing.T) {
 }
 
 func TestBulkApply_RecordsEachChangeInTheTargetChatsOwnHistory(t *testing.T) {
-	handler, _, source, _ := setupBulkTest(t)
+	handler, _, source, calls := setupBulkTest(t)
 	log := handler.AdminActions.(*fakeAdminActions)
 
-	data := "bulk:do:timezone"
+	data := reviewBulkTimezone(t, handler, source, calls)
 	if _, err := handler.routeCallback(context.Background(), bulkCallback(data, true), source, data); err != nil {
 		t.Fatal(err)
 	}
@@ -166,5 +166,93 @@ func TestBulkApply_RecordsEachChangeInTheTargetChatsOwnHistory(t *testing.T) {
 	got := log.recorded[0]
 	if got.ChatID.Value != -2 || got.Kind != "timezone" || got.Detail != source.Timezone {
 		t.Fatalf("history entry = %+v, want the target chat's own timezone change", got)
+	}
+}
+
+func reviewBulkTimezone(t *testing.T, h *UpdateHandler, source chat.Settings, calls *[]map[string]any) string {
+	const kind = "timezone"
+	t.Helper()
+	data := "bulk:ask:" + kind
+	if _, err := h.routeCallback(t.Context(), bulkCallback(data, true), source, data); err != nil {
+		t.Fatal(err)
+	}
+	cds, _ := findKeyboardButtons(*calls)
+	*calls = nil
+	for _, cb := range cds {
+		if strings.HasPrefix(cb, "bulk:do:"+kind+":") {
+			if len(chatScope(source.ChatID).prefix()+cb) > callbackDataLimit {
+				t.Fatal("cannot scope confirmation to source group")
+			}
+			return cb
+		}
+	}
+	t.Fatal("missing confirmation")
+	return ""
+}
+
+func TestBulkSettingsNeverListsOtherChatsInGroup(t *testing.T) {
+	h, chats, source, calls := setupBulkTest(t)
+	confirm := reviewBulkTimezone(t, h, source, calls)
+	for _, data := range []string{"bulk:menu", "bulk:ask:timezone", confirm} {
+		*calls = nil
+		if err := h.handleCallback(t.Context(), bulkCallback(data, false)); err != nil {
+			t.Fatal(err)
+		}
+		privateCallbackAlert(t, *calls)
+	}
+	if chats.settings[-2].Timezone != "UTC" {
+		t.Fatal("copied from a group")
+	}
+}
+
+func TestBulkNeedsFreshReviewAfterChange(t *testing.T) {
+	for _, tc := range []string{"source", "new", "revoked", "inactive", "legacy", "different actor", "title"} {
+		t.Run(tc, func(t *testing.T) {
+			h, chats, source, calls := setupBulkTest(t)
+			data := reviewBulkTimezone(t, h, source, calls)
+			actor := common.UserID{Value: 1}
+			roles := perChatMembership{admins: map[int64][]common.UserID{-1: {actor}, -2: {actor}}}
+			switch tc {
+			case "source":
+				source.Timezone = "Europe/London"
+			case "new":
+				roles.admins[-3] = []common.UserID{actor}
+			case "revoked":
+				delete(roles.admins, -2)
+				chats.moderators[[2]int64{-2, 1}] = true
+				chats.permissions[[2]int64{-2, 1}] = chat.PresetStatsOnly()
+			case "inactive":
+				other := chats.settings[-2]
+				other.Active = false
+				chats.settings[-2] = other
+			case "legacy":
+				data = "bulk:do:timezone"
+			case "different actor":
+				actor.Value = 2
+				roles.admins = map[int64][]common.UserID{-1: {actor}, -2: {actor}}
+				chats.managed[[2]int64{-2, 2}] = true
+			case "title":
+				other := chats.settings[-2]
+				other.Title = "Renamed"
+				chats.settings[-2] = other
+			}
+			h.Authorization = chat.NewAuthorizationService(chats, roles)
+			cb := bulkCallback(data, true)
+			cb.From.ID = actor.Value
+			cb.Message.Chat.ID = actor.Value
+			ctx, n := common.ObserveNavigation(t.Context())
+			if _, err := h.routeCallback(ctx, cb, source, data); err != nil {
+				t.Fatal(err)
+			}
+			if n.Result() != "invalid" || !strings.Contains(lastText(*calls), ru(t, "bulk.changed")) {
+				t.Fatal("missing review notice")
+			}
+			if chats.settings[-2].Timezone != "UTC" || chats.settings[-3].Timezone != "UTC" || len(h.AdminActions.(*fakeAdminActions).recorded) != 0 {
+				t.Fatal("wrote an unreviewed setting")
+			}
+			if tc == "revoked" && strings.Contains(lastText(*calls), "Other") {
+				t.Fatal("included revoked target")
+			}
+		})
 	}
 }

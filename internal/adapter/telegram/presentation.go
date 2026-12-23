@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"cs2predictor/internal/platform/common"
@@ -23,15 +24,10 @@ type presentation struct {
 func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale common.LocaleCode, action common.MenuAction) (common.MenuView, error) {
 	view := common.MenuView{Messages: []json.RawMessage{}}
 	ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: userID.Value, userID: userID.Value, menu: &view})
-	user := User{ID: userID.Value, FirstName: userID.String(), Username: action.ActorUsername}
-	if action.ActorName != "" {
-		user.FirstName = action.ActorName
-	}
-	language := locale.Language()
-	user.LanguageCode = &language
+	user := menuActor(userID, locale, action)
 	if action.ChatID != nil {
 		id := common.ChatID{Value: *action.ChatID}
-		if err := h.requireManager(ctx, id, userID); err != nil {
+		if _, err := h.managedGroup(ctx, id, userID); err != nil {
 			return view, err
 		}
 		surfaceFrom(ctx).managedChat = &id
@@ -44,7 +40,7 @@ func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale c
 		err = h.menuTopic(ctx, userID, action)
 	case strings.HasPrefix(action.Callback, "team:"):
 		if action.Search != "" && action.Callback != "team:home" && !strings.HasPrefix(action.Callback, "team:home:") {
-			return view, newValidationError("invalid team search")
+			return view, common.ErrInvalidMenuAction
 		}
 		err = h.favoritesScreen(ctx, target, userID, locale, action.Callback, strings.TrimSpace(action.Search))
 	case strings.HasPrefix(action.Callback, "season:"):
@@ -66,7 +62,21 @@ func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale c
 	default:
 		err = h.startLanding(ctx, target, userID, locale)
 	}
+	var invalid *validationError
+	if errors.As(err, &invalid) {
+		return view, common.ErrInvalidMenuAction
+	}
 	return view, err
+}
+
+func menuActor(userID common.UserID, locale common.LocaleCode, action common.MenuAction) User {
+	user := User{ID: userID.Value, FirstName: userID.String(), Username: action.ActorUsername}
+	if action.ActorName != "" {
+		user.FirstName = action.ActorName
+	}
+	language := locale.Language()
+	user.LanguageCode = &language
+	return user
 }
 
 func surfaceFrom(ctx context.Context) *presentation {

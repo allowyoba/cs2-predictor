@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"cs2predictor/internal/domain/chat"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -37,6 +37,10 @@ func menuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {
 		}
 		body, err := menu.Menu(r.Context(), user.ID, user.Locale, action)
 		if err != nil {
+			if errors.Is(err, common.ErrInvalidMenuAction) {
+				http.Error(w, "invalid action", http.StatusBadRequest)
+				return
+			}
 			if errors.Is(err, chat.ErrAccessDenied) {
 				http.Error(w, "access denied", http.StatusForbidden)
 				return
@@ -74,7 +78,12 @@ func menuLanding(deps MiniAppDeps, menu common.MenuSurface, entry string) http.H
 			}
 		}
 		view, err := menu.Menu(r.Context(), user.ID, user.Locale, action)
+		if errors.Is(err, common.ErrInvalidMenuAction) {
+			http.Error(w, "invalid action", http.StatusBadRequest)
+			return
+		}
 		if errors.Is(err, chat.ErrAccessDenied) {
+			common.DenyNavigation(r.Context())
 			writeJSON(w, common.MenuView{Messages: []json.RawMessage{}})
 			return
 		}
