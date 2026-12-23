@@ -44,6 +44,7 @@ func TestStartLanding_ManagerSeesHubWithPersonalAndManageOnly(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server)
+	handler.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
 	userID := common.UserID{Value: 1}
 	chatID := common.ChatID{Value: -1}
 	if _, err := chats.Save(context.Background(), chat.Settings{ChatID: chatID, Title: "Test Chat", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}); err != nil {
@@ -290,6 +291,7 @@ func TestPrivateStatsMenu_DoesNotDuplicateGroupManagement(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server)
+	handler.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
 	userID := common.UserID{Value: 1}
 	chatID := common.ChatID{Value: -1}
 	if _, err := chats.Save(context.Background(), chat.Settings{ChatID: chatID, Title: "Test Chat", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}); err != nil {

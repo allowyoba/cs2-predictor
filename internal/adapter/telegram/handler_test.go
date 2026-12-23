@@ -82,12 +82,16 @@ func (f *fakeChats) HasManagedChat(ctx context.Context, userID common.UserID) (b
 }
 
 func (f *fakeChats) ManagedChatSummaries(ctx context.Context, userID common.UserID) ([]chat.ManagedChatSummary, error) {
+	f.managedChatChecks++
 	settings, err := f.ManagedChats(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 	summaries := make([]chat.ManagedChatSummary, 0, len(settings))
 	for _, group := range settings {
+		if !group.Active {
+			continue
+		}
 		summaries = append(summaries, chat.ManagedChatSummary{ChatID: group.ChatID, Title: group.Title})
 	}
 	return summaries, nil
@@ -427,7 +431,7 @@ func TestHandleCommandError_UnexpectedErrorGetsAGenericReplyButStillPropagates(t
 	settings := chat.Settings{ChatID: common.ChatID{Value: -1}, Locale: common.LocaleRU}
 
 	original := errors.New("database is on fire")
-	err := handler.handleCommandError(context.Background(), settings, nil, "/whatever", original)
+	err := handler.handleCommandError(context.Background(), settings, nil, original)
 
 	if !errors.Is(err, original) {
 		t.Fatalf("expected the original error to still propagate, got %v", err)

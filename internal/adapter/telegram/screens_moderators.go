@@ -368,7 +368,7 @@ func (h *UpdateHandler) createInvitation(ctx context.Context, cb *CallbackQuery,
 		return false, err
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "invitation_created", "")
-	return false, h.invitationCreatedView(ctx, target, settings, inv)
+	return false, h.invitationCreatedView(promptPresentation(ctx, cb), target, settings, inv)
 }
 
 func (h *UpdateHandler) invitationCreatedView(ctx context.Context, target replyTarget, settings chat.Settings, inv chat.ModeratorInvitation) error {
@@ -426,24 +426,53 @@ func (h *UpdateHandler) invitationStatusMessage(status chat.InvitationStatus, lo
 	}
 }
 
-// openInvitationAccept renders the "/start invite_<token>" landing screen:
-// the group's name, the permissions on offer, and Accept/Decline buttons.
-func (h *UpdateHandler) openInvitationAccept(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, token string) error {
-	if h.Invitations == nil {
-		return h.privateStatsMenu(ctx, target, userID, locale)
-	}
-	inv, err := h.Invitations.Invitation(ctx, token)
-	if err != nil {
-		return err
+// Preview and acceptance both require current membership and a current administrator.
+func (h *UpdateHandler) pendingInvitation(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, token string) (*chat.ModeratorInvitation, string, error) {
+	var inv *chat.ModeratorInvitation
+	var err error
+	if h.Invitations != nil {
+		inv, err = h.Invitations.Invitation(ctx, token)
+		if err != nil {
+			return nil, "", err
+		}
 	}
 	if inv == nil {
-		return h.respond(ctx, target, h.Texts.Get("invite.not_found", locale), nil)
+		common.InvalidateNavigation(ctx)
+		return nil, "", h.personalMenuNotice(ctx, target, locale, h.Texts.Get("invite.not_found", locale))
 	}
-	if msg, done := h.invitationStatusMessage(inv.Status(h.Clock.Now()), locale); done {
-		return h.respond(ctx, target, msg, nil)
+	if message, done := h.invitationStatusMessage(inv.Status(h.Clock.Now()), locale); done {
+		common.InvalidateNavigation(ctx)
+		return nil, "", h.personalMenuNotice(ctx, target, locale, message)
 	}
-	chatTitle := h.chatTitleOrID(ctx, inv.ChatID)
-	text := h.Texts.Get("invite.accept_title", locale, escapeHTML(chatTitle), h.permissionListText(inv.Permissions, locale))
+	group, err := h.readableGroup(ctx, inv.ChatID, user)
+	if err != nil {
+		return nil, "", err
+	}
+	if group == nil {
+		common.DenyNavigation(ctx)
+		return nil, "", h.personalMenuNotice(ctx, target, locale, h.Texts.Get("invite.not_member", locale))
+	}
+	admin, err := h.Authorization.IsTelegramAdmin(ctx, inv.ChatID, inv.CreatedBy)
+	if err != nil {
+		return nil, "", err
+	}
+	if !admin {
+		common.DenyNavigation(ctx)
+		return nil, "", h.personalMenuNotice(ctx, target, locale, h.Texts.Get("invite.not_found", locale))
+	}
+	title := strings.TrimSpace(group.Title)
+	if title == "" {
+		title = group.ChatID.String()
+	}
+	return inv, title, nil
+}
+
+func (h *UpdateHandler) openInvitationAccept(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, token string) error {
+	inv, title, err := h.pendingInvitation(ctx, target, userID, locale, token)
+	if err != nil || inv == nil {
+		return err
+	}
+	text := h.Texts.Get("invite.accept_title", locale, escapeHTML(title), h.permissionListText(inv.Permissions, locale))
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("invite.accept_button", locale), cbInvitationAccept(token))},
 		{button(h.Texts.Get("invite.decline_button", locale), cbInvitationDecline(token))},
@@ -451,57 +480,38 @@ func (h *UpdateHandler) openInvitationAccept(ctx context.Context, target replyTa
 	return h.respond(ctx, target, text, &kb)
 }
 
-func (h *UpdateHandler) chatTitleOrID(ctx context.Context, chatID common.ChatID) string {
-	settings, err := h.Chats.Find(ctx, chatID)
-	if err != nil || settings == nil || strings.TrimSpace(settings.Title) == "" {
-		return chatID.String()
-	}
-	return settings.Title
-}
-
-// acceptInvitation is the "✅ Accept" callback: re-validates the invitation
-// (it may have been used/revoked/expired since the accept screen was
-// rendered), checks the accepting user is a member of the target
-// chat, then atomically claims the invitation and appoints them.
 func (h *UpdateHandler) acceptInvitation(ctx context.Context, cb *CallbackQuery, target replyTarget, userID common.UserID, locale common.LocaleCode, token string) error {
-	if h.Invitations == nil {
-		return newValidationError("invitations are not configured")
-	}
-	inv, err := h.Invitations.Invitation(ctx, token)
-	if err != nil {
+	inv, title, err := h.pendingInvitation(ctx, target, userID, locale, token)
+	if err != nil || inv == nil {
 		return err
 	}
-	if inv == nil {
-		return h.respond(ctx, target, h.Texts.Get("invite.not_found", locale), nil)
-	}
-	if msg, done := h.invitationStatusMessage(inv.Status(h.Clock.Now()), locale); done {
-		return h.respond(ctx, target, msg, nil)
-	}
-	chatTitle := h.chatTitleOrID(ctx, inv.ChatID)
-	isMember, err := h.Authorization.IsMember(ctx, inv.ChatID, userID)
-	if err != nil {
-		return err
-	}
-	if !isMember {
-		return h.respond(ctx, target, h.Texts.Get("invite.not_member", locale, escapeHTML(chatTitle)), nil)
-	}
-	ok, err := h.Invitations.UseInvitation(ctx, token, userID, h.Clock.Now())
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return h.respond(ctx, target, h.Texts.Get("invite.used", locale), nil)
-	}
-	displayName := cb.From.DisplayName()
-	username := ""
+	moderator := chat.Moderator{ChatID: inv.ChatID, UserID: userID, AppointedBy: inv.CreatedBy, DisplayName: cb.From.DisplayName(), Permissions: inv.Permissions}
 	if cb.From.Username != nil {
-		username = *cb.From.Username
+		moderator.Username = *cb.From.Username
 	}
-	m := chat.Moderator{ChatID: inv.ChatID, UserID: userID, AppointedBy: inv.CreatedBy, Username: username, DisplayName: displayName, Permissions: inv.Permissions}
-	if err := h.Chats.AddModerator(ctx, m); err != nil {
+	var applied bool
+	err = chat.WithSettingsTransaction(ctx, h.Chats, inv.ChatID, func(tx context.Context) error {
+		group, err := h.Chats.Find(tx, inv.ChatID)
+		if err != nil {
+			return err
+		}
+		if group == nil || !group.Active {
+			return chat.ErrAccessDenied
+		}
+		applied, err = h.Invitations.UseInvitation(tx, token, userID, h.Clock.Now())
+		if err != nil || !applied {
+			return err
+		}
+		return h.Chats.AddModerator(tx, moderator)
+	})
+	if err != nil {
 		return err
 	}
-	h.logAdminAction(ctx, inv.ChatID, &cb.From, "invitation_accepted", displayName)
-	h.logAdminAction(ctx, inv.ChatID, &cb.From, "moderator_added", displayName)
-	return h.respond(ctx, target, h.Texts.Get("invite.accepted", locale, escapeHTML(chatTitle)), nil)
+	if !applied {
+		common.InvalidateNavigation(ctx)
+		return h.personalMenuNotice(ctx, target, locale, h.Texts.Get("invite.not_found", locale))
+	}
+	h.logAdminAction(ctx, inv.ChatID, &cb.From, "invitation_accepted", moderator.DisplayName)
+	h.logAdminAction(ctx, inv.ChatID, &cb.From, "moderator_added", moderator.DisplayName)
+	return h.respond(ctx, target, h.Texts.Get("invite.accepted", locale, escapeHTML(title)), nil)
 }

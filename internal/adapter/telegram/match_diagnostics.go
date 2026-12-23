@@ -21,6 +21,7 @@ func (h *UpdateHandler) matchDiagnostics(ctx context.Context, target replyTarget
 		return err
 	}
 	if !managed {
+		common.DenyNavigation(ctx)
 		return h.respond(ctx, target, h.Texts.Get("error.forbidden", locale), nil)
 	}
 	reader, ok := h.DeadLetters.(matchDeliveryReader)

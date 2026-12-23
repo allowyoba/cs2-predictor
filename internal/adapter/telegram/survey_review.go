@@ -81,14 +81,14 @@ func (h *UpdateHandler) surveyReview(ctx context.Context, cb *CallbackQuery, tar
 		return false, err
 	}
 	if len(issues) != 1 {
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", s.Locale))
+		return true, h.expiredButton(ctx, cb.ID, s.Locale)
 	}
 	item := issues[0]
 	if action == "show" {
 		return false, h.reviewSurveyIssue(ctx, target, s, mask, item)
 	}
 	if action != "redo" || h.Clock.Now().Before(item.AttemptAt.Add(5*time.Minute)) {
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", s.Locale))
+		return true, h.expiredButton(ctx, cb.ID, s.Locale)
 	}
 	return h.retrySurveyIssue(ctx, cb, target, store, s, mask, item)
 }
@@ -99,7 +99,7 @@ func (h *UpdateHandler) retrySurveyIssue(ctx context.Context, cb *CallbackQuery,
 		return false, err
 	}
 	if !changed {
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", s.Locale))
+		return true, h.expiredButton(ctx, cb.ID, s.Locale)
 	}
 	h.logAdminAction(ctx, s.ChatID, &cb.From, "survey_retry", "")
 	if err := h.toast(ctx, cb.ID, h.Texts.Get("setup.requeued", s.Locale)); err != nil {

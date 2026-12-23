@@ -15,7 +15,7 @@ func (h *UpdateHandler) surveyQuestion(ctx context.Context, cb *CallbackQuery, t
 	index, stamp, _ := strings.Cut(raw, ":")
 	n, err := strconv.Atoi(index)
 	if err != nil || n < 1 || n > len(surveyOptionCounts) || !s.Active || s.ChatID.Value >= 0 || cb.From.ID <= 0 {
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", s.Locale))
+		return true, h.expiredButton(ctx, cb.ID, s.Locale)
 	}
 	q := queuedSetupSurvey{RequestedBy: cb.From.ID, Locale: s.Locale,
 		surveyResult: h.surveyForGroup(s, n),
@@ -28,13 +28,13 @@ func (h *UpdateHandler) surveyQuestion(ctx context.Context, cb *CallbackQuery, t
 		return false, h.surveyPreview(ctx, target, s, q)
 	}
 	if action != "send" || !q.confirmed(stamp, h.Clock.Now()) {
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", s.Locale))
+		return true, h.expiredButton(ctx, cb.ID, s.Locale)
 	}
 	return h.queueSingleSurvey(ctx, cb, s, q)
 }
 
 func (q queuedSetupSurvey) confirmation(issued string) (string, error) {
-	return surveyStamp(struct {
+	return confirmationStamp(struct {
 		Survey queuedSetupSurvey
 		Issued string
 	}{q, issued})

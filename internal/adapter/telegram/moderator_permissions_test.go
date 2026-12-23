@@ -76,7 +76,7 @@ func (f *fakeInvitations) UseInvitation(_ context.Context, token string, usedBy 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	inv, ok := f.items[token]
-	if !ok || inv.UsedAt != nil || inv.RevokedAt != nil {
+	if !ok || inv.Status(usedAt) != chat.InvitationPending {
 		return false, nil
 	}
 	inv.UsedAt = &usedAt
@@ -84,17 +84,17 @@ func (f *fakeInvitations) UseInvitation(_ context.Context, token string, usedBy 
 	f.items[token] = inv
 	return true, nil
 }
-func (f *fakeInvitations) RevokeInvitation(_ context.Context, token string) error {
+func (f *fakeInvitations) RevokeInvitation(_ context.Context, group common.ChatID, token string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	inv, ok := f.items[token]
-	if !ok {
-		return nil
+	if !ok || inv.ChatID != group || inv.RevokedAt != nil || inv.UsedAt != nil {
+		return false, nil
 	}
 	now := time.Now()
 	inv.RevokedAt = &now
 	f.items[token] = inv
-	return nil
+	return true, nil
 }
 
 // recordingAdminActions is a minimal in-memory chat.AdminActionLog, kept
@@ -141,7 +141,7 @@ func TestModeratorsAdd_DeniedForPlainModerator(t *testing.T) {
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
 	}
-	body := findSendMessageText(t, *calls)
+	body := privateCallbackAlert(t, *calls)
 	if !strings.Contains(body, ru(t, "error.forbidden")) {
 		t.Fatalf("expected the forbidden reply for a non-admin moderator, got %q", body)
 	}
@@ -241,7 +241,7 @@ func TestGranularPermission_StatsOnlyModeratorCannotChangeLocale(t *testing.T) {
 	if updated.Locale != common.LocaleRU {
 		t.Fatalf("locale = %s, want unchanged RU (view_stats must not grant settings access)", updated.Locale)
 	}
-	body := findSendMessageText(t, *calls)
+	body := privateCallbackAlert(t, *calls)
 	if !strings.Contains(body, ru(t, "error.forbidden")) {
 		t.Fatalf("expected the forbidden reply, got %q", body)
 	}
@@ -478,6 +478,9 @@ func TestInvitationRevoke_AskThenDoPreventsLaterAcceptance(t *testing.T) {
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
 	}
+	if len(*calls) == 0 || (*calls)[0]["ephemeral_message_parameters"] == nil {
+		t.Fatal("invitation link was not private to the admin")
+	}
 	var token string
 	for tok := range invitations.items {
 		token = tok
@@ -547,7 +550,7 @@ func TestInvitation_CreateAndAccept(t *testing.T) {
 
 	// A different member accepts it from their own DM.
 	acceptor := common.UserID{Value: 42}
-	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleMember})
+	handler.Authorization = chat.NewAuthorizationService(handler.Chats, perChatMembership{admins: map[int64][]common.UserID{-1: {{Value: 1}}}})
 	acceptData := cbInvitationAccept(token)
 	acceptCB := &CallbackQuery{ID: "cb2", From: User{ID: acceptor.Value, FirstName: "Newbie"}, Message: &Message{MessageID: 5, Chat: Chat{ID: acceptor.Value, Type: "private"}}, Data: &acceptData}
 	if err := handler.handleCallback(context.Background(), acceptCB); err != nil {

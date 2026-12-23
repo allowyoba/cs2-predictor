@@ -36,6 +36,14 @@ try {
   let rejectGroupSaves = false;
   let personalTimezone = '';
   let adminAllowed = true;
+  let failAdminEntry = false;
+  let denyAdminAction = false;
+  let delayGroupSave;
+  let failSummary = false;
+  let personalReads = 0;
+  let summaryReads = 0;
+  let adminActionCount = 0;
+  let delayAdminAction;
   let duelActions = 0;
   let calendarOversize = false;
   let favoriteActions = 0;
@@ -194,10 +202,16 @@ try {
     }
     if (routePath.endsWith('/me/admin')) {
       assert.equal(route.request().method(), 'GET');
+      if (failAdminEntry && url.searchParams.get('view') === 'entry') return route.fulfill({ status: 503 });
       if (!adminAllowed) return route.fulfill({ json: { messages: [] } });
       return route.fulfill({ json: { messages: [{ text: 'Administration', reply_markup: { inline_keyboard: [
         [{ text: 'Manage groups', callback_data: 'hub:admin:groups' }],
+        [{ text: 'Personal menu', callback_data: 'pstats:menu' }],
       ] } }] } });
+    }
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'pstats:menu') {
+      assert.deepEqual(route.request().postDataJSON(), { callback: 'pstats:menu' });
+      return route.fulfill({ json: { messages: [{ text: 'Personal dashboard' }] } });
     }
     if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'hub:admin:groups') {
       return route.fulfill({ json: { messages: [{ text: 'Managed groups', reply_markup: { inline_keyboard: [
@@ -205,10 +219,14 @@ try {
       ] } }] } });
     }
     if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'manage:open:-fg') {
+      ++adminActionCount;
+      if (denyAdminAction) return route.fulfill({ status: denyAdminAction });
+      if (delayAdminAction) await delayAdminAction;
       return route.fulfill({ json: { messages: [{ text: 'Managing Other Chat' }] } });
     }
     if (routePath === '/api/miniapp/v1/chats/-557/settings') return route.fulfill({ status: 403 });
     if (routePath === '/api/miniapp/v1/chats/-556/settings') {
+      if (delayGroupSave && route.request().method() === 'PATCH') await delayGroupSave;
       if (rejectGroupSaves && route.request().method() === 'PATCH') return route.fulfill({ status: 403 });
       if (route.request().method() === 'PATCH' && route.request().postDataJSON().poll_media_mode) {
         pollMediaMode = route.request().postDataJSON().poll_media_mode;
@@ -226,7 +244,13 @@ try {
         personalTimezone = route.request().postDataJSON().timezone;
         return route.fulfill({ json: { locale: 'EN', timezone: personalTimezone, notify: [] } });
       }
+      if (url.searchParams.get('view') === 'personal') {
+        ++personalReads;
+        return route.fulfill({ json: { locale: 'EN', timezone: personalTimezone, notify: [] } });
+      }
       assert.equal(url.searchParams.get('view'), 'summary');
+      ++summaryReads;
+      if (failSummary) return route.fulfill({ status: 503 });
       return route.fulfill({ json: {
         personal: { locale: 'EN', timezone: personalTimezone, notify: [] },
         chats: [{ id: -556, title: 'Other Chat' }, { id: -557, title: 'Former group' }],
@@ -701,6 +725,9 @@ try {
   await page.locator('[data-target="profile"]').click();
   await page.locator('[data-go="settings"]').click();
   await page.locator('#personalSettings').getByText('Language', { exact: true }).waitFor();
+  assert.ok(personalReads > 0);
+  assert.equal(summaryReads, 0, 'personal settings requested group access');
+  assert.equal(await page.locator('#adminChat option').count(), 0);
   await page.locator('[data-setting-key="personal-timezone"]').fill('Europe/Moscow');
   const writes = changedSettings;
   await simulateResume();
@@ -733,9 +760,56 @@ try {
   assert.equal(await colorScheme(), 'light');
   await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
   await page.locator('[data-screen="profile"].is-active').waitFor();
+  failSummary = true;
   await page.getByRole('button', { name: 'Administration', exact: true }).click();
+  const summaryRetry = page.locator('#adminSettingsStatus').getByRole('button', { name: 'Try again' });
+  await summaryRetry.waitFor();
+  assert.equal(await page.locator('#adminSettingsOpen').isVisible(), false);
+  failSummary = false;
+  await summaryRetry.click();
+  await page.locator('#adminSettingsOpen').waitFor();
+  await page.getByRole('button', { name: 'Personal menu' }).click();
+  await page.locator('[data-screen="menu"].is-active #menuSurface').getByText('Personal dashboard').waitFor();
+  assert.equal(await page.locator('#adminSurface').textContent(), '');
+  await page.locator('#appBack').click();
   await page.getByRole('button', { name: 'Manage groups' }).click();
   await page.locator('#adminSurface').getByText('Managed groups').waitFor();
+  denyAdminAction = 403;
+  const adminSurface = page.locator('#adminSurface');
+  const adminStatus = page.locator('#adminStatus');
+  await adminSurface.getByRole('button', { name: 'Other Chat' }).click();
+  await adminStatus.getByText('You do not have permission', { exact: false }).waitFor();
+  assert.equal(await adminSurface.textContent(), '', 'denied menu must not retain old group actions');
+  assert.equal(await page.locator('#accessNotice').isVisible(), false);
+  assert.equal(await adminStatus.getByRole('button').count(), 0, 'use the existing admin home control');
+  denyAdminAction = 404;
+  await page.locator('#adminHome').click();
+  await page.getByRole('button', { name: 'Manage groups' }).click();
+  assert.equal(adminActionCount, 1, 'recovery must not replay the denied action');
+  await adminSurface.getByRole('button', { name: 'Other Chat' }).click();
+  await adminStatus.getByText('You do not have permission', { exact: false }).waitFor();
+  assert.equal(await adminSurface.textContent(), '', 'removed group actions still visible');
+  assert.equal(adminActionCount, 2);
+  denyAdminAction = false;
+  await page.locator('#adminHome').click();
+  await page.getByRole('button', { name: 'Manage groups' }).click();
+  let releaseAdminAction;
+  delayAdminAction = new Promise((resolve) => { releaseAdminAction = resolve; });
+  const slowRequest = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/me/menu') && request.postDataJSON().callback === 'manage:open:-fg');
+  await adminSurface.getByRole('button', { name: 'Other Chat' }).click();
+  await slowRequest;
+  await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
+  await page.locator('[data-screen="profile"].is-active').waitFor();
+  const delayedResponse = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/me/menu'));
+  releaseAdminAction(); delayAdminAction = null;
+  await delayedResponse;
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await adminSurface.textContent(), '', 'late response restored the previous admin screen');
+  assert.equal(await page.locator('#adminChat option').count(), 0, 'stale group names in picker');
+  await page.locator('#adminOpen').click();
+  await page.getByRole('button', { name: 'Manage groups' }).waitFor();
+  assert.equal(adminActionCount, 3);
+  assert.equal(await adminSurface.getAttribute('aria-busy'), null);
   await page.locator('#adminHome').click();
   await page.getByRole('button', { name: 'Manage groups' }).waitFor();
   await page.locator('#adminSettingsOpen').click();
@@ -843,6 +917,7 @@ try {
   await page.locator('#adminChat').selectOption('-557');
   assert.equal((await forbiddenSettings).status(), 403);
   await auto.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('#adminChat option[value="-557"]').count(), 0);
   await page.locator('#adminChat').selectOption('-556');
   await zone.waitFor();
   assert.equal(await zone.inputValue(), 'Europe/Moscow');
@@ -858,10 +933,48 @@ try {
   assert.equal((await rejectedSave).status(), 403);
   await zone.waitFor({ state: 'detached' });
   assert.equal(await page.locator('#chatSettings').locator('input, select, [role="switch"]').count(), 0);
-  await page.locator('#chatSettings').getByRole('button', { name: 'Try again', exact: true }).waitFor();
-  adminAllowed = false;
+  const retryGroups = page.locator('#chatSettings').getByRole('button', { name: 'Try again', exact: true });
+  await retryGroups.waitFor();
+  assert.equal(await page.locator('#adminChat option[value="-556"]').count(), 0);
+  const writesAfterDenial = changedSettings;
+  rejectGroupSaves = false;
+  await retryGroups.click();
+  await page.locator('#adminChat').selectOption('-556');
+  await timeSection.waitFor();
+  assert.equal(await zone.inputValue(), 'UTC', 'revoked draft was restored');
+  assert.equal(changedSettings, writesAfterDenial, 'retry repeated the rejected write');
+  if (!await timeSection.evaluate((section) => section.open)) await timeSection.locator('summary').click();
+  await zone.fill('Europe/London');
+  let releaseSave;
+  delayGroupSave = new Promise((resolve) => { releaseSave = resolve; });
+  const slowPatch = page.waitForRequest((request) => request.method() === 'PATCH');
+  await page.locator('form').filter({ has: zone }).getByRole('button', { name: 'Save' }).click();
+  await slowPatch;
   await page.locator('[data-target="profile"]').click();
+  const savedLater = page.waitForResponse((response) => response.request().method() === 'PATCH');
+  releaseSave(); delayGroupSave = null;
+  await savedLater;
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await page.locator('#chatSettings').textContent(), '', 'a late save restored old settings');
+  assert.equal(await page.locator('#adminChat option').count(), 0);
+  assert.equal(changedSettings, writesAfterDenial + 1);
+  await page.locator('[data-target="results"]').click();
+  failAdminEntry = true;
+  await page.locator('[data-target="profile"]').click();
+  const entryRetry = page.locator('#adminEntryStatus button');
+  await entryRetry.waitFor();
+  assert.equal(await page.locator('#adminOpen').isVisible(), false);
+  failAdminEntry = false;
+  await entryRetry.click();
+  await page.locator('#adminOpen').waitFor();
+  assert.equal(await page.locator('#adminEntryStatus').textContent(), '');
+  await page.locator('[data-target="results"]').click();
+  adminAllowed = false;
+  const entryChecked = page.waitForResponse((response) => response.url().endsWith('/me/admin?view=entry'));
+  await page.locator('[data-target="profile"]').click();
+  await entryChecked;
   await page.locator('#adminOpen').waitFor({ state: 'hidden' });
+  assert.equal(await entryRetry.count(), 0, 'denied access must not prompt for retry');
   await page.locator('[data-target="results"]').click();
   await page.locator('#chatRail button').filter({hasText:'Test Chat'}).click();
   await page.locator('#accessNotice').waitFor({state:'visible'});
@@ -874,6 +987,7 @@ try {
   assert.equal(await page.locator('#chatRail').textContent(), '');
   assert.equal(await page.locator('#profilePill').textContent(), '');
   showOpenPolls = true;
+  adminAllowed = true;
   for (const language of ['RU', 'EN']) {
     locale = language;
     await page.goto('https://app.test/app/');
@@ -892,6 +1006,15 @@ try {
         [...document.querySelectorAll('.bottom-nav span,.match-meta,.match-teams strong,.quick-metrics small')]
           .every((node) => !node.clientWidth || node.scrollWidth <= node.clientWidth + 1), width);
     }
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.locator('[data-target="profile"]').click();
+    await page.locator('#adminOpen').click();
+    await page.locator('#adminSettingsOpen').waitFor();
+    assert.equal(await page.locator('#admin-title').evaluate((heading) => {
+      const range = document.createRange();
+      range.selectNodeContents(heading);
+      return range.getClientRects().length;
+    }), 1, 'administration title should fit one line with enlarged text');
     await page.locator('[data-target="analytics"]').click();
     await page.locator('section[data-screen="analytics"] [data-go="comparison"]').click();
     await comparison.getByRole('button', { name: 'Other Chat' }).click();

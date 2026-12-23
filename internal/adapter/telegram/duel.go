@@ -32,6 +32,11 @@ func (h *UpdateHandler) duelScreen(ctx context.Context, target replyTarget, user
 	d := duelPanel{h, repo, target, user, locale}
 	err := d.route(ctx, strings.Split(strings.TrimPrefix(data, "duel:"), ":"))
 	if errors.Is(err, scoring.ErrDuelUnavailable) || errors.Is(err, chat.ErrAccessDenied) {
+		if errors.Is(err, chat.ErrAccessDenied) {
+			common.DenyNavigation(ctx)
+		} else {
+			common.InvalidateNavigation(ctx)
+		}
 		return d.show(ctx, d.txt("unavailable"), [][]InlineButton{{button(d.txt("title"), "duel:home"), h.backButton(locale, "pstats:menu")}})
 	}
 	return err
@@ -70,7 +75,7 @@ func (d duelPanel) route(ctx context.Context, a []string) error {
 		return err
 	}
 	if group == nil {
-		return scoring.ErrDuelUnavailable
+		return chat.ErrAccessDenied
 	}
 	if a[0] == "home" && len(a) == 3 {
 		page, err := duelPage(a[2])
@@ -104,7 +109,7 @@ func (d duelPanel) open(ctx context.Context, a []string) error {
 		return err
 	}
 	if group == nil {
-		return scoring.ErrDuelUnavailable
+		return chat.ErrAccessDenied
 	}
 	if a[0] == "revoke" {
 		if err := d.repo.RevokeDuel(ctx, id, d.user); err != nil {

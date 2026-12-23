@@ -133,11 +133,25 @@ snapshot. The menu hides a snapshot older than one hour.
 - For `24h`, `reminders_sent` counts published reminders still in the delivery queue
   history for valid polls. `reminders_answered` counts those with a later retained
   vote by the recipient before closing. These values measure association only.
-- `bot_navigation_total{surface,section,result}` counts Telegram menu taps and
-  Mini App API reads, including retries. Use `surface="private",section="reminder"`
-  for the explicit **My day** shortcut in a reminder. A native URL button does not
-  produce a callback. Only fixed labels reach the counters. Names, links, IDs, choices
-  and raw callback payloads are excluded.
+- `bot_navigation_total{surface,section,result}` counts Telegram button taps in
+  `private` or `group`, recognized `/start` links in `link` and selected API reads
+  and menu actions in `miniapp`. A Mini App menu POST counts once even when it uses
+  a Telegram handler. The profile probe `GET /me/admin?view=entry` only contributes
+  to HTTP metrics. Other reads include refreshes, prefetches and retries.
+- `ok` means the handler completed. `denied` includes a visible refusal or an empty
+  administrative menu after a failed access check, even with HTTP 200. `invalid`
+  includes expired actions and malformed requests. `error` covers service failures.
+  `unauthenticated` covers HTTP 401, including unsigned diagnostics. Only fixed labels
+  reach the counters. Names, links, IDs, choices and raw payloads are excluded.
+  Mini App request errors log the operation and Go error type. A panic after the response
+  starts records a navigation error even if the HTTP status has already been sent.
+- To measure unsuccessful Telegram transitions, divide the increase for
+  `result=~"denied|invalid|error"` by all results over the same period and set of
+  surfaces. Report the sample size. An empty denominator has no rate. Separate
+  Mini App reads from explicit menu actions and exclude unsigned requests from
+  signed activity. A tap on a native URL produces no callback. A recognized
+  bot link counts when Telegram delivers the start command. The explicit
+  **My day** button in a reminder uses `surface="private",section="reminder"`.
 
 ## Investigation
 

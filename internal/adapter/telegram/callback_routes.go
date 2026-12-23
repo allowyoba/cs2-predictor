@@ -91,23 +91,23 @@ var callbackRoutes = []callbackRoute{
 	}},
 	{match: prefixed("settings:section:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		if settingsCategoryForCallback(data) == "" {
-			return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", settings.Locale))
+			return true, h.expiredButton(ctx, cb.ID, settings.Locale)
 		}
 		return false, h.settingsView(ctx, target, settings, cb.Message.Chat.Type == "private")
 	}},
 
 	{match: exact("settings:odds"), guard: guardManager, handle: simple((*UpdateHandler).oddsSettings)},
-	{match: exact("settings:odds:toggle"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
+	{match: exact("settings:odds:toggle"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
 		return h.toggleOdds(ctx, cb, target, settings)
 	}},
-	{match: func(data string) bool { return previewKind(data) != "" }, guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: func(data string) bool { return previewKind(data) != "" }, guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		if err := h.flipChatNotification(ctx, settings.ChatID, previewKind(data)); err != nil {
 			return false, err
 		}
 		h.logAdminAction(ctx, settings.ChatID, &cb.From, "notify", string(previewKind(data)))
 		return false, h.oddsSettings(ctx, target, settings)
 	}},
-	{match: prefixed("settings:odds:policy:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("settings:odds:policy:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.changeOddsPolicy(ctx, cb, target, settings, data)
 	}},
 	{match: exact("odds:contests"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
@@ -303,12 +303,8 @@ var callbackRoutes = []callbackRoute{
 	{match: exact("bulk:menu"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.bulkMenu(ctx, cb, target, settings)
 	}},
-	{match: prefixed("bulk:ask:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.bulkConfirm(ctx, cb, target, settings, strings.TrimPrefix(data, "bulk:ask:"))
-	}},
-	{match: prefixed("bulk:do:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.bulkApply(ctx, cb, target, settings, strings.TrimPrefix(data, "bulk:do:"))
-	}},
+	{match: prefixed("bulk:ask:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).bulkConfirm},
+	{match: prefixed("bulk:do:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).bulkConfirm},
 	{match: exact("settings:timezone"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).timezoneView)},
 	{match: prefixed("settings:tz:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.setTimezone(ctx, cb, target, settings, strings.TrimPrefix(data, "settings:tz:"))
@@ -385,7 +381,7 @@ var callbackRoutes = []callbackRoute{
 		return false, h.notificationPresets(ctx, target, settings, strings.TrimPrefix(data, "settings:presetapply:"), true)
 	}},
 	{match: exact("settings:notify"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsNotify},
-	{match: prefixed("settings:pollmedia:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("settings:pollmedia:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.setPollMedia(ctx, target, settings.ChatID, settings.Locale, strings.TrimPrefix(data, "settings:pollmedia:"))
 	}},
 	{match: prefixed("settings:notifycat:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
@@ -794,8 +790,12 @@ func routeModeratorsInviteRevokeDo(h *UpdateHandler, ctx context.Context, cb *Ca
 		return false, newValidationError("invitations are not configured")
 	}
 	token := strings.TrimPrefix(data, "moderators:invite:revoke:do:")
-	if err := h.Invitations.RevokeInvitation(ctx, token); err != nil {
+	changed, err := h.Invitations.RevokeInvitation(ctx, settings.ChatID, token)
+	if err != nil {
 		return false, err
+	}
+	if !changed {
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "invitation_revoked", "")
 	if err := h.toast(ctx, cb.ID, h.Texts.Get("moderators.invite_revoked", settings.Locale)); err != nil {

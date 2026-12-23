@@ -16,15 +16,18 @@ import (
 // personal statistics family, the chat picker, and the deep links that
 // hand a group's admin panel off to a DM.
 
-// managedChatsMenu lists every chat the user has passed a manager/admin
-// check in, most-recently-confirmed first — tapping one live-reverifies
-// and opens its admin panel (openManagedChat). Entries can be stale (the
-// user may have since lost the rights that put them here); a stale one
-// fails openManagedChat's live recheck with a clear denial rather
-// than silently doing nothing.
+func (h *UpdateHandler) managedGroups(ctx context.Context, user common.UserID) ([]chat.ManagedChatSummary, error) {
+	if h.Authorization == nil {
+		return nil, nil
+	}
+	return chat.CheckedManagedChats(ctx, h.Chats, user, func(ctx context.Context, id common.ChatID) (bool, error) {
+		return h.Authorization.CanManage(ctx, id, user)
+	})
+}
+
 func (h *UpdateHandler) managedChatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, backData string) error {
 	ctx = withCallbackScope(ctx, callbackScope{})
-	chats, err := h.Chats.ManagedChatSummaries(ctx, userID)
+	chats, err := h.managedGroups(ctx, userID)
 	if err != nil {
 		return err
 	}
@@ -45,42 +48,19 @@ func (h *UpdateHandler) managedChatsMenu(ctx context.Context, target replyTarget
 // landing step for both the "/start admin_<id>" deep link and picking a
 // chat from managedChatsMenu.
 func (h *UpdateHandler) openManagedChat(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, targetChatID common.ChatID) error {
-	denied := func() error {
+	settings, err := h.managedGroup(ctx, targetChatID, userID)
+	if errors.Is(err, chat.ErrAccessDenied) {
+		common.DenyNavigation(ctx)
 		kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "hub:admin:groups")}}}
-		return h.respond(ctx, target, h.Texts.Get("dm.admin_denied", locale), &kb)
+		return h.respond(withCallbackScope(ctx, callbackScope{}), target, h.Texts.Get("dm.admin_denied", locale), &kb)
 	}
-	if err := h.requireManager(ctx, targetChatID, userID); err != nil {
-		if errors.Is(err, chat.ErrAccessDenied) {
-			return denied()
-		}
-		var apiErr *APIError
-		if errors.As(err, &apiErr) && apiErr.IsBotRemovedFromChat() {
-			// The live recheck itself failed because the bot is no longer
-			// in the chat at all — this is exactly the stale entry that
-			// used to hang here. Prune it like handleMyChatMember would
-			// have, then deny like any other lost access, instead of
-			// bubbling an error the caller can only repeat forever.
-			if settings, findErr := h.Chats.Find(ctx, targetChatID); findErr == nil && settings != nil && settings.Active {
-				_, _ = chat.ChangeSettings(ctx, h.Chats, *settings, func(next *chat.Settings) bool {
-					next.Active = false
-					return true
-				})
-			}
-			return denied()
-		}
-		return err
-	}
-	settings, err := h.Chats.Find(ctx, targetChatID)
 	if err != nil {
 		return err
-	}
-	if settings == nil || !settings.Active {
-		return denied()
 	}
 	if p := surfaceFrom(ctx); p != nil && p.menu != nil {
 		p.managedChat = &targetChatID
 	} else if err := h.Chats.SetDMSession(ctx, userID, targetChatID); err != nil {
-		loggerFrom(ctx, h.Log).Warn("dm session save failed", "userId", userID.Value, "chatId", targetChatID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("dm session save failed")
 	}
 	// Every button on this panel — and on every screen reachable from it —
 	// carries the chat it belongs to, so opening another chat's panel later
@@ -88,27 +68,39 @@ func (h *UpdateHandler) openManagedChat(ctx context.Context, target replyTarget,
 	return h.menu(withCallbackScope(ctx, chatScope(targetChatID)), target, *settings, true)
 }
 
-const privateChatsPageSize = 8
-
-// privateStatsMenu is the personal root for voters with no managed chats or operator
-// access, so it includes Settings and Help.
-//
-// People who can reach the mode hub get a back button instead; Settings and Help
-// already live on that hub.
-func (h *UpdateHandler) hasHubAccess(ctx context.Context, userID common.UserID) (bool, error) {
-	managesAnyChat, err := h.Chats.HasManagedChat(ctx, userID)
-	if err != nil {
-		return false, err
+func (h *UpdateHandler) managedGroup(ctx context.Context, id common.ChatID, user common.UserID) (*chat.Settings, error) {
+	if id.Value >= 0 || h.Authorization == nil || user.Value <= 0 {
+		return nil, chat.ErrAccessDenied
 	}
-	return managesAnyChat || h.isTeamMatchOperator(ctx, userID), nil
+	settings, err := h.Chats.Find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if settings == nil || !settings.Active {
+		return nil, chat.ErrAccessDenied
+	}
+	if err := h.requireManager(ctx, id, user); err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.IsBotRemovedFromChat() {
+			if !apiErr.isDescriptionContains("bot is not a member", "bot was kicked", "chat not found") {
+				return nil, chat.ErrAccessDenied
+			}
+			// A restricted member list alone cannot establish that the bot was removed.
+			_, _ = chat.ChangeSettings(ctx, h.Chats, *settings, func(next *chat.Settings) bool {
+				next.Active = false
+				return true
+			})
+			return nil, chat.ErrAccessDenied
+		}
+		return nil, err
+	}
+	return settings, nil
 }
 
+const privateChatsPageSize = 8
+
 func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	hubAccess, err := h.hasHubAccess(ctx, userID)
-	if err != nil {
-		return err
-	}
-	return h.renderPrivateStatsMenu(ctx, target, userID, locale, hubAccess)
+	return h.renderPrivateStatsMenu(ctx, target, userID, locale, h.hasHubAccess(ctx, userID))
 }
 
 func (h *UpdateHandler) renderPrivateStatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, hubAccess bool) error {
@@ -173,28 +165,18 @@ func (h *UpdateHandler) privateResultsMenu(ctx context.Context, target replyTarg
 	return h.respond(ctx, target, h.Texts.Get("private.stats_choose", locale), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-// personalRootBack is the back target for a screen modeHub and
-// privateStatsMenu both offer directly (Settings, Help) — see each's own
-// hubAccess branch. Such a screen has two different parents depending on
-// hubAccess, so its own back button has to follow whichever one actually
-// opened it rather than always assuming privateStatsMenu: hub:root once a
-// hub exists above the cabinet, pstats:menu when the cabinet is this
-// person's actual root. Getting this wrong drops the reader into a screen
-// they were never on — exactly what happened here before this was split out.
+// A back target is only a hint. Opening the hub rechecks actual rights.
 func (h *UpdateHandler) personalRootBack(ctx context.Context, userID common.UserID) (string, error) {
-	hubAccess, err := h.hasHubAccess(ctx, userID)
+	indexed, err := h.Chats.HasManagedChat(ctx, userID)
 	if err != nil {
 		return "", err
 	}
-	if hubAccess {
+	if indexed || h.isTeamMatchOperator(ctx, userID) {
 		return "hub:root", nil
 	}
 	return "pstats:menu", nil
 }
 
-// privateSettingsMenu groups the person's own preferences — notifications,
-// language, display name — behind one entry point, instead of each living
-// as its own top-level button alongside unrelated stats/navigation actions.
 func (h *UpdateHandler) privateSettingsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	back, err := h.personalRootBack(ctx, userID)
 	if err != nil {

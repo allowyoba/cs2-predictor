@@ -1,8 +1,10 @@
 package telegram
 
 import (
+	"cmp"
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 
 	"cs2predictor/internal/domain/chat"
@@ -66,21 +68,19 @@ func findBulkSetting(kind string) (bulkSetting, bool) {
 	return bulkSetting{}, false
 }
 
-// bulkTargets lists the chats a copy would land in: every chat the user
-// manages except the one being copied FROM. Rights are re-verified per
-// chat at apply time, not here — this is only what to offer.
-func (h *UpdateHandler) bulkTargets(ctx context.Context, userID common.UserID, source common.ChatID) ([]chat.Settings, error) {
-	managed, err := h.Chats.ManagedChats(ctx, userID)
+func (h *UpdateHandler) bulkTargets(ctx context.Context, user common.UserID, source common.ChatID) ([]chat.ManagedChatSummary, error) {
+	groups, err := chat.CheckedManagedChats(ctx, h.Chats, user, func(ctx context.Context, id common.ChatID) (bool, error) {
+		if id == source {
+			return false, nil
+		}
+		return h.Authorization.HasPermission(ctx, id, user, chat.PermissionManageGroupSettings)
+	})
 	if err != nil {
 		return nil, err
 	}
-	targets := make([]chat.Settings, 0, len(managed))
-	for _, c := range managed {
-		if c.ChatID != source {
-			targets = append(targets, c)
-		}
-	}
-	return targets, nil
+	// last_confirmed_at may change while this preview is on screen.
+	slices.SortFunc(groups, func(a, b chat.ManagedChatSummary) int { return cmp.Compare(a.ChatID.Value, b.ChatID.Value) })
+	return groups, nil
 }
 
 // bulkMenu offers one button per copyable setting, each labelled with the
@@ -107,68 +107,77 @@ func (h *UpdateHandler) bulkMenu(ctx context.Context, cb *CallbackQuery, target 
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-// bulkConfirm names every chat that is about to change before anything
-// does. A bulk write is the one place in this bot where a misread button
-// costs more than one undo.
-func (h *UpdateHandler) bulkConfirm(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, kind string) error {
+func (h *UpdateHandler) bulkConfirm(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	action, payload, _ := strings.Cut(strings.TrimPrefix(data, "bulk:"), ":")
+	kind, reviewed, _ := strings.Cut(payload, ":")
 	setting, ok := findBulkSetting(kind)
-	if !ok {
-		return newValidationError("unknown bulk setting %q", kind)
+	if !ok || !settings.Active {
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
 	}
 	targets, err := h.bulkTargets(ctx, common.UserID{Value: cb.From.ID}, settings.ChatID)
 	if err != nil {
-		return err
+		return false, err
+	}
+	stamp, err := confirmationStamp(struct {
+		User        int64
+		Source      common.ChatID
+		Kind, Value string
+		Targets     []chat.ManagedChatSummary
+	}{cb.From.ID, settings.ChatID, kind, setting.value(settings), targets})
+	if err != nil {
+		return false, err
+	}
+	if action == "do" && reviewed == stamp && len(targets) > 0 {
+		return false, h.bulkApply(ctx, cb, target, settings, setting, targets)
+	}
+	var notice string
+	if action == "do" {
+		common.InvalidateNavigation(ctx)
+		notice = h.Texts.Get("bulk.changed", settings.Locale) + "\n\n"
 	}
 	back := []InlineButton{h.backButton(settings.Locale, "bulk:menu")}
 	if len(targets) == 0 {
-		return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("bulk.no_targets", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
+		return false, h.respond(ctx, target, managedScreenContext(target, settings, notice+h.Texts.Get("bulk.no_targets", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
 	}
 
 	names := make([]string, 0, len(targets))
 	for _, t := range targets {
 		names = append(names, "• "+escapeHTML(truncate(t.Title, 40)))
 	}
-	text := h.Texts.Get("bulk.confirm", settings.Locale,
+	text := notice + h.Texts.Get("bulk.confirm", settings.Locale,
 		bold(h.Texts.Get(bulkSettingKey(kind), settings.Locale)),
 		bold(escapeHTML(setting.value(settings))),
 		len(targets)) + "\n\n" + strings.Join(names, "\n")
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("bulk.apply", settings.Locale), "bulk:do:"+kind)},
+		{button(h.Texts.Get("bulk.apply", settings.Locale), "bulk:do:"+kind+":"+stamp)},
 		back,
 	}}
-	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
+	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }
 
-// bulkApply writes the setting into every managed chat, re-verifying
-// rights per chat: the managed-chats index is a cache of past checks, and
-// somebody may have been demoted in one of those chats since. A chat that
-// refuses is skipped and counted, not fatal — the other chats still get
-// their change, and the result screen says how many were skipped.
-func (h *UpdateHandler) bulkApply(ctx context.Context, cb *CallbackQuery, screen replyTarget, settings chat.Settings, kind string) error {
-	setting, ok := findBulkSetting(kind)
-	if !ok {
-		return newValidationError("unknown bulk setting %q", kind)
-	}
-	userID := common.UserID{Value: cb.From.ID}
-	targets, err := h.bulkTargets(ctx, userID, settings.ChatID)
-	if err != nil {
-		return err
-	}
-
+func (h *UpdateHandler) bulkApply(ctx context.Context, cb *CallbackQuery, screen replyTarget, settings chat.Settings, setting bulkSetting, targets []chat.ManagedChatSummary) error {
+	kind := setting.kind
 	applied, skipped := 0, 0
 	for _, target := range targets {
-		if err := h.Authorization.RequireManager(ctx, target.ChatID, userID); err != nil {
-			skipped++
-			continue
-		}
 		var changed bool
-		if _, err := chat.ChangeSettings(ctx, h.Chats, target, func(next *chat.Settings) bool {
-			before := *next
-			setting.apply(settings, next)
-			changed = !reflect.DeepEqual(*next, before)
-			return changed
-		}); err != nil {
-			loggerFrom(ctx, h.Log).Warn("bulk settings apply failed", "chatId", target.ChatID.Value, "kind", kind, "error", err)
+		err := chat.WithSettingsTransaction(ctx, h.Chats, target.ChatID, func(tx context.Context) error {
+			current, err := h.Chats.Find(tx, target.ChatID)
+			if err != nil {
+				return err
+			}
+			if current == nil || !current.Active || current.Title != target.Title {
+				return chat.ErrAccessDenied
+			}
+			next := *current
+			setting.apply(settings, &next)
+			changed = !reflect.DeepEqual(next, *current)
+			if changed {
+				_, err = h.Chats.Save(tx, next)
+			}
+			return err
+		})
+		if err != nil {
+			loggerFrom(ctx, h.Log).Warn("bulk settings apply failed", "kind", kind)
 			skipped++
 			continue
 		}

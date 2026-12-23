@@ -235,6 +235,7 @@ func (h *UpdateHandler) confirmUnsubscribe(ctx context.Context, cb *CallbackQuer
 		return false, err
 	}
 	if pending == nil || pending.Expired(h.Clock.Now()) {
+		common.InvalidateNavigation(ctx)
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("events.unsubscribe_expired", common.LocaleRU))
 	}
 	settings, err := h.Chats.Find(ctx, pending.ChatID)
@@ -242,6 +243,7 @@ func (h *UpdateHandler) confirmUnsubscribe(ctx context.Context, cb *CallbackQuer
 		return false, err
 	}
 	if settings == nil {
+		common.InvalidateNavigation(ctx)
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("events.unsubscribe_expired", common.LocaleRU))
 	}
 	if err := h.requireManager(ctx, pending.ChatID, actor); err != nil {
@@ -258,6 +260,7 @@ func (h *UpdateHandler) confirmUnsubscribe(ctx context.Context, cb *CallbackQuer
 		return h.applyApprovedGameDisable(ctx, cb, *pending, *settings)
 	}
 	if pending.EventID == nil {
+		common.InvalidateNavigation(ctx)
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("events.unsubscribe_expired", settings.Locale))
 	}
 	eventID := *pending.EventID
@@ -339,6 +342,7 @@ func (h *UpdateHandler) rejectUnsubscribe(ctx context.Context, cb *CallbackQuery
 		return false, err
 	}
 	if pending == nil || pending.Expired(h.Clock.Now()) {
+		common.InvalidateNavigation(ctx)
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("events.unsubscribe_expired", common.LocaleRU))
 	}
 	settings, err := h.Chats.Find(ctx, pending.ChatID)
@@ -346,6 +350,7 @@ func (h *UpdateHandler) rejectUnsubscribe(ctx context.Context, cb *CallbackQuery
 		return false, err
 	}
 	if settings == nil {
+		common.InvalidateNavigation(ctx)
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("events.unsubscribe_expired", common.LocaleRU))
 	}
 	if err := h.requireManager(ctx, pending.ChatID, actor); err != nil {

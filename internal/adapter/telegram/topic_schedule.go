@@ -64,7 +64,7 @@ func (h *UpdateHandler) refreshSchedule(ctx context.Context, cb *CallbackQuery, 
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("schedule.busy", s.Locale))
 	}
 	if errors.Is(err, errScheduleExpired) {
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", s.Locale))
+		return true, h.expiredButton(ctx, cb.ID, s.Locale)
 	}
 	if err != nil {
 		return false, err
