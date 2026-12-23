@@ -148,6 +148,26 @@ func TestEditPostChangesCardWithoutSendingNewMedia(t *testing.T) {
 	}
 }
 
+func TestLongCorrectionKeepsForecastInsideMediaCaption(t *testing.T) {
+	for _, kind := range []string{"photo", "animation"} {
+		t.Run(kind, func(t *testing.T) {
+			srv, calls := newRecordingServer(t)
+			defer srv.Close()
+			h, chats := newTestHandler(t, srv)
+			post := common.PublishedPost{ChatID: -1, MessageID: 6, Media: kind}
+			text := "<b>Corrected 2:1</b>\n\n<tg-spoiler>Hidden &amp; private</tg-spoiler>\n\n" + strings.Repeat("Long name\n", 150)
+			body := map[string]any{"chat_id": int64(-1), "parse_mode": "HTML", "text": text}
+			if err := publishPost(t.Context(), h.Client, chats, body, &post); err != nil {
+				t.Fatal(err)
+			}
+			if len(*calls) != 1 || (*calls)[0]["__method"] != "editMessageCaption" || (*calls)[0]["parse_mode"] != "HTML" ||
+				(*calls)[0]["caption"] != boundedHTMLCaption(text) || body["text"] != text {
+				t.Fatal("incorrect correction caption or replacement")
+			}
+		})
+	}
+}
+
 func TestPostRejectsAnotherTopicBeforeTelegram(t *testing.T) {
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
