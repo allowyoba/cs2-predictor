@@ -463,7 +463,11 @@ five or more predictions, call an underdog win, get three outcomes right
 in a row and play both games. Underdogs use the lower sum of reciprocal
 odds for a side to win, with a complete line captured before the deadline.
 
-Duels use the original group polls. Both picks appear only after closure.
+Duels use the original group polls. If a match moves, starts early or
+loses its subscription, the accepted duel stays in history. Its voting
+link and deadline disappear until the poll is available again. The Mini
+App also checks deadlines on tap, including after a pause.
+Both picks appear only after closure.
 The duel sums settled points, counts missed picks as zero and follows
 corrections and cancellations without awarding extra leaderboard points.
 Day and tournament duels also include newly published polls. Reopen

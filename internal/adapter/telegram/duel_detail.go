@@ -115,14 +115,16 @@ func (d duelPanel) summary(duel scoring.Duel) string {
 }
 
 func (d duelPanel) match(duel scoring.Duel, m scoring.DuelMatch, zone *time.Location) (string, *InlineButton) {
-	label := m.ClosesAt.In(zone).Format("02.01 15:04") + " · " + truncate(m.First, 20) + " — " + truncate(m.Second, 20)
+	teams := truncate(m.First, 20) + " — " + truncate(m.Second, 20)
+	if !m.Closed && (m.MessageID == nil || !d.Clock.Now().Before(m.ClosesAt)) {
+		return escapeHTML(teams) + " · " + d.txt("waiting"), nil
+	}
+	label := m.ClosesAt.In(zone).Format("02.01 15:04") + " · " + teams
 	line := escapeHTML(label)
 	if !m.Closed {
-		if d.Clock.Now().Before(m.ClosesAt) {
-			if link := common.TelegramMessageURL(duel.Chat.Value, m.MessageID, m.TopicID); link != "" {
-				b := urlButton(label, link)
-				return line, &b
-			}
+		if link := common.TelegramMessageURL(duel.Chat.Value, m.MessageID, m.TopicID); link != "" {
+			b := urlButton(label, link)
+			return line, &b
 		}
 		return line, nil
 	}

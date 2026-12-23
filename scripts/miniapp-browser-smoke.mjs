@@ -52,6 +52,7 @@ try {
     } } });
     window.Telegram = { WebApp: {
       initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark',
+      openedPolls: [], openTelegramLink(url) { this.openedPolls.push(url); },
       onEvent(name, callback) { this[name] = callback; },
       BackButton: { show() {}, hide() {}, onClick(callback) { this.click = callback; } },
       setHeaderColor(color) { this.headerColor = color; },
@@ -104,7 +105,9 @@ try {
         poll_url: 'https://t.me/c/1123456789/17/42' };
       const unanswered = showOpenPolls ? [open, { ...open, poll_url: '', series: 'BO2', scoring: { mode: 'series', series: 'BO2', awards: [2, 0] } },
         { ...open, closes_at: new Date(Date.now() - 2000).toISOString() }] : [];
-      return route.fulfill({ json: { count: 1, unanswered, entries: [{
+      const voting = showOpenPolls ? [{ ...open, scoring: undefined, voting_open: true, predicted: '2:1' }] : [];
+      return route.fulfill({ json: { count: 1 + voting.length, unanswered, entries: [...voting, {
+        poll_url: 'https://t.me/c/1123456789/40', voting_open: false, closes_at: new Date(Date.now() - 1000).toISOString(),
         scoring: { mode: 'series', series: 'BO5', awards: [5, 3, 1, 0] },
         game: 'CS2', event: 'Active Cup', first_team: 'Alpha', second_team: 'Beta',
         predicted: '2:0', consensus: { total: 4, same_score: 1, majority: 'SECOND', votes: 3, agreed: false }, status: 'POSTPONED', starts_at: '2026-12-04T20:00:00Z',
@@ -127,7 +130,8 @@ try {
         form: { recent: [true], current_streak: 1, best_streak: 1 },
         games: [{ game: 'CS2', predictions: 2, accuracy: 50, recent: [true, false] },
           { game: 'DOTA2', predictions: url.searchParams.has('game') ? 2 : 0, accuracy: 50, recent: [false, true] }],
-        chats: [{ id: -555, title: 'Test Chat', chat: 'Test Chat' }, { id: -556, title: 'Other Chat', chat: 'Other Chat' }],
+        chats: [{ id: -555, title: 'Test Chat', chat: 'Test Chat', predictions: 3 },
+          { id: -556, title: 'Other Chat', chat: 'Other Chat', predictions: 2 }],
       } });
     }
     if (routePath.endsWith('/me/favorites')) {
@@ -258,7 +262,19 @@ try {
       if (calendarOversize) return route.fulfill({ status: 422 });
       return route.fulfill({contentType:'text/calendar', body:'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'});
     }
-    if (routePath.endsWith('/schedule')) return route.fulfill({json:{truncated:true,entries:[{game:'CS2',event:'Cup',first_team:'Alpha',second_team:'Beta',starts_at:'2026-12-04T20:00:00Z'}]}});
+    if (routePath.endsWith('/schedule')) {
+      const match = { game: 'CS2', event: 'Cup', first_team: 'Alpha', second_team: 'Beta',
+        starts_at: new Date(Date.now() + 1800000).toISOString(), poll_url: 'https://t.me/c/1123456789/17/42' };
+      return route.fulfill({ json: { truncated: true, entries: [match,
+        { ...match, first_team: 'Late', starts_at: new Date(Date.now() - 1000).toISOString() },
+        { ...match, first_team: 'Invalid', poll_url: 'https://example.invalid/' }] } });
+    }
+    if (routePath.endsWith('/year-election')) {
+      const selected = url.searchParams.get('chat') === '-556';
+      return route.fulfill({ json: { stage: selected ? 'runoff' : 'winner', candidates: [],
+        poll_url: selected ? 'https://t.me/c/1123456789/17/43' : 'https://t.me/c/1123456789/41',
+        deadline: new Date(Date.now() + (selected ? 1800000 : -1000)).toISOString() } });
+    }
     if (routePath.endsWith('/playoffs/pick')) {
       assert.equal(route.request().method(), 'POST');
       assert.equal(url.searchParams.get('event'), 'summer');
@@ -350,6 +366,29 @@ try {
   await page.locator('#openPollList').getByText('BO2 · Points 2 / 0').click();
   await page.locator('#openPollList').getByText('Any other score earns 0.', { exact: false }).waitFor();
   await page.locator('#openPollList').getByText('Open the poll in the group').waitFor();
+  const checkDeadline = async (link, endpoint) => {
+    await link.waitFor();
+    const url = await link.getAttribute('href');
+    const before = await page.evaluate(() => window.Telegram.WebApp.openedPolls.length);
+    await link.click();
+    assert.deepEqual(await page.evaluate(() => window.Telegram.WebApp.openedPolls.slice(-1)), [url]);
+    // Advance only the click handler's clock, as if the webview had paused timers.
+    const reloaded = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith(endpoint));
+    const prevented = await link.evaluate((node) => {
+      const original = Date.now;
+      Date.now = () => original() + 7200000;
+      try { return !node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); }
+      finally { Date.now = original; }
+    });
+    assert.ok((await reloaded).ok(), endpoint);
+    assert.ok(prevented);
+    assert.equal(await page.evaluate(() => window.Telegram.WebApp.openedPolls.length), before + 1);
+    await link.waitFor();
+  };
+  await checkDeadline(page.locator('#openPollList a').first(), '/active');
+  await checkDeadline(page.locator('#activeList a[href$="/42"]'), '/active');
+  await page.locator('#activeList a[href$="/40"]').click();
+  assert.equal(await page.evaluate(() => window.Telegram.WebApp.openedPolls.at(-1)), 'https://t.me/c/1123456789/40');
   showOpenPolls = false;
   const alphaCrest = page.locator('#activeList [data-crest-name="Alpha"] img');
   await alphaCrest.waitFor();
@@ -453,6 +492,9 @@ try {
   await page.locator('[data-go="schedule"]').click();
   await page.getByText('Alpha · Beta').waitFor();
   await page.getByText('Showing the next 100 matches.', { exact: false }).waitFor();
+  const scheduleLinks = page.locator('#scheduleList a');
+  assert.equal(await scheduleLinks.count(), 1);
+  await checkDeadline(scheduleLinks, '/schedule');
   const chatScope = page.locator('#chatRail');
   await chatScope.getByRole('button', { name: 'Personal subscriptions' }).waitFor();
   const personalExport = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/schedule/ics'));
@@ -562,6 +604,7 @@ try {
   await pickLink.waitFor();
   assert.equal(await bracket.getByRole('link').count(), 1);
   assert.equal(await pickLink.getAttribute('href'), 'https://t.me/c/1123456789/17/42');
+  await checkDeadline(pickLink, '/playoffs');
   await bracket.locator(':scope > select').selectOption('summer');
   await bracket.getByText('Summer Cup', { exact: true }).waitFor();
   playoffDeadline = Date.now() + 1200;
@@ -590,6 +633,18 @@ try {
   });
   await page.locator('#chatRail button').filter({ hasText: 'Other Chat' }).click();
   assert.equal((await scopedChat).status(), 200);
+  await page.locator('[data-target="dashboard"]').click();
+  await page.locator('section[data-screen="dashboard"] [data-go="achievements"]').click();
+  const yearLink = page.locator('#yearElection a');
+  await yearLink.waitFor();
+  assert.equal(await yearLink.getAttribute('href'), 'https://t.me/c/1123456789/17/43');
+  await checkDeadline(yearLink, '/year-election');
+  await chatScope.getByRole('button', { name: 'All chats' }).click();
+  await page.locator('#yearElection select').first().selectOption('-555');
+  await page.locator('#yearElection a[href$="/41"]').click();
+  assert.equal(await page.evaluate(() => window.Telegram.WebApp.openedPolls.at(-1)), 'https://t.me/c/1123456789/41');
+  await chatScope.getByRole('button', { name: 'Other Chat' }).click();
+  await page.locator('#yearElection a[href$="/43"]').waitFor();
   await page.locator('[data-target="profile"]').click();
   await page.locator('[data-go="settings"]').click();
   await page.locator('#personalSettings').getByText('Language', { exact: true }).waitFor();
@@ -711,7 +766,7 @@ try {
   for (const language of ['RU', 'EN']) {
     locale = language;
     await page.goto('https://app.test/app/');
-    await page.locator('#activeList .active-row').waitFor();
+    await page.locator('#activeList .active-row').nth(1).waitFor();
     assert.equal(await page.locator('html').getAttribute('lang'), language.toLowerCase());
     await page.evaluate(() => {
       const labels = [...document.querySelectorAll('h1,h2,h3,button,span,strong,p,small,a,input,select,.match-meta')];

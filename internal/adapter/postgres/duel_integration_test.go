@@ -185,3 +185,75 @@ func TestDuelOneSeatAndStaleScopes(t *testing.T) {
 		t.Fatalf("new tournament poll: %v", err)
 	}
 }
+
+func TestDuelLinksTrackAvailabilityWithoutLosingTheMatch(t *testing.T) {
+	f := newDuelFixture(t)
+	id, preview := f.invite(scoring.DuelPicks), f.invite(scoring.DuelEvent)
+	if err := f.repo.AcceptDuel(f.ctx, id, f.guest, f.now); err != nil {
+		t.Fatal(err)
+	}
+	check := func(stage string, now time.Time, available bool) {
+		t.Helper()
+		d, err := f.repo.Duel(f.ctx, id, f.guest, now)
+		if err != nil || len(d.Matches) != 1 || d.Finished {
+			t.Fatalf("%s: lost accepted duel: %v", stage, err)
+		}
+		m := d.Matches[0]
+		if m.Guest != nil || m.Host != nil || m.Actual != nil || m.Closed {
+			t.Errorf("%s: revealed a pick before closure", stage)
+		}
+		if available {
+			if m.MessageID == nil || *m.MessageID != 42 || m.TopicID == nil || *m.TopicID != 17 {
+				t.Errorf("%s: missing original poll", stage)
+			}
+		} else if m.MessageID != nil || m.TopicID != nil {
+			t.Errorf("%s: obsolete link", stage)
+		}
+		_, err = f.repo.Duel(f.ctx, preview, f.other, now)
+		if (available && err != nil) || (!available && !errors.Is(err, scoring.ErrDuelUnavailable)) {
+			t.Errorf("%s: unusable invitation or incorrect preview: %v", stage, err)
+		}
+	}
+	now := f.now.Add(time.Minute)
+	check("eligible", now, true)
+	check("deadline", f.deadline, false)
+	const current = " WHERE id=(SELECT match_id FROM match_poll WHERE id=$1)"
+	f.run("UPDATE esport_match SET scheduled_at=$2"+current, f.poll.Value, f.deadline.Add(time.Hour))
+	check("postponed", now, false)
+	f.run("UPDATE esport_match SET scheduled_at=$2,actual_started_at=$3"+current, f.poll.Value, f.deadline, now)
+	check("early start", now, false)
+	f.run("UPDATE esport_match SET actual_started_at=NULL"+current, f.poll.Value)
+	check("restored", now, true)
+	f.run("UPDATE event_subscription SET active=false WHERE chat_id=$1", f.chat.Value)
+	check("subscription disabled", now, false)
+	f.run("UPDATE event_subscription SET active=true WHERE chat_id=$1", f.chat.Value)
+	check("resubscribed", now, true)
+	f.run("UPDATE match_poll SET status='OPEN',closes_at=$1,published_at=$2,telegram_message_id=43 WHERE id<>$3", f.deadline.Add(time.Hour), now, f.poll.Value)
+	f.run("UPDATE esport_match SET scheduled_at=$1 WHERE id IN (SELECT match_id FROM match_poll WHERE id<>$2)", f.deadline.Add(time.Hour), f.poll.Value)
+	if d, err := f.repo.Duel(f.ctx, preview, f.other, now); err != nil || len(d.Matches) != 2 {
+		t.Fatal("event preview missed new poll")
+	}
+	f.run("UPDATE match_poll SET status='CLOSED' WHERE id=$1", f.poll.Value)
+	if _, err := f.repo.Duel(f.ctx, preview, f.other, now); !errors.Is(err, scoring.ErrDuelUnavailable) {
+		t.Fatal("one new poll masked a closed invitation poll")
+	}
+	f.run("UPDATE event_subscription SET active=false WHERE chat_id=$1", f.chat.Value)
+	d, err := f.repo.Duel(f.ctx, id, f.host, now)
+	if err != nil || len(d.Matches) != 1 || !d.Matches[0].Closed || d.Matches[0].Guest == nil {
+		t.Fatal("subscription change hid the closed comparison")
+	}
+}
+
+func TestDuelPreviewRejectsPollMovedToDifferentDay(t *testing.T) {
+	f := newDuelFixture(t)
+	id := f.invite(scoring.DuelDay)
+	f.run("UPDATE match_poll SET status='OPEN',closes_at=$1,published_at=$2,telegram_message_id=43 WHERE id<>$3", f.deadline, f.now, f.poll.Value)
+	f.run("UPDATE match_poll SET closes_at=$1 WHERE id=$2", f.deadline.Add(48*time.Hour), f.poll.Value)
+	f.run("UPDATE esport_match m SET scheduled_at=p.closes_at FROM match_poll p WHERE p.match_id=m.id AND p.chat_id=$1", f.chat.Value)
+	if _, err := f.repo.Duel(f.ctx, id, f.guest, f.now); !errors.Is(err, scoring.ErrDuelUnavailable) {
+		t.Error("new poll hid a change of day for the initial match")
+	}
+	if err := f.repo.AcceptDuel(f.ctx, id, f.guest, f.now); !errors.Is(err, scoring.ErrDuelUnavailable) {
+		t.Error("accepted a different set of matches")
+	}
+}
