@@ -41,6 +41,7 @@ type ActivePrediction struct {
 	PollID        common.PollID
 	PollMessageID *int64
 	VotingOpen    bool
+	PollClosed    bool // An open poll can temporarily be unavailable during rescheduling.
 	PollTopicID   *int64
 	ChatID        common.ChatID
 	ChatTitle     string

@@ -95,11 +95,12 @@ func TestMiniappActive_ShowsWhatIsStillRunningWithItsBroadcast(t *testing.T) {
 type liveForecastReader struct {
 	stubActive
 	requested int
+	forecasts map[common.PollID]*common.AIForecast
 }
 
 func (s *liveForecastReader) AIForecasts(_ context.Context, ids []common.PollID) (map[common.PollID]*common.AIForecast, error) {
 	s.requested += len(ids)
-	return nil, nil
+	return s.forecasts, nil
 }
 
 func TestActiveReauthorizesBeforeReadingForecasts(t *testing.T) {
@@ -107,8 +108,8 @@ func TestActiveReauthorizesBeforeReadingForecasts(t *testing.T) {
 	id := common.ChatID{Value: -1001234567890}
 	msg := int64(42)
 	rows := &liveForecastReader{stubActive: stubActive{active: []scoring.ActivePrediction{
-		{ChatID: id, PollMessageID: &msg, ChatTitle: "Group"},
-		{ChatID: id, PollMessageID: &msg, ChatTitle: "Group"},
+		{ChatID: id, PollMessageID: &msg, ChatTitle: "Group", PollClosed: true},
+		{ChatID: id, PollMessageID: &msg, ChatTitle: "Group", PollClosed: true},
 	}}}
 	authz := &testScheduleMembership{allowed: true}
 	handler := activeHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), rows, authz)
@@ -130,6 +131,32 @@ func TestActiveReauthorizesBeforeReadingForecasts(t *testing.T) {
 	got, _, err := activeView(t.Context(), &stubActive{active: personal}, common.UserID{Value: 7}, scope{}, nil, common.SystemUTCClock())
 	if err != nil || len(got) != 1 || got[0].ChatID.Value != 7 {
 		t.Fatal("unverified group or foreign private scope")
+	}
+}
+
+func TestActiveForecastsOnlyForConfirmedClosedPolls(t *testing.T) {
+	user := common.ChatID{Value: 7}
+	rows := &liveForecastReader{forecasts: map[common.PollID]*common.AIForecast{}}
+	for _, state := range []struct{ voting, closed bool }{{true, false}, {false, false}, {false, true}} {
+		id := common.NewPollID()
+		rows.active = append(rows.active, scoring.ActivePrediction{PollID: id, ChatID: user, VotingOpen: state.voting, PollClosed: state.closed, Consensus: &scoring.PollConsensus{Total: 3}})
+		// Simulate a later read returning more than the requested snapshot.
+		rows.forecasts[id] = &common.AIForecast{Score: "2:1", Reason: "private"}
+	}
+	handler := activeHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), rows, nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, miniAppRequest(t, "/api/miniapp/v1/me/active", signInitData(t, `{"id":7,"first_name":"Root"}`, time.Now())))
+	var body activeDTO
+	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &body) != nil || len(body.Entries) != 3 {
+		t.Fatal("missing active entries")
+	}
+	if rows.requested != 1 || body.Entries[2].AI == nil || body.Entries[2].Consensus == nil {
+		t.Fatal("only a confirmed closed poll should load its forecast")
+	}
+	for _, e := range body.Entries[:2] {
+		if e.AI != nil || e.Consensus != nil {
+			t.Fatal("unconfirmed voting result exposed")
+		}
 	}
 }
 
