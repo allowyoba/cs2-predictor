@@ -1242,7 +1242,7 @@
   }
 
   function votingOpen(entry) {
-    return entry.voting_open && !entry.live && Date.parse(entry.closes_at) > Date.now();
+    return entry.voting_open && !entry.poll_closed && !entry.live && Date.parse(entry.closes_at) > Date.now();
   }
 
   function addOddsPreview(parent, entry) {
@@ -1393,13 +1393,15 @@
     const teams = teamPair(entry);
 
     const meta = el('div', 'match-meta');
-    meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
+    const source = [entry.chat, entry.event || gameLabel(entry.game)].filter(Boolean).join(' · ');
+    meta.append(el('span', null, source), el('span', null, '·'),
       el('span', null, entry.live ? t('ui.live_now') : matchStartText(entry)));
     main.append(teams, meta);
     addScoring(main, entry);
-    showConsensus(main, entry);
+    const closed = entry.poll_closed === true && !entry.voting_open;
+    if (closed) showConsensus(main, entry);
     addOddsPreview(main, entry);
-    if (entry.ai && !entry.voting_open && entry.ai_state?.status !== 'DISABLED') main.append(aiForecastDetails(entry.ai));
+    if (closed && entry.ai && entry.ai_state?.status !== 'DISABLED') main.append(aiForecastDetails(entry.ai));
     else if (entry.ai_state && entry.ai_state.status !== 'DISABLED') {
       const stateKeys = {SAVED:'ui.ai_saved',REQUESTED:'ui.ai_requested',FAILED:'ui.ai_failed',STALE:'ui.ai_stale',INTERRUPTED:'ui.ai_interrupted',INSUFFICIENT:'ui.ai_insufficient',WAITING:'ui.ai_waiting',UNAVAILABLE:'ui.ai_unavailable',QUOTA:'ui.ai_quota',PENDING:'ui.ai_pending'};
       main.append(el('p', 'field-hint', t(stateKeys[entry.ai_state.status] || 'ui.ai_unavailable')));
@@ -1407,9 +1409,9 @@
 
     const side = el('div', 'match-result pending');
     side.append(el('strong', null, entry.predicted), el('span', null, t('ui.your_prediction')));
-    const poll = entry.voting_open && !entry.live
+    const poll = votingOpen(entry)
       ? pollLink(entry.poll_url, t('ui.change_pick'), entry.closes_at, loadActive)
-      : pollLink(entry.poll_url, t('ui.open_poll'));
+      : closed ? pollLink(entry.poll_url, t('ui.open_poll')) : null;
     if (poll) side.append(poll);
     // The broadcast, when there is one: the single most useful thing to
     // offer somebody looking at a match they have money on.
