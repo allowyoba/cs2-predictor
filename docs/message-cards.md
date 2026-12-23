@@ -6,7 +6,7 @@ these choices alone. Existing posts stay as published.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| Message image cards (`visual_cards`) | On | Images for results, open standings, digests, milestones, the annual award and finalist previews |
+| Message image cards (`visual_cards`) | On | Images for schedules, results, open standings, digests, milestones, annual ballot outcomes and finalist previews |
 | Card animations (`widget_motion`) | Off | Highlights on logos, medals, standings and the statuette |
 | Poll image (`chat_poll_media.mode`) | PHOTO | Match and annual election polls accept NONE, PHOTO or ANIMATION independently of result cards |
 | Interactive cards (`widgets`) | Off | Private HTML widgets for standings, upcoming matches, results and annual candidates |
@@ -43,11 +43,20 @@ tries the selected media with a short caption. Longer lists fall back to their
 full HTML text when it fits in a standard Telegram message. An uncertain send is never
 retried in another format.
 
+**Upcoming matches** previews the first six fixtures in the group time zone.
+The text keeps the full list and voting buttons. Live matches have a status
+label. A postponed match without a current voting deadline shows no stale
+time on the card. Empty schedules stay text-only. The shared list created
+by `/schedule` shows voting deadlines for the current topic.
+
 The annual preview numbers up to three candidates by their preliminary rank.
 An empty shortlist displays a text explanation. During voting, the image and
 description use the same letters as the native poll options, even when Telegram
 shuffles them. Each row has space for two lines of the name, points, outcome
 accuracy and exact scores. The same layout supports a two-candidate runoff.
+After a tie, the first column of figures shows the final vote counts.
+The heading distinguishes a pending runoff, a tied second round and a ballot
+with no votes. Vote counts stay off the card while voting is open.
 The annual winner receives the gold player statuette on a dark pedestal.
 The displayed year comes from the ballot. Names and year are
 rendered dynamically. The asset in `internal/platform/matchcard/assets/player-year.png`
