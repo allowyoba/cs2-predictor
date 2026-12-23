@@ -31,6 +31,7 @@ try {
   let accessStatus = 'NONE';
   let autoSubscribe = true;
   let pollMediaMode;
+  let quiet = { quiet_from: 1380, quiet_to: 510, quiet_silent: true };
   let animationPreviews = 0;
   let rejectGroupSaves = false;
   let personalTimezone = '';
@@ -203,7 +204,10 @@ try {
       if (route.request().method() === 'PATCH' && route.request().postDataJSON().poll_media_mode) {
         pollMediaMode = route.request().postDataJSON().poll_media_mode;
       }
-      return route.fulfill({ json: { id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [],
+      if (route.request().method() === 'PATCH' && 'quiet_from' in route.request().postDataJSON()) {
+        quiet = { ...quiet, ...route.request().postDataJSON() };
+      }
+      return route.fulfill({ json: { id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [], ...quiet,
         preview_match_id: 'card-fixture', poll_media_mode: pollMediaMode,
         games: [{ game: 'DOTA2', enabled: true, auto_subscribe: autoSubscribe }] } });
     }
@@ -717,6 +721,33 @@ try {
   assert.equal((await saveMode).status(), 200);
   await pollsSection.locator('button:disabled').filter({ hasText: 'Save card appearance' }).waitFor({ state: 'attached' });
   assert.equal(pollMediaMode, 'NONE');
+  const notifications = page.locator('[data-settings-section="-556:notify"]');
+  if (!await notifications.evaluate((section) => section.open)) await notifications.locator(':scope > summary').click();
+  const windowSection = page.locator('[data-settings-section="-556:notify:quiet"]');
+  const windowTitle = windowSection.locator(':scope > summary');
+  assert.match(await windowTitle.textContent(), /23:00–08:30/);
+  await windowTitle.click();
+  const form = windowSection.locator('form');
+  assert.match(await form.locator('.field-group-label').textContent(), /UTC/);
+  const from = form.locator('[data-setting-key$="-quiet-from"]');
+  const to = form.locator('[data-setting-key$="-quiet-to"]');
+  const saveWindow = form.getByRole('button', { name: 'Save' });
+  await from.fill('00:00');
+  await to.fill('00:00');
+  const previousWrites = changedSettings;
+  await saveWindow.click();
+  await form.locator('.settings-error').waitFor();
+  assert.equal(changedSettings, previousWrites);
+  await to.fill('07:00');
+  await saveWindow.click();
+  await windowTitle.filter({ hasText: '00:00–07:00' }).waitFor();
+  assert.equal(await from.inputValue(), '00:00');
+  assert.equal(await to.inputValue(), '07:00');
+  assert.deepEqual(quiet, { quiet_from: 0, quiet_to: 420, quiet_silent: true });
+  assert.equal(await windowSection.getByRole('switch').getAttribute('aria-checked'), 'true');
+  await form.getByRole('button', { name: 'Turn off' }).click();
+  await windowTitle.filter({ hasText: 'not set' }).waitFor();
+  assert.deepEqual(quiet, { quiet_from: -1, quiet_to: -1, quiet_silent: true });
   const timeSection = page.locator('[data-settings-section="-556:time"]');
   await timeSection.locator('summary').click();
   const zone = page.locator('[data-setting-key="chat--556-timezone"]');
