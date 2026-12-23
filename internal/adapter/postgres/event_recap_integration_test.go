@@ -3,12 +3,20 @@
 package postgres_test
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	pg "cs2predictor/internal/adapter/postgres"
+	"cs2predictor/internal/adapter/telegram"
+	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -201,4 +209,115 @@ func TestMatchDeliveryReportsScheduledPauseWithoutFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRetry(until)
+}
+
+func TestEventRecapDeliverySurvivesRestartAndKeepsReplaySeparate(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	chats := pg.NewChatRepository(pool)
+	outbox := pg.NewOutbox(pool)
+	event := match.EventID
+	key := event.Value.String()
+	for _, id := range []int64{-883, -884} {
+		if _, err := chats.Save(ctx, chat.Settings{ChatID: common.ChatID{Value: id}, Title: "Cup", Timezone: "UTC", Locale: common.LocaleEN, Active: true, EventTableMode: chat.EventTableCompact}); err != nil {
+			t.Fatal(err)
+		}
+		if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, id, string(common.ChatNotifyEventFinished), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO event_chat_completion(chat_id,event_id,result_hash,completed_at) VALUES(-883,$1,'test',now())", event.Value); err != nil {
+		t.Fatal(err)
+	}
+	type delivery struct {
+		chatID, topic, edit int64
+		points              int
+		replay              bool
+	}
+	steps := []delivery{
+		{-883, 7, 0, 20, false},
+		{-883, 7, 0, 20, true},
+		{-883, 7, 1, 24, false},
+		{-883, 8, 0, 25, false},
+		{-884, 7, 0, 26, false},
+		{-883, 7, 1, 27, false},
+	}
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		index := int(calls.Add(1)) - 1
+		if index >= len(steps) {
+			t.Error("duplicate delivery")
+			http.Error(w, "duplicate", http.StatusBadRequest)
+			return
+		}
+		want := steps[index]
+		var body struct {
+			Chat    int64  `json:"chat_id"`
+			Thread  int64  `json:"message_thread_id"`
+			Message int64  `json:"message_id"`
+			Text    string `json:"text"`
+		}
+		method, topic, id := "/sendMessage", want.topic, int64(index+1)
+		if want.edit > 0 {
+			method, topic, id = "/editMessageText", 0, want.edit
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !strings.HasSuffix(r.URL.Path, method) || body.Chat != want.chatID || body.Thread != topic || body.Message != want.edit || strings.Contains(body.Text, "Standings updated") != (want.edit > 0) || !strings.Contains(body.Text, fmt.Sprintf("· %d", want.points)) {
+			t.Errorf("incorrect recap at step %d", index)
+		}
+		_, _ = fmt.Fprintf(w, `{"ok":true,"result":{"message_id":%d}}`, id)
+	}))
+	defer srv.Close()
+	texts, err := telegram.LoadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := telegram.NewClient(telegram.Config{BaseURL: srv.URL, Token: "fixture"}, srv.Client())
+	for index, step := range steps {
+		agg := "EVENT"
+		n := common.EventFinishedNotification{ChatID: step.chatID, TopicID: &step.topic, EventID: key, EventName: "Invite", Standings: []common.StandingNotification{{Rank: 1, DisplayName: "Example", Points: step.points}}}
+		data, err := json.Marshal(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if step.replay {
+			agg = "EVENT_REPLAY"
+			for range 2 {
+				if err := outbox.EnqueueEventRecapReplay(ctx, event, common.ChatID{Value: step.chatID}, "restore", data); err != nil {
+					t.Fatal(err)
+				}
+			}
+		} else if _, err := outbox.Enqueue(ctx, agg, key, "telegram.event-finished", string(data)); err != nil {
+			t.Fatal(err)
+		}
+		for attempt := range 2 {
+			batch, err := outbox.Pending(ctx, 10)
+			if err != nil || len(batch) != 1 || batch[0].AggregateType != agg || batch[0].AggregateID != key {
+				t.Fatalf("wrong pending event at step %d", index)
+			}
+			m := batch[0]
+			pub := telegram.NewEventFinishedPublisher(client, chats, texts)
+			pub.Receipts = pg.NewTelegramMedia(pool)
+			if err := pub.Publish(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+			if int(calls.Load()) != index+1 {
+				t.Fatal("delivery repeated before Published")
+			}
+			if attempt == 0 {
+				if _, err := pool.Exec(ctx, "UPDATE telegram_delivery_receipt SET created_at=now()-interval '91 days' WHERE delivery_key=$1", m.ID.String()); err != nil {
+					t.Fatal(err)
+				}
+				if err := pg.NewRetentionRepository(pool).DeleteUnusedMedia(ctx); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			if err := outbox.Published(ctx, m.ID, m.OccurredAt); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var refs int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM telegram_published_post WHERE post_key=$1", "event:"+key).Scan(&refs); err != nil || refs != 3 {
+		t.Fatal("incorrect number of scoped tournament references")
+	}
 }

@@ -28,6 +28,8 @@ func withDigestCard(ctx context.Context, m *CardManager, texts *Texts, id int64,
 	return withCard(ctx, m, common.ChatID{Value: id}, s)
 }
 
+type hiddenStandingsKey struct{}
+
 func (p *EventFinishedPublisher) standingsCard(ctx context.Context, n common.EventFinishedNotification, locale common.LocaleCode, layout resultBoardLayout, oddsOnly bool) context.Context {
 	if p.Cards == nil {
 		return ctx
@@ -36,7 +38,9 @@ func (p *EventFinishedPublisher) standingsCard(ctx context.Context, n common.Eve
 	title := p.texts.Get("card.standings.final", locale)
 	if layout.hidden(majorResultBoard{}) {
 		if len(n.FinalStandings) == 0 || layout.hidden(majorResultBoard{final: true}) {
-			return ctx
+			// Only a previously attached photo needs a cover. New reports stay text-only.
+			cover := matchcard.Scene{Kind: "ranking", Header: title, Footer: n.EventName, Detail: p.texts.Get("card.standings.caption", locale)}
+			return context.WithValue(ctx, hiddenStandingsKey{}, cover)
 		}
 		rows = n.FinalStandings
 		title = p.texts.Get("major.final", locale)
