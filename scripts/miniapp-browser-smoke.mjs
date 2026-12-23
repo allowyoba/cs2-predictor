@@ -704,10 +704,32 @@ try {
   assert.equal(await saveCard.isDisabled(), true);
   await cardImage.waitFor();
   assert.match(await cardImage.getAttribute('src'), /motion=0$/);
+  const previewHint = pollsSection.locator('.poll-media-setting .field-hint');
+  assert.match(await previewHint.textContent(), /include the image/);
   await cardMode.selectOption('ANIMATION');
   assert.match(await cardImage.getAttribute('src'), /motion=0$/);
   const playCard = pollsSection.getByRole('button', { name: 'Play animation' });
+  assert.match(await previewHint.textContent(), /include an animation/);
   assert.equal(animationPreviews, 0);
+  const scoring = pollsSection.getByLabel('Points system', { exact: true });
+  const previousViewport = page.viewportSize();
+  for (const width of [320, 360, 390, 412, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.ok(await cardImage.evaluate((image) => {
+      const preview = image.parentElement;
+      const bounds = preview.getBoundingClientRect();
+      return preview.scrollWidth <= preview.clientWidth && [image, preview.querySelector('button')].every((item) => {
+        const rect = item.getBoundingClientRect();
+        return rect.width > 0 && rect.left >= bounds.left && rect.right <= bounds.right;
+      });
+    }), 'The image and play button must fit the poll preview at ' + width);
+    assert.ok(await scoring.evaluate((select) => {
+      const rect = select.getBoundingClientRect();
+      return rect.height >= 44 && rect.top >= select.labels[0].getBoundingClientRect().bottom;
+    }));
+  }
+  await page.setViewportSize(previousViewport);
+  assert.match(await pollsSection.innerText(), /5\/3\/1 for BO5.*3\/1 for BO3.*2 for BO2 and BO1/);
   await playCard.click();
   await playCard.waitFor({ state: 'detached' });
   assert.equal(animationPreviews, 1);
@@ -715,6 +737,12 @@ try {
   assert.match(await cardImage.getAttribute('src'), /motion=0$/);
   await cardMode.selectOption('NONE');
   await cardImage.waitFor({ state: 'detached' });
+  assert.match(await previewHint.textContent(), /without an image/);
+  await cardMode.selectOption('PHOTO');
+  await cardImage.evaluate((image) => { image.src = 'data:image/png;base64,AAAA'; });
+  await previewHint.filter({ hasText: 'Preview unavailable' }).waitFor();
+  assert.equal(await cardImage.count(), 0);
+  await cardMode.selectOption('NONE');
   assert.equal(pollMediaMode, undefined);
   const saveMode = page.waitForResponse((response) => response.request().method() === 'PATCH' && response.url().endsWith('/chats/-556/settings'));
   await saveCard.click();
@@ -743,6 +771,9 @@ try {
   await windowTitle.filter({ hasText: '00:00–07:00' }).waitFor();
   assert.equal(await from.inputValue(), '00:00');
   assert.equal(await to.inputValue(), '07:00');
+  await page.setViewportSize({ width: 320, height: 844 });
+  assert.equal((await from.boundingBox()).y, (await to.boundingBox()).y);
+  await page.setViewportSize(previousViewport);
   assert.deepEqual(quiet, { quiet_from: 0, quiet_to: 420, quiet_silent: true });
   assert.equal(await windowSection.getByRole('switch').getAttribute('aria-checked'), 'true');
   await form.getByRole('button', { name: 'Turn off' }).click();
