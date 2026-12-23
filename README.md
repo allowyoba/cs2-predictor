@@ -333,6 +333,14 @@ counts until the poll closes and keeps archived results without reposting them.
 If Telegram sends inconsistent totals or the options no longer match, the history
 shows the reason. A verified result can still arrive later.
 
+If Telegram may have accepted an initial setup poll or a results summary but the
+receipt is missing, **Review deliveries** appears in this private view. Check the
+group and topic shown. If you see the bot's original message, reply to it with
+`/survey_result`. For a poll this restores tracking, and for a summary it restores
+the link to the posted results. If the message is definitely missing, a Telegram
+admin can retry just that delivery five minutes after the attempt. The general
+queue retry skips these messages.
+
 You can change your answer in the native poll before it closes. Group setup and
 annual elections are anonymous. Match predictions use a single, identified answer
 so a new choice replaces the old one in scoring.

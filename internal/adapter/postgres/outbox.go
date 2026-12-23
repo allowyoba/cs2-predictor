@@ -220,7 +220,8 @@ func (o *Outbox) reserveOtherDestinations(ctx context.Context, batch []pendingOu
 
 func (o *Outbox) Published(ctx context.Context, id uuid.UUID, occurredAt time.Time) error {
 	_, err := executor(ctx, o.pool).Exec(ctx,
-		`UPDATE outbox_event SET published_at = now(), discarded_at = NULL, last_error = NULL
+		`UPDATE outbox_event SET published_at = now(), discarded_at = NULL, last_error = NULL,
+          payload = CASE WHEN `+surveyInFlight+` THEN payload-'surveyAttempt'-'surveyAttemptAt' ELSE payload END
 		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL`, id, occurredAt)
 	return err
 }
@@ -240,9 +241,10 @@ func outboxErrorText(message string) string {
 
 func (o *Outbox) Failed(ctx context.Context, id uuid.UUID, occurredAt time.Time, errText string) error {
 	_, err := executor(ctx, o.pool).Exec(ctx,
-		`UPDATE outbox_event SET attempts = attempts + 1, last_error = $3,
+		`UPDATE outbox_event SET attempts = CASE WHEN `+surveyInFlight+` THEN $4 ELSE attempts + 1 END,
+         last_error = CASE WHEN `+surveyInFlight+` THEN 'survey_unconfirmed' ELSE $3 END,
 		 next_attempt_at = now() + make_interval(secs => least(300, power(2, attempts)::int))
-		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, outboxErrorText(errText))
+		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, outboxErrorText(errText), common.OutboxMaxAttempts)
 	return err
 }
 
@@ -266,7 +268,8 @@ func (o *Outbox) DeadLetters(ctx context.Context) ([]common.DeadLetterGroup, err
 	}
 	rows, err := executor(ctx, o.pool).Query(ctx,
 		`SELECT event_type, count(*), min(occurred_at), max(occurred_at),
-		        coalesce((array_agg(last_error ORDER BY occurred_at DESC))[1], '')
+		        coalesce((array_agg(last_error ORDER BY occurred_at DESC))[1], ''),
+		        count(*) FILTER (WHERE `+surveyInFlight+`)
 		   FROM outbox_event
 		  WHERE published_at IS NULL AND discarded_at IS NULL AND attempts >= $1
 		  GROUP BY event_type
@@ -278,7 +281,7 @@ func (o *Outbox) DeadLetters(ctx context.Context) ([]common.DeadLetterGroup, err
 	var out []common.DeadLetterGroup
 	for rows.Next() {
 		var g common.DeadLetterGroup
-		if err := rows.Scan(&g.EventType, &g.Count, &g.Oldest, &g.Newest, &g.LastError); err != nil {
+		if err := rows.Scan(&g.EventType, &g.Count, &g.Oldest, &g.Newest, &g.LastError, &g.Unconfirmed); err != nil {
 			return nil, err
 		}
 		out = append(out, g)
@@ -286,17 +289,14 @@ func (o *Outbox) DeadLetters(ctx context.Context) ([]common.DeadLetterGroup, err
 	return out, rows.Err()
 }
 
-// ReplayDeadLetters resets the attempt count so the ordinary dispatcher
-// picks these up again on its next run. next_attempt_at goes back to now
-// rather than staying at whatever the last backoff computed, so a replay
-// asked for by a human happens immediately.
+// Unconfirmed survey sends require an explicit check in their original group.
 func (o *Outbox) ReplayDeadLetters(ctx context.Context) (int, error) {
 	if err := o.discardUnavailableDestinations(ctx); err != nil {
 		return 0, err
 	}
 	tag, err := executor(ctx, o.pool).Exec(ctx,
 		`UPDATE outbox_event SET attempts = 0, next_attempt_at = now()
-		  WHERE published_at IS NULL AND discarded_at IS NULL AND attempts >= $1`, common.OutboxMaxAttempts)
+		  WHERE published_at IS NULL AND discarded_at IS NULL AND attempts >= $1 AND NOT `+surveyInFlight, common.OutboxMaxAttempts)
 	if err != nil {
 		return 0, err
 	}
@@ -308,7 +308,7 @@ func (o *Outbox) Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time
 	_, err := executor(ctx, o.pool).Exec(ctx, `
 		WITH cancelled AS (
 		 UPDATE outbox_event SET discarded_at=now(), last_error=$3
-		 WHERE id=$1 AND occurred_at=$2 AND published_at IS NULL AND discarded_at IS NULL
+		 WHERE id=$1 AND occurred_at=$2 AND published_at IS NULL AND discarded_at IS NULL AND NOT `+surveyInFlight+`
 		 RETURNING event_type,aggregate_id,payload->>'setupKey' AS question
 		)
 		DELETE FROM scheduled_report r USING cancelled c

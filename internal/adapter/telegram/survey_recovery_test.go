@@ -13,7 +13,17 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+type acceptedSurveyDelivery struct{}
+
+func (acceptedSurveyDelivery) ClaimSurveyDelivery(context.Context, common.OutboxMessage) (string, error) {
+	return "attempt", nil
+}
+func (acceptedSurveyDelivery) ReleaseSurveyDelivery(context.Context, common.OutboxMessage, string) error {
+	return nil
+}
+
 type surveyCapture struct {
+	acceptedSurveyDelivery
 	common.Outbox
 	settingsSurveyStore
 	results    []common.SurveyClosure
@@ -172,5 +182,29 @@ func TestIncompleteClosureDoesNotPreventLaterTelegramResult(t *testing.T) {
 	}
 	if store.observed != 1 || store.incomplete != 1 || len(store.results) != 1 {
 		t.Fatal("incorrect survey recovery")
+	}
+}
+
+type unavailableSurveyChats struct {
+	chat.Repository
+	err error
+}
+
+func (r unavailableSurveyChats) Find(context.Context, common.ChatID) (*chat.Settings, error) {
+	return nil, r.err
+}
+
+func TestSurveyLookupBeforeDelivery(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	store := &surveyCapture{}
+	failure := errors.New("temporary chat lookup failure")
+	pub := SettingsSurveyPublisher{Client: h.Client, Chats: unavailableSurveyChats{chats, failure}, Texts: h.Texts, Store: store}
+	for _, topic := range []string{"null", "9"} {
+		event := common.OutboxMessage{AggregateID: "test", Payload: `{"chatId":-883,"options":["A","B"],"counts":[1,2],"topic":` + topic + `}`}
+		if err := pub.Publish(t.Context(), event); !errors.Is(err, failure) || len(*calls) != 0 || store.sent {
+			t.Fatal("lookup failure before sending requires normal retry", err)
+		}
 	}
 }

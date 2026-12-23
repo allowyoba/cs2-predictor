@@ -14,6 +14,7 @@ import (
 
 type setupSurveyStore interface {
 	settingsSurveyStore
+	surveyDeliveryStore
 	QueueSetupSurvey(context.Context, common.ChatID, string, string) (bool, error)
 	SetupSurveySent(context.Context, common.ChatID, string) (bool, error)
 }
@@ -44,6 +45,9 @@ func (p *SetupSurveyPublisher) Publish(ctx context.Context, event common.OutboxM
 	if err != nil || sent {
 		return err
 	}
+	if q.Attempt != "" {
+		return errSurveyUnconfirmed
+	}
 	if q.RequestedBy <= 0 {
 		return &common.DiscardedError{Reason: "setup confirmation expired"}
 	}
@@ -63,7 +67,7 @@ func (p *SetupSurveyPublisher) Publish(ctx context.Context, event common.OutboxM
 		(q.Topic != nil && *settings.DefaultTopicID != *q.Topic) {
 		return &common.DiscardedError{Reason: "setup destination changed"}
 	}
-	return publishSurvey(ctx, p.Client, p.Store, p.Clock, q.surveyResult)
+	return sendSurveyOnce(ctx, p.Store, event, func() error { return publishSurvey(ctx, p.Client, p.Store, p.Clock, q.surveyResult) })
 }
 
 const setupAll = 1<<len(surveyOptionCounts) - 1
@@ -75,23 +79,18 @@ func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, targ
 	if err != nil || mask < 0 || mask > setupAll || !s.Active {
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", s.Locale))
 	}
-	if action == "history" {
+	switch action {
+	case "issues", "show", "redo":
+		return h.surveyReview(ctx, cb, target, s, mask, action, stamp)
+	case "history":
 		return false, h.surveyHistory(ctx, cb, target, s, mask, stamp)
-	}
-	if action == "pick" {
+	case "pick":
 		return false, h.pickSetup(ctx, target, s, mask)
 	}
 	if mask == 0 {
 		return false, newValidationError("empty survey selection")
 	}
-	var questions []surveyResult
-	for i := range surveyOptionCounts {
-		if mask&(1<<i) == 0 {
-			continue
-		}
-		q, labels := h.surveyOptions(s.Locale, i+1)
-		questions = append(questions, surveyResult{ChatID: s.ChatID.Value, Topic: s.DefaultTopicID, SetupKey: strconv.Itoa(i + 1), Question: q, Options: labels, Multiple: i == 4})
-	}
+	questions := h.selectedQuestions(mask, s)
 	encoded, err := json.Marshal(questions)
 	if err != nil {
 		return false, err
@@ -104,6 +103,18 @@ func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, targ
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", s.Locale))
 	}
 	return h.queueSetup(ctx, cb, s, questions)
+}
+
+func (h *UpdateHandler) selectedQuestions(mask int, s chat.Settings) []surveyResult {
+	var questions []surveyResult
+	for i := range surveyOptionCounts {
+		if mask&(1<<i) == 0 {
+			continue
+		}
+		q, labels := h.surveyOptions(s.Locale, i+1)
+		questions = append(questions, surveyResult{ChatID: s.ChatID.Value, Topic: s.DefaultTopicID, SetupKey: strconv.Itoa(i + 1), Question: q, Options: labels, Multiple: i == 4})
+	}
+	return questions
 }
 
 func (h *UpdateHandler) pickSetup(ctx context.Context, target replyTarget, s chat.Settings, mask int) error {
