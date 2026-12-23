@@ -110,10 +110,13 @@ try {
         market_prices: 'Demo <b>line</b> · 18.12 15:00 UTC · 2:0 2.20 · 2:1 3.10 · 1:2 4.60 · 0:2 5.60' };
       const unanswered = showOpenPolls ? [{ ...open, ...prices }, { ...open, poll_url: '', series: 'BO2', scoring: { mode: 'series', series: 'BO2', awards: [2, 0] } },
         { ...open, closes_at: new Date(Date.now() - 2000).toISOString() }] : [];
-      const voting = showOpenPolls ? [{ ...open, model_prices: prices.model_prices, scoring: undefined, voting_open: true, predicted: '2:1',
-        ai_state: { status: 'SAVED' }, ai: { score: '1:2', reason: 'Unconfirmed forecast' } }] : [];
+      const voting = showOpenPolls ? [{ ...open, model_prices: prices.model_prices, scoring: undefined, voting_open: true, poll_closed: false,
+        starts_at: open.closes_at, predicted: '2:1', ai_state: { status: 'SAVED' }, ai: { score: '1:2', reason: 'Unconfirmed forecast' } },
+        { chat: 'Delayed group', game: 'CS2', first_team: 'Dawn', second_team: 'Horizon', event: 'Winter Cup', status: 'NOT_STARTED',
+          voting_open: false, poll_closed: false, predicted: '1:2', poll_url: 'https://t.me/c/1123456789/39',
+          ai: { score: '2:0', reason: 'Not closed' }, consensus: { total: 3, same_score: 2, majority: 'FIRST', votes: 2 } }] : [];
       return route.fulfill({ json: { count: 1 + voting.length, unanswered, entries: [...voting, {
-        poll_url: 'https://t.me/c/1123456789/40', voting_open: false, closes_at: new Date(Date.now() - 1000).toISOString(),
+        poll_url: 'https://t.me/c/1123456789/40', voting_open: false, poll_closed: true, closes_at: new Date(Date.now() - 1000).toISOString(),
         scoring: { mode: 'series', series: 'BO5', awards: [5, 3, 1, 0] },
         game: 'CS2', event: 'Active Cup', first_team: 'Alpha', second_team: 'Beta',
         ai: { score: '3:1', reason: 'Причина', reason_en: 'Observed <form> & maps', confidence: 35 },
@@ -383,6 +386,13 @@ try {
   assert.equal(await page.locator('#activeList .odds-preview p').count(), 1);
   const forecasts = page.locator('#activeList');
   assert.equal(await forecasts.getByText('Unconfirmed forecast').count(), 0);
+  await forecasts.getByText('Pick saved', { exact: true }).waitFor();
+  const undated = forecasts.locator('.active-row').filter({ hasText: 'Delayed group' });
+  await undated.getByText('time to be confirmed', { exact: true }).waitFor();
+  assert.equal(await undated.locator('a, .group-choice, .menu-details').count(), 0);
+  assert.equal(await undated.getByText('Not closed').count(), 0);
+  assert.equal(await undated.getByText('1:2', { exact: true }).count(), 1);
+  assert.equal(await forecasts.getByText('Voting open').count(), 0);
   await forecasts.getByText('AI forecast saved', { exact: false }).waitFor();
   const forecast = forecasts.getByText('Observed <form> & maps', { exact: true });
   assert.equal(await forecast.isVisible(), false);

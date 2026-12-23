@@ -47,6 +47,16 @@ func (r *ScoringRepository) PlayerDay(ctx context.Context, user common.UserID, i
 	if page < 0 || page > 1000 {
 		return day, errors.New("invalid player page")
 	}
+	err := readSnapshot(ctx, r.pool, func(ctx context.Context) error {
+		var err error
+		day, err = r.playerDay(ctx, user, id, now, zone, page)
+		return err
+	})
+	return day, err
+}
+
+func (r *ScoringRepository) playerDay(ctx context.Context, user common.UserID, id common.ChatID, now time.Time, zone *time.Location, page int) (scoring.PlayerDay, error) {
+	var day scoring.PlayerDay
 	local := now.In(zone)
 	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, zone)
 	end := start.AddDate(0, 0, 1)
