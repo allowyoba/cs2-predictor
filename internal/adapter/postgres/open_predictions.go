@@ -10,11 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const pendingScope = openPollJoins + unvotedSubscription + `
+const unansweredGroupPolls = openPollJoins + unvotedSubscription + `
  AND p.chat_id<0
- AND ($3::text='' OR e.game_id=(SELECT id FROM game WHERE code=$3))
  AND EXISTS (SELECT 1 FROM prediction_vote prev JOIN match_poll q ON q.id=prev.poll_id
    WHERE prev.user_id=$1 AND q.chat_id=p.chat_id AND q.status<>'CANCELLED')`
+
+const pendingScope = unansweredGroupPolls + `
+ AND ($3::text='' OR e.game_id=(SELECT id FROM game WHERE code=$3))`
 
 // Only return candidate IDs until live membership is verified.
 func (r *ScoringRepository) OpenPredictionGroups(ctx context.Context, user common.UserID, game competition.GameCode, chatID *common.ChatID, now time.Time) ([]common.ChatID, error) {
@@ -41,9 +43,7 @@ func (r *ScoringRepository) OpenPredictions(ctx context.Context, user common.Use
 		ids[i] = id.Value
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `WITH candidates AS (
- SELECT p.id,p.chat_id,c.title,
- CASE WHEN p.first_team_id=mt2.team_id THEN t2.name ELSE t1.name END AS first_name,
- CASE WHEN p.first_team_id=mt2.team_id THEN t1.name ELSE t2.name END AS second_name,
+ SELECT p.id,p.chat_id,c.title,`+pollTeamNames+`,
  p.closes_at,p.telegram_message_id,p.topic_id,e.game_id,e.name,m.series_kind,m.series_size,p.points_mode
  `+pendingScope+` AND p.chat_id=ANY($4)
  ORDER BY p.closes_at,p.id LIMIT 12)

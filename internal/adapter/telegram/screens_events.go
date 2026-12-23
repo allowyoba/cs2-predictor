@@ -643,14 +643,25 @@ func (h *UpdateHandler) attachUpcomingPolls(ctx context.Context, chatID common.C
 	}
 	now := h.Clock.Now()
 	for i := range upcoming {
-		if poll, ok := polls[upcoming[i].match.ID]; ok {
-			m := upcoming[i].match
-			upcoming[i].closesAt = poll.ClosesAt.In(upcoming[i].when.Location())
-			upcoming[i].votingOpen = poll.Status == prediction.PollOpen && now.Before(poll.ClosesAt) &&
-				(m.Status == competition.MatchNotStarted || m.Status == competition.MatchPostponed) &&
-				(m.ActualStartedAt == nil || now.Before(*m.ActualStartedAt))
-			upcoming[i].pollURL = common.TelegramMessageURL(chatID.Value, poll.MessageID, poll.TopicID)
+		item := &upcoming[i]
+		poll, ok := polls[item.match.ID]
+		if !ok {
+			continue
 		}
+		m, ok := poll.LinkedMatch(item.match)
+		if !ok {
+			continue
+		}
+		url := common.TelegramMessageURL(chatID.Value, poll.MessageID, poll.TopicID)
+		if url == "" {
+			continue
+		}
+		item.match = m
+		item.closesAt = poll.ClosesAt.In(item.when.Location())
+		item.votingOpen = poll.Status == prediction.PollOpen && now.Before(poll.ClosesAt) &&
+			(m.Status == competition.MatchNotStarted || m.Status == competition.MatchPostponed) &&
+			(m.ActualStartedAt == nil || now.Before(*m.ActualStartedAt))
+		item.pollURL = url
 	}
 	return nil
 }

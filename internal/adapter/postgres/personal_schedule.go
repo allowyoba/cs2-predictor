@@ -17,6 +17,7 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 			SELECT id, event_id FROM esport_match
 			WHERE (status='NOT_STARTED' AND scheduled_at >= $3
 			       OR status='POSTPONED' AND scheduled_at > $3)
+			  AND (actual_started_at IS NULL OR actual_started_at > $3)
 			  AND scheduled_at < $3::timestamptz + interval '30 days'
 		), followed_teams AS (
 			SELECT team_id FROM target_subscription WHERE chat_id=$1 AND active AND team_id IS NOT NULL
@@ -34,7 +35,7 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
    SELECT u.id FROM favorite_team f JOIN match_team mt ON mt.team_id=f.team_id
    JOIN upcoming u ON u.id=mt.match_id WHERE $1>0 AND f.user_id=$1
   ), scheduled AS (
-			SELECT m.id, g.code, e.name, m.scheduled_at, m.status, m.version
+			SELECT m.id, g.code, e.name, m.scheduled_at, m.status, m.version, e.status AS event_status
 			FROM (SELECT id FROM visible_matches UNION SELECT id FROM favorite_matches) v JOIN esport_match m ON m.id=v.id
 			JOIN tournament_event e ON e.id=m.event_id
 			JOIN game g ON g.id=e.game_id
@@ -43,7 +44,7 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 			WHERE ($2::text='' OR g.code=$2) AND (ceg.chat_id IS NOT NULL OR v.id IN (SELECT id FROM favorite_matches))
 			ORDER BY m.scheduled_at, m.id LIMIT $4
 		)
-		SELECT m.id, m.code, m.name, COALESCE(t1.name, ''), COALESCE(t2.name, ''),
+		SELECT m.id, m.code, m.name, `+pollTeamNames+`,
 		       m.scheduled_at, m.status, m.version, p.telegram_message_id, p.topic_id
 		FROM scheduled m
 		LEFT JOIN match_team mt1 ON mt1.match_id=m.id AND mt1.position=1
@@ -51,10 +52,11 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 		LEFT JOIN team t1 ON t1.id=mt1.team_id
 		LEFT JOIN team t2 ON t2.id=mt2.team_id
 		LEFT JOIN LATERAL (
-		    SELECT telegram_message_id, topic_id FROM match_poll
-		    WHERE $5 AND chat_id=$1 AND match_id=m.id AND status='OPEN'
-		      AND telegram_message_id IS NOT NULL AND closes_at > $3
-		    ORDER BY closes_at DESC, id LIMIT 1
+		    SELECT p.telegram_message_id, p.topic_id, p.first_team_id, p.second_team_id FROM match_poll p
+		    WHERE $5 AND p.chat_id=$1 AND p.match_id=m.id AND p.status='OPEN'
+		      AND m.event_status IN ('UPCOMING','RUNNING') AND p.closes_at=m.scheduled_at
+		      AND p.telegram_message_id>0 AND p.closes_at>$3 AND `+matchingPollSides+`
+		    ORDER BY p.closes_at DESC, p.id LIMIT 1
 		) p ON true
 		ORDER BY m.scheduled_at, m.id`, chatID.Value, string(game), from, limit, includePollLinks)
 	if err != nil {
@@ -75,6 +77,12 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 const visiblePollSubscription = ` AND (EXISTS(SELECT 1 FROM event_subscription es WHERE es.chat_id=p.chat_id AND es.event_id=m.event_id AND es.active)
  OR EXISTS(SELECT 1 FROM target_follow_match fm JOIN target_subscription ts ON ts.id=fm.subscription_id
  WHERE fm.match_id=m.id AND ts.chat_id=p.chat_id AND ` + currentRecordedFollow + `))`
+
+// Keep labels aligned with the published options when a provider swaps sides.
+const pollTeamsReversed = `p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id`
+const pollTeamNames = `
+ COALESCE(CASE WHEN ` + pollTeamsReversed + ` THEN t2.name ELSE t1.name END, '') AS first_name,
+ COALESCE(CASE WHEN ` + pollTeamsReversed + ` THEN t1.name ELSE t2.name END, '') AS second_name`
 
 const matchingPollSides = `((p.first_team_id IS NULL OR p.second_team_id IS NULL) OR
  (p.first_team_id=mt1.team_id AND p.second_team_id=mt2.team_id) OR
@@ -102,11 +110,8 @@ func (r *ScoringRepository) PendingPolls(ctx context.Context, user common.UserID
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
  SELECT chat_id,title,first_name,second_name,closes_at,telegram_message_id,topic_id FROM (
- SELECT DISTINCT ON (p.chat_id) c.id AS chat_id,c.title,t1.name AS first_name,t2.name AS second_name,p.closes_at,p.telegram_message_id,p.topic_id,p.id
-`+openPollJoins+`
- AND EXISTS (SELECT 1 FROM prediction_vote v JOIN match_poll prev ON prev.id=v.poll_id WHERE v.user_id=$1 AND prev.chat_id=c.id)
- AND NOT EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id=p.id AND v.user_id=$1)
- AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id AND v.user_id=$1)
+ SELECT DISTINCT ON (p.chat_id) c.id AS chat_id,c.title,`+pollTeamNames+`,p.closes_at,p.telegram_message_id,p.topic_id,p.id
+`+unansweredGroupPolls+`
  ORDER BY p.chat_id,p.closes_at,p.id
  ) candidates ORDER BY closes_at,id LIMIT $3`, user.Value, now, min(limit, 10))
 	if err != nil {
@@ -116,7 +121,7 @@ func (r *ScoringRepository) PendingPolls(ctx context.Context, user common.UserID
 }
 
 func (r *ScoringRepository) TopicPolls(ctx context.Context, chatID common.ChatID, now time.Time, topic int64) ([]scoring.PendingPoll, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT c.id,c.title,t1.name,t2.name,p.closes_at,p.telegram_message_id,p.topic_id
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT c.id,c.title,`+pollTeamNames+`,p.closes_at,p.telegram_message_id,p.topic_id
  `+openPollJoins+`
  AND p.chat_id=$1 AND COALESCE(p.topic_id,0)=$3 AND m.scheduled_at=p.closes_at
 `+visiblePollSubscription+`
