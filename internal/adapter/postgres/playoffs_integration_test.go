@@ -82,6 +82,18 @@ func TestPlayoffBoardMatchesUserEventAndOpenPoll(t *testing.T) {
 	if m.Predicted == nil || m.Predicted.String() != "2:0" || m.Points != nil || m.Actual != nil || m.PollURL != "https://t.me/c/883/17/42" || m.ClosesAt == nil || !m.ClosesAt.Equal(f.deadline) {
 		t.Fatal("vote or link missing")
 	}
+	f.run(`UPDATE match_poll p SET first_team_id=b.team_id,second_team_id=a.team_id
+ FROM match_team a JOIN match_team b ON b.match_id=a.match_id AND b.position=2
+ WHERE p.id=$1 AND p.match_id=a.match_id AND a.position=1`, f.poll.Value)
+	if m = final(scope); m.First != "B" || m.Second != "A" || m.Predicted == nil || m.Predicted.String() != "2:0" || m.PollURL == "" {
+		t.Error("linked round changed the team or pick order of the poll")
+	}
+	aggregate := scope
+	aggregate.Chat = nil
+	if m = final(aggregate); m.First != "A" || m.Second != "B" || m.Predicted == nil || m.Predicted.String() != "0:2" || m.PollURL != "" {
+		t.Error("unlinked round lost the match order")
+	}
+	f.run("UPDATE match_poll SET first_team_id=NULL,second_team_id=NULL WHERE id=$1", f.poll.Value)
 	s := scope
 	s.User = common.UserID{Value: 104}
 	if m = final(s); m.Predicted != nil || m.PollURL == "" {

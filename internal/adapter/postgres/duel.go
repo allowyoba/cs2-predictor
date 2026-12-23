@@ -20,11 +20,12 @@ func (r *ScoringRepository) DuelOptions(ctx context.Context, id common.ChatID, n
 
 const duelOpen = openPollJoins + visiblePollSubscription + ` AND p.chat_id=$1 AND p.closes_at=m.scheduled_at`
 
+const eligibleDuelPolls = duelOpen + `
+ AND EXISTS(SELECT 1 FROM player_duel d WHERE d.id=$3 AND ` + duelScopeSQL + `)`
+
 func (r *ScoringRepository) duelOptions(ctx context.Context, id common.ChatID, now time.Time, suffix string) ([]scoring.DuelOption, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
- SELECT p.id,m.event_id,e.name,
- CASE WHEN p.first_team_id=mt2.team_id THEN t2.name ELSE t1.name END,
- CASE WHEN p.first_team_id=mt2.team_id THEN t1.name ELSE t2.name END,p.closes_at
+ SELECT p.id,m.event_id,e.name,`+pollTeamNames+`,p.closes_at
  `+duelOpen+` ORDER BY p.closes_at,p.id`+suffix, id.Value, now)
 	if err != nil {
 		return nil, err
@@ -119,8 +120,7 @@ func (r *ScoringRepository) AcceptDuel(ctx context.Context, id common.RequestID,
 			return duelErr(err)
 		}
 		// Recheck the whole invitation, including earlier starts and unsubscribed polls.
-		rows, err := ex.Query(ctx, `SELECT p.id `+duelOpen+`
-  AND EXISTS(SELECT 1 FROM player_duel d WHERE d.id=$3 AND `+duelScopeSQL+`)
+		rows, err := ex.Query(ctx, `SELECT p.id `+eligibleDuelPolls+`
   ORDER BY p.closes_at,p.id FOR SHARE OF p,m`, chat.Value, now, id.Value)
 		if err != nil {
 			return err
