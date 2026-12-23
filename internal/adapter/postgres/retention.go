@@ -135,7 +135,6 @@ func (r *RetentionRepository) DeleteUnusedMedia(ctx context.Context) error {
 		AND NOT EXISTS (
 			SELECT 1 FROM outbox_event o
 			WHERE o.published_at IS NULL AND o.discarded_at IS NULL
-				AND o.aggregate_type='MATCH_POLL' AND o.event_type='telegram.match-result'
 				AND o.id::text=r.delivery_key
 		)`)
 	return err

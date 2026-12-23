@@ -233,7 +233,7 @@ func (h *UpdateHandler) scheduleBody(s chat.Settings, topic int64, items []scori
 
 func (h *UpdateHandler) deliverSchedule(ctx context.Context, b *common.TopicSchedule, payload map[string]any, manage, off bool) error {
 	if b.MessageID > 0 {
-		editErr := editPublishedPost(ctx, h.Client, payload, b.PublishedPost)
+		editErr := editPublishedPost(ctx, h.Client, payload, &b.PublishedPost)
 		var api *APIError
 		switch {
 		case editErr == nil, errors.As(editErr, &api) && api.IsNotModified():

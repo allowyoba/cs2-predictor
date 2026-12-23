@@ -73,6 +73,7 @@ infrastructure)</summary>
   always sort above finished. Search happens in-chat with tier badges (🌟 S, ⭐ A, 🔹 other); `/events top` restricts
   to S/A, `/events all` searches everything. New S/A tournaments are offered to unsubscribed chats that enabled new-tournament notifications.
 - **Message cards and optional animations** — transparent team emblems, native result media, annual finalist cards and the gold Player of the Year statuette; settings in the bot and Mini App. Static images are on by default for upcoming matches, results, the first points page, visible tournament standings, monthly and yearly digests, annual ballot outcomes and milestone notices. Managers can enable three-second animations or private interactive widgets. See [message cards](docs/message-cards.md).
+- **Corrected tournament standings** update the automatic post in the same chat and topic when the bot has its Telegram message ID. The bot checks the group's recap preference again after quiet hours. A requested replay is a separate copy.
 - **Polls** support BO1/BO2/BO3/BO5 plus arbitrary formats, close on schedule or the moment a match goes live
   (whichever first), follow reschedules, and void outright on cancellation/forfeit. Fully idempotent against
   duplicate webhook deliveries and duplicate results.

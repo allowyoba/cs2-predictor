@@ -93,7 +93,7 @@ func (o *Outbox) Pending(ctx context.Context, limit int) ([]common.OutboxMessage
 
 const urgentOutboxSQL = `event_type IN ('telegram.poll-reminder','telegram.match-result','telegram.event-eve','telegram.admin-alert')`
 const pendingOutboxSQL = `published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()`
-const pendingColumnsSQL = `id, aggregate_id, event_type, payload::text, occurred_at, attempts, ` + outboxDestination + ` AS dest`
+const pendingColumnsSQL = `id, aggregate_type, aggregate_id, event_type, payload::text, occurred_at, attempts, ` + outboxDestination + ` AS dest`
 const readyOutboxSQL = ` FROM outbox_event WHERE ` + pendingOutboxSQL + ` AND ` + outboxRecipientReadySQL
 const selectOutboxSQL = `SELECT ` + pendingColumnsSQL + `, CASE WHEN ` + urgentOutboxSQL + ` THEN occurred_at END` + readyOutboxSQL
 
@@ -151,7 +151,7 @@ func (o *Outbox) readPending(ctx context.Context, query string, args ...any) ([]
 		var entry pendingOutboxEntry
 		m := &entry.message
 		var urgentAt *time.Time
-		if err := rows.Scan(&m.ID, &m.AggregateID, &m.Type, &m.Payload, &m.OccurredAt, &m.Attempts, &entry.destination, &urgentAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.AggregateType, &m.AggregateID, &m.Type, &m.Payload, &m.OccurredAt, &m.Attempts, &entry.destination, &urgentAt); err != nil {
 			return nil, err
 		}
 		entry.priority = m.OccurredAt
