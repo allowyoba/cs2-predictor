@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"golang.org/x/sync/errgroup"
 
@@ -82,4 +83,29 @@ func CheckedManagedChats(ctx context.Context, store ManagedChatIndex, user commo
 		}
 	}
 	return visible, nil
+}
+
+func (role MemberRole) isMember() bool {
+	return role != "" && role != RoleLeft && role != RoleKicked
+}
+
+type membershipKey struct{}
+type menuMembership struct {
+	auth    *AuthorizationService
+	user    common.UserID
+	members sync.Map
+}
+
+// WithMenuMembership shares only the membership bit from a live manager check
+// with the same person's day summary. Permission checks always fetch a fresh role.
+func (s *AuthorizationService) WithMenuMembership(ctx context.Context, user common.UserID) context.Context {
+	return context.WithValue(ctx, membershipKey{}, &menuMembership{auth: s, user: user})
+}
+
+func (s *AuthorizationService) menuMembership(ctx context.Context, user common.UserID) *menuMembership {
+	view, _ := ctx.Value(membershipKey{}).(*menuMembership)
+	if view != nil && view.auth == s && view.user == user {
+		return view
+	}
+	return nil
 }

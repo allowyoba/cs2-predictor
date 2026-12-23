@@ -100,6 +100,7 @@ func (h *UpdateHandler) managedGroup(ctx context.Context, id common.ChatID, user
 const privateChatsPageSize = 8
 
 func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
+	ctx = h.Authorization.WithMenuMembership(ctx, userID)
 	return h.renderPrivateStatsMenu(ctx, target, userID, locale, h.hasHubAccess(ctx, userID))
 }
 
