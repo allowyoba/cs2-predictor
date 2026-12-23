@@ -45,10 +45,12 @@ func TestResultAIExplanationIsHidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &MatchResultPublisher{texts: texts}
-	payload := map[string]any{}
-	text := "Result\n\n" + texts.Get("result.leaderboard", common.LocaleRU) + "\nHuman"
-	blocks := p.addAIForecast(common.LocaleRU, &common.AIForecast{Score: "2:1", Reason: "<form>", Model: "model"}, nil, payload, text)
-	if !strings.Contains(payload["text"].(string), "<tg-spoiler>") || !strings.Contains(payload["text"].(string), "&lt;form&gt;") || len(blocks) != 1 {
-		t.Fatalf("analysis must be hidden and escaped: %v", payload)
+	title, blocks := p.addAIForecast(common.LocaleRU, &common.AIForecast{Score: "2:1", Reason: "<form>", Model: "model"}, "Result", nil)
+	if !strings.HasPrefix(title, "Result\n\n<tg-spoiler>") || !strings.HasSuffix(title, "&lt;form&gt;</tg-spoiler>") ||
+		len(blocks) != 1 || blocks[0].(map[string]any)["type"] != "details" {
+		t.Fatal("analysis must be hidden and escaped")
+	}
+	if title, blocks = p.addAIForecast(common.LocaleEN, nil, "Result", nil); title != "Result" || len(blocks) != 0 {
+		t.Fatal("unexpected analysis without an AI prediction")
 	}
 }

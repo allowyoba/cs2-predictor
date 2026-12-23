@@ -111,6 +111,9 @@ func editPublishedPost(ctx context.Context, client *Client, body map[string]any,
 	method := "editMessageText"
 	switch post.Media {
 	case "photo", "animation":
+		if fields["parse_mode"] == "HTML" {
+			fields["text"] = boundedHTMLCaption(stringValue(fields["text"]))
+		}
 		if intent == nil {
 			method = "editMessageCaption"
 			fields["caption"] = fields["text"]
@@ -127,9 +130,8 @@ func editPublishedPost(ctx context.Context, client *Client, body map[string]any,
 			return err
 		}
 		method = "editMessageCaption"
-		fields["caption"] = truncate(plainCardText(stringValue(fields["text"])), 900)
+		setWidgetCaption(fields, body)
 		delete(fields, "text")
-		delete(fields, "parse_mode")
 	}
 	_, err := client.Call(ctx, method, fields)
 	return err

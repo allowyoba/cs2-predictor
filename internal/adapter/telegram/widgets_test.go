@@ -45,6 +45,34 @@ func widgetFixture(t *testing.T, server *httptest.Server) (*UpdateHandler, *memo
 func widgetView() widget.View {
 	return widget.View{Kind: "leaderboard", Title: "Board", Panels: []widget.Panel{{Title: "Players", Rows: []widget.Row{{UserID: 1, Name: "Alice", Rank: 1, Points: 10, Predictions: 5, Correct: 3}}}}}
 }
+func TestWidgetKeepsSpoilersOnSendAndCorrection(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, _, chats := widgetFixture(t, server)
+	source := common.ChatID{Value: -1}
+	ctx := withWidget(t.Context(), h.Widgets, source, widgetView())
+	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, source.Value, string(common.ChatWidgets), true); err != nil {
+		t.Fatal(err)
+	}
+	caption := "<b>Result</b>\n\n<tg-spoiler>AI &amp; form</tg-spoiler>\n\nBoard"
+	body := map[string]any{"chat_id": int64(42), "parse_mode": "HTML", "text": caption}
+	if _, err := h.Client.Call(ctx, "sendMessage", body); err != nil {
+		t.Fatal(err)
+	}
+	post := common.PublishedPost{ChatID: 42, MessageID: 6, Media: "widget"}
+	if err := publishPost(ctx, h.Client, chats, body, &post); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 3 || (*calls)[0]["__method"] != "sendWidget" || (*calls)[2]["__method"] != "editMessageCaption" {
+		t.Fatal("unexpected widget requests")
+	}
+	for _, index := range []int{0, 2} {
+		if (*calls)[index]["caption"] != caption || (*calls)[index]["parse_mode"] != "HTML" {
+			t.Error("flattened a private spoiler")
+		}
+	}
+}
+
 func TestWidgetDefaultsOffAndUnsupportedAPIFallsBack(t *testing.T) {
 	var methods []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -58,6 +58,11 @@ func TestAIQualityOneMatchTwoScoringRules(t *testing.T) {
 	if err := ai.Enroll(ctx, at); err != nil {
 		t.Fatal(err)
 	}
+	// The deadline passed, but Telegram has not confirmed closure.
+	ids := []common.PollID{entries[0].ID, entries[1].ID}
+	if found, err := stats.AIForecasts(ctx, ids); err != nil || len(found) != 0 {
+		t.Fatal("deadline alone revealed open forecasts")
+	}
 	m.Status = competition.MatchFinished
 	m.Score = &competition.MatchScore{First: 2}
 	m.ActualStartedAt = &start
@@ -74,6 +79,9 @@ func TestAIQualityOneMatchTwoScoringRules(t *testing.T) {
 		if _, err := settle.Settle(ctx, competition.Event{ID: m.EventID, Game: competition.GameCS2}, m, stored); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if found, err := stats.AIForecasts(ctx, ids); err != nil || len(found) != 2 {
+		t.Fatal("missing forecasts after closure")
 	}
 	check := func(group *common.ChatID, count, points int) {
 		t.Helper()

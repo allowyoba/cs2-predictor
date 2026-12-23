@@ -555,6 +555,9 @@ func (p *MatchResultPublisher) Publish(ctx context.Context, message common.Outbo
 	if err != nil {
 		return err
 	}
+	if err := p.checkResultAI(ctx, &n); err != nil {
+		return err
+	}
 	if settings != nil {
 		ctx = context.WithValue(ctx, deliveryChatKey{}, settings)
 		if store, ok := p.Receipts.(common.ResultGroupStore); ok && useResultGroup(n, post, settings.NotificationMode) {
@@ -614,6 +617,8 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	} else if visibility == chat.ResultListsHidden && len(n.Standings) > 0 {
 		boardText = collapsedResultText(resultListTitle(p.texts, locale, oddsOnly), standingLines(n.Standings))
 	}
+	blocks := p.resultBlocks(n, locale, oddsOnly, settings, layout, title, contextLine)
+	titleText, blocks = p.addAIForecast(locale, n.AI, titleText, blocks)
 	text := titleText + "\n\n" + boardText
 	msgPayload := map[string]any{"chat_id": n.ChatID, "text": text, "parse_mode": "HTML"}
 	if n.TopicID != nil {
@@ -633,8 +638,6 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 	}
 	msgPayload["reply_markup"] = InlineKeyboard{InlineKeyboard: [][]InlineButton{buttons}}
 
-	blocks := p.resultBlocks(n, locale, oddsOnly, settings, layout, title, contextLine)
-	blocks = p.addAIForecast(locale, n.AI, blocks, msgPayload, text)
 	if settings != nil && settings.NotificationMode == chat.NotifyDetailed {
 		blocks = p.detailedResult(locale, n, blocks, msgPayload)
 	} else if len(n.MapScores) > 0 {
@@ -1498,17 +1501,33 @@ func unpinPoll(ctx context.Context, client *Client, chatID int64, messageID *int
 	}
 }
 
-func (p *MatchResultPublisher) addAIForecast(locale common.LocaleCode, forecast *common.AIForecast, blocks []any, payload map[string]any, text string) []any {
+// The group may have disabled AI while the result was queued.
+func (p *MatchResultPublisher) checkResultAI(ctx context.Context, n *common.MatchResultNotification) error {
+	if n.AI == nil && n.AIBenchmark == nil {
+		return nil
+	}
+	if prefs, ok := p.chats.(common.NotifySwitchboard); ok {
+		on, err := prefs.NotifyEnabled(ctx, common.ScopeChat, n.ChatID, string(common.ChatAIParticipant))
+		if err != nil || on {
+			return err
+		}
+	}
+	n.AI, n.AIBenchmark = nil, nil
+	return nil
+}
+
+func (p *MatchResultPublisher) addAIForecast(locale common.LocaleCode, forecast *common.AIForecast, title string, blocks []any) (string, []any) {
 	if forecast == nil {
-		return blocks
+		return title, blocks
 	}
 	explanation := p.texts.Get("ai.forecast", locale, escapeHTML(forecast.Score), escapeHTML(aiReason(forecast, locale)))
 	if forecast.Confidence != nil {
 		explanation += "\n" + p.texts.Get("ai.confidence", locale, *forecast.Confidence)
 	}
-	separator := "\n\n" + p.texts.Get("result.leaderboard", locale)
-	payload["text"] = strings.Replace(text, separator, "\n\n"+"<tg-spoiler>"+explanation+"</tg-spoiler>"+separator, 1)
-	return append(blocks, richDetails(p.texts.Get("ai.name", locale), []any{richParagraph(explanation), richParagraph(escapeHTML(forecast.Model)), richParagraph(p.texts.Get("ai.result_hint", locale))}))
+	details := richDetails(p.texts.Get("ai.name", locale), []any{
+		richParagraph(explanation), richParagraph(escapeHTML(forecast.Model)), richParagraph(p.texts.Get("ai.result_hint", locale)),
+	})
+	return title + "\n\n<tg-spoiler>" + explanation + "</tg-spoiler>", append(blocks, details)
 }
 
 func (p *MatchResultPublisher) queueUnpin(ctx context.Context, n common.MatchResultNotification) error {

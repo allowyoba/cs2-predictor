@@ -284,7 +284,7 @@ func TestPollLinksUsePublishedOrderAndRejectStaleSchedules(t *testing.T) {
 	run("UPDATE esport_match SET scheduled_at=$1,status='POSTPONED' WHERE id=(SELECT match_id FROM match_poll WHERE id=$2)", deadline.Add(time.Hour), poll.Value)
 	check("postponed", false)
 	active, err := repo.ActivePredictions(ctx, common.UserID{Value: 102}, 5)
-	if err != nil || len(active) != 1 || active[0].PollID != poll || active[0].VotingOpen || active[0].PollMessageID != nil || active[0].PollTopicID != nil {
+	if err != nil || len(active) != 1 || active[0].PollID != poll || active[0].VotingOpen || active[0].PollClosed || active[0].PollMessageID != nil || active[0].PollTopicID != nil {
 		t.Error("postponed: active vote should remain without the obsolete link")
 	}
 	run("UPDATE match_poll SET closes_at=$1 WHERE id=$2", deadline.Add(time.Hour), poll.Value)
@@ -294,4 +294,9 @@ func TestPollLinksUsePublishedOrderAndRejectStaleSchedules(t *testing.T) {
 	run("UPDATE esport_match SET actual_started_at=NULL WHERE id=(SELECT match_id FROM match_poll WHERE id=$1)", poll.Value)
 	run("UPDATE match_poll SET second_team_id=first_team_id WHERE id=$1", poll.Value)
 	check("changed participants", false)
+	run("UPDATE match_poll SET second_team_id=$2, status='CLOSED' WHERE id=$1", poll.Value, second.Value)
+	active, err = repo.ActivePredictions(ctx, common.UserID{Value: 102}, 5)
+	if err != nil || len(active) != 1 || active[0].VotingOpen || !active[0].PollClosed {
+		t.Error("confirmed poll closure missing from active predictions")
+	}
 }

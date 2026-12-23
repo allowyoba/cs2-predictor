@@ -131,11 +131,12 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAuthoriz
 			if hasState {
 				statePtr = &state
 			}
-			if row.VotingOpen {
-				row.Consensus = nil
+			forecast := forecasts[row.PollID]
+			if !row.PollClosed || row.VotingOpen {
+				row.Consensus, forecast = nil, nil
 			}
 			body.Entries = append(body.Entries, activeEntryDTO{Scoring: pollScoring(row.PointsMode, row.Format), Consensus: row.Consensus, AIState: statePtr, PollPrices: row.PollPrices,
-				AI: forecasts[row.PollID], Game: string(row.Game), Event: row.EventName, Chat: row.ChatTitle,
+				AI: forecast, Game: string(row.Game), Event: row.EventName, Chat: row.ChatTitle,
 				First: row.FirstTeamName, Second: row.SecondTeamName,
 				Predicted: row.PredictedScore.String(), StartsAt: row.ScheduledAt,
 				ClosesAt: row.ClosesAt, Stream: row.StreamURL, Status: string(row.Status),
@@ -248,11 +249,19 @@ func activeForecasts(ctx context.Context, active MiniAppActive, rows []scoring.A
 	}
 	ids := make([]common.PollID, 0, len(rows))
 	for _, row := range rows {
-		ids = append(ids, row.PollID)
+		if row.PollClosed && !row.VotingOpen {
+			ids = append(ids, row.PollID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
 	}
 	found, err := reader.AIForecasts(ctx, ids)
-	if err != nil && deps.Log != nil {
-		deps.Log.Warn("active AI forecasts unavailable", "error", err)
+	if err != nil {
+		if deps.Log != nil {
+			deps.Log.Warn("active AI forecasts unavailable", "error", err)
+		}
+		return nil
 	}
 	return found
 }

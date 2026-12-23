@@ -150,11 +150,11 @@ func (r *ScoringRepository) aiForecasts(ctx context.Context, ids []common.PollID
  f.confidence,f.reason,f.reason_en,COALESCE((SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='FACT'),'{}'::text[]),COALESCE((SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='MISSING'),'{}'::text[]) FROM ai_poll_entry x JOIN ai_prediction f ON f.match_id=x.match_id JOIN match_poll p ON p.id=x.poll_id
  JOIN esport_match m ON m.id=x.match_id
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- WHERE p.id=ANY($1) AND p.status<>'CANCELLED' AND m.status NOT IN ('CANCELLED','FORFEIT')
+ WHERE p.id=ANY($1) AND p.status='CLOSED' AND m.status NOT IN ('CANCELLED','FORFEIT')
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
  AND `+aiTimelyForecast+`
- AND (p.status<>'OPEN' OR p.closes_at<=now()) AND `+pollTeamsMatch+` AND `+aiOptedIn, values, pollOrder)
+ AND `+pollTeamsMatch+` AND `+aiOptedIn, values, pollOrder)
 	if err != nil {
 		return nil, err
 	}
