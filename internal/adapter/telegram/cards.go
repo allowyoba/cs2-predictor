@@ -221,6 +221,23 @@ func matchResultCard(ctx context.Context, m *CardManager, n common.MatchResultNo
 	return s
 }
 
+func ballotFooter(b election.Ballot, english bool) string {
+	if b.WinnerID != nil {
+		return ""
+	}
+	leaders, ok := finalElectionLeaders(b)
+	if !ok {
+		return ""
+	}
+	if len(leaders) == 0 {
+		return ternary(english, "No votes · No award", "Нет голосов · Без награды")
+	}
+	if b.Round == 1 {
+		return ternary(english, "Tie · Runoff to follow", "Ничья · Будет второй тур")
+	}
+	return ternary(english, "Tie · No award", "Ничья · Без награды")
+}
+
 func electionCard(b election.Ballot, locale common.LocaleCode) matchcard.Scene {
 	english := locale.Language() == "en"
 	s := matchcard.Scene{Kind: "finalists", Year: b.Year, English: english, Header: fmt.Sprintf("Игрок года · %d", b.Year), Footer: "Финалисты чата"}
@@ -234,10 +251,16 @@ func electionCard(b election.Ballot, locale common.LocaleCode) matchcard.Scene {
 			s.Footer = "Preliminary ranking"
 		}
 	}
+	if footer := ballotFooter(b, english); footer != "" {
+		s.Kind, s.Footer = "ballot", footer
+	}
 	for i, c := range b.Candidates[:min(3, len(b.Candidates))] {
 		row := matchcard.Entry{Name: c.Name, Points: c.Points, Correct: c.Correct, Predictions: c.Predictions, Exact: c.Exact}
 		if b.Round == 0 {
 			row.Rank = i + 1
+		}
+		if s.Kind == "ballot" {
+			row.Votes = b.Counts[i]
 		}
 		s.Entries = append(s.Entries, row)
 	}

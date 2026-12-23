@@ -153,11 +153,31 @@ func (g *ElectionGateway) CloseElection(ctx context.Context, b election.Ballot) 
 func (g *ElectionGateway) UnpinElection(ctx context.Context, b election.Ballot) {
 	unpinPoll(ctx, g.Client, b.ChatID, &b.MessageID)
 }
+func finalElectionLeaders(b election.Ballot) ([]election.Candidate, bool) {
+	if !b.Closed || (b.Round != 1 && b.Round != 2) || len(b.Counts) != len(b.Candidates) || len(b.Counts) < 2 || len(b.Counts) > 3 {
+		return nil, false
+	}
+	for _, n := range b.Counts {
+		if n < 0 {
+			return nil, false
+		}
+	}
+	leaders := election.Leaders(b)
+	if len(leaders) == 1 {
+		return leaders, b.WinnerID != nil && leaders[0].UserID == *b.WinnerID
+	}
+	return leaders, b.WinnerID == nil
+}
+
 func (g *ElectionGateway) Supports(kind string) bool { return kind == "telegram.player-year" }
 func (g *ElectionGateway) Publish(ctx context.Context, msg common.OutboxMessage) error {
 	var b election.Ballot
 	if err := json.Unmarshal([]byte(msg.Payload), &b); err != nil {
 		return err
+	}
+	leaders, ok := finalElectionLeaders(b)
+	if !ok {
+		return fmt.Errorf("unverified annual election result")
 	}
 	settings, err := g.Chats.Find(ctx, common.ChatID{Value: b.ChatID})
 	if err != nil {
@@ -169,13 +189,8 @@ func (g *ElectionGateway) Publish(ctx context.Context, msg common.OutboxMessage)
 	locale := settings.Locale
 	lines := []string{bold(g.Texts.Get("election.question", locale, b.Year))}
 	for i, c := range b.Candidates {
-		votes := 0
-		if i < len(b.Counts) {
-			votes = b.Counts[i]
-		}
-		lines = append(lines, fmt.Sprintf("%s — %d", escapeHTML(c.Name), votes))
+		lines = append(lines, fmt.Sprintf("%c · %s — %d", 'A'+i, escapeHTML(c.Name), b.Counts[i]))
 	}
-	leaders := election.Leaders(b)
 	switch {
 	case b.WinnerID != nil:
 		lines = append(lines, "", g.Texts.Get("election.winner", locale, escapeHTML(leaders[0].Name), b.Year))
@@ -191,9 +206,7 @@ func (g *ElectionGateway) Publish(ctx context.Context, msg common.OutboxMessage)
 		payload["message_thread_id"] = *b.TopicID
 	}
 	ctx = withWidget(ctx, g.Widgets, settings.ChatID, electionWidgetView(b, locale, g.Texts))
-	if b.WinnerID != nil {
-		ctx = withCard(ctx, g.Cards, settings.ChatID, electionCard(b, locale))
-	}
+	ctx = withCard(ctx, g.Cards, settings.ChatID, electionCard(b, locale))
 	if err := sendToChat(ctx, g.Client, g.Chats, payload); err != nil {
 		return err
 	}

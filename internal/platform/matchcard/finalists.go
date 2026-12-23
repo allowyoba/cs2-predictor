@@ -19,6 +19,13 @@ func paintFinalists(p painter, mask *image.Alpha, s Scene) error {
 	if s.English {
 		labels = []string{"Player", "Points", "Correct", "Exact"}
 	}
+	result := s.Kind == "ballot"
+	if result {
+		labels[1], labels[2] = "Голоса", labels[1]
+		if s.English {
+			labels[1] = "Votes"
+		}
+	}
 	for i, x := range []int{210, 604, 753, 898} {
 		if err := p.ink(labels[i], x, 184, 148, 34, muted); err != nil {
 			return err
@@ -27,14 +34,14 @@ func paintFinalists(p painter, mask *image.Alpha, s Scene) error {
 	rows := s.Entries[:min(3, len(s.Entries))]
 	for i, entry := range rows {
 		y := 261 + i*123 + (3-len(rows))*61
-		if err := p.finalist(mask, entry, i, y); err != nil {
+		if err := p.finalist(mask, entry, i, y, result); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (p painter) finalist(mask *image.Alpha, e Entry, index, y int) error {
+func (p painter) finalist(mask *image.Alpha, e Entry, index, y int, result bool) error {
 	box := image.Rect(36, y-56, 964, y+56)
 	draw.Draw(p.image, box, image.NewUniform(color.RGBA{R: 24, G: 32, B: 46, A: 255}), image.Point{}, draw.Src)
 	accent := image.Rect(box.Min.X, box.Max.Y-3, box.Max.X, box.Max.Y)
@@ -59,14 +66,16 @@ func (p painter) finalist(mask *image.Alpha, e Entry, index, y int) error {
 	if err := p.finalistName(e.Name, y); err != nil {
 		return err
 	}
-	accuracy := "—"
-	if e.Predictions > 0 {
-		accuracy = fmt.Sprintf("%d%%", e.Correct*100/e.Predictions)
+	primary, secondary := strconv.Itoa(e.Points), "—"
+	if result {
+		primary, secondary = strconv.Itoa(e.Votes), primary
+	} else if e.Predictions > 0 {
+		secondary = fmt.Sprintf("%d%%", e.Correct*100/e.Predictions)
 	}
-	if err := p.ink(strconv.Itoa(e.Points), 604, y+15, 144, 42, gold); err != nil {
+	if err := p.ink(primary, 604, y+15, 144, 42, gold); err != nil {
 		return err
 	}
-	if err := p.text(accuracy, 753, y+15, 142, 42); err != nil {
+	if err := p.text(secondary, 753, y+15, 142, 42); err != nil {
 		return err
 	}
 	return p.text(strconv.Itoa(e.Exact), 898, y+15, 118, 42)
