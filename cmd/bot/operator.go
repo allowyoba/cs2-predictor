@@ -86,7 +86,7 @@ func replayEventRecap(ctx context.Context, completion *app.EventCompletionServic
 		fmt.Println(payload)
 		return nil
 	}
-	slog.Info("event recap replay accepted", "eventId", event, "chatId", group, "operation", operation)
+	slog.Info("event recap replay accepted")
 	return nil
 }
 

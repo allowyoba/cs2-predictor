@@ -14,6 +14,11 @@ func paintRanking(p painter, mask *image.Alpha, s Scene) error {
 	if err := p.text(s.Footer, 500, 126, 888, 48); err != nil {
 		return err
 	}
+	if len(s.Entries) == 0 {
+		p.rule(211)
+		p.rule(413)
+		return p.ink(s.Detail, 500, 330, 880, 48, green)
+	}
 	entries := s.Entries[:min(3, len(s.Entries))]
 	for i, row := range entries {
 		y := 205 + i*112 + (3-len(entries))*56

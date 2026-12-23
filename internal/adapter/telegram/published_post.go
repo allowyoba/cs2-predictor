@@ -58,7 +58,7 @@ func publishPost(ctx context.Context, client *Client, chats chat.Repository, bod
 		if err := checkChatDestination(ctx, chats, body); err != nil {
 			return err
 		}
-		err := editPublishedPost(ctx, client, body, *post)
+		err := editPublishedPost(ctx, client, body, post)
 		var api *APIError
 		if !errors.As(err, &api) {
 			return err
@@ -91,7 +91,7 @@ func postTopic(body map[string]any) int64 {
 	return id
 }
 
-func editPublishedPost(ctx context.Context, client *Client, body map[string]any, post common.PublishedPost) error {
+func editPublishedPost(ctx context.Context, client *Client, body map[string]any, post *common.PublishedPost) error {
 	fields := maps.Clone(body)
 	for _, key := range []string{"message_thread_id", "reply_parameters", "disable_notification", "protect_content"} {
 		delete(fields, key)
@@ -99,11 +99,16 @@ func editPublishedPost(ctx context.Context, client *Client, body map[string]any,
 	fields["message_id"] = post.MessageID
 	intent, _ := ctx.Value(cardIntentKey{}).(*cardIntent)
 	widget, _ := ctx.Value(widgetIntentKey{}).(*widgetIntent)
-	if strings.HasPrefix(post.Media, "rich_") {
-		if ctx.Value(richKey{}) == nil {
+	rich := strings.HasPrefix(post.Media, "rich_")
+	if rich || (post.Media == "" && intent != nil) {
+		if rich && ctx.Value(richKey{}) == nil {
 			ctx = richContext(ctx, []any{richParagraph(stringValue(fields["text"]))})
 		}
-		_, err := client.Call(context.WithValue(ctx, widgetIntentKey{}, (*widgetIntent)(nil)), "editMessageText", fields)
+		raw, err := client.Call(context.WithValue(ctx, widgetIntentKey{}, (*widgetIntent)(nil)), "editMessageText", fields)
+		var updated postResponse
+		if err == nil && json.Unmarshal(raw, &updated) == nil && updated.MessageID == post.MessageID {
+			post.Media = updated.mediaKind()
+		}
 		return err
 	}
 	// Presentation interceptors can turn an edit into a new send.
@@ -114,19 +119,9 @@ func editPublishedPost(ctx context.Context, client *Client, body map[string]any,
 		if fields["parse_mode"] == "HTML" {
 			fields["text"] = boundedHTMLCaption(stringValue(fields["text"]))
 		}
-		if intent == nil {
-			method = "editMessageCaption"
-			fields["caption"] = fields["text"]
-			delete(fields, "text")
-			break
-		}
-		var err error
-		method, ctx, err = prepareCardEdit(ctx, intent, fields, post.Media)
-		if err != nil {
-			return err
-		}
+		return editAttachedCard(ctx, client, fields, post, intent)
 	case "widget":
-		if err := refreshWidgetData(ctx, client, widget, post); err != nil {
+		if err := refreshWidgetData(ctx, client, widget, *post); err != nil {
 			return err
 		}
 		method = "editMessageCaption"
@@ -137,39 +132,57 @@ func editPublishedPost(ctx context.Context, client *Client, body map[string]any,
 	return err
 }
 
-func prepareCardEdit(ctx context.Context, intent *cardIntent, fields map[string]any, kind string) (string, context.Context, error) {
-	render, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	motion := kind == "animation"
-	if intent.manager.Switches != nil {
+func editAttachedCard(ctx context.Context, client *Client, fields map[string]any, post *common.PublishedPost, intent *cardIntent) error {
+	// Native attachments cannot be removed by editing the caption.
+	if cover, ok := ctx.Value(hiddenStandingsKey{}).(matchcard.Scene); ok {
+		return replaceCard(ctx, client, fields, post, cover, false)
+	}
+	motion := post.Media == "animation"
+	if intent != nil && intent.manager.Switches != nil {
 		prefs, err := intent.manager.Switches.NotifySettings(ctx, common.ScopeChat, intent.source.Value)
 		if err != nil {
-			return "", ctx, err
+			return err
 		}
 		if !common.ChatNotificationEnabled(prefs, common.ChatVisualCards) {
-			fields["caption"] = fields["text"]
-			delete(fields, "text")
-			return "editMessageCaption", ctx, nil
+			intent = nil
 		}
 		motion = common.ChatNotificationEnabled(prefs, common.ChatWidgetMotion)
 	}
-	media, err := matchcard.DefaultRenderer.Render(render, intent.scene, motion)
-	if err != nil && motion {
-		media, err = matchcard.DefaultRenderer.Render(render, intent.scene, false)
+	if intent != nil {
+		return replaceCard(ctx, client, fields, post, intent.scene, motion)
 	}
+	fields["caption"] = fields["text"]
+	delete(fields, "text")
+	_, err := client.Call(ctx, "editMessageCaption", fields)
+	return err
+}
+
+func replaceCard(ctx context.Context, client *Client, fields map[string]any, post *common.PublishedPost, scene matchcard.Scene, motion bool) error {
+	render, cancel := context.WithTimeout(ctx, 8*time.Second)
+	media, err := matchcard.DefaultRenderer.Render(render, scene, motion)
+	cancel()
 	if err != nil {
-		return "", ctx, err
+		if motion && ctx.Err() == nil {
+			return replaceCard(ctx, client, fields, post, scene, false)
+		}
+		return err
 	}
 	typ := "photo"
 	if media.MIME == "image/gif" {
 		typ = "animation"
 	}
-	fields["card_media"] = inputFile{Name: media.Filename, Data: media.Data}
-	source := map[string]any{"type": typ, "media": "attach://card_media"}
-	source["caption"] = stringValue(fields["text"])
-	source["parse_mode"] = "HTML"
-	delete(fields, "text")
-	delete(fields, "parse_mode")
-	fields["media"] = source
-	return "editMessageMedia", ctx, nil
+	body := maps.Clone(fields)
+	body["card_media"] = inputFile{Name: media.Filename, Data: media.Data}
+	body["media"] = map[string]any{"type": typ, "media": "attach://card_media", "caption": stringValue(fields["text"]), "parse_mode": "HTML"}
+	delete(body, "text")
+	delete(body, "parse_mode")
+	_, err = client.Call(ctx, "editMessageMedia", body)
+	var api *APIError
+	if motion && errors.As(err, &api) && mediaRefused(api) {
+		return replaceCard(ctx, client, fields, post, scene, false)
+	}
+	if err == nil {
+		post.Media = typ
+	}
+	return err
 }

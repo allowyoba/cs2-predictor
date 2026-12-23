@@ -382,7 +382,7 @@ func run() error {
 	monthly := telegram.NewMonthlyDigestPublisher(telegramClient, chats, texts)
 	annual := telegram.NewAnnualDigestPublisher(telegramClient, chats, texts)
 	eventFinished := telegram.NewEventFinishedPublisher(telegramClient, chats, texts)
-	eventFinished.Cards = cards
+	eventFinished.Cards, eventFinished.Receipts = cards, mediaFiles
 	milestonePublisher := telegram.NewMilestonePublisher(telegramClient, chats, texts)
 	milestonePublisher.Cards = cards
 	monthly.Receipts = mediaFiles
