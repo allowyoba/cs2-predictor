@@ -140,9 +140,7 @@ func (s surveyResult) checkedPoll(raw json.RawMessage, pollID string, deadline i
 		EditDate int64 `json:"edit_date"`
 		Poll     *struct {
 			ElectionPoll
-			Question       string `json:"question"`
-			Kind           string `json:"type"`
-			AllowsMultiple *bool  `json:"allows_multiple_answers"`
+			AllowsMultiple *bool `json:"allows_multiple_answers"`
 		} `json:"poll"`
 	}
 	if json.Unmarshal(raw, &m) != nil || m.EditDate < deadline || !s.sameSurveyTopic(m.Message) || m.MessageID != s.MessageID ||

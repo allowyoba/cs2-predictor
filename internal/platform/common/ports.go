@@ -110,21 +110,20 @@ type DeadLetterStore interface {
 	// DeadLetters counts undelivered messages that have exhausted their
 	// retry budget, grouped by event type, worst first.
 	DeadLetters(ctx context.Context) ([]DeadLetterGroup, error)
-	// ReplayDeadLetters puts them back in the delivery queue by clearing
-	// their attempt count, and returns how many were released. Delivery
-	// itself is unchanged: a message that fails again exhausts its
-	// budget again rather than looping forever.
+	// ReplayDeadLetters releases retryable messages. Unconfirmed survey sends
+	// require review in the original group.
 	ReplayDeadLetters(ctx context.Context) (int, error)
 }
 
 // DeadLetterGroup is one event type's dead letters: how many, when the
 // oldest and newest arrived, and the error the last one recorded.
 type DeadLetterGroup struct {
-	EventType string
-	Count     int
-	Oldest    time.Time
-	Newest    time.Time
-	LastError string
+	Unconfirmed int
+	EventType   string
+	Count       int
+	Oldest      time.Time
+	Newest      time.Time
+	LastError   string
 }
 
 // OutboxPublisher fans an outbox message out to its destination (Telegram)

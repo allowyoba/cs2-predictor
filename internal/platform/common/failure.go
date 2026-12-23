@@ -42,7 +42,7 @@ var httpStatus = regexp.MustCompile(`(?i)\bhttp(?:/[12](?:\.[01])?)?[ :]+([45][0
 func FailureCategory(detail string) string {
 	text := strings.ToLower(strings.TrimSpace(detail))
 	switch text {
-	case "", "canceled", "timeout", "network", "database", "telegram", "other", "missing_poll_updates", "unsupported", "discarded", "unavailable", "expired":
+	case "", "canceled", "timeout", "network", "database", "telegram", "other", "missing_poll_updates", "survey_unconfirmed", "unsupported", "discarded", "unavailable", "expired":
 		return text
 	case "webhook allowed_updates must include poll and poll_answer":
 		return "missing_poll_updates"

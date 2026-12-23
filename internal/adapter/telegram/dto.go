@@ -30,6 +30,7 @@ type ChatMember struct {
 }
 
 type Message struct {
+	ForwardOrigin      *struct{}          `json:"forward_origin"`
 	Poll               *ElectionPoll      `json:"poll"`
 	Date               int64              `json:"date"`
 	Photo              json.RawMessage    `json:"photo"`
