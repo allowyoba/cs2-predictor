@@ -24,6 +24,9 @@ type ElectionGateway struct {
 	Texts   *Texts
 }
 type ElectionPoll struct {
+	Question        string           `json:"question"`
+	Kind            string           `json:"type"`
+	CloseDate       int64            `json:"close_date"`
 	Anonymous       *bool            `json:"is_anonymous"`
 	TotalVoterCount *int             `json:"total_voter_count"`
 	Multiple        bool             `json:"allows_multiple_answers"`

@@ -47,6 +47,7 @@ func (h *UpdateHandler) observeAnonymousPoll(ctx context.Context, p ElectionPoll
 
 type SettingsSurveyPublisher struct {
 	Store interface {
+		surveyDeliveryStore
 		SurveyResultSent(context.Context, string) (bool, error)
 		MarkSurveyResultSent(context.Context, string, int64) error
 	}
@@ -56,6 +57,8 @@ type SettingsSurveyPublisher struct {
 }
 
 type surveyResult struct {
+	Attempt     string     `json:"surveyAttempt,omitempty"`
+	AttemptAt   time.Time  `json:"surveyAttemptAt,omitzero"`
 	RecheckAt   *time.Time `json:"recheckAt,omitempty"`
 	SetupKey    string     `json:"setupKey,omitempty"`
 	Multiple    bool       `json:"multiple"`
@@ -74,29 +77,38 @@ func (p *SettingsSurveyPublisher) Supports(kind string) bool {
 }
 
 func (p *SettingsSurveyPublisher) Publish(ctx context.Context, event common.OutboxMessage) error {
-	if p.Store != nil {
-		sent, err := p.Store.SurveyResultSent(ctx, event.AggregateID)
-		if err != nil || sent {
-			return err
-		}
+	if p.Store == nil {
+		return fmt.Errorf("settings survey storage unavailable")
+	}
+	sent, err := p.Store.SurveyResultSent(ctx, event.AggregateID)
+	if err != nil || sent {
+		return err
 	}
 	var result surveyResult
 	if err := json.Unmarshal([]byte(event.Payload), &result); err != nil {
 		return err
 	}
-	if len(result.Options) != len(result.Counts) {
+	if result.Attempt != "" {
+		return errSurveyUnconfirmed
+	}
+	if len(result.Options) < 2 || len(result.Options) != len(result.Counts) {
 		return fmt.Errorf("incomplete settings survey counts")
 	}
-	locale := resolveLocale(ctx, p.Chats, common.ChatID{Value: result.ChatID})
-	lines := []string{bold(p.Texts.Get("survey.result", locale)), escapeHTML(result.Question)}
-	if result.TotalVoters != nil {
-		lines = append(lines, p.Texts.Get("survey.voters", locale, *result.TotalVoters))
+	// A failed destination lookup is safe to retry before claiming the send.
+	settings, err := p.Chats.Find(ctx, common.ChatID{Value: result.ChatID})
+	if err != nil {
+		return err
 	}
-	for i, label := range result.Options {
-		lines = append(lines, fmt.Sprintf("• %s · %d", escapeHTML(label), result.Counts[i]))
+	if result.ChatID >= 0 || settings == nil || !settings.Active || settings.ChatID.Value != result.ChatID {
+		return &common.DiscardedError{Reason: "destination chat is inactive"}
 	}
-	lines = append(lines, p.Texts.Get("survey.apply_manually", locale))
-	request := map[string]any{"chat_id": result.ChatID, "parse_mode": "HTML", "text": strings.Join(lines, "\n")}
+	return sendSurveyOnce(ctx, p.Store, event, func() error {
+		return p.publishSummary(ctx, event.AggregateID, result, settings.Locale)
+	})
+}
+
+func (p *SettingsSurveyPublisher) publishSummary(ctx context.Context, pollID string, result surveyResult, locale common.LocaleCode) error {
+	request := map[string]any{"chat_id": result.ChatID, "parse_mode": "HTML", "text": result.summaryText(p.Texts, locale)}
 	if result.Topic != nil {
 		request["message_thread_id"] = *result.Topic
 	}
@@ -104,15 +116,13 @@ func (p *SettingsSurveyPublisher) Publish(ctx context.Context, event common.Outb
 	if err != nil {
 		return err
 	}
-	if p.Store == nil {
-		return nil
-	}
 	receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	// A successful send still needs a receipt if the link is unavailable.
 	var sent Message
-	_ = json.Unmarshal(raw, &sent)
-	if err := p.Store.MarkSurveyResultSent(receiptCtx, event.AggregateID, sent.MessageID); err != nil {
+	if json.Unmarshal(raw, &sent) != nil || sent.MessageID <= 0 {
+		return errSurveyUnconfirmed
+	}
+	if err := p.Store.MarkSurveyResultSent(receiptCtx, pollID, sent.MessageID); err != nil {
 		return err
 	}
 	if result.RecheckAt != nil && chatIDFromPayload(request) == result.ChatID {
@@ -121,14 +131,23 @@ func (p *SettingsSurveyPublisher) Publish(ctx context.Context, event common.Outb
 	return nil
 }
 
+func (result surveyResult) summaryText(texts *Texts, locale common.LocaleCode) string {
+	lines := []string{bold(texts.Get("survey.result", locale)), escapeHTML(result.Question)}
+	if result.TotalVoters != nil {
+		lines = append(lines, texts.Get("survey.voters", locale, *result.TotalVoters))
+	}
+	for i, label := range result.Options {
+		lines = append(lines, fmt.Sprintf("• %s · %d", escapeHTML(label), result.Counts[i]))
+	}
+	lines = append(lines, texts.Get("survey.apply_manually", locale))
+	return strings.Join(lines, "\n")
+}
+
 func (p *SettingsSurveyPublisher) sendSummary(ctx context.Context, request map[string]any, topic *int64) (json.RawMessage, error) {
 	if topic == nil {
-		return sendChatMessage(ctx, p.Client, p.Chats, request)
+		return sendCheckedChatMessage(ctx, p.Client, p.Chats, request)
 	}
 	// A missing survey topic must not redirect the results to the whole group.
-	if err := checkChatDestination(ctx, p.Chats, request); err != nil {
-		return nil, err
-	}
 	return p.Client.Call(ctx, "sendMessage", request)
 }
 

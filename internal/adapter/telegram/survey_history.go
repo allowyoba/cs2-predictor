@@ -36,10 +36,19 @@ func (h *UpdateHandler) surveyHistory(ctx context.Context, cb *CallbackQuery, ta
 		return err
 	}
 	lines := []string{bold(h.Texts.Get("setup.history", s.Locale))}
-	if len(list) == 0 {
+	var rows [][]InlineButton
+	if review, ok := h.Outbox.(surveyReviewStore); ok {
+		issues, err := review.SurveyDeliveries(ctx, s.ChatID, "", 1, 0)
+		if err != nil {
+			return err
+		}
+		if len(issues) > 0 {
+			rows = append(rows, []InlineButton{button(h.Texts.Get("setup.issues", s.Locale), surveyIssuePageData(mask, 0))})
+		}
+	}
+	if len(list) == 0 && len(rows) == 0 {
 		lines = append(lines, h.Texts.Get("setup.no_history", s.Locale))
 	}
-	var rows [][]InlineButton
 	for i, item := range list[:min(len(list), surveysPerPage)] {
 		no := i + 1 + page*surveysPerPage
 		lines = append(lines, h.surveyReport(item, s, no))
@@ -48,14 +57,7 @@ func (h *UpdateHandler) surveyHistory(ctx context.Context, cb *CallbackQuery, ta
 			rows = append(rows, links)
 		}
 	}
-	var nav []InlineButton
-	if page > 0 {
-		nav = append(nav, button("‹ "+strconv.Itoa(page), surveyPageData(mask, page-1)))
-	}
-	nav = append(nav, button(h.Texts.Get("host.refresh", s.Locale), surveyPageData(mask, page)))
-	if len(list) > surveysPerPage {
-		nav = append(nav, button(strconv.Itoa(page+2)+" ›", surveyPageData(mask, page+1)))
-	}
+	nav := h.surveyNavigation(s.Locale, mask, page, len(list), surveyPageData)
 	rows = append(rows, nav, []InlineButton{h.backButton(s.Locale, "setup:pick:"+strconv.Itoa(mask))})
 	return h.respond(ctx, target, managedScreenContext(target, s, strings.Join(lines, "\n\n")), &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -115,4 +117,16 @@ func (h *UpdateHandler) surveyLinks(item common.SurveyReport, s chat.Settings, n
 		links = append(links, urlButton(h.Texts.Get("setup.open_summary", s.Locale, no), link))
 	}
 	return links
+}
+
+func (h *UpdateHandler) surveyNavigation(locale common.LocaleCode, mask, page, count int, data func(int, int) string) []InlineButton {
+	var nav []InlineButton
+	if page > 0 {
+		nav = append(nav, button("‹ "+strconv.Itoa(page), data(mask, page-1)))
+	}
+	nav = append(nav, button(h.Texts.Get("host.refresh", locale), data(mask, page)))
+	if count > surveysPerPage {
+		nav = append(nav, button(strconv.Itoa(page+2)+" ›", data(mask, page+1)))
+	}
+	return nav
 }

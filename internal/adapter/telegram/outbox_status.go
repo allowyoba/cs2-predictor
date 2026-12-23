@@ -36,18 +36,25 @@ func (h *UpdateHandler) outboxStatusView(ctx context.Context, target replyTarget
 			h.Texts.Get("outbox.empty", locale), back)
 	}
 
-	total := 0
+	total, uncertain := 0, 0
 	lines := make([]string, 0, len(groups))
 	for _, g := range groups {
 		total += g.Count
+		uncertain += g.Unconfirmed
 		line := "• " + code(escapeHTML(g.EventType)) + " — " + bold(itoa(g.Count))
 		if g.LastError != "" {
 			line += "\n  " + italic(escapeHTML(common.FailureCategory(g.LastError)))
 		}
 		lines = append(lines, line)
 	}
+	if uncertain > 0 {
+		lines = append(lines, "", h.Texts.Get("outbox.survey_review", locale, uncertain))
+	}
 	text := bold(h.Texts.Get("outbox.title", locale)) + "\n\n" +
 		h.Texts.Get("outbox.summary", locale, total) + "\n\n" + strings.Join(lines, "\n")
+	if uncertain == total {
+		return h.respond(ctx, target, text, back)
+	}
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("outbox.replay", locale), "hub:outbox:confirm")},
 		{h.backButton(locale, "hub:system")},
@@ -68,9 +75,6 @@ func (h *UpdateHandler) confirmOutboxReplay(ctx context.Context, target replyTar
 	return h.respond(ctx, target, h.Texts.Get("outbox.confirm", locale), kb)
 }
 
-// replayDeadLetters releases every dead letter back to the dispatcher and
-// re-renders the panel, which is then either empty or — if delivery fails
-// again — populated with the same messages a few minutes later.
 func (h *UpdateHandler) replayDeadLetters(ctx context.Context, cb *CallbackQuery, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	if !h.isRootTeamMatchOperator(userID) {
 		return h.refuse(ctx, target, locale, "hub:system")
