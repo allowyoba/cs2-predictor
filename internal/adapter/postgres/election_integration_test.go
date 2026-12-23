@@ -27,6 +27,20 @@ func TestAnnualElectionPersistenceAndFinalAward(t *testing.T) {
 	if err := repo.Sent(ctx, b); err != nil {
 		t.Fatal(err)
 	}
+	if err := repo.Sent(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	var checks int
+	var scheduled bool
+	err := pool.QueryRow(ctx, `SELECT count(*),coalesce(bool_and(next_attempt_at=$2::timestamptz+interval '2 minutes'
+	    AND payload='{"chatId":-123,"messageId":42,"topic":null}'::jsonb),false) FROM outbox_event
+	    WHERE aggregate_id=$1 AND event_type='telegram.annual-election-check'`, b.PollID, b.Deadline).Scan(&checks, &scheduled)
+	if err != nil || checks != 1 || !scheduled {
+		t.Fatal("expected one deferred annual verification", err)
+	}
+	if pending, err := repo.Pending(ctx); err != nil || len(pending) != 0 {
+		t.Fatal("a queued verification should not also be closed by the scheduler", err)
+	}
 	current, err := repo.FindByPollID(ctx, b.PollID)
 	if err != nil || current == nil || current.ChatID != b.ChatID || current.MessageID != b.MessageID || current.Closed {
 		t.Fatalf("unexpected published ballot: %v", err)
@@ -45,6 +59,9 @@ func TestAnnualElectionPersistenceAndFinalAward(t *testing.T) {
 	saved, err := repo.Find(ctx, b.ChatID, b.Year, 1)
 	if err != nil || !saved.Closed || saved.Counts[0] != 3 {
 		t.Fatalf("closed snapshot: %+v %v", saved, err)
+	}
+	if pending, err := repo.Pending(ctx); err != nil || len(pending) != 1 || !pending[0].Closed {
+		t.Fatal("a confirmed ballot should be ready for the scheduler", err)
 	}
 	winner := int64(1)
 	saved.WinnerID = &winner

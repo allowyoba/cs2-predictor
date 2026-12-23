@@ -82,6 +82,14 @@ func electionYear(raw string, current int) (int, bool) {
 }
 
 func loadElectionView(r *http.Request, deps MiniAppDeps, userID common.UserID, chatID common.ChatID, title string, year int) (electionViewDTO, error) {
+	now := deps.Clock.Now()
+	b, err := election.SelectedBallot(r.Context(), deps.Elections, chatID.Value, year, now.Month() == time.January && r.URL.Query().Get("year") == "")
+	if err != nil {
+		return electionViewDTO{}, err
+	}
+	if b != nil {
+		year = b.Year
+	}
 	view := electionViewDTO{Year: year, Chat: title, Stage: "qualifying", PredictionsNeeded: 50, TournamentsNeeded: 3, Candidates: []election.Candidate{}, Counts: []int{}}
 	rows, err := deps.YearRanking.Leaderboard(r.Context(), chatID, scoring.ForYear(year))
 	if err != nil {
@@ -94,6 +102,9 @@ func loadElectionView(r *http.Request, deps MiniAppDeps, userID common.UserID, c
 		}
 	}
 	view.Eligible = view.PredictionsNeeded == 0 && view.TournamentsNeeded == 0
+	if b != nil {
+		return applyBallotView(view, *b, now), nil
+	}
 	if switches, ok := deps.BotSettings.(common.NotifySwitchboard); ok {
 		enabled, err := election.Enabled(r.Context(), switches, chatID.Value)
 		if err != nil {
@@ -107,48 +118,39 @@ func loadElectionView(r *http.Request, deps MiniAppDeps, userID common.UserID, c
 	if len(view.Candidates) > 10 {
 		view.Candidates = view.Candidates[:10]
 	}
-	b, err := deps.Elections.Find(r.Context(), chatID.Value, year, 2)
-	if err != nil {
-		return view, err
-	}
-	if b == nil {
-		b, err = deps.Elections.Find(r.Context(), chatID.Value, year, 1)
-	}
-	if err != nil || b == nil {
-		return view, err
-	}
-	return applyBallotView(view, *b, deps.Clock.Now()), nil
+	return view, nil
 }
+
 func applyBallotView(view electionViewDTO, b election.Ballot, now time.Time) electionViewDTO {
 	view.Candidates = b.Candidates
 	view.Counts = []int{}
-	view.WinnerID = nil
-	if b.Closed || b.Finished {
+	view.WinnerID, view.Deadline, view.PollURL = nil, nil, ""
+	if b.Closed {
 		view.Counts = b.Counts
+		if b.Finished {
+			view.WinnerID = b.WinnerID
+		}
 	}
-	if b.Finished {
-		view.WinnerID = b.WinnerID
-	}
-	view.Stage = "prepared"
 	if b.PollID != "" {
-		view.Deadline = &b.Deadline
 		view.PollURL = common.TelegramMessageURL(b.ChatID, &b.MessageID, b.TopicID)
+	}
+	switch {
+	case b.Finished && b.Round == 1 && len(b.Candidates) < 3:
+		view.Stage = "insufficient"
+	case view.WinnerID != nil:
+		view.Stage = "winner"
+	case b.Finished && (b.Closed || b.PollID == ""):
+		view.Stage = "no_winner"
+	case b.VotingOpen(now):
+		view.Deadline = &b.Deadline
 		view.Stage = "voting"
 		if b.Round == 2 {
 			view.Stage = "runoff"
 		}
-	}
-	if b.Closed || !b.Deadline.After(now) {
+	case b.PollID != "" || b.Closed:
 		view.Stage = "closing"
-	}
-	if b.Finished {
-		view.Stage = "no_winner"
-		if len(b.Candidates) < 3 && b.Round == 1 {
-			view.Stage = "insufficient"
-		}
-		if b.WinnerID != nil {
-			view.Stage = "winner"
-		}
+	default:
+		view.Stage = "prepared"
 	}
 	return view
 }

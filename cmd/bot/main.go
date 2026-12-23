@@ -400,7 +400,7 @@ func run() error {
 			// deliberately left out of that list.
 			telegram.WithQuietHours(eventFinished, chats, clock),
 			telegram.WithQuietHours(&telegram.SetupSurveyPublisher{Client: telegramClient, Store: outbox, Clock: clock, Chats: chats, Authorization: authorization}, chats, clock),
-			&telegram.SurveyCheckPublisher{Client: telegramClient, Store: outbox, Chats: chats, Texts: texts},
+			&telegram.SurveyCheckPublisher{Client: telegramClient, Store: outbox, Chats: chats, Texts: texts, Elections: electionRepo},
 			telegram.WithQuietHours(&telegram.SettingsSurveyPublisher{Store: outbox, Client: telegramClient, Chats: chats, Texts: texts}, chats, clock),
 			// The personal half of that recap is a DM, and quiet hours are
 			// a chat's setting — somebody's own inbox isn't the room.

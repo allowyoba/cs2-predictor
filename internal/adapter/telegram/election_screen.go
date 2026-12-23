@@ -2,12 +2,15 @@ package telegram
 
 import (
 	"context"
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/election"
-	"cs2predictor/internal/domain/scoring"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
+
+	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/election"
+	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/platform/common"
 )
 
 func (h *UpdateHandler) electionView(ctx context.Context, target replyTarget, settings chat.Settings, raw string) error {
@@ -20,67 +23,75 @@ func (h *UpdateHandler) electionView(ctx context.Context, target replyTarget, se
 		}
 		year = n
 	}
-	lines := []string{bold(h.Texts.Get("election.preview", settings.Locale, year)), h.Texts.Get("election.rules", settings.Locale)}
-	ballot, err := h.currentElection(ctx, settings.ChatID.Value, year)
+	ballot, err := election.SelectedBallot(ctx, h.Elections, settings.ChatID.Value, year, raw == "" && now.Month() == time.January)
 	if err != nil {
 		return err
 	}
-	var candidates []election.Candidate
-	if ballot != nil {
-		candidates = ballot.Candidates
-		status := h.Texts.Get("election.queued", settings.Locale)
-		if ballot.Finished {
-			status = h.Texts.Get("election.finished", settings.Locale)
-		} else if ballot.PollID != "" {
-			status = h.Texts.Get("election.active", settings.Locale, ballot.Deadline.In(chat.ZoneOrDefault(settings.Timezone)).Format("02.01.2006 15:04 MST"))
-		}
-		lines = append(lines, "", h.Texts.Get("election.status", settings.Locale, ballot.Round, status))
-	} else {
+	if ballot == nil {
 		rows, err := h.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForYear(year))
 		if err != nil {
 			return err
 		}
-		candidates = election.Ranking(rows, settings.ChatID.Value, year)
+		ballot = &election.Ballot{Year: year, Candidates: election.Ranking(rows, settings.ChatID.Value, year)}
 	}
-	if len(candidates) < 3 && (ballot == nil || ballot.Round == 1) {
-		lines = append(lines, "", h.Texts.Get("election.insufficient", settings.Locale, len(candidates)))
+	return h.renderElection(ctx, target, settings, *ballot, now)
+}
+
+func (h *UpdateHandler) electionStatus(b election.Ballot, locale common.LocaleCode, now time.Time) string {
+	switch {
+	case b.Finished && (b.Closed || b.PollID == ""):
+		return h.Texts.Get("election.finished", locale)
+	case b.VotingOpen(now):
+		return h.Texts.Get("election.active", locale, b.Deadline.In(now.Location()).Format("02.01.2006 15:04 MST"))
+	case b.PollID != "" || b.Closed:
+		return h.Texts.Get("election.closing", locale)
+	default:
+		return h.Texts.Get("election.queued", locale)
 	}
-	lines = append(lines, h.electionCandidateLines(settings, candidates, ballot)...)
-	rows := [][]InlineButton{{button(strconv.Itoa(now.Year()-1), "settings:year:"+strconv.Itoa(now.Year()-1)), button(strconv.Itoa(now.Year()), "settings:year:"+strconv.Itoa(now.Year()))}, {h.backButton(settings.Locale, "settings:notifycat:standings")}}
-	view := electionWidgetView(election.Ballot{Year: year, Candidates: candidates}, settings.Locale, h.Texts)
-	ctx = withWidget(ctx, h.Widgets, settings.ChatID, view)
-	sceneBallot := election.Ballot{Year: year, Candidates: candidates}
-	if ballot != nil {
-		sceneBallot = *ballot
+}
+
+func (h *UpdateHandler) renderElection(ctx context.Context, target replyTarget, settings chat.Settings, b election.Ballot, now time.Time) error {
+	locale := settings.Locale
+	title := "election.preview"
+	if b.Round != 0 {
+		title = "election.question"
 	}
-	if len(candidates) > 0 {
-		ctx = withCard(ctx, h.Cards, settings.ChatID, electionCard(sceneBallot, settings.Locale))
+	lines := []string{bold(h.Texts.Get(title, locale, b.Year)), h.Texts.Get("election.rules", locale)}
+	if b.Round != 0 {
+		lines = append(lines, "", h.Texts.Get("election.status", locale, b.Round, h.electionStatus(b, locale, now)))
+	}
+	if len(b.Candidates) < 3 && b.Round != 2 {
+		lines = append(lines, "", h.Texts.Get("election.insufficient", locale, len(b.Candidates)))
+		b.Round = 0
+	}
+	lines = append(lines, h.electionCandidateLines(settings, b.Candidates, &b)...)
+	prev, current := strconv.Itoa(now.Year()-1), strconv.Itoa(now.Year())
+	rows := [][]InlineButton{
+		{button(prev, "settings:year:"+prev), button(current, "settings:year:"+current)},
+		{h.backButton(locale, "settings:notifycat:standings")},
+	}
+	if link := common.TelegramMessageURL(b.ChatID, &b.MessageID, b.TopicID); b.PollID != "" && link != "" {
+		rows = append([][]InlineButton{{urlButton(h.Texts.Get("upcoming.poll", locale), link)}}, rows...)
+	}
+	if !b.Closed || !b.Finished {
+		b.WinnerID = nil
+	}
+	if len(b.Candidates) > 0 {
+		ctx = withWidget(ctx, h.Widgets, settings.ChatID, electionWidgetView(b, locale, h.Texts))
+		ctx = withCard(ctx, h.Cards, settings.ChatID, electionCard(b, locale))
 	}
 	return h.respond(ctx, target, managedScreenContext(target, settings, strings.Join(lines, "\n")), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func (h *UpdateHandler) currentElection(ctx context.Context, chatID int64, year int) (*election.Ballot, error) {
-	if h.Elections == nil {
-		return nil, nil
-	}
-	ballot, err := h.Elections.Find(ctx, chatID, year, 2)
-	if err != nil || ballot != nil {
-		return ballot, err
-	}
-	return h.Elections.Find(ctx, chatID, year, 1)
-}
 func (h *UpdateHandler) electionCandidateLines(settings chat.Settings, candidates []election.Candidate, ballot *election.Ballot) []string {
 	var lines []string
 	for i, c := range candidates {
 		if i >= 10 {
 			break
 		}
-		accuracy := 0
-		if c.Predictions > 0 {
-			accuracy = c.Correct * 100 / c.Predictions
-		}
+		accuracy := candidateAccuracy(c)
 		tag := strconv.Itoa(i + 1)
-		if ballot != nil && ballot.Round > 0 {
+		if ballot != nil && ballot.HasFinalists() {
 			tag = fmt.Sprintf("%c", 'A'+i)
 		}
 		line := fmt.Sprintf("%s. %s · %.1f/100", tag, h.Texts.Get("election.candidate", settings.Locale, escapeHTML(truncate(c.Name, 60)), c.Points, accuracy, c.Exact, c.Podiums), c.Score)
