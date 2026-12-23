@@ -2999,15 +2999,19 @@
     return row;
   }
 
+  function quietTime(minute) {
+    if (!Number.isInteger(minute) || minute < 0 || minute >= 1440) return '';
+    return String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
+  }
+
   function quietSetting(chat, patch) {
     const row = el('form', 'setting-row setting-form quiet-setting');
     row.setAttribute('aria-label', t('ui.quiet_hours'));
-    row.append(el('strong', 'field-group-label', t('ui.quiet_hours')));
+    row.append(el('strong', 'field-group-label', [t('ui.quiet_hours'), chat.timezone].filter(Boolean).join(' · ')));
     const fields = ['from', 'to'].map((bound, index) => {
       const field = el('input'); field.type = 'time';
       const minute = index ? chat.quiet_to : chat.quiet_from;
-      const value = minute >= 0 ? String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0') : '';
-      configureInput(field, 'chat-' + chat.id + '-quiet-' + bound, value);
+      configureInput(field, 'chat-' + chat.id + '-quiet-' + bound, quietTime(minute));
       const wrap = el('div', 'field-control');
       const label = el('label', null, t(index ? 'ui.quiet_end' : 'ui.quiet_start')); label.htmlFor = field.id;
       wrap.append(label, field); row.append(wrap); return field;
@@ -3017,7 +3021,7 @@
     const submit = el('button', 'menu-action', t('ui.save')); submit.type = 'submit';
     const clear = el('button', 'menu-action', t('ui.clear')); clear.type = 'button';
     submit.dataset.settingsControl = 'quiet-save:' + chat.id; clear.dataset.settingsControl = 'quiet-clear:' + chat.id;
-    clear.disabled = chat.quiet_from < 0 && chat.quiet_to < 0;
+    clear.disabled = fields.every((field) => !field.value);
     clear.addEventListener('click', () => { fields.forEach((field) => { field.value = ''; field.dispatchEvent(new Event('input')); }); row.requestSubmit(); });
     actions.append(submit, clear); row.append(actions);
     const minute = (field) => field.value ? field.value.split(':').reduce((h, m) => Number(h) * 60 + Number(m)) : -1;
@@ -3667,7 +3671,7 @@
       categorySection('ai'),
       settingsSection(t('ui.notification_settings'), [presets,
         categorySection('matches', [notificationMode, el('p', 'field-hint', t('ui.notification_mode_help')), resultFormat, matchUpdates, aiRanked, leaderboard]), categorySection('tournaments', [eventTable]), categorySection('standings', [yearPreview]),
-        settingsSection(t('ui.quiet_hours'), [quietSetting(chat, patch), quietSilent, el('p', 'field-hint', t('ui.quiet_scope_hint'))], chat.id + ':notify:quiet', false)], chat.id + ':notify', false),
+        settingsSection(t('ui.quiet_hours') + ' · ' + quietText(chat), [quietSetting(chat, patch), quietSilent, el('p', 'field-hint', t('ui.quiet_scope_hint'))], chat.id + ':notify:quiet', false)], chat.id + ':notify', false),
       categorySection('appearance'),
       categorySection('experimental'),
       settingsSection(t('ui.language_time'), [language, stream, zone], chat.id + ':time', false),
@@ -3683,9 +3687,8 @@
   }
 
   function quietText(chat) {
-    if (chat.quiet_from < 0 || chat.quiet_to < 0) return t('ui.not_set');
-    const hhmm = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
-    return hhmm(chat.quiet_from) + ' — ' + hhmm(chat.quiet_to);
+    const from = quietTime(chat.quiet_from), to = quietTime(chat.quiet_to);
+    return from && to && from !== to ? from + '–' + to : t('ui.not_set');
   }
 
   /** choiceRow is a setting with a value. Without onTap it is read-only and

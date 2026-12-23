@@ -379,6 +379,9 @@ keeps the rule used at completion, including when a result is corrected later.
 In Quiet hours, enable silent delivery for immediate posts without sound during the
 group's local time window. By default, announcements and digests wait until the window
 ends. Match polls still open on time. Private notification preferences are separate.
+Choose a preset in Telegram or set both times to the minute in the Mini App.
+Both screens show the saved window. A 00:00–07:00 window starts at midnight and
+ends when the clock reaches 07:00 in the group’s time zone.
 
 ### Corrected results
 

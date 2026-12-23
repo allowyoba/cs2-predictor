@@ -141,7 +141,7 @@ func TestQuietHoursView_ShowsThePresetsAndTheWayOut(t *testing.T) {
 		t.Fatalf("expected the chat's zone to be named, got %q", text)
 	}
 	markup, _ := json.Marshal((*calls)[0]["reply_markup"])
-	for _, want := range []string{"23:00–08:00", "settings:quiet:-1", "settings:quiet_silent:on"} {
+	for _, want := range []string{"23:00–08:00", "00:00–07:00", "settings:quiet:4", "settings:quiet:-1", "settings:quiet_silent:on"} {
 		if !strings.Contains(string(markup), want) {
 			t.Fatalf("expected %q among the choices, got %s", want, markup)
 		}
@@ -212,6 +212,52 @@ func TestChatRulesCallbacksRequireManagerAndAreIdempotent(t *testing.T) {
 		got, err := chats.Find(ctx, id)
 		if err != nil || got == nil || got.QuietSilent != manager || got.ExactTiebreak != manager {
 			t.Fatal("incorrect access guard or duplicate toggle")
+		}
+	}
+}
+
+func TestQuietHoursShowCustomValuesAndSaveMidnight(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	ctx := t.Context()
+	id := common.ChatID{Value: -1}
+	start, end := 22*60+15, 6*60+45
+	s := chat.Settings{ChatID: id, Locale: common.LocaleRU, Active: true, Timezone: "Europe/Moscow",
+		QuietFromMinute: &start, QuietToMinute: &end, QuietSilent: true}
+	if _, err := chats.Save(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	for _, locale := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		s.Locale = locale
+		if err := h.quietHoursView(ctx, sendTarget(id, nil), s); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(recordedText((*calls)[len(*calls)-1]), "22:15–06:45") {
+			t.Error("custom group window missing from Telegram")
+		}
+	}
+	h.Authorization = chat.NewAuthorizationService(h.Chats, fakeMembership{role: chat.RoleAdministrator})
+	log := &fakeAdminActions{}
+	h.AdminActions = log
+	data := "settings:quiet:4"
+	cb := &CallbackQuery{ID: "test", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: id.Value, Type: "group"}}, Data: &data}
+	for range 2 {
+		if err := h.handleCallback(ctx, cb); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(log.recorded) != 1 {
+		t.Fatal("duplicate setting change in history")
+	}
+	got, err := chats.Find(ctx, id)
+	if err != nil || got == nil || !got.QuietHoursSet() || *got.QuietFromMinute != 0 || *got.QuietToMinute != 420 || !got.QuietSilent {
+		t.Fatal("midnight preset lost the window or silent delivery")
+	}
+	for _, offset := range []int{-1, 0, 419, 420} {
+		now := atMoscow(t, 0).UTC().Add(time.Duration(offset) * time.Minute)
+		if got.SilentAt(now) != (offset >= 0 && offset < 420) {
+			t.Errorf("incorrect delivery at minute %d", offset)
 		}
 	}
 }

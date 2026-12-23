@@ -305,13 +305,16 @@ func TestMiniappSettings_PatchTouchesOnlyWhatItNames(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	mux.ServeHTTP(recorder, settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/chats/-100/settings",
 		signInitData(t, `{"id":42,"first_name":"Аня"}`, time.Now()), map[string]any{
-			"prefer_hltv_flags": true, "points_mode": "series", "quiet_silent": true, "exact_tiebreak": true, "event_table_mode": 2, "notification_mode": 3,
+			"quiet_from": 0, "quiet_to": 420, "prefer_hltv_flags": true, "points_mode": "series", "quiet_silent": true, "exact_tiebreak": true, "event_table_mode": 2, "notification_mode": 3,
 		}))
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body)
 	}
 	saved := store.settings[-100]
+	if !saved.QuietHoursSet() || *saved.QuietFromMinute != 0 || *saved.QuietToMinute != 420 {
+		t.Fatal("patch lost the midnight window")
+	}
 	if !saved.PreferHLTVFlags || !saved.QuietSilent || !saved.ExactTiebreak || saved.EventTableMode != chat.EventTableTopFive || saved.NotificationMode != chat.NotifyMinimal || saved.PointsMode != competition.PointsSeries {
 		t.Fatal("the named field was not saved")
 	}
@@ -649,5 +652,31 @@ func TestUnknownNotificationModeRejectedBeforeWrite(t *testing.T) {
 	invalid := chat.NotificationMode(-1)
 	if err := applyChatPatch(t.Context(), store, nil, chat.Settings{}, chatPatch{NotificationMode: &invalid}); err != errInvalidSetting {
 		t.Fatal("accepted invalid notification mode")
+	}
+}
+
+func TestQuietHoursValidationPreservesStoredWindow(t *testing.T) {
+	start, end, earlier := 0, 420, 390
+	clear, negative, overflow := -1, -2, 1440
+	s := chat.Settings{QuietSilent: true}
+	if err := applyQuietHours(&s, chatPatch{QuietFrom: &start}); !errors.Is(err, errInvalidSetting) {
+		t.Error("incomplete new window accepted")
+	}
+	if err := applyQuietHours(&s, chatPatch{QuietFrom: &start, QuietTo: &end}); err != nil {
+		t.Fatal(err)
+	}
+	for _, patch := range []chatPatch{{QuietTo: &start}, {QuietFrom: &negative}, {QuietTo: &overflow}, {QuietFrom: &overflow, QuietTo: &clear}} {
+		if err := applyQuietHours(&s, patch); !errors.Is(err, errInvalidSetting) {
+			t.Error("invalid quiet hours accepted")
+		}
+		if !s.QuietHoursSet() || *s.QuietFromMinute != 0 || *s.QuietToMinute != 420 {
+			t.Fatal("invalid input changed existing quiet hours")
+		}
+	}
+	if err := applyQuietHours(&s, chatPatch{QuietTo: &earlier}); err != nil || *s.QuietFromMinute != 0 || *s.QuietToMinute != earlier {
+		t.Fatal("partial update lost midnight")
+	}
+	if err := applyQuietHours(&s, chatPatch{QuietFrom: &clear}); err != nil || s.QuietHoursSet() || !s.QuietSilent {
+		t.Fatal("explicit clear changed the delivery preference")
 	}
 }
