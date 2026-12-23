@@ -238,7 +238,7 @@ func TestUpcomingPollLinksStayInSelectedChat(t *testing.T) {
 			h.Catalog = &dataCatalog{events: map[common.EventID]competition.Event{event: {ID: event, Name: "Cup"}}, unstartedMatches: map[common.EventID][]competition.Match{event: {{ID: match, EventID: event, ScheduledAt: &when, Format: format, FirstTeam: &competition.Team{Name: "A"}}}}}
 			repo := newInMemoryPredictions()
 			message, topic := int64(42), int64(17)
-			_, _ = repo.SavePoll(context.Background(), prediction.Poll{ID: common.NewPollID(), MatchID: match, ChatID: id, TopicID: &topic, TelegramMessageID: &message, Status: status})
+			_, _ = repo.SavePoll(context.Background(), prediction.Poll{ID: common.NewPollID(), MatchID: match, ChatID: id, TopicID: &topic, TelegramMessageID: &message, Status: status, ClosesAt: when})
 			other := int64(99)
 			_, _ = repo.SavePoll(context.Background(), prediction.Poll{ID: common.NewPollID(), MatchID: match, ChatID: common.ChatID{Value: -1009999999999}, TelegramMessageID: &other, Status: prediction.PollOpen})
 			h.Predictions = prediction.NewService(repo, nil, h.Clock)
@@ -294,7 +294,9 @@ func TestUpcomingVoteRowsByDeadline(t *testing.T) {
 		case 7:
 			msg = 0
 		}
-		items = append(items, upcomingMatch{match: m, when: now.In(time.FixedZone("MSK", 3*3600))})
+		deadline := now.Add(time.Duration(minutes) * time.Minute)
+		m.ScheduledAt = &deadline
+		items = append(items, upcomingMatch{match: m, when: deadline.In(time.FixedZone("MSK", 3*3600))})
 		_, err := repo.SavePoll(context.Background(), prediction.Poll{ID: common.NewPollID(), MatchID: m.ID, ChatID: chatID, TopicID: &topic, TelegramMessageID: &msg, Status: prediction.PollOpen, ClosesAt: now.Add(time.Duration(minutes) * time.Minute)})
 		if err != nil {
 			t.Fatal(err)
@@ -313,5 +315,60 @@ func TestUpcomingVoteRowsByDeadline(t *testing.T) {
 				t.Fatalf("button: %+v", row)
 			}
 		}
+	}
+}
+
+func TestUpcomingLinksFollowOriginalPoll(t *testing.T) {
+	server, _ := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	id := common.ChatID{Value: -1001234567890}
+	now := h.Clock.Now()
+	deadline := now.Add(time.Hour)
+	later := deadline.Add(time.Hour)
+	a := &competition.Team{ID: common.NewTeamID(), Name: "Alpha"}
+	b := &competition.Team{ID: common.NewTeamID(), Name: "Bravo"}
+	c := &competition.Team{ID: common.NewTeamID(), Name: "Charlie"}
+	for _, tc := range []struct {
+		name          string
+		first, second *competition.Team
+		start         *time.Time
+		status        prediction.PollStatus
+		link, vote    bool
+	}{
+		{"swapped", b, a, &deadline, prediction.PollOpen, true, true},
+		{"rescheduled", a, b, &later, prediction.PollOpen, false, false},
+		{"missing time", a, b, nil, prediction.PollOpen, false, false},
+		{"participant changed", a, c, &deadline, prediction.PollOpen, false, false},
+		{"participant missing", a, nil, &deadline, prediction.PollOpen, false, false},
+		{"historical link", b, a, &later, prediction.PollClosed, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newInMemoryPredictions()
+			h.Predictions = prediction.NewService(repo, nil, h.Clock)
+			msg := int64(42)
+			m := competition.Match{ID: common.NewMatchID(), Status: competition.MatchPostponed, ScheduledAt: tc.start, FirstTeam: tc.first, SecondTeam: tc.second}
+			_, err := repo.SavePoll(t.Context(), prediction.Poll{ID: common.NewPollID(), MatchID: m.ID, ChatID: id, TelegramMessageID: &msg, Status: tc.status, ClosesAt: deadline, FirstTeamID: a.ID, SecondTeamID: b.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			items := []upcomingMatch{{match: m, when: deadline}}
+			if err := h.attachUpcomingPolls(t.Context(), id, items); err != nil {
+				t.Fatal(err)
+			}
+			item := items[0]
+			if (item.pollURL != "") != tc.link || item.votingOpen != tc.vote || (!tc.link && !item.closesAt.IsZero()) {
+				t.Error("wrong link or deadline")
+			}
+			if tc.link && (item.match.FirstTeam != a || item.match.SecondTeam != b) {
+				t.Error("different order from published options")
+			}
+			if tc.vote {
+				rows := h.upcomingVoteRows(items, common.LocaleRU)
+				if len(rows) != 1 || !strings.Contains(rows[0][0].Text, "Alpha — Bravo") {
+					t.Error("wrong vote button order")
+				}
+			}
+		})
 	}
 }

@@ -290,7 +290,10 @@ invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-acti
 
 - **Group:** open `/menu → Matches` and choose a game if prompted. Up to three buttons
   below the schedule link to open polls among the displayed matches, ordered by closing
-  time. The buttons show the deadline in the group time zone, which may differ from kickoff.
+  time. The buttons show the deadline in the group time zone. The menu, topic schedule,
+  and Mini App keep the teams in the order shown in the published poll. After a schedule
+  change, voting links disappear until the poll deadline matches the new start time.
+  A change of opponent also hides the link. Calendar exports omit poll links.
 - **DM:** open `/start` or `/menu`. The bot looks for the earliest unanswered poll in
   groups where you have voted. It checks current membership before showing the shortcut.
   If a group is unavailable, the bot tries the next closest deadline across up to four groups

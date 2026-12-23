@@ -5902,6 +5902,11 @@ func TestPendingPolls(t *testing.T) {
 	if err := pg.NewChatRepository(pool).SetEnabledGames(ctx, common.ChatID{Value: -883}, []competition.GameCode{competition.GameCS2}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `WITH scheduled AS (
+ UPDATE esport_match SET scheduled_at=$2 WHERE id=(SELECT match_id FROM match_poll WHERE id=$1) RETURNING event_id)
+ INSERT INTO event_subscription(chat_id,event_id,subscribed_at,active) SELECT -883,event_id,now(),true FROM scheduled`, id.Value, deadline); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(ctx, "UPDATE match_poll SET closes_at=$2,telegram_message_id=42,topic_id=17 WHERE id=$1", id.Value, deadline); err != nil {
 		t.Fatal(err)
 	}

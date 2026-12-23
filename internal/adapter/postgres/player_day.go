@@ -51,7 +51,7 @@ func (r *ScoringRepository) PlayerDay(ctx context.Context, user common.UserID, i
 	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, zone)
 	end := start.AddDate(0, 0, 1)
 	rows, err := executor(ctx, r.pool).Query(ctx, `
- SELECT c.id,c.title,t1.name,t2.name,p.closes_at,p.telegram_message_id,p.topic_id
+ SELECT c.id,c.title,`+pollTeamNames+`,p.closes_at,p.telegram_message_id,p.topic_id
  `+openPollJoins+unvotedSubscription+`
  AND p.chat_id=$3 ORDER BY p.closes_at,p.id LIMIT $4 OFFSET $5`, user.Value, now, id.Value, scoring.PlayerPageSize+1, page*scoring.PlayerPageSize)
 	if err != nil {

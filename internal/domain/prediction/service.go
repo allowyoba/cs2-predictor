@@ -594,11 +594,26 @@ func (s *Service) PublishedPoll(ctx context.Context, matchID common.MatchID, cha
 }
 
 type PublishedPollLink struct {
-	MatchID   common.MatchID
-	Status    PollStatus
-	ClosesAt  time.Time
-	MessageID *int64
-	TopicID   *int64
+	FirstTeamID, SecondTeamID common.TeamID
+	MatchID                   common.MatchID
+	Status                    PollStatus
+	ClosesAt                  time.Time
+	MessageID                 *int64
+	TopicID                   *int64
+}
+
+// LinkedMatch keeps closed polls readable but hides stale voting links.
+func (p PublishedPollLink) LinkedMatch(m competition.Match) (competition.Match, bool) {
+	if p.MatchID != m.ID || p.Status == PollCancelled {
+		return m, false
+	}
+	if p.Status == PollOpen && (m.ScheduledAt == nil || !p.ClosesAt.Equal(*m.ScheduledAt)) {
+		return m, false
+	}
+	if p.FirstTeamID == (common.TeamID{}) && p.SecondTeamID == (common.TeamID{}) {
+		return m, true
+	}
+	return m.InTeamOrder(p.FirstTeamID, p.SecondTeamID)
 }
 
 func (s *Service) PublishedPollLinks(ctx context.Context, matchIDs []common.MatchID, chatID common.ChatID) (map[common.MatchID]PublishedPollLink, error) {
@@ -621,7 +636,11 @@ func (s *Service) PublishedPollLinks(ctx context.Context, matchIDs []common.Matc
 			return nil, err
 		}
 		if poll != nil {
-			out[id] = PublishedPollLink{MatchID: id, Status: poll.Status, ClosesAt: poll.ClosesAt, MessageID: poll.TelegramMessageID, TopicID: poll.TopicID}
+			out[id] = PublishedPollLink{
+				MatchID: id, Status: poll.Status, ClosesAt: poll.ClosesAt,
+				MessageID: poll.TelegramMessageID, TopicID: poll.TopicID,
+				FirstTeamID: poll.FirstTeamID, SecondTeamID: poll.SecondTeamID,
+			}
 		}
 	}
 	return out, nil
