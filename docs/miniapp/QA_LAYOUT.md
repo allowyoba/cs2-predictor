@@ -11,13 +11,15 @@ not claim a fresh visual run on real Telegram clients.
 
 | Area | Cases |
 |---|---|
-| Width | 320, 360, 390, 412 px and narrow Desktop |
+| Width | 320, 360, 390, 412, 430 px and narrow Desktop |
 | Languages | RU and EN, switching with a screen already open |
 | Text | Long team/event/user names, font scaling, Cyrillic provider names in EN |
 | Data | Loading, empty history, empty filtered result, large numbers |
 | Access | Outside Telegram, invalid/expired launch, pending/refused/granted access |
 | Network | Timeout, retry, API error, reconnect |
 | Settings | Successful save, rejected save and rollback, revoked manager rights |
+| Group settings | Full series points scale, aligned quiet hours, touch targets of at least 44 px for pickers |
+| Poll preview | Default image, opt-in animation, disabled media and missing image. Keep the card and playback control inside the preview. |
 | Support | Invalid amount, quota, cancel/fail/paid window states, delayed receipt |
 | Navigation | BackButton, keyboard focus, safe areas, last row above bottom navigation |
 
@@ -32,9 +34,15 @@ Check `prefers-reduced-motion` and labels on icon-only controls.
 node --check internal/miniapp/static/app.js
 node --check internal/miniapp/static/i18n.js
 node --check internal/miniapp/static/translations.js
+node scripts/miniapp-browser-smoke.mjs
 make check
 make test-integration
 ```
+
+The browser check uses Playwright with synthetic responses. Set `MINIAPP_CHROMIUM`
+to a local Chromium executable when the bundled browser is unavailable.
+The settings flow checks five widths, an unreadable animation with a static
+fallback, an unreadable still image, and saving with images turned off.
 
 `internal/miniapp/i18n_test.go` checks catalogue parity, placeholders, referenced
 keys and translation markers. Its runtime check uses Node when available; absence

@@ -3180,7 +3180,7 @@
     card.append(save);
   }
 
-  function cardPreview(className, alt, still, animation) {
+  function cardPreview(className, alt, still, animation, onUnavailable) {
     const image = el('img', className);
     image.alt = alt;
     const play = animation && el('button', 'wide-link', t('ui.play_card_animation'));
@@ -3194,7 +3194,7 @@
     image.addEventListener('error', () => {
       if (play) play.remove();
       if (animation && image.getAttribute('src') === animation) image.src = still;
-      else image.remove();
+      else { image.remove(); onUnavailable?.(); }
     });
     image.src = still;
     return { image, play };
@@ -3540,14 +3540,15 @@
     preview.setAttribute('aria-live', 'polite');
     const apply = el('button', 'wide-link', t('ui.apply_media'));
     const render = () => {
-      preview.replaceChildren(el('strong', null, t('ui.preview_poll')),
-        el('p', null, 'Team A · VS · Team B'), el('p', 'field-hint', t(keys[select.value])),
-        el('p', 'field-hint', t('ui.media_preview_hint')));
-      if (chat.preview_match_id && select.value !== 'NONE') {
+      const withCard = select.value !== 'NONE';
+      const hint = el('p', 'field-hint', t(withCard ? 'ui.media_unavailable' : 'ui.media_disabled_hint'));
+      preview.replaceChildren(el('strong', null, t('ui.preview_poll')), hint);
+      if (chat.preview_match_id && withCard) {
+        hint.textContent = t(select.value === 'ANIMATION' ? 'ui.media_motion_hint' : 'ui.media_preview_hint');
         const params = new URLSearchParams({tz:chat.timezone || 'Europe/Moscow',lang:chat.locale === 'EN' ? 'en' : 'ru'});
         const url = '/api/miniapp/v1/matches/' + encodeURIComponent(chat.preview_match_id) + '/card?' + params + '&motion=';
         const { image, play } = cardPreview('poll-media-preview', t('ui.preview_poll'), url + '0',
-          select.value === 'ANIMATION' ? url + '1' : null);
+          select.value === 'ANIMATION' ? url + '1' : null, () => { hint.textContent = t('ui.media_unavailable'); });
         preview.prepend(image);
         if (play) image.after(play);
       }
@@ -3621,7 +3622,7 @@
     const eventTable = settingSelect(card, 'event-table-' + chat.id, 'ui.event_table', String(chat.event_table_mode ?? 0), {
       0: 'ui.event_table_0', 1: 'ui.event_table_1', 2: 'ui.event_table_2', 3: 'ui.event_table_3',
     }, (value) => patch({ event_table_mode: Number(value) }));
-    const leaderboard = el('div', 'setting-row');
+    const leaderboard = el('div', 'setting-row setting-select');
     const leaderboardLabel = el('label', null, t('ui.participants_in_match_results'));
     const leaderboardSelect = el('select'); leaderboardSelect.id = 'leaderboard-size-' + chat.id; leaderboardLabel.htmlFor = leaderboardSelect.id;
     for (const size of [5, 10, 15, -1]) {
@@ -3691,10 +3692,8 @@
     return from && to && from !== to ? from + '–' + to : t('ui.not_set');
   }
 
-  /** choiceRow is a setting with a value. Without onTap it is read-only and
-   * says where it is changed instead of looking broken. */
   function settingSelect(card, id, labelKey, current, choices, write) {
-    const row = el('div', 'setting-row');
+    const row = el('div', 'setting-row setting-select');
     const label = el('label', null, t(labelKey));
     const select = el('select');
     select.id = id;
@@ -3715,6 +3714,7 @@
     return row;
   }
 
+  /** Without onTap, show the value and where it can be changed. */
   function choiceRow(label, value, onTap, hint, controlKey) {
     const row = el(onTap ? 'button' : 'div', 'setting-row' + (onTap ? '' : ' is-static'));
     if (controlKey) row.dataset.settingsControl = controlKey;
