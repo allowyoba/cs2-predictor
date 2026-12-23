@@ -310,10 +310,26 @@ quota and provider deferrals.
 
 ## Republish a saved tournament recap
 
-Use the deployed bot binary with `replay-event-recap EVENT_UUID GROUP_CHAT_ID`.
-Run it once for each intended group. The command checks the stored completion,
-rebuilds the standings and queues an event recap for the live dispatcher.
-Check the outbox for publication or a delivery failure before retrying.
+Automatic tournament recaps use the `EVENT` aggregate. Once the bot has
+recorded a successful send, the next correction looks up `event:<UUID>` in
+`telegram_published_post` for the same chat and topic. No message ID is
+inferred for an older post. A deleted or uneditable message can be replaced
+after Telegram explicitly rejects the edit. The group must still allow
+tournament recaps when a delayed job runs.
+
+For a separate copy, use the deployed binary with
+`replay-event-recap EVENT_UUID GROUP_CHAT_ID [OPERATION] [--preview]`.
+The command reads the saved recap for an active group. Preview prints the
+payload to standard output. Keep it out of shared logs. Reusing the same
+operation for the same tournament and group queues at most one
+`EVENT_REPLAY` job. This explicit request bypasses the automatic recap
+preference and leaves the automatic message reference intact.
+
+Check `outbox_event` and the receipt for its UUID before retrying.
+Recording the reference and the receipt is atomic. An unfinished job retains
+its receipt through cleanup, including while its retries are exhausted.
+If Telegram accepted a send and the worker stopped before writing a receipt,
+check the original topic before requesting another copy.
 
 
 ## Evaluate internal odds

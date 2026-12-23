@@ -126,16 +126,10 @@ func sendChatMessage(ctx context.Context, client *Client, chats chat.Repository,
 	return client.Call(ctx, "sendMessage", payload)
 }
 
-type MonthlyDigestPublisher struct {
-	Cards    *CardManager
-	Receipts common.PublishedPostStore
-	client   *Client
-	chats    chat.Repository
-	texts    *Texts
-}
+type MonthlyDigestPublisher struct{ standingsPublisher }
 
 func NewMonthlyDigestPublisher(client *Client, chats chat.Repository, texts *Texts) *MonthlyDigestPublisher {
-	return &MonthlyDigestPublisher{client: client, chats: chats, texts: texts}
+	return &MonthlyDigestPublisher{standingsPublisher{client: client, chats: chats, texts: texts}}
 }
 
 func (p *MonthlyDigestPublisher) Supports(eventType string) bool {
@@ -185,19 +179,13 @@ func (p *MonthlyDigestPublisher) Publish(ctx context.Context, message common.Out
 	}
 	blocks = appendDigestOdds(p.texts, locale, extraOdds, []string{monthName, strconv.Itoa(n.Year)}, blocks, payload)
 	ctx = withDigestCard(ctx, p.Cards, p.texts, n.ChatID, locale, monthName+" "+strconv.Itoa(n.Year), n.MonthStandings, oddsOnly)
-	return publishDigest(ctx, p.client, p.chats, p.Receipts, message, "MONTHLY", fmt.Sprintf("%04d-%02d", n.Year, n.Month), n.Revision, payload, blocks, p.texts, locale)
+	return p.publishDigest(ctx, message, "MONTHLY", fmt.Sprintf("%04d-%02d", n.Year, n.Month), n.Revision, payload, blocks, locale)
 }
 
-type AnnualDigestPublisher struct {
-	Cards    *CardManager
-	Receipts common.PublishedPostStore
-	client   *Client
-	chats    chat.Repository
-	texts    *Texts
-}
+type AnnualDigestPublisher struct{ standingsPublisher }
 
 func NewAnnualDigestPublisher(client *Client, chats chat.Repository, texts *Texts) *AnnualDigestPublisher {
-	return &AnnualDigestPublisher{client: client, chats: chats, texts: texts}
+	return &AnnualDigestPublisher{standingsPublisher{client: client, chats: chats, texts: texts}}
 }
 
 func (p *AnnualDigestPublisher) Supports(eventType string) bool {
@@ -252,7 +240,7 @@ func (p *AnnualDigestPublisher) Publish(ctx context.Context, message common.Outb
 	}
 	blocks = appendDigestOdds(p.texts, locale, extraOdds, []string{shortMonthName(time.December, locale), strconv.Itoa(n.Year)}, blocks, payload)
 	ctx = withDigestCard(ctx, p.Cards, p.texts, n.ChatID, locale, strconv.Itoa(n.Year), n.YearStandings, oddsOnly)
-	return publishDigest(ctx, p.client, p.chats, p.Receipts, message, "ANNUAL", fmt.Sprintf("%04d", n.Year), n.Revision, payload, blocks, p.texts, locale)
+	return p.publishDigest(ctx, message, "ANNUAL", fmt.Sprintf("%04d", n.Year), n.Revision, payload, blocks, locale)
 }
 
 func medalFor(rank int) string {
@@ -289,15 +277,10 @@ func truncate(s string, n int) string {
 
 // EventFinishedPublisher publishes the "telegram.event-finished" outbox
 // event type.
-type EventFinishedPublisher struct {
-	Cards  *CardManager
-	client *Client
-	chats  chat.Repository
-	texts  *Texts
-}
+type EventFinishedPublisher struct{ standingsPublisher }
 
 func NewEventFinishedPublisher(client *Client, chats chat.Repository, texts *Texts) *EventFinishedPublisher {
-	return &EventFinishedPublisher{client: client, chats: chats, texts: texts}
+	return &EventFinishedPublisher{standingsPublisher{client: client, chats: chats, texts: texts}}
 }
 
 func (p *EventFinishedPublisher) Supports(eventType string) bool {
@@ -309,7 +292,14 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 	if err := json.Unmarshal([]byte(message.Payload), &n); err != nil {
 		return err
 	}
-	locale := resolveLocale(ctx, p.chats, common.ChatID{Value: n.ChatID})
+	settings, err := deliveryChat(ctx, p.chats, common.ChatID{Value: n.ChatID})
+	if err != nil {
+		return err
+	}
+	locale := common.LocaleRU
+	if settings != nil {
+		locale = settings.Locale
+	}
 
 	ensureEventMedals(&n)
 	oddsOnly, err := filterEventOdds(ctx, p.chats, &n)
@@ -321,10 +311,6 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 	if err != nil {
 		return err
 	}
-	settings, err := p.chats.Find(ctx, common.ChatID{Value: n.ChatID})
-	if err != nil {
-		return err
-	}
 	splitMajor := n.MajorFinal || len(n.FinalStandings) > 0
 	visibility := configuredListVisibility(settings, splitMajor)
 	layout := resultBoardLayout{format: format, visibility: visibility, hasFinal: len(n.FinalStandings) > 0}
@@ -332,7 +318,7 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 	ctx = p.standingsCard(ctx, n, locale, layout, oddsOnly)
 	if mode == chat.EventTableCompact {
 		payload := p.eventTablePayload(n, locale, mode, p.compactSummary(n, locale, layout, oddsOnly))
-		return sendToChat(ctx, p.client, p.chats, payload)
+		return p.publishTable(ctx, message, n, locale, payload, nil)
 	}
 	header := p.texts.Get("event.finished", locale, escapeHTML(n.EventName))
 	podium, rankingBlocks := p.eventRankings(n, locale, oddsOnly, splitMajor, layout)
@@ -356,9 +342,9 @@ func (p *EventFinishedPublisher) Publish(ctx context.Context, message common.Out
 
 	msgPayload := p.eventTablePayload(n, locale, mode, text)
 	if visibility != chat.ResultListsOpen && settings != nil && settings.ResultPlainText && len(text) <= 4096 {
-		return sendToChat(ctx, p.client, p.chats, msgPayload)
+		blocks = nil
 	}
-	return sendToChat(richContext(ctx, blocks), p.client, p.chats, msgPayload)
+	return p.publishTable(ctx, message, n, locale, msgPayload, blocks)
 }
 
 func ensureEventMedals(n *common.EventFinishedNotification) {

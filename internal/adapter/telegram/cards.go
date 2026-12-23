@@ -131,6 +131,19 @@ func (m *CardManager) sendRendered(ctx context.Context, scene matchcard.Scene, m
 	}
 	return m.sendMedia(ctx, still, stringValue(payload["text"]), payload)
 }
+func richCardBlocks(ctx context.Context, field, file string) []any {
+	rich, _ := ctx.Value(richKey{}).(map[string]any)
+	blocks, _ := rich["blocks"].([]any)
+	if len(blocks) == 0 {
+		return nil
+	}
+	if file == "" {
+		file = "attach://card_media"
+	}
+	block := map[string]any{"type": field, field: map[string]any{"type": field, "media": file}}
+	return append([]any{block}, blocks...)
+}
+
 func (m *CardManager) sendMedia(ctx context.Context, media matchcard.Media, caption string, payload map[string]any) (json.RawMessage, bool, error) {
 	method, field := "sendPhoto", "photo"
 	if media.MIME == "image/gif" {
@@ -143,25 +156,20 @@ func (m *CardManager) sendMedia(ctx context.Context, media matchcard.Media, capt
 		value = file
 	}
 	fields := map[string]any{"chat_id": payload["chat_id"], field: value, "caption": caption, "parse_mode": "HTML"}
-	if rich, ok := ctx.Value(richKey{}).(map[string]any); ok {
-		if blocks, ok := rich["blocks"].([]any); ok && len(blocks) > 0 {
-			reference := "attach://card_media"
-			if file != "" {
-				reference = file
-			}
-			block := map[string]any{"type": field, field: map[string]any{"type": field, "media": reference}}
-			richBlocks := append([]any{block}, blocks...)
-			fields = map[string]any{"chat_id": payload["chat_id"], "card_media": inputFile{Name: media.Filename, Data: media.Data}, "rich_message": map[string]any{"blocks": richBlocks}}
-			if file != "" {
-				delete(fields, "card_media")
-			}
-			method = "sendRichMessage"
-			if messageID, edit := payload["message_id"]; edit {
-				method = "editMessageText"
-				fields["message_id"] = messageID
-				callCtx = richContext(ctx, richBlocks)
-			}
+	if blocks := richCardBlocks(ctx, field, file); len(blocks) > 0 {
+		fields = map[string]any{"chat_id": payload["chat_id"], "rich_message": map[string]any{"blocks": blocks}}
+		if file == "" {
+			fields["card_media"] = value
 		}
+		method = "sendRichMessage"
+		if messageID, edit := payload["message_id"]; edit {
+			method = "editMessageText"
+			fields["message_id"] = messageID
+			callCtx = richContext(ctx, blocks)
+		}
+	}
+	if payload["message_id"] != nil && method != "editMessageText" {
+		return nil, false, nil
 	}
 	copyCardContext(fields, payload)
 	raw, err := m.Client.Call(withoutMediaPresentation(callCtx), method, fields)

@@ -34,7 +34,13 @@ The accompanying message contains the standings.
 The chat’s choice of plain text or tables controls the standings layout.
 Match cards still show the teams and score when the rankings are collapsed.
 Compact tournament reports use only visible standings for the image. When
-every board is hidden, the tournament report stays text-only.
+every board is hidden, a new tournament report stays text-only.
+When a correction arrives, the bot updates the automatic post for that
+tournament, chat and topic. If all boards are now hidden, an existing native
+attachment is replaced with a static tournament cover without names or scores.
+Editing a caption alone would leave the original ranking visible. A normal
+media opt-out keeps the existing native attachment and updates its caption.
+A corrected text post can regain an image in a single rich edit.
 The existing text standings, navigation buttons and reply/topic context are retained.
 When a caption exceeds 1,000 characters, the bot keeps the image and the full
 list together in one rich message. Links, Telegram timestamps, buttons and
