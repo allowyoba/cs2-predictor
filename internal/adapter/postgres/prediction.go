@@ -114,7 +114,7 @@ func (r *PredictionRepository) PublishedPollLinksForChat(ctx context.Context, ma
 		ids[i] = id.Value
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT match_id,status,closes_at,telegram_message_id,topic_id
+		SELECT match_id,status,closes_at,telegram_message_id,topic_id,first_team_id,second_team_id
 		FROM match_poll WHERE match_id=ANY($1) AND chat_id=$2
 		AND telegram_message_id IS NOT NULL AND status<>'CANCELLED'`, ids, chatID.Value)
 	if err != nil {
@@ -124,8 +124,15 @@ func (r *PredictionRepository) PublishedPollLinksForChat(ctx context.Context, ma
 	var out []prediction.PublishedPollLink
 	for rows.Next() {
 		var poll prediction.PublishedPollLink
-		if err := rows.Scan(&poll.MatchID.Value, &poll.Status, &poll.ClosesAt, &poll.MessageID, &poll.TopicID); err != nil {
+		var first, second *uuid.UUID
+		if err := rows.Scan(&poll.MatchID.Value, &poll.Status, &poll.ClosesAt, &poll.MessageID, &poll.TopicID, &first, &second); err != nil {
 			return nil, err
+		}
+		if first != nil {
+			poll.FirstTeamID.Value = *first
+		}
+		if second != nil {
+			poll.SecondTeamID.Value = *second
 		}
 		out = append(out, poll)
 	}

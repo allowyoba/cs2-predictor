@@ -279,9 +279,8 @@ func (r *ScoringRepository) UserBets(ctx context.Context, userID common.UserID, 
 	return r.ScopedUserBets(ctx, userID, chatID, "", "", limit)
 }
 
-const userBetTeamsReversed = `p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id`
-const userBetFirstScore = `CASE WHEN ` + userBetTeamsReversed + ` THEN po.second_score ELSE po.first_score END`
-const userBetSecondScore = `CASE WHEN ` + userBetTeamsReversed + ` THEN po.first_score ELSE po.second_score END`
+const userBetFirstScore = `CASE WHEN ` + pollTeamsReversed + ` THEN po.second_score ELSE po.first_score END`
+const userBetSecondScore = `CASE WHEN ` + pollTeamsReversed + ` THEN po.first_score ELSE po.second_score END`
 
 const userBetColumns = `SELECT m.id, COALESCE(m.actual_started_at, m.scheduled_at, m.created_at) AS played_at,
 		       c.id, c.title,
