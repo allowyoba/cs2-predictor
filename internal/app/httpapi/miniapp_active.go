@@ -28,6 +28,7 @@ type MiniAppActive interface {
 }
 
 type activeEntryDTO struct {
+	Scoring      *pollScoringDTO        `json:"scoring,omitempty"`
 	Consensus    *scoring.PollConsensus `json:"consensus,omitempty"`
 	MarketPrices string                 `json:"market_prices,omitempty"`
 	ModelPrices  string                 `json:"model_prices,omitempty"`
@@ -134,7 +135,7 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAuthoriz
 			if row.VotingOpen {
 				row.Consensus = nil
 			}
-			body.Entries = append(body.Entries, activeEntryDTO{Consensus: row.Consensus, AIState: statePtr, MarketPrices: row.MarketPrices, ModelPrices: row.ModelPrices,
+			body.Entries = append(body.Entries, activeEntryDTO{Scoring: pollScoring(row.PointsMode, row.Format), Consensus: row.Consensus, AIState: statePtr, MarketPrices: row.MarketPrices, ModelPrices: row.ModelPrices,
 				AI: forecasts[row.PollID], Game: string(row.Game), Event: row.EventName, Chat: row.ChatTitle,
 				First: row.FirstTeamName, Second: row.SecondTeamName,
 				Predicted: row.PredictedScore.String(), StartsAt: row.ScheduledAt,

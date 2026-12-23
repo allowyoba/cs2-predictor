@@ -43,12 +43,14 @@ type dailyMiniAppBets interface {
 
 // historyEntryDTO is one row as the app renders it.
 type historyEntryDTO struct {
-	matchID   common.MatchID
-	Consensus *scoring.PollConsensus `json:"consensus,omitempty"`
-	PlayedAt  time.Time              `json:"played_at"`
-	Game      string                 `json:"game"`
-	Event     string                 `json:"event"`
-	EventID   string                 `json:"event_id,omitempty"`
+	MixedScoring bool            `json:"mixed_scoring,omitempty"`
+	Scoring      *pollScoringDTO `json:"scoring,omitempty"`
+	matchID      common.MatchID
+	Consensus    *scoring.PollConsensus `json:"consensus,omitempty"`
+	PlayedAt     time.Time              `json:"played_at"`
+	Game         string                 `json:"game"`
+	Event        string                 `json:"event"`
+	EventID      string                 `json:"event_id,omitempty"`
 	// Tier is the tournament's own tier, so a Major and a qualifier don't
 	// read as the same row.
 	Tier         string `json:"tier,omitempty"`
@@ -238,6 +240,10 @@ func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 			body.Entries[at].Chats++
 			body.Entries[at].Points += bet.Points
 			body.Entries[at].Recalculated = body.Entries[at].Recalculated || bet.Recalculated
+			if rule := body.Entries[at].Scoring; rule != nil && rule.Mode != bet.PointsMode {
+				body.Entries[at].Scoring = nil
+				body.Entries[at].MixedScoring = bet.PointsMode.Valid()
+			}
 			if body.Entries[at].AwardKind != bet.AwardKind {
 				body.Entries[at].AwardKind = ""
 			}
@@ -252,6 +258,7 @@ func buildHistory(bets []scoring.UserBet, filter historyFilter) historyDTO {
 			eventID = bet.EventID.Value.String()
 		}
 		body.Entries = append(body.Entries, historyEntryDTO{
+			Scoring: pollScoring(bet.PointsMode, bet.Format),
 			matchID: bet.MatchID, PlayedAt: bet.PlayedAt, Game: string(bet.Game), Event: bet.EventName, EventID: eventID, Tier: bet.EventTier, Chat: bet.ChatTitle,
 			First: bet.FirstTeamName, Second: bet.SecondTeamName,
 			Predicted: bet.PredictedScore.String(), Actual: bet.ActualScore.String(),

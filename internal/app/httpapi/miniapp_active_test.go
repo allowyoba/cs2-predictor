@@ -42,6 +42,7 @@ func TestMiniappActive_ShowsWhatIsStillRunningWithItsBroadcast(t *testing.T) {
 		{
 			ChatID: common.ChatID{Value: -1001234567890}, PollMessageID: &message, PollTopicID: &topic,
 			ChatTitle: "Прогнозы", Game: competition.GameCS2, EventName: "IEM",
+			PointsMode: competition.PointsSeries, Format: competition.SeriesFormat{Kind: competition.BestOf, Size: 3},
 			ScheduledAt: &soon, ClosesAt: soon, FirstTeamName: "G2", SecondTeamName: "NAVI",
 			PredictedScore: competition.MatchScore{First: 2, Second: 0},
 			StreamURL:      "https://twitch.tv/esl_csgo",
@@ -67,6 +68,9 @@ func TestMiniappActive_ShowsWhatIsStillRunningWithItsBroadcast(t *testing.T) {
 	}
 	if body.Count != 2 {
 		t.Fatalf("count = %d, want both", body.Count)
+	}
+	if rule := body.Entries[0].Scoring; rule == nil || rule.Mode != competition.PointsSeries || rule.Series != "BO3" || len(rule.Awards) != 3 || rule.Awards[0] != 3 || body.Entries[1].Scoring != nil {
+		t.Fatal("missing or invented poll rules")
 	}
 	if body.Entries[0].Stream != "https://twitch.tv/esl_csgo" {
 		t.Fatalf("expected the broadcast on the upcoming match, got %+v", body.Entries[0])

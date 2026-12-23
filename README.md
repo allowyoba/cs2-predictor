@@ -346,7 +346,11 @@ Noto Sans CJK fallback for East Asian text without external requests.
 ### Series scoring
 
 Select `Settings → Tournaments → Scoring → Series scoring` in the group panel.
-Only newly created match polls inherit the change. Existing polls keep their scoring rules.
+Open the group leaderboard’s rules in Telegram to check the scale for new polls.
+In the Mini App, expand the points under a match before or after voting. In your
+history, open **How points were awarded**. Published polls retain their scoring
+rules. If several groups scored the same prediction differently, select one group
+to see its scale.
 
 | Format | Exact | Correct outcome, one map off | Correct outcome, two maps off | Wrong outcome |
 |---|---:|---:|---:|---:|
