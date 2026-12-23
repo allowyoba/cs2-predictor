@@ -290,7 +290,7 @@ const userBetColumns = `SELECT m.id, COALESCE(m.actual_started_at, m.scheduled_a
 		       m.first_score, m.second_score,
 		       COALESCE(a.points, 0),
 		       g.code, e.id, e.name, COALESCE(e.tier, ''), COALESCE(a.kind, ''),
-		       COALESCE(ms.revision > 1, false)`
+		       COALESCE(ms.revision > 1, false), p.points_mode, m.series_kind, m.series_size`
 
 const userBetBase = `
 		  FROM prediction_vote v
@@ -356,6 +356,7 @@ func (r *ScoringRepository) UserBetsDayPage(ctx context.Context, userID common.U
 	query := `WITH page AS MATERIALIZED (
 		SELECT * FROM (
 			SELECT v.poll_id, p.chat_id, m.id AS match_id, m.event_id, g.code AS game_code,
+				p.points_mode, m.series_kind, m.series_size,
 				COALESCE(m.actual_started_at,m.scheduled_at,m.created_at) AS played_at,
 				mt1.team_id AS first_team_id, mt2.team_id AS second_team_id,
 				` + userBetFirstScore + ` AS predicted_first, ` + userBetSecondScore + ` AS predicted_second,
@@ -388,6 +389,7 @@ func (r *ScoringRepository) UserBetsDayPage(ctx context.Context, userID common.U
 	SELECT page.match_id, page.played_at, c.id, c.title, COALESCE(t1.name,''), COALESCE(t2.name,''),
 		page.predicted_first, page.predicted_second, page.first_score, page.second_score, COALESCE(a.points,0),
 		page.game_code, e.id, e.name, COALESCE(e.tier,''), COALESCE(a.kind,''), COALESCE(ms.revision > 1,false),
+		page.points_mode, page.series_kind, page.series_size,
 		EXISTS (SELECT 1 FROM page lookahead WHERE lookahead.page_rank=$3)
 	FROM page
 	JOIN telegram_chat c ON c.id=page.chat_id
@@ -426,7 +428,7 @@ func scanUserBet(row pgx.Row, trailing ...any) (scoring.UserBet, error) {
 	var b scoring.UserBet
 	fields := []any{&b.MatchID.Value, &b.PlayedAt, &b.ChatID.Value, &b.ChatTitle, &b.FirstTeamName, &b.SecondTeamName,
 		&b.PredictedScore.First, &b.PredictedScore.Second, &b.ActualScore.First, &b.ActualScore.Second, &b.Points,
-		&b.Game, &b.EventID.Value, &b.EventName, &b.EventTier, &b.AwardKind, &b.Recalculated}
+		&b.Game, &b.EventID.Value, &b.EventName, &b.EventTier, &b.AwardKind, &b.Recalculated, &b.PointsMode, &b.Format.Kind, &b.Format.Size}
 	err := row.Scan(append(fields, trailing...)...)
 	b.Correct = b.PredictedScore.Outcome() == b.ActualScore.Outcome()
 	return b, err

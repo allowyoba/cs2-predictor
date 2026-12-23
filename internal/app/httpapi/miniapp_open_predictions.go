@@ -11,14 +11,15 @@ import (
 )
 
 type openPredictionDTO struct {
-	Game     string    `json:"game"`
-	Event    string    `json:"event"`
-	Chat     string    `json:"chat"`
-	Series   string    `json:"series"`
-	First    string    `json:"first_team"`
-	Second   string    `json:"second_team"`
-	ClosesAt time.Time `json:"closes_at"`
-	PollURL  string    `json:"poll_url,omitempty"`
+	Scoring  *pollScoringDTO `json:"scoring,omitempty"`
+	Game     string          `json:"game"`
+	Event    string          `json:"event"`
+	Chat     string          `json:"chat"`
+	Series   string          `json:"series"`
+	First    string          `json:"first_team"`
+	Second   string          `json:"second_team"`
+	ClosesAt time.Time       `json:"closes_at"`
+	PollURL  string          `json:"poll_url,omitempty"`
 }
 
 type openPredictionReader interface {
@@ -66,7 +67,8 @@ func openEntries(polls []scoring.OpenPrediction, selected scope, groups []common
 			continue
 		}
 		entries = append(entries, openPredictionDTO{
-			Game: string(poll.Game), Event: poll.Event, Chat: poll.ChatTitle, Series: poll.Format.Label(), First: poll.First, Second: poll.Second,
+			Scoring: pollScoring(poll.PointsMode, poll.Format),
+			Game:    string(poll.Game), Event: poll.Event, Chat: poll.ChatTitle, Series: poll.Format.Label(), First: poll.First, Second: poll.Second,
 			ClosesAt: poll.ClosesAt, PollURL: common.TelegramMessageURL(poll.ChatID.Value, &poll.MessageID, poll.TopicID),
 		})
 	}

@@ -15,6 +15,8 @@ import (
 // both sides and the points it earned, so a single row can stand on its own
 // on a "my bets" screen.
 type UserBet struct {
+	PointsMode     competition.PointsMode
+	Format         competition.SeriesFormat
 	MatchID        common.MatchID
 	EventID        common.EventID
 	PlayedAt       time.Time

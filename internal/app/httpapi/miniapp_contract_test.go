@@ -96,13 +96,14 @@ func sampleHistory() historyDTO {
 	return historyDTO{Count: 1, NextCursor: "fixture-cursor", Entries: []historyEntryDTO{{Consensus: &scoring.PollConsensus{Total: 3, SameScore: 2},
 		PlayedAt: time.Now(), Game: "CS2", Event: "IEM", EventID: "fixture-event", Tier: "s", Chat: "Прогнозы",
 		First: "G2", Second: "NAVI", Predicted: "2:0", Actual: "2:1",
-		Correct: true, Points: 1, Chats: 1,
+		Correct: true, Points: 1, Chats: 2, MixedScoring: true,
 	}}}
 }
 
 func sampleActive() activeEntryDTO {
 	starts := time.Now()
-	return activeEntryDTO{Consensus: &scoring.PollConsensus{Total: 3, SameScore: 2},
+	return activeEntryDTO{Scoring: pollScoring(competition.PointsSeries, competition.SeriesFormat{Kind: competition.BestOf, Size: 3}),
+		Consensus:   &scoring.PollConsensus{Total: 3, SameScore: 2},
 		ModelPrices: "1:0 1.50", MarketPrices: "1:0 1.25",
 		AIState: &common.AIState{Status: "WAITING"}, Game: "CS2", Event: "IEM", Chat: "Прогнозы", First: "G2", Second: "NAVI",
 		Predicted: "2:0", StartsAt: &starts, ClosesAt: starts, Stream: "https://example.invalid", Live: true, PollURL: "https://t.me/c/123/42",
