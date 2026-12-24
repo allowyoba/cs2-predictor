@@ -667,6 +667,11 @@ func (r *CompetitionRepository) MatchSyncActivity(ctx context.Context, eventIDs 
 			FROM esport_match m JOIN tournament_event e ON e.id=m.event_id WHERE m.event_id=ANY($1)
 			  AND (m.status IN ('RUNNING','NOT_STARTED') OR (m.status='POSTPONED' AND m.scheduled_at IS NOT NULL))
 			UNION ALL
+			SELECT m.event_id, true FROM esport_match m
+			WHERE m.event_id=ANY($1) AND `+missingFinalScore+`
+			  AND COALESCE(m.finished_at,m.updated_at) BETWEEN now()-interval '30 minutes' AND now()
+			  AND `+unsettledPollForMatch+`
+			UNION ALL
 			SELECT id, true FROM tournament_event WHERE id=ANY($1) AND match_snapshot_incomplete
 		) activity GROUP BY event_id`, values, hotBefore)
 	if err != nil {

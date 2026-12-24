@@ -3,14 +3,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
+	"cs2predictor/cmd/internal/diagnostics"
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
@@ -132,14 +135,16 @@ func TestRun_CorrectsASwappedMatchAndResettles(t *testing.T) {
 		}
 	}
 
-	affectedMatches = []affectedMatch{
+	matches := []affectedMatch{
 		{id: matchID.Value.String(), firstTeamName: "TeamB", firstScore: 1, secondTeamName: "TeamA", secondScore: 2},
 	}
 
-	log := slog.New(slog.NewJSONHandler(testWriter{t}, nil))
+	restoreLogger(t)
+	var diagnosticsOut bytes.Buffer
+	log := diagnostics.InstallLogger(&diagnosticsOut, slog.LevelInfo, "", "")
 
 	// Dry run must not touch anything.
-	if err := run(ctx, pool, false, log); err != nil {
+	if err := run(ctx, pool, matches, false, log); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
 	unchanged, err := catalog.FindMatch(ctx, matchID)
@@ -147,11 +152,11 @@ func TestRun_CorrectsASwappedMatchAndResettles(t *testing.T) {
 		t.Fatalf("find match after dry run: %v", err)
 	}
 	if unchanged.FirstTeam.Name != "TeamB" {
-		t.Fatalf("dry run modified the match: %+v", unchanged)
+		t.Fatal("dry run modified the match")
 	}
 
 	// The real run must swap the match and re-settle correctly.
-	if err := run(ctx, pool, true, log); err != nil {
+	if err := run(ctx, pool, matches, true, log); err != nil {
 		t.Fatalf("apply run: %v", err)
 	}
 
@@ -160,10 +165,10 @@ func TestRun_CorrectsASwappedMatchAndResettles(t *testing.T) {
 		t.Fatalf("find match after apply: %v", err)
 	}
 	if corrected.FirstTeam.Name != "TeamA" || corrected.SecondTeam.Name != "TeamB" {
-		t.Fatalf("team order not corrected: %+v / %+v", corrected.FirstTeam, corrected.SecondTeam)
+		t.Fatal("team order not corrected")
 	}
 	if corrected.Score.First != 2 || corrected.Score.Second != 1 {
-		t.Fatalf("score not corrected: %+v", corrected.Score)
+		t.Fatal("score not corrected")
 	}
 
 	standings, err := scoringRepo.Leaderboard(ctx, chatID, scoring.ForEvent(eventID))
@@ -193,15 +198,20 @@ func TestRun_CorrectsASwappedMatchAndResettles(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("no telegram.match-result outbox message enqueued after correction; pending=%+v", pending)
+		t.Fatal("no telegram.match-result outbox message enqueued after correction")
 	}
-}
-
-// testWriter adapts *testing.T to io.Writer so the backfill's own log lines
-// show up under `go test -v` instead of on stdout.
-type testWriter struct{ t *testing.T }
-
-func (w testWriter) Write(p []byte) (int, error) {
-	w.t.Log(string(p))
-	return len(p), nil
+	if err := run(ctx, pool, matches, true, log); err != nil {
+		t.Fatal("second run failed")
+	}
+	text := diagnosticsOut.String()
+	for _, private := range []string{matchID.Value.String(), eventID.Value.String(), "TeamA", "TeamB", "Test Event", "-100123"} {
+		if strings.Contains(text, private) {
+			t.Fatal("repair diagnostics contained match or chat data")
+		}
+	}
+	for _, want := range []string{`"dryRun":true`, `"dryRun":false`, `"matched":1`, `"matched":0`, `"polls":1`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing repair metric %s", want)
+		}
+	}
 }

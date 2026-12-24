@@ -126,24 +126,21 @@ func (r *ChatRepository) SetAutoSubscribeGame(ctx context.Context, chatID common
 	return err
 }
 
-// SetEnabledGames replaces the chat's whole set in one transaction — small,
-// fixed-cardinality (currently at most len(competition.Games)), so a
-// straight delete-then-insert-each needs no batching.
+// Retained games keep their independent auto-subscription preferences.
 func (r *ChatRepository) SetEnabledGames(ctx context.Context, chatID common.ChatID, games []competition.GameCode) error {
-	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
-		ex := executor(ctx, r.pool)
-		if _, err := ex.Exec(ctx, `DELETE FROM chat_enabled_game WHERE chat_id = $1`, chatID.Value); err != nil {
-			return err
-		}
-		for _, g := range games {
-			if _, err := ex.Exec(ctx,
-				`INSERT INTO chat_enabled_game(chat_id, game_id) SELECT $1, id FROM game WHERE code = $2`,
-				chatID.Value, string(g)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	codes := make([]string, len(games))
+	for i, g := range games {
+		codes[i] = string(g)
+	}
+	_, err := executor(ctx, r.pool).Exec(ctx, `
+		WITH wanted AS (SELECT id FROM game WHERE code = ANY($2::text[])),
+		removed AS (
+			DELETE FROM chat_enabled_game
+			WHERE chat_id=$1 AND game_id NOT IN (SELECT id FROM wanted)
+		)
+		INSERT INTO chat_enabled_game(chat_id,game_id)
+		SELECT $1,id FROM wanted ON CONFLICT (chat_id,game_id) DO NOTHING`, chatID.Value, codes)
+	return err
 }
 
 // UpdateChatSettings serializes settings changes with updates to dependent tables.

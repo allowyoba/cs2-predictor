@@ -75,8 +75,10 @@ infrastructure)</summary>
   Returning to a screen refreshes the data without replaying previous actions.
 
 - **Your own display name** for leaderboards, independent of your real Telegram name — `Settings → ✏️ My name in results`, one-tap reset back to your Telegram name.
-- **Tournament subscriptions**: cleanup of finished tournaments is one button + one confirmation; active ones
-  always sort above finished. Search happens in-chat with tier badges (🌟 S, ⭐ A, 🔹 other); `/events top` restricts
+- **My tournaments** lists active subscriptions first, ten per page. Returning from a tournament
+  restores the page. Managers with tournament permission can review finished events in private
+  and confirm cleanup across all pages. The bot rechecks match and settlement status before removal.
+  Prediction history and points stay intact. Search includes tier badges (🌟 S, ⭐ A, 🔹 other). `/events top` restricts
   to S/A, `/events all` searches everything. New S/A tournaments are offered to unsubscribed chats that enabled new-tournament notifications.
 - **Message cards and optional animations** — transparent team emblems, native result media, annual finalist cards and the gold Player of the Year statuette; settings in the bot and Mini App. Static images are on by default for upcoming matches, results, the first points page, visible tournament standings, monthly and yearly digests, annual ballot outcomes and milestone notices. Managers can enable three-second animations or private interactive widgets. See [message cards](docs/message-cards.md).
 - **Corrected tournament standings** update the automatic post in the same chat and topic when the bot has its Telegram message ID. The bot checks the group's recap preference again after quiet hours. A requested replay is a separate copy.
@@ -88,9 +90,17 @@ infrastructure)</summary>
   the creator's current role on preview and acceptance. The original group can revoke the link.
   Saving the grant and claiming the link succeed or roll back together.
 
-- **Unsubscribing needs a second signature** from another active admin/moderator when one is reachable; otherwise
-  you confirm it yourself a second time. A pending request can be withdrawn. Bulk cleanup of finished tournaments
-  skips this — there's no live poll left to protect.
+- **Moderator permissions** apply to bot commands, buttons and the Mini App. Tournament managers
+  handle subscriptions, event topics and Major finals. Match managers control group follows for
+  teams and players. Group settings cover the default topic and games. Administrative statistics
+  include the change log and Major diagnostics. Telegram administrators manage moderator grants
+  and run initial setup polls.
+- **Unsubscribing or turning off a game** requires approval from another manager with the same
+  permission. The bot contacts eligible managers by DM. If none are reachable, the requester can
+  confirm again. Requests last 24 hours and can be withdrawn. Reopening one keeps the same deadline.
+  A renewed subscription needs a fresh approval. Each enabled game keeps its own auto-subscribe
+  setting when you change another game. Turning a game off clears that game's preference.
+  Bulk cleanup only removes finished tournaments.
 - **Telegram Topics** are supported (chat-wide default + per-tournament override), plus the operational basics:
   transactional outbox, PostgreSQL advisory locks, structured JSON logs, health checks, Prometheus metrics, a
   retention job with per-table TTLs, and Bot API calls that self-throttle against Telegram's rate limits.
@@ -282,11 +292,19 @@ check runs every minute (`DIGEST_CHECK_DELAY_MS=60000`).
 
 With the default intervals, tournaments with a published poll receive extra checks
 every 45 seconds near kickoff and while playing. These checks pause when provider
-capacity is low. A full pass still checks all subscribed tournaments every 30 minutes,
-including completed events. Setting `SYNC_MATCHES_COLD_INTERVAL_MS=0` keeps one
+capacity is low. If the tournament ends before the full score arrives, the bot keeps
+checking for up to 15 minutes at this rate and up to 30 minutes at the regular rate.
+Once the score arrives, this extra work stops. The full pass checks all subscribed
+tournaments every 30 minutes, including completed events. Setting `SYNC_MATCHES_COLD_INTERVAL_MS=0` keeps one
 full pass per configured match interval.
 
 ## Result delivery
+
+When the provider marks a match finished, voting closes. Points and results wait
+for an explicit score for each team and a valid final score for the series.
+A missing value cannot stand in for zero. If a later report is incomplete for
+the same match, format and opponents, the bot keeps the last confirmed result.
+A complete correction still updates the original post and the standings.
 
 Root operators can open **Administration → System tools → Result delivery** in a private chat.
 A one-minute snapshot shows publication and closure gaps, settlement backlog and the time
@@ -310,6 +328,11 @@ invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-acti
   and Mini App keep the teams in the order shown in the published poll. After a schedule
   change, voting links disappear until the poll deadline matches the new start time.
   A change of opponent also hides the link. Calendar exports omit poll links.
+- **Rescheduled matches:** the button under the original poll shows the new start in
+  the group time zone. Tentative times are marked. If the date is unknown, the button
+  says **New time pending**. Tap for a private update. Your vote stays in place.
+  The image and description keep the schedule at publication. The bot removes
+  the button when voting closes.
 - **DM:** open `/start` or `/menu`. The bot looks for the earliest unanswered poll in
   groups where you have voted. It checks current membership before showing the shortcut.
   If a group is unavailable, the bot tries the next closest deadline across up to four groups
@@ -318,7 +341,10 @@ invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-acti
 - **Opt-in reminders** link to the original poll in its topic when possible. Otherwise
   the reminder includes a text hint. The bot queues reminders in a batch per poll, checks live
   membership and rechecks the deadline, notification preference and vote before sending.
-  Leave the group or vote and the pending reminder is skipped. To vote, select a score in the poll.
+  Reminders use the published team order and the latest group name. The bot skips a reminder
+  if you leave, vote, or the opponent changes. For bot-managed polls it also checks that the
+  group still follows the tournament or a match participant. A postponement without a date
+  keeps an unsent reminder eligible for scheduling when the new time is known.
 
 ## Setting up a group by vote
 
@@ -368,7 +394,9 @@ closes, the bot tries to check the original message. A button can appear to copy
 `/survey_result`. A Telegram admin can paste the command as a reply to the closed
 poll if the summary is missing. Pressing the button only copies the command.
 The bot checks the group, message, option order and Telegram totals. A completed poll
-does not queue a second summary. If the summary is still missing, see [survey diagnostics](docs/OBSERVABILITY.md#settings-surveys).
+does not queue a second summary. If verification fails, the private survey history
+shows the reason and the recovery step five minutes after the deadline. An
+unverified zero remains pending. See [survey diagnostics](docs/OBSERVABILITY.md#settings-surveys).
 
 ### Chat images
 
@@ -379,6 +407,10 @@ have separate card and animation switches in Cards and animations. Cards default
 animations default to off. Explicit chat settings and previously posted messages
 are preserved. Polls and captions keep the original names. Cards use the bundled
 Noto Sans CJK fallback for East Asian text without external requests.
+
+When a score changes, the bot updates the original result. If cards have since
+been disabled or Telegram rejects the replacement image, the corrected score
+appears above the old image with a warning that the image is out of date.
 
 ### Series scoring
 
@@ -660,6 +692,11 @@ The overview loads the dashboard, active picks and recent results in parallel. O
 rechecks access, preserves unsaved fields and refreshes the current screen without resubmitting
 changes. Live picks and annual ballots require current chat membership. Your own past results
 and awards remain in your history.
+
+In Awards, the chat and game filters apply to predictions, accuracy, points and
+tournament medals. Player of the Year covers all games in a group. Switching
+groups rechecks access to ballot links. You can retry failed reads. The
+overall progress summary appears once both medals and annual awards load.
 
 `GET /api/miniapp/v1/teams?game=<cs2|dota2>&logos=<provider|hltv>` returns the game's teams with their crests,
 collected by the match sync (PandaScore, every game) and the weekly ranking fetch (HLTV, Counter-Strike). Carries

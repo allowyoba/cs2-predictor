@@ -3,10 +3,12 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -194,5 +196,158 @@ func TestPostRefreshesWidgetDataBeforeCaption(t *testing.T) {
 	}
 	if len(*calls) != 2 || (*calls)[0]["__method"] != "editMessageWidgetData" || (*calls)[1]["__method"] != "editMessageCaption" || len(store.sessions) != 1 {
 		t.Fatal("incorrect widget refresh")
+	}
+}
+
+func TestNativeCardCorrectionKeepsOldImageBelowCurrentText(t *testing.T) {
+	for _, tc := range []struct {
+		name, media, notice, reason            string
+		motion, disabled, english, raw, broken bool
+		wantMedia                              int32
+	}{
+		{name: "photo permissions", reason: "not enough rights to send photos", media: "photo", notice: "изображении", wantMedia: 1},
+		{name: "photo rejected", media: "photo", notice: "изображении", wantMedia: 1},
+		{name: "GIF and photo rejected", media: "animation", motion: true, english: true, notice: "image", wantMedia: 2},
+		{name: "disabled after publishing", media: "animation", motion: true, disabled: true, notice: "изображении"},
+		{name: "renderer unavailable", media: "photo", broken: true, notice: "изображении"},
+		{name: "plain caption", media: "photo", raw: true, english: true, notice: "image", wantMedia: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts, captions atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/editMessageMedia"):
+					attempt := attempts.Add(1)
+					if r.ParseMultipartForm(8<<20) != nil || r.FormValue("message_id") != "8" {
+						t.Error("wrong media target")
+					}
+					kind := "photo"
+					if tc.motion && attempt == 1 {
+						kind = "animation"
+					}
+					if !strings.Contains(r.FormValue("media"), kind) {
+						t.Error("incorrect fallback order")
+					}
+					w.WriteHeader(http.StatusBadRequest)
+					reason := tc.reason
+					if reason == "" {
+						reason = kind + "s_forbidden"
+					}
+					_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":400,"description":%q}`, reason)
+				case strings.HasSuffix(r.URL.Path, "/editMessageCaption"):
+					captions.Add(1)
+					var update map[string]any
+					if json.NewDecoder(r.Body).Decode(&update) != nil || update["message_id"] != float64(8) ||
+						update["chat_id"] != float64(-1) || update["message_thread_id"] != nil || update["reply_parameters"] != nil ||
+						update["show_caption_above_media"] != true || update["reply_markup"] == nil {
+						t.Error("wrong caption target or placement")
+					}
+					caption := stringValue(update["caption"])
+					if !strings.Contains(strings.ToLower(caption), tc.notice) || !strings.Contains(caption, "2:1") ||
+						len([]rune(plainCardText(caption))) > 1024 || update["text"] != nil {
+						t.Error("stale image not labelled or score lost")
+					}
+					if !tc.raw && (update["parse_mode"] != "HTML" || !strings.Contains(caption, "<tg-spoiler>Forecast") ||
+						!strings.HasSuffix(caption, "</tg-spoiler>")) {
+						t.Error("broken spoiler in correction")
+					}
+					_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":8}}`))
+				default:
+					t.Error("unexpected request")
+				}
+			}))
+			defer server.Close()
+			h, chats := newTestHandler(t, server)
+			ctx := t.Context()
+			for setting, on := range map[common.ChatNotificationKind]bool{common.ChatVisualCards: !tc.disabled, common.ChatWidgetMotion: tc.motion} {
+				if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, -1, string(setting), on); err != nil {
+					t.Fatal(err)
+				}
+			}
+			post := common.PublishedPost{ChatID: -1, MessageID: 8, TopicID: 42, Media: tc.media}
+			scene := matchcard.Scene{Kind: "result", First: "A", Second: "B", Score: "2:1", English: tc.english}
+			if tc.broken {
+				scene.Kind = "invalid"
+			}
+			ctx = withCard(ctx, &CardManager{Client: h.Client, Switches: chats}, common.ChatID{Value: -1}, scene)
+			body := map[string]any{"chat_id": int64(-1), "message_thread_id": int64(42), "reply_markup": InlineKeyboard{}, "reply_parameters": map[string]any{"message_id": 1}}
+			text := "2:1\n" + strings.Repeat("W", 1050)
+			if !tc.raw {
+				text = "2:1\n<tg-spoiler>Forecast &amp; analysis</tg-spoiler>\n" + strings.Repeat("Ж", 1050)
+				body["parse_mode"] = "HTML"
+			}
+			body["text"] = text
+			err := publishPost(ctx, h.Client, chats, body, &post)
+			if err != nil || attempts.Load() != tc.wantMedia || captions.Load() != 1 || post.Media != tc.media ||
+				post.MessageID != 8 || body["text"] != text || body["show_caption_above_media"] != nil {
+				t.Fatal("correction did not preserve the original post")
+			}
+		})
+	}
+}
+
+func TestNativeCardCorrectionNeverAcknowledgesAnUncoveredBoard(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		if !strings.HasSuffix(r.URL.Path, "/editMessageMedia") {
+			t.Error("a caption cannot hide an old board")
+		}
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"photos_forbidden"}`))
+	}))
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	ctx := context.WithValue(t.Context(), hiddenStandingsKey{}, matchcard.Scene{Kind: "ranking", Header: "Results"})
+	post := common.PublishedPost{ChatID: -1, MessageID: 8, Media: "photo"}
+	err := publishPost(ctx, h.Client, chats, map[string]any{"chat_id": int64(-1), "text": "Hidden"}, &post)
+	if err == nil || attempts.Load() != 1 {
+		t.Fatal("hidden standings were treated as replaced")
+	}
+}
+
+func TestNativeCardCorrectionDefersOrFailsWithoutSendingANewMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason      string
+		code              int
+		afterMediaRefused bool
+	}{
+		{name: "backoff", reason: "Too many requests", code: 429},
+		{name: "unavailable", reason: "media invalid", code: 503},
+		{name: "forbidden", reason: "photos_forbidden", code: 403},
+		{name: "missing access", reason: "not enough rights to send messages", code: 400},
+		{name: "caption failed", reason: "invalid caption", code: 400, afterMediaRefused: true},
+		{name: "caption backoff", reason: "Too many requests", code: 429, afterMediaRefused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := attempts.Add(1)
+				if n == 1 && strings.HasSuffix(r.URL.Path, "/editMessageMedia") {
+					if tc.afterMediaRefused {
+						w.WriteHeader(400)
+						_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"photos_forbidden"}`))
+						return
+					}
+				} else if !tc.afterMediaRefused || n != 2 || !strings.HasSuffix(r.URL.Path, "/editMessageCaption") {
+					t.Error("unsafe fallback")
+				}
+				w.WriteHeader(tc.code)
+				_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":%d,"description":%q,"parameters":{"retry_after":9}}`, tc.code, tc.reason)
+			}))
+			defer server.Close()
+			h, chats := newTestHandler(t, server)
+			ctx := withCard(common.WithQueuedDelivery(t.Context()), &CardManager{Client: h.Client, Switches: chats}, common.ChatID{Value: -1}, matchcard.Scene{Kind: "result", First: "A", Second: "B", Score: "2:1"})
+			post := common.PublishedPost{ChatID: -1, MessageID: 8, Media: "photo"}
+			err := editPublishedPost(ctx, h.Client, map[string]any{"chat_id": int64(-1), "text": "2:1"}, &post)
+			want := int32(1)
+			if tc.afterMediaRefused {
+				want++
+			}
+			var pending *common.DeferredError
+			if err == nil || errors.As(err, &pending) != (tc.code == 429) ||
+				attempts.Load() != want || post.MessageID != 8 || post.Media != "photo" {
+				t.Fatal("incorrect edit retry or acknowledgement")
+			}
+		})
 	}
 }

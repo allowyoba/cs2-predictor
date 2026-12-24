@@ -228,7 +228,7 @@ func (h *UpdateHandler) favoriteDetail(ctx context.Context, v favoritesView, tea
 			ctx = h.leaderboardCard(ctx, id, v.locale, item.Name, form.Leaders)
 		}
 		if h.Targets != nil && h.Authorization != nil {
-			if manager, err := h.Authorization.CanManage(ctx, id, v.user); err == nil && manager {
+			if manager, err := h.Authorization.HasPermission(ctx, id, v.user, chat.PermissionManageMatches); err == nil && manager {
 				route := cbTargetSubscribe(team)
 				label := "favorites.group_add"
 				if item.Subscribed {

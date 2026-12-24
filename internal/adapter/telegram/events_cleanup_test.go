@@ -2,6 +2,8 @@ package telegram
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -176,5 +178,95 @@ func TestSplitByLiveness_TreatsUnknownEventsAsFinished(t *testing.T) {
 	}
 	if len(finished) != 1 || finished[0].EventID != unknown {
 		t.Fatalf("finished = %v, want the tournament missing from the catalog", finished)
+	}
+}
+
+func TestCleanupRejectsGroupCallbacksEvenForAdmin(t *testing.T) {
+	h, settings, _, _ := setupCleanupTest(t)
+	for _, data := range []string{"events:cleanup", "events:cleanup:page:2", "events:cleanup:go"} {
+		cb := dmCallback(data)
+		cb.Message.Chat = Chat{ID: settings.ChatID.Value, Type: "supergroup"}
+		if _, err := h.routeCallback(t.Context(), cb, settings, data); !errors.Is(err, chat.ErrAccessDenied) {
+			t.Errorf("group action accepted: %s", data)
+		}
+	}
+	if len(h.Subscriptions.(*dataSubs).unsubscribed) > 0 {
+		t.Fatal("group callback removed a subscription")
+	}
+}
+
+func TestCompletedTournamentKeepsStatsWithoutLiveActions(t *testing.T) {
+	h, settings, ids, calls := setupCleanupTest(t)
+	topic := int64(42)
+	cb := dmCallback(cbEventView(ids[1]))
+	cb.Message.MessageThreadID = &topic
+	data := cbEventView(ids[1])
+	if _, err := h.routeCallback(t.Context(), cb, settings, data); err != nil {
+		t.Fatal(err)
+	}
+	buttons, _ := findKeyboardButtons(*calls)
+	if slices.Contains(buttons, cbUnsubscribe(ids[1])) || slices.Contains(buttons, cbEventTopic(ids[1])) || !slices.Contains(buttons, cbStatsEvent(ids[1])) {
+		t.Fatal("finished event offers live management actions or omits results")
+	}
+}
+
+func TestLongSubscriptionListsHaveReachablePages(t *testing.T) {
+	h, settings, _, calls := setupCleanupTest(t)
+	catalog, subs := h.Catalog.(*dataCatalog), h.Subscriptions.(*dataSubs)
+	for i := range 23 {
+		id := common.NewEventID()
+		catalog.events[id] = competition.Event{ID: id, Game: competition.GameCS2, Name: fmt.Sprintf("Finished %d", i), Status: competition.EventFinished}
+		subs.subs = append(subs.subs, subscription.EventSubscription{ChatID: settings.ChatID, EventID: id})
+	}
+	render := func(action string) []string {
+		t.Helper()
+		*calls = nil
+		if _, err := h.routeCallback(t.Context(), dmCallback(action), settings, action); err != nil {
+			t.Fatal(err)
+		}
+		keys, _ := findKeyboardButtons(*calls)
+		return keys
+	}
+	if !slices.Contains(render("events:mine"), "events:mine:1") {
+		t.Fatal("last subscriptions cannot be reached")
+	}
+	last := subs.subs[len(subs.subs)-1].EventID
+	lastPage := render("events:mine:999")
+	if !slices.Contains(lastPage, "events:mine:1") || !slices.Contains(lastPage, cbEventView(last)+":2") {
+		t.Fatal("invalid last page")
+	}
+	if !slices.Contains(render(cbEventView(last)+":2"), "events:mine:2") {
+		t.Fatal("back lost the subscription page")
+	}
+	if !slices.Contains(render("events:cleanup"), "events:cleanup:page:1") {
+		t.Fatal("long removal preview has no next page")
+	}
+	lastPreview := render("events:cleanup:page:999")
+	if !slices.Contains(lastPreview, "events:cleanup:go") || !strings.Contains(lastText(*calls), "Finished 22") {
+		t.Fatal("missing last tournament or confirmation")
+	}
+	if len(subs.unsubscribed) > 0 {
+		t.Fatal("navigation changed active subscriptions")
+	}
+}
+
+func TestMixedGamesKeepLiveEventsAheadOfArchives(t *testing.T) {
+	h, settings, ids, calls := setupCleanupTest(t)
+	catalog := h.Catalog.(*dataCatalog)
+	for i, id := range ids {
+		event := catalog.events[id]
+		event.Game = competition.GameCS2
+		if i == 0 {
+			event.Game = competition.GameDota2
+		}
+		catalog.events[id] = event
+	}
+	if _, err := h.routeCallback(t.Context(), dmCallback("events:mine"), settings, "events:mine"); err != nil {
+		t.Fatal(err)
+	}
+	buttons, _ := findKeyboardButtons(*calls)
+	live, finished := slices.Index(buttons, cbEventView(ids[0])), slices.Index(buttons, cbEventView(ids[1]))
+	if live < 0 || finished <= live {
+		t.Fatal("archived CS2 event displaced the live Dota 2 tournament")
 	}
 }

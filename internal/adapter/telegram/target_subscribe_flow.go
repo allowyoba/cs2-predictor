@@ -64,7 +64,7 @@ func (h *UpdateHandler) searchTargets(ctx context.Context, msg *Message, setting
 	if msg.From == nil {
 		return newValidationError("message.from is required")
 	}
-	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: msg.From.ID}); err != nil {
+	if err := h.requirePermission(ctx, settings.ChatID, common.UserID{Value: msg.From.ID}, chat.PermissionManageMatches); err != nil {
 		return err
 	}
 	replyChatID := common.ChatID{Value: msg.Chat.ID}
@@ -121,15 +121,8 @@ func cbTargetUnsubscribe(teamID string) string {
 	return "targets:unsub:" + compactUUIDString(teamID)
 }
 
-// subscribeTarget creates (or reactivates) the chat's follow of one team.
-// Unlike tournament subscribe, no polls are created here — a team
-// subscription's only effect today is scoping targetTeamStats and feeding
-// the cross-sell prompt (internal/app/target_cross_sell.go); it doesn't by
-// itself add any tournament.
+// Group match follows are independent of personal favorites and tournament subscriptions.
 func (h *UpdateHandler) subscribeTarget(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, teamIDStr string) (bool, error) {
-	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); err != nil {
-		return false, err
-	}
 	id, err := uuid.Parse(teamIDStr)
 	if err != nil {
 		return false, newValidationError("invalid team id")
@@ -230,9 +223,6 @@ func (h *UpdateHandler) targetsMine(ctx context.Context, target replyTarget, set
 // unsubscribe, no cross-manager confirmation dance guards this — a team
 // follow can be resumed without losing its past forecasts.
 func (h *UpdateHandler) unsubscribeTarget(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, teamID string) (bool, error) {
-	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); err != nil {
-		return false, err
-	}
 	if h.Targets == nil {
 		return false, newValidationError("target subscriptions unavailable")
 	}

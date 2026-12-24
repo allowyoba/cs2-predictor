@@ -47,7 +47,7 @@ func routeMajorFinalSetting(h *UpdateHandler, ctx context.Context, cb *CallbackQ
 		return false, newValidationError("invalid major setting")
 	}
 	eventID := common.EventID{Value: id}
-	event, err := h.Catalog.FindEvent(ctx, eventID)
+	event, err := h.subscribedEvent(ctx, settings.ChatID, eventID)
 	if err != nil {
 		return false, err
 	}
@@ -73,8 +73,10 @@ func routeMajorFinalFormat(h *UpdateHandler, ctx context.Context, cb *CallbackQu
 	}
 	eventID := common.EventID{Value: id}
 	layout, _ := strconv.Atoi(value)
-	if _, err := store.SetMajorFinalLayout(ctx, settings.ChatID, eventID, scoring.MajorFinalLayout(layout)); err != nil {
+	if updated, err := store.SetMajorFinalLayout(ctx, settings.ChatID, eventID, scoring.MajorFinalLayout(layout)); err != nil {
 		return false, err
+	} else if !updated {
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
 	}
 	return false, h.eventDetails(ctx, target, settings, eventID, cb.Message.Chat.Type == "private")
 }
@@ -130,7 +132,7 @@ func personalEventStatsURL(username string, chatID int64, eventID string) string
 	return fmt.Sprintf("https://t.me/%s?start=%s%s_%s", username, personalStatsDeepLinkPrefix, strconv.FormatInt(chatID, 36), compactUUID(id))
 }
 
-func (h *UpdateHandler) majorEventButtons(ctx context.Context, settings chat.Settings, event *competition.Event) ([][]InlineButton, error) {
+func (h *UpdateHandler) majorEventButtons(ctx context.Context, settings chat.Settings, event *competition.Event, controls panelControls) ([][]InlineButton, error) {
 	if !majorFinalEligible(event) {
 		return nil, nil
 	}
@@ -141,8 +143,10 @@ func (h *UpdateHandler) majorEventButtons(ctx context.Context, settings chat.Set
 	var rows [][]InlineButton
 	if on {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("major.final", settings.Locale), majorFinalCallback(event.ID, 0))})
-		rows = append(rows, []InlineButton{button(h.Texts.Get("major.diagnostics", settings.Locale), "major:diag:"+compactUUID(event.ID.Value))})
-		if store, ok := h.Chats.(scoring.MajorFinalFormatStore); ok {
+		if controls.stats {
+			rows = append(rows, []InlineButton{button(h.Texts.Get("major.diagnostics", settings.Locale), "major:diag:"+compactUUID(event.ID.Value))})
+		}
+		if store, ok := h.Chats.(scoring.MajorFinalFormatStore); ok && controls.events {
 			layout, err := store.MajorFinalLayout(ctx, settings.ChatID, event.ID)
 			if err != nil {
 				return nil, err
@@ -151,7 +155,7 @@ func (h *UpdateHandler) majorEventButtons(ctx context.Context, settings chat.Set
 			rows = append(rows, h.majorLayoutButton(settings.Locale, event.ID, layout, scoring.MajorFinalFocus, "major.final_focus"))
 		}
 	}
-	if _, supported := h.Chats.(scoring.MajorFinalStore); supported && event.IsSubscribable(h.Clock.Now()) {
+	if _, supported := h.Chats.(scoring.MajorFinalStore); supported && controls.events && event.IsSubscribable(h.Clock.Now()) {
 		value := "1"
 		if on {
 			value = "0"

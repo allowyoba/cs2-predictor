@@ -289,6 +289,15 @@ type apiEnvelope struct {
 // an ambiguous transport failure.
 func (c *Client) Call(ctx context.Context, method string, payload any) (json.RawMessage, error) {
 	payload = silentPayload(ctx, method, payload)
+	raw, err := c.callPresented(ctx, method, payload)
+	if err != nil && canUseTextOnly(ctx, method, payload, err) {
+		plain := context.WithValue(withoutMediaPresentation(ctx), richKey{}, nil)
+		return c.callPresented(plain, method, payload)
+	}
+	return raw, err
+}
+
+func (c *Client) callPresented(ctx context.Context, method string, payload any) (json.RawMessage, error) {
 	if raw, handled, err := prepareMediaPresentation(ctx, method, payload); handled || err != nil {
 		return raw, err
 	}
@@ -297,10 +306,7 @@ func (c *Client) Call(ctx context.Context, method string, payload any) (json.Raw
 	if handled || err != nil {
 		return raw, err
 	}
-	// Pace before sending rather than only reacting to a 429 afterwards:
-	// crossing Telegram's ceilings costs a round trip and a sleep, and the
-	// bot crosses them exactly when it's busiest.
-	if err := c.limiter.wait(ctx, chatIDFromPayload(payload)); err != nil {
+	if err := c.limiter.wait(ctx, messageDestination(method, payload)); err != nil {
 		return nil, err
 	}
 

@@ -34,7 +34,8 @@ func electionViewHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAu
 			http.Error(w, "invalid chat", http.StatusBadRequest)
 			return
 		}
-		chats, err := active.UserChatStats(r.Context(), user.ID)
+		id := common.ChatID{Value: chatID}
+		chats, err := active.UserChatStatsForPeriod(r.Context(), user.ID, scoring.AllTime().ForChat(&id))
 		if err != nil {
 			miniAppError(w, deps.Log, "chats unavailable", err)
 			return
@@ -55,7 +56,7 @@ func electionViewHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAu
 			http.Error(w, "invalid year", http.StatusBadRequest)
 			return
 		}
-		group, err := memberChat(r.Context(), user.ID, &common.ChatID{Value: chatID}, authz)
+		group, err := memberChat(r.Context(), user.ID, &id, authz)
 		if err != nil {
 			miniAppError(w, deps.Log, "membership check unavailable", err)
 			return

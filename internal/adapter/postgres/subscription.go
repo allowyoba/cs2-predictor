@@ -2,7 +2,9 @@ package postgres
 
 import (
 	"context"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"cs2predictor/internal/domain/subscription"
@@ -39,6 +41,16 @@ func (r *SubscriptionRepository) Unsubscribe(ctx context.Context, chatID common.
 	_, err := executor(ctx, r.pool).Exec(ctx,
 		`UPDATE event_subscription SET active = false WHERE chat_id = $1 AND event_id = $2`, chatID.Value, eventID.Value)
 	return err
+}
+
+// The offer reconciler can renew a subscription without taking the chat settings lock.
+func (r *SubscriptionRepository) UnsubscribeIfCurrent(ctx context.Context, chatID common.ChatID, eventID common.EventID, requestedAt time.Time) (bool, error) {
+	tag, err := executor(ctx, r.pool).Exec(ctx, `
+		UPDATE event_subscription s SET active=false
+		FROM tournament_event e
+		WHERE s.chat_id=$1 AND s.event_id=$2 AND s.active AND s.subscribed_at <= $3
+		  AND e.id=s.event_id AND `+subscribableEvent, chatID.Value, eventID.Value, requestedAt)
+	return tag.RowsAffected() == 1, err
 }
 
 func (r *SubscriptionRepository) SubscribedChats(ctx context.Context, eventID common.EventID) ([]common.ChatID, error) {
@@ -82,16 +94,26 @@ func (r *SubscriptionRepository) ActiveEventIDs(ctx context.Context) ([]common.E
 	return out, rows.Err()
 }
 
+const subscribableEvent = `e.status IN ('UPCOMING','RUNNING') AND (e.ends_at IS NULL OR e.ends_at>now())`
+
 func (r *SubscriptionRepository) Subscriptions(ctx context.Context, chatID common.ChatID) ([]subscription.EventSubscription, error) {
+	return r.subscriptions(ctx, chatID, subscribableEvent)
+}
+
+// Keep archives out of the active feed and include only events safe to stop polling.
+func (r *SubscriptionRepository) ManagedSubscriptions(ctx context.Context, chatID common.ChatID) ([]subscription.EventSubscription, error) {
+	return r.subscriptions(ctx, chatID, "("+subscribableEvent+") OR ("+archivableEvent+")")
+}
+
+func (r *SubscriptionRepository) subscriptions(ctx context.Context, chatID common.ChatID, filter string) ([]subscription.EventSubscription, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx,
 		`SELECT s.chat_id, s.event_id, s.subscribed_at, s.active,s.origin
 		   FROM event_subscription s
 		   JOIN tournament_event e ON e.id = s.event_id
 		  WHERE s.chat_id = $1
 		    AND s.active = true
-		    AND e.status IN ('UPCOMING', 'RUNNING')
-		    AND (e.ends_at IS NULL OR e.ends_at > now())
-		  ORDER BY e.starts_at ASC NULLS LAST, e.name ASC`, chatID.Value)
+		    AND (`+filter+`)
+		  ORDER BY e.starts_at ASC NULLS LAST, e.name ASC,e.id`, chatID.Value)
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +129,65 @@ func (r *SubscriptionRepository) Subscriptions(ctx context.Context, chatID commo
 		s.ChatID = common.ChatID{Value: chatVal}
 		s.EventID = common.EventID{Value: eventVal}
 		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// Provider status alone can precede the final match, a recount or tournament awards.
+const archivableEvent = `e.status IN ('FINISHED','CANCELLED')
+ AND NOT e.match_snapshot_incomplete
+ AND (EXISTS (SELECT 1 FROM event_chat_completion c WHERE c.chat_id=s.chat_id AND c.event_id=e.id)
+      OR (e.status='CANCELLED' AND NOT EXISTS (SELECT 1 FROM esport_match m WHERE m.event_id=e.id)))
+ AND NOT EXISTS (
+   SELECT 1 FROM esport_match m
+   LEFT JOIN pending_match_settlement b ON b.match_id=m.id
+   LEFT JOIN match_poll p ON p.match_id=m.id AND p.chat_id=s.chat_id
+   LEFT JOIN match_settlement a ON a.poll_id=p.id
+   WHERE m.event_id=e.id AND (
+     m.status NOT IN ('FINISHED','CANCELLED','FORFEIT') OR b.match_id IS NOT NULL OR p.status='OPEN'
+     OR a.needs_vote_recount
+     OR EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id)
+     OR (m.status='FINISHED' AND p.status='CLOSED' AND a.poll_id IS NULL
+         AND EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id=p.id))
+   )
+ )`
+
+func (r *SubscriptionRepository) ArchiveFinished(ctx context.Context, chatID common.ChatID, candidates []subscription.EventSubscription) ([]common.EventID, error) {
+	ids := make([]uuid.UUID, 0, len(candidates))
+	since := make([]time.Time, 0, len(candidates))
+	for _, item := range candidates {
+		if item.ChatID == chatID {
+			ids = append(ids, item.EventID.Value)
+			since = append(since, item.SubscribedAt)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+		WITH eligible AS (
+		  SELECT s.event_id,s.subscribed_at
+		    FROM unnest($2::uuid[],$3::timestamptz[]) candidate(id,since)
+		    JOIN event_subscription s ON s.chat_id=$1 AND s.event_id=candidate.id AND s.subscribed_at=candidate.since
+		    JOIN tournament_event e ON e.id=s.event_id
+		   WHERE s.active AND `+archivableEvent+`
+		   ORDER BY s.event_id FOR SHARE OF e
+		)
+		UPDATE event_subscription s SET active=false
+		FROM eligible i
+		WHERE s.chat_id=$1 AND s.active AND s.event_id=i.event_id AND s.subscribed_at=i.subscribed_at
+		RETURNING s.event_id`, chatID.Value, ids, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []common.EventID
+	for rows.Next() {
+		var event common.EventID
+		if err := rows.Scan(&event.Value); err != nil {
+			return nil, err
+		}
+		out = append(out, event)
 	}
 	return out, rows.Err()
 }

@@ -521,6 +521,8 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 		view, err := updateManagedChatSettings(r.Context(), store, switches, id, patch)
 		if err != nil {
 			switch {
+			case errors.Is(err, errGameApprovalRequired):
+				http.Error(w, errGameApprovalRequired.Error(), http.StatusConflict)
 			case errors.Is(err, errChatSettingsNotFound):
 				http.Error(w, "chat not found", http.StatusNotFound)
 			case errors.Is(err, errInvalidSetting):
@@ -599,6 +601,7 @@ func recordMiniAppChatSettingsChange(ctx context.Context, deps MiniAppDeps, id c
 }
 
 var errChatSettingsNotFound = errors.New("chat settings not found")
+var errGameApprovalRequired = errors.New("game disable requires approval")
 
 func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, id common.ChatID, patch chatPatch) (chatSettingsDTO, error) {
 	var view chatSettingsDTO
@@ -628,6 +631,14 @@ func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switc
 
 //nolint:gocyclo // a patch of N independent optional fields is N independent branches; splitting it would only move the same count into helpers that each read worse
 func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, settings chat.Settings, patch chatPatch) error {
+	if patch.Game != nil {
+		if !knownGame(competition.GameCode(strings.ToUpper(patch.Game.Game))) {
+			return errInvalidSetting
+		}
+		if patch.Game.Enabled != nil && !*patch.Game.Enabled {
+			return errGameApprovalRequired
+		}
+	}
 	if patch.NotificationMode != nil && !patch.NotificationMode.Valid() {
 		return errInvalidSetting
 	}
@@ -665,11 +676,8 @@ func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.
 	}
 	if patch.Game != nil {
 		game := competition.GameCode(strings.ToUpper(patch.Game.Game))
-		if !knownGame(game) {
-			return errInvalidSetting
-		}
-		if patch.Game.Enabled != nil {
-			games := withGame(settings.EnabledGames, game, *patch.Game.Enabled)
+		if patch.Game.Enabled != nil && !settings.GameEnabled(game) {
+			games := append(settings.EnabledGames, game)
 			if err := store.SetEnabledGames(ctx, settings.ChatID, games); err != nil {
 				return err
 			}
@@ -799,19 +807,6 @@ func applyQuietHours(settings *chat.Settings, patch chatPatch) error {
 	}
 	settings.QuietFromMinute, settings.QuietToMinute = &from, &to
 	return nil
-}
-
-func withGame(games []competition.GameCode, game competition.GameCode, on bool) []competition.GameCode {
-	out := make([]competition.GameCode, 0, len(games)+1)
-	for _, existing := range games {
-		if existing != game {
-			out = append(out, existing)
-		}
-	}
-	if on {
-		out = append(out, game)
-	}
-	return out
 }
 
 func knownGame(game competition.GameCode) bool {

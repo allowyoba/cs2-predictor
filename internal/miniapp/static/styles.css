@@ -113,9 +113,20 @@ main{padding:0 20px calc(98px + var(--safe-bottom))}.screen{display:none;animati
   border-radius: 16px;
   background: rgba(var(--neutral-rgb),.05);
 }
-.chat-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chat-copy { min-width: 0; flex: 1 1 12rem; display: flex; flex-direction: column; gap: 2px; }
 .chat-copy small { color: var(--text-2); }
-.medal-row { display: flex; gap: 8px; flex-shrink: 0; }
+.medal-row { display: flex; gap: 8px; max-width: 100%; }
+.chat-row, .medal-row, .achievement-head { flex-wrap: wrap; }
+.chat-row, .medal-card, .achievement-card, .achievement-summary { overflow-wrap: anywhere; }
+.medal-card strong { white-space: normal; }
+.achievement-head { align-items: baseline; gap: 4px 8px; }
+.achievement-card .stream-link { max-width: 100%; text-align: center; margin-top: 10px; }
+@media (max-width: 430px) {
+  .medal-card { grid-template-columns: 38px minmax(0, 1fr); row-gap: 4px; }
+  .medal-badge { grid-row: span 2; align-self: start; }
+  .medal-when { grid-column: 2; }
+  .achievement-summary article { padding-inline: 6px; }
+}
 .medal { font-size: 13px; }
 .medal.muted { color: var(--text-2); font-size: 12px; }
 

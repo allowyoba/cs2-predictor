@@ -72,6 +72,8 @@ func TestPollDeadlineCheckDuringBulkFetchPreservesNewerSchedule(t *testing.T) {
 	clock := &mutableClock{t: now}
 	fx.sync.Clock = clock
 	fx.sync.Lock = lockByName{}
+	queue := &pollScheduleRecorder{}
+	fx.sync.PollSchedules = queue
 	catalog := fx.sync.Catalog.(*fakeSyncCatalog)
 	oldStart, newStart := now.Add(15*time.Second), now.Add(time.Hour)
 	old := scheduledMatch(fx.event.ID, oldStart)
@@ -105,7 +107,47 @@ func TestPollDeadlineCheckDuringBulkFetchPreservesNewerSchedule(t *testing.T) {
 	fx.sync.Gateway = gateway
 	fx.sync.SynchronizeMatches(context.Background())
 
+	if len(queue.changes) != 1 || queue.changes[0] != old.ID {
+		t.Error("the newer deadline must queue exactly one schedule refresh")
+	}
 	if stored := catalog.matches[old.ID]; !stored.ScheduledAt.Equal(newStart) || !completed {
 		t.Fatalf("new deadline was not retained and marked complete: %+v, completed=%v", stored, completed)
+	}
+}
+
+func TestPollDeadlineCheckHandlesMissingPostponementDateAndRestoration(t *testing.T) {
+	fx := newMatchSyncFixture(t)
+	queue := &pollScheduleRecorder{}
+	fx.sync.PollSchedules = queue
+	deadline := time.Now().Add(time.Hour)
+	match := syncMatch(fx.event.ID, &deadline)
+	if err := fx.sync.processMatch(t.Context(), match); err != nil {
+		t.Fatal(err)
+	}
+	check := competition.MatchDeadlineCheck{MatchID: match.ID, Deadline: deadline}
+	for _, stage := range []struct {
+		status competition.MatchStatus
+		start  *time.Time
+		total  int
+	}{
+		{competition.MatchPostponed, nil, 1},
+		{competition.MatchPostponed, nil, 1},
+		{competition.MatchPostponed, &deadline, 2},
+		{competition.MatchNotStarted, &deadline, 3},
+		{competition.MatchNotStarted, &deadline, 3},
+	} {
+		incoming := competition.Match{ID: match.ID, Status: stage.status, ScheduledAt: stage.start}
+		if err := fx.sync.applyDeadlineCheck(t.Context(), check, incoming); err != nil {
+			t.Fatal(err)
+		}
+		m := fx.sync.Catalog.(*fakeSyncCatalog).matches[match.ID]
+		if len(queue.changes) != stage.total || m.Status != stage.status || (m.ScheduledAt == nil) != (stage.start == nil) || !m.ParticipantsKnown() {
+			t.Fatal("last-minute check lost a schedule transition or match details")
+		}
+		for _, p := range fx.polls.polls {
+			if !p.ClosesAt.Equal(deadline) {
+				t.Fatal("unknown time silently extended the poll")
+			}
+		}
 	}
 }
