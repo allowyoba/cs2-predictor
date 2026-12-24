@@ -41,6 +41,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	defer cancel()
 	var urgent, published, late float64
 	var discoverySamples, discoveryP95, regularRequests, deadlineRequests float64
+	var regularToday, deadlineToday, regularYesterday, deadlineYesterday float64
 	var lost, review, overdueClose, missingScore, delivered, deliveryP95 float64
 	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge float64
 	var surveyOverdue, summaryOverdue, electionOverdue float64
@@ -80,6 +81,10 @@ func (s *StateSampler) Sample(ctx context.Context) {
  ), requests AS (
  SELECT count(*) FILTER(WHERE NOT deadline_check) AS regular, count(*) FILTER(WHERE deadline_check) AS urgent
  FROM pandascore_request WHERE requested_at>now()-interval '1 hour' GROUP BY token_hash
+ ), daily_requests AS (
+ SELECT provider, attempts, (now() AT TIME ZONE 'UTC')::date-day AS age
+ FROM provider_request_budget
+ WHERE provider IN ('PANDASCORE_REGULAR','PANDASCORE_DEADLINE') AND day>=(now() AT TIME ZONE 'UTC')::date-1
  ), delivered AS (
  SELECT p.id, EXTRACT(EPOCH FROM min(d.created_at)-m.result_observed_at) AS seconds
  FROM outbox_event o
@@ -120,6 +125,10 @@ func (s *StateSampler) Sample(ctx context.Context) {
  (SELECT count(*) FROM detected),
  (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM detected),
  (SELECT COALESCE(max(regular),0) FROM requests),(SELECT COALESCE(max(urgent),0) FROM requests),
+ COALESCE((SELECT attempts FROM daily_requests WHERE provider='PANDASCORE_REGULAR' AND age=0),0),
+ COALESCE((SELECT attempts FROM daily_requests WHERE provider='PANDASCORE_DEADLINE' AND age=0),0),
+ COALESCE((SELECT attempts FROM daily_requests WHERE provider='PANDASCORE_REGULAR' AND age=1),0),
+ COALESCE((SELECT attempts FROM daily_requests WHERE provider='PANDASCORE_DEADLINE' AND age=1),0),
  (SELECT count(*) FROM delivered),
  (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM delivered),
  (SELECT count(*) FROM settings_survey_poll WHERE completed_at IS NULL
@@ -138,7 +147,9 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		&settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore,
 		&health.Ready, &health.Held, &health.Retry, &health.Deferred, &health.Confirmed, &health.Uncertain,
 		&published, &late, &health.Votes, &health.MissingVotes, &health.MismatchedVotes, &health.AwardErrors, &health.StuckVotes,
-		&discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests, &delivered, &deliveryP95, &surveyOverdue, &summaryOverdue, &electionOverdue)
+		&discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests,
+		&regularToday, &deadlineToday, &regularYesterday, &deadlineYesterday,
+		&delivered, &deliveryP95, &surveyOverdue, &summaryOverdue, &electionOverdue)
 	if err != nil {
 		s.health.Store(nil)
 		s.up.Set(0)
@@ -161,6 +172,8 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		"early_vote_overdue":           float64(health.StuckVotes),
 		"result_detection_samples_24h": discoverySamples, "result_detection_p95_seconds_24h": discoveryP95,
 		"pandascore_regular_peak_1h": regularRequests, "pandascore_deadline_peak_1h": deadlineRequests,
+		"pandascore_regular_reserved_today": regularToday, "pandascore_deadline_reserved_today": deadlineToday,
+		"pandascore_regular_reserved_yesterday": regularYesterday, "pandascore_deadline_reserved_yesterday": deadlineYesterday,
 		"result_delivery_samples_24h": delivered, "result_delivery_p95_seconds_24h": deliveryP95,
 		"settlement_missing_job": lost, "settlement_manual_review": review,
 		"poll_overdue_close": overdueClose, "finished_event_missing_result": missingScore,

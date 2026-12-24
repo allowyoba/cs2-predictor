@@ -93,6 +93,32 @@ Use `external_http_requests_total` for actual requests. A batch can span several
 `bot_database_state` reports the highest per-token regular and deadline counts over a rolling
 hour under `pandascore_regular_peak_1h` and `pandascore_deadline_peak_1h`. No token labels are exposed.
 
+For daily usage across all tokens, read these gauges on the private metrics listener.
+
+| Reservations | Current UTC day | Previous UTC day |
+| --- | --- | --- |
+| Regular | `pandascore_regular_reserved_today` | `pandascore_regular_reserved_yesterday` |
+| Deadline checks | `pandascore_deadline_reserved_today` | `pandascore_deadline_reserved_yesterday` |
+
+PostgreSQL records each accepted reservation once in the same transaction as the
+rolling limit. A quota refusal or active cooldown adds nothing. An HTTP failure
+after reservation still consumes a slot. Use `external_http_requests_total` for
+HTTP attempts. The daily totals survive restarts and the expiry of hourly records.
+Each day has at most two rows without token or chat identifiers. The existing
+budget cleanup keeps the current and previous UTC months.
+
+The first deployment day and days with an older replica or rollback have partial
+coverage. Missing rows read as zero. Check the release window and sampler health
+before treating zero as a full day without requests. For comparisons across days,
+select the recorded UTC dates from the same table.
+
+```sql
+SELECT day, provider, attempts
+FROM provider_request_budget
+WHERE provider IN ('PANDASCORE_REGULAR', 'PANDASCORE_DEADLINE')
+ORDER BY day DESC, provider;
+```
+
 `result_detection_p95_seconds_24h` measures the gap between the provider's end time and
 the first recorded score for a match with an initial settlement. Each match counts once.
 Missing or future end times are excluded. Check `result_detection_samples_24h` before

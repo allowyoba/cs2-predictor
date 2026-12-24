@@ -4,11 +4,13 @@ package postgres_test
 
 import (
 	"fmt"
-	"github.com/google/uuid"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/domain/chat"
@@ -62,6 +64,90 @@ func TestPandaScoreBudgetIsSharedAndRolling(t *testing.T) {
 	ok, err := second.Reserve(ctx, "another-token", true)
 	if err != nil || ok {
 		t.Fatalf("ignored cooldown from another replica: %v %v", ok, err)
+	}
+	var standard, urgent int
+	err = pool.QueryRow(ctx, `SELECT
+ COALESCE(sum(attempts) FILTER(WHERE provider='PANDASCORE_REGULAR'),0),
+ COALESCE(sum(attempts) FILTER(WHERE provider='PANDASCORE_DEADLINE'),0)
+ FROM provider_request_budget`).Scan(&standard, &urgent)
+	if err != nil || standard != 1 || urgent != 1 {
+		t.Fatalf("daily counts include rejected or expired requests: regular=%d deadline=%d err=%v", standard, urgent, err)
+	}
+}
+
+func TestPandaScoreReservationUsesUTCDay(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	// At least one of these sessions has a different calendar date from UTC.
+	for i, zone := range []string{"Pacific/Kiritimati", "Etc/GMT+12"} {
+		cfg := pool.Config()
+		cfg.ConnConfig.RuntimeParams["timezone"] = zone
+		local, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok, err := pg.NewPandaScoreBudget(local).Reserve(ctx, "zone", i == 1)
+		local.Close()
+		if err != nil || !ok {
+			t.Fatalf("reserve in %s: ok=%v err=%v", zone, ok, err)
+		}
+	}
+	var matches int
+	err := pool.QueryRow(ctx, `SELECT count(*) FROM pandascore_request r
+ JOIN provider_request_budget b ON b.day=(r.requested_at AT TIME ZONE 'UTC')::date
+ AND b.provider=CASE WHEN r.deadline_check THEN 'PANDASCORE_DEADLINE' ELSE 'PANDASCORE_REGULAR' END
+ WHERE b.attempts=1`).Scan(&matches)
+	if err != nil || matches != 2 {
+		t.Fatalf("requests matched to UTC days=%d err=%v", matches, err)
+	}
+}
+
+func TestPandaScoreReservationRollsBackOnAccountingFailure(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	// Force overflow of the daily counter even if the test crosses midnight.
+	if _, err := pool.Exec(ctx, `INSERT INTO provider_request_budget
+ SELECT 'PANDASCORE_REGULAR',(now() AT TIME ZONE 'UTC')::date+i,2147483647 FROM generate_series(0,1) i`); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := pg.NewPandaScoreBudget(pool).Reserve(ctx, "rollback", false); err == nil || ok {
+		t.Fatalf("accepted failed accounting: ok=%v err=%v", ok, err)
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM pandascore_request").Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("rolling requests after failure=%d err=%v", rows, err)
+	}
+	if ok, err := pg.NewPandaScoreBudget(pool).Reserve(ctx, "rollback", true); err != nil || !ok {
+		t.Fatalf("deadline reservation after rollback: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestPandaScoreReservationsSurviveWindowExpiry(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	var workers sync.WaitGroup
+	for i := range 24 {
+		workers.Go(func() {
+			budget := pg.NewPandaScoreBudget(pool)
+			ok, err := budget.Reserve(ctx, fmt.Sprintf("quota-%d", i%4), i%3 == 0)
+			if err != nil || !ok {
+				t.Errorf("reserve: ok=%v err=%v", ok, err)
+			}
+		})
+	}
+	workers.Wait()
+	if _, err := pool.Exec(ctx, "UPDATE pandascore_request SET requested_at=requested_at-interval '2 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := pg.NewPandaScoreBudget(pool).Reserve(ctx, "quota-0", false)
+	if err != nil || !ok {
+		t.Fatalf("reserve after expiry: ok=%v err=%v", ok, err)
+	}
+	var regular, deadline, rows int
+	err = pool.QueryRow(ctx, `SELECT
+ sum(attempts) FILTER(WHERE provider='PANDASCORE_REGULAR'),
+ sum(attempts) FILTER(WHERE provider='PANDASCORE_DEADLINE'),
+ (SELECT count(*) FROM pandascore_request WHERE token_hash='quota-0')
+ FROM provider_request_budget`).Scan(&regular, &deadline, &rows)
+	if err != nil || regular != 17 || deadline != 8 || rows != 1 {
+		t.Fatalf("rolling and daily counts: regular=%d deadline=%d window=%d err=%v", regular, deadline, rows, err)
 	}
 }
 
