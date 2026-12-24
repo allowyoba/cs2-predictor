@@ -432,6 +432,26 @@ with push access to the same GHCR package. Verification needs `cosign` on the Gi
 `deploy.yml` (installed via `sigstore/cosign-installer` in that workflow) and outbound access to Sigstore's public
 transparency log — nothing is installed on the target VM for this.
 
+### Release source verification
+
+Deployment reads the verification script and its table from the default branch. The
+workflow checks the selected tag before it changes the host and compares the running
+service's `/version` with that tag after installation. New versions require the exact
+checked-out commit. Image signing, digest pinning, backups and readiness checks apply
+to every release.
+
+`scripts/release-sources.tsv` lists only releases whose history is being rewritten.
+Each tab-separated row contains a version tag, the replacement commit, and the SHA-256
+digest of the ASCII tag and the original build commit, each followed by a newline.
+For these versions the checkout can match either recorded revision. The running image
+must always report the original build commit and the exact version. CI requires a
+recorded source for the v1.60.0 migration baseline before it builds that image.
+
+Before moving tags, verify the table against both repositories and rehearse the
+upgrade and rollback with the published digests. If another release ships before
+the move, regenerate the affected rows and verify both directions again. If a
+checkout fails verification, stop and compare it with the original release record.
+
 ### Manual deployment
 
 A direct `deploy.yml` run uses a normal inventory and explicit immutable release variables:
