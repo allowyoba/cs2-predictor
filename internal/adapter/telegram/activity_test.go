@@ -102,8 +102,12 @@ func TestReminderKeepsDirectLinkAndOpensPrivateDay(t *testing.T) {
 	if err := h.handleCallback(t.Context(), cb); err != nil || reader.reads != 1 {
 		t.Fatal("membership not rechecked")
 	}
-	h.recordNavigation("group", "not_a_route:private", newValidationError("invalid"))
-	h.recordNavigation("private", "pstats:day:secret", chat.ErrAccessDenied)
+	if testutil.ToFloat64(metrics.Navigation.WithLabelValues("private", "reminder", "ok")) != 1 ||
+		testutil.ToFloat64(metrics.Navigation.WithLabelValues("private", "reminder", "denied")) != 1 {
+		t.Fatal("lost access counted as another successful open")
+	}
+	h.recordNavigation(nil, "group", "not_a_route:private", newValidationError("invalid"))
+	h.recordNavigation(nil, "private", "pstats:day:secret", chat.ErrAccessDenied)
 	metrics.RecordNavigation("private", "anything", "sensitive")
 	for _, labels := range [][]string{{"group", "other", "invalid"}, {"private", "day", "denied"}, {"private", "other", "error"}} {
 		if testutil.ToFloat64(metrics.Navigation.WithLabelValues(labels...)) != 1 {

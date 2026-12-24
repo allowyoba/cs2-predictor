@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -347,6 +348,10 @@ func TestPrivateMessage_SearchReplyDelegatesToManagedChat(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("expected the search-by-reply flow to run against the managed chat and reply in the DM")
+	}
+	keys, _ := json.Marshal(lastKeyboardCall(t, *calls)["reply_markup"])
+	if !strings.Contains(string(keys), chatScope(groupChatID).prefix()+"events:add") {
+		t.Error("event search lost its group context")
 	}
 }
 

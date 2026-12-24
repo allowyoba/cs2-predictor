@@ -25,46 +25,51 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 	if cb.Message.Chat.Type == "private" {
 		return h.handlePrivateCallback(ctx, cb)
 	}
-	settings, err := h.Chats.Find(ctx, common.ChatID{Value: cb.Message.Chat.ID})
-	if err != nil {
-		return err
-	}
-	if settings == nil {
-		return h.answer(ctx, cb.ID)
-	}
-
 	data := ""
 	if cb.Data != nil {
 		data = *cb.Data
+	}
+	scope, data := splitCallbackScope(data)
+	settings, err := h.Chats.Find(ctx, common.ChatID{Value: cb.Message.Chat.ID})
+	if err != nil {
+		h.recordNavigation(nil, "group", data, err)
+		return h.callbackFeedback(ctx, cb.ID, h.userLocale(ctx, common.UserID{Value: cb.From.ID}), err)
+	}
+	if settings == nil || !settings.Active {
+		h.recordNavigation(nil, "group", data, chat.ErrAccessDenied)
+		return h.alert(ctx, cb.ID, h.Texts.Get("callback.group_unavailable", h.userLocale(ctx, common.UserID{Value: cb.From.ID})))
 	}
 
 	// A group menu belongs to whoever opened it: anyone else tapping it gets
 	// a private alert instead, and the menu they were looking at is left
 	// exactly as its owner left it.
-	scope, data := splitCallbackScope(data)
 	actor := common.UserID{Value: cb.From.ID}
-	if scope.userID != nil && *scope.userID != actor {
-		h.recordNavigation("group", data, chat.ErrAccessDenied)
+	if scope.chatID != nil || (scope.userID != nil && *scope.userID != actor) {
+		h.recordNavigation(nil, "group", data, chat.ErrAccessDenied)
 		return h.alert(ctx, cb.ID, h.Texts.Get("menu.not_yours", settings.Locale))
 	}
+	return h.groupCallback(withCallbackScope(ctx, scope), cb, *settings, data)
+}
+
+func (h *UpdateHandler) groupCallback(ctx context.Context, cb *CallbackQuery, settings chat.Settings, data string) error {
 	if cb.Message.EphemeralMessageID != nil || strings.HasPrefix(data, "stats:notif:") || strings.HasPrefix(data, "odds:play:") || strings.HasPrefix(data, "odds:vote:") {
 		ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: cb.Message.Chat.ID, userID: cb.From.ID, callbackID: cb.ID, ephemeralID: cb.Message.EphemeralMessageID, keepOriginal: strings.HasPrefix(data, "stats:notif:")})
 	}
-	ctx = withCallbackScope(ctx, scope)
 	h.touchMenu(ctx, settings.ChatID, cb.Message.MessageID)
 
-	answered, cbErr := h.routeCallback(ctx, cb, *settings, data)
-	h.recordNavigation("group", data, cbErr)
-	finalErr := h.handleCommandError(ctx, *settings, nil, data, cbErr)
-	// A branch that already answered via a toast (h.toast) must not be
-	// answered again — Telegram accepts exactly one answerCallbackQuery per
-	// callback query and rejects a second attempt.
-	if !answered {
-		if answerErr := h.answer(ctx, cb.ID); answerErr != nil && finalErr == nil {
-			loggerFrom(ctx, h.Log).Warn("answerCallbackQuery failed", "error", answerErr)
-		}
+	ctx, observation := common.ObserveNavigation(ctx)
+	answered, cbErr := h.routeCallback(ctx, cb, settings, data)
+	h.recordNavigation(observation, "group", data, cbErr)
+	if answered {
+		return cbErr
 	}
-	return finalErr
+	if cbErr != nil {
+		return h.callbackFeedback(ctx, cb.ID, settings.Locale, cbErr)
+	}
+	if err := h.answer(ctx, cb.ID); err != nil {
+		loggerFrom(ctx, h.Log).Warn("answerCallbackQuery failed", "error", err)
+	}
+	return nil
 }
 
 // routeCallback dispatches button data and reports whether the handler already answered
@@ -80,6 +85,9 @@ func (h *UpdateHandler) routeCallback(ctx context.Context, cb *CallbackQuery, se
 	if data == "noop" {
 		return false, nil
 	}
+	if strings.HasPrefix(data, "bulk:") && (cb.Message == nil || cb.Message.Chat.Type != "private" || cb.Message.Chat.ID != cb.From.ID) {
+		return false, chat.ErrAccessDenied
+	}
 	actor := common.UserID{Value: cb.From.ID}
 	for _, route := range callbackRoutes {
 		if !route.match(data) {
@@ -92,7 +100,7 @@ func (h *UpdateHandler) routeCallback(ctx context.Context, cb *CallbackQuery, se
 		}
 		return route.handle(h, ctx, cb, target, settings, data)
 	}
-	return true, h.toast(ctx, cb.ID, h.Texts.Get("callback.expired", settings.Locale))
+	return true, h.expiredButton(ctx, cb.ID, settings.Locale)
 }
 
 func (h *UpdateHandler) personalScoring() (scoring.PersonalRepository, error) {
@@ -121,6 +129,10 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	scope, data := splitCallbackScope(data)
 	ctx = withCallbackScope(ctx, scope)
 	h.markDMReachable(ctx, userID)
+	var observation *common.Navigation
+	if p := surfaceFrom(ctx); p == nil || p.menu == nil {
+		ctx, observation = common.ObserveNavigation(ctx)
+	}
 
 	var err error
 	var answered bool
@@ -142,7 +154,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	case strings.HasPrefix(data, "pstats:day:"):
 		err = h.playerCallback(ctx, target, userID, locale, data)
 	case data == "pstats:menu":
-		err = h.privateStatsMenu(ctx, target, userID, locale)
+		err = h.privateStatsMenu(withCallbackScope(ctx, callbackScope{}), target, userID, locale)
 	case data == "pstats:settings":
 		err = h.privateSettingsMenu(ctx, target, userID, locale)
 	case data == "hub:root":
@@ -419,6 +431,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		}
 		if confirmErr := h.confirmTeamMatch(ctx, userID, reqID, index); confirmErr != nil {
 			if errors.Is(confirmErr, errTeamMatchAlreadyResolved) {
+				common.InvalidateNavigation(ctx)
 				err = h.alert(ctx, cb.ID, h.Texts.Get("teammatch.ask_expired", locale))
 				answered = true
 				break
@@ -435,6 +448,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		}
 		if rejectErr := h.rejectTeamMatch(ctx, userID, reqID); rejectErr != nil {
 			if errors.Is(rejectErr, errTeamMatchAlreadyResolved) {
+				common.InvalidateNavigation(ctx)
 				err = h.alert(ctx, cb.ID, h.Texts.Get("teammatch.ask_expired", locale))
 				answered = true
 				break
@@ -447,7 +461,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.managedChatsMenu(ctx, target, userID, locale, "pstats:menu")
 	case strings.HasPrefix(data, "manage:open:"):
 		id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "manage:open:"), 36, 64)
-		if parseErr != nil {
+		if parseErr != nil || id >= 0 {
 			err = newValidationError("invalid managed chat id")
 		} else {
 			err = h.openManagedChat(ctx, target, userID, locale, common.ChatID{Value: id})
@@ -466,20 +480,26 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.respond(ctx, target, h.Texts.Get("invite.declined", locale), nil)
 	default:
 		delegated, delegatedAnswered, delegateErr := h.tryDelegateToManagedChat(ctx, cb, userID, data)
-		if delegated {
+		switch {
+		case !delegatedAnswered && scope.chatID != nil && errors.Is(delegateErr, chat.ErrAccessDenied):
+			common.DenyNavigation(ctx)
+			err = h.personalMenuNotice(ctx, target, locale, h.Texts.Get("error.forbidden", locale))
+		case delegated || delegateErr != nil:
 			answered, err = delegatedAnswered, delegateErr
-		} else {
+		case scope.chatID != nil:
+			err = h.unavailableGroup(ctx, target, locale)
+		default:
+			common.InvalidateNavigation(ctx)
 			err = h.privateStatsMenu(ctx, target, userID, locale)
 		}
 	}
 
-	h.recordNavigation("private", data, err)
-	// Routed through handleCommandError just like the group callback path
-	// above: a known error type (chat.ErrAccessDenied, a validationError)
-	// gets its usual friendly reply, and — same fallback added there now —
-	// anything else at least tells the user something went wrong instead
-	// of leaving a tapped button with no visible response at all.
-	finalErr := h.handleCommandError(ctx, chat.Settings{ChatID: common.ChatID{Value: cb.Message.Chat.ID}, Locale: locale}, nil, data, err)
+	if observation != nil {
+		h.recordNavigation(observation, "private", data, err)
+	} else {
+		markMenuFailure(ctx, err)
+	}
+	finalErr := h.handleCommandError(ctx, chat.Settings{ChatID: common.ChatID{Value: cb.Message.Chat.ID}, Locale: locale}, nil, err)
 	if answered {
 		return finalErr
 	}
@@ -510,8 +530,7 @@ func (h *UpdateHandler) tryDelegateToManagedChat(ctx context.Context, cb *Callba
 // what makes several chats' panels usable side by side, and it's why an
 // older panel scrolled back to still acts on its own chat.
 //
-// Using the stamp also re-points the session at that chat, so DM text
-// commands (/events, /timezone) follow whichever panel was touched last.
+// Only successful management checks may move the DM session (recordManaged).
 func (h *UpdateHandler) targetManagedChat(ctx context.Context, userID common.UserID) (chat.Settings, bool, error) {
 	scope := callbackScopeFrom(ctx)
 	if scope.chatID == nil {
@@ -524,12 +543,6 @@ func (h *UpdateHandler) targetManagedChat(ctx context.Context, userID common.Use
 	settings, err := h.readableGroup(ctx, *scope.chatID, userID)
 	if err != nil || settings == nil {
 		return chat.Settings{}, false, err
-	}
-	if p != nil && p.menu != nil {
-		return *settings, true, nil
-	}
-	if err := h.Chats.SetDMSession(ctx, userID, *scope.chatID); err != nil {
-		loggerFrom(ctx, h.Log).Warn("dm session refresh failed", "userId", userID.Value, "chatId", scope.chatID.Value, "error", err)
 	}
 	return *settings, true, nil
 }
@@ -550,15 +563,7 @@ func (h *UpdateHandler) currentManagedChat(ctx context.Context, userID common.Us
 	if err != nil {
 		return chat.Settings{}, false, err
 	}
-	if chatID != nil {
-		if err := h.requireManager(ctx, *chatID, userID); err != nil {
-			return chat.Settings{}, false, err
-		}
-	}
-	if err != nil {
-		return chat.Settings{}, false, err
-	}
-	if chatID == nil {
+	if chatID == nil || chatID.Value >= 0 {
 		return chat.Settings{}, false, nil
 	}
 	settings, err := h.Chats.Find(ctx, *chatID)
@@ -567,6 +572,9 @@ func (h *UpdateHandler) currentManagedChat(ctx context.Context, userID common.Us
 	}
 	if settings == nil || !settings.Active {
 		return chat.Settings{}, false, nil
+	}
+	if err := h.requireManager(ctx, *chatID, userID); err != nil {
+		return chat.Settings{}, false, err
 	}
 	return *settings, true, nil
 }

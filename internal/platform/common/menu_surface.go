@@ -3,7 +3,10 @@ package common
 import (
 	"context"
 	"encoding/json"
+	"errors"
 )
+
+var ErrInvalidMenuAction = errors.New("invalid menu action")
 
 // MenuSurface shares the bot's actions and permission checks with the Mini App.
 type MenuSurface interface {

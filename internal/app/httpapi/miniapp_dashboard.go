@@ -295,7 +295,7 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 		} else {
 			// The filter bar losing its chat list isn't worth failing the
 			// whole screen over; the rest of the dashboard is intact.
-			deps.Log.Error("chat list unavailable", "error", err)
+			deps.Log.Error("chat list unavailable", miniAppErrorType(err))
 		}
 		if active != nil {
 			attachGameLogos(r.Context(), deps, body.Games)
@@ -465,7 +465,7 @@ func teamBias(ctx context.Context, deps MiniAppDeps, userID common.UserID, selec
 	}
 	if err != nil {
 		if deps.Log != nil {
-			deps.Log.Warn("team bias unavailable", "error", err)
+			deps.Log.Warn("team bias unavailable", miniAppErrorType(err))
 		}
 		return nil
 	}
@@ -620,10 +620,14 @@ func writeJSONBody(w http.ResponseWriter, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// miniAppError logs the cause and tells the client nothing about it.
+// Upstream errors can include the request, personal data or a full URL.
+func miniAppErrorType(err error) slog.Attr {
+	return slog.String("error_type", fmt.Sprintf("%T", err))
+}
+
 func miniAppError(w http.ResponseWriter, log *slog.Logger, message string, err error) {
 	if log != nil {
-		log.Error("mini app request failed", "reason", message, "error", err)
+		log.Error("mini app request failed", "reason", message, miniAppErrorType(err))
 	}
 	http.Error(w, message, http.StatusInternalServerError)
 }

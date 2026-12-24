@@ -90,7 +90,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 		}); ok {
 			quality, err := reader.AIQuality(r.Context(), user.ID, selected.period(period))
 			if err != nil {
-				deps.Log.Warn("AI quality unavailable", "error", err)
+				deps.Log.Warn("AI quality unavailable", miniAppErrorType(err))
 			} else {
 				body.AIQuality = quality
 			}
@@ -120,7 +120,7 @@ func resultsHandler(deps MiniAppDeps) http.Handler {
 		if err == nil {
 			body.AvailableMonths, body.AvailableYears = availablePeriods(months, user.Locale)
 		} else {
-			deps.Log.Error("available months unavailable", "error", err)
+			deps.Log.Error("available months unavailable", miniAppErrorType(err))
 		}
 		writeJSON(w, body)
 	})
@@ -177,7 +177,7 @@ func resultsChatBreakdown(ctx context.Context, deps MiniAppDeps, userID common.U
 	chats, err := deps.Stats.UserChatStats(ctx, userID)
 	if err != nil {
 		if deps.Log != nil {
-			deps.Log.Warn("chat breakdown unavailable", "error", err)
+			deps.Log.Warn("chat breakdown unavailable", miniAppErrorType(err))
 		}
 		return nil
 	}
@@ -208,7 +208,7 @@ func groupedResultsChats(ctx context.Context, deps MiniAppDeps, reader periodCha
 	chats, err := reader.UserChatStatsForPeriod(ctx, userID, period)
 	if err != nil {
 		if deps.Log != nil {
-			deps.Log.Warn("chat breakdown unavailable", "error", err)
+			deps.Log.Warn("chat breakdown unavailable", miniAppErrorType(err))
 		}
 		return nil
 	}

@@ -3,24 +3,30 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"cs2predictor/internal/domain/chat"
-
 	"cs2predictor/internal/platform/common"
 )
 
 // startLanding adds the administration entry for users with management access.
 func (h *UpdateHandler) startLanding(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	managesAnyChat, err := h.Chats.HasManagedChat(ctx, userID)
-	if err != nil {
-		return err
-	}
-	isOperator := h.isTeamMatchOperator(ctx, userID)
-
-	if !managesAnyChat && !isOperator {
+	ctx = h.Authorization.WithMenuMembership(ctx, userID)
+	if !h.hasHubAccess(ctx, userID) {
 		return h.renderPrivateStatsMenu(ctx, target, userID, locale, false)
 	}
 	return h.modeHub(ctx, target, userID, locale)
+}
+
+// Group checks are optional on the personal landing. Keep the cabinet usable during an outage.
+func (h *UpdateHandler) hasHubAccess(ctx context.Context, user common.UserID) bool {
+	if h.isTeamMatchOperator(ctx, user) {
+		return true
+	}
+	limited, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+	defer cancel()
+	groups, err := h.managedGroups(limited, user)
+	return err == nil && len(groups) != 0
 }
 
 func (h *UpdateHandler) modeHub(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
@@ -34,12 +40,12 @@ func (h *UpdateHandler) modeHub(ctx context.Context, target replyTarget, userID 
 
 func (h *UpdateHandler) adminHub(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	ctx = withCallbackScope(ctx, callbackScope{})
-	managesAnyChat, err := h.Chats.HasManagedChat(ctx, userID)
+	groups, err := h.managedGroups(ctx, userID)
 	if err != nil {
 		return err
 	}
 	var rows [][]InlineButton
-	if managesAnyChat {
+	if len(groups) > 0 {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.manage", locale), "hub:admin:groups")})
 	}
 	if h.isTeamMatchOperator(ctx, userID) {

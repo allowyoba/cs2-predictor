@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -139,18 +140,11 @@ func operatorLabel(id common.UserID, profiles map[common.UserID]chat.UserProfile
 	return fmt.Sprintf("✖ %d", id.Value)
 }
 
-// teamMatchAdminAddMenu starts the "appoint from a real participant" flow:
-// pick one of the actor's own managed chats first (the same picker
-// managedChatsMenu uses), then that chat's recent voters. Reusing
-// ManagedChats/ChatParticipants here — rather than exposing every chat in
-// the database — keeps this to the same visibility boundary every other
-// admin surface already respects: an operator only browses chats they
-// themselves have passed a manager check in.
 func (h *UpdateHandler) teamMatchAdminAddMenu(ctx context.Context, target replyTarget, actor common.UserID, locale common.LocaleCode) error {
 	if !h.isRootTeamMatchOperator(actor) {
 		return h.refuse(ctx, target, locale, "hub:system")
 	}
-	chats, err := h.Chats.ManagedChats(ctx, actor)
+	chats, err := h.managedGroups(ctx, actor)
 	if err != nil {
 		return err
 	}
@@ -178,6 +172,13 @@ const teamMatchParticipantWindow = 90 * 24 * time.Hour
 func (h *UpdateHandler) teamMatchAdminPickUserMenu(ctx context.Context, target replyTarget, actor common.UserID, locale common.LocaleCode, chatID common.ChatID) error {
 	if !h.isRootTeamMatchOperator(actor) {
 		return h.refuse(ctx, target, locale, "hub:system")
+	}
+	groups, err := h.managedGroups(ctx, actor)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(groups, func(group chat.ManagedChatSummary) bool { return group.ChatID == chatID }) {
+		return h.refuse(ctx, target, locale, "tmatch_admin:add")
 	}
 	participants, err := h.Predictions.ChatParticipants(ctx, chatID, h.Clock.Now().Add(-teamMatchParticipantWindow))
 	if err != nil {
@@ -424,6 +425,7 @@ func (h *UpdateHandler) answerTeamMatchAsk(ctx context.Context, target replyTarg
 		return err
 	}
 	if req == nil || len(candidates) == 0 || req.Status != enrichment.TeamMatchPending {
+		common.InvalidateNavigation(ctx)
 		return h.respond(ctx, target, h.Texts.Get("teammatch.ask_expired", locale), nil)
 	}
 	if err := h.TeamMatches.RecordResponse(ctx, reqID, userID, candidates[0].TeamID, answer); err != nil {

@@ -400,9 +400,10 @@
         <div id="menuSurface" class="section-block"></div>
       </section>
       <section class="screen" data-screen="admin" aria-labelledby="admin-title">
-        <h1 id="admin-title" data-i18n="ui.admin_title">Администрирование</h1>
-        <button class="wide-link" id="adminSettingsOpen" data-go="admin-settings" data-i18n="ui.chat_settings" hidden>Настройки группы</button>
-        <button class="text-action" id="adminHome" data-i18n="ui.admin_home">К разделам админки</button>
+        <h1 id="admin-title" data-i18n="ui.admin_title">Управление</h1>
+        <button class="wide-link" id="adminSettingsOpen" data-go="admin-settings" data-i18n="ui.chat_settings" hidden>Настройки чата</button>
+        <div id="adminSettingsStatus" role="status"></div>
+        <button class="text-action" id="adminHome" data-i18n="ui.admin_home">Все разделы</button>
         <p id="adminStatus" class="inline-status" role="status" aria-live="polite" hidden></p>
         <div id="adminSurface" class="section-block"></div>
       </section>
@@ -427,7 +428,7 @@
       </section>
 
       <section class="screen" data-screen="admin-settings" aria-labelledby="admin-settings-title">
-        <h1 id="admin-settings-title" data-i18n="ui.chat_settings">Настройки группы</h1>
+        <h1 id="admin-settings-title" data-i18n="ui.chat_settings">Настройки чата</h1>
         <div class="poll-media-setting section-block" id="adminChatPicker" hidden>
           <label for="adminChat" data-i18n="ui.admin_choose_group">Группа</label>
           <select id="adminChat"></select>
@@ -459,7 +460,8 @@
         <button class="wide-link" data-go="analytics" data-i18n="ui.breakdown_by_games_and_teams">Разбор по играм и командам <span>→</span></button>
         <button class="wide-link" data-go="help" data-i18n="ui.help">Справка <span>→</span></button>
         <button class="wide-link" data-go="menu" data-i18n="ui.menu_open">Меню бота</button>
-        <button class="wide-link" id="adminOpen" data-go="admin" data-i18n="ui.admin_title" hidden>Администрирование</button>
+        <button class="wide-link" id="adminOpen" data-go="admin" data-i18n="ui.admin_title" hidden>Управление</button>
+        <div id="adminEntryStatus" role="status"></div>
         <button class="wide-link" data-go="settings" data-i18n="ui.settings_3">Настройки <span>→</span></button>
         <section class="section-block"><div class="eyebrow" data-i18n="ui.sources">ИСТОЧНИКИ</div><article class="style-card"><div class="style-orb">i</div><div><h2 data-i18n="ui.where_the_figures_come_from">Откуда цифры</h2><p data-i18n="ui.all_metrics_come_from_your_settled_predictions_in_chats_using_the_bot_no">Все показатели считаются из ваших завершённых прогнозов в чатах, где работает бот. Ничего не моделируется и не достраивается: если данных не хватает, показатель не выводится.</p></div></article></section>
         <details class="section-block">

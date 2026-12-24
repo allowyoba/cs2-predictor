@@ -118,6 +118,9 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 		return err
 	}
 	if view == nil {
+		if id.Value != 0 && !cycle {
+			common.DenyNavigation(ctx)
+		}
 		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "pstats:menu")}}})
 	}
 	text, rows := h.playerContent(view, locale, true)

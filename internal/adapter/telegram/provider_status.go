@@ -26,6 +26,7 @@ func (h *UpdateHandler) providerStatusView(ctx context.Context, target replyTarg
 		{h.backButton(locale, "hub:system")},
 	}}
 	if !h.isRootTeamMatchOperator(userID) {
+		common.DenyNavigation(ctx)
 		return h.respond(ctx, target, h.Texts.Get("error.forbidden", locale), back)
 	}
 

@@ -45,12 +45,12 @@ func (h *UpdateHandler) seasonGroup(ctx context.Context, user common.UserID, arg
 		return c, 0, err
 	}
 	if len(args) != 4 {
-		return nil, 0, nil
+		return nil, 0, newValidationError("invalid season route")
 	}
 	id, err := strconv.ParseInt(args[2], 36, 64)
 	page, parseErr := strconv.Atoi(args[3])
 	if err != nil || parseErr != nil || id >= 0 || page < 0 || page > 5200 {
-		return nil, 0, nil
+		return nil, 0, newValidationError("invalid season page")
 	}
 	c, err := h.readableGroup(ctx, common.ChatID{Value: id}, user)
 	return c, page, err
@@ -74,11 +74,22 @@ func (h *UpdateHandler) seasonScreen(ctx context.Context, target replyTarget, us
 	}
 	group, offset, err := h.seasonGroup(ctx, user, args)
 	if err != nil {
+		if navigationResult(nil, err) == "invalid" {
+			common.InvalidateNavigation(ctx)
+			return h.personalMenuNotice(ctx, target, locale, h.Texts.Get("callback.expired", locale))
+		}
 		return err
 	}
 	if group == nil {
+		if len(args) == 4 {
+			return h.unavailableGroup(ctx, target, locale)
+		}
 		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "pstats:menu")}}})
 	}
+	return h.showSeason(ctx, target, user, locale, group, args, offset)
+}
+
+func (h *UpdateHandler) showSeason(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, group *chat.Settings, args []string, offset int) error {
 	if args[1] == "records" || args[1] == "share" {
 		return h.recordsScreen(ctx, target, user, locale, group, args)
 	}

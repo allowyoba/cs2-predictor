@@ -78,7 +78,7 @@ func (r *InvitationRepository) UseInvitation(ctx context.Context, token string, 
 	}
 	tag, err := executor(ctx, r.pool).Exec(ctx,
 		`UPDATE moderator_invitation SET used_at = $2, used_by = $3
-		  WHERE token = $1 AND used_at IS NULL AND revoked_at IS NULL`,
+		  WHERE token = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2`,
 		token, usedAt, usedBy.Value)
 	if err != nil {
 		return false, err
@@ -86,9 +86,13 @@ func (r *InvitationRepository) UseInvitation(ctx context.Context, token string, 
 	return tag.RowsAffected() == 1, nil
 }
 
-func (r *InvitationRepository) RevokeInvitation(ctx context.Context, token string) error {
-	_, err := executor(ctx, r.pool).Exec(ctx,
-		`UPDATE moderator_invitation SET revoked_at = now() WHERE token = $1 AND used_at IS NULL AND revoked_at IS NULL`,
-		token)
-	return err
+func (r *InvitationRepository) RevokeInvitation(ctx context.Context, group common.ChatID, token string) (bool, error) {
+	tag, err := executor(ctx, r.pool).Exec(ctx,
+		`UPDATE moderator_invitation SET revoked_at=now()
+         WHERE token=$1 AND chat_id=$2 AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now()`,
+		token, group.Value)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }

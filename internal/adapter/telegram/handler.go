@@ -311,8 +311,13 @@ func (h *UpdateHandler) markDMReachable(ctx context.Context, userID common.UserI
 }
 
 func (h *UpdateHandler) recordManaged(ctx context.Context, chatID common.ChatID, userID common.UserID) {
+	if scope := callbackScopeFrom(ctx); scope.chatID != nil && *scope.chatID == chatID && surfaceFrom(ctx) == nil {
+		if err := h.Chats.SetDMSession(ctx, userID, chatID); err != nil {
+			loggerFrom(ctx, h.Log).Warn("dm session refresh failed")
+		}
+	}
 	if err := h.Chats.RecordManaged(ctx, chatID, userID); err != nil {
-		loggerFrom(ctx, h.Log).Warn("managed-chat index record failed", "chatId", chatID.Value, "userId", userID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("managed-chat index record failed")
 	}
 }
 
@@ -612,7 +617,7 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 			cmdErr = h.helpView(ctx, sendTarget(chatID, msg.MessageThreadID), settings.Locale, "menu:main", false)
 		}
 	}
-	return h.handleCommandError(ctx, settings, msg.MessageThreadID, text, cmdErr)
+	return h.handleCommandError(ctx, settings, msg.MessageThreadID, cmdErr)
 }
 
 // isSuggestion reports whether this message answers the Ideas prompt,
@@ -632,15 +637,7 @@ const adminDeepLinkPrefix = "admin_"
 // link payload (t.me/<bot>?start=admin_<id>) — Telegram delivers the
 // payload as the text following "/start ", space-separated.
 func parseAdminDeepLink(text string) (common.ChatID, bool) {
-	payload := strings.TrimSpace(strings.TrimPrefix(text, "/start "))
-	if !strings.HasPrefix(payload, adminDeepLinkPrefix) {
-		return common.ChatID{}, false
-	}
-	id, err := strconv.ParseInt(strings.TrimPrefix(payload, adminDeepLinkPrefix), 36, 64)
-	if err != nil {
-		return common.ChatID{}, false
-	}
-	return common.ChatID{Value: id}, true
+	return parseGroupLink(text, adminDeepLinkPrefix)
 }
 
 // statsDeepLinkPrefix opens a group-scoped, read-only statistics panel in DM.
@@ -671,7 +668,7 @@ func (h *UpdateHandler) readableGroup(ctx context.Context, chatID common.ChatID,
 		return nil, err
 	}
 	if err = guardGroupMember(h, ctx, chatID, userID); err != nil {
-		if errors.Is(err, chat.ErrAccessDenied) {
+		if chat.IsAccessDenied(err) {
 			return nil, nil
 		}
 		return nil, err
@@ -685,7 +682,7 @@ func (h *UpdateHandler) openGroupStatsInDM(ctx context.Context, target replyTarg
 		return err
 	}
 	if settings == nil {
-		return h.privateStatsMenu(ctx, target, userID, locale)
+		return h.unavailableGroup(ctx, target, locale)
 	}
 	settings.Locale = locale
 	return h.statsMenu(withCallbackScope(ctx, chatScope(chatID)), target, *settings)
@@ -712,7 +709,7 @@ func parsePersonalStatsDeepLink(text string) (common.ChatID, common.EventID, boo
 		return common.ChatID{}, common.EventID{}, false
 	}
 	chatIDVal, err := strconv.ParseInt(chatPart, 36, 64)
-	if err != nil {
+	if err != nil || chatIDVal >= 0 {
 		return common.ChatID{}, common.EventID{}, false
 	}
 	eventUUID, err := uuid.Parse(eventPart)
@@ -722,17 +719,14 @@ func parsePersonalStatsDeepLink(text string) (common.ChatID, common.EventID, boo
 	return common.ChatID{Value: chatIDVal}, common.EventID{Value: eventUUID}, true
 }
 
-// openPersonalEventStats renders the DM side of the "🙋 My stats" hand-off
-// — the chat named in the deep link may no longer be known (e.g. the bot
-// was removed from it since); that's not an error, it just falls back to
-// the personal dashboard rather than showing a broken screen.
+// Group access can change between publication and opening the private link.
 func (h *UpdateHandler) openPersonalEventStats(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, chatID common.ChatID, eventID common.EventID) error {
 	settings, err := h.readableGroup(ctx, chatID, userID)
 	if err != nil {
 		return err
 	}
 	if settings == nil {
-		return h.privateStatsMenu(ctx, target, userID, locale)
+		return h.unavailableGroup(ctx, target, locale)
 	}
 	settings.Locale = locale
 	return h.personalStats(ctx, target, *settings, User{ID: userID.Value}, eventID)
@@ -740,9 +734,9 @@ func (h *UpdateHandler) openPersonalEventStats(ctx context.Context, target reply
 
 // handleCommandError maps a command's returned error to a user-facing
 // reply: chat.ErrAccessDenied -> error.forbidden, a validationError ->
-// error.generic (with a warning log including the command prefix);
+// error.generic without logging the command or callback payload;
 // anything else propagates unchanged.
-func (h *UpdateHandler) handleCommandError(ctx context.Context, settings chat.Settings, topicID *int64, text string, err error) error {
+func (h *UpdateHandler) handleCommandError(ctx context.Context, settings chat.Settings, topicID *int64, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -751,7 +745,7 @@ func (h *UpdateHandler) handleCommandError(ctx context.Context, settings chat.Se
 	}
 	var ve *validationError
 	if errors.As(err, &ve) {
-		loggerFrom(ctx, h.Log).Warn("command failed", "chatId", settings.ChatID.Value, "command", strings.SplitN(text, " ", 2)[0])
+		loggerFrom(ctx, h.Log).Warn("command validation failed")
 		return h.sendText(ctx, settings.ChatID, h.Texts.Get("error.generic", settings.Locale), topicID)
 	}
 	// Anything else (a DB outage, a Telegram API failure, ...) is genuinely
@@ -760,7 +754,7 @@ func (h *UpdateHandler) handleCommandError(ctx context.Context, settings chat.Se
 	// look like it silently did nothing in the meantime. Best-effort: if
 	// even this reply fails, the original err still propagates unchanged.
 	if sendErr := h.sendText(ctx, settings.ChatID, h.Texts.Get("error.generic", settings.Locale), topicID); sendErr != nil {
-		loggerFrom(ctx, h.Log).Warn("failed to notify user of an unexpected error", "chatId", settings.ChatID.Value, "error", sendErr)
+		loggerFrom(ctx, h.Log).Warn("failed to notify user of an unexpected error")
 	}
 	return err
 }
@@ -806,6 +800,9 @@ func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings
 		return err
 	}
 	replyChatID := common.ChatID{Value: msg.Chat.ID}
+	if replyChatID != settings.ChatID {
+		ctx = withCallbackScope(ctx, chatScope(settings.ChatID))
+	}
 	if query != "" && len([]rune(query)) < 2 {
 		return h.sendText(ctx, replyChatID, h.Texts.Get("events.search_hint", settings.Locale), msg.MessageThreadID)
 	}

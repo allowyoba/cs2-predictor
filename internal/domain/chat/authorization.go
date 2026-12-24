@@ -22,8 +22,7 @@ const (
 	RoleKicked        MemberRole = "KICKED"
 )
 
-// MembershipGateway fetches a user's live Telegram role for a chat — never
-// cached, so every authorization check hits the Bot API.
+// MembershipGateway fetches a user's live Telegram role for a chat.
 type MembershipGateway interface {
 	Role(ctx context.Context, chatID common.ChatID, userID common.UserID) (MemberRole, error)
 }
@@ -57,6 +56,9 @@ func (s *AuthorizationService) CanManage(ctx context.Context, chatID common.Chat
 	role, err := s.telegram.Role(ctx, chatID, userID)
 	if err != nil {
 		return false, err
+	}
+	if view := s.menuMembership(ctx, userID); view != nil {
+		view.members.Store(chatID, role.isMember())
 	}
 	if role == RoleOwner || role == RoleAdministrator {
 		return true, nil
@@ -208,9 +210,11 @@ func (s *AuthorizationService) RequirePermission(ctx context.Context, chatID com
 // invitation flow runs before granting access, independent of whether the
 // user is already trusted with anything.
 func (s *AuthorizationService) IsMember(ctx context.Context, chatID common.ChatID, userID common.UserID) (bool, error) {
-	role, err := s.telegram.Role(ctx, chatID, userID)
-	if err != nil {
-		return false, err
+	if view := s.menuMembership(ctx, userID); view != nil {
+		if member, checked := view.members.Load(chatID); checked {
+			return member.(bool), nil
+		}
 	}
-	return role != "" && role != RoleLeft && role != RoleKicked, nil
+	role, err := s.telegram.Role(ctx, chatID, userID)
+	return err == nil && role.isMember(), err
 }
