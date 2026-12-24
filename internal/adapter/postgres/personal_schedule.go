@@ -11,6 +11,72 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+// A postponed match can outlive the tournament's estimated end date.
+const scheduleEvent = `e.status IN ('UPCOMING','RUNNING')`
+
+// Both calendars follow the current roster, even before a poll is published.
+const scheduleSubscriptions = `
+ followed_teams AS (
+    SELECT team_id FROM target_subscription WHERE chat_id=$1 AND active AND team_id IS NOT NULL
+    UNION
+    SELECT tr.team_id FROM target_subscription ts
+    JOIN team_roster tr ON tr.player_id=ts.player_id WHERE ts.chat_id=$1 AND ts.active
+ ), visible_matches AS (
+    SELECT u.id FROM event_subscription es JOIN upcoming u ON u.event_id=es.event_id
+    WHERE es.chat_id=$1 AND es.active
+    UNION
+    SELECT u.id FROM followed_teams ft JOIN match_team mt ON mt.team_id=ft.team_id
+    JOIN upcoming u ON u.id=mt.match_id
+ )`
+
+// A subscription in another enabled game still means the group has finished setup.
+func (r *CompetitionRepository) HasChatSubscriptions(ctx context.Context, id common.ChatID) (bool, error) {
+	var followed bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+        SELECT EXISTS (SELECT 1 FROM telegram_chat WHERE id=$1 AND active) AND (
+          EXISTS (
+            SELECT 1 FROM event_subscription es
+            JOIN tournament_event e ON e.id=es.event_id
+            JOIN chat_enabled_game g ON g.chat_id=es.chat_id AND g.game_id=e.game_id
+            WHERE es.chat_id=$1 AND es.active AND `+subscribableEvent+`
+          ) OR EXISTS (
+            SELECT 1 FROM target_subscription ts
+            LEFT JOIN team t ON t.id=ts.team_id
+            LEFT JOIN player p ON p.id=ts.player_id
+            JOIN chat_enabled_game g ON g.chat_id=ts.chat_id AND g.game_id=COALESCE(t.game_id,p.game_id)
+            WHERE ts.chat_id=$1 AND ts.active
+          )
+        )`, id.Value).Scan(&followed)
+	return followed, err
+}
+
+// The Telegram menu also shows matches in progress and their broadcast links.
+func (r *CompetitionRepository) FindChatMatches(ctx context.Context, chatID common.ChatID, game competition.GameCode, now time.Time, limit int) ([]competition.Match, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	return r.findMatches(ctx, `
+        JOIN (
+            WITH upcoming AS NOT MATERIALIZED (
+                SELECT id, event_id FROM esport_match
+                WHERE scheduled_at IS NOT NULL AND (
+                    status='RUNNING' OR
+                    (status='NOT_STARTED' AND (scheduled_at>=$3 OR actual_started_at<=$3)) OR
+                    (status='POSTPONED' AND scheduled_at>$3 AND actual_started_at IS NULL)
+                )
+            ),`+scheduleSubscriptions+`
+            SELECT id FROM visible_matches
+        ) v ON v.id=m.id
+        JOIN tournament_event e ON e.id=m.event_id
+        JOIN game g ON g.id=e.game_id
+        JOIN chat_enabled_game ceg ON ceg.game_id=g.id AND ceg.chat_id=$1
+        JOIN telegram_chat c ON c.id=ceg.chat_id AND c.active
+        WHERE ($2::text='' OR g.code=$2) AND `+scheduleEvent+`
+          AND (mt1.team_id IS NOT NULL OR mt2.team_id IS NOT NULL)
+        ORDER BY CASE WHEN m.actual_started_at<=$3 THEN m.actual_started_at ELSE m.scheduled_at END, m.id
+        LIMIT $4`, chatID.Value, string(game), now, limit)
+}
+
 func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID common.ChatID, game competition.GameCode, from time.Time, limit int, includePollLinks bool) ([]scoring.ScheduledPrediction, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		WITH upcoming AS NOT MATERIALIZED (
@@ -19,29 +85,18 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 			       OR status='POSTPONED' AND scheduled_at > $3)
 			  AND (actual_started_at IS NULL OR actual_started_at > $3)
 			  AND scheduled_at < $3::timestamptz + interval '30 days'
-		), followed_teams AS (
-			SELECT team_id FROM target_subscription WHERE chat_id=$1 AND active AND team_id IS NOT NULL
-			UNION
-			SELECT tr.team_id FROM target_subscription ts
-			JOIN team_roster tr ON tr.player_id=ts.player_id
-			WHERE ts.chat_id=$1 AND ts.active
-		), visible_matches AS (
-			SELECT u.id FROM event_subscription es JOIN upcoming u ON u.event_id=es.event_id
-			WHERE es.chat_id=$1 AND es.active
-			UNION
-			SELECT u.id FROM followed_teams ft JOIN match_team mt ON mt.team_id=ft.team_id
-			JOIN upcoming u ON u.id=mt.match_id
-		), favorite_matches AS (
+		),`+scheduleSubscriptions+`, favorite_matches AS (
    SELECT u.id FROM favorite_team f JOIN match_team mt ON mt.team_id=f.team_id
    JOIN upcoming u ON u.id=mt.match_id WHERE $1>0 AND f.user_id=$1
   ), scheduled AS (
-			SELECT m.id, g.code, e.name, m.scheduled_at, m.status, m.version, e.status AS event_status
+			SELECT m.id, g.code, e.name, m.scheduled_at, m.status, m.version
 			FROM (SELECT id FROM visible_matches UNION SELECT id FROM favorite_matches) v JOIN esport_match m ON m.id=v.id
 			JOIN tournament_event e ON e.id=m.event_id
 			JOIN game g ON g.id=e.game_id
 			LEFT JOIN telegram_chat c ON c.id=$1 AND c.active
 			LEFT JOIN chat_enabled_game ceg ON ceg.chat_id=c.id AND ceg.game_id=e.game_id
-			WHERE ($2::text='' OR g.code=$2) AND (ceg.chat_id IS NOT NULL OR v.id IN (SELECT id FROM favorite_matches))
+			WHERE ($2::text='' OR g.code=$2) AND `+scheduleEvent+`
+			  AND (ceg.chat_id IS NOT NULL OR v.id IN (SELECT id FROM favorite_matches))
 			ORDER BY m.scheduled_at, m.id LIMIT $4
 		)
 		SELECT m.id, m.code, m.name, `+pollTeamNames+`,
@@ -54,7 +109,7 @@ func (r *ScoringRepository) SubscriptionSchedule(ctx context.Context, chatID com
 		LEFT JOIN LATERAL (
 		    SELECT p.telegram_message_id, p.topic_id, p.first_team_id, p.second_team_id FROM match_poll p
 		    WHERE $5 AND p.chat_id=$1 AND p.match_id=m.id AND p.status='OPEN'
-		      AND m.event_status IN ('UPCOMING','RUNNING') AND p.closes_at=m.scheduled_at
+		      AND p.closes_at=m.scheduled_at
 		      AND p.telegram_message_id>0 AND p.closes_at>$3 AND `+matchingPollSides+`
 		    ORDER BY p.closes_at DESC, p.id LIMIT 1
 		) p ON true

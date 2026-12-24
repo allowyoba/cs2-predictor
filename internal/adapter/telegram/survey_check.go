@@ -202,5 +202,5 @@ func (p *SettingsSurveyPublisher) linkSurveySummary(ctx context.Context, result 
 }
 
 func (s surveyResult) editSurveyButtons(ctx context.Context, client *Client, buttons [][]InlineButton) (json.RawMessage, error) {
-	return editPollButtons(ctx, client, s.ChatID, s.MessageID, buttons)
+	return editMessageButtons(ctx, client, s.ChatID, s.MessageID, buttons)
 }

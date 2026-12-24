@@ -202,7 +202,7 @@ func TestUpcoming_EmptyStateDependsOnWhetherTheChatFollowsAnything(t *testing.T)
 		if err := h.upcoming(context.Background(), sendTarget(settings.ChatID, nil), settings); err != nil {
 			t.Fatal(err)
 		}
-		if got, want := lastText(*calls), h.Texts.Get("events.empty_group", settings.Locale); !strings.Contains(got, want) {
+		if got, want := lastText(*calls), h.Texts.Get("upcoming.no_subscriptions_group", settings.Locale); !strings.Contains(got, want) {
 			t.Fatalf("empty schedule = %q, want it to explain %q", got, want)
 		}
 	})

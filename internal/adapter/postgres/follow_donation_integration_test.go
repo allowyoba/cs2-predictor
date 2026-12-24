@@ -85,6 +85,10 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 		if err != nil || len(scheduled) != want || (want > 0 && scheduled[0].MatchID != match.ID) {
 			t.Fatalf("want %d followed matches in schedule, got %+v: %v", want, scheduled, err)
 		}
+		matches, err := catalog.FindChatMatches(ctx, cid, competition.GameCS2, now.Add(-time.Hour), 10)
+		if err != nil || len(matches) != want || (want > 0 && matches[0].ID != match.ID) {
+			t.Errorf("wrong Telegram schedule after roster update: got %d, want %d, error=%v", len(matches), want, err)
+		}
 	}
 	checkSchedule(1)
 	ids, err := targets.CandidateEventIDs(ctx)
@@ -136,6 +140,7 @@ func TestFollowFeedAndAnnualStatsSurviveRosterChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkOddsAudience(0)
+	checkSchedule(0)
 	if err := chats.SetEnabledGames(ctx, cid, []competition.GameCode{competition.GameCS2}); err != nil {
 		t.Fatal(err)
 	}

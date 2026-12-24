@@ -1069,6 +1069,20 @@ func TestEventsBrowse_SingleGameKeepsAFlatList(t *testing.T) {
 	}
 }
 
+func (c *dataCatalog) HasChatSubscriptions(context.Context, common.ChatID) (bool, error) {
+	return len(c.events) > 0, nil
+}
+
+func (c *dataCatalog) FindChatMatches(_ context.Context, _ common.ChatID, game competition.GameCode, _ time.Time, _ int) ([]competition.Match, error) {
+	var matches []competition.Match
+	for id, items := range c.unstartedMatches {
+		if game == "" || c.events[id].Game == game {
+			matches = append(matches, items...)
+		}
+	}
+	return matches, nil
+}
+
 // FindPlayableMatchesForEvents widens the same fixture by one status; the
 // tests here only ever seed unstarted matches, so it answers the same way.
 func (c *dataCatalog) FindPlayableMatchesForEvents(ctx context.Context, ids []common.EventID) ([]competition.Match, error) {

@@ -192,6 +192,12 @@ func (h *UpdateHandler) send(ctx context.Context, chatID common.ChatID, text str
 	return err
 }
 
+func editMessageButtons(ctx context.Context, client *Client, chatID, messageID int64, buttons [][]InlineButton) (json.RawMessage, error) {
+	return client.Call(ctx, "editMessageReplyMarkup", map[string]any{
+		"chat_id": chatID, "message_id": messageID, "reply_markup": InlineKeyboard{InlineKeyboard: buttons},
+	})
+}
+
 // toast answers a callback query with a small popup notification (Telegram
 // shows `text` briefly over the chat) instead of posting a new chat
 // message — the native, low-friction way to confirm a lightweight action (a

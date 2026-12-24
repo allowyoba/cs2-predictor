@@ -649,42 +649,31 @@ func (h *UpdateHandler) upcoming(ctx context.Context, target replyTarget, settin
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }
 
-// upcomingMatches lists the soonest matches across everything this chat is
-// subscribed to, grouped by tournament and then by local calendar day. A
-// non-empty game narrows the list to that game's tournaments.
 func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget, settings chat.Settings, game competition.GameCode) error {
-	subs, err := h.Subscriptions.Subscriptions(ctx, settings.ChatID)
+	matches, err := h.Catalog.FindChatMatches(ctx, settings.ChatID, game, h.Clock.Now(), upcomingMatchLimit)
 	if err != nil {
 		return err
 	}
-	loc := chatZone(settings)
-
-	eventIDs := make([]common.EventID, len(subs))
-	for i, sub := range subs {
-		eventIDs[i] = sub.EventID
+	eventIDs := make([]common.EventID, 0, len(matches))
+	for _, m := range matches {
+		if !slices.Contains(eventIDs, m.EventID) {
+			eventIDs = append(eventIDs, m.EventID)
+		}
 	}
 	events, err := h.Catalog.FindEvents(ctx, eventIDs)
 	if err != nil {
 		return err
 	}
-	if game != "" {
-		eventIDs = eventIDs[:0]
-		for _, event := range events {
-			if event.Game == game {
-				eventIDs = append(eventIDs, event.ID)
-			}
-		}
-	}
-	matches, err := h.Catalog.FindPlayableMatchesForEvents(ctx, eventIDs)
-	if err != nil {
-		return err
-	}
+	loc := chatZone(settings)
 	upcoming := h.nearestUpcoming(settings, matches, events, game == "", loc)
 	if err := h.attachUpcomingPolls(ctx, settings.ChatID, upcoming); err != nil {
 		return err
 	}
 
-	body, rows := h.upcomingBody(target, settings, upcoming, len(events), loc)
+	body, rows, err := h.upcomingBody(ctx, target, settings, upcoming, loc)
+	if err != nil {
+		return err
+	}
 	title := h.Texts.Get("upcoming.title", settings.Locale)
 	back := "menu:main"
 	if game != "" {
@@ -803,27 +792,45 @@ func (h *UpdateHandler) nearestUpcoming(settings chat.Settings, matches []compet
 	return upcoming
 }
 
-// upcomingBody renders the schedule, or — when there is none — says which
-// of its two very different causes applies. A chat that follows nothing yet
-// can act on that; one whose tournaments have no published schedule is
-// waiting, and offering it a button would be misleading.
-func (h *UpdateHandler) upcomingBody(target replyTarget, settings chat.Settings, upcoming []upcomingMatch,
-	followed int, loc *time.Location) (string, [][]InlineButton) {
-	if len(upcoming) > 0 {
-		return h.renderUpcomingGroups(upcoming, settings, h.Clock.Now().In(loc)), nil
+func (h *UpdateHandler) upcomingBody(ctx context.Context, target replyTarget, s chat.Settings, matches []upcomingMatch, loc *time.Location) (string, [][]InlineButton, error) {
+	if len(matches) > 0 {
+		return h.renderUpcomingGroups(matches, s, h.Clock.Now().In(loc)), nil, nil
 	}
-	if followed > 0 {
-		return h.Texts.Get("upcoming.empty", settings.Locale), nil
+	if len(s.EnabledGames) > 0 {
+		followed, err := h.Catalog.HasChatSubscriptions(ctx, s.ChatID)
+		if err != nil {
+			return "", nil, err
+		}
+		if followed {
+			return h.Texts.Get("upcoming.empty", s.Locale), nil, nil
+		}
 	}
-	// Same signal managedScreenContext reads: a screen rendered somewhere
-	// other than the chat it is about is the DM panel, which is the only
-	// place the administrative buttons belong.
-	dmPanel := target.chatID != settings.ChatID
-	body := h.emptySubscriptionsText(settings, dmPanel)
-	if !dmPanel {
-		return body, nil
+	var controls panelControls
+	if target.chatID != s.ChatID {
+		var err error
+		controls, err = h.visibleControls(ctx, target, s.ChatID)
+		if err != nil {
+			return "", nil, err
+		}
 	}
-	return body, [][]InlineButton{{button(h.Texts.Get("events.add", settings.Locale), "events:add")}}
+	if len(s.EnabledGames) == 0 {
+		var rows [][]InlineButton
+		if controls.settings {
+			rows = append(rows, []InlineButton{button(h.Texts.Get("settings.games", s.Locale), "settings:games")})
+		}
+		return h.emptySubscriptionsText(s, controls.settings), rows, nil
+	}
+	var rows [][]InlineButton
+	if controls.events {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("events.add", s.Locale), "events:add")})
+	}
+	if controls.matches && h.Targets != nil {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("targets.menu_entry", s.Locale), "menu:targets")})
+	}
+	if len(rows) == 0 {
+		return h.Texts.Get("upcoming.no_subscriptions_group", s.Locale), nil, nil
+	}
+	return h.Texts.Get("upcoming.no_subscriptions", s.Locale), rows, nil
 }
 
 // upcomingMatchLimit bounds the screen. Grouping makes each match cost

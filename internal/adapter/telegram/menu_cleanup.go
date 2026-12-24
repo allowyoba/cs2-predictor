@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"cs2predictor/internal/domain/chat"
@@ -69,7 +70,7 @@ func (c *MenuCleanup) Dispatch(ctx context.Context) {
 				if saveErr := c.Store.DeferMenuCleanup(ctx, m, until); saveErr != nil {
 					err = errors.Join(err, saveErr)
 				}
-				c.Log.Warn("menu cleanup failed", "chatId", m.ChatID.Value, "messageId", m.MessageID, "error", err)
+				c.Log.Warn("menu cleanup failed", "error", err)
 			}
 		}
 		return nil
@@ -97,15 +98,28 @@ func (c *MenuCleanup) close(ctx context.Context, m chat.MenuMessage) error {
 		}
 	}
 
+	return c.expire(ctx, m)
+}
+
+func (c *MenuCleanup) expire(ctx context.Context, m chat.MenuMessage) error {
 	_, err := c.Client.Call(ctx, "editMessageText", map[string]any{
 		"chat_id": m.ChatID.Value, "message_id": m.MessageID, "text": c.Texts.Get("menu.expired", m.Locale),
 		"reply_markup": InlineKeyboard{InlineKeyboard: [][]InlineButton{}},
 	})
-	if err != nil {
-		var apiErr *APIError
-		if !errors.As(err, &apiErr) || (!apiErr.IsNotModified() && !apiErr.IsEditUnavailable() && !apiErr.IsBotRemovedFromChat()) {
+	if !menuClosed(err) {
+		var api *APIError
+		if !errors.As(err, &api) || api.ErrorCode != http.StatusBadRequest {
+			return err
+		}
+		// A photo or animation has no editable text. Keep the card and retire its buttons.
+		if _, err = editMessageButtons(ctx, c.Client, m.ChatID.Value, m.MessageID, [][]InlineButton{}); !menuClosed(err) {
 			return err
 		}
 	}
 	return c.Store.ForgetMenu(ctx, m)
+}
+
+func menuClosed(err error) bool {
+	var api *APIError
+	return err == nil || errors.As(err, &api) && (api.IsNotModified() || api.IsEditUnavailable() || api.IsBotRemovedFromChat())
 }

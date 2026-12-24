@@ -120,9 +120,10 @@ infrastructure)</summary>
   predictions for the year and is separate from the six general annual awards.
 - Chat settings choose **5 / 10 / 15 / all** participants for post-match standings; the default is 5.
   This does not change the full leaderboard's pagination.
-- Manually opened group menus are removed **47 hours after creation**, checked every 10 minutes. This is a menu
-  lifetime, not a two-week inactivity rule. After downtime beyond the deletion window, the bot tries to close the
-  menu instead. Automatically sent polls and result notices are not part of this cleanup.
+- Every 10 minutes the bot checks personal and group menus. It tries to delete each menu
+  47 hours after creation. Past Telegram's deletion window, it closes the menu in place.
+  If a media card rejects the text edit, the bot removes only its buttons. Automatic polls,
+  topic schedules and result notices stay in the chat.
 - Removed or deleted groups become inactive. Undeliverable messages for those chats are discarded; retryable
   failures stay in **System → Undelivered messages**, where operators can retry them.
 - **System → Alerts → Chat joins and removals** controls membership notifications for each configured operator;
@@ -326,8 +327,11 @@ invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-acti
 
 ## Finding an open prediction
 
-- **Group:** open `/menu → Matches` and choose a game if prompted. Up to three buttons
-  below the schedule link to open polls among the displayed matches, ordered by closing
+- In a **group**, open `/menu → Matches` and choose a game if prompted. The menu and
+  Mini App calendar include tournament, team and player follows for the selected group.
+  A player follows their current roster. A match appears once even when several follows
+  match it. Telegram also shows games in progress. Up to three buttons below the schedule
+  link to open polls among the displayed matches, ordered by closing
   time. The buttons show the deadline in the group time zone. The menu, topic schedule,
   and Mini App keep the teams in the order shown in the published poll. After a schedule
   change, voting links disappear until the poll deadline matches the new start time.

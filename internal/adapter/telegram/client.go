@@ -123,10 +123,7 @@ func (e *APIError) IsBotRemovedFromChat() bool {
 // menu button) — not a real failure, safe to treat as a no-op success.
 func (e *APIError) IsNotModified() bool { return e.isDescriptionContains("message is not modified") }
 
-// IsEditUnavailable matches editMessageText's errors for a target that can
-// no longer be edited at all: deleted, too old (Telegram only allows
-// editing within 48h), or edited by another actor into a state this bot
-// lost track of. Callers should fall back to sending a new message.
+// IsEditUnavailable matches targets Telegram reports as missing or uneditable.
 func (e *APIError) IsEditUnavailable() bool {
 	return e.isDescriptionContains("message to edit not found", "message can't be edited", "message is too old")
 }

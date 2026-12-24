@@ -64,6 +64,12 @@ type AdminMetrics interface {
 	RecordDMDelivery(result string)
 }
 
+type MenuCatalog interface {
+	competition.Catalog
+	HasChatSubscriptions(context.Context, common.ChatID) (bool, error)
+	FindChatMatches(context.Context, common.ChatID, competition.GameCode, time.Time, int) ([]competition.Match, error)
+}
+
 // UpdateHandler dispatches Telegram updates: commands, callback queries,
 // and poll answers.
 type UpdateHandler struct {
@@ -82,7 +88,7 @@ type UpdateHandler struct {
 	Predictions    *prediction.Service
 	Chats          chat.Repository
 	Authorization  *chat.AuthorizationService
-	Catalog        competition.Catalog
+	Catalog        MenuCatalog
 	Subscriptions  subscription.ManagementRepository
 	Odds           OddsStore
 	Scoring        scoring.Repository
