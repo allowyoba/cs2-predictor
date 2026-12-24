@@ -750,6 +750,9 @@ func TestInvitationRepository_CreateAcceptAndRevokeLifecycle(t *testing.T) {
 		t.Fatalf("Status() = %v, want pending", got.Status(now))
 	}
 
+	if changed, err := invitations.UseInvitation(ctx, inv.Token, acceptor, inv.ExpiresAt); err != nil || changed {
+		t.Fatal("expired invitation consumed")
+	}
 	ok, err := invitations.UseInvitation(ctx, inv.Token, acceptor, now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
@@ -791,11 +794,14 @@ func TestInvitationRepository_CreateAcceptAndRevokeLifecycle(t *testing.T) {
 	if err := invitations.CreateInvitation(ctx, inv2); err != nil {
 		t.Fatal(err)
 	}
-	if err := invitations.RevokeInvitation(ctx, inv2.Token); err != nil {
-		t.Fatal(err)
+	if changed, err := invitations.RevokeInvitation(ctx, common.ChatID{Value: -781}, inv2.Token); err != nil || changed {
+		t.Fatal("invitation revoked by a different group")
 	}
-	if err := invitations.RevokeInvitation(ctx, inv2.Token); err != nil {
-		t.Fatalf("expected revoking an already-revoked invitation to be a no-op, got err=%v", err)
+	if changed, err := invitations.RevokeInvitation(ctx, chatID, inv2.Token); err != nil || !changed {
+		t.Fatal("invitation was not revoked")
+	}
+	if changed, err := invitations.RevokeInvitation(ctx, chatID, inv2.Token); err != nil || changed {
+		t.Fatal("second revocation must be a no-op")
 	}
 	revoked, err := invitations.Invitation(ctx, inv2.Token)
 	if err != nil {

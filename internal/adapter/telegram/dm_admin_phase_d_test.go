@@ -226,7 +226,7 @@ func TestPrivateMessage_PersonalStatsDeepLinkRendersEventRank(t *testing.T) {
 	}
 }
 
-func TestPrivateMessage_PersonalStatsDeepLinkUnknownChatFallsBackToDashboard(t *testing.T) {
+func TestPrivateMessage_PersonalStatsDeepLinkUnknownChatOffersDashboard(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, _ := newTestHandler(t, server) // no chat saved at all
@@ -239,11 +239,11 @@ func TestPrivateMessage_PersonalStatsDeepLinkUnknownChatFallsBackToDashboard(t *
 
 	found := false
 	for _, c := range *calls {
-		if text, ok := c["text"].(string); ok && strings.Contains(text, ru(t, "private.cabinet_choose")) {
+		if text, ok := c["text"].(string); ok && strings.Contains(text, ru(t, "callback.group_unavailable")) {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatal("expected a fallback to the personal dashboard for an unknown chat")
+		t.Fatal("missing notice about unavailable group")
 	}
 }

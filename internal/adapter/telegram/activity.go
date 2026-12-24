@@ -54,25 +54,44 @@ func (h *UpdateHandler) activityText(stats scoring.Activity, locale common.Local
 	return strings.Join(lines, "\n")
 }
 
-func (h *UpdateHandler) recordNavigation(surface, data string, err error) {
+func (h *UpdateHandler) recordNavigation(observation *common.Navigation, surface, data string, err error) {
 	recorder, ok := h.Metrics.(interface{ RecordNavigation(string, string, string) })
 	if !ok || data == "noop" {
 		return
 	}
-	result := "ok"
+	recorder.RecordNavigation(surface, navigationSection(data), navigationResult(observation, err))
+}
+
+func navigationResult(observation *common.Navigation, err error) string {
 	var invalid *validationError
 	switch {
 	case errors.Is(err, chat.ErrAccessDenied):
-		result = "denied"
-	case errors.As(err, &invalid):
-		result = "invalid"
+		return "denied"
+	case errors.Is(err, common.ErrInvalidMenuAction), errors.As(err, &invalid):
+		return "invalid"
 	case err != nil:
-		result = "error"
+		return "error"
+	default:
+		return observation.Result()
 	}
-	recorder.RecordNavigation(surface, navigationSection(data), result)
+}
+
+func markMenuFailure(ctx context.Context, err error) {
+	switch navigationResult(nil, err) {
+	case "denied":
+		common.DenyNavigation(ctx)
+	case "invalid":
+		common.InvalidateNavigation(ctx)
+	}
 }
 
 func navigationSection(data string) string {
+	if strings.HasPrefix(data, "bulk:") {
+		return "settings"
+	}
+	if strings.HasPrefix(data, "setup:") || strings.HasPrefix(data, "settings:survey:") {
+		return "survey"
+	}
 	area, rest, _ := strings.Cut(data, ":")
 	if area == "pstats" {
 		sub, _, _ := strings.Cut(rest, ":")

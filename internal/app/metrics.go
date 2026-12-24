@@ -63,7 +63,7 @@ type Metrics struct {
 // Navigation never labels a raw callback, user, URL or group.
 func (m *Metrics) RecordNavigation(surface, section, result string) {
 	switch surface {
-	case "private", "group", "miniapp":
+	case "private", "group", "miniapp", "link":
 	default:
 		return
 	}
@@ -74,7 +74,7 @@ func (m *Metrics) RecordNavigation(surface, section, result string) {
 		section = "other"
 	}
 	switch result {
-	case "ok", "error", "denied", "invalid":
+	case "ok", "error", "denied", "invalid", "unauthenticated":
 	default:
 		result = "error"
 	}
@@ -138,7 +138,7 @@ func NewMetrics(registry *prometheus.Registry) *Metrics {
 		HTTPPanics: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "http_panics_recovered_total", Help: "Panics recovered from an HTTP handler, by route.",
 		}, []string{"route"}),
-		Navigation: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bot_navigation_total", Help: "Menu actions and Mini App reads by fixed section and outcome."}, []string{"surface", "section", "result"}),
+		Navigation: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bot_navigation_total", Help: "Telegram taps, bot links and Mini App reads or menu actions by fixed section and outcome."}, []string{"surface", "section", "result"}),
 		AdminActions: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "admin_actions_total", Help: "Admin actions attempted, by action and outcome.",
 		}, []string{"action", "result"}),

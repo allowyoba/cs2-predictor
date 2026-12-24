@@ -17,11 +17,14 @@ run unattended for months.
 - **Message-editing UI.** Tapping through a menu rewrites the same message instead of spamming new ones; a Back
   button is always there. Small confirmations (toggling a setting, subscribing) answer with a popup toast, not a
   new chat line.
-- **Chat management lives in DM.** Any admin/moderator manages every group they have rights in from one private
-  chat, several panels open at once, each button scoped to its own chat. In the group itself, a menu only answers
-  whoever tapped it — everyone else gets a private "not yours" warning.
-- **Read-only peeking without admin rights.** A group's stats screen has a "📲 Open in DM" link — a read-only copy
-  of that leaderboard in your own DM, nothing you do there can post back to the group.
+- **Group management in private messages.** The bot checks current access before listing groups.
+  Each panel stays bound to its own group. A stale button offers a way back and keeps
+  your other panel intact. Only the person who taps a restricted group button sees the warning.
+  If Telegram is slow to verify access, `/start` opens your personal dashboard. Use `/admin`
+  in a private message to check your access again.
+- **Group standings in private messages.** Open a leaderboard in DM from the group statistics screen.
+  The bot checks your membership before showing it.
+
 - **Paginated leaderboards** (10 rows/page) with quick filters for month / year / all-time / by tournament, your
   own row always visible even off-page, plus a ↑/↓ trend versus the previous period.
 - **A Mini App** for reading prediction history: an overview of current form, analytics (disciplines/teams you
@@ -63,11 +66,14 @@ infrastructure)</summary>
 
 - **A change log per chat** — who changed the language, timezone, tier filter, subscribed, unsubscribed, or became
   a moderator, and when. `Settings → Access → Recent changes`.
-- **Settings can be copied across every chat you manage** (language, timezone, tier filter), with a confirmation
-  screen naming exactly which chats it touches. Permissions are re-checked per chat at apply time, not cached.
-- **Personal and core chat settings live in both the bot and the Mini App**, split the same way in both: what you set for yourself vs.
-  what you set for a chat you manage, never mixed on one screen. Every control writes immediately and rolls back
-  visibly on failure. Moderator assignment, change logs, target follows and system alerts stay in the bot.
+- **Copy settings from the private panel.** Choose a language, time zone or tournament tier filter.
+  Check the list of groups before applying. Each group requires settings permission. The bot checks
+  again on confirmation. A changed value, name or set of eligible groups requires a new review.
+- **Settings in the Mini App.** Profile → Settings opens your preferences. Profile → Administration →
+  Chat settings lists groups you can edit. Losing access removes that group's form and draft.
+  Use **Try again** on the profile or settings screen after a connection failure.
+  Returning to a screen refreshes the data without replaying previous actions.
+
 - **Your own display name** for leaderboards, independent of your real Telegram name — `Settings → ✏️ My name in results`, one-tap reset back to your Telegram name.
 - **Tournament subscriptions**: cleanup of finished tournaments is one button + one confirmation; active ones
   always sort above finished. Search happens in-chat with tier badges (🌟 S, ⭐ A, 🔹 other); `/events top` restricts
@@ -77,8 +83,11 @@ infrastructure)</summary>
 - **Polls** support BO1/BO2/BO3/BO5 plus arbitrary formats, close on schedule or the moment a match goes live
   (whichever first), follow reschedules, and void outright on cancellation/forfeit. Fully idempotent against
   duplicate webhook deliveries and duplicate results.
-- **Moderators** are appointed via `/moderator add` (reply to their message). Removal now requires an explicit
-  confirmation screen instead of firing on the first tap.
+- **Moderator invitations.** Telegram administrators and owners can choose permissions for a participant
+  or create a single-use invitation valid for 72 hours. The bot checks the recipient's membership and
+  the creator's current role on preview and acceptance. The original group can revoke the link.
+  Saving the grant and claiming the link succeed or roll back together.
+
 - **Unsubscribing needs a second signature** from another active admin/moderator when one is reachable; otherwise
   you confirm it yourself a second time. A pending request can be withdrawn. Bulk cleanup of finished tournaments
   skips this — there's no live poll left to protect.
@@ -426,7 +435,7 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | Group | `/timezone Europe/Moscow` | Sets the chat's timezone (managers only) — or `Settings → Messages → Timezone` for 8 common zones one tap away |
 | Group | `/schedule` · `/schedule off` | Managers start or stop one shared list of up to six open polls in this topic. Members can refresh it. The bot edits only the original post and respects card preferences. Personal statistics and administration open in private after a fresh access check. |
 | Group | `/topic here` | Binds the current Topic as the chat's default (managers only) |
-| Group panel in DM | `Settings → Access → Moderators` | Lists moderators; `/moderator add`/`remove` (reply to their message) appoints/removes, removal now asks to confirm |
+| Group panel in DM | `Settings → Access → Moderators` | Telegram admins choose permissions and confirm removal in the panel. Reply commands `/moderator add` and `/moderator remove` grant full bot permissions or remove them immediately |
 | DM | `/start`, `/menu` | Opens your personal dashboard or the administration hub, depending on your role |
 | DM | `/league` | This group’s monthly league, qualification, division changes and archive. |
 | DM | `/teams` · `/teams <name>` | Personal favorites, a team’s group leaderboard and reminder filters. |

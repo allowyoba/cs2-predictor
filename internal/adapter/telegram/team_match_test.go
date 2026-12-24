@@ -316,10 +316,11 @@ func TestTeamMatchAdmin_ListOffersAddAndRemoveButtons(t *testing.T) {
 func TestTeamMatchAdmin_AddMenuListsManagedChatsThenParticipants(t *testing.T) {
 	handler, calls, _, operators := teamMatchTestHandler(t)
 	chats := handler.Chats.(*fakeChats)
+	handler.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
 	chatID := common.ChatID{Value: -100}
-	chats.settings[chatID.Value] = chat.Settings{ChatID: chatID, Title: "Example CS2 group", Locale: common.LocaleRU}
+	chats.settings[chatID.Value] = chat.Settings{ChatID: chatID, Title: "Example group", Active: true, Locale: common.LocaleRU}
 	chats.managed[[2]int64{chatID.Value, 1}] = true
-	chats.profiles[7] = chat.UserProfile{UserID: common.UserID{Value: 7}, DisplayName: "Evgenii Eremeev"}
+	chats.profiles[7] = chat.UserProfile{UserID: common.UserID{Value: 7}, DisplayName: "Example participant"}
 
 	predictions := newInMemoryPredictions()
 	predictions.participants = []common.UserID{{Value: 7}}
@@ -342,7 +343,7 @@ func TestTeamMatchAdmin_AddMenuListsManagedChatsThenParticipants(t *testing.T) {
 	if !slices.Contains(cds, appointCB) {
 		t.Fatalf("expected the recent participant listed as a candidate, got %v", cds)
 	}
-	if !slices.ContainsFunc(keyboardLabels(*calls), func(l string) bool { return strings.Contains(l, "Evgenii Eremeev") }) {
+	if !slices.ContainsFunc(keyboardLabels(*calls), func(l string) bool { return strings.Contains(l, "Example participant") }) {
 		t.Fatalf("expected the participant's display name on the button, got %v", keyboardLabels(*calls))
 	}
 

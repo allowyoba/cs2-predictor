@@ -211,6 +211,7 @@ func TestInvitationStatus(t *testing.T) {
 	}{
 		{"pending", ModeratorInvitation{ExpiresAt: now.Add(time.Hour)}, InvitationPending},
 		{"expired", ModeratorInvitation{ExpiresAt: now.Add(-time.Hour)}, InvitationExpired},
+		{"deadline", ModeratorInvitation{ExpiresAt: now}, InvitationExpired},
 		{"used", ModeratorInvitation{ExpiresAt: now.Add(time.Hour), UsedAt: &used}, InvitationUsed},
 		{"revoked", ModeratorInvitation{ExpiresAt: now.Add(time.Hour), RevokedAt: &revoked}, InvitationRevoked},
 	}

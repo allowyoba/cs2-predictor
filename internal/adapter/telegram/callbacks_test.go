@@ -575,7 +575,7 @@ func TestSettingsLocaleCallback_DeniedForPlainMember(t *testing.T) {
 	if updated.Locale != common.LocaleRU {
 		t.Fatalf("locale = %s, want unchanged RU (access should have been denied)", updated.Locale)
 	}
-	body := findSendMessageText(t, *calls)
+	body := privateCallbackAlert(t, *calls)
 	if !strings.Contains(body, ru(t, "error.forbidden")) {
 		t.Fatalf("expected the forbidden reply, got %q", body)
 	}
@@ -602,7 +602,7 @@ func TestMenuSettingsAndModeratorsCallback_DeniedForPlainMember(t *testing.T) {
 			if err := handler.handleCallback(context.Background(), cb); err != nil {
 				t.Fatal(err)
 			}
-			body := findSendMessageText(t, *calls)
+			body := privateCallbackAlert(t, *calls)
 			if !strings.Contains(body, ru(t, "error.forbidden")) {
 				t.Fatalf("%s: expected the forbidden reply, got %q", data, body)
 			}

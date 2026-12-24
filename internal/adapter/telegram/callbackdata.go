@@ -2,6 +2,9 @@ package telegram
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -16,6 +19,15 @@ import (
 // button, so every payload this package produces is checked against it at
 // construction rather than discovered in production.
 const callbackDataLimit = 64
+
+// Match the reviewed state across taps. Permissions are always checked independently.
+func confirmationStamp(value any) (string, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(encoded))[:12], nil
+}
 
 // Callback payloads carry an optional single-character scope prefix,
 // separated from the payload by "|" (a byte no payload itself uses):
@@ -84,15 +96,7 @@ func splitCallbackScope(data string) (callbackScope, string) {
 	}
 }
 
-// applyToKeyboard rewrites every callback button in kb to carry this
-// scope. URL buttons and already-scoped payloads are left alone, and a
-// button whose scoped form would exceed Telegram's 64-byte budget keeps
-// its unscoped payload (degrading to the pre-scoping behavior for that one
-// button) rather than being silently rejected by the API at send time.
-//
-// Doing this once at the send boundary — rather than at each of the ~40
-// places a button is built — is what keeps the shared group/DM renderers
-// identical in both contexts.
+// A scoped action must never fall back to the last group opened in a DM.
 func (s callbackScope) applyToKeyboard(kb *InlineKeyboard) (dropped int) {
 	if kb == nil || s.empty() {
 		return 0
@@ -110,7 +114,7 @@ func (s callbackScope) applyToKeyboard(kb *InlineKeyboard) (dropped int) {
 			scoped := prefix + *btn.CallbackData
 			if len(scoped) > callbackDataLimit {
 				dropped++
-				continue
+				scoped = prefix + "expired"
 			}
 			btn.CallbackData = &scoped
 		}

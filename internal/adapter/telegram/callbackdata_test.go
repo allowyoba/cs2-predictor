@@ -58,16 +58,17 @@ func TestCallbackScope_NeverExceedsTelegramBudget(t *testing.T) {
 	}
 }
 
-// An over-budget payload keeps its unscoped form rather than being silently
-// rejected by Telegram at send time.
-func TestCallbackScope_OverBudgetButtonKeepsUnscopedPayload(t *testing.T) {
-	long := "x" + strings.Repeat("y", callbackDataLimit-1)
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("x", long)}}}
-	if dropped := chatScope(common.ChatID{Value: -1001234567890}).applyToKeyboard(&kb); dropped != 1 {
-		t.Fatalf("dropped = %d, want 1", dropped)
-	}
-	if *kb.InlineKeyboard[0][0].CallbackData != long {
-		t.Fatal("an over-budget button must keep its original payload")
+func TestCallbackScope_OverBudgetButtonCannotSwitchAudience(t *testing.T) {
+	for _, scope := range []callbackScope{chatScope(common.ChatID{Value: -1001234567890}), userScope(common.UserID{Value: 42})} {
+		long := strings.Repeat("x", callbackDataLimit)
+		kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("x", long)}}}
+		if dropped := scope.applyToKeyboard(&kb); dropped != 1 {
+			t.Fatalf("dropped = %d, want 1", dropped)
+		}
+		got := *kb.InlineKeyboard[0][0].CallbackData
+		if got != scope.prefix()+"expired" || len(got) > callbackDataLimit {
+			t.Fatal("oversized action lost its owner or group")
+		}
 	}
 }
 
