@@ -79,3 +79,68 @@ func TestLiveRefreshLimitsScopeAndTracksBudget(t *testing.T) {
 		}
 	}
 }
+
+// A provider can finish a tournament before both sides of the last score arrive.
+func TestRecentPublishedFinishWaitsForBothScores(t *testing.T) {
+	pool, ctx, poll := pendingPollFixture(t)
+	repo := pg.NewCompetitionRepository(pool)
+	now := time.Now().UTC().Truncate(time.Second)
+	var event common.EventID
+	if err := pool.QueryRow(ctx, "SELECT m.event_id FROM esport_match m JOIN match_poll p ON p.match_id=m.id WHERE p.id=$1", poll.Value).Scan(&event.Value); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := []common.EventID{event, common.NewEventID()}
+	check := func(stage string, fast, regular bool) {
+		t.Helper()
+		got, capacity, err := repo.LiveRefreshEvents(ctx, ids, now)
+		if err != nil || !capacity || fast && (len(got) != 1 || got[0] != event) || !fast && len(got) != 0 {
+			t.Errorf("%s: extra pass selection=%d capacity=%v error=%v", stage, len(got), capacity, err != nil)
+		}
+		hot, err := repo.MatchSyncActivity(ctx, ids, now.Add(90*time.Minute))
+		if err != nil || hot[event] != regular || hot[ids[1]] {
+			t.Errorf("%s: regular pass selection=%v error=%v", stage, hot[event], err != nil)
+		}
+	}
+	exec("UPDATE tournament_event SET status='FINISHED',match_snapshot_incomplete=false")
+	exec("UPDATE esport_match SET status='FINISHED',finished_at=$1,first_score=NULL,second_score=NULL", now.Add(-time.Minute))
+	check("unpublished", false, false)
+	exec("UPDATE match_poll SET telegram_message_id=42,status='CLOSED' WHERE id=$1", poll.Value)
+	check("awaiting score", true, true)
+	exec("UPDATE esport_match SET finished_at=$1", now.Add(-15*time.Minute))
+	check("fast check boundary", true, true)
+	exec("UPDATE esport_match SET finished_at=$1", now.Add(-15*time.Minute-time.Second))
+	check("regular cadence", false, true)
+	exec("UPDATE esport_match SET finished_at=$1", now.Add(-31*time.Minute))
+	check("old result", false, false)
+	exec("UPDATE esport_match SET finished_at=NULL,updated_at=$1", now.Add(-time.Minute))
+	check("end time missing", true, true)
+	exec("UPDATE esport_match SET updated_at=$1", now.Add(-time.Hour))
+	check("stale row without end time", false, false)
+	exec("UPDATE esport_match SET finished_at=$1", now.Add(-time.Minute))
+	exec("UPDATE match_poll SET status='CANCELLED' WHERE id=$1", poll.Value)
+	check("cancelled poll", false, false)
+	exec("UPDATE match_poll SET status='OPEN' WHERE id=$1", poll.Value)
+	check("open poll", true, true)
+	exec("UPDATE esport_match SET status='FORFEIT'")
+	check("forfeit", false, false)
+	exec("UPDATE esport_match SET status='FINISHED',first_score=2,second_score=0")
+	check("complete", false, false)
+	exec("UPDATE esport_match SET first_score=NULL,second_score=NULL")
+	check("score withdrawn before settlement", true, true)
+	exec("INSERT INTO pandascore_request SELECT 'full',now(),false FROM generate_series(1,600)")
+	if got, capacity, err := repo.LiveRefreshEvents(ctx, ids, now); err != nil || capacity || len(got) > 0 {
+		t.Fatal("extra pass ignored provider budget")
+	}
+	if hot, err := repo.MatchSyncActivity(ctx, ids, now.Add(90*time.Minute)); err != nil || !hot[event] {
+		t.Fatal("budget paused regular check")
+	}
+	exec("DELETE FROM pandascore_request WHERE token_hash='full'")
+	exec("INSERT INTO match_settlement(poll_id,result_hash,settled_at) VALUES($1,'done',$2)", poll.Value, now)
+	check("already settled", false, false)
+}

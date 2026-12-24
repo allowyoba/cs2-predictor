@@ -45,7 +45,7 @@ func NewAuthorizationService(chats Repository, telegram MembershipGateway) *Auth
 }
 
 func (s *AuthorizationService) IsTelegramAdmin(ctx context.Context, chatID common.ChatID, userID common.UserID) (bool, error) {
-	role, err := s.telegram.Role(ctx, chatID, userID)
+	role, err := s.liveRole(ctx, chatID, userID)
 	if err != nil {
 		return false, err
 	}
@@ -53,12 +53,9 @@ func (s *AuthorizationService) IsTelegramAdmin(ctx context.Context, chatID commo
 }
 
 func (s *AuthorizationService) CanManage(ctx context.Context, chatID common.ChatID, userID common.UserID) (bool, error) {
-	role, err := s.telegram.Role(ctx, chatID, userID)
+	role, err := s.liveRole(ctx, chatID, userID)
 	if err != nil {
 		return false, err
-	}
-	if view := s.menuMembership(ctx, userID); view != nil {
-		view.members.Store(chatID, role.isMember())
 	}
 	if role == RoleOwner || role == RoleAdministrator {
 		return true, nil
@@ -104,12 +101,23 @@ func (s *AuthorizationService) HasOtherManager(ctx context.Context, chatID commo
 	return false, nil
 }
 
-// OtherManagers returns every qualifying manager of chatID besides actor:
-// the deduplicated union of live Telegram admins/owners and flagged
-// moderators who currently pass CanManage. Used to fan a DM confirmation
-// request out to everyone who could approve it (see
-// PendingApprovalRepository). Order isn't significant.
+// OtherManagers returns the other active administrators and moderators.
 func (s *AuthorizationService) OtherManagers(ctx context.Context, chatID common.ChatID, actor common.UserID) ([]common.UserID, error) {
+	return s.otherManagers(ctx, chatID, actor, s.CanManage)
+}
+
+// OtherApprovers limits requests to people who can decide this action.
+func (s *AuthorizationService) OtherApprovers(ctx context.Context, chatID common.ChatID, actor common.UserID, kind ApprovalKind) ([]common.UserID, error) {
+	permission := kind.Permission()
+	if !ValidPermission(permission) {
+		return nil, ErrAccessDenied
+	}
+	return s.otherManagers(ctx, chatID, actor, func(ctx context.Context, id common.ChatID, user common.UserID) (bool, error) {
+		return s.HasPermission(ctx, id, user, permission)
+	})
+}
+
+func (s *AuthorizationService) otherManagers(ctx context.Context, chatID common.ChatID, actor common.UserID, eligible func(context.Context, common.ChatID, common.UserID) (bool, error)) ([]common.UserID, error) {
 	seen := map[common.UserID]bool{actor: true}
 	var out []common.UserID
 	add := func(id common.UserID) {
@@ -137,7 +145,7 @@ func (s *AuthorizationService) OtherManagers(ctx context.Context, chatID common.
 		if seen[item.UserID] {
 			continue
 		}
-		ok, err := s.CanManage(ctx, chatID, item.UserID)
+		ok, err := eligible(ctx, chatID, item.UserID)
 		if err != nil {
 			return nil, err
 		}
@@ -175,7 +183,7 @@ func (s *AuthorizationService) RequireTelegramAdmin(ctx context.Context, chatID 
 // moderator AND holding the specific permission asked about. RESTRICTED,
 // LEFT and KICKED never pass, matching CanManage.
 func (s *AuthorizationService) HasPermission(ctx context.Context, chatID common.ChatID, userID common.UserID, permission Permission) (bool, error) {
-	role, err := s.telegram.Role(ctx, chatID, userID)
+	role, err := s.liveRole(ctx, chatID, userID)
 	if err != nil {
 		return false, err
 	}
@@ -210,11 +218,44 @@ func (s *AuthorizationService) RequirePermission(ctx context.Context, chatID com
 // invitation flow runs before granting access, independent of whether the
 // user is already trusted with anything.
 func (s *AuthorizationService) IsMember(ctx context.Context, chatID common.ChatID, userID common.UserID) (bool, error) {
-	if view := s.menuMembership(ctx, userID); view != nil {
-		if member, checked := view.members.Load(chatID); checked {
-			return member.(bool), nil
+	role, err := s.displayRole(ctx, chatID, userID)
+	return err == nil && role.isMember(), err
+}
+
+func (s *AuthorizationService) liveRole(ctx context.Context, id common.ChatID, user common.UserID) (MemberRole, error) {
+	role, err := s.telegram.Role(ctx, id, user)
+	if view := s.menuMembership(ctx, user); view != nil {
+		if err != nil {
+			view.roles.Delete(id)
+		} else {
+			view.roles.Store(id, role)
 		}
 	}
-	role, err := s.telegram.Role(ctx, chatID, userID)
-	return err == nil && role.isMember(), err
+	return role, err
+}
+
+func (s *AuthorizationService) displayRole(ctx context.Context, id common.ChatID, user common.UserID) (MemberRole, error) {
+	if view := s.menuMembership(ctx, user); view != nil {
+		if role, ok := view.roles.Load(id); ok {
+			return role.(MemberRole), nil
+		}
+	}
+	return s.liveRole(ctx, id, user)
+}
+
+// MenuPermissions controls presentation only. Action guards always use liveRole.
+func (s *AuthorizationService) MenuPermissions(ctx context.Context, id common.ChatID, user common.UserID) ([]Permission, bool, error) {
+	role, err := s.displayRole(ctx, id, user)
+	if err != nil {
+		return nil, false, err
+	}
+	switch role {
+	case RoleOwner, RoleAdministrator:
+		return AllPermissions(), true, nil
+	case RoleMember:
+		grants, err := s.chats.ModeratorPermissions(ctx, id, user)
+		return grants, false, err
+	default:
+		return nil, false, nil
+	}
 }

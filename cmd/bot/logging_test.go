@@ -12,11 +12,12 @@ import (
 	"testing"
 
 	"cs2predictor/internal/adapter/telegram"
+	"cs2predictor/internal/platform/common"
 )
 
 func TestOperationalLogging(t *testing.T) {
-	previous, writer := slog.Default(), log.Writer()
-	t.Cleanup(func() { slog.SetDefault(previous); log.SetOutput(writer) })
+	previous, writer, flags := slog.Default(), log.Writer(), log.Flags()
+	t.Cleanup(func() { slog.SetDefault(previous); log.SetOutput(writer); log.SetFlags(flags) })
 	var out bytes.Buffer
 	logger := installLogger(&out, slog.LevelDebug)
 	const private = "SYNTHETIC_PRIVATE_VALUE"
@@ -25,6 +26,7 @@ func TestOperationalLogging(t *testing.T) {
 			"who", private, "panic", private, "userId", 1234567, "pending", 4, "count", private, "url", private, "msg", private,
 			slog.Group(private, "rows", 1234567), "data", map[string]string{"text": private})
 	slog.Error("failed", "error", errors.New(private), "commit", private, "version", private)
+	logger.With("version", version).Info("build", "commit", commit)
 	log.Print(private)
 	if strings.Contains(out.String(), private) || strings.Contains(out.String(), "1234567") {
 		t.Fatal("private attributes appeared in logs")
@@ -36,6 +38,9 @@ func TestOperationalLogging(t *testing.T) {
 	}
 	if err := json.NewDecoder(&out).Decode(&first); err != nil || first.Attempts != 3 || first.Pending != 4 || first.Error != "telegram_429" {
 		t.Fatal("missing operational fields")
+	}
+	if !strings.Contains(out.String(), `"version":"`+version+`"`) || !strings.Contains(out.String(), `"commit":"`+commit+`"`) {
+		t.Fatal("lost build metadata")
 	}
 	if !strings.Contains(out.String(), "library diagnostic omitted") {
 		t.Fatal("library logging bypassed the filter")
@@ -49,7 +54,7 @@ func TestOperationalFailure(t *testing.T) {
 		&telegram.APIError{ErrorCode: 1234567}:        "telegram",
 		errors.New("unclassified"):                    "other",
 	} {
-		if got := operationalFailure(err); got != want {
+		if got := common.OperationalFailure(err); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}

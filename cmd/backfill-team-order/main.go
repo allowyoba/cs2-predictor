@@ -21,6 +21,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"cs2predictor/cmd/internal/diagnostics"
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/competition"
@@ -78,39 +80,46 @@ var affectedMatches = []affectedMatch{
 }
 
 func main() {
-	apply := flag.Bool("apply", false, "actually write the corrections and re-settle (default: dry run, no writes)")
-	flag.Parse()
+	os.Exit(execute(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func execute(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("backfill-team-order", flag.ContinueOnError)
+	apply := flags.Bool("apply", false, "actually write the corrections and re-settle (default: dry run, no writes)")
+	if ok, code := diagnostics.ParseFlags(flags, args, stderr); !ok {
+		return code
+	}
 
 	ctx := context.Background()
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-
+	log := diagnostics.InstallLogger(stdout, slog.LevelInfo, "", "")
 	cfg, err := app.LoadConfig()
 	if err != nil {
-		slog.Error("backfill failed", "error", fmt.Errorf("load config: %w", err))
-		os.Exit(1)
+		log.Error("load configuration failed", "error", err)
+		return 1
 	}
 	dsn, err := databaseDSN(cfg.DatabaseURL, cfg.DatabaseUser, cfg.DatabasePassword)
 	if err != nil {
-		slog.Error("backfill failed", "error", fmt.Errorf("database configuration: %w", err))
-		os.Exit(1)
+		log.Error("database configuration failed", "error", err)
+		return 1
 	}
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
-		slog.Error("backfill failed", "error", fmt.Errorf("connect database: %w", err))
-		os.Exit(1)
+		log.Error("open database pool failed", "error", err)
+		return 1
 	}
 	defer pool.Close()
 
-	if err := run(ctx, pool, *apply, log); err != nil {
-		slog.Error("backfill failed", "error", err)
-		os.Exit(1)
+	if err := run(ctx, pool, affectedMatches, *apply, log); err != nil {
+		log.Error("backfill failed", "error", err)
+		return 1
 	}
+	return 0
 }
 
 // run holds all the actual logic against an already-connected pool, so
 // main_test.go can drive it against a real (testcontainers) database
 // without needing DATABASE_URL/etc. in the test's environment.
-func run(ctx context.Context, pool *pgxpool.Pool, apply bool, log *slog.Logger) error {
+func run(ctx context.Context, pool *pgxpool.Pool, matches []affectedMatch, apply bool, log *slog.Logger) error {
 	clock := common.SystemUTCClock()
 	catalog := pg.NewCompetitionRepository(pool)
 	predictionsRepo := pg.NewPredictionRepository(pool)
@@ -132,19 +141,23 @@ func run(ctx context.Context, pool *pgxpool.Pool, apply bool, log *slog.Logger) 
 
 	touchedEvents := map[common.EventID]competition.Event{}
 
-	for _, am := range affectedMatches {
-		matchID := common.MatchID{Value: uuid.MustParse(am.id)}
+	var matched, polls int
+	for _, am := range matches {
+		id, err := uuid.Parse(am.id)
+		if err != nil {
+			return errors.New("invalid match identifier in repair list")
+		}
+		matchID := common.MatchID{Value: id}
 		match, err := catalog.FindMatch(ctx, matchID)
 		if err != nil {
-			return fmt.Errorf("find match %s: %w", am.id, err)
+			return fmt.Errorf("find match: %w", err)
 		}
 		if match == nil {
-			log.Warn("match no longer exists, skipping", "matchId", am.id)
+			log.Warn("match no longer exists, skipping")
 			continue
 		}
 		if !matchesRecordedState(*match, am) {
-			log.Warn("match state no longer matches the investigation snapshot, skipping to avoid a double-swap",
-				"matchId", am.id, "current", describeMatch(*match))
+			log.Warn("match state changed, skipping")
 			continue
 		}
 
@@ -154,36 +167,37 @@ func run(ctx context.Context, pool *pgxpool.Pool, apply bool, log *slog.Logger) 
 			swapped.Score = &competition.MatchScore{First: match.Score.Second, Second: match.Score.First}
 		}
 
-		log.Info("swapping team order", "matchId", am.id,
-			"before", describeMatch(*match), "after", describeMatch(swapped), "dryRun", !apply)
+		matched++
 		if !apply {
 			continue
 		}
 
 		if _, err := catalog.SaveMatch(ctx, swapped); err != nil {
-			return fmt.Errorf("save corrected match %s: %w", am.id, err)
+			return fmt.Errorf("save corrected match: %w", err)
 		}
 		event, err := catalog.FindEvent(ctx, swapped.EventID)
 		if err != nil {
-			return fmt.Errorf("find event for match %s: %w", am.id, err)
+			return fmt.Errorf("find event for match: %w", err)
 		}
 		if event == nil {
-			log.Warn("match's event no longer exists, score corrected but nothing to re-settle", "matchId", am.id)
+			log.Warn("event missing after score correction, skipping settlement")
 			continue
 		}
 		settledCount, err := settlement.Settle(ctx, *event, swapped)
 		if err != nil {
-			return fmt.Errorf("settle corrected match %s: %w", am.id, err)
+			return fmt.Errorf("settle corrected match: %w", err)
 		}
-		log.Info("resettled", "matchId", am.id, "polls", settledCount)
+		polls += settledCount
 		touchedEvents[event.ID] = *event
 	}
 
 	for _, event := range touchedEvents {
 		if err := completion.Complete(ctx, event); err != nil {
-			log.Error("event completion recompute failed", "eventId", event.ID.Value, "error", err)
+			log.Error("event completion recompute failed", "error", err)
 		}
 	}
+	log.Info("team order review complete", "dryRun", !apply, "checked", len(matches), "matched", matched,
+		"events", len(touchedEvents), "polls", polls)
 	return nil
 }
 
@@ -193,13 +207,6 @@ func matchesRecordedState(match competition.Match, am affectedMatch) bool {
 	}
 	return match.FirstTeam.Name == am.firstTeamName && match.SecondTeam.Name == am.secondTeamName &&
 		match.Score.First == am.firstScore && match.Score.Second == am.secondScore
-}
-
-func describeMatch(m competition.Match) string {
-	if m.FirstTeam == nil || m.SecondTeam == nil || m.Score == nil {
-		return "<incomplete>"
-	}
-	return fmt.Sprintf("%s %d:%d %s", m.FirstTeam.Name, m.Score.First, m.Score.Second, m.SecondTeam.Name)
 }
 
 func databaseDSN(base, user, password string) (string, error) {

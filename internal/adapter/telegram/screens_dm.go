@@ -48,6 +48,7 @@ func (h *UpdateHandler) managedChatsMenu(ctx context.Context, target replyTarget
 // landing step for both the "/start admin_<id>" deep link and picking a
 // chat from managedChatsMenu.
 func (h *UpdateHandler) openManagedChat(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, targetChatID common.ChatID) error {
+	ctx = h.Authorization.WithMenuMembership(ctx, userID)
 	settings, err := h.managedGroup(ctx, targetChatID, userID)
 	if errors.Is(err, chat.ErrAccessDenied) {
 		common.DenyNavigation(ctx)

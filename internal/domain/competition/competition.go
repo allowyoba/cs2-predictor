@@ -111,6 +111,20 @@ func (f SeriesFormat) PossibleScores() []MatchScore {
 	}
 }
 
+// IsFinalScore checks a provider result without expanding all possible scores.
+func (f SeriesFormat) IsFinalScore(s MatchScore) bool {
+	if f.Size <= 0 || s.First < 0 || s.Second < 0 {
+		return false
+	}
+	switch f.Kind {
+	case BestOf, FirstTo:
+		return s.First != s.Second && max(s.First, s.Second) == f.ExactPoints()
+	case FixedMaps:
+		return s.First == f.Size-s.Second
+	}
+	return false
+}
+
 // Label renders the short format tag shown in polls and notifications:
 // "FT<n>" for FIRST_TO, "BO<n>" for both BEST_OF and FIXED_MAPS (FIXED_MAPS
 // is intentionally labeled "BO<n>" too, not "FM<n>").

@@ -3,9 +3,11 @@ package telegram
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
@@ -91,6 +93,42 @@ func digestTable(texts *Texts, locale common.LocaleCode, standings []common.Dige
 	}
 	return richTable([]string{"#", texts.Get("rich.participant", locale), texts.Get("rich.points", locale), texts.Get("rich.accuracy", locale)}, rows)
 }
+
+func richMethodUnavailable(method string, err error) bool {
+	var api *APIError
+	if !errors.As(err, &api) {
+		return false
+	}
+	switch method {
+	case "sendMessage":
+		return api.Method == "sendRichMessage" && (api.ErrorCode == 404 ||
+			api.ErrorCode == 400 && api.isDescriptionContains("method not found", "rich messages are not supported"))
+	case "editMessageText":
+		return api.Method == method && api.ErrorCode == 400 && api.isDescriptionContains("rich messages are not supported")
+	}
+	return false
+}
+
+// A failed rich edit must never turn into a new message.
+func canUseTextOnly(ctx context.Context, method string, payload any, err error) bool {
+	if surfaceFrom(ctx) != nil || !richMethodUnavailable(method, err) {
+		return false
+	}
+	intent, _ := ctx.Value(cardIntentKey{}).(*cardIntent)
+	if ctx.Value(richKey{}) == nil && intent == nil {
+		return false
+	}
+	fields, ok := payload.(map[string]any)
+	if !ok || fields["rich_message"] != nil || fields["ephemeral_message_parameters"] != nil {
+		return false
+	}
+	text := stringValue(fields["text"])
+	if fields["parse_mode"] == "HTML" {
+		text = plainCardText(text)
+	}
+	return text != "" && utf8.RuneCountInString(text) <= 4096
+}
+
 func prepareRich(ctx context.Context, method string, payload any) (string, any) {
 	rich := ctx.Value(richKey{})
 	if rich == nil {

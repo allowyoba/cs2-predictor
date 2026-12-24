@@ -26,6 +26,49 @@ func (h *UpdateHandler) localeName(of, in common.LocaleCode) string {
 func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, settings chat.Settings, dmContext bool) error {
 	locale := settings.Locale
 	category, _ := ctx.Value(settingsCategoryKey{}).(string)
+	controls, err := h.visibleControls(ctx, target, settings.ChatID)
+	if err != nil {
+		return err
+	}
+	sections := h.settingsSections(settings, controls)
+	text := bold(escapeHTML(h.Texts.Get("menu.settings", locale)))
+	var rows [][]InlineButton
+	if !controls.settings && category != "access" {
+		category = ""
+	}
+	for _, section := range sections {
+		if !controls.settings && section.category != "access" {
+			continue
+		}
+		if category == "" {
+			rows = append(rows, []InlineButton{button(h.Texts.Get(section.titleKey, locale), "settings:section:"+section.category)})
+		}
+		if category == section.category {
+			text += "\n" + bold(escapeHTML(h.Texts.Get(section.titleKey, locale)))
+			rows = section.rows
+		}
+	}
+	if category == "" && controls.admin {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.title", locale), "setup:pick:0")})
+	}
+	if dmContext && controls.settings && category == "" {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("settings.apply_all", locale), "bulk:menu")})
+	}
+	back := "menu:main"
+	if category != "" {
+		back = "settings:root"
+	}
+	rows = append(rows, []InlineButton{h.backButton(locale, back)})
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+type settingsSection struct {
+	category, titleKey string
+	rows               [][]InlineButton
+}
+
+func (h *UpdateHandler) settingsSections(settings chat.Settings, controls panelControls) []settingsSection {
+	locale := settings.Locale
 	mode := h.Texts.Get("settings.tournaments_all", locale)
 	if settings.DefaultTopTierOnly {
 		mode = h.Texts.Get("settings.tournaments_top", locale)
@@ -45,10 +88,11 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 		appearance = append(appearance, []InlineButton{button(h.flagSourceLabel(settings), "settings:flags")})
 	}
 	appearance = append(appearance, []InlineButton{button(h.Texts.Get("notify.section.appearance", locale), "settings:notifycat:appearance")}, []InlineButton{button(h.Texts.Get("notify.section.experimental", locale), "settings:notifycat:experimental")})
-	sections := []struct {
-		category, titleKey string
-		rows               [][]InlineButton
-	}{
+	access := []InlineButton{button(h.Texts.Get("settings.moderators", locale), "settings:moderators")}
+	if controls.stats {
+		access = append(access, button(h.Texts.Get("settings.history", locale), "settings:history"))
+	}
+	return []settingsSection{
 		{"tournaments", "settings.section_tournaments", tournaments},
 		{"messages", "settings.section_messages", [][]InlineButton{
 			{button(h.Texts.Get("settings.notifications", locale), "settings:notify")},
@@ -66,31 +110,8 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 			{button(h.Texts.Get("settings.stream_language_label", locale, h.localeName(settings.StreamLocale(), locale)), "settings:stream_language")},
 		}},
 		{"appearance", "settings.section_appearance", appearance},
-		{"access", "settings.section_access", [][]InlineButton{{button(h.Texts.Get("settings.moderators", locale), "settings:moderators"), button(h.Texts.Get("settings.history", locale), "settings:history")}}},
+		{"access", "settings.section_access", [][]InlineButton{access}},
 	}
-	text := bold(escapeHTML(h.Texts.Get("menu.settings", locale)))
-	var rows [][]InlineButton
-	for _, section := range sections {
-		if category == "" {
-			rows = append(rows, []InlineButton{button(h.Texts.Get(section.titleKey, locale), "settings:section:"+section.category)})
-		}
-		if category == section.category {
-			text += "\n" + bold(escapeHTML(h.Texts.Get(section.titleKey, locale)))
-			rows = section.rows
-		}
-	}
-	if category == "" {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.title", locale), "setup:pick:0")})
-	}
-	if dmContext && category == "" {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("settings.apply_all", locale), "bulk:menu")})
-	}
-	back := "menu:main"
-	if category != "" {
-		back = "settings:root"
-	}
-	rows = append(rows, []InlineButton{h.backButton(locale, back)})
-	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
 // gameLabelKey maps a GameCode to its i18n key — the only place that
@@ -173,12 +194,12 @@ func (h *UpdateHandler) flagSourceLabel(settings chat.Settings) string {
 func (h *UpdateHandler) gamesView(ctx context.Context, target replyTarget, settings chat.Settings) error {
 	rows := make([][]InlineButton, 0, len(competition.Games)+1)
 	for _, code := range competition.Games {
-		mark := "⬜️ "
+		mark, action := "⬜️ ", "on"
 		if settings.GameEnabled(code) {
-			mark = "✅ "
+			mark, action = "✅ ", "review"
 		}
 		label := mark + h.Texts.Get(gameLabelKey(code), settings.Locale)
-		rows = append(rows, []InlineButton{button(label, "settings:games:toggle:"+string(code))})
+		rows = append(rows, []InlineButton{button(label, "settings:games:"+action+":"+string(code))})
 	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:tournaments")})
 	text := bold(h.Texts.Get("settings.games_title", settings.Locale))

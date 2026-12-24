@@ -373,6 +373,15 @@ func (fakeSubs) Subscribe(_ context.Context, s subscription.EventSubscription) (
 	return s, nil
 }
 func (fakeSubs) Unsubscribe(context.Context, common.ChatID, common.EventID) error { return nil }
+func (fakeSubs) UnsubscribeIfCurrent(context.Context, common.ChatID, common.EventID, time.Time) (bool, error) {
+	return false, nil
+}
+func (fakeSubs) ManagedSubscriptions(context.Context, common.ChatID) ([]subscription.EventSubscription, error) {
+	return nil, nil
+}
+func (fakeSubs) ArchiveFinished(context.Context, common.ChatID, []subscription.EventSubscription) ([]common.EventID, error) {
+	return nil, nil
+}
 func (fakeSubs) SubscribedChats(context.Context, common.EventID) ([]common.ChatID, error) {
 	return nil, nil
 }

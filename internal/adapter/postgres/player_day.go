@@ -10,11 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const unvotedSubscription = `
- AND m.scheduled_at=p.closes_at
+const noRecordedVote = `
  AND NOT EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id=p.id AND v.user_id=$1)
  AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id AND v.user_id=$1)
-` + visiblePollSubscription
+`
+
+const unvotedSubscription = ` AND m.scheduled_at=p.closes_at` + noRecordedVote + visiblePollSubscription
 
 // Names are read only after the caller has checked current membership.
 func (r *ScoringRepository) PlayerGroups(ctx context.Context, user common.UserID, now time.Time) ([]common.ChatID, error) {

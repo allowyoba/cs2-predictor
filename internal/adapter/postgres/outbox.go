@@ -91,7 +91,7 @@ func (o *Outbox) Pending(ctx context.Context, limit int) ([]common.OutboxMessage
 	return messages, nil
 }
 
-const urgentOutboxSQL = `event_type IN ('telegram.poll-reminder','telegram.match-result','telegram.event-eve','telegram.admin-alert')`
+const urgentOutboxSQL = `event_type IN ('telegram.poll-reminder','telegram.poll-schedule','telegram.match-result','telegram.event-eve','telegram.admin-alert')`
 const pendingOutboxSQL = `published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()`
 const pendingColumnsSQL = `id, aggregate_type, aggregate_id, event_type, payload::text, occurred_at, attempts, ` + outboxDestination + ` AS dest`
 const readyOutboxSQL = ` FROM outbox_event WHERE ` + pendingOutboxSQL + ` AND ` + outboxRecipientReadySQL
@@ -340,7 +340,7 @@ const unavailableOutboxRecipients = `
 const unavailableOutboxDelivery = outboxDestination + `=d.destination
 	AND (d.personal OR o.event_type IN (
 		'telegram.ai-forecast','telegram.poll-gif','telegram.poll-stream','telegram.poll-pin',
-		'telegram.poll-unpin','telegram.match-result','telegram.event-finished','telegram.monthly-digest',
+		'telegram.poll-unpin','telegram.poll-schedule','telegram.match-result','telegram.event-finished','telegram.monthly-digest',
 		'telegram.annual-digest','telegram.big-event-discovered','telegram.auto-subscribed',
 		'telegram.target-cross-sell-offer','telegram.event-eve','telegram.milestone'
 	))`

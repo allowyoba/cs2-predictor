@@ -296,7 +296,7 @@ func run() error {
 	updateHandler := &telegram.UpdateHandler{
 		Activity:       activity,
 		DeliveryHealth: stateSampler,
-		Schedules:      mediaFiles, ScheduleLock: clusterLock,
+		Schedules:      mediaFiles, ScheduleLock: clusterLock, PollMessages: pollMessages,
 		Cards:              cards,
 		Widgets:            widgets,
 		Elections:          electionRepo,
@@ -333,7 +333,7 @@ func run() error {
 
 	synchronizer := &app.CompetitionSynchronization{
 		Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
-		RunTx: runTx, DeadlineChecks: catalog, DeadlineProvider: pandaProvider,
+		RunTx: runTx, DeadlineChecks: catalog, DeadlineProvider: pandaProvider, PollSchedules: pollMessages,
 		Predictions: predictionService, Settlement: settlement, EventCompletion: completion, TeamMatch: teamMatch,
 		FollowFeed: targetSubscriptions, TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Metrics: metrics, Log: log,
@@ -410,7 +410,8 @@ func run() error {
 			telegram.WithQuietHours(electionGateway, chats, clock),
 			telegram.WithQuietHours(telegram.NewBigEventPublisher(telegramClient, chats, texts), chats, clock),
 			telegram.WithQuietHours(telegram.NewTargetCrossSellPublisher(telegramClient, chats, texts), chats, clock),
-			telegram.NewUnsubscribeConfirmationPublisher(telegramClient, chats, texts, metrics),
+			&telegram.UnsubscribeConfirmationPublisher{Client: telegramClient, Chats: chats, Texts: texts, Metrics: metrics,
+				Approvals: pendingApprovals, Subscriptions: subscriptions, Authorization: authorization, Clock: clock},
 			telegram.NewResultRecapPublisher(telegramClient, chats, texts, metrics),
 			telegram.NewPollReminderPublisher(telegramClient, chats, texts, metrics, predictionsRepo, clock, cfg.PollReminderLead),
 			telegram.NewTeamMatchAskPublisher(telegramClient, chats, texts, metrics),

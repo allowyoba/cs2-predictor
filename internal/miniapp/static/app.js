@@ -401,7 +401,6 @@
       : t('ui.not_enough_data'));
     renderGameRail(data.games || []);
     renderAnalytics(data);
-    renderAchievements(data);
     renderProfile(data);
   }
 
@@ -1444,18 +1443,29 @@
 
   // --- chats -------------------------------------------------------------
 
+  let chatMedalTotal = null;
+
   async function loadChats() {
     const revision = (loadVersions.get('chats') || 0) + 1; loadVersions.set('chats', revision);
     const root = document.querySelector('#chatStandings');
-    if (!root) return;
+    const medals = document.querySelector('#medalList');
+    if (!root || !medals) return;
+    root.replaceChildren(emptyLine(t('ui.loading')));
+    medals.closest('section').hidden = false;
+    medals.replaceChildren(emptyLine(t('ui.loading')));
+    if (dashboard) renderAchievements(dashboard);
     try {
       const body = await fetchJSON(`/api/miniapp/v1/me/chats${scopeQuery()}`, { signed: true, requestKey: 'chats' });
       if (revision !== loadVersions.get('chats')) return;
-      renderChats(body.chats || []);
-      renderMedals(body.medals || []);
+      if (!Array.isArray(body.chats) || !Array.isArray(body.medals)) throw new Error('invalid chat statistics');
+      chatMedalTotal = body.medals.length;
+      renderChats(body.chats);
+      renderMedals(body.medals);
+      if (dashboard) renderAchievements(dashboard);
     } catch (error) {
       if (revision !== loadVersions.get('chats')) return;
-      if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
+      if (revoked || suspended) return;
+      medals.closest('section').hidden = true;
       root.replaceChildren(failedLine(describeFailure(error, t('ui.chat_statistics')), loadChats));
     }
   }
@@ -1499,14 +1509,11 @@
     const root = document.querySelector('#chatStandings');
     if (!root) return;
     if (chats.length === 0) {
-      chatMedalTotal = 0;
       root.replaceChildren(emptyLine(scopeIsNarrowed()
         ? t('ui.no_settled_predictions_match_this_filter_yet')
         : t('ui.your_chats_appear_here_once_they_have_settled_predictions')));
       return;
     }
-    chatMedalTotal = chats.reduce((sum, c) => sum + c.gold + c.silver + c.bronze, 0);
-    if (dashboard) renderAchievements(dashboard);
     root.replaceChildren(...chats.map((chat) => {
       const row = el('article', 'chat-row');
       const copy = el('div', 'chat-copy');
@@ -1654,21 +1661,20 @@
   let annualChat = null;
   let annualTimer;
   let annualRevision = 0;
-  let yearAwards = [];
-  let yearAwardsLoaded = false;
+  let yearAwards = null;
   let yearAwardsBusy = false;
   let yearAwardsError = false;
   async function loadYearAwards() {
-    if (yearAwardsLoaded || yearAwardsBusy) return;
+    if (yearAwardsBusy) return;
     yearAwardsBusy = true;
     const revision = (loadVersions.get('year-awards') || 0) + 1;
     loadVersions.set('year-awards', revision);
     try {
-      const response = await fetchJSON('/api/miniapp/v1/me/year-awards', {signed: true, requestKey: 'year-awards'});
+      const filter = scope.chat === null ? '' : '?chat=' + encodeURIComponent(scope.chat);
+      const response = await fetchJSON('/api/miniapp/v1/me/year-awards' + filter, {signed: true, requestKey: 'year-awards'});
       if (revision !== loadVersions.get('year-awards')) return;
       if (!Array.isArray(response)) throw new Error('invalid awards response');
-      yearAwards = response;
-      yearAwardsLoaded = true;
+      yearAwards = response.filter((award) => scope.chat === null || award.chat_id === scope.chat);
       yearAwardsError = false;
     } catch (_) {
       if (revision === loadVersions.get('year-awards')) yearAwardsError = true;
@@ -1682,14 +1688,13 @@
 
   function achievementsFor(data) {
     const inputs = achievementInputs(data);
-    return yearAwards.map((award) => ({
+    return (yearAwards || []).map((award) => ({
       title: t('ui.year_award', award.year), rule: award.chat_title + ' · ' + t('ui.year_votes', award.votes || 0), goal: 1, value: 1, url: award.poll_url,
-    })).concat(ACHIEVEMENTS.map((item) => ({
-      title: item.title,
-      rule: item.rule,
-      goal: item.goal,
-      value: Math.max(0, item.of(inputs) || 0),
-    })));
+    })).concat(ACHIEVEMENTS.flatMap((item) => {
+      const value = item.of(inputs);
+      if (value === null) return [];
+      return [{ title: item.title, rule: item.rule, goal: item.goal, value: Math.max(0, value || 0) }];
+    }));
   }
 
   /**
@@ -1723,11 +1728,13 @@
   function renderAchievements(data) {
     const list = document.querySelector('#achievementList');
     const summary = document.querySelector('#achievementSummary');
-    if (!list || !summary) return;
+    if (!list || !summary || dashboardScope !== scopeQuery()) return;
 
     const items = achievementsFor(data);
     const earned = items.filter((item) => item.value >= item.goal).length;
-    summary.replaceChildren(
+    // The total needs both the medal count and the annual awards.
+    if (chatMedalTotal === null || yearAwards === null) summary.replaceChildren();
+    else summary.replaceChildren(
       summaryTile(String(earned), t('ui.earned')),
       summaryTile(String(items.length - earned), t('ui.in_progress')),
       summaryTile(percentText(Math.round((earned / items.length) * 100)), t('ui.in_the_catalogue')),
@@ -1747,7 +1754,8 @@
       fill.style.width = `${Math.min(100, Math.round((item.value / item.goal) * 100))}%`;
       bar.append(fill);
       body.append(head, el('p', null, item.rule), bar);
-      if (item.url) {const link=el('a','stream-link',t('ui.view_results'));link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';body.append(link);}
+      const link = item.url && pollLink(item.url, t('ui.view_results'));
+      if (link) body.append(link);
       card.append(body);
       return {card, done, item};
     });
@@ -1860,9 +1868,6 @@
   }
 
   // --- history ----------------------------------------------------------
-
-  /** chatMedalTotal is every medal won across chats, for the catalogue. */
-  let chatMedalTotal = 0;
 
   /**
    * historyResult is the one narrowing this screen owns: correct or
@@ -2514,7 +2519,7 @@
     invalidateSession();
     cancelScreenReads();
     dashboard = dashboardScope = settings = adminChatID = annualChat = null;
-    yearAwards = []; recentEntries = []; annualChats = [];
+    recentEntries = []; annualChats = [];
     settingDrafts.clear(); expandedSettings.clear(); screenStack.length = 0;
     for (const selector of ['main', '#chatRail', '#gameRail', '#profilePill', '#appStatus']) {
       document.querySelector(selector)?.replaceChildren();
@@ -2943,6 +2948,12 @@
     ++annualRevision;
     clearTimeout(annualTimer);
     yearAwardsBusy = false;
+    yearAwardsError = false;
+    yearAwards = null;
+    chatMedalTotal = null;
+    for (const selector of ['#achievementList', '#achievementSummary', '#medalList', '#chatStandings', '#yearElection']) {
+      document.querySelector(selector)?.replaceChildren();
+    }
     if (!keepSettings) {
       ++adminChatRevision;
       cancelRequest('admin-chat-settings');
@@ -2972,7 +2983,6 @@
     suspended = false;
     revalidating = true;
     settings = null;
-    yearAwardsLoaded = false; yearAwards = [];
     for (const selector of ['#adminSurface', '#favoritesSurface', '#favoritesStatus', '#duelsSurface', '#duelsStatus', '#menuSurface', '#menuStatus', '#adminStatus', '#adminChat', '#chatSettings', '#personalSettings', '#yearElection']) {
       document.querySelector(selector)?.replaceChildren();
     }
@@ -2987,7 +2997,7 @@
     const revision = ++refreshRevision;
     cancelRequest('schedule-export');
     recentEntries = [];
-    for (const selector of ['#scheduleList', '#historyFeed', '#activeList', '#recentMatches', '#rollingChart', '#playoffRounds', '#chatStandings', '#medalList', '#yearElection']) {
+    for (const selector of ['#scheduleList', '#historyFeed', '#activeList', '#recentMatches', '#rollingChart', '#playoffRounds']) {
       document.querySelector(selector)?.replaceChildren(emptyLine(t('ui.loading')));
     }
     setText('#activeCount', '');
@@ -3801,8 +3811,18 @@
     const gameControls = [];
     for (const game of chat.games) {
       const label = GAME_TOGGLE_LABELS[game.game] || game.game;
-      gameControls.push(switchRow({ kind: game.game, on: game.enabled }, (on) => patch({ game: { game: game.game, enabled: on } }), label));
-      if (game.enabled) gameControls.push(switchRow({ kind: game.game + ':auto', on: game.auto_subscribe }, (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
+      if (!game.enabled) {
+        gameControls.push(switchRow({ kind: game.game, on: false }, () => patch({ game: { game: game.game, enabled: true } }), label));
+        continue;
+      }
+      const review = el('button', 'setting-row');
+      review.append(el('strong', null, label), el('span', 'setting-value', t('ui.game_disable_review')));
+      review.addEventListener('click', () => {
+        if (!review.isConnected || adminChatID !== String(chat.id)) return;
+        showScreen('admin', { deeper: true, menuAction: { chat_id: Number(chat.id), callback: 'settings:games:review:' + game.game } });
+      });
+      gameControls.push(review, switchRow({ kind: game.game + ':auto', on: game.auto_subscribe },
+        (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
     }
     const grouped = groupPreferences((chat.notify || []).filter((entry) => !['model_odds','market_odds','market_late'].includes(entry.kind)), (entry, on) => patch({ notify: { kind: entry.kind, on } }));
     const categorySection = (category, extra = []) => settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'),

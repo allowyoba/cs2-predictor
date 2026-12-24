@@ -358,7 +358,7 @@ func TestSubscribedEvents_OffersTopicButtonOnlyInsideAnActualTopic(t *testing.T)
 
 	eventID := common.NewEventID()
 	handler.Catalog = &dataCatalog{events: map[common.EventID]competition.Event{eventID: {ID: eventID, Name: "Major", Game: competition.GameCS2}}}
-	subDataSubs := &dataSubsForTopicButtonTest{subs: []subscription.EventSubscription{{ChatID: chatID, EventID: eventID, Active: true}}}
+	subDataSubs := &dataSubs{subs: []subscription.EventSubscription{{ChatID: chatID, EventID: eventID, Active: true}}}
 	handler.Subscriptions = subDataSubs
 
 	data := "events:mine"
@@ -395,30 +395,6 @@ func TestSubscribedEvents_OffersTopicButtonOnlyInsideAnActualTopic(t *testing.T)
 			t.Fatalf("expected no topic button when viewed from General, got %v", labelsGeneral)
 		}
 	}
-}
-
-// dataSubsForTopicButtonTest is a minimal subscription.Repository fake with
-// a fixed Subscriptions() result — kept separate from the shared dataSubs
-// fake (in callbacks_test.go) so this test doesn't need to reach into its
-// Subscribe/Unsubscribe bookkeeping.
-type dataSubsForTopicButtonTest struct {
-	subs []subscription.EventSubscription
-}
-
-func (s *dataSubsForTopicButtonTest) Subscribe(_ context.Context, sub subscription.EventSubscription) (subscription.EventSubscription, error) {
-	return sub, nil
-}
-func (s *dataSubsForTopicButtonTest) Unsubscribe(context.Context, common.ChatID, common.EventID) error {
-	return nil
-}
-func (s *dataSubsForTopicButtonTest) SubscribedChats(context.Context, common.EventID) ([]common.ChatID, error) {
-	return nil, nil
-}
-func (s *dataSubsForTopicButtonTest) ActiveEventIDs(context.Context) ([]common.EventID, error) {
-	return nil, nil
-}
-func (s *dataSubsForTopicButtonTest) Subscriptions(context.Context, common.ChatID) ([]subscription.EventSubscription, error) {
-	return s.subs, nil
 }
 
 // TestSettingsGamesToggleCallback_TogglesAndRequiresManager mirrors

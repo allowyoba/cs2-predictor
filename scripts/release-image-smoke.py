@@ -2,6 +2,7 @@
 """Exercise the release image and its predecessor against one isolated database."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -63,21 +64,25 @@ import sys
 import urllib.parse
 import urllib.request
 
-def page(**params):
+def read(path, **params):
     request = urllib.request.Request(
-        "http://bot:8080/api/miniapp/v1/me/history?" + urllib.parse.urlencode({"limit": 1, **params}),
+        "http://bot:8080/api/miniapp/v1/me/" + path + "?" + urllib.parse.urlencode(params),
         headers={"Authorization": sys.argv[1]},
     )
     with urllib.request.urlopen(request, timeout=8) as response:
         return json.load(response)
 
-first = page()
+first = read("history", limit=1)
 assert first["count"] == 1 and first["entries"][0]["points"] == 2, first
-second = page(cursor=first["next_cursor"])
+second = read("history", limit=1, cursor=first["next_cursor"])
 assert second["count"] == 1 and second["entries"][0]["points"] == 1, second
 assert first["entries"][0]["played_at"] > second["entries"][0]["played_at"], (first, second)
 assert first["entries"][0]["event_id"] == second["entries"][0]["event_id"], (first, second)
 assert "next_cursor" not in second, second
+
+selected = read("chats", game="CS2", chat=-90123)["chats"]
+assert len(selected) == 1 and selected[0]["predictions"] == 2 and selected[0]["points"] == 3
+assert read("chats", game="DOTA2", chat=-90123)["chats"] == []
 """
 
 CALENDAR_REQUEST = """
@@ -132,8 +137,42 @@ INSERT INTO prediction_vote(poll_id,user_id,option_index,voted_at) VALUES
 INSERT INTO score_award(poll_id,user_id,points,kind,awarded_at) VALUES
   ('{FINISHED_POLL}',{USER_ID},2,'EXACT_SCORE',now()),
   ('00000000-0000-0000-0000-000000000223',{USER_ID},1,'OUTCOME',now()-interval '2 hours');
-INSERT INTO match_settlement(poll_id,result_hash,settled_at) VALUES ('{FINISHED_POLL}','baseline-settlement',now());
 """
+
+
+def baseline_fixture(versions):
+    # Migration 111 backfills old settlements. Later releases write the award at settlement.
+    column, value = (",exact_points", ",2") if 111 in versions else ("", "")
+    return FIXTURE + f"""
+INSERT INTO match_settlement(poll_id,result_hash,settled_at{column})
+VALUES ('{FINISHED_POLL}','baseline-settlement',now(){value});
+"""
+
+
+class SmokeParser(argparse.ArgumentParser):
+    def error(self, message):
+        super().error("invalid smoke-test arguments, see --help")
+
+
+@contextmanager
+def stage(name):
+    # Child output, command arguments and assertion values can contain private data.
+    try:
+        yield
+    except Exception as error:
+        if isinstance(error, subprocess.CalledProcessError):
+            category = f"subprocess exit {error.returncode}"
+        elif isinstance(error, (subprocess.TimeoutExpired, TimeoutError)):
+            category = "timeout"
+        elif isinstance(error, AssertionError):
+            category = "unexpected result"
+        elif isinstance(error, (ValueError, KeyError, TypeError)):
+            category = "invalid response"
+        elif isinstance(error, OSError):
+            category = "system error"
+        else:
+            category = "unexpected error"
+        raise SystemExit(f"Release validation failed during {name} ({category}).") from None
 
 
 def docker(*args, data=None, check=True):
@@ -147,7 +186,7 @@ def wait_for(*args):
         if docker(*args, check=False).returncode == 0:
             return
         time.sleep(0.5)
-    raise RuntimeError(f"timed out waiting for {args[1]}")
+    raise TimeoutError
 
 
 def init_data():
@@ -190,6 +229,9 @@ def smoke(args):
             "unexpected_migrations": sorted(applied - expected),
         }
 
+    def check_award():
+        assert sql(f"SELECT exact_points FROM match_settlement WHERE poll_id='{FINISHED_POLL}';") == "2"
+
     def launch(image, commit):
         start(
             bot, "bot",
@@ -215,51 +257,55 @@ def smoke(args):
 
     docker("network", "create", "--internal", network)
     try:
-        start(db, "db", "-e", "POSTGRES_DB=fixture", "-e", "POSTGRES_USER=fixture",
-              "-e", "POSTGRES_PASSWORD=fixture-password", "postgres:17-alpine")
-        wait_for("exec", db, "pg_isready", "-h", "127.0.0.1", "-U", "fixture", "-d", "fixture")
-        start(mock, "mock", "python:3.12-alpine", "python", "-c", MOCK)
-        launch(args.baseline, args.baseline_commit)
-        baseline_versions = schema_versions()
-        assert baseline_versions, "Baseline did not apply any migrations"
-        sql(FIXTURE)
-        requests(1)
-        stop(bot)
+        with stage("service startup"):
+            start(db, "db", "-e", "POSTGRES_DB=fixture", "-e", "POSTGRES_USER=fixture",
+                  "-e", "POSTGRES_PASSWORD=fixture-password", "postgres:17-alpine")
+            wait_for("exec", db, "pg_isready", "-h", "127.0.0.1", "-U", "fixture", "-d", "fixture")
+            start(mock, "mock", "python:3.12-alpine", "python", "-c", MOCK)
+        with stage("baseline migration"):
+            launch(args.baseline, args.baseline_commit)
+            baseline_versions = schema_versions()
+            assert baseline_versions, "Baseline did not apply any migrations"
+            sql(baseline_fixture(baseline_versions))
+            if 111 in baseline_versions:
+                check_award()
+            requests(1)
+            stop(bot)
 
-        launch(args.candidate, args.commit)
-        assert_schema(expected)
-        assert sql(f"SELECT exact_points FROM match_settlement WHERE poll_id='{FINISHED_POLL}';") == "2"
-        requests(args.requests)
-        docker("exec", mock, "python", "-c", HISTORY_REQUESTS, init_data())
-        before = calendar()
-        sql("""UPDATE esport_match SET scheduled_at=scheduled_at+interval '1 hour', version=version+1
-               WHERE id='00000000-0000-0000-0000-000000000122';""")
-        after = calendar()
-        assert before["UID"] == after["UID"] == "00000000-0000-0000-0000-000000000122@cs2predictor", (before, after)
-        assert before["DTSTART"] < after["DTSTART"] and int(after["SEQUENCE"]) == int(before["SEQUENCE"])+1, (before, after)
-        payload = json.dumps({"update_id": 1001, "poll_answer": {
-            "poll_id": "fixture-open", "user": {"id": USER_ID, "first_name": "Fixture"}, "option_ids": [1],
-        }})
-        for _ in range(2):
-            docker("exec", bot, "curl", "-fsS", "--max-time", "8",
-                   "-H", f"X-Telegram-Bot-Api-Secret-Token: {WEBHOOK_SECRET}", "-H", "Content-Type: application/json",
-                   "--data", payload, "http://localhost:8080/telegram/webhook")
-        assert sql(f"SELECT count(*) FROM prediction_vote_revision WHERE poll_id='{OPEN_POLL}' AND option_index=1;") == "1"
-        stop(bot)
+        with stage("candidate migration"):
+            launch(args.candidate, args.commit)
+            assert_schema(expected)
+            check_award()
+        with stage("authenticated requests"):
+            requests(args.requests)
+        with stage("history"):
+            docker("exec", mock, "python", "-c", HISTORY_REQUESTS, init_data())
+        with stage("calendar"):
+            before = calendar()
+            sql("""UPDATE esport_match SET scheduled_at=scheduled_at+interval '1 hour', version=version+1
+                   WHERE id='00000000-0000-0000-0000-000000000122';""")
+            after = calendar()
+            assert before["UID"] == after["UID"] == "00000000-0000-0000-0000-000000000122@cs2predictor", (before, after)
+            assert before["DTSTART"] < after["DTSTART"] and int(after["SEQUENCE"]) == int(before["SEQUENCE"])+1, (before, after)
+        with stage("webhook replay"):
+            payload = json.dumps({"update_id": 1001, "poll_answer": {
+                "poll_id": "fixture-open", "user": {"id": USER_ID, "first_name": "Fixture"}, "option_ids": [1],
+            }})
+            for _ in range(2):
+                docker("exec", bot, "curl", "-fsS", "--max-time", "8",
+                       "-H", f"X-Telegram-Bot-Api-Secret-Token: {WEBHOOK_SECRET}", "-H", "Content-Type: application/json",
+                       "--data", payload, "http://localhost:8080/telegram/webhook")
+            assert sql(f"SELECT count(*) FROM prediction_vote_revision WHERE poll_id='{OPEN_POLL}' AND option_index=1;") == "1"
+            stop(bot)
 
-        launch(args.baseline, args.baseline_commit)
-        assert_schema(expected)
-        requests(1)
-        assert sql(f"SELECT option_index FROM prediction_vote WHERE poll_id='{OPEN_POLL}' AND user_id={USER_ID};") == "1"
+        with stage("rollback"):
+            launch(args.baseline, args.baseline_commit)
+            assert_schema(expected)
+            check_award()
+            requests(1)
+            assert sql(f"SELECT option_index FROM prediction_vote WHERE poll_id='{OPEN_POLL}' AND user_id={USER_ID};") == "1"
         print(f"Schema {max(baseline_versions)} → {max(expected)}; "
               f"{args.requests} authenticated requests, history pagination, calendar revisions, webhook deduplication and application rollback passed.")
-    except (subprocess.CalledProcessError, RuntimeError, AssertionError) as err:
-        if isinstance(err, subprocess.CalledProcessError):
-            print(err.stderr[-5000:])
-        if bot in containers:
-            logs = docker("logs", bot, check=False)
-            print(logs.stdout[-5000:] + logs.stderr[:5000])
-        raise
     finally:
         for name in reversed(containers):
             docker("stop", "-t", "5", name, check=False)
@@ -268,10 +314,11 @@ def smoke(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = SmokeParser(description=__doc__)
     parser.add_argument("--baseline", required=True, help="published predecessor image or local equivalent")
     parser.add_argument("--baseline-commit", required=True)
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--commit", required=True, help="expected candidate commit reported by /version")
     parser.add_argument("--requests", type=int, default=600)
-    smoke(parser.parse_args())
+    with stage("environment setup or cleanup"):
+        smoke(parser.parse_args())

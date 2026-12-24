@@ -2,6 +2,7 @@ package competition
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -203,5 +204,28 @@ func TestMatch_StreamFor(t *testing.T) {
 				t.Errorf("StreamFor(%s) = %q, %v, want %q, %v", c.preferred, stream.URL, ok, c.wantURL, c.wantOK)
 			}
 		})
+	}
+}
+
+func TestAllowsScoreMatchesAllPollOptions(t *testing.T) {
+	for _, kind := range []SeriesKind{BestOf, FirstTo, FixedMaps, "unknown"} {
+		for size := 1; size <= 13; size++ {
+			format, err := NewSeriesFormat(kind, size)
+			if err != nil {
+				t.Fatal(err)
+			}
+			options := format.PossibleScores()
+			for a := -1; a <= size+1; a++ {
+				for b := -1; b <= size+1; b++ {
+					score := MatchScore{First: a, Second: b}
+					if format.IsFinalScore(score) != slices.Contains(options, score) {
+						t.Fatalf("format %v score %v inconsistent with poll options", format, score)
+					}
+				}
+			}
+		}
+	}
+	if (SeriesFormat{Kind: FixedMaps}).IsFinalScore(MatchScore{}) {
+		t.Fatal("empty series accepted")
 	}
 }

@@ -17,6 +17,23 @@ const (
 	deadlineSnapshotFreshness = 5 * time.Second
 )
 
+type PollScheduleQueue interface {
+	QueuePollSchedules(context.Context, common.MatchID, time.Time) error
+}
+
+func pollScheduleChanged(old *competition.Match, next competition.Match) bool {
+	if old == nil || (next.Status != competition.MatchNotStarted && next.Status != competition.MatchPostponed) {
+		return false
+	}
+	changed := func(a, b *time.Time) bool {
+		if a == nil || b == nil {
+			return a != b
+		}
+		return a.UnixMicro() != b.UnixMicro()
+	}
+	return old.Status != next.Status || changed(old.ScheduledAt, next.ScheduledAt) || changed(old.ActualStartedAt, next.ActualStartedAt)
+}
+
 type DeadlineCheckStore interface {
 	PollDeadlineCheckPending(ctx context.Context, now, horizon time.Time) (bool, error)
 	PollDeadlineCurrent(context.Context, competition.MatchDeadlineCheck, time.Time) (bool, error)
@@ -132,7 +149,7 @@ func (s *CompetitionSynchronization) checkPollDeadline(ctx context.Context, chec
 
 func (s *CompetitionSynchronization) applyDeadlineCheck(ctx context.Context, check competition.MatchDeadlineCheck, match competition.Match) error {
 	if match.Status == competition.MatchNotStarted || match.Status == competition.MatchPostponed {
-		if !s.hasPollSchedule(match) || match.ScheduledAt.Equal(check.Deadline) {
+		if match.ActualStartedAt != nil || (match.Status == competition.MatchNotStarted && match.ScheduledAt == nil) {
 			return nil
 		}
 		previous, err := s.Catalog.FindMatch(ctx, match.ID)
@@ -141,8 +158,12 @@ func (s *CompetitionSynchronization) applyDeadlineCheck(ctx context.Context, che
 		}
 		// The deadline lookup changes scheduling only. Catalog enrichment and
 		// participant corrections belong to the full match sync.
-		previous.ScheduledAt, previous.Status = match.ScheduledAt, match.Status
-		_, err = s.saveMatchSnapshot(ctx, nil, *previous)
+		updated := *previous
+		updated.ScheduledAt, updated.Status = match.ScheduledAt, match.Status
+		if !pollScheduleChanged(previous, updated) && (updated.ScheduledAt == nil || updated.ScheduledAt.Equal(check.Deadline)) {
+			return nil
+		}
+		_, err = s.saveMatchSnapshot(ctx, previous, updated)
 		return err
 	}
 	return s.processMatch(ctx, match)

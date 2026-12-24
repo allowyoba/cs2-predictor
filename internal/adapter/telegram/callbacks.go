@@ -55,7 +55,9 @@ func (h *UpdateHandler) groupCallback(ctx context.Context, cb *CallbackQuery, se
 	if cb.Message.EphemeralMessageID != nil || strings.HasPrefix(data, "stats:notif:") || strings.HasPrefix(data, "odds:play:") || strings.HasPrefix(data, "odds:vote:") {
 		ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: cb.Message.Chat.ID, userID: cb.From.ID, callbackID: cb.ID, ephemeralID: cb.Message.EphemeralMessageID, keepOriginal: strings.HasPrefix(data, "stats:notif:")})
 	}
-	h.touchMenu(ctx, settings.ChatID, cb.Message.MessageID)
+	if cb.Message.Poll == nil {
+		h.touchMenu(ctx, settings.ChatID, cb.Message.MessageID)
+	}
 
 	ctx, observation := common.ObserveNavigation(ctx)
 	answered, cbErr := h.routeCallback(ctx, cb, settings, data)
@@ -72,6 +74,10 @@ func (h *UpdateHandler) groupCallback(ctx context.Context, cb *CallbackQuery, se
 	return nil
 }
 
+func privateManagementAction(data string) bool {
+	return strings.HasPrefix(data, "bulk:") || strings.HasPrefix(data, "events:cleanup")
+}
+
 // routeCallback dispatches button data and reports whether the handler already answered
 // with a toast, avoiding a second answer.
 //
@@ -85,7 +91,7 @@ func (h *UpdateHandler) routeCallback(ctx context.Context, cb *CallbackQuery, se
 	if data == "noop" {
 		return false, nil
 	}
-	if strings.HasPrefix(data, "bulk:") && (cb.Message == nil || cb.Message.Chat.Type != "private" || cb.Message.Chat.ID != cb.From.ID) {
+	if privateManagementAction(data) && (cb.Message == nil || cb.Message.Chat.Type != "private" || cb.Message.Chat.ID != cb.From.ID) {
 		return false, chat.ErrAccessDenied
 	}
 	actor := common.UserID{Value: cb.From.ID}
@@ -118,6 +124,9 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		data = *cb.Data
 	}
 	userID := common.UserID{Value: cb.From.ID}
+	if surfaceFrom(ctx) == nil {
+		ctx = h.Authorization.WithMenuMembership(ctx, userID)
+	}
 	locale := h.userLocale(ctx, userID)
 	target := editTargetFromCallback(cb, common.ChatID{Value: cb.Message.Chat.ID})
 
@@ -127,6 +136,10 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	// from here inherit the same scope (see scopeKeyboard), so the whole
 	// panel stays bound to its chat as the user navigates it.
 	scope, data := splitCallbackScope(data)
+	// Explicit Mini App actions also need a group stamp on their child buttons.
+	if p := surfaceFrom(ctx); p != nil && p.menu != nil && p.managedChat != nil && scope == (callbackScope{}) {
+		scope = chatScope(*p.managedChat)
+	}
 	ctx = withCallbackScope(ctx, scope)
 	h.markDMReachable(ctx, userID)
 	var observation *common.Navigation

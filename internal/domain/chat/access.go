@@ -91,13 +91,13 @@ func (role MemberRole) isMember() bool {
 
 type membershipKey struct{}
 type menuMembership struct {
-	auth    *AuthorizationService
-	user    common.UserID
-	members sync.Map
+	auth  *AuthorizationService
+	user  common.UserID
+	roles sync.Map
 }
 
-// WithMenuMembership shares only the membership bit from a live manager check
-// with the same person's day summary. Permission checks always fetch a fresh role.
+// WithMenuMembership shares live role lookups within one rendered view.
+// Every administrative action still checks the current role independently.
 func (s *AuthorizationService) WithMenuMembership(ctx context.Context, user common.UserID) context.Context {
 	return context.WithValue(ctx, membershipKey{}, &menuMembership{auth: s, user: user})
 }

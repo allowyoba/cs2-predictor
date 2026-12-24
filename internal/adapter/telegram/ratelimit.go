@@ -120,6 +120,16 @@ func (l *rateLimiter) gcLocked(now time.Time) {
 	}
 }
 
+// Membership lookups share the global budget but send no message to the chat.
+func messageDestination(method string, payload any) int64 {
+	switch method {
+	case "getChatMember", "getChatAdministrators":
+		return 0
+	default:
+		return chatIDFromPayload(payload)
+	}
+}
+
 // chatIDFromPayload digs the destination chat out of a Bot API payload, so
 // pacing works without every call site having to declare it. Telegram's own
 // field is always named chat_id, and is either the numeric id or a

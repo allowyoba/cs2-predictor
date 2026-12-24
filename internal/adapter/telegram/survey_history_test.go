@@ -128,3 +128,40 @@ func TestSurveyHistoryWaitsForFinalCounts(t *testing.T) {
 		}
 	}
 }
+
+func TestSurveyRecheckHistoryRequiresConfirmation(t *testing.T) {
+	srv, _ := newRecordingServer(t)
+	defer srv.Close()
+	h, _ := newTestHandler(t, srv)
+	now := time.Now().UTC().Truncate(time.Second)
+	h.Clock = common.FixedClock(now)
+	for _, locale := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		s := chat.Settings{Locale: locale}
+		for _, issue := range []common.SurveyCheckIssue{
+			common.SurveyCheckNoTally, common.SurveyCheckMismatch, common.SurveyCheckTotals,
+			common.SurveyCheckNotClosed, common.SurveyCheckUnavailable,
+		} {
+			item := common.SurveyReport{OpenUpdateSeen: true, RecheckIssue: issue, CloseDate: now.Add(-3 * time.Minute).Unix()}
+			if !strings.Contains(h.surveyReport(item, s, 1), text(t, locale, "setup.waiting")) {
+				t.Fatal("recovery advised too early")
+			}
+			item.CloseDate = now.Add(-5 * time.Minute).Unix()
+			want := text(t, locale, "setup.recheck_"+string(issue))
+			if !strings.Contains(h.surveyReport(item, s, 1), want) || !strings.Contains(want, "/survey_result") {
+				t.Errorf("missing reason or action for %s, %s", locale, issue)
+			}
+			item.ClosureIssue = "mode"
+			if !strings.Contains(h.surveyReport(item, s, 1), text(t, locale, "setup.reject_mode")) {
+				t.Fatal("webhook diagnostic lost")
+			}
+			item.Completed, item.Delivered = true, true
+			if strings.Contains(h.surveyReport(item, s, 1), "/survey_result") {
+				t.Fatal("completed poll still suggests manual recovery")
+			}
+		}
+		item := common.SurveyReport{RecheckIssue: "private-detail", CloseDate: now.Add(-time.Hour).Unix()}
+		if strings.Contains(h.surveyReport(item, s, 1), "private-detail") {
+			t.Fatal("unexpected status displayed")
+		}
+	}
+}

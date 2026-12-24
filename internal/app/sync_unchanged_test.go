@@ -65,3 +65,46 @@ func TestSaveMatchSnapshotReusesOnlyUnchangedFinal(t *testing.T) {
 		})
 	}
 }
+
+func TestIncompleteFinalCannotEraseEarlierResult(t *testing.T) {
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	previous := competition.Match{
+		ID: common.NewMatchID(), EventID: common.NewEventID(), ExternalID: "fixture", Status: competition.MatchFinished,
+		FirstTeam: &competition.Team{ID: common.NewTeamID()}, SecondTeam: &competition.Team{ID: common.NewTeamID()},
+		Format: format, Score: &competition.MatchScore{First: 2, Second: 1}, Maps: []competition.MapScore{{Position: 1, First: 13, Second: 6}},
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*competition.Match)
+		keep   bool
+	}{
+		{"score omitted", func(*competition.Match) {}, true},
+		{"changed opponents", func(m *competition.Match) { m.SecondTeam = &competition.Team{ID: common.NewTeamID()} }, false},
+		{"changed format", func(m *competition.Match) { m.Format.Size = 5 }, false},
+		{"other match", func(m *competition.Match) { m.ID = common.NewMatchID() }, false},
+		{"new event", func(m *competition.Match) { m.EventID = common.NewEventID() }, false},
+		{"resumed", func(m *competition.Match) { m.Status = competition.MatchRunning }, false},
+		{"forfeit", func(m *competition.Match) { m.Status = competition.MatchForfeit }, false},
+		{"cancelled", func(m *competition.Match) { m.Status = competition.MatchCancelled }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			incoming := previous
+			incoming.Score = nil
+			incoming.Maps = nil
+			tc.change(&incoming)
+			catalog := &finalSnapshotCatalog{fakeSyncCatalog: newFakeSyncCatalog()}
+			syncer := &CompetitionSynchronization{Catalog: catalog}
+			got, err := syncer.saveMatchSnapshot(t.Context(), &previous, incoming)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.keep {
+				if got.Score == nil || *got.Score != *previous.Score || len(got.Maps) != 1 || catalog.saves != 0 || len(catalog.queued) != 1 || catalog.queued[0] {
+					t.Fatal("incomplete response replaced confirmed score")
+				}
+			} else if got.Score != nil || len(got.Maps) != 0 || catalog.saves != 1 || len(catalog.queued) != 0 {
+				t.Fatal("reused score outside its original context")
+			}
+		})
+	}
+}
