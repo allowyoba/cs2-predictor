@@ -291,17 +291,28 @@ func paintAward(p painter, mask *image.Alpha, s Scene) error {
 	return p.ink(s.Detail, 500, 776, 888, 32, muted)
 }
 func initials(s string) string {
-	r := []rune(strings.Map(func(c rune) rune {
-		if unicode.IsLetter(c) || unicode.IsDigit(c) {
-			return c
+	var letters []rune
+	for _, word := range strings.Fields(s) {
+		hasFirstWord := len(letters) > 0
+		for _, c := range word {
+			if !unicode.IsLetter(c) && !unicode.IsDigit(c) {
+				continue
+			}
+			if hasFirstWord {
+				return string([]rune{letters[0], unicode.ToUpper(c)})
+			}
+			letters = append(letters, unicode.ToUpper(c))
+			if len(letters) == 2 {
+				break
+			}
 		}
-		return -1
-	}, s))
-	if len(r) == 0 {
+	}
+	if len(letters) == 0 {
 		return "—"
 	}
-	return strings.ToUpper(string(r[:min(2, len(r))]))
+	return string(letters)
 }
+
 func (p painter) rule(y int) {
 	draw.Draw(p.image, image.Rect(56, y, 944, y+1), image.NewUniform(color.RGBA{R: 43, G: 50, B: 63, A: 255}), image.Point{}, draw.Src)
 }

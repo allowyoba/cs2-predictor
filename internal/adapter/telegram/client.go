@@ -553,6 +553,7 @@ type CopyTextButton struct {
 }
 
 type InlineButton struct {
+	back         bool
 	CopyText     *CopyTextButton `json:"copy_text,omitempty"`
 	Text         string          `json:"text"`
 	CallbackData *string         `json:"callback_data,omitempty"`
@@ -591,11 +592,17 @@ func button(text, callbackData string) InlineButton {
 		b.Disabled = &struct{}{}
 	case strings.HasPrefix(callbackData, "unsubok:"), strings.HasPrefix(callbackData, "moderators:remove:"):
 		b.Style = "danger"
-	case strings.HasPrefix(callbackData, "subscribe:"), strings.HasPrefix(callbackData, "moderators:permapply:"):
+	case strings.HasPrefix(callbackData, "subscribe:"), strings.HasPrefix(callbackData, "setup:send:"), strings.HasPrefix(callbackData, "settings:survey:send:"), strings.HasPrefix(callbackData, "moderators:permapply:"):
 		b.Style = "success"
-	case callbackData == "pstats:results", callbackData == "hub:personal":
+	case callbackData == "menu:upcoming", strings.HasPrefix(callbackData, "setup:review:"):
 		b.Style = "primary"
 	}
+	return b
+}
+
+func primaryLink(text, url string) InlineButton {
+	b := urlButton(text, url)
+	b.Style = "primary"
 	return b
 }
 

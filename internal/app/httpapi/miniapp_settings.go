@@ -97,6 +97,7 @@ type chatSettingsDTO struct {
 	// to turn anything on.
 	Games         []gameToggleDTO `json:"games"`
 	Notify        []switchDTO     `json:"notify"`
+	CanStartSetup bool            `json:"can_start_setup"`
 	CanManage     bool            `json:"can_manage"`
 	ModeratorsURL string          `json:"moderators_hint,omitempty"`
 }
@@ -512,7 +513,7 @@ type chatPatch struct {
 // taken away while somebody has the app in front of them, and a screen is
 // not an authorization.
 func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.NotifySwitchboard, authz MiniAppAuthorizer) http.Handler {
-	return withManagedChatSettings(deps, store, authz, func(w http.ResponseWriter, r *http.Request, user authenticatedUser, id common.ChatID) {
+	return withManagedChatSettings(deps, store, authz, func(w http.ResponseWriter, r *http.Request, user authenticatedUser, id common.ChatID, admin bool) {
 		var patch chatPatch
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, settingsPatchMaxBytes)).Decode(&patch); err != nil {
 			http.Error(w, "invalid body", http.StatusBadRequest)
@@ -533,12 +534,13 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 			return
 		}
 		recordMiniAppChatSettingsChange(r.Context(), deps, id, user)
+		view.CanStartSetup = admin
 		writeJSON(w, view)
 	})
 }
 
 func getChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.NotifySwitchboard, authz MiniAppAuthorizer) http.Handler {
-	return withManagedChatSettings(deps, store, authz, func(w http.ResponseWriter, r *http.Request, _ authenticatedUser, id common.ChatID) {
+	return withManagedChatSettings(deps, store, authz, func(w http.ResponseWriter, r *http.Request, _ authenticatedUser, id common.ChatID, admin bool) {
 		settings, err := store.Find(r.Context(), id)
 		if err != nil {
 			miniAppError(w, deps.Log, "group settings unavailable", err)
@@ -553,11 +555,22 @@ func getChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches co
 			miniAppError(w, deps.Log, "group settings unavailable", err)
 			return
 		}
+		view.CanStartSetup = admin
 		writeJSON(w, view)
 	})
 }
 
-func withManagedChatSettings(deps MiniAppDeps, store MiniAppSettings, authz MiniAppAuthorizer, next func(http.ResponseWriter, *http.Request, authenticatedUser, common.ChatID)) http.Handler {
+func settingsPermission(ctx context.Context, authz MiniAppAuthorizer, id common.ChatID, user common.UserID) (chat.PermissionDecision, error) {
+	if checker, ok := authz.(interface {
+		CheckPermission(context.Context, common.ChatID, common.UserID, chat.Permission) (chat.PermissionDecision, error)
+	}); ok {
+		return checker.CheckPermission(ctx, id, user, chat.PermissionManageGroupSettings)
+	}
+	allowed, err := authz.HasPermission(ctx, id, user, chat.PermissionManageGroupSettings)
+	return chat.PermissionDecision{Allowed: allowed}, err
+}
+
+func withManagedChatSettings(deps MiniAppDeps, store MiniAppSettings, authz MiniAppAuthorizer, next func(http.ResponseWriter, *http.Request, authenticatedUser, common.ChatID, bool)) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		if store == nil || authz == nil {
 			http.Error(w, "settings are not configured", http.StatusServiceUnavailable)
@@ -570,17 +583,17 @@ func withManagedChatSettings(deps MiniAppDeps, store MiniAppSettings, authz Mini
 		}
 		id := common.ChatID{Value: chatID}
 
-		allowed, err := authz.HasPermission(r.Context(), id, user.ID, chat.PermissionManageGroupSettings)
+		decision, err := settingsPermission(r.Context(), authz, id, user.ID)
 		if err != nil && !chat.IsAccessDenied(err) {
 			miniAppError(w, deps.Log, "permission check failed", err)
 			return
 		}
-		if err != nil || !allowed {
+		if err != nil || !decision.Allowed {
 			http.Error(w, "not a manager of this chat", http.StatusForbidden)
 			return
 		}
 
-		next(w, r, user, id)
+		next(w, r, user, id, decision.TelegramAdmin)
 	})
 }
 

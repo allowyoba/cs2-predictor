@@ -17,7 +17,10 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 		return nil
 	}
 
-	text := strings.TrimSpace(*msg.Text)
+	text, addressed := h.addressedText(*msg.Text)
+	if !addressed {
+		return nil
+	}
 	chatID := common.ChatID{Value: msg.Chat.ID}
 	userID := common.UserID{Value: msg.From.ID}
 	locale := h.resolveUserLocale(ctx, userID, msg.From)
@@ -26,7 +29,7 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 	switch {
 	case strings.HasPrefix(text, "/start "):
 		return h.startLink(ctx, sendTarget(chatID, nil), userID, locale, text)
-	case strings.HasPrefix(text, "/start"), strings.HasPrefix(text, "/menu"):
+	case text == "/start", text == "/menu":
 		return h.startLanding(ctx, sendTarget(chatID, nil), userID, locale)
 	case text == "/records":
 		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "season:records")
@@ -40,26 +43,28 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 		return h.duelScreen(ctx, sendTarget(chatID, nil), userID, locale, "duel:home")
 	case text == "/today":
 		return h.openPlayerDay(ctx, sendTarget(chatID, nil), userID, locale, common.ChatID{}, 0, false)
-	case strings.HasPrefix(text, "/stats"):
+	case text == "/stats":
 		return h.privateResultsMenu(ctx, sendTarget(chatID, nil), userID, locale)
 	case text == "/admin":
 		return h.adminHub(ctx, sendTarget(chatID, nil), userID, locale)
+	case text == "/idea":
+		return h.suggestionMenu(ctx, sendTarget(chatID, nil), locale)
 	case text == "/settings":
 		return h.privateSettingsMenu(ctx, sendTarget(chatID, nil), userID, locale)
-	case strings.HasPrefix(text, "/bets"):
+	case text == "/bets":
 		return h.renderPersonalBets(ctx, sendTarget(chatID, nil), userID, locale, "", nil, "", 0)
 	case strings.HasPrefix(text, "/team_match_admin"):
 		return h.handleCommandError(ctx, chat.Settings{ChatID: chatID, Locale: locale}, nil,
 			h.handleTeamMatchAdminCommand(ctx, chatID, userID, locale, strings.TrimSpace(strings.TrimPrefix(text, "/team_match_admin"))))
 	case strings.HasPrefix(text, "/team_matches"):
 		return h.teamMatchQueueMenu(ctx, sendTarget(chatID, nil), userID, locale, 0)
-	case strings.HasPrefix(text, "/paysupport"):
+	case text == "/paysupport":
 		return h.sendText(ctx, chatID, h.Texts.Get("donation.support", locale), nil)
 	case text == "/match_diagnostics", strings.HasPrefix(text, "/match_diagnostics "):
 		return h.matchDiagnostics(ctx, sendTarget(chatID, nil), userID, locale, strings.TrimSpace(strings.TrimPrefix(text, "/match_diagnostics")))
 	case strings.HasPrefix(text, "/provider_status"):
 		return h.providerStatusView(ctx, sendTarget(chatID, nil), userID, locale)
-	case strings.HasPrefix(text, "/help"):
+	case text == "/help":
 		back, err := h.personalRootBack(ctx, userID)
 		if err != nil {
 			return err
@@ -136,7 +141,7 @@ func (h *UpdateHandler) startLink(ctx context.Context, target replyTarget, user 
 	if id, valid := parseAdminDeepLink(text); valid {
 		return h.openManagedChat(ctx, target, user, locale, id)
 	}
-	if id, valid := parseGroupLink(text, "player_"); valid {
+	if id, valid := parseGroupLink(text, playerDeepLinkPrefix); valid {
 		return h.openPlayerDay(ctx, target, user, locale, id, 0, false)
 	}
 	if id, valid := parseStatsDeepLink(text); valid {

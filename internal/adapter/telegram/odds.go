@@ -71,7 +71,7 @@ func (h *UpdateHandler) oddsSettings(ctx context.Context, target replyTarget, se
 			rows = append(rows, []InlineButton{button(statsFilterLabel(selected, h.Texts.Get(oddsRankingLabel(choice), settings.Locale)), "settings:odds:policy:ranking:"+choice)})
 		}
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:tournaments")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:polls")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 func (h *UpdateHandler) toggleOdds(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings) (bool, error) {

@@ -555,7 +555,10 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 	if msg.Text == nil {
 		return nil
 	}
-	text := strings.TrimSpace(*msg.Text)
+	text, addressed := h.addressedText(*msg.Text)
+	if !addressed {
+		return nil
+	}
 
 	// isEventSearchReply's flow can only be entered via the events:search
 	// button, which (since the group /menu hands Events off to a DM — see
@@ -576,15 +579,15 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 		cmdErr = h.searchPlayers(ctx, msg, settings, text)
 	} else {
 		switch {
-		case strings.HasPrefix(text, "/start"), strings.HasPrefix(text, "/menu"):
+		case text == "/start", strings.HasPrefix(text, "/start "), text == "/menu":
 			cmdErr = h.menu(ownerCtx, sendTarget(chatID, msg.MessageThreadID), settings, false)
-		case strings.HasPrefix(text, "/events"):
+		case text == "/events", strings.HasPrefix(text, "/events "):
 			if handled, err := h.tryRedirectToDMAdmin(ctx, settings, msg.MessageThreadID, "dm.redirect_events"); handled {
 				cmdErr = err
 			} else {
 				cmdErr = h.searchEvents(ctx, msg, settings, strings.TrimSpace(strings.TrimPrefix(text, "/events")))
 			}
-		case strings.HasPrefix(text, "/stats"):
+		case text == "/stats":
 			cmdErr = h.statsMenu(ctx, sendTarget(chatID, msg.MessageThreadID), settings)
 		case strings.HasPrefix(text, "/timezone "):
 			if handled, err := h.tryRedirectToDMAdmin(ctx, settings, msg.MessageThreadID, "dm.redirect_timezone"); handled {
@@ -594,11 +597,11 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 			}
 		case h.scheduleCommand(text):
 			cmdErr = h.manageSchedule(ctx, msg, settings, text)
-		case h.surveyRecoveryCommand(text):
+		case text == "/survey_result":
 			cmdErr = h.recoverSurvey(ctx, msg, settings)
 		case text == "/topic", text == "/topic here":
 			cmdErr = h.setTopic(ctx, msg, settings)
-		case strings.HasPrefix(text, "/topics"):
+		case text == "/topics":
 			// Per-event topic binding stays a lightweight group-only command
 			// (like /topic itself), not part of the DM admin hand-off: binding
 			// only works when invoked from inside the actual forum topic
@@ -606,11 +609,13 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 			// with dmContext=false shows the bind-topic buttons but never
 			// unsubscribe, which is DM-only administration (see events:mine).
 			cmdErr = h.subscribedEvents(ownerCtx, sendTarget(chatID, msg.MessageThreadID), settings, false)
-		case strings.HasPrefix(text, "/moderator add"):
+		case text == "/moderator":
+			cmdErr = h.sendText(ctx, settings.ChatID, h.Texts.Get("moderator.usage", settings.Locale), msg.MessageThreadID)
+		case text == "/moderator add":
 			cmdErr = h.changeModerator(ctx, msg, settings, true)
-		case strings.HasPrefix(text, "/moderator remove"):
+		case text == "/moderator remove":
 			cmdErr = h.changeModerator(ctx, msg, settings, false)
-		case strings.HasPrefix(text, "/help"):
+		case text == "/help":
 			cmdErr = h.helpView(ctx, sendTarget(chatID, msg.MessageThreadID), settings.Locale, "menu:main", false)
 		}
 	}
@@ -639,6 +644,7 @@ func parseAdminDeepLink(text string) (common.ChatID, bool) {
 
 // statsDeepLinkPrefix opens a group-scoped, read-only statistics panel in DM.
 const statsDeepLinkPrefix = "stats_"
+const playerDeepLinkPrefix = "player_"
 
 func parseStatsDeepLink(text string) (common.ChatID, bool) {
 	return parseGroupLink(text, statsDeepLinkPrefix)

@@ -189,16 +189,25 @@ func TestMiniAppAnalyticsLivesInPersonalCabinet(t *testing.T) {
 	if err := json.Unmarshal(raw, &kb); err != nil {
 		t.Fatal(err)
 	}
+	var beforeApp []string
 	appRow := -1
 	for i, row := range kb.InlineKeyboard {
 		for _, b := range row {
 			if b.WebApp != nil {
+				if appRow != -1 || len(row) != 1 {
+					t.Fatal("Mini App should have one dedicated row")
+				}
 				appRow = i
+			}
+			if appRow < 0 && b.CallbackData != nil {
+				beforeApp = append(beforeApp, *b.CallbackData)
 			}
 		}
 	}
-	if appRow < 4 {
-		t.Fatalf("app analytics should be below personal result destinations: %s", raw)
+	for _, destination := range []string{"pstats:results", "pstats:insights", "pstats:bets:0", "pstats:achievements"} {
+		if appRow < 0 || !slices.Contains(beforeApp, destination) {
+			t.Fatalf("missing personal destination before the Mini App: %s", destination)
+		}
 	}
 	*calls = nil
 	if err := handler.renderPersonalInsights(ctx, target, userID, common.LocaleRU, "", nil); err != nil {

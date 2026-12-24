@@ -102,20 +102,19 @@ const privateChatsPageSize = 8
 
 func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	ctx = h.Authorization.WithMenuMembership(ctx, userID)
-	return h.renderPrivateStatsMenu(ctx, target, userID, locale, h.hasHubAccess(ctx, userID))
+	return h.personalHome(ctx, target, userID, locale, h.hasHubAccess(ctx, userID), false)
 }
 
-func (h *UpdateHandler) renderPrivateStatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, hubAccess bool) error {
+// The old mode picker can still be open in a Telegram conversation.
+func (h *UpdateHandler) legacyPersonalMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
+	ctx = h.Authorization.WithMenuMembership(ctx, userID)
+	return h.personalHome(ctx, target, userID, locale, false, h.hasHubAccess(ctx, userID))
+}
 
-	// Group management is deliberately absent: it is a mode of its own and
-	// lives on the hub (modeHub's "hub:admin"), which the back row below
-	// returns to. Repeating it here offered it to everyone, including the
-	// majority who manage nothing and would only reach an empty list.
+func (h *UpdateHandler) personalHome(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, manage, legacyBack bool) error {
 	rows := [][]InlineButton{
-		{button(h.Texts.Get("private.results", locale), "pstats:results")},
-		{button(h.Texts.Get("insights.title", locale), "pstats:insights")},
-		{button(h.Texts.Get("private.bets", locale), "pstats:bets:0")},
-		{button(h.Texts.Get("private.achievements", locale), "pstats:achievements")},
+		{button(h.Texts.Get("private.results", locale), "pstats:results"), button(h.Texts.Get("insights.title", locale), "pstats:insights")},
+		{button(h.Texts.Get("private.bets", locale), "pstats:bets:0"), button(h.Texts.Get("private.achievements", locale), "pstats:achievements")},
 	}
 	if h.Odds != nil {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.contests", locale), "odds:mine")})
@@ -123,14 +122,11 @@ func (h *UpdateHandler) renderPrivateStatsMenu(ctx context.Context, target reply
 	if row := h.miniAppRow(ctx, userID, locale); row != nil {
 		rows = append(rows, row)
 	}
-	if !hubAccess {
-		// This screen is this person's actual root (no hub exists above
-		// it), so Settings and Help live here rather than nowhere.
-		rows = append(rows,
-			[]InlineButton{button(h.Texts.Get("private.settings", locale), "pstats:settings")},
-			[]InlineButton{button(h.Texts.Get("menu.help", locale), "pstats:help")},
-		)
-	} else {
+	rows = append(rows, []InlineButton{button(h.Texts.Get("private.settings", locale), "pstats:settings"), button(h.Texts.Get("menu.help", locale), "pstats:help")})
+	if manage {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.admin", locale), "hub:admin")})
+	}
+	if legacyBack {
 		rows = append(rows, []InlineButton{h.backButton(locale, "hub:root")})
 	}
 	return h.personalLanding(ctx, target, userID, locale, h.Texts.Get("private.cabinet_choose", locale), rows)
@@ -185,7 +181,7 @@ func (h *UpdateHandler) privateSettingsMenu(ctx context.Context, target replyTar
 		return err
 	}
 	rows := [][]InlineButton{
-		{button(h.Texts.Get("notify.title", locale), "notify:menu"), button(h.Texts.Get("dm.language", locale), "pstats:locale")},
+		{button(h.Texts.Get("notify.menu_entry", locale), "notify:menu"), button(h.Texts.Get("dm.language", locale), "pstats:locale")},
 		{button(h.Texts.Get("dm.timezone", locale), "pstats:timezone")},
 		{button(h.Texts.Get("dm.rename", locale), "pstats:rename")},
 	}
@@ -372,21 +368,31 @@ func (h *UpdateHandler) renderPrivateChatStats(ctx context.Context, target reply
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func (h *UpdateHandler) statsDeepLink(chatID common.ChatID) (string, bool) {
-	if h.BotUsername == "" {
+func (h *UpdateHandler) groupStartLink(chatID common.ChatID, prefix string) (string, bool) {
+	if h.BotUsername == "" || chatID.Value >= 0 {
 		return "", false
 	}
-	return fmt.Sprintf("https://t.me/%s?start=stats_%s", h.BotUsername, strconv.FormatInt(chatID.Value, 36)), true
+	return fmt.Sprintf("https://t.me/%s?start=%s%s", h.BotUsername, prefix, strconv.FormatInt(chatID.Value, 36)), true
 }
 
-// dmDeepLink builds a t.me/<bot>?start=admin_<chatId> deep link, or
-// ok=false if the bot's own username hasn't been resolved yet (see
-// UpdateHandler.BotUsername).
+func (h *UpdateHandler) statsDeepLink(chatID common.ChatID) (string, bool) {
+	return h.groupStartLink(chatID, statsDeepLinkPrefix)
+}
+
 func (h *UpdateHandler) dmDeepLink(chatID common.ChatID) (string, bool) {
-	if h.BotUsername == "" {
-		return "", false
+	return h.groupStartLink(chatID, adminDeepLinkPrefix)
+}
+
+func (h *UpdateHandler) privateGroupLinks(settings chat.Settings) []InlineButton {
+	personal, ok := h.groupStartLink(settings.ChatID, playerDeepLinkPrefix)
+	if !ok {
+		return nil
 	}
-	return fmt.Sprintf("https://t.me/%s?start=admin_%s", h.BotUsername, strconv.FormatInt(chatID.Value, 36)), true
+	manage, _ := h.dmDeepLink(settings.ChatID)
+	return []InlineButton{
+		urlButton(h.Texts.Get("menu.my_matches", settings.Locale), personal),
+		urlButton(h.Texts.Get("menu.manage_in_dm", settings.Locale), manage),
+	}
 }
 
 // tryRedirectToDMAdmin replies with a short "manage this in DM" pointer

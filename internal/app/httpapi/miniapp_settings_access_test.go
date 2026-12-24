@@ -151,3 +151,38 @@ func TestGroupAccessDeniedIsNotAnOutage(t *testing.T) {
 		}
 	}
 }
+
+type setupSettingsAuth struct {
+	MiniAppAuthorizer
+	decision chat.PermissionDecision
+	checks   int
+}
+
+func (a *setupSettingsAuth) CheckPermission(_ context.Context, id common.ChatID, user common.UserID, perm chat.Permission) (chat.PermissionDecision, error) {
+	if id.Value != -1 || user.Value != 42 || perm != chat.PermissionManageGroupSettings {
+		return chat.PermissionDecision{}, errors.New("invalid request scope")
+	}
+	a.checks++
+	return a.decision, nil
+}
+
+func TestSetupEntryUsesCurrentAdminGrantOnEveryReadAndWrite(t *testing.T) {
+	store := newStubSettings()
+	store.settings[-1] = chat.Settings{ChatID: common.ChatID{Value: -1}, Active: true, Locale: common.LocaleEN, Timezone: "UTC"}
+	token := signInitData(t, `{"id":42}`, time.Now())
+	auth := &setupSettingsAuth{}
+	for _, admin := range []bool{true, false} {
+		auth.decision = chat.PermissionDecision{Allowed: true, TelegramAdmin: admin}
+		for method, handler := range map[string]http.Handler{http.MethodGet: getChatSettingsHandler(grantedDeps(), store, &fakeSwitchboard{}, auth), http.MethodPatch: patchChatSettingsHandler(grantedDeps(), store, &fakeSwitchboard{}, auth)} {
+			req := settingsRequest(t, method, "/api/miniapp/v1/chats/-1/settings", token, map[string]bool{"prefer_hltv_flags": true})
+			req.SetPathValue("id", "-1")
+			w := httptest.NewRecorder()
+			before := auth.checks
+			handler.ServeHTTP(w, req)
+			var body chatSettingsDTO
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.CanStartSetup != admin || !body.CanManage || auth.checks != before+1 {
+				t.Errorf("%s unexpected setup permissions or request count", method)
+			}
+		}
+	}
+}

@@ -153,18 +153,106 @@ func (p *SettingsSurveyPublisher) sendSummary(ctx context.Context, request map[s
 }
 
 const surveyQuestionPrefix = "survey.question."
+const surveyShortPrefix = "survey.short."
 
 var surveyOptionCounts = [...]int{4, 2, 3, 2, 4, 3, 4, 4, 3, 3, 3, 3, 4}
 
-func (h *UpdateHandler) surveyMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	rows := make([][]InlineButton, 0, len(surveyOptionCounts)+1)
-	for i := range surveyOptionCounts {
-		id := strconv.Itoa(i + 1)
-		rows = append(rows, []InlineButton{button(h.Texts.Get(surveyQuestionPrefix+id, settings.Locale), "settings:survey:preview:"+id)})
+// The numbers are persisted question identifiers. Grouping must not change them.
+var surveyTabs = [...]struct {
+	key       string
+	questions []int
+}{
+	{"survey.rules", []int{1, 2, 3, 4}},
+	{"survey.details", []int{5, 6, 7, 13}},
+	{"survey.delivery", []int{8, 9, 10, 11, 12}},
+}
+
+func questionTab(n int) int {
+	for i, tab := range surveyTabs {
+		for _, id := range tab.questions {
+			if id == n {
+				return i
+			}
+		}
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:messages")})
+	return 0
+}
+
+func surveyTabRoute(tab int) string {
+	if tab == 0 {
+		return "settings:survey"
+	}
+	return "settings:survey:list:" + strconv.Itoa(tab)
+}
+
+func setupRoute(action string, mask, tab int) string {
+	data := "setup:" + action + ":" + strconv.Itoa(mask)
+	if tab != 0 {
+		data += ":" + strconv.Itoa(tab)
+	}
+	return data
+}
+
+func (h *UpdateHandler) surveyChoices(locale common.LocaleCode, tab int, mask *int) [][]InlineButton {
+	var tabs []InlineButton
+	for i, item := range surveyTabs {
+		data := surveyTabRoute(i)
+		if mask != nil {
+			data = setupRoute("pick", *mask, i)
+		}
+		if i == tab {
+			data = "noop"
+		}
+		tabs = append(tabs, button(statsFilterLabel(i == tab, h.Texts.Get(item.key, locale)), data))
+	}
+	rows := [][]InlineButton{tabs}
+	for _, n := range surveyTabs[tab].questions {
+		id := strconv.Itoa(n)
+		label := h.Texts.Get(surveyShortPrefix+id, locale)
+		data := "settings:survey:preview:" + id
+		if mask != nil {
+			bit := 1 << (n - 1)
+			label = ternary(*mask&bit != 0, "✓ ", "○ ") + label
+			data = setupRoute("pick", *mask^bit, tab)
+		}
+		rows = append(rows, []InlineButton{button(label, data)})
+	}
+	return rows
+}
+
+func (h *UpdateHandler) surveyMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
+	return h.singleSurveyChoices(ctx, target, settings, 0)
+}
+
+func (h *UpdateHandler) singleSurveyChoices(ctx context.Context, target replyTarget, settings chat.Settings, tab int) error {
+	rows := h.surveyChoices(settings.Locale, tab, nil)
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:polls")})
 	text := bold(h.Texts.Get("survey.title", settings.Locale)) + "\n\n" + h.Texts.Get("survey.description", settings.Locale)
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) questionPreview(locale common.LocaleCode, q surveyResult) string {
+	lines := []string{bold(escapeHTML(q.Question))}
+	if q.Multiple {
+		lines = append(lines, italic(h.Texts.Get("survey.multiple", locale)))
+	}
+	for _, option := range q.Options {
+		lines = append(lines, "• "+escapeHTML(option))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (h *UpdateHandler) surveyReceipt(ctx context.Context, cb *CallbackQuery, s chat.Settings, body, back string) (bool, error) {
+	if cb.Message != nil && cb.Message.Chat.Type == "private" && cb.Message.Chat.ID == cb.From.ID {
+		target := editTargetFromCallback(cb, s.ChatID)
+		text := managedScreenContext(target, s, body)
+		kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(s.Locale, back)}}}
+		if err := h.respond(ctx, target, text, kb); err == nil {
+			return false, nil
+		}
+	}
+	// The queue commit already succeeded. An edit failure must not invite another send.
+	return true, h.toast(ctx, cb.ID, body)
 }
 
 func publishSurvey(ctx context.Context, client *Client, store settingsSurveyStore, clock common.Clock, result surveyResult) error {

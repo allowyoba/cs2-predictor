@@ -53,6 +53,10 @@ func (h *UpdateHandler) visibleControls(ctx context.Context, target replyTarget,
 		stats: chat.HasPermission(grants, chat.PermissionViewStats)}, nil
 }
 
+func (h *UpdateHandler) groupNavigation(locale common.LocaleCode) []InlineButton {
+	return []InlineButton{button(h.Texts.Get("menu.upcoming", locale), "menu:upcoming"), button(h.Texts.Get("menu.stats", locale), "menu:stats")}
+}
+
 func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings chat.Settings, dmContext bool) error {
 	locale := settings.Locale
 	var rows [][]InlineButton
@@ -63,7 +67,7 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 	switch {
 	case dmContext:
 		rows = [][]InlineButton{
-			{button(h.Texts.Get("menu.stats", locale), "menu:stats"), button(h.Texts.Get("menu.upcoming", locale), "menu:upcoming")},
+			h.groupNavigation(locale),
 			{button(h.Texts.Get("menu.events", locale), "menu:events")},
 		}
 		if controls.matches {
@@ -75,11 +79,11 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 			[]InlineButton{h.backButton(locale, "hub:admin:groups")})
 	default:
 		rows = [][]InlineButton{
-			{button(h.Texts.Get("menu.stats", locale), "menu:stats"), button(h.Texts.Get("menu.upcoming", locale), "menu:upcoming")},
-			{button(h.Texts.Get("menu.help", locale), "menu:help")},
+			h.groupNavigation(locale),
+			{button(h.Texts.Get("menu.rules", locale), "menu:rules"), button(h.Texts.Get("menu.help", locale), "menu:help")},
 		}
-		if link, ok := h.dmDeepLink(settings.ChatID); ok {
-			rows = append(rows, []InlineButton{urlButton(h.Texts.Get("menu.manage_in_dm", locale), link)})
+		if links := h.privateGroupLinks(settings); len(links) > 0 {
+			rows = append(rows, links)
 		} else {
 			// BotUsername hasn't been resolved (shouldn't happen outside
 			// tests/a getMe outage) — fall back to the direct in-group
@@ -88,6 +92,9 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 		}
 	}
 	text := h.Texts.Get("menu.title", locale)
+	if !dmContext && h.BotUsername != "" {
+		text += "\n" + h.Texts.Get("menu.private_hint", locale)
+	}
 	if dmContext {
 		text = "🎮 " + bold(escapeHTML(settings.Title)) + "\n" + h.Texts.Get("menu.manage_context", locale)
 	}
@@ -106,7 +113,7 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 
 func (h *UpdateHandler) readOnlyGroupMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
 	rows := [][]InlineButton{
-		{button(h.Texts.Get("menu.stats", settings.Locale), "menu:stats"), button(h.Texts.Get("menu.upcoming", settings.Locale), "menu:upcoming")},
+		h.groupNavigation(settings.Locale),
 		{button(h.Texts.Get("menu.help", settings.Locale), "menu:help")},
 		{h.backButton(settings.Locale, "pstats:menu")},
 	}

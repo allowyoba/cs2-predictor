@@ -18,14 +18,19 @@ func (h *UpdateHandler) personalLanding(ctx context.Context, target replyTarget,
 			limited, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 			view, err := h.playerView(limited, user, common.ChatID{}, 0, false)
 			cancel()
-			if err == nil && view != nil {
+			switch {
+			case err != nil:
+				title += "\n\n" + h.Texts.Get("day.retry", locale)
+			case view == nil:
+				title += "\n\n" + h.Texts.Get("day.start", locale)
+			default:
 				summary, actions := h.playerContent(view, locale, false)
 				title += "\n\n" + summary
 				rows = append(actions, rows...)
 			}
 		} else if text, link := h.pendingPollLink(ctx, user, locale); link != "" {
 			title += "\n\n" + text
-			rows = append([][]InlineButton{{urlButton(h.Texts.Get("upcoming.vote", locale), link)}}, rows...)
+			rows = append([][]InlineButton{{primaryLink(h.Texts.Get("day.vote", locale), link)}}, rows...)
 		}
 	}
 	return h.respond(ctx, target, title, &InlineKeyboard{InlineKeyboard: rows})
