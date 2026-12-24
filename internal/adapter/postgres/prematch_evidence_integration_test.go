@@ -9,6 +9,7 @@ import (
 
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/domain/aipredictor"
+	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/platform/common"
@@ -101,4 +102,84 @@ func TestPrematchObservationArchiveIsDatedAndScoped(t *testing.T) {
 	if err != nil || len(ev.Venues) != 0 || len(ev.Ranks[m.SecondTeam.ID]) != 0 {
 		t.Fatal("late forecast or stale stage")
 	}
+}
+
+func TestFeaturePollTimesUseFirstPublishedMatchBeforeTheDeadline(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	repo := pg.NewOddsRepository(pool)
+	start := time.Now().UTC().Truncate(time.Second).Add(-4 * time.Hour)
+	actual := start.Add(-time.Hour)
+	finish := start.Add(2 * time.Hour)
+	m.ScheduledAt, m.ActualStartedAt, m.FinishedAt = &start, &actual, &finish
+	m.Status = competition.MatchFinished
+	m.Score = &competition.MatchScore{First: 2, Second: 1}
+	if _, err := pg.NewCompetitionRepository(pool).SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.NewChatRepository(pool).Save(ctx, chat.Settings{ChatID: common.ChatID{Value: -884}, Title: "Later",
+		Locale: common.LocaleRU, Timezone: "UTC", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	first := actual.Add(-24 * time.Hour)
+	later := first.Add(time.Hour)
+	_, err := pool.Exec(ctx, `
+      INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,telegram_message_id,status,closes_at,created_at,published_at,first_team_id,second_team_id)
+      VALUES (gen_random_uuid(),-883,$1,'prior',1,'CLOSED',$2,$3,NULL,$5,$6),
+             (gen_random_uuid(),-884,$1,'later',2,'CLOSED',$2,$4,$4,$6,$5)`, m.ID.Value, start, first, later, m.SecondTeam.ID.Value, m.FirstTeam.ID.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want time.Time, known bool) {
+		t.Helper()
+		rows, err := repo.PollTimes(ctx, competition.GameCS2, actual, finish)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want.IsZero() {
+			if len(rows) != 0 {
+				t.Fatal("unexpected poll time")
+			}
+			return
+		}
+		got, ok := rows[m.ID]
+		if !ok || len(rows) != 1 || !got.CreatedAt.Equal(want) || got.EventID != m.EventID || got.PublicationTimeKnown != known {
+			t.Fatal("wrong poll evidence")
+		}
+	}
+	change := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(first, false)
+	for _, tc := range []struct {
+		game        competition.GameCode
+		from, until time.Time
+	}{
+		{competition.GameDota2, actual, finish},
+		{competition.GameCS2, first, actual},
+		{competition.GameCS2, start, finish},
+	} {
+		rows, err := repo.PollTimes(ctx, tc.game, tc.from, tc.until)
+		if err != nil || len(rows) != 0 {
+			t.Fatal("evidence crossed game or date")
+		}
+	}
+	change("UPDATE match_poll SET first_team_id=NULL WHERE chat_id=-883")
+	check(later, true)
+	change("UPDATE match_poll SET first_team_id=second_team_id WHERE chat_id=-883")
+	check(later, true)
+	change("UPDATE match_poll SET first_team_id=$1,status='CANCELLED' WHERE chat_id=-883", m.SecondTeam.ID.Value)
+	check(later, true)
+	change("UPDATE match_poll SET published_at=$1 WHERE chat_id=-884", actual)
+	check(time.Time{}, false)
+	change("UPDATE match_poll SET published_at=created_at-interval '1 second' WHERE chat_id=-884")
+	check(time.Time{}, false)
+	change("UPDATE match_poll SET published_at=created_at,closes_at=created_at WHERE chat_id=-884")
+	check(time.Time{}, false)
+	change("UPDATE match_poll SET closes_at=$1,telegram_message_id=NULL WHERE chat_id=-884", start)
+	check(time.Time{}, false)
+	change("UPDATE match_poll SET telegram_message_id=2,telegram_poll_id='' WHERE chat_id=-884")
+	check(time.Time{}, false)
 }

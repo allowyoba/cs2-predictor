@@ -285,7 +285,9 @@ never reach a client — it's server-side only.
 
 Operators can compare historical opponent strength and tournament venue against
 the base model with [the read-only feature audit](docs/OBSERVABILITY.md#prematch-feature-audit).
-It uses existing observations, performs no external requests and leaves live odds unchanged.
+The default replay evaluates matches 15 minutes before kickoff. Add `--at-poll` to
+evaluate each match at the creation of its first eligible Telegram poll.
+Both modes use existing observations, make no external requests and leave live odds unchanged.
 
 ### Configuration
 

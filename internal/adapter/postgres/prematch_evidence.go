@@ -80,3 +80,35 @@ func (r *OddsRepository) PrematchEvidence(ctx context.Context, game competition.
 	})
 	return out, executor(ctx, r.pool).SendBatch(ctx, batch).Close()
 }
+
+// PollTimes counts a match once even when several groups published it.
+func (r *OddsRepository) PollTimes(ctx context.Context, game competition.GameCode, from, until time.Time) (map[common.MatchID]oddsmodel.PollTime, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+ SELECT DISTINCT ON (m.id) m.id,m.event_id,p.created_at,p.published_at IS NOT NULL
+ FROM esport_match m JOIN tournament_event e ON e.id=m.event_id JOIN game g ON g.id=e.game_id
+ JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
+ JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
+ JOIN match_poll p ON p.match_id=m.id
+ WHERE g.code=$1 AND m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
+ AND COALESCE(m.actual_started_at,m.scheduled_at)>=$2 AND COALESCE(m.actual_started_at,m.scheduled_at)<$3
+ AND p.status<>'CANCELLED' AND p.telegram_poll_id<>'' AND p.telegram_message_id>0
+ AND p.first_team_id IS NOT NULL AND p.second_team_id IS NOT NULL AND `+pollTeamsMatch+`
+ AND p.created_at<LEAST(p.closes_at,m.scheduled_at,m.actual_started_at)
+ AND (p.published_at IS NULL OR (p.published_at>=p.created_at
+      AND p.published_at<LEAST(p.closes_at,m.scheduled_at,m.actual_started_at)))
+ ORDER BY m.id,p.created_at,p.published_at NULLS LAST,p.id`, game, from, until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[common.MatchID]oddsmodel.PollTime)
+	for rows.Next() {
+		var id common.MatchID
+		var item oddsmodel.PollTime
+		if err := rows.Scan(&id.Value, &item.EventID.Value, &item.CreatedAt, &item.PublicationTimeKnown); err != nil {
+			return nil, err
+		}
+		out[id] = item
+	}
+	return out, rows.Err()
+}

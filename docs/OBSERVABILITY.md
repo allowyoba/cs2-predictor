@@ -529,6 +529,34 @@ Use `DOTA2` to select that game. The eligibility rules and hourly training
 cutoff match `audit-internal-odds`. Each experiment compares its own paired
 subset. An absent score means there were no usable pairs.
 
+For polls prepared long before kickoff, run
+`bot audit-prematch-features 2026-12-01 2026-12-22 CS2 --at-poll`.
+Keep the flag last. Without a game the command uses CS2. The date range
+still selects matches by kickoff. Each match contributes once, at the
+earliest creation time of a qualifying poll across all chats. The poll
+must have Telegram poll and message IDs, both participants in either order,
+and no cancellation. Creation must precede the poll deadline, scheduled
+start and any earlier actual start. A recorded publication must also fall
+between creation (inclusive) and that deadline (exclusive).
+
+Creation is a conservative estimate of when the bot prepared the poll.
+It can precede retries and delivery. The report separates eligible rows
+with and without a recorded publication time. It cannot prove a historical
+delivery time or reproduce a quote seen by an individual.
+
+The `at_poll_creation` section counts eligible matches by publication evidence,
+distinct tournaments, matches with an unambiguous venue by creation, and
+matches whose training hour was earlier than in the standard replay.
+A comparison's `tournaments` field counts only tournaments with usable pairs.
+No polls yields an empty cohort. A single tournament can span many days.
+Do not compare the mean for all matches at T−15 with the mean for just the
+published polls as if the difference measured the effect of timing.
+
+In both modes the rating and previous results use the start of the forecast
+hour as their exclusive cutoff. The target venue must already be known before
+the selected forecast time. Ranks and venues of earlier matches keep their
+own T−15 observation limits. Nothing in this audit reads individual votes.
+
 The candidate keeps 80% of the usual map probability and adds 20% of a
 single test signal. These are fixed exploratory weights. No parameters are
 fitted to the evaluation window. Look for improvements in **both** losses
