@@ -182,8 +182,13 @@ func TestSingleSurveyRechecksDelegatedPermission(t *testing.T) {
 	if send == "" {
 		t.Fatal("no scoped confirmation")
 	}
-	if _, err := cb(send); err != nil || len(store.jobs) != 1 || len(*calls) != 0 {
+	receipt, err := cb(send)
+	if err != nil || len(store.jobs) != 1 || len(*calls) != 0 {
 		t.Fatal("Mini App did not queue silently", err)
+	}
+	encoded, _ := json.Marshal(receipt)
+	if !strings.Contains(string(encoded), h.Texts.Get("survey.queued", s.Locale)) || strings.Contains(string(encoded), "settings:survey:send:") {
+		t.Fatal("expected a receipt without a second send button")
 	}
 	var q queuedSetupSurvey
 	if json.Unmarshal([]byte(store.jobs[0].Payload), &q) != nil {

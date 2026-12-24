@@ -161,15 +161,7 @@ func replayPrematch(history []Match, since time.Time, visit func(Match, model)) 
 }
 
 func validResult(match Match) bool {
-	if MapLimit(match.Format) == 0 {
-		return false
-	}
-	for _, possible := range match.Format.PossibleScores() {
-		if possible == match.Final {
-			return true
-		}
-	}
-	return false
+	return MapLimit(match.Format) != 0 && match.Format.IsFinalScore(match.Final)
 }
 
 func (m model) learn(match Match, cutoff time.Time) {

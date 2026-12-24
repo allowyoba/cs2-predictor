@@ -200,30 +200,6 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 		second = &t
 	}
 
-	results := map[int64]int{}
-	for _, r := range dto.Results {
-		results[r.TeamID] = r.Score
-	}
-
-	var score *competition.MatchScore
-	if first != nil && second != nil && dto.Status == "finished" { // intentionally exact-case, unlike the case-insensitive status mapping below
-		firstID, firstErr := strconv.ParseInt(first.ExternalID, 10, 64)
-		secondID, secondErr := strconv.ParseInt(second.ExternalID, 10, 64)
-		firstScore, firstOK := results[firstID]
-		secondScore, secondOK := results[secondID]
-		// A plain map lookup silently returns 0 for a missing key — exactly
-		// indistinguishable from a genuine 0-map result. PandaScore's own
-		// results[] aggregate has been observed lagging status flipping to
-		// "finished" (most likely right after the deciding map of a BO3+),
-		// so require both entries to be present before trusting
-		// them; otherwise leave score unset, same as an unfinished match —
-		// the next sync tick re-fetches and, once the aggregate has caught
-		// up, settles correctly instead of locking in a wrong score forever.
-		if firstErr == nil && secondErr == nil && firstOK && secondOK {
-			score = &competition.MatchScore{First: firstScore, Second: secondScore}
-		}
-	}
-
 	var status competition.MatchStatus
 	switch {
 	case dto.Forfeit:
@@ -299,10 +275,47 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 		FinishedAt:      finishedAt,
 		Status:          status,
 		Format:          format,
-		Score:           score,
+		Score:           finalSeriesScore(dto, opponents, format),
 		StageExternalID: stageExternalID,
 		Streams:         mapStreams(dto.StreamsList),
 	}
+}
+
+func finalSeriesScore(dto matchDTO, opponents []namedDTO, format competition.SeriesFormat) *competition.MatchScore {
+	if dto.Status != "finished" || len(opponents) != 2 || opponents[0].ID == opponents[1].ID {
+		return nil
+	}
+	first, firstOK := resultFor(dto.Results, opponents[0].ID)
+	second, secondOK := resultFor(dto.Results, opponents[1].ID)
+	if !firstOK || !secondOK {
+		return nil
+	}
+	score := competition.MatchScore{First: first, Second: second}
+	if !dto.Forfeit && !format.IsFinalScore(score) {
+		return nil
+	}
+	return &score
+}
+
+// A missing score is distinct from an explicit zero on a completed map or series.
+func resultFor(results []resultDTO, id int64) (int, bool) {
+	if id <= 0 {
+		return 0, false
+	}
+	var score *int
+	for _, row := range results {
+		if row.TeamID != id {
+			continue
+		}
+		if row.Score == nil || *row.Score < 0 || score != nil && *row.Score != *score {
+			return 0, false
+		}
+		score = row.Score
+	}
+	if score == nil {
+		return 0, false
+	}
+	return *score, true
 }
 
 // mapStreams keeps only entries with a usable http(s) link: PandaScore has

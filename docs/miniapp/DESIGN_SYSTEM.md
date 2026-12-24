@@ -1,133 +1,61 @@
-# Predictor Mini App — design guidelines
+# Единый интерфейс Predictor
 
-Это рекомендации для дизайна, а не описание всех возможностей backend или отчёт
-о пройденной accessibility-проверке. Реальные CSS-токены — в
-[styles.css](../../internal/miniapp/static/styles.css); поддерживаемые дисциплины —
-CS2 и Dota 2. Valorant/LoL — заготовки для будущего расширения.
+Сценарии и словарь общие для Telegram и Mini App. Цвета, системный шрифт и форма нативных опросов Telegram зависят от клиента. В Mini App стили задаёт [styles.css](../../internal/miniapp/static/styles.css).
 
-## Направление
+## Порядок действий
 
-Современный dark analytics UI: professional esports data product, а не стилизация под HUD конкретной игры. Визуальная идентичность строится на типографике, data density, restrained gradients, clear semantic states и game accent token. Компоненты одинаково работают для CS2, Dota 2, Valorant, League of Legends и будущих дисциплин.
+| Задача | Telegram | Mini App |
+| --- | --- | --- |
+| Сделать прогноз | Главная в личке → ближайший матч → исходный опрос | Матчи → Без прогноза |
+| Изменить ответ | Мои матчи → Изменить | Матчи → Мои прогнозы |
+| Разобрать результат | Итоги или История | Итоги → Вся история → Как начислены очки |
+| Найти соревнования | Мои матчи → дуэли, лига, задания | Итоги → Дуэли, лига и задания |
+| Изменить личные данные | Настройки | Профиль → Личные настройки |
+| Настроить группу | Управление → Выбрать группу → Настройки чата | Профиль или Меню → Управление → Настройки чата |
+| Задать вопросы группе | Опросы для настройки → Проверить выбор | Та же последовательность в выбранной группе |
 
-## Core colors
+В группе видны общие матчи и рейтинг. Ссылки на персональный прогноз и управление открывают личку. Сервер заново проверяет права. При публикации в группу в предпросмотре должны быть видны группа, тема и содержание.
 
-- `bg/base` — `#07090E`
-- `bg/elevated` — `#0B0E15`
-- `surface/1` — `#111621`
-- `surface/2` — `#151C29`
-- `surface/3` — `#1A2231`
-- `border/default` — `rgba(164,183,214,.13)`
-- `border/strong` — `rgba(164,183,214,.22)`
-- `text/primary` — `#F5F7FB`
-- `text/secondary` — `#A8B2C2`
-- `text/muted` — `#6F7B8D`
-- `success` — `#79F2A1`
-- `danger` — `#FF6B87`
-- `warning` — `#FFCB6B`
+## Цвет и типографика
 
-## Game accent tokens
+| Токен | Светлая тема | Тёмная тема |
+| --- | --- | --- |
+| `--bg` | `#f3f6fa` | `#0e131d` |
+| `--surface` | `#ffffff` | `#192331` |
+| `--surface-2` | `#edf2f7` | `#202c3c` |
+| `--text` | `#132337` | `#eff1f5` |
+| `--text-2` | `#42566f` | `#bfcbdb` |
+| `--text-3` | `#53647b` | `#a4b2c8` |
+| `--accent` | `#00664f` | `#70dbad` |
+| `--on-accent` | `#ffffff` | `#092b23` |
+| `--success` | `#056044` | `#70dbad` |
+| `--danger` | `#a02538` | `#ff9a8d` |
+| `--gold` | `#805006` | `#e9c171` |
 
-Game color is context, not semantic status. Success/error never inherit game color.
+Акцент выделяет доступное основное действие и выбранный вариант. Результат дополнен словом или знаком. Для ошибки используйте подсказку о том, что можно сделать. Цвет медали всегда сопровождает место. Системный шрифт учитывает платформу, табличные цифры облегчают сравнение. Для новых подписей используйте `rem` и переносы строк.
 
-- `game/cs2` — `#46E6FF`
-- `game/dota2` — `#FF6B62`
-- `game/valorant` — `#FF5864`
-- `game/lol` — `#D6AF57`
+## Компоновка
 
-All accent surfaces use 6–12% alpha. Large neon fills are prohibited.
+- Полотно до 660 CSS-пикселей. Боковое поле `clamp(12px, 4vw, 22px)`. Скругление контролов 12 px и карточек 18 px.
+- Учитывайте системные границы экрана и области интерфейса Telegram по всем четырём сторонам. Оставляйте место под нижнюю навигацию при прокрутке и переводе фокуса.
+- Основные кнопки, поля и строки выбора имеют высоту от 44 px. Узкие ячейки календаря расположены в семи колонках с промежутками. При недостатке места заголовок, фильтр и вторичные метрики переходят на отдельные строки.
+- Нижние разделы идут в порядке «Матчи», «Итоги», «Разбор», «Меню». Профиль доступен из шапки. Для прямого перехода в подраздел есть родитель по умолчанию. При обычном открытии подсвечивается ближайший родитель в истории переходов.
+- Фильтры игры и группы открывают отдельные панели. Фокус остаётся внутри панели и возвращается на исходную кнопку после закрытия. Поддержаны Escape, стрелка приложения и системная кнопка Telegram.
 
-## Typography
+## Компоненты и состояния
 
-System sans / Inter. Tabular numerals for metrics.
+**Матч.** В строке контекста показаны игра, формат, турнир и при наличии группа. Порядок команд соответствует опросу. Строки команд используют общий компонент с логотипом или инициалами. Для открытого опроса виден срок и действие. Для принятого прогноза виден выбор. После расчёта рядом со счётом доступны статус, прогноз, очки и объяснение.
 
-- Metric XL: 56/54, 800–850
-- H1: 25–31 / 1.1, 750
-- H2: 18/22, 700
-- Body: 13–15 / 1.45
-- Label: 11–12 / 16, 700
-- Micro: 8–10 / 13, 800, uppercase, 8–11% tracking
+**Период и график.** Разбор разделён на форму, игры и команды. Период итогов относится к текущему отчёту. Указывайте размер выборки рядом с точностью. Для графиков используйте текстовое описание, таблицу значений или подписанные строки. Не рассчитывайте проценты при неизвестном знаменателе.
 
-## Layout
+**Награды.** Медали содержат турнир и группу. Цели показывают прогресс и условие получения. Выборы игрока года показывают статус, допустимые действия и правила в раскрываемом блоке.
 
-- Base frame: 390×844
-- Supported mobile widths: 320–560
-- Page inset: 16 px; 12 px below 360 width
-- Section gap: 22–24 px
-- Component gap: 8–12 px
-- 4 pt spacing grid
-- Cards use fluid height; never fix text block height
-- All flex/grid content children must have `min-width: 0`
-- Long rails use intentional horizontal scroll; normal page content must never create body horizontal overflow
+**Настройки.** У переключателя доступное имя и состояние. Формы показывают текущее значение, ошибку и отдельное сохранение. У режима опроса есть предпросмотр. Сначала загружается статический кадр. Движение запускается по нажатию. При ошибке воспроизведения остаётся изображение или текст.
 
-## Radius
+**Опросы настройки.** Три раздела вопросов сохраняют общий счётчик. Выбранные элементы отмечены галочкой и `aria-pressed`. Проверка выбора предшествует публикации. После отправки доступен результат постановки в очередь.
 
-- Small control: 10–13
-- Standard card: 15–18
-- Hero: 22
-- Bottom sheet: 24 top corners
-- Pill: 999
+**Сбой или пустая выборка.** Отдельно показывайте отсутствие матчей, отсутствие результатов с фильтром, истёкший запуск, отзыв права и временную ошибку чтения. Кнопка повтора может повторить чтение. Отправка прогноза, голоса, приглашения или изменения требует явного действия.
 
-## Core components
+## Доступность и движение
 
-### GameRail
-Global discipline context. Horizontal, scrollable, sticky below app header. Each item includes game dot, name and compact current accuracy. Active state uses game accent.
-
-### PerformanceCard
-Primary period accuracy + transparent form score + trend + compact spark bars. The form score must be explainable from existing metrics; do not present opaque betting-style probability.
-
-### PortfolioCard
-Cross-game comparison. Always names the discipline, accuracy and sample. Game color identifies context only.
-
-### TeamLogo
-For CS2: 28×28 compact / 38×38 match card. Logo sits on neutral light plate for legibility. Includes initials fallback if image fails. Production assets are served from the internal image cache; see [TEAM_LOGOS.md](TEAM_LOGOS.md).
-
-### MatchRow / Matchup
-Team logos/monograms, competition metadata, score, prediction status. Never rely on red/green alone: status also includes symbol and text.
-
-### SegmentRow
-`segment name + correct/total + bar + percent`. Always expose sample size. Bars use direct labels rather than legends.
-
-### CoachCard
-One actionable observation. Structure: finding → measured evidence → next action. No unsupported causal wording.
-
-### AchievementCard
-Supports universal multi-game and discipline-specific awards. Tier/progress/earned states are separate variants.
-
-### BottomNav
-Five equal-width items, safe-area aware, min 53 px interactive height. Active game accent changes with global game context.
-
-## Responsive / overflow rules
-
-- Use `minmax(0, 1fr)` for grid columns containing text.
-- Team/event names use ellipsis only in dense rows; detail screens should wrap.
-- Bottom navigation is fixed; main content reserves `84px + safe-bottom` so the final row is reachable.
-- Game rail and filter rail are the only intentional horizontal scrollers.
-- At ≤359px reduce page padding and card gaps; do not shrink primary metric below usable reading size.
-- No absolute positioning for text blocks. Absolute layers are decorative only and clipped by card boundaries.
-
-## Motion
-
-160–220 ms local transitions, no looping decoration. Respect `prefers-reduced-motion`. Haptics are optional enhancement through Telegram WebApp API.
-
-## Data visualization
-
-- Always show `n` or `correct / total`.
-- Period comparisons use percentage points (`п.п.`), not relative percent unless explicitly stated.
-- Do not use donut/pie for exact small comparisons; bars + direct labels are preferred.
-- Avoid rankings or coach conclusions when sample is below product threshold.
-
-## Accessibility
-
-- Target WCAG AA contrast for body text.
-- Controls min 38–44 px depending on density; primary navigation ≥53 px.
-- Focus-visible ring uses active game accent.
-- Result states combine text/icon/color.
-- Team logo `alt` equals canonical team name.
-
-## Локализация и состояния
-
-Все новые подписи, placeholder, aria-label, ошибки и динамические сообщения имеют
-RU/EN ключи; плейсхолдеры совпадают в обеих версиях. Не переводим имена из каталога.
-Проверяем обе версии на узкой ширине и при увеличенном системном шрифте.
-Суммы поддержки выражены в Stars без обещаний эквивалента в обычной валюте.
-Свёрнутый раздел поддержки не перетягивает внимание с основной статистики.
+Сохраняйте смысл при отключённых цветах и анимациях. Выбранная вкладка имеет `aria-current` или `aria-pressed`. Сообщения об ошибках и результатах сохраняются для экранного диктора. При `prefers-reduced-motion` переходы отключены. Обе локали и темы проверяются по [сценариям QA](QA_LAYOUT.md).

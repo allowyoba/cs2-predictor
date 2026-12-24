@@ -11,11 +11,7 @@ import (
 
 // startLanding adds the administration entry for users with management access.
 func (h *UpdateHandler) startLanding(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	ctx = h.Authorization.WithMenuMembership(ctx, userID)
-	if !h.hasHubAccess(ctx, userID) {
-		return h.renderPrivateStatsMenu(ctx, target, userID, locale, false)
-	}
-	return h.modeHub(ctx, target, userID, locale)
+	return h.privateStatsMenu(withCallbackScope(ctx, callbackScope{}), target, userID, locale)
 }
 
 // Group checks are optional on the personal landing. Keep the cabinet usable during an outage.
@@ -27,15 +23,6 @@ func (h *UpdateHandler) hasHubAccess(ctx context.Context, user common.UserID) bo
 	defer cancel()
 	groups, err := h.managedGroups(limited, user)
 	return err == nil && len(groups) != 0
-}
-
-func (h *UpdateHandler) modeHub(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	var rows [][]InlineButton
-	rows = append(rows, []InlineButton{button(h.Texts.Get("hub.personal", locale), "hub:personal")})
-	rows = append(rows, []InlineButton{button(h.Texts.Get("hub.admin", locale), "hub:admin")})
-	rows = append(rows, []InlineButton{button(h.Texts.Get("private.settings", locale), "pstats:settings")})
-	rows = append(rows, []InlineButton{button(h.Texts.Get("menu.help", locale), "pstats:help")})
-	return h.personalLanding(ctx, target, userID, locale, bold(h.Texts.Get("hub.title", locale)), rows)
 }
 
 func (h *UpdateHandler) adminHub(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {

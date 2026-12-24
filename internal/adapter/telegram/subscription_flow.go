@@ -3,6 +3,8 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -19,9 +21,6 @@ import (
 
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
 func (h *UpdateHandler) subscribe(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, idStr string) (bool, error) {
-	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); err != nil {
-		return false, err
-	}
 	id, err := uuid.Parse(idStr)
 	if err != nil {
 		return false, newValidationError("invalid event id")
@@ -72,7 +71,7 @@ func (h *UpdateHandler) subscribe(ctx context.Context, cb *CallbackQuery, target
 	for _, m := range matches {
 		_, created, err := h.Predictions.Ensure(ctx, m, settings.ChatID, topic)
 		if err != nil {
-			loggerFrom(ctx, h.Log).Warn("poll creation failed", "chatId", settings.ChatID.Value, "matchId", m.ID.Value, "error", err)
+			loggerFrom(ctx, h.Log).Warn("poll creation failed")
 			continue
 		}
 		if created {
@@ -96,76 +95,123 @@ func (h *UpdateHandler) subscribe(ctx context.Context, cb *CallbackQuery, target
 	return false, h.respond(ctx, target, text, &kb)
 }
 
-// unsubscribe starts a removal request, reached only from a DM (see
-// subscribedEvents's dmContext gating), and fans it out as a DM
-// confirmation request to every other manager of the chat (see
-// enqueueConfirmationRequests). When there's no other manager, or none of
-// them are reachable by DM yet (Telegram refuses a bot's first message to
-// a user who hasn't started a chat with it), the requester's own
-// confirmation is accepted instead of blocking the action on a safeguard
-// nobody can satisfy.
+func currentSubscription(ctx context.Context, repo subscription.Repository, id common.ChatID, eventID common.EventID) (*subscription.EventSubscription, error) {
+	subs, err := repo.Subscriptions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, sub := range subs {
+		if sub.ChatID == id && sub.EventID == eventID {
+			return &sub, nil
+		}
+	}
+	return nil, nil
+}
+
+func (h *UpdateHandler) subscribedEvent(ctx context.Context, id common.ChatID, eventID common.EventID) (*competition.Event, error) {
+	sub, err := currentSubscription(ctx, h.Subscriptions, id, eventID)
+	if err != nil {
+		return nil, err
+	}
+	if sub != nil {
+		event, err := h.Catalog.FindEvent(ctx, eventID)
+		if err != nil || event != nil {
+			return event, err
+		}
+	}
+	return nil, newValidationError("subscription unavailable")
+}
+
+// Only active managers with the required permission and an open DM can approve.
+func (h *UpdateHandler) approvers(ctx context.Context, p chat.PendingApproval) (reachable, others []common.UserID, err error) {
+	others, err = h.Authorization.OtherApprovers(ctx, p.ChatID, p.RequestedBy, p.Kind)
+	if err != nil {
+		return nil, nil, err
+	}
+	reachable, err = h.Chats.FilterDMReachable(ctx, others)
+	return reachable, others, err
+}
+
+// Reopening a pending request must not extend its lifetime or notify people twice.
+func (h *UpdateHandler) requestApproval(ctx context.Context, p chat.PendingApproval, name, requester string) (chat.PendingApproval, bool, error) {
+	reachable, others, err := h.approvers(ctx, p)
+	if err != nil {
+		return p, false, err
+	}
+	err = h.withActiveGroup(ctx, p.ChatID, func(txCtx context.Context, current chat.Settings) error {
+		p.CreatedAt = h.Clock.Now()
+		open, err := h.PendingApprovals.OpenFor(txCtx, p)
+		if err != nil {
+			return err
+		}
+		if open != nil {
+			currentTarget, err := approvalTargetCurrent(txCtx, h.Subscriptions, *open, current)
+			if err != nil {
+				return err
+			}
+			if currentTarget && (open.RequestedBy == p.RequestedBy || slices.Contains(others, open.RequestedBy)) {
+				p = *open
+				return nil
+			}
+			// A new subscription or a change of manager requires fresh consent.
+			if _, err := h.PendingApprovals.Resolve(txCtx, open.ID, p.CreatedAt); err != nil {
+				return err
+			}
+		}
+		available, err := approvalTargetCurrent(txCtx, h.Subscriptions, p, current)
+		if err != nil {
+			return err
+		}
+		if !available {
+			return newValidationError("approval target unavailable")
+		}
+		p.ID = common.NewRequestID()
+		p.ExpiresAt = p.CreatedAt.Add(chat.PendingApprovalTTL)
+		p.SelfConfirmable = len(reachable) == 0
+		if err := h.PendingApprovals.Create(txCtx, p); err != nil {
+			return err
+		}
+		return h.enqueueConfirmationRequests(txCtx, p.Kind, reachable, current, name, p.ID, requester)
+	})
+	return p, len(others) > 0, err
+}
+
+func (h *UpdateHandler) existingRequest(ctx context.Context, cb *CallbackQuery, locale common.LocaleCode) (bool, error) {
+	return true, h.toast(ctx, cb.ID, h.Texts.Get("events.approval_exists", locale))
+}
+
 func (h *UpdateHandler) unsubscribe(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, idStr string) (bool, error) {
 	actor := common.UserID{Value: cb.From.ID}
-	if err := h.requireManager(ctx, settings.ChatID, actor); err != nil {
-		return false, err
-	}
 	id, err := uuid.Parse(idStr)
 	if err != nil {
 		return false, newValidationError("invalid event id")
 	}
 	eventID := common.EventID{Value: id}
-	event, err := h.Catalog.FindEvent(ctx, eventID)
+	event, err := h.subscribedEvent(ctx, settings.ChatID, eventID)
 	if err != nil {
 		return false, err
 	}
-	name := idStr
-	if event != nil {
-		name = event.Name
-	}
+	name := event.Name
 
-	others, err := h.Authorization.OtherManagers(ctx, settings.ChatID, actor)
+	pending, others, err := h.requestApproval(ctx, chat.PendingApproval{Kind: chat.ApprovalUnsubscribe, ChatID: settings.ChatID, EventID: &eventID, RequestedBy: actor}, name, cb.From.DisplayName())
 	if err != nil {
 		return false, err
 	}
-	// Only managers the bot may DM can be asked: Telegram forbids a
-	// bot's first message to a user who has never started a chat with it, so
-	// counting on someone unreachable would leave the request permanently
-	// unconfirmable.
-	reachable, err := h.Chats.FilterDMReachable(ctx, others)
-	if err != nil {
-		return false, err
+	if pending.RequestedBy != actor {
+		return h.existingRequest(ctx, cb, settings.Locale)
 	}
-
-	now := h.Clock.Now()
-	requestID := common.NewRequestID()
-	pending := chat.PendingApproval{
-		ID: requestID, Kind: chat.ApprovalUnsubscribe, ChatID: settings.ChatID, EventID: &eventID, RequestedBy: actor,
-		CreatedAt: now, ExpiresAt: now.Add(chat.PendingApprovalTTL),
-		SelfConfirmable: len(reachable) == 0,
-	}
-	// The request and the messages asking about it commit together: a
-	// confirmation button must never exist for a request that was never
-	// stored, nor a stored request nobody was ever asked about.
-	if err := h.inTx(ctx, func(ctx context.Context) error {
-		if err := h.PendingApprovals.Create(ctx, pending); err != nil {
-			return err
-		}
-		return h.enqueueConfirmationRequests(ctx, chat.ApprovalUnsubscribe, reachable, settings, name, requestID, cb.From.DisplayName())
-	}); err != nil {
-		return false, err
-	}
-
-	token := requestID.String()
+	token := pending.ID.String()
 	var text string
 	var kb InlineKeyboard
 	if pending.SelfConfirmable {
 		explanation := h.Texts.Get("events.unsubscribe_self", settings.Locale)
-		if len(others) > 0 {
+		if others {
 			explanation = h.Texts.Get("events.unsubscribe_unreachable", settings.Locale)
 		}
 		text = h.Texts.Get("events.unsubscribe_request", settings.Locale, bold(escapeHTML(name)), explanation)
 		kb = InlineKeyboard{InlineKeyboard: [][]InlineButton{
 			{button(h.Texts.Get("events.unsubscribe_confirm", settings.Locale), "unsubok:"+token)},
+			{button(h.Texts.Get("events.unsubscribe_withdraw", settings.Locale), "unsubreject:"+token)},
 			{h.backButton(settings.Locale, "events:mine")},
 		}}
 	} else {
@@ -186,8 +232,8 @@ func (h *UpdateHandler) unsubscribe(ctx context.Context, cb *CallbackQuery, targ
 // after all" bookkeeping) belongs to UnsubscribeConfirmationPublisher; all
 // this does is record who should be asked, inside the caller's transaction.
 func (h *UpdateHandler) enqueueConfirmationRequests(ctx context.Context, kind chat.ApprovalKind, recipients []common.UserID, settings chat.Settings, eventName string, requestID common.RequestID, requester string) error {
-	if h.Outbox == nil {
-		return nil
+	if h.Outbox == nil && len(recipients) > 0 {
+		return errors.New("approval delivery unavailable")
 	}
 	for _, userID := range recipients {
 		payload, err := json.Marshal(common.UnsubscribeConfirmationNotification{
@@ -205,93 +251,75 @@ func (h *UpdateHandler) enqueueConfirmationRequests(ctx context.Context, kind ch
 	return nil
 }
 
-// confirmUnsubscribe and rejectUnsubscribe are reached from ANY manager's
-// own DM — the requester's self-confirm button, or another manager's
-// fanned-out confirm/reject buttons — so, unlike every other callback
-// handler in this file, they deliberately do NOT use the settings routed to
-// them by their caller (routeCallback derives it from the tapping user's
-// own context, which for a fanned-out confirmation is irrelevant — the
-// chat being acted on is whichever one the pending request itself names).
-// Both resolve settings from pending.ChatID directly instead.
-
-// eventsExit closes out a resolved unsubscribe request: a way back to the
-// subscription list rather than leaving the person in a private chat
-// with nothing to tap.
-func (h *UpdateHandler) eventsExit(locale common.LocaleCode) *InlineKeyboard {
-	return &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("events.mine", locale), "events:mine")},
-	}}
+func (h *UpdateHandler) approvalExit(locale common.LocaleCode, kind chat.ApprovalKind) *InlineKeyboard {
+	label, action := "events.mine", "events:mine"
+	if kind == chat.ApprovalDisableGame {
+		label, action = "settings.games", "settings:games"
+	}
+	return &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(h.Texts.Get(label, locale), action)}}}
 }
 
-//nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
 func (h *UpdateHandler) confirmUnsubscribe(ctx context.Context, cb *CallbackQuery, requestIDStr string) (bool, error) {
 	actor := common.UserID{Value: cb.From.ID}
-	requestID, err := common.ParseRequestID(requestIDStr)
-	if err != nil {
-		return false, newValidationError("invalid unsubscribe request id")
-	}
-	pending, err := h.PendingApprovals.Find(ctx, requestID)
+	pending, settings, err := h.pendingAction(ctx, cb, requestIDStr)
 	if err != nil {
 		return false, err
 	}
-	if pending == nil || pending.Expired(h.Clock.Now()) {
-		common.InvalidateNavigation(ctx)
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("events.unsubscribe_expired", common.LocaleRU))
+	if pending == nil {
+		return h.expiredApproval(ctx, cb)
 	}
-	settings, err := h.Chats.Find(ctx, pending.ChatID)
-	if err != nil {
-		return false, err
-	}
-	if settings == nil {
-		common.InvalidateNavigation(ctx)
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("events.unsubscribe_expired", common.LocaleRU))
-	}
-	if err := h.requireManager(ctx, pending.ChatID, actor); err != nil {
-		return false, err
+	if pending.SelfConfirmable && actor == pending.RequestedBy {
+		reachable, _, err := h.approvers(ctx, *pending)
+		if err != nil {
+			return false, err
+		}
+		if len(reachable) > 0 {
+			return true, h.toast(ctx, cb.ID, h.Texts.Get("events.approver_available", settings.Locale))
+		}
 	}
 	if !pending.SelfConfirmable && actor == pending.RequestedBy {
 		h.recordAdminAction("unsubscribe", "needs_second")
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("events.unsubscribe_need_second", settings.Locale))
 	}
-
-	// Every guarded action shares this request/approve machinery (see
-	// chat.PendingApproval); only what happens once approved differs.
+	settings, err = h.decideApproval(ctx, *pending, true)
+	if err != nil {
+		return false, err
+	}
+	if settings == nil {
+		return h.expiredApproval(ctx, cb)
+	}
+	if cb.Message.Chat.Type == "private" {
+		ctx = withCallbackScope(ctx, chatScope(pending.ChatID))
+	}
 	if pending.Kind == chat.ApprovalDisableGame {
-		return h.applyApprovedGameDisable(ctx, cb, *pending, *settings)
+		return h.gameDisabled(ctx, cb, *pending, *settings)
 	}
-	if pending.EventID == nil {
-		common.InvalidateNavigation(ctx)
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("events.unsubscribe_expired", settings.Locale))
-	}
-	eventID := *pending.EventID
-	if err := h.Subscriptions.Unsubscribe(ctx, pending.ChatID, eventID); err != nil {
-		return false, err
-	}
-	h.recordAdminAction("unsubscribe", "confirmed")
-	h.logAdminAction(ctx, pending.ChatID, &cb.From, "unsubscribe", h.eventNameOrID(ctx, eventID))
-	if err := h.PendingApprovals.Resolve(ctx, requestID); err != nil {
-		loggerFrom(ctx, h.Log).Warn("pending unsubscribe resolve failed", "requestId", requestID.Value, "error", err)
-	}
-	name := h.eventNameOrID(ctx, eventID)
+	return h.unsubscribed(ctx, cb, *pending, *settings)
+}
 
-	if err := h.toast(ctx, cb.ID, "✅ "+h.Texts.Get("events.unsubscribe", settings.Locale)); err != nil {
-		return false, err
-	}
-	target := editTargetFromCallback(cb, common.ChatID{Value: cb.Message.Chat.ID})
-	if err := h.respond(ctx, target, h.Texts.Get("events.unsubscribe_confirmed_by_you", settings.Locale, bold(escapeHTML(name))), h.eventsExit(settings.Locale)); err != nil {
-		return true, err
-	}
+func (h *UpdateHandler) unsubscribed(ctx context.Context, cb *CallbackQuery, pending chat.PendingApproval, settings chat.Settings) (bool, error) {
+	actor := common.UserID{Value: cb.From.ID}
+	h.recordAdminAction("unsubscribe", "confirmed")
+	name := h.eventNameOrID(ctx, *pending.EventID)
+	h.logAdminAction(ctx, pending.ChatID, &cb.From, "unsubscribe", name)
 	// One minimal group-side notice for the completed removal, and — when
 	// someone other than the requester did the confirming — a heads-up back
 	// to their own DM so their "waiting" screen doesn't just go stale.
-	if err := h.sendText(ctx, pending.ChatID, h.Texts.Get("events.unsubscribed_announcement", settings.Locale, bold(escapeHTML(name))), nil); err != nil {
-		loggerFrom(ctx, h.Log).Warn("unsubscribe group announcement failed", "chatId", pending.ChatID.Value, "error", err)
+	if err := h.sendText(ctx, pending.ChatID, h.Texts.Get("events.unsubscribed_announcement", settings.Locale, bold(escapeHTML(name))), settings.DefaultTopicID); err != nil {
+		loggerFrom(ctx, h.Log).Warn("unsubscribe group announcement failed")
 	}
 	if actor != pending.RequestedBy {
 		text := h.Texts.Get("events.unsubscribe_request_confirmed", settings.Locale, bold(escapeHTML(name)), escapeHTML(cb.From.DisplayName()))
 		if err := h.sendText(ctx, common.ChatID{Value: pending.RequestedBy.Value}, text, nil); err != nil {
-			loggerFrom(ctx, h.Log).Warn("unsubscribe requester notice failed", "requester", pending.RequestedBy.Value, "error", err)
+			loggerFrom(ctx, h.Log).Warn("unsubscribe requester notice failed")
 		}
+	}
+	if err := h.toast(ctx, cb.ID, "✅ "+h.Texts.Get("events.unsubscribe", settings.Locale)); err != nil {
+		return false, err
+	}
+	target := editTargetFromCallback(cb, common.ChatID{Value: cb.Message.Chat.ID})
+	if err := h.respond(ctx, target, h.Texts.Get("events.unsubscribe_confirmed_by_you", settings.Locale, bold(escapeHTML(name))), h.approvalExit(settings.Locale, pending.Kind)); err != nil {
+		return true, err
 	}
 	return true, nil
 }
@@ -327,38 +355,28 @@ func (h *UpdateHandler) notifyRequesterRejected(ctx context.Context, pending cha
 	}
 	text := h.Texts.Get(key, settings.Locale, bold(escapeHTML(name)), escapeHTML(rejectedBy))
 	if err := h.sendText(ctx, common.ChatID{Value: pending.RequestedBy.Value}, text, nil); err != nil {
-		loggerFrom(ctx, h.Log).Warn("approval requester notice failed", "requester", pending.RequestedBy.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("approval requester notice failed")
 	}
 }
 
 func (h *UpdateHandler) rejectUnsubscribe(ctx context.Context, cb *CallbackQuery, requestIDStr string) (bool, error) {
 	actor := common.UserID{Value: cb.From.ID}
-	requestID, err := common.ParseRequestID(requestIDStr)
-	if err != nil {
-		return false, newValidationError("invalid unsubscribe request id")
-	}
-	pending, err := h.PendingApprovals.Find(ctx, requestID)
+	pending, _, err := h.pendingAction(ctx, cb, requestIDStr)
 	if err != nil {
 		return false, err
 	}
-	if pending == nil || pending.Expired(h.Clock.Now()) {
-		common.InvalidateNavigation(ctx)
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("events.unsubscribe_expired", common.LocaleRU))
+	if pending == nil {
+		return h.expiredApproval(ctx, cb)
 	}
-	settings, err := h.Chats.Find(ctx, pending.ChatID)
+	settings, err := h.decideApproval(ctx, *pending, false)
 	if err != nil {
 		return false, err
 	}
 	if settings == nil {
-		common.InvalidateNavigation(ctx)
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("events.unsubscribe_expired", common.LocaleRU))
+		return h.expiredApproval(ctx, cb)
 	}
-	if err := h.requireManager(ctx, pending.ChatID, actor); err != nil {
-		return false, err
-	}
-
-	if err := h.PendingApprovals.Resolve(ctx, requestID); err != nil {
-		loggerFrom(ctx, h.Log).Warn("pending unsubscribe resolve failed", "requestId", requestID.Value, "error", err)
+	if cb.Message.Chat.Type == "private" {
+		ctx = withCallbackScope(ctx, chatScope(pending.ChatID))
 	}
 	// The requester resolving their own request is a withdrawal, not a
 	// rejection: same effect on the record, different thing to say about it.
@@ -372,19 +390,19 @@ func (h *UpdateHandler) rejectUnsubscribe(ctx context.Context, cb *CallbackQuery
 		screenKey = kindScreenKey
 	}
 	h.recordAdminAction(metric, action)
+	if !withdrawn {
+		h.notifyRequesterRejected(ctx, *pending, *settings, name, cb.From.DisplayName())
+	} else if !pending.SelfConfirmable {
+		h.notifyWithdrawn(ctx, pending, settings, name)
+	}
 
 	if err := h.toast(ctx, cb.ID, "🚫 "+h.Texts.Get(toastKey, settings.Locale)); err != nil {
 		return false, err
 	}
 	target := editTargetFromCallback(cb, common.ChatID{Value: cb.Message.Chat.ID})
-	if err := h.respond(ctx, target, h.Texts.Get(screenKey, settings.Locale, bold(escapeHTML(name))), h.eventsExit(settings.Locale)); err != nil {
+	if err := h.respond(ctx, target, h.Texts.Get(screenKey, settings.Locale, bold(escapeHTML(name))), h.approvalExit(settings.Locale, pending.Kind)); err != nil {
 		return true, err
 	}
-	if withdrawn {
-		h.notifyWithdrawn(ctx, pending, settings, name)
-		return true, nil
-	}
-	h.notifyRequesterRejected(ctx, *pending, *settings, name, cb.From.DisplayName())
 	return true, nil
 }
 
@@ -394,20 +412,19 @@ func (h *UpdateHandler) rejectUnsubscribe(ctx context.Context, cb *CallbackQuery
 // already resolved, and a manager who misses this notice only ever sees the
 // "expired" toast if they tap anyway.
 func (h *UpdateHandler) notifyWithdrawn(ctx context.Context, pending *chat.PendingApproval, settings *chat.Settings, eventName string) {
-	others, err := h.Authorization.OtherManagers(ctx, pending.ChatID, pending.RequestedBy)
+	reachable, _, err := h.approvers(ctx, *pending)
 	if err != nil {
-		loggerFrom(ctx, h.Log).Warn("withdrawal notice recipients failed", "chatId", pending.ChatID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("withdrawal notice recipients failed")
 		return
 	}
-	reachable, err := h.Chats.FilterDMReachable(ctx, others)
-	if err != nil {
-		loggerFrom(ctx, h.Log).Warn("withdrawal notice reachability failed", "chatId", pending.ChatID.Value, "error", err)
-		return
+	key := "events.unsubscribe_request_withdrawn"
+	if pending.Kind == chat.ApprovalDisableGame {
+		key = "games.disable_withdrawal"
 	}
-	text := h.Texts.Get("events.unsubscribe_request_withdrawn", settings.Locale, bold(escapeHTML(eventName)), escapeHTML(settings.Title))
+	text := h.Texts.Get(key, settings.Locale, bold(escapeHTML(eventName)), escapeHTML(settings.Title))
 	for _, userID := range reachable {
 		if err := h.sendText(ctx, common.ChatID(userID), text, nil); err != nil {
-			loggerFrom(ctx, h.Log).Warn("withdrawal notice failed", "userId", userID.Value, "error", err)
+			loggerFrom(ctx, h.Log).Warn("withdrawal notice failed")
 		}
 	}
 }
@@ -421,9 +438,6 @@ func (h *UpdateHandler) eventNameOrID(ctx context.Context, eventID common.EventI
 }
 
 func (h *UpdateHandler) setEventTopic(ctx context.Context, cb *CallbackQuery, settings chat.Settings, idStr string) (bool, error) {
-	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); err != nil {
-		return false, err
-	}
 	id, err := uuid.Parse(idStr)
 	if err != nil {
 		return false, newValidationError("invalid event id")
@@ -436,10 +450,11 @@ func (h *UpdateHandler) setEventTopic(ctx context.Context, cb *CallbackQuery, se
 	if cb.Message == nil || cb.Message.MessageThreadID == nil {
 		return false, newValidationError("use inside a topic")
 	}
-	topicID := *cb.Message.MessageThreadID
-	if err := h.Chats.SaveEventTopic(ctx, chat.EventTopic{ChatID: settings.ChatID, EventID: common.EventID{Value: id}, TopicID: topicID}); err != nil {
+	if *cb.Message.MessageThreadID <= 0 || cb.Message.Chat.ID != settings.ChatID.Value {
+		return false, chat.ErrAccessDenied
+	}
+	if _, err := h.changeEventTopic(ctx, settings.ChatID, common.EventID{Value: id}, *cb.Message.MessageThreadID, &cb.From); err != nil {
 		return false, err
 	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "event_topic", h.eventNameOrID(ctx, common.EventID{Value: id}))
 	return true, h.toast(ctx, cb.ID, "✅ "+h.Texts.Get("events.topic", settings.Locale))
 }

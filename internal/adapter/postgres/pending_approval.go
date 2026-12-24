@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -37,6 +38,28 @@ func (r *PendingApprovalRepository) Create(ctx context.Context, p chat.PendingAp
 	return err
 }
 
+func (r *PendingApprovalRepository) OpenFor(ctx context.Context, proposal chat.PendingApproval) (*chat.PendingApproval, error) {
+	var eventID *uuid.UUID
+	if proposal.EventID != nil {
+		eventID = &proposal.EventID.Value
+	}
+	current := proposal
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT id, requested_by, created_at, expires_at, self_confirmable
+     FROM pending_approval
+    WHERE chat_id=$1 AND kind=$2 AND event_id IS NOT DISTINCT FROM $3::uuid AND subject=$4
+      AND resolved_at IS NULL AND expires_at > $5
+    ORDER BY created_at DESC, id LIMIT 1`,
+		proposal.ChatID.Value, string(proposal.Kind), eventID, proposal.Subject, proposal.CreatedAt).
+		Scan(&current.ID.Value, &current.RequestedBy.Value, &current.CreatedAt, &current.ExpiresAt, &current.SelfConfirmable)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &current, nil
+}
+
 func (r *PendingApprovalRepository) Find(ctx context.Context, id common.RequestID) (*chat.PendingApproval, error) {
 	var p chat.PendingApproval
 	var kind string
@@ -60,8 +83,8 @@ func (r *PendingApprovalRepository) Find(ctx context.Context, id common.RequestI
 	return &p, nil
 }
 
-func (r *PendingApprovalRepository) Resolve(ctx context.Context, id common.RequestID) error {
-	_, err := executor(ctx, r.pool).Exec(ctx,
-		`UPDATE pending_approval SET resolved_at = now() WHERE id = $1 AND resolved_at IS NULL`, id.Value)
-	return err
+func (r *PendingApprovalRepository) Resolve(ctx context.Context, id common.RequestID, now time.Time) (bool, error) {
+	tag, err := executor(ctx, r.pool).Exec(ctx,
+		`UPDATE pending_approval SET resolved_at = $2 WHERE id=$1 AND resolved_at IS NULL AND expires_at > $2`, id.Value, now)
+	return tag.RowsAffected() == 1, err
 }

@@ -370,3 +370,56 @@ func TestCloseDuePolls_ClosesEverythingPastItsDeadline(t *testing.T) {
 		}
 	}
 }
+
+type pollScheduleRecorder struct {
+	changes []common.MatchID
+}
+
+func (q *pollScheduleRecorder) QueuePollSchedules(_ context.Context, id common.MatchID, _ time.Time) error {
+	q.changes = append(q.changes, id)
+	return nil
+}
+
+func TestPollScheduleChangesMoveTheSamePollAndHandleUnknownStarts(t *testing.T) {
+	fx := newMatchSyncFixture(t)
+	queue := &pollScheduleRecorder{}
+	fx.sync.PollSchedules = queue
+	start := time.Now().Add(2 * time.Hour)
+	match := syncMatch(fx.event.ID, &start)
+	later, earlier := start.Add(time.Hour), start.Add(-time.Hour)
+	for i, step := range []struct {
+		status competition.MatchStatus
+		when   *time.Time
+		total  int
+		want   time.Time
+	}{
+		{competition.MatchNotStarted, &start, 0, start},
+		{competition.MatchNotStarted, &later, 1, later},
+		{competition.MatchNotStarted, &later, 1, later},
+		{competition.MatchPostponed, nil, 2, later},
+		{competition.MatchPostponed, nil, 2, later},
+		{competition.MatchPostponed, &later, 3, later},
+		{competition.MatchNotStarted, &later, 4, later},
+		{competition.MatchNotStarted, &earlier, 5, earlier},
+		{competition.MatchNotStarted, nil, 6, earlier},
+		{competition.MatchNotStarted, &earlier, 7, earlier},
+	} {
+		match.Status, match.ScheduledAt = step.status, step.when
+		if err := fx.sync.processMatch(t.Context(), match); err != nil {
+			t.Fatal(err)
+		}
+		if len(queue.changes) != step.total || fx.gateway.sent != 1 || len(fx.polls.polls) != 1 {
+			t.Fatalf("step %d: edits=%d, sends=%d", i, len(queue.changes), fx.gateway.sent)
+		}
+		for _, p := range fx.polls.polls {
+			if p.Status != prediction.PollOpen || !p.ClosesAt.Equal(step.want) {
+				t.Fatalf("step %d: poll lost its effective deadline", i)
+			}
+		}
+	}
+	for _, id := range queue.changes {
+		if id != match.ID {
+			t.Error("wrong fixture")
+		}
+	}
+}

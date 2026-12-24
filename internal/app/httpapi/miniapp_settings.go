@@ -97,6 +97,7 @@ type chatSettingsDTO struct {
 	// to turn anything on.
 	Games         []gameToggleDTO `json:"games"`
 	Notify        []switchDTO     `json:"notify"`
+	CanStartSetup bool            `json:"can_start_setup"`
 	CanManage     bool            `json:"can_manage"`
 	ModeratorsURL string          `json:"moderators_hint,omitempty"`
 }
@@ -512,7 +513,7 @@ type chatPatch struct {
 // taken away while somebody has the app in front of them, and a screen is
 // not an authorization.
 func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.NotifySwitchboard, authz MiniAppAuthorizer) http.Handler {
-	return withManagedChatSettings(deps, store, authz, func(w http.ResponseWriter, r *http.Request, user authenticatedUser, id common.ChatID) {
+	return withManagedChatSettings(deps, store, authz, func(w http.ResponseWriter, r *http.Request, user authenticatedUser, id common.ChatID, admin bool) {
 		var patch chatPatch
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, settingsPatchMaxBytes)).Decode(&patch); err != nil {
 			http.Error(w, "invalid body", http.StatusBadRequest)
@@ -521,6 +522,8 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 		view, err := updateManagedChatSettings(r.Context(), store, switches, id, patch)
 		if err != nil {
 			switch {
+			case errors.Is(err, errGameApprovalRequired):
+				http.Error(w, errGameApprovalRequired.Error(), http.StatusConflict)
 			case errors.Is(err, errChatSettingsNotFound):
 				http.Error(w, "chat not found", http.StatusNotFound)
 			case errors.Is(err, errInvalidSetting):
@@ -531,12 +534,13 @@ func patchChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches 
 			return
 		}
 		recordMiniAppChatSettingsChange(r.Context(), deps, id, user)
+		view.CanStartSetup = admin
 		writeJSON(w, view)
 	})
 }
 
 func getChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches common.NotifySwitchboard, authz MiniAppAuthorizer) http.Handler {
-	return withManagedChatSettings(deps, store, authz, func(w http.ResponseWriter, r *http.Request, _ authenticatedUser, id common.ChatID) {
+	return withManagedChatSettings(deps, store, authz, func(w http.ResponseWriter, r *http.Request, _ authenticatedUser, id common.ChatID, admin bool) {
 		settings, err := store.Find(r.Context(), id)
 		if err != nil {
 			miniAppError(w, deps.Log, "group settings unavailable", err)
@@ -551,11 +555,22 @@ func getChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches co
 			miniAppError(w, deps.Log, "group settings unavailable", err)
 			return
 		}
+		view.CanStartSetup = admin
 		writeJSON(w, view)
 	})
 }
 
-func withManagedChatSettings(deps MiniAppDeps, store MiniAppSettings, authz MiniAppAuthorizer, next func(http.ResponseWriter, *http.Request, authenticatedUser, common.ChatID)) http.Handler {
+func settingsPermission(ctx context.Context, authz MiniAppAuthorizer, id common.ChatID, user common.UserID) (chat.PermissionDecision, error) {
+	if checker, ok := authz.(interface {
+		CheckPermission(context.Context, common.ChatID, common.UserID, chat.Permission) (chat.PermissionDecision, error)
+	}); ok {
+		return checker.CheckPermission(ctx, id, user, chat.PermissionManageGroupSettings)
+	}
+	allowed, err := authz.HasPermission(ctx, id, user, chat.PermissionManageGroupSettings)
+	return chat.PermissionDecision{Allowed: allowed}, err
+}
+
+func withManagedChatSettings(deps MiniAppDeps, store MiniAppSettings, authz MiniAppAuthorizer, next func(http.ResponseWriter, *http.Request, authenticatedUser, common.ChatID, bool)) http.Handler {
 	return withMiniAppAuth(deps, func(w http.ResponseWriter, r *http.Request, user authenticatedUser) {
 		if store == nil || authz == nil {
 			http.Error(w, "settings are not configured", http.StatusServiceUnavailable)
@@ -568,17 +583,17 @@ func withManagedChatSettings(deps MiniAppDeps, store MiniAppSettings, authz Mini
 		}
 		id := common.ChatID{Value: chatID}
 
-		allowed, err := authz.HasPermission(r.Context(), id, user.ID, chat.PermissionManageGroupSettings)
+		decision, err := settingsPermission(r.Context(), authz, id, user.ID)
 		if err != nil && !chat.IsAccessDenied(err) {
 			miniAppError(w, deps.Log, "permission check failed", err)
 			return
 		}
-		if err != nil || !allowed {
+		if err != nil || !decision.Allowed {
 			http.Error(w, "not a manager of this chat", http.StatusForbidden)
 			return
 		}
 
-		next(w, r, user, id)
+		next(w, r, user, id, decision.TelegramAdmin)
 	})
 }
 
@@ -599,6 +614,7 @@ func recordMiniAppChatSettingsChange(ctx context.Context, deps MiniAppDeps, id c
 }
 
 var errChatSettingsNotFound = errors.New("chat settings not found")
+var errGameApprovalRequired = errors.New("game disable requires approval")
 
 func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, id common.ChatID, patch chatPatch) (chatSettingsDTO, error) {
 	var view chatSettingsDTO
@@ -628,6 +644,14 @@ func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switc
 
 //nolint:gocyclo // a patch of N independent optional fields is N independent branches; splitting it would only move the same count into helpers that each read worse
 func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, settings chat.Settings, patch chatPatch) error {
+	if patch.Game != nil {
+		if !knownGame(competition.GameCode(strings.ToUpper(patch.Game.Game))) {
+			return errInvalidSetting
+		}
+		if patch.Game.Enabled != nil && !*patch.Game.Enabled {
+			return errGameApprovalRequired
+		}
+	}
 	if patch.NotificationMode != nil && !patch.NotificationMode.Valid() {
 		return errInvalidSetting
 	}
@@ -665,11 +689,8 @@ func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.
 	}
 	if patch.Game != nil {
 		game := competition.GameCode(strings.ToUpper(patch.Game.Game))
-		if !knownGame(game) {
-			return errInvalidSetting
-		}
-		if patch.Game.Enabled != nil {
-			games := withGame(settings.EnabledGames, game, *patch.Game.Enabled)
+		if patch.Game.Enabled != nil && !settings.GameEnabled(game) {
+			games := append(settings.EnabledGames, game)
 			if err := store.SetEnabledGames(ctx, settings.ChatID, games); err != nil {
 				return err
 			}
@@ -799,19 +820,6 @@ func applyQuietHours(settings *chat.Settings, patch chatPatch) error {
 	}
 	settings.QuietFromMinute, settings.QuietToMinute = &from, &to
 	return nil
-}
-
-func withGame(games []competition.GameCode, game competition.GameCode, on bool) []competition.GameCode {
-	out := make([]competition.GameCode, 0, len(games)+1)
-	for _, existing := range games {
-		if existing != game {
-			out = append(out, existing)
-		}
-	}
-	if on {
-		out = append(out, game)
-	}
-	return out
 }
 
 func knownGame(game competition.GameCode) bool {

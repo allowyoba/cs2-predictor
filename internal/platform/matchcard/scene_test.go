@@ -59,6 +59,49 @@ func TestShimmerIsConfinedToNonTransparentLogo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkTeamHighlights(t, base, mask)
+	// The corner of the logo rectangle must keep the card background.
+	if base.RGBAAt(180, 94) != background {
+		t.Fatal("logo acquired an opaque backing")
+	}
+}
+
+func TestMissingMarksAnimateOnlyTheFramesAroundInitials(t *testing.T) {
+	empty := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	for _, kind := range []string{"match", "result"} {
+		t.Run(kind, func(t *testing.T) {
+			scene := Scene{Kind: kind, First: "Арктика", Second: "東京", Score: "1 : 1", Series: "BO2"}
+			base, mask, err := paintScene(scene)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scene.SecondLogo = Logo{Image: empty}
+			transparent, _, err := paintScene(scene)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(transparent.Pix, base.Pix) {
+				t.Fatal("transparent logo suppressed the fallback")
+			}
+			for y := range mask.Rect.Dy() {
+				for x := range mask.Rect.Dx() {
+					if mask.AlphaAt(x, y).A == 0 {
+						continue
+					}
+					center := 250 + (x/500)*500
+					pt := image.Pt(x, y)
+					if !pt.In(image.Rect(center-80, 94, center+80, 234)) || pt.In(image.Rect(center-59, 120, center+59, 185)) {
+						t.Fatalf("animated text or background at %v", pt)
+					}
+				}
+			}
+			checkTeamHighlights(t, base, mask)
+		})
+	}
+}
+
+func checkTeamHighlights(t *testing.T, base *image.RGBA, mask *image.Alpha) {
+	t.Helper()
 	media, err := encodeAnimation(t.Context(), base, mask)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +112,7 @@ func TestShimmerIsConfinedToNonTransparentLogo(t *testing.T) {
 	}
 	first := anim.Image[0]
 	canvas := image.NewRGBA(base.Bounds())
-	moved := false
+	moved := [2]bool{}
 	for i, frame := range anim.Image {
 		draw.Draw(canvas, frame.Bounds(), frame, frame.Rect.Min, draw.Src)
 		for y := frame.Rect.Min.Y; y < frame.Rect.Max.Y; y++ {
@@ -77,15 +120,15 @@ func TestShimmerIsConfinedToNonTransparentLogo(t *testing.T) {
 				if canvas.RGBAAt(x, y) == color.RGBAModel.Convert(first.At(x, y)) {
 					continue
 				}
-				moved = true
+				moved[x/500] = true
 				if mask.AlphaAt(x, y).A == 0 {
 					t.Fatalf("changed outside logo in frame %d at %d,%d", i, x, y)
 				}
 			}
 		}
 	}
-	if !moved {
-		t.Fatal("no highlight on the logo")
+	if !moved[0] || !moved[1] {
+		t.Fatalf("missing team highlight, got %v", moved)
 	}
 	for y := 0; y < base.Rect.Dy(); y++ {
 		for x := 0; x < base.Rect.Dx(); x++ {
@@ -94,11 +137,8 @@ func TestShimmerIsConfinedToNonTransparentLogo(t *testing.T) {
 			}
 		}
 	}
-	// The corner of the logo rectangle must keep the card background.
-	if base.RGBAAt(180, 94) != background {
-		t.Fatal("logo acquired an opaque backing")
-	}
 }
+
 func TestRendererCancellationAndYearCacheIsolation(t *testing.T) {
 	r := NewRenderer()
 	ctx, cancel := context.WithCancel(context.Background())

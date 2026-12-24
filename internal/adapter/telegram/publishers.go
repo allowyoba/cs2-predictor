@@ -19,6 +19,7 @@ import (
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
+	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 	"cs2predictor/internal/platform/widget"
 )
@@ -760,14 +761,59 @@ func (p *BigEventPublisher) Publish(ctx context.Context, message common.OutboxMe
 // it isn't an error to retry: the recipient is marked unreachable — which
 // keeps future requests from counting on them — and the message is dropped.
 type UnsubscribeConfirmationPublisher struct {
-	client  *Client
-	chats   chat.Repository
-	texts   *Texts
-	metrics AdminMetrics
+	Client        *Client
+	Chats         chat.Repository
+	Texts         *Texts
+	Metrics       AdminMetrics
+	Approvals     chat.PendingApprovalRepository
+	Subscriptions subscription.Repository
+	Authorization *chat.AuthorizationService
+	Clock         common.Clock
 }
 
-func NewUnsubscribeConfirmationPublisher(client *Client, chats chat.Repository, texts *Texts, metrics AdminMetrics) *UnsubscribeConfirmationPublisher {
-	return &UnsubscribeConfirmationPublisher{client: client, chats: chats, texts: texts, metrics: metrics}
+func approvalDeliveryMatches(p *chat.PendingApproval, group string, n common.UnsubscribeConfirmationNotification, now time.Time) bool {
+	if p == nil || !validApproval(p) || p.Expired(now) || p.SelfConfirmable {
+		return false
+	}
+	kind := chat.ApprovalKind(n.Kind)
+	if kind == "" {
+		kind = chat.ApprovalUnsubscribe
+	}
+	return p.Kind == kind && group == p.ChatID.String() && n.UserID != p.RequestedBy.Value
+}
+
+func (p *UnsubscribeConfirmationPublisher) checkDelivery(ctx context.Context, group string, n common.UnsubscribeConfirmationNotification) error {
+	stale := &common.DiscardedError{Reason: "approval no longer available"}
+	id, err := common.ParseRequestID(n.RequestID)
+	if err != nil {
+		return stale
+	}
+	pending, err := p.Approvals.Find(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !approvalDeliveryMatches(pending, group, n, p.Clock.Now()) {
+		return stale
+	}
+	settings, err := p.Chats.Find(ctx, pending.ChatID)
+	if err != nil {
+		return err
+	}
+	if settings == nil || !settings.Active {
+		return stale
+	}
+	available, err := approvalTargetCurrent(ctx, p.Subscriptions, *pending, *settings)
+	if err != nil {
+		return err
+	}
+	if !available {
+		return stale
+	}
+	err = checkApprovalParties(ctx, p.Authorization, *pending, common.UserID{Value: n.UserID})
+	if chat.IsAccessDenied(err) {
+		return stale
+	}
+	return err
 }
 
 func (p *UnsubscribeConfirmationPublisher) Supports(eventType string) bool {
@@ -779,23 +825,26 @@ func (p *UnsubscribeConfirmationPublisher) Publish(ctx context.Context, message 
 	if err := json.Unmarshal([]byte(message.Payload), &n); err != nil {
 		return err
 	}
+	if err := p.checkDelivery(ctx, message.AggregateID, n); err != nil {
+		return err
+	}
 	locale := common.LocaleFrom(n.Locale)
 
-	fanoutKey := "events.unsubscribe_fanout"
+	fanoutKey, confirmKey := "events.unsubscribe_fanout", "events.unsubscribe_confirm"
 	if n.Kind == string(chat.ApprovalDisableGame) {
-		fanoutKey = "games.disable_fanout"
+		fanoutKey, confirmKey = "games.disable_fanout", "games.disable_confirm"
 	}
-	text := p.texts.Get(fanoutKey, locale,
+	text := p.Texts.Get(fanoutKey, locale,
 		bold(escapeHTML(n.ChatTitle)), bold(escapeHTML(n.EventName)))
 	if n.Requester != "" {
 		text += "\n" + italic(escapeHTML(n.Requester))
 	}
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{
-		button(p.texts.Get("events.unsubscribe_confirm", locale), "unsubok:"+n.RequestID),
-		button(p.texts.Get("events.unsubscribe_reject", locale), "unsubreject:"+n.RequestID),
+		button(p.Texts.Get(confirmKey, locale), "unsubok:"+n.RequestID),
+		button(p.Texts.Get("events.unsubscribe_reject", locale), "unsubreject:"+n.RequestID),
 	}}}
 
-	return sendPersonalNotification(ctx, p.client, p.chats, p.metrics, map[string]any{
+	return sendPersonalNotification(ctx, p.Client, p.Chats, p.Metrics, map[string]any{
 		"chat_id": n.UserID, "text": text, "parse_mode": "HTML", "reply_markup": kb,
 	})
 }
@@ -963,9 +1012,9 @@ func (p *pollReminderPublisher) Publish(ctx context.Context, message common.Outb
 	minutes := max(1, int(math.Round(target.ClosesAt.Sub(p.clock.Now()).Minutes())))
 	link := target.Link
 	text := p.texts.Get("reminder.title", locale, minutes) + "\n" +
-		bold(escapeHTML(n.FirstTeam)) + " — " + bold(escapeHTML(n.SecondTeam))
-	if n.ChatTitle != "" {
-		text += "\n" + italic(escapeHTML(n.ChatTitle))
+		bold(escapeHTML(target.FirstTeam)) + " — " + bold(escapeHTML(target.SecondTeam))
+	if target.ChatTitle != "" {
+		text += "\n" + italic(escapeHTML(target.ChatTitle))
 	}
 	request := map[string]any{"chat_id": n.UserID, "text": text, "parse_mode": "HTML"}
 	var rows [][]InlineButton

@@ -683,3 +683,17 @@ func TestQuietHoursValidationPreservesStoredWindow(t *testing.T) {
 		t.Fatal("explicit clear changed the delivery preference")
 	}
 }
+
+func TestChatSettingsPatchCannotSkipGameDisableApproval(t *testing.T) {
+	store := newStubSettings()
+	id := common.ChatID{Value: -100}
+	store.settings[id.Value] = chat.Settings{ChatID: id, Active: true, Locale: common.LocaleRU, EnabledGames: []competition.GameCode{competition.GameCS2}}
+	mux := http.NewServeMux()
+	mux.Handle("PATCH /api/miniapp/v1/chats/{id}/settings", patchChatSettingsHandler(grantedDeps(), store, &fakeSwitchboard{}, &stubAuthz{allow: true}))
+	res := httptest.NewRecorder()
+	mux.ServeHTTP(res, settingsRequest(t, http.MethodPatch, "/api/miniapp/v1/chats/-100/settings",
+		signInitData(t, `{"id":42}`, time.Now()), map[string]any{"game": map[string]any{"game": "cs2", "enabled": false, "auto_subscribe": true}, "quiet_silent": true}))
+	if res.Code != http.StatusConflict || len(store.games) > 0 || len(store.auto) > 0 || store.settings[id.Value].QuietSilent {
+		t.Fatalf("expected approval required with no partial changes, got %d", res.Code)
+	}
+}

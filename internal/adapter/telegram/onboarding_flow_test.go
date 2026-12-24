@@ -99,7 +99,7 @@ func TestOnboarding_PointsAtATournamentAfterTheFirstGame(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := h.setGameEnabled(context.Background(), *settings, competition.GameCS2, true, &User{ID: 1, FirstName: "Admin"}); err != nil {
+	if _, err := h.enableGame(context.Background(), *settings, competition.GameCS2, &User{ID: 1, FirstName: "Admin"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,7 +134,7 @@ func TestOnboarding_StaysQuietForAChatThatAlreadyFollowsATournament(t *testing.T
 		t.Fatal(err)
 	}
 
-	if _, err := h.setGameEnabled(context.Background(), *settings, competition.GameDota2, true, &User{ID: 1, FirstName: "Admin"}); err != nil {
+	if _, err := h.enableGame(context.Background(), *settings, competition.GameDota2, &User{ID: 1, FirstName: "Admin"}); err != nil {
 		t.Fatal(err)
 	}
 

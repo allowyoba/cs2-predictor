@@ -30,7 +30,7 @@ func (h *UpdateHandler) resultListVisibilityView(ctx context.Context, target rep
 		}
 		rows = append(rows, []InlineButton{button(label, "settings:result_lists:"+strconv.Itoa(int(mode)))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "settings:section:messages")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "settings:section:results")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("settings.result_lists_help", locale)), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -104,6 +104,6 @@ func reportOption[T ~int16](h *UpdateHandler, ctx context.Context, cb *CallbackQ
 		}
 		rows = append(rows, []InlineButton{button(label, "settings:"+key+":"+strconv.Itoa(int(mode)))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:messages")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:results")})
 	return change, h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get(reportKey(key)+"_help", settings.Locale)), &InlineKeyboard{InlineKeyboard: rows})
 }

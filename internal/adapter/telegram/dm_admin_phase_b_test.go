@@ -93,7 +93,10 @@ func TestSubscribedEvents_GroupContextDefersActionsUntilTournamentIsSelected(t *
 func TestSubscribedEvents_DMContextDefersUnsubscribeUntilTournamentIsSelected(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
-	handler, _ := newTestHandler(t, server)
+	handler, chats := newTestHandler(t, server)
+	if err := chats.AddModerator(t.Context(), chat.Moderator{ChatID: common.ChatID{Value: -1}, UserID: common.UserID{Value: 42}, Permissions: []chat.Permission{chat.PermissionManageEvents}}); err != nil {
+		t.Fatal(err)
+	}
 	eventID := common.NewEventID()
 	catalog := &dataCatalog{events: map[common.EventID]competition.Event{eventID: {ID: eventID, Name: "Major", Game: competition.GameCS2}}}
 	handler.Catalog = catalog

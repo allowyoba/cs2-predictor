@@ -88,21 +88,29 @@ const matchingPollSides = `((p.first_team_id IS NULL OR p.second_team_id IS NULL
  (p.first_team_id=mt1.team_id AND p.second_team_id=mt2.team_id) OR
  (p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id))`
 
-const openPollJoins = `
- FROM match_poll p
- JOIN telegram_chat c ON c.id=p.chat_id AND c.active
- JOIN esport_match m ON m.id=p.match_id
+const currentMatchJoins = `
  JOIN tournament_event e ON e.id=m.event_id AND e.status IN ('UPCOMING','RUNNING')
  JOIN chat_enabled_game g ON g.chat_id=c.id AND g.game_id=e.game_id
  JOIN match_team mt1 ON mt1.match_id=m.id AND mt1.position=1
  JOIN match_team mt2 ON mt2.match_id=m.id AND mt2.position=2
- JOIN team t1 ON t1.id=mt1.team_id
- JOIN team t2 ON t2.id=mt2.team_id
- WHERE p.status='OPEN' AND p.closes_at>$2 AND p.telegram_message_id>0 AND p.telegram_poll_id IS NOT NULL
+`
+
+const currentMatchConditions = `
  AND m.status IN ('NOT_STARTED','POSTPONED') AND (m.actual_started_at IS NULL OR m.actual_started_at>$2)
  AND ` + matchingPollSides + `
  AND (NOT p.bot_managed_deadline OR p.closes_at=m.scheduled_at)
 `
+
+const currentPollJoins = `
+ FROM match_poll p
+ JOIN telegram_chat c ON c.id=p.chat_id AND c.active
+ JOIN esport_match m ON m.id=p.match_id
+` + currentMatchJoins + `
+ JOIN team t1 ON t1.id=mt1.team_id
+ JOIN team t2 ON t2.id=mt2.team_id
+ WHERE p.status='OPEN' AND p.closes_at>$2 AND p.telegram_poll_id IS NOT NULL` + currentMatchConditions
+
+const openPollJoins = currentPollJoins + ` AND p.telegram_message_id>0`
 
 func (r *ScoringRepository) PendingPolls(ctx context.Context, user common.UserID, now time.Time, limit int) ([]scoring.PendingPoll, error) {
 	if limit <= 0 {

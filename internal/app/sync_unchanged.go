@@ -6,6 +6,15 @@ import (
 	"cs2predictor/internal/domain/competition"
 )
 
+// A partial repeat cannot amend the last confirmed result for the same fixture.
+func incompleteFinalRepeat(previous *competition.Match, incoming competition.Match) bool {
+	return previous != nil && previous.Status == competition.MatchFinished && incoming.Status == competition.MatchFinished &&
+		previous.Score != nil && previous.Format.IsFinalScore(*previous.Score) && incoming.Score == nil &&
+		previous.ID == incoming.ID && previous.EventID == incoming.EventID && previous.ExternalID == incoming.ExternalID &&
+		previous.Format == incoming.Format && sameProviderTeam(previous.FirstTeam, incoming.FirstTeam) &&
+		sameProviderTeam(previous.SecondTeam, incoming.SecondTeam)
+}
+
 func unchangedFinalSnapshot(previous *competition.Match, incoming competition.Match) bool {
 	if previous == nil || previous.Status != competition.MatchFinished || incoming.Status != competition.MatchFinished ||
 		previous.Score == nil || incoming.Score == nil || *previous.Score != *incoming.Score {

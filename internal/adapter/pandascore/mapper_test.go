@@ -32,7 +32,7 @@ func TestMapMatch(t *testing.T) {
 		Serie:      namedDTO{ID: 4, Name: "Event"},
 		Tournament: &namedDTO{ID: 5, Name: "Final"},
 		Opponents:  []opponentDTO{{Opponent: &namedDTO{ID: 1, Name: "A"}}, {Opponent: &namedDTO{ID: 2, Name: "B"}}},
-		Results:    []resultDTO{{TeamID: 1, Score: 2}, {TeamID: 2, Score: 1}},
+		Results:    []resultDTO{{TeamID: 1, Score: new(2)}, {TeamID: 2, Score: new(1)}},
 	}
 
 	match := mapMatch(dto, competition.GameCS2)
@@ -73,7 +73,7 @@ func TestMapMatch_TeamOrderIsStableRegardlessOfOpponentsArrayOrder(t *testing.T)
 		MatchType: &matchType, NumberOfGames: &games,
 		Serie:      namedDTO{ID: 4, Name: "Event"},
 		Tournament: &namedDTO{ID: 5, Name: "Final"},
-		Results:    []resultDTO{{TeamID: 1, Score: 2}, {TeamID: 2, Score: 1}},
+		Results:    []resultDTO{{TeamID: 1, Score: new(2)}, {TeamID: 2, Score: new(1)}},
 	}
 
 	aFirst := base
@@ -113,7 +113,7 @@ func TestMapMatch_MissingResultsEntryLeavesScoreUnset(t *testing.T) {
 		Tournament: &namedDTO{ID: 5, Name: "Final"},
 		Opponents:  []opponentDTO{{Opponent: &namedDTO{ID: 1, Name: "A"}}, {Opponent: &namedDTO{ID: 2, Name: "B"}}},
 		// Only team 2's entry is present — team 1's is missing entirely.
-		Results: []resultDTO{{TeamID: 2, Score: 2}},
+		Results: []resultDTO{{TeamID: 2, Score: new(2)}},
 	}
 
 	match := mapMatch(dto, competition.GameCS2)

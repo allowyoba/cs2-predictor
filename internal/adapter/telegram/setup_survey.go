@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/bits"
 	"strconv"
 	"strings"
 
@@ -111,8 +112,13 @@ func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, targ
 		return h.surveyReview(ctx, cb, target, s, mask, action, stamp)
 	case "history":
 		return false, h.surveyHistory(ctx, cb, target, s, mask, stamp)
-	case "pick":
-		return false, h.pickSetup(ctx, target, s, mask)
+	}
+	tab, valid := setupTab(action, stamp)
+	if !valid {
+		return true, h.expiredButton(ctx, cb.ID, s.Locale)
+	}
+	if action == "pick" {
+		return false, h.pickSetup(ctx, target, s, mask, tab)
 	}
 	if mask == 0 {
 		return false, newValidationError("empty survey selection")
@@ -123,12 +129,20 @@ func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, targ
 		return false, err
 	}
 	if action == "review" {
-		return false, h.reviewSetup(ctx, target, s, questions, value, signature)
+		return false, h.reviewSetup(ctx, target, s, questions, mask, tab, signature)
 	}
 	if action != "send" || signature != stamp {
 		return true, h.expiredButton(ctx, cb.ID, s.Locale)
 	}
 	return h.queueSetup(ctx, cb, s, questions)
+}
+
+func setupTab(action, raw string) (int, bool) {
+	if raw == "" || (action != "pick" && action != "review") {
+		return 0, true
+	}
+	tab, err := strconv.Atoi(raw)
+	return tab, err == nil && tab >= 0 && tab < len(surveyTabs)
 }
 
 func (h *UpdateHandler) selectedQuestions(mask int, s chat.Settings) []surveyResult {
@@ -144,35 +158,38 @@ func (h *UpdateHandler) selectedQuestions(mask int, s chat.Settings) []surveyRes
 	return questions
 }
 
-func (h *UpdateHandler) pickSetup(ctx context.Context, target replyTarget, s chat.Settings, mask int) error {
-	var rows [][]InlineButton
+func (h *UpdateHandler) pickSetup(ctx context.Context, target replyTarget, s chat.Settings, mask, tab int) error {
+	rows := h.surveyChoices(s.Locale, tab, &mask)
+	count := bits.OnesCount(uint(mask))
+	var selection []InlineButton
+	if mask != setupAll {
+		selection = append(selection, button(h.Texts.Get("setup.all", s.Locale, len(surveyOptionCounts)), setupRoute("pick", setupAll, tab)))
+	}
+	if mask != 0 {
+		selection = append(selection, button(h.Texts.Get("setup.clear", s.Locale), setupRoute("pick", 0, tab)))
+	}
+	rows = append(rows, selection)
+	if mask != 0 {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.review", s.Locale, count), setupRoute("review", mask, tab))})
+	}
 	if _, ok := h.Outbox.(surveyHistoryReader); ok && target.chatID.Value > 0 {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.history", s.Locale), surveyPageData(mask, 0))})
 	}
-	for i := range surveyOptionCounts {
-		q, _ := h.surveyOptions(s.Locale, i+1)
-		bit := 1 << i
-		rows = append(rows, []InlineButton{button(statsFilterLabel(mask&bit != 0, q), "setup:pick:"+strconv.Itoa(mask^bit))})
-	}
-	rows = append(rows, []InlineButton{button(h.Texts.Get("setup.all", s.Locale), "setup:pick:"+strconv.Itoa(setupAll)), button(h.Texts.Get("setup.clear", s.Locale), "setup:pick:0")})
-	if mask != 0 {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.review", s.Locale), "setup:review:"+strconv.Itoa(mask))})
-	}
 	rows = append(rows, []InlineButton{h.backButton(s.Locale, "settings:root")})
-	text := bold(h.Texts.Get("setup.title", s.Locale)) + "\n\n" + h.Texts.Get("setup.help", s.Locale)
+	text := bold(h.Texts.Get("setup.title", s.Locale)) + "\n" + h.Texts.Get("setup.selected", s.Locale, count, len(surveyOptionCounts)) + "\n\n" + h.Texts.Get("setup.help", s.Locale)
 	return h.respond(ctx, target, managedScreenContext(target, s, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func (h *UpdateHandler) reviewSetup(ctx context.Context, target replyTarget, s chat.Settings, questions []surveyResult, value, stamp string) error {
+func (h *UpdateHandler) reviewSetup(ctx context.Context, target replyTarget, s chat.Settings, questions []surveyResult, mask, tab int, stamp string) error {
 	topic := h.Texts.Get("setup.general", s.Locale)
 	if s.DefaultTopicID != nil {
 		topic = fmt.Sprintf("#%d", *s.DefaultTopicID)
 	}
-	lines := []string{bold(escapeHTML(s.Title)) + " · " + topic, h.Texts.Get("setup.help", s.Locale)}
+	lines := []string{bold(escapeHTML(s.Title)) + " · " + topic, h.Texts.Get("setup.confirm", s.Locale, len(questions))}
 	for _, q := range questions {
-		lines = append(lines, bold(escapeHTML(q.Question))+"\n"+escapeHTML(strings.Join(q.Options, " · ")))
+		lines = append(lines, h.questionPreview(s.Locale, q))
 	}
-	rows := [][]InlineButton{{button(h.Texts.Get("setup.send", s.Locale, len(questions)), "setup:send:"+value+":"+stamp)}, {h.backButton(s.Locale, "setup:pick:"+value)}}
+	rows := [][]InlineButton{{button(h.Texts.Get("setup.send", s.Locale, len(questions)), "setup:send:"+strconv.Itoa(mask)+":"+stamp)}, {h.backButton(s.Locale, setupRoute("pick", mask, tab))}}
 	return h.respond(ctx, target, strings.Join(lines, "\n\n"), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -201,5 +218,5 @@ func (h *UpdateHandler) queueSetup(ctx context.Context, cb *CallbackQuery, s cha
 	if count > 0 {
 		h.logAdminAction(ctx, s.ChatID, &cb.From, "setup_survey", strconv.Itoa(count))
 	}
-	return true, h.toast(ctx, cb.ID, h.Texts.Get("setup.queued", s.Locale, count, len(questions)-count))
+	return h.surveyReceipt(ctx, cb, s, h.Texts.Get("setup.queued", s.Locale, count, len(questions)-count), "setup:pick:0")
 }

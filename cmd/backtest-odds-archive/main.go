@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"cs2predictor/cmd/internal/diagnostics"
 	"cs2predictor/internal/adapter/oddspapi"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/oddsmodel"
@@ -33,19 +34,26 @@ type archiveRecord struct {
 }
 
 func main() {
-	since := flag.String("since", "", "first evaluation date in UTC (YYYY-MM-DD)")
-	book := flag.String("bookmaker", "pinnacle", "bookmaker slug in the archive")
-	flag.Parse()
+	os.Exit(execute(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func execute(args []string, input io.Reader, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("backtest-odds-archive", flag.ContinueOnError)
+	since := flags.String("since", "", "first evaluation date in UTC (YYYY-MM-DD)")
+	book := flags.String("bookmaker", "pinnacle", "bookmaker slug in the archive")
+	if ok, code := diagnostics.ParseFlags(flags, args, stderr); !ok {
+		return code
+	}
 	from, err := time.Parse(time.DateOnly, *since)
-	if err == nil && flag.NArg() == 0 && *book != "" {
-		err = run(os.Stdin, os.Stdout, from, *book)
-	} else {
-		err = fmt.Errorf("usage: backtest-odds-archive -since YYYY-MM-DD [-bookmaker SLUG] < fixtures.jsonl")
+	if err != nil || *book == "" {
+		_, _ = fmt.Fprintln(stderr, "usage: backtest-odds-archive -since YYYY-MM-DD [-bookmaker SLUG] < fixtures.jsonl")
+		return 1
 	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	if err := run(input, stdout, from, *book); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
 	}
+	return 0
 }
 
 func run(input io.Reader, output io.Writer, from time.Time, book string) error {
@@ -59,7 +67,7 @@ func run(input io.Reader, output io.Writer, from time.Time, book string) error {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("archive record %d: %w", number, err)
+			return fmt.Errorf("archive record %d: read or decode failed", number)
 		}
 		if _, duplicate := seen[record.FixtureID]; duplicate {
 			return fmt.Errorf("archive record %d repeats a fixture", number)
@@ -71,7 +79,10 @@ func run(input io.Reader, output io.Writer, from time.Time, book string) error {
 		seen[record.FixtureID] = struct{}{}
 		history = append(history, match)
 	}
-	return oddsmodel.ExportTraining(output, history, from)
+	if err := oddsmodel.ExportTraining(output, history, from); err != nil {
+		return errors.New("write training data failed")
+	}
+	return nil
 }
 
 func (r archiveRecord) match(book string) (oddsmodel.Match, error) {
@@ -91,7 +102,7 @@ func (r archiveRecord) match(book string) (oddsmodel.Match, error) {
 	if len(r.Odds) > 0 && string(r.Odds) != "null" {
 		quote, err := oddspapi.HistoricalCS2ScoreQuote(r.Odds, r.FixtureID, book, format, r.StartsAt.Add(-oddsmodel.PrematchHorizon))
 		if err != nil {
-			return oddsmodel.Match{}, err
+			return oddsmodel.Match{}, errors.New("invalid odds history")
 		}
 		if quote != nil {
 			match.MarketPrices = quote.Prices

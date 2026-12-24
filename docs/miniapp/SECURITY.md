@@ -36,6 +36,22 @@ A saved personal language overrides the signed user's `language_code`; UI use of
 - Group settings reads and writes require an active group with a negative ID. The server
   checks permissions again on each request. Legacy personal writes verify the allowed list
   before starting the database transaction. Personal-only reads and writes skip groups.
+- The private menu filters buttons by capability. Tournament actions require `manage_events`.
+  Group follows of teams and players require `manage_matches`. The default topic and game
+  selection require `manage_group_settings`. Administrative statistics require `view_stats`.
+  A role observed while rendering the current screen never authorizes a write.
+- `can_start_setup` reflects the live Telegram administrator decision for that settings
+  request. A moderator grant alone cannot launch the initial survey. The menu handler
+  and delivery worker recheck the administrator, target group, topic and question set.
+  A queue receipt does not prove delivery or apply the winning choice.
+- Embedded menu navigation accepts `back_callback` only when it matches the current
+  return button. The initial return path can close the embedded flow. The UI never
+  synthesizes a back action by resending the previous request body.
+- Disabling a game and unsubscribing from a tournament share a 24-hour approval flow.
+  The server checks both parties in the original group before delivering a request and
+  when acting on it. If the requester is the only reachable manager with the required
+  permission, they may confirm again. The decision and group change commit together.
+  A direct game-disable patch returns `409` and leaves all fields intact.
 - Leaving a screen invalidates late menu and settings responses. A group denial removes
   that group's controls and draft. A retry reloads data without replaying a write.
 

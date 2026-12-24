@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	xdraw "golang.org/x/image/draw"
+	"golang.org/x/image/vector"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -124,7 +124,7 @@ func (r *Renderer) Render(ctx context.Context, s Scene, motion bool) (Media, err
 		}
 		var media Media
 		if motion && r.Store != nil && (s.Kind == "match" || s.Kind == "result") {
-			media, err = r.Store.LoadOrRender(ctx, fmt.Sprintf("v4:%x", key), render)
+			media, err = r.Store.LoadOrRender(ctx, fmt.Sprintf("v5:%x", key), render)
 		} else {
 			media, err = render()
 		}
@@ -226,14 +226,8 @@ func paintMatch(p painter, mask *image.Alpha, s Scene) error {
 		logo Logo
 	}{{s.First, s.FirstLogo}, {s.Second, s.SecondLogo}} {
 		x := 250 + i*500
-		rect := image.Rect(x-70, 94, x+70, 234)
-		if item.logo.Image != nil {
-			renderLogo(p.image, rect, item.logo)
-			addLogoMask(mask, rect, item.logo)
-		} else {
-			if err := p.text(initials(item.name), x, 193, 124, 60); err != nil {
-				return err
-			}
+		if err := p.teamMark(mask, x, item.name, item.logo); err != nil {
+			return err
 		}
 		ink := foreground
 		if s.Kind == "result" && s.Winner == i+1 {
@@ -297,17 +291,28 @@ func paintAward(p painter, mask *image.Alpha, s Scene) error {
 	return p.ink(s.Detail, 500, 776, 888, 32, muted)
 }
 func initials(s string) string {
-	r := []rune(strings.Map(func(c rune) rune {
-		if unicode.IsLetter(c) || unicode.IsDigit(c) {
-			return c
+	var letters []rune
+	for _, word := range strings.Fields(s) {
+		hasFirstWord := len(letters) > 0
+		for _, c := range word {
+			if !unicode.IsLetter(c) && !unicode.IsDigit(c) {
+				continue
+			}
+			if hasFirstWord {
+				return string([]rune{letters[0], unicode.ToUpper(c)})
+			}
+			letters = append(letters, unicode.ToUpper(c))
+			if len(letters) == 2 {
+				break
+			}
 		}
-		return -1
-	}, s))
-	if len(r) == 0 {
+	}
+	if len(letters) == 0 {
 		return "—"
 	}
-	return strings.ToUpper(string(r[:min(2, len(r))]))
+	return string(letters)
 }
+
 func (p painter) rule(y int) {
 	draw.Draw(p.image, image.Rect(56, y, 944, y+1), image.NewUniform(color.RGBA{R: 43, G: 50, B: 63, A: 255}), image.Point{}, draw.Src)
 }
@@ -325,17 +330,47 @@ func (p painter) lines(value string, x, y, width int, size float64, step int, in
 	}
 	return nil
 }
-func addLogoMask(mask *image.Alpha, rect image.Rectangle, logo Logo) {
-	rect = rect.Inset(8)
-	b := logo.Image.Bounds()
-	if b.Dx() == 0 || b.Dy() == 0 {
-		return
+func (p painter) teamMark(mask *image.Alpha, x int, name string, logo Logo) error {
+	if logo.Image != nil {
+		rect := image.Rect(x-70, 94, x+70, 234)
+		mark := image.NewAlpha(rect)
+		renderLogo(mark, rect, logo)
+		// Some sources return a transparent image instead of a missing file.
+		for _, alpha := range mark.Pix {
+			if alpha != 0 {
+				renderLogo(p.image, rect, logo)
+				draw.Draw(mask, rect, mark, rect.Min, draw.Src)
+				return nil
+			}
+		}
 	}
-	scale := min(float64(rect.Dx())/float64(b.Dx()), float64(rect.Dy())/float64(b.Dy()))
-	w, h := int(float64(b.Dx())*scale), int(float64(b.Dy())*scale)
-	x := rect.Min.X + (rect.Dx()-w)/2
-	y := rect.Min.Y + (rect.Dy()-h)/2
-	xdraw.CatmullRom.Scale(mask, image.Rect(x, y, x+w, y+h), logo.Image, b, draw.Src, nil)
+	rect := image.Rect(x-76, 100, x+76, 228)
+	outline := vector.NewRasterizer(rect.Dx(), rect.Dy())
+	outline.MoveTo(0, 0)
+	outline.LineTo(152, 0)
+	outline.LineTo(152, 91)
+	outline.LineTo(76, 128)
+	outline.LineTo(0, 91)
+	outline.ClosePath()
+	outline.Draw(p.image, rect, image.NewUniform(color.RGBA{R: 18, G: 47, B: 58, A: 255}), image.Point{})
+
+	// Keep the glint off the initials, including wide CJK glyphs.
+	outline.Reset(rect.Dx(), rect.Dy())
+	outline.MoveTo(0, 0)
+	outline.LineTo(152, 0)
+	outline.LineTo(145, 7)
+	outline.LineTo(7, 7)
+	outline.ClosePath()
+	outline.MoveTo(0, 80)
+	outline.LineTo(76, 117)
+	outline.LineTo(152, 80)
+	outline.LineTo(152, 91)
+	outline.LineTo(76, 128)
+	outline.LineTo(0, 91)
+	outline.ClosePath()
+	outline.Draw(mask, rect, image.Opaque, image.Point{})
+	draw.DrawMask(p.image, rect, image.NewUniform(color.RGBA{R: 68, G: 199, B: 181, A: 255}), image.Point{}, mask, rect.Min, draw.Over)
+	return p.text(initials(name), x, 176, 132, 52)
 }
 func sceneHeight(s Scene) int {
 	switch s.Kind {

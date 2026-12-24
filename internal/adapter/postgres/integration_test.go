@@ -1039,8 +1039,11 @@ func TestPendingApprovalRepository_CreateFindResolveRoundTrips(t *testing.T) {
 		t.Fatalf("CreatedAt = %v, want %v", got.CreatedAt, now)
 	}
 
-	if err := pending.Resolve(ctx, requestID); err != nil {
-		t.Fatal(err)
+	if won, err := pending.Resolve(ctx, requestID, p.ExpiresAt); err != nil || won {
+		t.Fatal("request accepted at its expiry")
+	}
+	if won, err := pending.Resolve(ctx, requestID, now); err != nil || !won {
+		t.Fatalf("first decision: %t, %v", won, err)
 	}
 	resolved, err := pending.Find(ctx, requestID)
 	if err != nil || resolved != nil {
@@ -1049,8 +1052,8 @@ func TestPendingApprovalRepository_CreateFindResolveRoundTrips(t *testing.T) {
 
 	// Resolving an already-resolved (or unknown) id must be a no-op, not an
 	// error — a second tap on the same button must not fail loudly.
-	if err := pending.Resolve(ctx, requestID); err != nil {
-		t.Fatalf("Resolve of an already-resolved id should be a no-op, got %v", err)
+	if won, err := pending.Resolve(ctx, requestID, now); err != nil || won {
+		t.Fatalf("duplicate decision: %t, %v", won, err)
 	}
 }
 
@@ -1214,7 +1217,7 @@ func TestRetentionRepository_SweepsResolvedApprovals(t *testing.T) {
 	if deleted, err := retention.DeleteResolvedUnsubscribesBefore(ctx, now); err != nil || deleted != 0 {
 		t.Fatalf("DeleteResolvedUnsubscribesBefore = %d, %v; want nothing deleted while unresolved", deleted, err)
 	}
-	if err := approvals.Resolve(ctx, requestID); err != nil {
+	if _, err := approvals.Resolve(ctx, requestID, now.Add(-30*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	deleted, err := retention.DeleteResolvedUnsubscribesBefore(ctx, now.Add(time.Minute))
@@ -2275,6 +2278,19 @@ func TestChatRepository_AutoSubscribeIsPerGame(t *testing.T) {
 		t.Fatalf("expected CS2 only, got %v", found.AutoSubscribeGames)
 	}
 
+	for _, games := range [][]competition.GameCode{
+		{competition.GameCS2},
+		{competition.GameCS2, competition.GameDota2},
+	} {
+		if err := chats.SetEnabledGames(ctx, chatID, games); err != nil {
+			t.Fatal(err)
+		}
+		state, err := chats.Find(ctx, chatID)
+		if err != nil || state == nil || !state.AutoSubscribesTo(competition.GameCS2) || state.AutoSubscribesTo(competition.GameDota2) {
+			t.Fatal("changing the other game reset an existing auto-subscription")
+		}
+	}
+
 	// A game switched off and back on starts from the default again —
 	// re-enabling a game must not silently resurrect a choice made before
 	// the chat stopped following it.
@@ -2290,6 +2306,14 @@ func TestChatRepository_AutoSubscribeIsPerGame(t *testing.T) {
 	}
 	if len(after.AutoSubscribeGames) != 0 {
 		t.Fatalf("expected the flag to be back at its default, got %v", after.AutoSubscribeGames)
+	}
+
+	if err := chats.SetEnabledGames(ctx, chatID, nil); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := chats.Find(ctx, chatID)
+	if err != nil || cleared == nil || len(cleared.EnabledGames) != 0 || len(cleared.AutoSubscribeGames) != 0 {
+		t.Fatal("disabling the last game left subscriptions enabled")
 	}
 }
 

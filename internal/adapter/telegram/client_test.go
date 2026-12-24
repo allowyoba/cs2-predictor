@@ -193,14 +193,16 @@ func TestCall_DefersQueuedDeliveryForTelegramRetryAfter(t *testing.T) {
 		return nil
 	}
 
-	start := time.Now()
-	_, err := client.Call(common.WithQueuedDelivery(context.Background()), "sendMessage", map[string]any{})
-	var deferred *common.DeferredError
-	if !errors.As(err, &deferred) {
-		t.Fatalf("want deferred delivery, got %v", err)
-	}
-	if deferred.Until.Before(start.Add(90*time.Second)) || deferred.Until.After(time.Now().Add(90*time.Second)) {
-		t.Fatalf("unexpected retry time: %v", deferred.Until)
+	for _, method := range []string{"sendMessage", "getChatMember", "getChatAdministrators"} {
+		start := time.Now()
+		_, err := client.Call(common.WithQueuedDelivery(context.Background()), method, map[string]any{"chat_id": -1})
+		var deferred *common.DeferredError
+		if !errors.As(err, &deferred) || !deferred.HoldRecipient {
+			t.Fatalf("%s: expected a recipient hold, got %v", method, err)
+		}
+		if deferred.Until.Before(start.Add(90*time.Second)) || deferred.Until.After(time.Now().Add(90*time.Second)) {
+			t.Fatalf("%s: unexpected retry time: %v", method, deferred.Until)
+		}
 	}
 }
 
@@ -315,5 +317,61 @@ func TestGetMeReadsBotFullInfoUsername(t *testing.T) {
 	me, err := client.GetMe(context.Background())
 	if err != nil || me.Username == nil || *me.Username != "predictor_bot" {
 		t.Fatalf("getMe: %+v, %v", me, err)
+	}
+}
+
+func TestCall_MembershipReadsShareGlobalButNotChatMessageBudget(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+	}))
+	defer server.Close()
+	client := NewClient(Config{
+		BaseURL: server.URL, Token: "test",
+		GlobalMessagesPerSecond: .001, PerChatMessagesPerSecond: .001,
+	}, server.Client())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	call := func(method string, id int64) error {
+		_, err := client.Call(ctx, method, map[string]any{"chat_id": id})
+		return err
+	}
+	methods := []string{"getChatMember", "sendPoll", "getChatAdministrators"}
+	for i := range globalBurst {
+		method := methods[min(i, len(methods)-1)]
+		if err := call(method, -1); err != nil {
+			t.Fatalf("%s blocked by an unrelated call: %v", method, err)
+		}
+	}
+	if err := call("getChatMember", -2); err == nil {
+		t.Fatal("membership check bypassed the global request limit")
+	}
+}
+
+func TestCall_MembershipReadsDoNotDelayMediaOrQueuedMessages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
+	}))
+	defer server.Close()
+	client := NewClient(Config{
+		BaseURL: server.URL, Token: "test",
+		GlobalMessagesPerSecond: 1000, PerChatMessagesPerSecond: .001,
+	}, server.Client())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, method := range []string{"getChatMember", "getChatAdministrators"} {
+		if _, err := client.Call(common.WithQueuedDelivery(ctx), method, map[string]any{"chat_id": -2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(client.limiter.perChat) != 0 {
+		t.Fatal("membership checks consumed chat message tokens")
+	}
+	if err := client.SendPhoto(ctx, -2, "card.png", []byte("image"), "card", nil); err != nil {
+		t.Fatalf("membership checks delayed a photo: %v", err)
+	}
+	for _, method := range []string{"sendPoll", "editMessageText", "deleteMessage", "unknownMethod"} {
+		if _, err := client.Call(common.WithQueuedDelivery(ctx), method, map[string]any{"chat_id": -2}); err == nil {
+			t.Fatalf("%s skipped the per-chat limit", method)
+		}
 	}
 }

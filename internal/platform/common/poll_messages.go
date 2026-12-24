@@ -11,12 +11,17 @@ const PollMessageUnpin = "UNPIN"
 const PollMessageAI = "AI_FORECAST"
 const PollMessageGIF = "GIF_CARD"
 const PollMessageStream = "STREAM_LINK"
+const PollMessageSchedule = "SCHEDULE"
+const PollScheduleEvent = "telegram.poll-schedule"
 
 type PollMessageNotification struct {
 	ChatID int64  `json:"chatId"`
 	PollID string `json:"pollId"`
 }
 type PollMessage struct {
+	QueuedAt       time.Time
+	TelegramPollID string
+	VotingClosed   bool
 	ScheduledAt    *time.Time
 	MatchStatus    string
 	StreamURL      string

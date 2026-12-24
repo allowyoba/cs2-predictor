@@ -34,6 +34,10 @@ func WithQuietHours(inner common.OutboxPublisher, chats chat.Repository, clock c
 func (p *quietHoursPublisher) Supports(eventType string) bool { return p.inner.Supports(eventType) }
 
 func (p *quietHoursPublisher) Publish(ctx context.Context, message common.OutboxMessage) error {
+	// A correction under an existing poll is silent and can expire overnight.
+	if message.Type == common.PollScheduleEvent {
+		return p.inner.Publish(ctx, message)
+	}
 	// Every chat-targeted payload carries its chat id under the same name;
 	// nothing else about the payload matters here, so only that is read.
 	var envelope struct {

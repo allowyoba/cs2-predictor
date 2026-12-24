@@ -5,10 +5,12 @@ import { pathToFileURL } from 'node:url';
 const playwright = process.env.MINIAPP_PLAYWRIGHT_PATH
   ? pathToFileURL(process.env.MINIAPP_PLAYWRIGHT_PATH)
   : 'playwright';
-const { chromium } = await import(playwright);
+const { chromium, webkit } = await import(playwright);
 const staticRoot = new URL('../internal/miniapp/static/', import.meta.url);
 
-const browser = await chromium.launch({ executablePath: process.env.MINIAPP_CHROMIUM });
+const browser = process.env.MINIAPP_BROWSER === 'webkit'
+  ? await webkit.launch({ executablePath: process.env.MINIAPP_WEBKIT })
+  : await chromium.launch({ executablePath: process.env.MINIAPP_CHROMIUM });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
   page.setDefaultTimeout(5000);
@@ -18,6 +20,9 @@ try {
   const firstDashboard = new Promise((resolve) => { releaseDashboard = resolve; });
   let firstLoad = true;
   let showOpenPolls = true;
+  let awardsAccess = true;
+  let failAnnualRequest = false;
+  let failMedalRequest = false;
   let playoffDeadline;
   let comparisonMode = 'retry';
   let finalPosts = 0;
@@ -31,11 +36,14 @@ try {
   let accessStatus = 'NONE';
   let autoSubscribe = true;
   let pollMediaMode;
+  let oddsPolicy = { enabled: false, mode: 'INFO', rankings: 'BOTH', primary: 'ODDS' };
   let quiet = { quiet_from: 1380, quiet_to: 510, quiet_silent: true };
   let animationPreviews = 0;
   let rejectGroupSaves = false;
   let personalTimezone = '';
   let adminAllowed = true;
+  let setupAllowed = true;
+  const setupActions = [];
   let failAdminEntry = false;
   let denyAdminAction = false;
   let delayGroupSave;
@@ -43,6 +51,7 @@ try {
   let personalReads = 0;
   let summaryReads = 0;
   let adminActionCount = 0;
+  const gameActions = [];
   let delayAdminAction;
   let duelActions = 0;
   let calendarOversize = false;
@@ -213,6 +222,24 @@ try {
       assert.deepEqual(route.request().postDataJSON(), { callback: 'pstats:menu' });
       return route.fulfill({ json: { messages: [{ text: 'Personal dashboard' }] } });
     }
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.includes('setup:')) {
+      const action = route.request().postDataJSON();
+      setupActions.push(action);
+      const review = action.callback.includes('setup:review:');
+      const sent = action.callback.includes('setup:send:');
+      const selected = action.callback.endsWith(':1');
+      const back = sent ? 'c-fg|setup:pick:0' : review ? 'c-fg|setup:pick:1' : 'c-fg|settings:root';
+      const text = sent ? 'Queued one poll' : review ? 'Scoring options in Other Chat' : 'Select questions';
+      const buttons = [];
+      if (review) buttons.push([{ text: 'Start poll', style: 'success', callback_data: 'c-fg|setup:send:1:signature' }]);
+      else if (!sent) {
+        buttons.push([{ text: '✓ Rules', disabled: {} }, { text: 'Details', callback_data: 'c-fg|setup:pick:1:1' }, { text: 'Delivery', callback_data: 'c-fg|setup:pick:1:2' }]);
+        buttons.push([{ text: selected ? '✓ Scoring' : '○ Scoring', callback_data: selected ? 'c-fg|setup:pick:0' : 'c-fg|setup:pick:1' }]);
+        if (selected) buttons.push([{ text: 'Review selection', callback_data: 'c-fg|setup:review:1', style: 'primary' }]);
+      }
+      buttons.push([{ text: '← Back', callback_data: back }]);
+      return route.fulfill({ json: { messages: [{ text, back_callback: back, reply_markup: { inline_keyboard: buttons } }] } });
+    }
     if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'hub:admin:groups') {
       return route.fulfill({ json: { messages: [{ text: 'Managed groups', reply_markup: { inline_keyboard: [
         [{ text: 'Other Chat', callback_data: 'manage:open:-fg' }],
@@ -224,6 +251,16 @@ try {
       if (delayAdminAction) await delayAdminAction;
       return route.fulfill({ json: { messages: [{ text: 'Managing Other Chat' }] } });
     }
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.includes('settings:games:')) {
+      const action = route.request().postDataJSON();
+      gameActions.push(action);
+      if (action.callback === 'settings:games:review:DOTA2') {
+        return route.fulfill({ json: { messages: [{ text: 'Turn off Dota 2 in Other Chat?', reply_markup: {
+          inline_keyboard: [[{ text: 'Request deactivation', callback_data: 'c-fg|settings:games:off:DOTA2' }]],
+        } }] } });
+      }
+      return route.fulfill({ json: { messages: [{ text: 'Waiting for a second manager' }] } });
+    }
     if (routePath === '/api/miniapp/v1/chats/-557/settings') return route.fulfill({ status: 403 });
     if (routePath === '/api/miniapp/v1/chats/-556/settings') {
       if (delayGroupSave && route.request().method() === 'PATCH') await delayGroupSave;
@@ -231,11 +268,14 @@ try {
       if (route.request().method() === 'PATCH' && route.request().postDataJSON().poll_media_mode) {
         pollMediaMode = route.request().postDataJSON().poll_media_mode;
       }
+      if (route.request().method() === 'PATCH' && route.request().postDataJSON().odds_policy) {
+        oddsPolicy = route.request().postDataJSON().odds_policy;
+      }
       if (route.request().method() === 'PATCH' && 'quiet_from' in route.request().postDataJSON()) {
         quiet = { ...quiet, ...route.request().postDataJSON() };
       }
-      return route.fulfill({ json: { id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [], ...quiet,
-        preview_match_id: 'card-fixture', poll_media_mode: pollMediaMode,
+      return route.fulfill({ json: { id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [], can_start_setup: setupAllowed, ...quiet,
+        preview_match_id: 'card-fixture', poll_media_mode: pollMediaMode, odds_policy: oddsPolicy,
         games: [{ game: 'DOTA2', enabled: true, auto_subscribe: autoSubscribe }] } });
     }
     if (routePath.endsWith('/me/settings')) {
@@ -370,7 +410,21 @@ try {
         { ...poll, round: 'grand_final', series: 'BO5', stage: 'Playoffs', event: 'Cup', first_team: 'Alpha', second_team: 'Gamma', predicted: '3:1' },
       ] } });
     }
-    if (routePath.endsWith('/year-awards')) return route.fulfill({ json: [] });
+    if (routePath.endsWith('/me/chats')) {
+      if (failMedalRequest) { failMedalRequest = false; return route.fulfill({ status: 503 }); }
+      if (url.searchParams.get('game') === 'DOTA2') return route.fulfill({ json: { chats: [], medals: [] } });
+      return route.fulfill({ json: {
+        chats: [{ id: -556, chat: 'Other Chat', predictions: 2, points: 3, accuracy: 50, gold: 1, silver: 0, bronze: 0 }],
+        medals: [{ chat: 'Other Chat', event: 'Medal fixture', game: 'CS2', place: 1, awarded_at: '2026-03-10T00:00:00Z' }],
+      } });
+    }
+    if (routePath.endsWith('/year-awards')) {
+      if (failAnnualRequest) { failAnnualRequest = false; return route.fulfill({ status: 503 }); }
+      const awards = [{ year: 2025, chat_id: -555, chat_title: 'Other award', votes: 4, poll_url: 'https://example.invalid' },
+        { year: 2025, chat_id: -556, chat_title: 'Selected award ' + 'Team'.repeat(22), votes: 3, poll_url: awardsAccess ? 'https://t.me/c/1123456789/17/11' : undefined }];
+      const group = url.searchParams.get('chat');
+      return route.fulfill({ json: awards.filter((item) => !group || String(item.chat_id) === group) });
+    }
     return route.fulfill({ json: { entries: [], chats: [], awards: [], teams: [], games: [] } });
   });
   const earlyActive = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/active'));
@@ -398,6 +452,7 @@ try {
   };
   await page.locator('#activeList').getByText('Against the majority · Beta (3/4)', { exact: false }).waitFor();
   assert.equal(await page.locator('#openPollList .unanswered-row').count(), 2);
+  assert.deepEqual(await page.locator('#openPollList .unanswered-row').first().locator('.team-logo b').allTextContents(), ['AA', 'BC']);
   assert.equal(await page.locator('#openPollList .unanswered-row').first().getByRole('link').getAttribute('href'), 'https://t.me/c/1123456789/17/42');
   const odds = page.locator('#openPollList .odds-preview');
   assert.equal(await odds.count(), 1);
@@ -458,7 +513,14 @@ try {
   const alphaCrest = page.locator('#activeList [data-crest-name="Alpha"] img');
   await alphaCrest.waitFor();
   assert.equal(await alphaCrest.getAttribute('src'), '/app/brand.svg');
-  await page.locator('#chatRail').getByRole('button', { name: 'Other Chat' }).click();
+  const chatScope = page.locator('#chatRail');
+  const chooseChat = async (name) => {
+    await page.locator('#chatRailRow').click();
+    await chatScope.getByRole('button', { name }).click();
+    assert.equal(await page.locator('#scopeDialog').isVisible(), false);
+    assert.equal(await page.locator('#app').evaluate((node) => node.inert), false);
+  };
+  await chooseChat('Other Chat');
   const retryActive = page.locator('#activeList').getByRole('button', { name: 'Try again' });
   await retryActive.waitFor();
   assert.equal(await page.locator('#openPolls').isHidden(), true);
@@ -468,17 +530,25 @@ try {
   await retryActive.click();
   await page.locator('#activeList .active-row').waitFor();
   assert.equal(await alphaCrest.getAttribute('src'), '/app/brand.svg');
-  await page.locator('#chatRail').getByRole('button', { name: 'All chats' }).click();
+  await chooseChat('All chats');
   assert.ok(!requests.some((value) => /\/me\/(history|segments|settings|results)(?:\?|$)/.test(value) && !value.includes('limit=5')), requests.join('\n'));
   const dotaChip = page.locator('#gameRail button[data-game="dota2"]');
+  await page.locator('#gameRailRow').click();
   await dotaChip.waitFor();
   assert.equal(await dotaChip.locator('small').count(), 0);
+  assert.ok(await page.locator('#app').evaluate((node) => node.inert));
+  await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
+  assert.equal(await page.locator('#scopeDialog').isVisible(), false);
+  assert.equal(await page.locator('#gameRailRow').getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'gameRailRow');
+  assert.equal(await page.locator('.screen.is-active').getAttribute('data-screen'), 'dashboard');
   const firstResults = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/results'));
   await page.locator('[data-target="results"]').click();
   const oldResults = await firstResults;
   const abortedResults = page.waitForEvent('requestfailed', { predicate: (request) => request === oldResults });
   const newResults = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/results') && new URL(response.url()).searchParams.get('game') === 'DOTA2');
   const dota = page.waitForResponse((response) => response.url().includes('/dashboard?game=DOTA2'));
+  await page.locator('#gameRailRow').click();
   await page.locator('#gameRail button').filter({ hasText: 'Dota 2' }).click();
   await dota;
   await abortedResults;
@@ -513,7 +583,7 @@ try {
   await comparison.getByText('No settled matches', { exact: false }).waitFor();
   assert.equal(await comparison.locator('table').count(), 0);
   comparisonMode = 'full';
-  await page.locator('#chatRail').getByRole('button', { name: 'All chats' }).click();
+  await chooseChat('All chats');
   await comparison.getByRole('button', { name: 'Other Chat' }).waitFor();
   await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
   await march.and(page.locator('[aria-pressed="true"]')).waitFor();
@@ -522,6 +592,7 @@ try {
     const url = new URL(response.url());
     return url.pathname.endsWith('/results') && url.searchParams.get('game') === 'CS2' && url.searchParams.get('period') === 'all';
   });
+  await page.locator('#gameRailRow').click();
   await page.locator('#gameRail button[data-game="cs2"]').click();
   assert.equal((await resetResults).status(), 200);
   await march.waitFor({ state: 'detached' });
@@ -539,10 +610,10 @@ try {
   await progress.getByText('Calendar Cup', { exact: false }).waitFor();
   await progress.locator('.cal-cell').nth(4).click();
   assert.equal(await progress.locator('.history-card').count(), 0);
-  await page.locator('#chatRail').getByRole('button', { name: 'Other Chat' }).click();
+  await chooseChat('Other Chat');
   await progress.locator('svg').waitFor();
   assert.equal(await progress.locator('.cal-cell[aria-pressed=true]').getAttribute('data-day'), '2026-12-22');
-  await page.locator('#chatRail').getByRole('button', { name: 'All chats' }).click();
+  await chooseChat('All chats');
   await progress.getByText('Select a group above', { exact: false }).waitFor();
   const hundred = page.locator('#rollingWindow').getByRole('button', { name: '100', exact: true });
   await hundred.click();
@@ -554,19 +625,18 @@ try {
   assert.deepEqual(await dotaForm.evaluateAll((marks) => marks.map((mark) => mark.classList.contains('won'))), [false, true]);
   assert.ok(requests.some((value) => value.includes('limit=4&cursor=analytics-fixture')), requests.join('\n'));
   await page.locator('[data-target="dashboard"]').click();
-  await page.locator('[data-go="schedule"]').click();
-  await page.getByText('Alpha · Beta').waitFor();
+  await page.locator('section[data-screen="dashboard"] [data-go="schedule"]').click();
+  await page.locator('#scheduleList .schedule-row').filter({ hasText: 'Alpha' }).getByText('Beta', { exact: true }).waitFor();
   await page.getByText('Showing the next 100 matches.', { exact: false }).waitFor();
   const scheduleLinks = page.locator('#scheduleList a');
   assert.equal(await scheduleLinks.count(), 1);
   await checkDeadline(scheduleLinks, '/schedule');
-  const chatScope = page.locator('#chatRail');
-  await chatScope.getByRole('button', { name: 'Personal subscriptions' }).waitFor();
+  await page.locator('#chatRailRow').getByText('Personal subscriptions').waitFor();
   const personalExport = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/schedule/ics'));
   await page.locator('#exportSchedule').click();
   const staleExport = await personalExport;
   const cancelledExport = page.waitForEvent('requestfailed', { predicate: (request) => request === staleExport });
-  await chatScope.getByRole('button', { name: 'Other Chat' }).click();
+  await chooseChat('Other Chat');
   await cancelledExport;
   const download = page.waitForEvent('download');
   await page.locator('#exportSchedule').click();
@@ -581,19 +651,19 @@ try {
   await simulateResume();
   await teamsView.getByText('Visible teams').waitFor();
   assert.equal(favoriteActions, 2);
-  await chatScope.getByRole('button', { name: 'My subscriptions' }).click();
+  await chooseChat('My subscriptions');
   await teamsView.getByText('Personal list').waitFor();
   assert.equal(await page.locator('#favoriteName').inputValue(), '');
-  await chatScope.getByRole('button', { name: 'Other Chat' }).click();
+  await chooseChat('Other Chat');
   await teamsView.getByText('Visible teams').waitFor();
   await page.locator('#appBack').click();
-  await page.getByText('Alpha · Beta').waitFor();
+  await page.locator('#scheduleList .schedule-row').filter({ hasText: 'Alpha' }).getByText('Beta', { exact: true }).waitFor();
   calendarOversize = true;
   await page.locator('#exportSchedule').click();
   await page.getByText('Select a game and export again.', { exact: false }).waitFor();
-  await chatScope.getByRole('button', { name: 'Personal subscriptions' }).click();
+  await chooseChat('Personal subscriptions');
   await page.locator('[data-target="results"]').click();
-  await page.locator('[data-go="duels"]').click();
+  await page.locator('section[data-screen="results"] [data-go="duels"]').click();
   const duels = page.locator('#duelsSurface');
   await duels.getByText('Create invitation').click();
   await duels.getByText('Copy invitation').click();
@@ -625,7 +695,7 @@ try {
   await page.locator('#appBack').click();
   await duels.getByText('Weekly champion · 5/5').waitFor();
   await page.locator('#appBack').click();
-  await page.locator('[data-go="playoffs"]').click();
+  await page.locator('section[data-screen="results"] [data-go="playoffs"]').click();
   const bracket = page.locator('#playoffRounds');
   await bracket.locator('.bracket-heading').getByText('Semifinal').waitFor();
   assert.equal(await bracket.getByRole('link').count(), 0);
@@ -664,7 +734,7 @@ try {
   await finals.getByText('Missed champion · Finalists · 2 of 2').waitFor();
   assert.equal(await finals.locator('select').count(), 0);
   assert.equal(finalPosts, 2);
-  await chatScope.getByRole('button', { name: 'Other Chat' }).click();
+  await chooseChat('Other Chat');
   const pickLink = bracket.getByRole('link', { name: 'Change pick' });
   await pickLink.waitFor();
   assert.equal(await bracket.getByRole('link').count(), 1);
@@ -678,7 +748,7 @@ try {
   await pickLink.waitFor({ state: 'detached' });
   await bracket.locator('.bracket-heading').getByText('Grand final').waitFor();
   assert.equal(await bracket.getByRole('link').count(), 0);
-  await chatScope.getByRole('button', { name: 'All chats' }).click();
+  await chooseChat('All chats');
   await page.locator('[data-target="results"]').click();
   await page.locator('section[data-screen="results"] [data-go="history"]').click();
   await page.locator('#historyFeed').getByRole('button', { name: 'Try again' }).click();
@@ -696,10 +766,31 @@ try {
     const url = new URL(response.url());
     return url.pathname.endsWith('/dashboard') && url.searchParams.get('chat') === '-556';
   });
-  await page.locator('#chatRail button').filter({ hasText: 'Other Chat' }).click();
+  await chooseChat('Other Chat');
   assert.equal((await scopedChat).status(), 200);
   await page.locator('[data-target="dashboard"]').click();
   await page.locator('section[data-screen="dashboard"] [data-go="achievements"]').click();
+  const achievements = page.locator('#achievementList');
+  const medallist = achievements.locator('.achievement-card.earned').filter({ hasText: 'Medallist' });
+  const showAward = async (section) => {
+    await page.locator('[data-award="' + section + '"]').click();
+    assert.equal(await page.locator('[data-award-panel]:visible').count(), 1);
+    assert.equal(await page.locator('[data-award="' + section + '"]').getAttribute('aria-pressed'), 'true');
+  };
+  await page.locator('#medalList').getByText('Medal fixture').waitFor();
+  await showAward('goals');
+  await achievements.getByText('Selected award', { exact: false }).waitFor();
+  assert.doesNotMatch(await achievements.innerText(), /Other award/);
+  assert.equal(await medallist.count(), 1);
+  assert.equal(await achievements.getByRole('link').count(), 1);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.waitForFunction(() => document.documentElement.scrollWidth <= 320 &&
+    [...document.querySelectorAll('.achievement-card,.chat-row,.medal-card')].every((node) => node.scrollWidth <= node.clientWidth + 1));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await achievements.getByRole('link').click();
+  assert.equal(await page.evaluate(() => window.Telegram.WebApp.openedPolls.at(-1)), 'https://t.me/c/1123456789/17/11');
+  await showAward('year');
+  assert.equal(await page.locator('#gameRailRow').isVisible(), false, 'year voting is group-wide');
   const yearLink = page.locator('#yearElection a');
   await yearLink.waitFor();
   assert.equal(await yearLink.getAttribute('href'), 'https://t.me/c/1123456789/17/43');
@@ -713,17 +804,59 @@ try {
   await ballot.getByText('Counting the results').waitFor();
   assert.equal(await yearLink.innerText(), 'Open poll');
   assert.doesNotMatch(await ballot.innerText(), /Voting until|1 vote|2 votes|🏆/);
-  await chatScope.getByRole('button', { name: 'All chats' }).click();
+  await chooseChat('All chats');
+  await showAward('goals');
+  await achievements.getByText('Other award', { exact: false }).waitFor();
+  assert.equal(await achievements.getByRole('link').count(), 1);
+  await showAward('year');
   await page.locator('#yearElection select').first().selectOption('-555');
   await page.locator('#yearElection a[href$="/41"]').click();
   assert.match(await ballot.locator('.year-winner').innerText(), /🏆 B · Same/);
   assert.match(await ballot.locator('.year-winner').innerText(), /2 votes/);
   assert.match(await ballot.locator('.year-candidate').innerText(), /1 vote$/);
   assert.equal(await page.evaluate(() => window.Telegram.WebApp.openedPolls.at(-1)), 'https://t.me/c/1123456789/41');
-  await chatScope.getByRole('button', { name: 'Other Chat' }).click();
+  await chooseChat('Other Chat');
   await page.locator('#yearElection a[href$="/43"]').waitFor();
+  await showAward('goals');
+  await medallist.waitFor();
+  await showAward('medals');
+  awardsAccess = false;
+  failMedalRequest = true;
+  await page.locator('#gameRailRow').click();
+  await dotaChip.click();
+  await page.locator('#chatStandings').getByRole('button', { name: 'Try again' }).waitFor();
+  await showAward('goals');
+  await achievements.getByText('Selected award', { exact: false }).waitFor();
+  assert.doesNotMatch(await achievements.innerText(), /Other award/);
+  assert.equal(await achievements.getByRole('link').count(), 0);
+  assert.equal(await page.locator('#medalList .medal-card').count(), 0);
+  assert.equal(await medallist.count(), 0);
+  await showAward('medals');
+  await page.locator('#chatStandings').getByRole('button', { name: 'Try again' }).click();
+  await page.locator('#medalList').getByText('No medals in the selected game and chat yet.').waitFor();
+  assert.equal(await medallist.count(), 0);
+  await page.locator('#gameRailRow').click();
+  await page.locator('#gameRail button[data-game="cs2"]').click();
+  await showAward('goals');
+  await medallist.waitFor();
+  assert.equal(await page.locator('#achievementSummary article').count(), 3);
+  await page.locator('[data-target="dashboard"]').click();
+  awardsAccess = true;
+  failAnnualRequest = true;
+  await page.locator('section[data-screen="dashboard"] [data-go="achievements"]').click();
+  await achievements.getByText('Could not load annual awards.').waitFor();
+  await medallist.waitFor();
+  assert.equal(await page.locator('#achievementSummary article').count(), 0);
+  assert.equal(await achievements.getByRole('link').count(), 0);
+  await achievements.getByRole('button', { name: 'Try again' }).click();
+  await achievements.getByRole('link').waitFor();
+  assert.equal(await page.locator('#achievementSummary article').count(), 3);
+  awardsAccess = false;
+  await simulateResume();
+  await achievements.getByText('Selected award', { exact: false }).waitFor();
+  assert.equal(await achievements.getByRole('link').count(), 0);
   await page.locator('[data-target="profile"]').click();
-  await page.locator('[data-go="settings"]').click();
+  await page.locator('section[data-screen="profile"] [data-go="settings"]').click();
   await page.locator('#personalSettings').getByText('Language', { exact: true }).waitFor();
   assert.ok(personalReads > 0);
   assert.equal(summaryReads, 0, 'personal settings requested group access');
@@ -810,14 +943,61 @@ try {
   await page.getByRole('button', { name: 'Manage groups' }).waitFor();
   assert.equal(adminActionCount, 3);
   assert.equal(await adminSurface.getAttribute('aria-busy'), null);
-  await page.locator('#adminHome').click();
-  await page.getByRole('button', { name: 'Manage groups' }).waitFor();
+  assert.equal(await page.locator('#adminHome').isVisible(), false, 'no duplicate home action on admin landing');
+  assert.equal(await page.locator('#adminDirectory').isVisible(), true);
   await page.locator('#adminSettingsOpen').click();
   await page.locator('#adminChat').getByRole('option', { name: 'Other Chat' }).waitFor({ state: 'attached' });
   assert.equal(await page.locator('#adminChat').inputValue(), '');
   await page.locator('#adminChat').selectOption('-556');
   const auto = page.locator('#chatSettings').getByRole('switch', { name: 'Dota 2: auto-subscribe to top-tier tournaments', includeHidden: true });
   await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
+  const setupEntry = page.getByRole('button', { name: 'Setup polls', exact: true });
+  await setupEntry.click();
+  const reviewSetup = adminSurface.getByRole('button', { name: 'Review selection' });
+  const startSetup = adminSurface.getByRole('button', { name: 'Start poll' });
+  await adminSurface.getByRole('button', { name: 'Rules', pressed: true }).waitFor();
+  assert.equal(await page.locator('#adminDirectory').isVisible(), false, 'group action must hide the general admin intro');
+  assert.equal(await page.locator('#adminHome').isVisible(), false, 'Back is already available in the form');
+  await adminSurface.getByRole('button', { name: 'Scoring', pressed: false }).press('Enter');
+  await reviewSetup.waitFor();
+  assert.ok(await adminSurface.getByRole('button', { name: 'Scoring', pressed: true }).evaluate((item) => item === document.activeElement));
+  await reviewSetup.click();
+  await startSetup.waitFor();
+  await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
+  await adminSurface.getByRole('button', { name: 'Scoring', pressed: true }).waitFor();
+  assert.deepEqual(setupActions, [
+    { chat_id: -556, callback: 'setup:pick:0' },
+    { callback: 'c-fg|setup:pick:1' }, { callback: 'c-fg|setup:review:1' }, { callback: 'c-fg|setup:pick:1' },
+  ], 'system Back must only follow the scoped return action');
+  await reviewSetup.click();
+  await startSetup.click();
+  await adminSurface.getByText('Queued one poll').waitFor();
+  assert.equal(await startSetup.count(), 0);
+  await page.locator('#appBack').click();
+  await adminSurface.getByRole('button', { name: 'Scoring', pressed: false }).waitFor();
+  setupAllowed = false;
+  await page.locator('#appBack').click();
+  await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
+  assert.equal(await setupEntry.count(), 0, 'lost admin permission retained setup polls');
+  assert.equal(setupActions.filter((action) => action.callback.includes('setup:send:')).length, 1, 'return repeated a write');
+  const gameSettings = page.locator('[data-settings-section="-556:games"]');
+  await gameSettings.locator('summary').click();
+  const review = gameSettings.getByRole('button', { name: /Dota 2.*Turn off/ });
+  const beforeReview = changedSettings;
+  await review.click();
+  await adminSurface.getByText('Turn off Dota 2 in Other Chat?').waitFor();
+  assert.deepEqual(gameActions, [{ chat_id: -556, callback: 'settings:games:review:DOTA2' }]);
+  await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
+  await review.waitFor();
+  assert.equal(gameActions.length, 1, 'back must not request or repeat a disable');
+  await review.click();
+  await adminSurface.getByRole('button', { name: 'Request deactivation' }).click();
+  await adminSurface.getByText('Waiting for a second manager').waitFor();
+  await page.locator('#appBack').click();
+  await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
+  assert.equal(gameActions.length, 3);
+  assert.deepEqual(gameActions[2], { callback: 'c-fg|settings:games:off:DOTA2' });
+  assert.equal(changedSettings, beforeReview, 'no PATCH while waiting for approval');
   const pollsSection = page.locator('[data-settings-section="-556:polls"]');
   if (!await pollsSection.evaluate((section) => section.open)) await pollsSection.locator('summary').first().click();
   const cardMode = pollsSection.locator('select[id^="poll-card-mode-"]');
@@ -827,7 +1007,7 @@ try {
   assert.equal(await saveCard.isDisabled(), true);
   await cardImage.waitFor();
   assert.match(await cardImage.getAttribute('src'), /motion=0$/);
-  const previewHint = pollsSection.locator('.poll-media-setting .field-hint');
+  const previewHint = pollsSection.locator('.poll-media-setting .menu-details .field-hint');
   assert.match(await previewHint.textContent(), /include the image/);
   await cardMode.selectOption('ANIMATION');
   assert.match(await cardImage.getAttribute('src'), /motion=0$/);
@@ -852,7 +1032,8 @@ try {
     }));
   }
   await page.setViewportSize(previousViewport);
-  assert.match(await pollsSection.innerText(), /5\/3\/1 for BO5.*3\/1 for BO3.*2 for BO2 and BO1/);
+  assert.equal(await scoring.locator('option[value="current"]').textContent(), 'Standard scoring');
+  assert.match(await pollsSection.innerText(), /5\/3\/1\/0 for BO5.*3\/1\/0 for BO3.*2\/0 for BO2 and BO1/);
   await playCard.click();
   await playCard.waitFor({ state: 'detached' });
   assert.equal(animationPreviews, 1);
@@ -867,11 +1048,30 @@ try {
   assert.equal(await cardImage.count(), 0);
   await cardMode.selectOption('NONE');
   assert.equal(pollMediaMode, undefined);
+  const oddsSection = pollsSection.locator('[data-settings-section="-556:odds"]');
+  await oddsSection.locator('summary').click();
+  const oddsMode = oddsSection.locator('select[id^="odds-mode-"]');
+  const enableOdds = oddsSection.getByRole('checkbox');
+  const saveOdds = oddsSection.locator('button.wide-link');
+  assert.equal(await saveOdds.isDisabled(), true);
+  await oddsMode.selectOption('LATE');
+  await enableOdds.check();
   const saveMode = page.waitForResponse((response) => response.request().method() === 'PATCH' && response.url().endsWith('/chats/-556/settings'));
   await saveCard.click();
   assert.equal((await saveMode).status(), 200);
   await pollsSection.locator('button:disabled').filter({ hasText: 'Save card appearance' }).waitFor({ state: 'attached' });
   assert.equal(pollMediaMode, 'NONE');
+  assert.equal(await oddsMode.inputValue(), 'LATE', 'another save must preserve an odds draft');
+  assert.equal(await enableOdds.isChecked(), true);
+  assert.equal(oddsPolicy.enabled, false, 'a draft was sent early');
+  await cardMode.selectOption('PHOTO');
+  await saveOdds.click();
+  await oddsSection.locator('button.wide-link:disabled').waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-setting-key$="-odds-mode"]')?.dataset.savedValue === 'LATE');
+  assert.deepEqual(oddsPolicy, { enabled: true, mode: 'LATE', rankings: 'BOTH', primary: 'ODDS' });
+  assert.equal(await cardMode.inputValue(), 'PHOTO', 'another save must preserve the proposed card');
+  assert.equal(await saveCard.isEnabled(), true);
+  await cardMode.selectOption('NONE');
   const notifications = page.locator('[data-settings-section="-556:notify"]');
   if (!await notifications.evaluate((section) => section.open)) await notifications.locator(':scope > summary').click();
   const windowSection = page.locator('[data-settings-section="-556:notify:quiet"]');
@@ -940,6 +1140,9 @@ try {
   rejectGroupSaves = false;
   await retryGroups.click();
   await page.locator('#adminChat').selectOption('-556');
+  await notifications.waitFor();
+  assert.equal(await notifications.evaluate((section) => section.open), false, 'revocation must clear expanded group sections');
+  await notifications.locator(':scope > summary').click();
   await timeSection.waitFor();
   assert.equal(await zone.inputValue(), 'UTC', 'revoked draft was restored');
   assert.equal(changedSettings, writesAfterDenial, 'retry repeated the rejected write');
@@ -976,7 +1179,7 @@ try {
   await page.locator('#adminOpen').waitFor({ state: 'hidden' });
   assert.equal(await entryRetry.count(), 0, 'denied access must not prompt for retry');
   await page.locator('[data-target="results"]').click();
-  await page.locator('#chatRail button').filter({hasText:'Test Chat'}).click();
+  await chooseChat('Test Chat');
   await page.locator('#accessNotice').waitFor({state:'visible'});
   const access = page.locator('#accessNotice');
   await access.getByRole('button', { name: 'Request access' }).click();
@@ -986,6 +1189,7 @@ try {
   assert.equal(await page.locator('main').textContent(), '');
   assert.equal(await page.locator('#chatRail').textContent(), '');
   assert.equal(await page.locator('#profilePill').textContent(), '');
+  assert.equal(await page.locator('#profilePill').getAttribute('data-initial'), null);
   showOpenPolls = true;
   adminAllowed = true;
   for (const language of ['RU', 'EN']) {
@@ -993,6 +1197,28 @@ try {
     await page.goto('https://app.test/app/');
     await page.locator('#activeList .active-row').nth(1).waitFor();
     assert.equal(await page.locator('html').getAttribute('lang'), language.toLowerCase());
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      root.style.fontSize = '200%';
+      root.style.setProperty('--tg-safe-area-inset-bottom', '21px');
+      root.style.setProperty('--tg-content-safe-area-inset-bottom', '12px');
+    });
+    await page.waitForFunction(() => {
+      const nav = document.querySelector('.bottom-nav');
+      const screen = document.querySelector('.screen.is-active');
+      const bottom = screen.getBoundingClientRect().bottom + scrollY;
+      return document.documentElement.scrollWidth <= innerWidth &&
+        bottom + nav.offsetHeight <= document.documentElement.scrollHeight &&
+        parseFloat(getComputedStyle(nav).paddingBottom) >= 33 &&
+        [...nav.querySelectorAll('button')].every((item) => item.clientHeight >= 44 && item.scrollWidth <= item.clientWidth + 1);
+    });
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      root.style.removeProperty('font-size');
+      root.style.removeProperty('--tg-safe-area-inset-bottom');
+      root.style.removeProperty('--tg-content-safe-area-inset-bottom');
+    });
     await page.evaluate(() => {
       const labels = [...document.querySelectorAll('h1,h2,h3,button,span,strong,p,small,a,input,select,.match-meta')];
       const sizes = labels.map((node) => parseFloat(getComputedStyle(node).fontSize) * 1.35);

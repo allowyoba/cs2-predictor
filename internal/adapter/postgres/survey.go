@@ -30,22 +30,37 @@ func (o *Outbox) TrackSettingsSurvey(ctx context.Context, pollID string, chatID 
 	return err
 }
 
-// Check the saved destination again after any retries or chat migration.
-func (o *Outbox) BeginSurveyCheck(ctx context.Context, pollID string, id common.ChatID, messageID int64, topic *int64) (common.SurveyReport, error) {
-	var report common.SurveyReport
-	err := executor(ctx, o.pool).QueryRow(ctx, `
- UPDATE settings_survey_poll s SET payload=payload||jsonb_build_object('recheckAt',now())
- WHERE poll_id=$1 AND chat_id=$2 AND completed_at IS NULL
+const dueSurveyCheck = `poll_id=$1 AND chat_id=$2 AND completed_at IS NULL
    AND payload->'chatId'=to_jsonb($2::bigint) AND payload->'messageId'=to_jsonb($3::bigint)
    AND payload->>'topic' IS NOT DISTINCT FROM ($4::bigint)::text
    AND payload->'closeDate' BETWEEN to_jsonb(extract(epoch FROM now()-interval '1 day'))
                                AND to_jsonb(extract(epoch FROM now()-interval '2 minutes'))
-   AND EXISTS(SELECT 1 FROM telegram_chat c WHERE c.id=s.chat_id AND c.active)
- RETURNING (payload->>'closeDate')::bigint,payload->>'question'`, pollID, id.Value, messageID, topic).Scan(&report.CloseDate, &report.Question)
+   AND NOT payload ? 'recheckIssue'
+   AND EXISTS(SELECT 1 FROM telegram_chat c WHERE c.id=s.chat_id AND c.active)`
+
+func (o *Outbox) BeginSurveyCheck(ctx context.Context, pollID string, id common.ChatID, messageID int64, topic *int64) (common.SurveyCheck, error) {
+	check := common.SurveyCheck{PollID: pollID, ChatID: id, MessageID: messageID, Topic: topic}
+	err := executor(ctx, o.pool).QueryRow(ctx, `
+ UPDATE settings_survey_poll s SET payload=payload||jsonb_build_object('recheckAt',now())
+ WHERE `+dueSurveyCheck+`
+ RETURNING (payload->>'closeDate')::bigint,payload->>'question',(payload->>'recheckAt')::timestamptz`,
+		pollID, id.Value, messageID, topic).Scan(&check.CloseDate, &check.Question, &check.StartedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return common.SurveyReport{}, nil
+		return common.SurveyCheck{}, nil
 	}
-	return report, err
+	return check, err
+}
+
+// A webhook, newer attempt or group migration may have won during the edit.
+func (o *Outbox) RecordSurveyCheckIssue(ctx context.Context, check common.SurveyCheck, issue common.SurveyCheckIssue) error {
+	if !issue.Valid() || check.StartedAt.IsZero() {
+		return errors.New("invalid survey check status")
+	}
+	_, err := executor(ctx, o.pool).Exec(ctx, `
+ UPDATE settings_survey_poll s SET payload=payload||jsonb_build_object('recheckIssue',$6::text)
+ WHERE `+dueSurveyCheck+` AND (payload->>'recheckAt')::timestamptz=$5`,
+		check.PollID, check.ChatID.Value, check.MessageID, check.Topic, check.StartedAt, string(issue))
+	return err
 }
 
 // Only the first open update matters. Hidden tallies never enter storage.
@@ -210,6 +225,7 @@ func (o *Outbox) SurveyReports(ctx context.Context, id common.ChatID, limit, off
    (payload->>'topic')::bigint,COALESCE((payload->>'closeDate')::bigint,0),
    completed_at IS NOT NULL,payload ? 'resultSentAt',payload ? 'openUpdateAt',
    CASE WHEN completed_at IS NULL THEN COALESCE(payload->>'closureIssue','') ELSE '' END,
+   CASE WHEN completed_at IS NULL THEN COALESCE(payload->>'recheckIssue','') ELSE '' END,
    completed_at IS NOT NULL AND COALESCE(payload->>'countsSource','') NOT IN ('telegram_reply','telegram_update','telegram_edit')
  FROM settings_survey_poll WHERE chat_id=$1
  ORDER BY (completed_at IS NULL) DESC, (payload->>'closeDate')::bigint DESC NULLS LAST,
@@ -222,7 +238,7 @@ func (o *Outbox) SurveyReports(ctx context.Context, id common.ChatID, limit, off
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (common.SurveyReport, error) {
 		var v common.SurveyReport
 		err := row.Scan(&v.Question, &v.Options, &v.Counts, &v.TotalVoters, &v.MessageID, &v.ResultMessageID,
-			&v.Topic, &v.CloseDate, &v.Completed, &v.Delivered, &v.OpenUpdateSeen, &v.ClosureIssue, &v.Archived)
+			&v.Topic, &v.CloseDate, &v.Completed, &v.Delivered, &v.OpenUpdateSeen, &v.ClosureIssue, &v.RecheckIssue, &v.Archived)
 		return v, err
 	})
 }

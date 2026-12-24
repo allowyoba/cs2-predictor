@@ -17,6 +17,9 @@ func (h *UpdateHandler) surveyQuestion(ctx context.Context, cb *CallbackQuery, t
 	if err != nil || n < 1 || n > len(surveyOptionCounts) || !s.Active || s.ChatID.Value >= 0 || cb.From.ID <= 0 {
 		return true, h.expiredButton(ctx, cb.ID, s.Locale)
 	}
+	if action == "list" && n < len(surveyTabs) && stamp == "" {
+		return false, h.singleSurveyChoices(ctx, target, s, n)
+	}
 	q := queuedSetupSurvey{RequestedBy: cb.From.ID, Locale: s.Locale,
 		surveyResult: h.surveyForGroup(s, n),
 	}
@@ -65,13 +68,10 @@ func (h *UpdateHandler) surveyPreview(ctx context.Context, target replyTarget, s
 	if q.Topic != nil {
 		topic = fmt.Sprintf("#%d", *q.Topic)
 	}
-	lines := []string{bold(escapeHTML(s.Title)) + " · " + topic, "", bold(escapeHTML(q.Question))}
-	for _, option := range q.Options {
-		lines = append(lines, "• "+escapeHTML(option))
-	}
-	lines = append(lines, "", h.Texts.Get("survey.confirmation", s.Locale))
+	lines := []string{bold(escapeHTML(s.Title)) + " · " + topic, "", h.questionPreview(s.Locale, q.surveyResult), "", h.Texts.Get("survey.confirmation", s.Locale)}
+	index, _ := strconv.Atoi(q.QuestionKey)
 	send := "settings:survey:send:" + q.QuestionKey + ":" + issued + "." + stamp
-	rows := [][]InlineButton{{button(h.Texts.Get("survey.send", s.Locale), send)}, {h.backButton(s.Locale, "settings:survey")}}
+	rows := [][]InlineButton{{button(h.Texts.Get("survey.send", s.Locale), send)}, {h.backButton(s.Locale, surveyTabRoute(questionTab(index)))}}
 	return h.respond(ctx, target, strings.Join(lines, "\n"), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -85,8 +85,8 @@ func (h *UpdateHandler) queueSingleSurvey(ctx context.Context, cb *CallbackQuery
 		return false, err
 	}
 	if !added {
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("survey.duplicate", s.Locale))
+		return h.surveyReceipt(ctx, cb, s, h.Texts.Get("survey.duplicate", s.Locale), "settings:survey")
 	}
 	h.logAdminAction(ctx, s.ChatID, &cb.From, "single_survey", q.QuestionKey)
-	return true, h.toast(ctx, cb.ID, h.Texts.Get("survey.queued", s.Locale))
+	return h.surveyReceipt(ctx, cb, s, h.Texts.Get("survey.queued", s.Locale), "settings:survey")
 }

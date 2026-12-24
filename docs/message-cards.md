@@ -22,7 +22,10 @@ until an administrator saves it.
 ## Layout and delivery
 
 Match posters keep the tournament above the teams, each transparent emblem above
-its centered name, and the local date/time and series format below. The timezone
+its centered name, and the local date/time and series format below. A missing
+or fully transparent emblem is replaced by initials on a shield. When animation
+is enabled, only the shield edges catch the light. The letters stay still.
+The timezone
 comes from the chat and its UTC offset is printed. Final results replace VS with
 the score and color the winning name green. Draws have no highlighted winner.
 Results show the series format under the score. Forfeits have a separate label
@@ -38,16 +41,26 @@ every board is hidden, a new tournament report stays text-only.
 When a correction arrives, the bot updates the automatic post for that
 tournament, chat and topic. If all boards are now hidden, an existing native
 attachment is replaced with a static tournament cover without names or scores.
-Editing a caption alone would leave the original ranking visible. A normal
-media opt-out keeps the existing native attachment and updates its caption.
+Editing a caption alone would leave the original ranking visible. A failed
+cover replacement therefore remains unconfirmed.
+
+For other corrections, Telegram keeps the original photo or animation when
+the group has since disabled cards. The bot places the updated caption above
+the attachment and warns that the image is out of date. It does the same if
+rendering fails or Telegram explicitly rejects all replacement formats.
+Buttons and spoiler formatting stay with the corrected text. A timeout,
+rate limit or loss of chat access never triggers a change of format.
 A corrected text post can regain an image in a single rich edit.
 The existing text standings, navigation buttons and reply/topic context are retained.
 When a caption exceeds 1,000 characters, the bot keeps the image and the full
 list together in one rich message. Links, Telegram timestamps, buttons and
 topic context stay with it. If the rich message method is unavailable, the bot
 tries the selected media with a short caption. Longer lists fall back to their
-full HTML text when it fits in a standard Telegram message. An uncertain send is never
-retried in another format.
+full HTML text when it fits in a standard Telegram message. If cards are
+disabled and Telegram explicitly rejects rich messages, the same text fallback
+keeps the original topic, reply, buttons and notification settings. A correction
+edits the existing message. Private overlays never fall back to a public post.
+An uncertain send is never retried in another format.
 
 **Upcoming matches** previews the first six fixtures in the group time zone.
 The text keeps the full list and voting buttons. Live matches have a status
@@ -89,6 +102,10 @@ motion preferences and expose a replay button for result movement.
 The renderer runs up to two encodes at a time. The five-minute in-memory cache is bounded
 by sixteen entries and 24 MiB, and distinguishes content, logo revisions, year and
 motion mode. Source logos are decoded only after byte and pixel-size checks.
+The GIF encoder samples the plain, unlit background once and records the
+coordinates of the highlights. Later frames visit only those coordinates.
+Measure uncached encoding time and allocations for a match, standings and an
+award with `go test -run '^$' -bench BenchmarkCardAnimation -benchmem ./internal/platform/matchcard`.
 The public match-image endpoint contains public match information only. Private
 rankings, candidate and award media are uploaded directly to Telegram or returned
 through the authenticated, authorized Mini App menu.

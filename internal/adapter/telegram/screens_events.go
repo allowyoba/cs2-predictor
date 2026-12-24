@@ -31,33 +31,59 @@ import (
 // (editTargetFromCallback) — see routeCallback's doc comment for why only
 // some screens work this way.
 
-// menu renders the top-level menu. In its normal group context (dmContext
-// false) the Events/Settings admin surfaces are replaced by a single
-// deep-link button handing them off to a DM (see dmDeepLink) — the group
-// stays read-only/public (Stats/Upcoming/Rules); when reached from within a
-// DM admin session (dmContext true, i.e. the caller is already managing
-// this chat from its private chat), the real Events/Settings buttons are
-// shown instead, since there's no "hand off to DM" left to do.
+// Shared group keyboards have no single viewer. Private panels can omit unavailable actions.
+type panelControls struct {
+	admin    bool
+	events   bool
+	matches  bool
+	settings bool
+	stats    bool
+}
+
+func (h *UpdateHandler) visibleControls(ctx context.Context, target replyTarget, id common.ChatID) (panelControls, error) {
+	if target.chatID.Value <= 0 || id.Value >= 0 {
+		return panelControls{admin: true, events: true, matches: true, settings: true, stats: true}, nil
+	}
+	grants, admin, err := h.Authorization.MenuPermissions(ctx, id, common.UserID(target.chatID))
+	if err != nil {
+		return panelControls{}, err
+	}
+	return panelControls{admin: admin, events: chat.HasPermission(grants, chat.PermissionManageEvents),
+		matches: chat.HasPermission(grants, chat.PermissionManageMatches), settings: chat.HasPermission(grants, chat.PermissionManageGroupSettings),
+		stats: chat.HasPermission(grants, chat.PermissionViewStats)}, nil
+}
+
+func (h *UpdateHandler) groupNavigation(locale common.LocaleCode) []InlineButton {
+	return []InlineButton{button(h.Texts.Get("menu.upcoming", locale), "menu:upcoming"), button(h.Texts.Get("menu.stats", locale), "menu:stats")}
+}
+
 func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings chat.Settings, dmContext bool) error {
 	locale := settings.Locale
 	var rows [][]InlineButton
+	controls, err := h.visibleControls(ctx, target, settings.ChatID)
+	if err != nil {
+		return err
+	}
 	switch {
 	case dmContext:
 		rows = [][]InlineButton{
-			{button(h.Texts.Get("menu.stats", locale), "menu:stats"), button(h.Texts.Get("menu.upcoming", locale), "menu:upcoming")},
+			h.groupNavigation(locale),
 			{button(h.Texts.Get("menu.events", locale), "menu:events")},
-			{button(h.Texts.Get("targets.menu_entry", locale), "menu:targets")},
-			{button(h.Texts.Get("menu.settings", locale), "menu:settings")},
-			{button(h.Texts.Get("menu.help", locale), "menu:help")},
-			{h.backButton(locale, "hub:admin:groups")},
 		}
+		if controls.matches {
+			rows = append(rows, []InlineButton{button(h.Texts.Get("targets.menu_entry", locale), "menu:targets")})
+		}
+		rows = append(rows,
+			[]InlineButton{button(h.Texts.Get("menu.settings", locale), "menu:settings")},
+			[]InlineButton{button(h.Texts.Get("menu.help", locale), "menu:help")},
+			[]InlineButton{h.backButton(locale, "hub:admin:groups")})
 	default:
 		rows = [][]InlineButton{
-			{button(h.Texts.Get("menu.stats", locale), "menu:stats"), button(h.Texts.Get("menu.upcoming", locale), "menu:upcoming")},
-			{button(h.Texts.Get("menu.help", locale), "menu:help")},
+			h.groupNavigation(locale),
+			{button(h.Texts.Get("menu.rules", locale), "menu:rules"), button(h.Texts.Get("menu.help", locale), "menu:help")},
 		}
-		if link, ok := h.dmDeepLink(settings.ChatID); ok {
-			rows = append(rows, []InlineButton{urlButton(h.Texts.Get("menu.manage_in_dm", locale), link)})
+		if links := h.privateGroupLinks(settings); len(links) > 0 {
+			rows = append(rows, links)
 		} else {
 			// BotUsername hasn't been resolved (shouldn't happen outside
 			// tests/a getMe outage) — fall back to the direct in-group
@@ -66,6 +92,9 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 		}
 	}
 	text := h.Texts.Get("menu.title", locale)
+	if !dmContext && h.BotUsername != "" {
+		text += "\n" + h.Texts.Get("menu.private_hint", locale)
+	}
 	if dmContext {
 		text = "🎮 " + bold(escapeHTML(settings.Title)) + "\n" + h.Texts.Get("menu.manage_context", locale)
 	}
@@ -75,7 +104,7 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 	// first, and only until it is done.
 	if len(settings.EnabledGames) == 0 {
 		text += "\n\n" + h.Texts.Get("menu.setup_games", locale)
-		if dmContext {
+		if dmContext && controls.settings {
 			rows = append([][]InlineButton{{button(h.Texts.Get("settings.games", locale), "settings:games")}}, rows...)
 		}
 	}
@@ -84,7 +113,7 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 
 func (h *UpdateHandler) readOnlyGroupMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
 	rows := [][]InlineButton{
-		{button(h.Texts.Get("menu.stats", settings.Locale), "menu:stats"), button(h.Texts.Get("menu.upcoming", settings.Locale), "menu:upcoming")},
+		h.groupNavigation(settings.Locale),
 		{button(h.Texts.Get("menu.help", settings.Locale), "menu:help")},
 		{h.backButton(settings.Locale, "pstats:menu")},
 	}
@@ -110,10 +139,15 @@ func (h *UpdateHandler) emptySubscriptionsText(settings chat.Settings, dmContext
 }
 
 func (h *UpdateHandler) eventMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	rows := [][]InlineButton{
-		{button(h.Texts.Get("events.add", settings.Locale), "events:add"), button(h.Texts.Get("events.mine", settings.Locale), "events:mine")},
-		{h.backButton(settings.Locale, "menu:main")},
+	controls, err := h.visibleControls(ctx, target, settings.ChatID)
+	if err != nil {
+		return err
 	}
+	actions := []InlineButton{button(h.Texts.Get("events.mine", settings.Locale), "events:mine")}
+	if controls.events {
+		actions = append([]InlineButton{button(h.Texts.Get("events.add", settings.Locale), "events:add")}, actions...)
+	}
+	rows := [][]InlineButton{actions, {h.backButton(settings.Locale, "menu:main")}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, bold(escapeHTML(h.Texts.Get("menu.events", settings.Locale)))), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -417,7 +451,20 @@ func (h *UpdateHandler) requestEventSearch(ctx context.Context, cb *CallbackQuer
 // actions live on eventDetails, so a long subscription list stays one row
 // per tournament instead of doubling in height.
 func (h *UpdateHandler) subscribedEvents(ctx context.Context, target replyTarget, settings chat.Settings, dmContext bool) error {
-	subs, err := h.Subscriptions.Subscriptions(ctx, settings.ChatID)
+	return h.subscribedEventsPage(ctx, target, settings, dmContext, 0)
+}
+
+func (h *UpdateHandler) subscribedEventsPage(ctx context.Context, target replyTarget, settings chat.Settings, dmContext bool, page int) error {
+	controls, err := h.visibleControls(ctx, target, settings.ChatID)
+	if err != nil {
+		return err
+	}
+	canEdit := dmContext && controls.events
+	list := h.Subscriptions.Subscriptions
+	if canEdit {
+		list = h.Subscriptions.ManagedSubscriptions
+	}
+	subs, err := list(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
@@ -425,70 +472,76 @@ func (h *UpdateHandler) subscribedEvents(ctx context.Context, target replyTarget
 	if err != nil {
 		return err
 	}
-	// Finished tournaments accumulate silently — they never produce another
-	// poll, but they do push live ones off the bottom of this list. Sort
-	// them last, and offer to clear them out in one go (see cleanupMenu).
 	live, finished := splitByLiveness(subs, byID, h.Clock.Now())
-	subs = append(live, finished...)
-	finishedIDs := make(map[common.EventID]struct{}, len(finished))
-	for _, sub := range finished {
-		finishedIDs[sub.EventID] = struct{}{}
+	visible := pageOfSubscriptions(append(live, finished...), page, "events:mine:")
+	rows := h.subscriptionRows(visible, byID, settings.Locale)
+	if len(visible.nav) > 0 {
+		rows = append(rows, visible.nav)
 	}
-	hidden := 0
-	if len(subs) > subscribedEventsPageSize {
-		hidden = len(subs) - subscribedEventsPageSize
-		subs = subs[:subscribedEventsPageSize]
-	}
-	ordered := make([]competition.Event, 0, len(subs))
-	for _, s := range subs {
-		if event, ok := byID[s.EventID]; ok {
-			ordered = append(ordered, event)
-		}
-	}
-	rows := h.gameSectionRows(ordered, settings.Locale, func(event competition.Event) []InlineButton {
-		label := eventLabel(event)
-		if _, isFinished := finishedIDs[event.ID]; isFinished {
-			label += " · " + h.Texts.Get("events.status_finished", settings.Locale)
-		}
-		return []InlineButton{button(label, cbEventView(event.ID))}
-	})
-	// Bulk removal is administration, so DM only — same rule as the
-	// per-event unsubscribe button above.
-	if dmContext && len(finished) > 0 {
+	if canEdit && len(finished) > 0 {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("events.cleanup", settings.Locale, len(finished)), "events:cleanup")})
 	}
 	// An empty list is a dead end unless it says what to do next: in the
 	// DM panel that is the tournament picker one row down, and in a group
 	// the same handoff every other administrative action uses.
 	hasEvents := len(rows) > 0
-	if !hasEvents && dmContext {
+	if !hasEvents && canEdit {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("events.add", settings.Locale), "events:add")})
 	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:events")})
-	body := h.emptySubscriptionsText(settings, dmContext)
+	body := h.emptySubscriptionsText(settings, canEdit)
 	if hasEvents {
 		body = bold(escapeHTML(h.Texts.Get("events.mine", settings.Locale))) + "\n" +
 			h.Texts.Get("events.mine_summary", settings.Locale, len(live), len(finished))
 	}
-	// The list is capped, and silently dropping the tail let a chat believe
-	// it had fewer subscriptions than it does. Say so — and, in DM, the
-	// cleanup button above is usually the thing that fixes it.
-	if hidden > 0 {
-		body += "\n\n" + italic(h.Texts.Get("events.mine_truncated", settings.Locale, hidden))
+	if visible.remaining > 0 {
+		body += "\n\n" + italic(h.Texts.Get("events.mine_truncated", settings.Locale, visible.remaining))
 	}
 	return h.respond(ctx, target, managedScreenContext(target, settings, body), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) subscriptionRows(page subscriptionPage, byID map[common.EventID]competition.Event, locale common.LocaleCode) [][]InlineButton {
+	var live, finished []competition.Event
+	now := h.Clock.Now()
+	for _, sub := range page.items {
+		event, ok := byID[sub.EventID]
+		if !ok {
+			continue
+		}
+		if event.IsSubscribable(now) {
+			live = append(live, event)
+		} else {
+			finished = append(finished, event)
+		}
+	}
+	row := func(event competition.Event) []InlineButton {
+		label := eventLabel(event)
+		if !event.IsSubscribable(now) {
+			label += " · " + h.eventStatusText(event.Status, locale)
+		}
+		callback := cbEventView(event.ID)
+		if page.index > 0 {
+			callback += ":" + strconv.FormatInt(int64(page.index), 36)
+		}
+		return []InlineButton{button(label, callback)}
+	}
+	return append(h.gameSectionRows(live, locale, row), h.gameSectionRows(finished, locale, row)...)
 }
 
 // eventDetails keeps the subscription list focused on choosing a tournament.
 // Actions appear only after a tournament is selected, which avoids a second
 // row of buttons for every item in long lists.
 func (h *UpdateHandler) eventDetails(ctx context.Context, target replyTarget, settings chat.Settings, eventID common.EventID, dmContext bool) error {
+	return h.eventDetailsPage(ctx, target, settings, eventID, dmContext, 0)
+}
+
+func (h *UpdateHandler) eventDetailsPage(ctx context.Context, target replyTarget, settings chat.Settings, eventID common.EventID, dmContext bool, page int) error {
 	event, err := h.Catalog.FindEvent(ctx, eventID)
 	if err != nil {
 		return err
 	}
 	if event == nil {
-		return h.subscribedEvents(ctx, target, settings, dmContext)
+		return h.subscribedEventsPage(ctx, target, settings, dmContext, page)
 	}
 
 	status := h.eventStatusText(event.Status, settings.Locale)
@@ -501,7 +554,11 @@ func (h *UpdateHandler) eventDetails(ctx context.Context, target replyTarget, se
 	}
 
 	rows := [][]InlineButton{{button(h.Texts.Get("menu.stats", settings.Locale), cbStatsEvent(eventID))}}
-	majorRows, err := h.majorEventButtons(ctx, settings, event)
+	controls, err := h.visibleControls(ctx, target, settings.ChatID)
+	if err != nil {
+		return err
+	}
+	majorRows, err := h.majorEventButtons(ctx, settings, event, controls)
 	if err != nil {
 		return err
 	}
@@ -510,14 +567,26 @@ func (h *UpdateHandler) eventDetails(ctx context.Context, target replyTarget, se
 	if err != nil {
 		return err
 	}
+	if controls.events && event.IsSubscribable(h.Clock.Now()) {
+		rows = append(rows, h.eventManagementRows(ctx, target, settings.Locale, eventID, dmContext)...)
+	}
+	back := "events:mine"
+	if page > 0 {
+		back += ":" + strconv.Itoa(page)
+	}
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, back)})
+	return h.respond(ctx, target, managedScreenContext(target, settings, strings.Join(lines, "\n")), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) eventManagementRows(ctx context.Context, target replyTarget, locale common.LocaleCode, eventID common.EventID, dmContext bool) [][]InlineButton {
+	var rows [][]InlineButton
 	if dmContext {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("events.unsubscribe", settings.Locale), cbUnsubscribe(eventID))})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("events.unsubscribe", locale), cbUnsubscribe(eventID))})
 	}
 	if target.topicID != nil || surfaceFrom(ctx) != nil && surfaceFrom(ctx).menu != nil {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("events.topic", settings.Locale), cbEventTopic(eventID))})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("events.topic", locale), cbEventTopic(eventID))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "events:mine")})
-	return h.respond(ctx, target, managedScreenContext(target, settings, strings.Join(lines, "\n")), &InlineKeyboard{InlineKeyboard: rows})
+	return rows
 }
 
 func (h *UpdateHandler) eventStatusText(status competition.EventStatus, locale common.LocaleCode) string {

@@ -207,7 +207,7 @@ func (h *UpdateHandler) chatPreferenceCategoryMenu(ctx context.Context, target r
 	back := "settings:notify"
 	switch category {
 	case "polls", "ai":
-		back = "settings:section:messages"
+		back = "settings:section:polls"
 	case "appearance", "experimental":
 		back = "settings:section:appearance"
 	}

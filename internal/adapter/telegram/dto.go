@@ -53,6 +53,16 @@ type Message struct {
 	MigrateToChatID *int64 `json:"migrate_to_chat_id"`
 }
 
+func (m Message) inGroupTopic(chatID int64, topic *int64) bool {
+	if m.Chat.ID != chatID || !isGroupChat(m.Chat) {
+		return false
+	}
+	if topic == nil || m.MessageThreadID == nil {
+		return topic == m.MessageThreadID
+	}
+	return *topic == *m.MessageThreadID
+}
+
 type Chat struct {
 	ID    int64   `json:"id"`
 	Type  string  `json:"type"`

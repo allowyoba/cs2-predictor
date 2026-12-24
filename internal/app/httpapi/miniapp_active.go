@@ -24,7 +24,8 @@ type MiniAppActive interface {
 	PredictionChats(context.Context, common.UserID, competition.GameCode, *common.ChatID, time.Time) ([]common.ChatID, error)
 	PredictionsForChats(context.Context, common.UserID, competition.GameCode, []common.ChatID, time.Time) ([]scoring.ActivePrediction, []scoring.OpenPrediction, error)
 	UserMedals(ctx context.Context, userID common.UserID) ([]scoring.EventMedal, error)
-	UserChatStats(ctx context.Context, userID common.UserID) ([]scoring.UserChatStanding, error)
+	UserPredictionChats(ctx context.Context, userID common.UserID) ([]scoring.UserChatStanding, error)
+	UserChatStatsForPeriod(ctx context.Context, userID common.UserID, period scoring.StatsPeriod) ([]scoring.UserChatStanding, error)
 }
 
 type activeEntryDTO struct {
@@ -180,7 +181,7 @@ func chatsHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		standings, err := active.UserChatStats(r.Context(), user.ID)
+		standings, err := active.UserChatStatsForPeriod(r.Context(), user.ID, selected.period(scoring.AllTime()))
 		if err != nil {
 			miniAppError(w, deps.Log, "chat statistics unavailable", err)
 			return

@@ -209,3 +209,86 @@ func TestSurveyCheckWithoutWebhookToOriginalTopic(t *testing.T) {
 		t.Fatal("unexpected persisted state", err)
 	}
 }
+
+func TestSurveyCheckIssueIsScopedAndLateClosureWins(t *testing.T) {
+	pool, ctx, _ := normalizationFixture(t)
+	store := pg.NewOutbox(pool)
+	id, topic := common.ChatID{Value: -883}, int64(9)
+	end := time.Now().Add(-10 * time.Minute).Unix()
+	raw := fmt.Sprintf(`{"chatId":-883,"messageId":18,"topic":9,"question":"Choose","options":["A","B"],"multiple":false,"closeDate":%d}`, end)
+	if err := store.TrackSettingsSurvey(ctx, "check-reason", id, []byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	begin := func() common.SurveyCheck {
+		t.Helper()
+		c, err := store.BeginSurveyCheck(ctx, "check-reason", id, 18, &topic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	report := func() common.SurveyReport {
+		t.Helper()
+		r, err := store.SurveyReports(ctx, id, 1, 0)
+		if err != nil || len(r) != 1 {
+			t.Fatal("missing survey", err)
+		}
+		return r[0]
+	}
+	record := func(c common.SurveyCheck, issue common.SurveyCheckIssue) {
+		t.Helper()
+		if err := store.RecordSurveyCheckIssue(ctx, c, issue); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale := begin()
+	check := begin()
+	if check.StartedAt.IsZero() || !stale.StartedAt.Before(check.StartedAt) {
+		t.Fatal("missing attempt timestamp")
+	}
+	if store.RecordSurveyCheckIssue(ctx, check, "private-detail") == nil {
+		t.Fatal("invalid diagnostic accepted")
+	}
+	record(stale, common.SurveyCheckMismatch)
+	for _, alter := range []func(*common.SurveyCheck){
+		func(c *common.SurveyCheck) { c.ChatID.Value++ },
+		func(c *common.SurveyCheck) { c.PollID += "x" },
+		func(c *common.SurveyCheck) { c.MessageID++ },
+		func(c *common.SurveyCheck) { c.Topic = nil },
+	} {
+		changed := check
+		alter(&changed)
+		record(changed, common.SurveyCheckMismatch)
+	}
+	if report().RecheckIssue != "" {
+		t.Fatal("wrong attempt changed the status")
+	}
+	record(check, common.SurveyCheckNoTally)
+	record(check, common.SurveyCheckTotals)
+	if !begin().StartedAt.IsZero() {
+		t.Fatal("terminal issue allowed another edit")
+	}
+	if r := report(); r.RecheckIssue != common.SurveyCheckNoTally || r.Completed || r.TotalVoters != nil || len(r.Counts) > 0 {
+		t.Fatal("wrong unconfirmed state")
+	}
+	var clean bool
+	if err := pool.QueryRow(ctx, `SELECT NOT payload ?| ARRAY['counts','totalVoters','countsSource','closureIssue','resultSentAt']
+      AND NOT EXISTS(SELECT 1 FROM outbox_event WHERE event_type='telegram.settings-survey-result')
+      FROM settings_survey_poll WHERE poll_id='check-reason'`).Scan(&clean); err != nil || !clean {
+		t.Fatal("unconfirmed votes stored or summary queued", err)
+	}
+	zero := 0
+	answer := common.SurveyClosure{PollID: "check-reason", Options: []string{"A", "B"}, Counts: []int{0, 0}, TotalVoters: &zero}
+	if saved, err := store.CompleteSettingsSurvey(ctx, answer); err != nil || !saved {
+		t.Fatal("late webhook ignored", err)
+	}
+	record(check, common.SurveyCheckMismatch)
+	if r := report(); r.RecheckIssue != "" || !r.Completed || r.TotalVoters == nil || *r.TotalVoters != 0 {
+		t.Fatal("verified zero not shown")
+	}
+	if err := pool.QueryRow(ctx, `SELECT payload @> '{"countsSource":"telegram_update","recheckIssue":"no_tally"}'::jsonb
+      AND (SELECT count(*) FROM outbox_event WHERE event_type='telegram.settings-survey-result')=1
+      FROM settings_survey_poll WHERE poll_id='check-reason'`).Scan(&clean); err != nil || !clean {
+		t.Fatal("history changed after closure", err)
+	}
+}

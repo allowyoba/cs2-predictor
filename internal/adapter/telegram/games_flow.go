@@ -18,29 +18,28 @@ import (
 // stopped. Either way the chat itself is told — a setting that changes what
 // everybody sees should not change silently in a DM.
 
-// setGameEnabled applies the change and announces it in the chat.
-func (h *UpdateHandler) setGameEnabled(ctx context.Context, settings chat.Settings, code competition.GameCode,
-	enabled bool, actor *User) (chat.Settings, error) {
+func (h *UpdateHandler) enableGame(ctx context.Context, settings chat.Settings, code competition.GameCode, actor *User) (chat.Settings, error) {
 	var changed bool
-	err := chat.WithSettingsTransaction(ctx, h.Chats, settings.ChatID, func(txCtx context.Context) error {
-		current, err := h.Chats.Find(txCtx, settings.ChatID)
-		if err != nil {
-			return err
-		}
-		if current != nil {
-			settings = *current
-		}
-		if settings.GameEnabled(code) == enabled {
+	err := h.withActiveGroup(ctx, settings.ChatID, func(txCtx context.Context, current chat.Settings) error {
+		settings = current
+		if current.GameEnabled(code) {
 			return nil
 		}
-		settings.EnabledGames = updateGameList(settings.EnabledGames, code, enabled)
 		changed = true
-		return h.Chats.SetEnabledGames(txCtx, settings.ChatID, settings.EnabledGames)
+		settings.EnabledGames = updateGameList(current.EnabledGames, code, true)
+		return h.Chats.SetEnabledGames(txCtx, current.ChatID, settings.EnabledGames)
 	})
 	if err != nil || !changed {
 		return settings, err
 	}
+	h.announceGameChange(ctx, settings, code, true, actor)
+	if h.onboardingNeedsTournament(ctx, settings) {
+		return settings, h.sendOnboardingStep(ctx, settings, "onboarding.pick_tournament", "events:add", "events.add")
+	}
+	return settings, nil
+}
 
+func (h *UpdateHandler) announceGameChange(ctx context.Context, settings chat.Settings, code competition.GameCode, enabled bool, actor *User) {
 	state := "off"
 	messageKey := "games.disabled_announcement"
 	if enabled {
@@ -57,99 +56,63 @@ func (h *UpdateHandler) setGameEnabled(ctx context.Context, settings chat.Settin
 		text += "\n" + italic(escapeHTML(actor.DisplayName()))
 	}
 	if err := h.sendText(ctx, settings.ChatID, text, settings.DefaultTopicID); err != nil {
-		loggerFrom(ctx, h.Log).Warn("game toggle announcement failed", "chatId", settings.ChatID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("game toggle announcement failed")
 	}
-	// Turning on the first game is half of what a new chat needs; without
-	// a tournament to follow it still produces nothing. Point at the next
-	// step exactly then — not on later games, and not for a chat that is
-	// already following something.
-	if enabled && h.onboardingNeedsTournament(ctx, settings) {
-		if err := h.sendOnboardingStep(ctx, settings, "onboarding.pick_tournament", "events:add", "events.add"); err != nil {
-			return settings, err
-		}
-	}
-	return settings, nil
 }
 
-// requestGameDisable opens a two-manager approval instead of switching the
-// game off on the spot. Mirrors the unsubscribe request exactly, down to
-// the self-confirmable case: if no other manager can be reached by DM,
-// there is nobody to ask and the requester's own second tap stands in.
+func (h *UpdateHandler) reviewGameDisable(ctx context.Context, target replyTarget, settings chat.Settings, code competition.GameCode) error {
+	name := h.Texts.Get(gameLabelKey(code), settings.Locale)
+	text := h.Texts.Get("games.disable_review", settings.Locale, bold(escapeHTML(name)))
+	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
+		{button(h.Texts.Get("games.disable_request", settings.Locale), "settings:games:off:"+string(code))},
+		{h.backButton(settings.Locale, "settings:games")},
+	}}
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
+}
+
 func (h *UpdateHandler) requestGameDisable(ctx context.Context, cb *CallbackQuery, target replyTarget,
 	settings chat.Settings, code competition.GameCode) (bool, error) {
 	actor := common.UserID{Value: cb.From.ID}
-	others, err := h.Authorization.OtherManagers(ctx, settings.ChatID, actor)
-	if err != nil {
-		return false, err
-	}
-	reachable, err := h.Chats.FilterDMReachable(ctx, others)
-	if err != nil {
-		return false, err
-	}
-
-	now := h.Clock.Now()
-	requestID := common.NewRequestID()
-	pending := chat.PendingApproval{
-		ID: requestID, Kind: chat.ApprovalDisableGame, ChatID: settings.ChatID,
-		Subject: string(code), RequestedBy: actor,
-		CreatedAt: now, ExpiresAt: now.Add(chat.PendingApprovalTTL),
-		SelfConfirmable: len(reachable) == 0,
-	}
 	name := h.Texts.Get(gameLabelKey(code), settings.Locale)
-	// The request and the DMs asking about it commit together, the same way
-	// an unsubscribe request does: a confirmation button must never exist
-	// for a request that was never stored.
-	if err := h.inTx(ctx, func(ctx context.Context) error {
-		if err := h.PendingApprovals.Create(ctx, pending); err != nil {
-			return err
-		}
-		return h.enqueueConfirmationRequests(ctx, chat.ApprovalDisableGame, reachable, settings, name, requestID, cb.From.DisplayName())
-	}); err != nil {
+	pending, _, err := h.requestApproval(ctx, chat.PendingApproval{Kind: chat.ApprovalDisableGame, ChatID: settings.ChatID, Subject: string(code), RequestedBy: actor}, name, cb.From.DisplayName())
+	if err != nil {
 		return false, err
 	}
-
-	token := requestID.String()
+	if pending.RequestedBy != actor {
+		return h.existingRequest(ctx, cb, settings.Locale)
+	}
+	token := pending.ID.String()
 	bodyKey := "games.disable_pending"
-	confirmKey := "events.unsubscribe_confirm"
+	var rows [][]InlineButton
 	if pending.SelfConfirmable {
 		bodyKey = "games.disable_self"
-		confirmKey = "events.unsubscribe_self_confirm"
+		rows = append(rows, []InlineButton{button(h.Texts.Get("games.disable_confirm", settings.Locale), "unsubok:"+token)})
 	}
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{
-		button(h.Texts.Get(confirmKey, settings.Locale), "unsubok:"+token),
-		button(h.Texts.Get("events.unsubscribe_reject", settings.Locale), "unsubreject:"+token),
-	}}}
-	return true, h.respond(ctx, target, h.Texts.Get(bodyKey, settings.Locale, bold(escapeHTML(name))), &kb)
+	rows = append(rows, []InlineButton{button(h.Texts.Get("events.unsubscribe_withdraw", settings.Locale), "unsubreject:"+token)})
+	text := h.Texts.Get(bodyKey, settings.Locale, bold(escapeHTML(name)))
+	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-// applyApprovedGameDisable is the disable half of a confirmed approval —
-// the counterpart of the unsubscribe branch in confirmUnsubscribe.
-func (h *UpdateHandler) applyApprovedGameDisable(ctx context.Context, cb *CallbackQuery,
-	pending chat.PendingApproval, settings chat.Settings) (bool, error) {
+func (h *UpdateHandler) gameDisabled(ctx context.Context, cb *CallbackQuery, pending chat.PendingApproval, settings chat.Settings) (bool, error) {
 	code := competition.GameCode(pending.Subject)
-	if _, err := h.setGameEnabled(ctx, settings, code, false, &cb.From); err != nil {
-		return false, err
-	}
-	if err := h.PendingApprovals.Resolve(ctx, pending.ID); err != nil {
-		loggerFrom(ctx, h.Log).Warn("pending game disable resolve failed", "requestId", pending.ID.Value, "error", err)
-	}
-
+	h.announceGameChange(ctx, settings, code, false, &cb.From)
 	name := h.Texts.Get(gameLabelKey(code), settings.Locale)
-	if err := h.toast(ctx, cb.ID, "✅ "+name); err != nil {
-		return false, err
-	}
-	target := editTargetFromCallback(cb, common.ChatID{Value: cb.Message.Chat.ID})
-	if err := h.respond(ctx, target, h.Texts.Get("games.disable_confirmed_by_you", settings.Locale, bold(escapeHTML(name))), nil); err != nil {
-		return true, err
-	}
 	// The requester is waiting on a screen that would otherwise just go
 	// stale; tell them who closed it.
 	if actor := (common.UserID{Value: cb.From.ID}); actor != pending.RequestedBy {
 		text := h.Texts.Get("games.disable_request_confirmed", settings.Locale,
 			bold(escapeHTML(name)), escapeHTML(cb.From.DisplayName()))
 		if err := h.sendText(ctx, common.ChatID{Value: pending.RequestedBy.Value}, text, nil); err != nil {
-			loggerFrom(ctx, h.Log).Warn("game disable requester notice failed", "requester", pending.RequestedBy.Value, "error", err)
+			loggerFrom(ctx, h.Log).Warn("game disable requester notice failed")
 		}
+	}
+	if err := h.toast(ctx, cb.ID, "✅ "+name); err != nil {
+		return false, err
+	}
+	target := editTargetFromCallback(cb, common.ChatID{Value: cb.Message.Chat.ID})
+	text := h.Texts.Get("games.disable_confirmed_by_you", settings.Locale, bold(escapeHTML(name)))
+	if err := h.respond(ctx, target, managedScreenContext(target, settings, text), h.approvalExit(settings.Locale, pending.Kind)); err != nil {
+		return true, err
 	}
 	return true, nil
 }

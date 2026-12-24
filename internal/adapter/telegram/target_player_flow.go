@@ -46,7 +46,7 @@ func (h *UpdateHandler) searchPlayers(ctx context.Context, msg *Message, setting
 	if msg.From == nil {
 		return newValidationError("message.from is required")
 	}
-	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: msg.From.ID}); err != nil {
+	if err := h.requirePermission(ctx, settings.ChatID, common.UserID{Value: msg.From.ID}, chat.PermissionManageMatches); err != nil {
 		return err
 	}
 	replyChatID := common.ChatID{Value: msg.Chat.ID}
@@ -129,9 +129,6 @@ func cbPlayerUnsubscribe(id string) string {
 // A follow supplies polls and yearly statistics without adding a tournament.
 func (h *UpdateHandler) subscribePlayer(ctx context.Context, cb *CallbackQuery, target replyTarget,
 	settings chat.Settings, playerIDStr string) (bool, error) {
-	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); err != nil {
-		return false, err
-	}
 	id, err := uuid.Parse(playerIDStr)
 	if err != nil {
 		return false, newValidationError("invalid player id")
@@ -168,9 +165,6 @@ func (h *UpdateHandler) subscribePlayer(ctx context.Context, cb *CallbackQuery, 
 // second-manager confirmation, for the reason unsubscribeTarget gives.
 func (h *UpdateHandler) unsubscribePlayer(ctx context.Context, cb *CallbackQuery, target replyTarget,
 	settings chat.Settings, playerID string) (bool, error) {
-	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); err != nil {
-		return false, err
-	}
 	if h.Targets == nil {
 		return false, newValidationError("target subscriptions unavailable")
 	}

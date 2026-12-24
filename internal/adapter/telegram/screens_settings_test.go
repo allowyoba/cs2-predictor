@@ -19,7 +19,10 @@ var settingsRoutes = []string{
 	"settings:notify", "settings:timezone", "settings:stream_language",
 	"settings:notifycat:polls", "settings:notifycat:ai",
 	"settings:notifycat:appearance", "settings:notifycat:experimental",
-	"settings:locale", "settings:flags",
+	"settings:locale", "settings:flags", "settings:defer_matches",
+	"settings:result_size", "settings:result_format", "settings:result_lists",
+	"settings:event_table", "settings:notification_mode", "settings:ai_ranked",
+	"settings:match_updates", "settings:scoring", "settings:survey",
 	"settings:moderators", "settings:history",
 }
 
@@ -37,7 +40,7 @@ func TestSettings_OffersEverySettingExactlyOnce(t *testing.T) {
 		sendTarget(settings.ChatID, nil), settings, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, category := range []string{"tournaments", "messages", "appearance", "access"} {
+	for _, category := range []string{"tournaments", "polls", "messages", "results", "appearance", "access"} {
 		ctx := context.WithValue(context.Background(), settingsCategoryKey{}, category)
 		if err := handler.settingsView(ctx, sendTarget(settings.ChatID, nil), settings, false); err != nil {
 			t.Fatal(err)
@@ -81,11 +84,11 @@ func TestSettings_GroupsTheSettingsUnderHeadings(t *testing.T) {
 			headings = append(headings, label)
 		}
 	}
-	if len(headings) != 4 {
+	if len(headings) != 6 {
 		t.Fatalf("no section headings on the settings screen: %v", labels)
 	}
 	for _, key := range []string{
-		"settings.section_tournaments", "settings.section_messages",
+		"settings.section_tournaments", "settings.section_polls", "settings.section_messages", "settings.section_results",
 		"settings.section_appearance", "settings.section_access",
 	} {
 		want := handler.Texts.Get(key, settings.Locale)
@@ -117,7 +120,7 @@ func TestSettings_HidesTheFlagSourceWithoutCounterStrike(t *testing.T) {
 		sendTarget(settings.ChatID, nil), settings, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, category := range []string{"tournaments", "messages", "appearance", "access"} {
+	for _, category := range []string{"tournaments", "polls", "messages", "results", "appearance", "access"} {
 		ctx := context.WithValue(context.Background(), settingsCategoryKey{}, category)
 		if err := handler.settingsView(ctx, sendTarget(settings.ChatID, nil), settings, false); err != nil {
 			t.Fatal(err)

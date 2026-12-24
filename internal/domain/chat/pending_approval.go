@@ -21,6 +21,18 @@ const (
 	ApprovalDisableGame ApprovalKind = "disable_game"
 )
 
+// Permission defines who may request and decide this action.
+func (k ApprovalKind) Permission() Permission {
+	switch k {
+	case ApprovalUnsubscribe:
+		return PermissionManageEvents
+	case ApprovalDisableGame:
+		return PermissionManageGroupSettings
+	default:
+		return ""
+	}
+}
+
 // PendingApproval is a requested-but-not-yet-confirmed action awaiting
 // approval from another manager of the chat. The request appears in the
 // requester's own private chat with the bot and is fanned out from there to
@@ -67,11 +79,11 @@ func (p PendingApproval) Expired(now time.Time) bool {
 // PendingApprovalRepository persists pending approval requests.
 type PendingApprovalRepository interface {
 	Create(ctx context.Context, p PendingApproval) error
+	// OpenFor finds the current request for a subject at the proposed creation time.
+	// Call under the group settings lock before creating a request.
+	OpenFor(ctx context.Context, proposal PendingApproval) (*PendingApproval, error)
 	// Find returns (nil, nil) for an unknown or already-resolved id.
 	Find(ctx context.Context, id common.RequestID) (*PendingApproval, error)
-	// Resolve marks the request resolved so a second tap on the same
-	// button (by the same or a different manager) is a no-op rather than a
-	// double action. Idempotent: resolving an already-resolved or unknown
-	// id isn't an error.
-	Resolve(ctx context.Context, id common.RequestID) error
+	// Resolve returns true only for the first decision before expiry.
+	Resolve(ctx context.Context, id common.RequestID, now time.Time) (bool, error)
 }
