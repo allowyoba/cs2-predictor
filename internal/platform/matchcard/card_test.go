@@ -47,6 +47,9 @@ func TestCardTextMeasuresTheGlyphsItDraws(t *testing.T) {
 	if got := readableLabel(face, "𝗕𝗼𝘁\u200d\ufe0f\U0010ffff  選手"); got != "Bot 選手" {
 		t.Fatal("unsupported glyphs should not leave visible boxes")
 	}
+	if initials("  ✨ Alpha  Academy ") != "AA" || initials("Beta Challengers") != "BC" || initials("G2") != "G2" || initials("---") != "—" {
+		t.Fatal("team marks must agree with the Mini App")
+	}
 	if initials("✨東京チーム") != "東京" {
 		t.Fatal("initials must skip decorative symbols")
 	}

@@ -173,7 +173,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	case data == "hub:root":
 		err = h.startLanding(ctx, target, userID, locale)
 	case data == "hub:personal":
-		err = h.privateStatsMenu(ctx, target, userID, locale)
+		err = h.legacyPersonalMenu(withCallbackScope(ctx, callbackScope{}), target, userID, locale)
 	case data == "hub:admin":
 		err = h.adminHub(ctx, target, userID, locale)
 	case data == "hub:admin:groups":

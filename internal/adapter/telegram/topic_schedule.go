@@ -20,13 +20,9 @@ type topicPollReader interface {
 	TopicPolls(context.Context, common.ChatID, time.Time, int64) ([]scoring.PendingPoll, error)
 }
 
-func (h *UpdateHandler) scheduleCommand(text string) bool {
-	fields := strings.Fields(text)
-	if len(fields) == 0 {
-		return false
-	}
-	command, bot, explicit := strings.Cut(fields[0], "@")
-	return command == "/schedule" && (!explicit || bot != "" && strings.EqualFold(bot, h.BotUsername))
+func (h *UpdateHandler) scheduleCommand(raw string) bool {
+	text, ok := h.addressedText(raw)
+	return ok && (text == "/schedule" || strings.HasPrefix(text, "/schedule "))
 }
 
 func (h *UpdateHandler) manageSchedule(ctx context.Context, msg *Message, s chat.Settings, text string) error {
@@ -219,9 +215,8 @@ func (h *UpdateHandler) scheduleBody(s chat.Settings, topic int64, items []scori
 			actions = append(actions, urlButton(h.Texts.Get("menu.stats", locale), link))
 		}
 		rows = append(rows, actions)
-		if link, ok := h.dmDeepLink(s.ChatID); ok {
-			personal := fmt.Sprintf("https://t.me/%s?start=player_%s", h.BotUsername, strconv.FormatInt(s.ChatID.Value, 36))
-			rows = append(rows, []InlineButton{urlButton(h.Texts.Get("stats.mine", locale), personal), urlButton(h.Texts.Get("menu.manage_in_dm", locale), link)})
+		if links := h.privateGroupLinks(s); len(links) != 0 {
+			rows = append(rows, links)
 		}
 	}
 	payload := map[string]any{"chat_id": s.ChatID.Value, "text": strings.Join(lines, "\n"), "parse_mode": "HTML", "reply_markup": InlineKeyboard{InlineKeyboard: rows}, "disable_notification": true}

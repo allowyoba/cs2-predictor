@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"slices"
-	"strings"
 	"time"
 
 	"cs2predictor/internal/domain/chat"
@@ -25,11 +24,6 @@ func (p ElectionPoll) surveyClosure() (common.SurveyClosure, bool) {
 		sum += *opt.VoterCount
 	}
 	return result, sum >= *p.TotalVoterCount && (p.Multiple || sum == *p.TotalVoterCount)
-}
-
-func (h *UpdateHandler) surveyRecoveryCommand(text string) bool {
-	name, bot, explicit := strings.Cut(text, "@")
-	return name == "/survey_result" && (!explicit || bot != "" && strings.EqualFold(bot, h.BotUsername))
 }
 
 func (h *UpdateHandler) recoverSurvey(ctx context.Context, msg *Message, s chat.Settings) error {

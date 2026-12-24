@@ -227,7 +227,9 @@ func (h *UpdateHandler) promptKeyboard(ctx context.Context, locale common.Locale
 }
 
 func (h *UpdateHandler) backButton(locale common.LocaleCode, data string) InlineButton {
-	return button(h.Texts.Get("nav.back", locale), data)
+	b := button(h.Texts.Get("nav.back", locale), data)
+	b.back = true
+	return b
 }
 
 // refuse says no and leaves a way out.

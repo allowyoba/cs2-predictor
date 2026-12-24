@@ -118,9 +118,7 @@ func presentCall(ctx context.Context, method string, payload any) (string, any, 
 		copyPayload[k] = v
 	}
 	if p.menu != nil {
-		if scope := callbackScopeFrom(ctx); scope.chatID != nil {
-			copyPayload["chat_context"] = scope.chatID.Value
-		}
+		addMenuNavigation(ctx, copyPayload)
 		raw, err := json.Marshal(copyPayload)
 		if method != "deleteMessage" {
 			p.menu.Messages = append(p.menu.Messages, raw)
@@ -128,6 +126,29 @@ func presentCall(ctx context.Context, method string, payload any) (string, any, 
 		return method, payload, json.RawMessage(`{"message_id":-1}`), true, err
 	}
 	return ephemeralCall(p, method, copyPayload)
+}
+
+func addMenuNavigation(ctx context.Context, payload map[string]any) {
+	if keyboard, ok := payload["reply_markup"].(InlineKeyboard); ok {
+		if data := keyboard.menuBack(); data != "" {
+			payload["back_callback"] = data
+		}
+	}
+	if scope := callbackScopeFrom(ctx); scope.chatID != nil {
+		payload["chat_context"] = scope.chatID.Value
+	}
+}
+
+// Only a renderer's explicit return action can be used for system Back.
+func (kb InlineKeyboard) menuBack() string {
+	if len(kb.InlineKeyboard) == 0 {
+		return ""
+	}
+	last := kb.InlineKeyboard[len(kb.InlineKeyboard)-1]
+	if len(last) != 1 || !last[0].back || last[0].CallbackData == nil {
+		return ""
+	}
+	return *last[0].CallbackData
 }
 
 func ephemeralCall(p *presentation, method string, payload map[string]any) (string, any, json.RawMessage, bool, error) {

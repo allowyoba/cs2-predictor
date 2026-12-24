@@ -25,6 +25,12 @@ Fallback order:
 2. A cached logo from the other source.
 3. Initials rendered by the client, also used if an image fails to load.
 
+The logo explanation is under **Menu → Help**. Match rows, including history, render
+the same team mark with initials while waiting. Both the bot and Mini App use
+the first letter or digit from each of the first two words. A single word supplies up
+to two characters. Decorative symbols are skipped. A source change drops obsolete responses.
+The image and the fallback are decorative when the adjacent team name is present.
+
 ## Mirroring
 
 [LogoMirror](../../internal/app/logo_mirror.go) downloads catalogue URLs on the

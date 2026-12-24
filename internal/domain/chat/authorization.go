@@ -178,26 +178,34 @@ func (s *AuthorizationService) RequireTelegramAdmin(ctx context.Context, chatID 
 	return nil
 }
 
-// HasPermission is CanManage's granular sibling: Telegram owner/admin always
-// pass, unconditionally; a plain MEMBER passes only if flagged as a
-// moderator AND holding the specific permission asked about. RESTRICTED,
-// LEFT and KICKED never pass, matching CanManage.
-func (s *AuthorizationService) HasPermission(ctx context.Context, chatID common.ChatID, userID common.UserID, permission Permission) (bool, error) {
+type PermissionDecision struct {
+	Allowed       bool
+	TelegramAdmin bool
+}
+
+// CheckPermission returns both capabilities from the same live membership read.
+func (s *AuthorizationService) CheckPermission(ctx context.Context, chatID common.ChatID, userID common.UserID, permission Permission) (PermissionDecision, error) {
 	role, err := s.liveRole(ctx, chatID, userID)
 	if err != nil {
-		return false, err
+		return PermissionDecision{}, err
 	}
-	if role == RoleOwner || role == RoleAdministrator {
-		return true, nil
+	switch role {
+	case RoleOwner, RoleAdministrator:
+		return PermissionDecision{Allowed: true, TelegramAdmin: true}, nil
+	case RoleMember:
+		perms, err := s.chats.ModeratorPermissions(ctx, chatID, userID)
+		if err != nil {
+			return PermissionDecision{}, err
+		}
+		return PermissionDecision{Allowed: HasPermission(perms, permission)}, nil
+	default:
+		return PermissionDecision{}, nil
 	}
-	if role != RoleMember {
-		return false, nil
-	}
-	perms, err := s.chats.ModeratorPermissions(ctx, chatID, userID)
-	if err != nil {
-		return false, err
-	}
-	return HasPermission(perms, permission), nil
+}
+
+func (s *AuthorizationService) HasPermission(ctx context.Context, chatID common.ChatID, userID common.UserID, permission Permission) (bool, error) {
+	decision, err := s.CheckPermission(ctx, chatID, userID, permission)
+	return decision.Allowed, err
 }
 
 // RequirePermission is HasPermission's error-returning form, mirroring
