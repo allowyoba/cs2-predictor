@@ -165,6 +165,7 @@ func NewMetrics(registry *prometheus.Registry) *Metrics {
 	registry.MustRegister(m.SyncRuns, m.SyncEntities, m.ProviderCalls, m.ProviderLatency, m.PredictionPolls, m.OutboxEvents,
 		m.HTTPRequests, m.HTTPDuration, m.HTTPPanics, m.AdminActions, m.DMDeliveries, m.Navigation)
 	registry.MustRegister(m.BusinessCalls, m.BusinessDuration, m.BusinessItems, m.RankingOutcomes, m.RankingItems, m.RankingLastSuccess, m.OddsFetch, m.JobRuns, m.JobRunning, m.JobDuration, m.ClientRequests, m.ClientDuration, m.OddsPreparation, m.HTTPInflight)
+	m.initAlertCounters()
 	return m
 }
 

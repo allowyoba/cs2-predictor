@@ -467,6 +467,7 @@ func run() error {
 	// silently stops being scheduled produces no error and no missing
 	// counter — only a timestamp that stops moving.
 	runBackgroundAfter := func(name string, delay, initialDelay time.Duration, job func(ctx context.Context)) {
+		metrics.RegisterJob(name)
 		backgroundJobs.Add(1)
 		go func() {
 			defer backgroundJobs.Done()

@@ -3,11 +3,14 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 
 	"cs2predictor/internal/platform/common"
 	"github.com/prometheus/client_golang/prometheus"
@@ -17,6 +20,57 @@ import (
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAlertCountersStartAtZero(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	m := NewMetrics(reg)
+	m.RegisterJob("example")
+	check := func(value string) {
+		t.Helper()
+		expected := `# HELP bot_business_operations_total Business operation outcomes; counts calls, not unique entities.
+# TYPE bot_business_operations_total counter
+bot_business_operations_total{operation="poll_deadline_lock",result="timeout"} ` + value + `
+# HELP odds_fetches_total Odds cache, quota and remote fetch outcomes.
+# TYPE odds_fetches_total counter
+odds_fetches_total{result="quota_exhausted"} ` + value + `
+# HELP scheduled_job_runs_total Callback completions; returned does not imply business success.
+# TYPE scheduled_job_runs_total counter
+scheduled_job_runs_total{job="example",result="timeout"} ` + value + "\n"
+		if err := testutil.GatherAndCompare(reg, strings.NewReader(expected),
+			"bot_business_operations_total", "odds_fetches_total", "scheduled_job_runs_total"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("0")
+	if n, err := testutil.GatherAndCount(reg, "scheduled_job_last_run_timestamp_seconds", "scheduled_job_running", "scheduled_job_duration_seconds"); n != 0 || err != nil {
+		t.Fatalf("job activity before first run: %d, %v", n, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), -time.Second)
+	defer cancel()
+	m.ObserveJob(ctx, "example", func(context.Context) {})
+	m.RecordBusiness("poll_deadline_lock", "timeout", time.Second, 0)
+	m.RecordOddsFetch("quota_exhausted")
+	m.RegisterJob("example")
+	check("1")
+}
+
+func TestHTTPAlertCountersStartAtZero(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	NewMetrics(reg)
+	var want strings.Builder
+	want.WriteString(`# HELP external_http_requests_total Actual HTTP attempts by bounded provider and outcome.
+# TYPE external_http_requests_total counter
+`)
+	for _, provider := range []string{"pandascore", "oddspapi", "apify", "opendota", "telegram", "hltv", "liquipedia", "other"} {
+		for _, result := range []string{"response", "transport_error", "client_error", "server_error", "rate_limited"} {
+			fmt.Fprintf(&want, "external_http_requests_total{provider=%q,result=%q} 0\n", provider, result)
+		}
+	}
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(want.String()), "external_http_requests_total"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTransportMetricsBoundedAndFailures(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	m := NewMetrics(reg)

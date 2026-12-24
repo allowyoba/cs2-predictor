@@ -33,6 +33,26 @@ func RegisterRuntimeMetrics(reg *prometheus.Registry, pool *pgxpool.Pool) {
 	}
 }
 
+// Prometheus needs a baseline to see the first increase on a rare outcome.
+func (m *Metrics) initAlertCounters() {
+	m.BusinessCalls.WithLabelValues("poll_deadline_lock", "timeout")
+	m.OddsFetch.WithLabelValues("quota_exhausted")
+	initProvider := func(provider string) {
+		for _, result := range []string{"response", "transport_error", "client_error", "server_error", "rate_limited"} {
+			m.ClientRequests.WithLabelValues(provider, result)
+		}
+	}
+	for _, provider := range providerDomains {
+		initProvider(provider)
+	}
+	initProvider("other")
+}
+
+// RegisterJob exposes the timeout baseline only for enabled jobs.
+func (m *Metrics) RegisterJob(name string) {
+	m.JobRuns.WithLabelValues(name, "timeout")
+}
+
 // ObserveJob measures callback completion, not business success: jobs can handle errors internally.
 func (m *Metrics) ObserveJob(ctx context.Context, name string, fn func(context.Context)) {
 	start := time.Now()
@@ -70,14 +90,21 @@ func (m *Metrics) InstrumentTransport(next http.RoundTripper) http.RoundTripper 
 	}
 	return measuredTransport{next: next, metrics: m}
 }
+
+var providerDomains = map[string]string{
+	"pandascore.co": "pandascore", "oddspapi.io": "oddspapi", "apify.com": "apify",
+	"opendota.com": "opendota", "telegram.org": "telegram", "hltv.org": "hltv", "liquipedia.net": "liquipedia",
+}
+
 func providerHost(host string) string {
-	for suffix, provider := range map[string]string{"pandascore.co": "pandascore", "oddspapi.io": "oddspapi", "apify.com": "apify", "opendota.com": "opendota", "telegram.org": "telegram", "hltv.org": "hltv", "liquipedia.net": "liquipedia"} {
+	for suffix, provider := range providerDomains {
 		if host == suffix || strings.HasSuffix(host, "."+suffix) {
 			return provider
 		}
 	}
 	return "other"
 }
+
 func (t measuredTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	start := time.Now()
 	resp, err := t.next.RoundTrip(req)

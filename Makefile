@@ -80,6 +80,11 @@ test-integration: ## Run integration tests (spins up real Postgres via testconta
 .PHONY: test-all
 test-all: test test-integration ## Run unit + integration tests
 
+.PHONY: test-alerts
+test-alerts: ## Check Prometheus rules and replay first failures (needs promtool)
+	promtool check rules monitoring/alerts.yml
+	promtool test rules monitoring/tests/*.yml
+
 .PHONY: cover
 cover: ## Run unit tests with coverage and open an HTML report
 	go test -coverprofile=coverage.out ./...

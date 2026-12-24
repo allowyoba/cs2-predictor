@@ -1,0 +1,101 @@
+rule_files:
+  - ../alerts.yml
+evaluation_interval: 30s
+tests:
+  - name: first scrape already contains failures
+    interval: 30s
+    input_series:
+      - series: 'process_start_time_seconds{job="cs2predictor",instance="a"}'
+        values: '0x60'
+      - series: 'scheduled_job_runs_total{job="cs2predictor",instance="a",exported_job="example",result="timeout"}'
+        values: '1x60'
+      - series: 'bot_business_operations_total{job="cs2predictor",instance="a",operation="poll_deadline_lock",result="timeout"}'
+        values: '1x60'
+      - series: 'odds_fetches_total{job="cs2predictor",instance="a",result="quota_exhausted"}'
+        values: '1x60'
+      - series: 'external_http_requests_total{job="cs2predictor",instance="a",provider="telegram",result="response"}'
+        values: '8x60'
+      - series: 'external_http_requests_total{job="cs2predictor",instance="a",provider="telegram",result="server_error"}'
+        values: '4x60'
+      - series: 'external_http_requests_total{job="cs2predictor",instance="a",provider="other",result="transport_error"}'
+        values: '9x60'
+      - series: 'process_start_time_seconds{job="cs2predictor",instance="b"}'
+        values: '-3600x60'
+      - series: 'scheduled_job_runs_total{job="cs2predictor",instance="b",exported_job="example",result="timeout"}'
+        values: '1x60'
+      - series: 'external_http_requests_total{job="cs2predictor",instance="b",provider="telegram",result="rate_limited"}'
+        values: '20x60'
+    alert_rule_test:
+      - alertname: PredictorJobTimeout
+        eval_time: 0s
+        exp_alerts: &job
+          - exp_labels: {job: cs2predictor, instance: a, exported_job: example, result: timeout, severity: warning}
+            exp_annotations: {summary: Scheduled callback exceeded its deadline}
+      - alertname: PredictorPollDeadlineLockTimeout
+        eval_time: 0s
+        exp_alerts: &lock
+          - exp_labels: {job: cs2predictor, instance: a, operation: poll_deadline_lock, result: timeout, severity: warning}
+            exp_annotations: {summary: A pre-match schedule response could not acquire the write lock before voting closed}
+      - alertname: PredictorOddsBudgetExhausted
+        eval_time: 0s
+        exp_alerts: &odds
+          - exp_labels: {job: cs2predictor, instance: a, result: quota_exhausted, severity: warning}
+            exp_annotations: {summary: Odds retrieval was prevented by the local request budget}
+      - alertname: PredictorExternalErrors
+        eval_time: 4m30s
+        exp_alerts: []
+      - alertname: PredictorExternalErrors
+        eval_time: 5m
+        exp_alerts: &http
+          - exp_labels: {job: cs2predictor, instance: a, provider: telegram, severity: warning}
+            exp_annotations: {summary: More than 20 percent of provider HTTP attempts fail}
+      - {alertname: PredictorExternalErrors, eval_time: 10m, exp_alerts: []}
+      - {alertname: PredictorJobTimeout, eval_time: 10m, exp_alerts: []}
+      - {alertname: PredictorPollDeadlineLockTimeout, eval_time: 10m, exp_alerts: []}
+      - {alertname: PredictorOddsBudgetExhausted, eval_time: 29m30s, exp_alerts: *odds}
+      - {alertname: PredictorOddsBudgetExhausted, eval_time: 30m, exp_alerts: []}
+
+  - name: a single incident after a long zero baseline
+    interval: 30s
+    input_series:
+      - series: 'process_start_time_seconds{job="cs2predictor",instance="a"}'
+        values: '0x120'
+      - series: 'scheduled_job_runs_total{job="cs2predictor",instance="a",exported_job="example",result="timeout"}'
+        values: '0x60 1x59'
+      - series: 'bot_business_operations_total{job="cs2predictor",instance="a",operation="poll_deadline_lock",result="timeout"}'
+        values: '0x60 1x59'
+      - series: 'odds_fetches_total{job="cs2predictor",instance="a",result="quota_exhausted"}'
+        values: '0x60 1x59'
+      - series: 'external_http_requests_total{job="cs2predictor",instance="a",provider="telegram",result="response"}'
+        values: '0x60 8x59'
+      - series: 'external_http_requests_total{job="cs2predictor",instance="a",provider="telegram",result="rate_limited"}'
+        values: '0x60 4x59'
+    alert_rule_test:
+      - {alertname: PredictorJobTimeout, eval_time: 30m, exp_alerts: []}
+      - {alertname: PredictorPollDeadlineLockTimeout, eval_time: 30m, exp_alerts: []}
+      - {alertname: PredictorOddsBudgetExhausted, eval_time: 30m, exp_alerts: []}
+      - {alertname: PredictorJobTimeout, eval_time: 30m30s, exp_alerts: *job}
+      - {alertname: PredictorPollDeadlineLockTimeout, eval_time: 30m30s, exp_alerts: *lock}
+      - {alertname: PredictorOddsBudgetExhausted, eval_time: 30m30s, exp_alerts: *odds}
+      - {alertname: PredictorExternalErrors, eval_time: 35m30s, exp_alerts: *http}
+      - {alertname: PredictorExternalErrors, eval_time: 41m, exp_alerts: []}
+      - {alertname: PredictorJobTimeout, eval_time: 41m, exp_alerts: []}
+      - {alertname: PredictorPollDeadlineLockTimeout, eval_time: 41m, exp_alerts: []}
+      - {alertname: PredictorOddsBudgetExhausted, eval_time: 60m, exp_alerts: []}
+
+  - name: restart with the same counter value and a healthy provider at the threshold
+    interval: 30s
+    input_series:
+      - series: 'process_start_time_seconds{job="cs2predictor",instance="a"}'
+        values: '-3600x9 300x30'
+      - series: 'scheduled_job_runs_total{job="cs2predictor",instance="a",exported_job="example",result="timeout"}'
+        values: '1x40'
+      - series: 'external_http_requests_total{job="cs2predictor",instance="a",provider="telegram",result="response"}'
+        values: '0x9 8x30'
+      - series: 'external_http_requests_total{job="cs2predictor",instance="a",provider="telegram",result="transport_error"}'
+        values: '0x9 2x30'
+    alert_rule_test:
+      - {alertname: PredictorJobTimeout, eval_time: 4m30s, exp_alerts: []}
+      - {alertname: PredictorJobTimeout, eval_time: 5m, exp_alerts: *job}
+      - {alertname: PredictorExternalErrors, eval_time: 10m, exp_alerts: []}
+      - {alertname: PredictorJobTimeout, eval_time: 15m, exp_alerts: []}
