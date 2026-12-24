@@ -47,7 +47,15 @@ func (b *PandaScoreBudget) Reserve(ctx context.Context, tokenHash string, deadli
 	if blocked || total >= 900 || (!deadlineCheck && regular >= 800) || (deadlineCheck && total-regular >= 100) {
 		return false, tx.Commit(ctx)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO pandascore_request VALUES ($1,$2,$3)`, tokenHash, now, deadlineCheck); err != nil {
+	// Keep daily totals after the per-token window expires.
+	if _, err := tx.Exec(ctx, `WITH reserved AS (
+    INSERT INTO pandascore_request(token_hash, requested_at, deadline_check) VALUES ($1,$2,$3)
+    RETURNING requested_at, deadline_check
+ )
+ INSERT INTO provider_request_budget(provider, day, attempts)
+ SELECT CASE WHEN deadline_check THEN 'PANDASCORE_DEADLINE' ELSE 'PANDASCORE_REGULAR' END,
+        (requested_at AT TIME ZONE 'UTC')::date, 1 FROM reserved
+ ON CONFLICT(provider, day) DO UPDATE SET attempts=provider_request_budget.attempts+1`, tokenHash, now, deadlineCheck); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)

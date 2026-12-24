@@ -59,23 +59,50 @@ func TestLiveRefreshLimitsScopeAndTracksBudget(t *testing.T) {
 	assert(false, false)
 	run("UPDATE esport_match SET status='FINISHED',finished_at=$1,result_observed_at=$2,first_score=2,second_score=0", now.Add(-100*time.Second), now)
 	run("INSERT INTO match_settlement(poll_id,result_hash,settled_at) VALUES($1,'done',$2)", poll.Value, now)
+	run(`INSERT INTO provider_request_budget(provider,day,attempts)
+ SELECT provider,(now() AT TIME ZONE 'UTC')::date-age,attempts FROM (VALUES
+ ('PANDASCORE_REGULAR',0,713),('PANDASCORE_DEADLINE',0,7),
+ ('PANDASCORE_REGULAR',1,814),('PANDASCORE_DEADLINE',1,12),
+ ('PANDASCORE_REGULAR',2,901),('ODDSPAPI',0,4)
+ ) v(provider,age,attempts)`)
 	reg := prometheus.NewRegistry()
-	pg.NewStateSampler(reg, pool).Sample(ctx)
-	families, err := reg.Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
-	values := map[string]float64{}
-	for _, f := range families {
-		if f.GetName() == "bot_database_state" {
-			for _, m := range f.Metric {
-				values[m.Label[0].GetValue()] = m.GetGauge().GetValue()
+	sampler := pg.NewStateSampler(reg, pool)
+	sample := func() map[string]float64 {
+		t.Helper()
+		sampler.Sample(ctx)
+		families, err := reg.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		values := map[string]float64{}
+		for _, f := range families {
+			if f.GetName() == "bot_database_state" {
+				for _, m := range f.Metric {
+					values[m.Label[0].GetValue()] = m.GetGauge().GetValue()
+				}
 			}
 		}
+		return values
 	}
-	for name, want := range map[string]float64{"pandascore_regular_peak_1h": 600, "pandascore_deadline_peak_1h": 1, "result_detection_samples_24h": 1, "result_detection_p95_seconds_24h": 100} {
-		if values[name] != want {
+	values := sample()
+	for name, want := range map[string]float64{
+		"pandascore_regular_peak_1h": 600, "pandascore_deadline_peak_1h": 1,
+		"pandascore_regular_reserved_today": 713, "pandascore_deadline_reserved_today": 7,
+		"pandascore_regular_reserved_yesterday": 814, "pandascore_deadline_reserved_yesterday": 12,
+		"odds_requests_today": 4, "result_detection_samples_24h": 1, "result_detection_p95_seconds_24h": 100,
+	} {
+		if got, ok := values[name]; !ok || got != want {
 			t.Fatalf("metric %s expected %v, got %v", name, want, values[name])
+		}
+	}
+	run("DELETE FROM provider_request_budget WHERE provider IN ('PANDASCORE_REGULAR','PANDASCORE_DEADLINE')")
+	values = sample()
+	for _, name := range []string{
+		"pandascore_regular_reserved_today", "pandascore_deadline_reserved_today",
+		"pandascore_regular_reserved_yesterday", "pandascore_deadline_reserved_yesterday",
+	} {
+		if got, ok := values[name]; !ok || got != 0 {
+			t.Fatalf("empty budget: %s=%v present=%v", name, got, ok)
 		}
 	}
 }

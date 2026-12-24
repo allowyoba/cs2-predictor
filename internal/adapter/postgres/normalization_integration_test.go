@@ -158,8 +158,18 @@ func TestProviderRetentionCannotResetCurrentQuota(t *testing.T) {
 	if ok, err := odds.ReserveRequest(ctx, "test", now, 1, 1); err != nil || !ok {
 		t.Fatalf("reserve %v %v", ok, err)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO provider_request_budget VALUES
+ ('PANDASCORE_REGULAR','2026-08-31',1),('PANDASCORE_REGULAR','2026-09-01',2),
+ ('PANDASCORE_DEADLINE','2026-10-31',3)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := retention.DeleteExpiredProviderState(ctx, now); err != nil {
 		t.Fatal(err)
+	}
+	var retained int
+	if err := pool.QueryRow(ctx, `SELECT sum(attempts) FROM provider_request_budget
+ WHERE provider IN ('PANDASCORE_REGULAR','PANDASCORE_DEADLINE')`).Scan(&retained); err != nil || retained != 5 {
+		t.Fatalf("daily requests after retention=%d err=%v", retained, err)
 	}
 	if ok, err := odds.ReserveRequest(ctx, "test", now, 1, 1); err != nil || ok {
 		t.Fatalf("cleanup reset quota %v %v", ok, err)
