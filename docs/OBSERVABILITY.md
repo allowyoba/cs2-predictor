@@ -25,6 +25,28 @@ Provider labels are a finite host allowlist; unknown hosts become `other`. Neith
 
 The domain sampler performs one SQL statement for a consistent snapshot. Scrapes never execute SQL. `odds_priced_polls` and enabled event/chat pairs are cumulative retained data, not current-tournament coverage. Budget counts are local reserved attempts, not provider billing. Oldest due message age excludes intentionally deferred deliveries (including quiet hours). No score, balance or secret is exported.
 
+## First failures and restarts
+
+The bot exposes zero counters for each enabled job's timeout, the poll deadline
+lock timeout, exhausted odds quota and each fixed HTTP provider and outcome.
+A zero timeout count says nothing about whether a job has run. Check its last
+completion time separately. With the default Prometheus scrape settings the
+scheduler's `job` label becomes `exported_job` and `job` names the scrape target.
+
+An incident can precede the first scrape. During the first ten minutes of a
+process (thirty for odds quota), the single-event alerts also check the current
+counter. The HTTP recording rule uses totals since process start for the first
+ten minutes, then switches to the rolling increase. The alert still requires
+at least ten attempts and over 20% failures for five minutes. Keep
+`process_start_time_seconds` and the same `job` and `instance` labels on each
+target. Without the start time the rules rely on observed increases. A process
+that exits between scrapes can still lose events.
+
+Run `make test-alerts` with `promtool` on PATH. Reload the complete rule group
+in the private monitoring environment after an update. Check that the recording
+rule and all alerts evaluate successfully, then verify firing and recovery
+through the intended receiver. The local rule tests send no notifications.
+
 ## Match write contention
 
 Compare `bot_business_operation_duration_seconds` for `match_snapshot_lock`, `poll_deadline_lock`
@@ -194,7 +216,7 @@ isolated fixtures before investigating private diagnostics.
 Example queries:
 
 ```promql
-histogram_quantile(0.95, sum by (le, job) (rate(scheduled_job_duration_seconds_bucket[30m])))
+histogram_quantile(0.95, sum by (le, job, instance, exported_job) (rate(scheduled_job_duration_seconds_bucket[30m])))
 sum by (result) (increase(prediction_odds_preparations_total[24h]))
 rate(database_pool_acquire_wait_seconds_total[5m])
 sum by (provider, result) (increase(external_http_requests_total[1h]))

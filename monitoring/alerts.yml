@@ -23,7 +23,10 @@ groups:
         annotations:
           summary: PostgreSQL connection pool is nearly exhausted
       - alert: PredictorJobTimeout
-        expr: increase(scheduled_job_runs_total{result="timeout"}[10m]) > 0
+        expr: |
+          increase(scheduled_job_runs_total{result="timeout"}[10m]) > 0
+          or (scheduled_job_runs_total{result="timeout"} > 0
+              and on(job, instance) time() - process_start_time_seconds < 600)
         labels:
           severity: warning
         annotations:
@@ -134,7 +137,10 @@ groups:
         annotations:
           summary: A published poll remains open past its deadline
       - alert: PredictorPollDeadlineLockTimeout
-        expr: increase(bot_business_operations_total{operation="poll_deadline_lock",result="timeout"}[10m]) > 0
+        expr: |
+          increase(bot_business_operations_total{operation="poll_deadline_lock",result="timeout"}[10m]) > 0
+          or (bot_business_operations_total{operation="poll_deadline_lock",result="timeout"} > 0
+              and on(job, instance) time() - process_start_time_seconds < 600)
         labels:
           severity: warning
         annotations:
@@ -175,13 +181,26 @@ groups:
         annotations:
           summary: Messages exhausted their retry budget
       - alert: PredictorOddsBudgetExhausted
-        expr: increase(odds_fetches_total{result="quota_exhausted"}[30m]) > 0
+        expr: |
+          increase(odds_fetches_total{result="quota_exhausted"}[30m]) > 0
+          or (odds_fetches_total{result="quota_exhausted"} > 0
+              and on(job, instance) time() - process_start_time_seconds < 1800)
         labels:
           severity: warning
         annotations:
           summary: Odds retrieval was prevented by the local request budget
+      # Use all attempts since startup while they are inside the window, including those before the first scrape.
+      - record: job_instance_provider_result:external_http_requests:increase10m
+        expr: |
+          sum by(job, instance, provider, result) (
+            (external_http_requests_total and on(job, instance) time() - process_start_time_seconds < 600)
+            or increase(external_http_requests_total[10m])
+          ) > 0
       - alert: PredictorExternalErrors
-        expr: sum by(job, instance, provider) (rate(external_http_requests_total{result=~"transport_error|server_error|rate_limited"}[10m])) / sum by(job, instance, provider) (rate(external_http_requests_total[10m])) > 0.2 and sum by(job, instance, provider) (increase(external_http_requests_total[10m])) >= 10
+        expr: |
+          sum by(job, instance, provider) (job_instance_provider_result:external_http_requests:increase10m{result=~"transport_error|server_error|rate_limited"})
+          / sum by(job, instance, provider) (job_instance_provider_result:external_http_requests:increase10m) > 0.2
+          and sum by(job, instance, provider) (job_instance_provider_result:external_http_requests:increase10m) >= 10
         for: 5m
         labels:
           severity: warning
