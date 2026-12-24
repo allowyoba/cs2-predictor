@@ -111,9 +111,17 @@ jobs:
       - name: Check out the migration baseline
         uses: actions/checkout@v7
         with:
-          ref: 49a507f125b955b05d18b43f0cc5e7dde7dafb64
+          ref: refs/tags/v1.60.0
           path: .smoke-baseline
           persist-credentials: false
+
+      - name: Verify the migration source before building
+        id: baseline
+        run: |
+          set -euo pipefail
+          commit=$(git -C .smoke-baseline rev-parse HEAD)
+          python3 scripts/verify-release-source.py baseline v1.60.0 "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
       - name: Build the v1.60.0 migration baseline
         uses: docker/build-push-action@v7
@@ -126,17 +134,18 @@ jobs:
           tags: cs2predictor:ci-predecessor
           build-args: |
             VERSION=v1.60.0
-            COMMIT=49a507f125b955b05d18b43f0cc5e7dde7dafb64
+            COMMIT=${{ steps.baseline.outputs.commit }}
           cache-from: type=gha
 
       - name: Smoke-test upgrade and rollback on native amd64
         env:
+          BASELINE_COMMIT: ${{ steps.baseline.outputs.commit }}
           CANDIDATE_COMMIT: ${{ github.sha }}
         run: |
           test "$(uname -m)" = x86_64
           test "$(docker info --format '{{.Architecture}}')" = x86_64
           python3 scripts/release-image-smoke.py \
-            --baseline cs2predictor:ci-predecessor --baseline-commit 49a507f125b955b05d18b43f0cc5e7dde7dafb64 \
+            --baseline cs2predictor:ci-predecessor --baseline-commit "$BASELINE_COMMIT" \
             --candidate cs2predictor:ci-scan --commit "$CANDIDATE_COMMIT"
 
       - name: Scan the image for known vulnerabilities
