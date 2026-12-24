@@ -90,42 +90,87 @@ func replayEventRecap(ctx context.Context, completion *app.EventCompletionServic
 	return nil
 }
 
-func auditInternalOdds(ctx context.Context, odds *pg.OddsRepository, command string, args []string) error {
-	if len(args) < 2 || len(args) > 3 {
-		return fmt.Errorf("usage: bot %s FROM UNTIL [CS2|DOTA2] (YYYY-MM-DD UTC)", command)
-	}
-	game := competition.GameCS2
-	if len(args) == 3 {
-		game = competition.GameCode(args[2])
-		if game != competition.GameCS2 && game != competition.GameDota2 {
-			return fmt.Errorf("unknown game %q", game)
+type oddsWindow struct {
+	game        competition.GameCode
+	from, until time.Time
+	atPoll      bool
+}
+
+func parseOddsWindow(command string, args []string) (oddsWindow, error) {
+	var q oddsWindow
+	extra := ""
+	if command == "audit-prematch-features" {
+		extra = " [--at-poll]"
+		if len(args) > 0 && args[len(args)-1] == "--at-poll" {
+			q.atPoll = true
+			args = args[:len(args)-1]
 		}
 	}
-	from, err := time.Parse(time.DateOnly, args[0])
+	if len(args) < 2 || len(args) > 3 {
+		return q, fmt.Errorf("usage: bot %s FROM UNTIL [CS2|DOTA2]%s (YYYY-MM-DD UTC)", command, extra)
+	}
+	q.game = competition.GameCS2
+	if len(args) == 3 {
+		q.game = competition.GameCode(args[2])
+		if q.game != competition.GameCS2 && q.game != competition.GameDota2 {
+			return q, fmt.Errorf("unknown game %q", q.game)
+		}
+	}
+	var err error
+	if q.from, err = time.Parse(time.DateOnly, args[0]); err != nil {
+		return q, err
+	}
+	if q.until, err = time.Parse(time.DateOnly, args[1]); err != nil {
+		return q, err
+	}
+	if !q.until.After(q.from) || q.until.Sub(q.from) > 366*24*time.Hour || q.until.After(time.Now()) {
+		return q, fmt.Errorf("evaluation period must be historical and span at most 366 days")
+	}
+	return q, nil
+}
+
+func (q oddsWindow) trainingStart(polls map[common.MatchID]oddsmodel.PollTime) time.Time {
+	earliest := q.from.Add(-oddsmodel.PrematchHorizon)
+	for _, p := range polls {
+		if p.CreatedAt.Before(earliest) {
+			earliest = p.CreatedAt
+		}
+	}
+	return oddsmodel.TrainingStart(oddsmodel.TrainingCutoff(earliest))
+}
+
+func auditInternalOdds(ctx context.Context, odds *pg.OddsRepository, command string, args []string) error {
+	q, err := parseOddsWindow(command, args)
 	if err != nil {
 		return err
 	}
-	until, err := time.Parse(time.DateOnly, args[1])
-	if err != nil {
-		return err
+	var polls map[common.MatchID]oddsmodel.PollTime
+	if q.atPoll {
+		polls, err = odds.PollTimes(ctx, q.game, q.from, q.until)
+		if err != nil {
+			return err
+		}
+		if len(polls) == 0 {
+			return json.NewEncoder(os.Stdout).Encode(oddsmodel.AuditPollFeatures(nil, q.from, q.game, oddsmodel.PrematchEvidence{}, polls))
+		}
 	}
-	if !until.After(from) || until.Sub(from) > 366*24*time.Hour || until.After(time.Now()) {
-		return fmt.Errorf("evaluation period must be historical and span at most 366 days")
-	}
-	start := oddsmodel.TrainingStart(oddsmodel.TrainingCutoff(from.Add(-oddsmodel.PrematchHorizon)))
-	history, err := odds.OddsModelHistory(ctx, game, start, until, command != "audit-prematch-features")
+	start := q.trainingStart(polls)
+	history, err := odds.OddsModelHistory(ctx, q.game, start, q.until, command != "audit-prematch-features")
 	if err != nil {
 		return err
 	}
 	if command == "audit-prematch-features" {
-		evidence, err := odds.PrematchEvidence(ctx, game, start, until)
+		evidence, err := odds.PrematchEvidence(ctx, q.game, start, q.until)
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(os.Stdout).Encode(oddsmodel.AuditFeatures(history, from, game, evidence))
+		if q.atPoll {
+			return json.NewEncoder(os.Stdout).Encode(oddsmodel.AuditPollFeatures(history, q.from, q.game, evidence, polls))
+		}
+		return json.NewEncoder(os.Stdout).Encode(oddsmodel.AuditFeatures(history, q.from, q.game, evidence))
 	}
 	if command == "export-odds-training" {
-		return oddsmodel.ExportTraining(os.Stdout, history, from)
+		return oddsmodel.ExportTraining(os.Stdout, history, q.from)
 	}
-	return json.NewEncoder(os.Stdout).Encode(oddsmodel.Evaluate(history, from, oddsmodel.MinTeamMaps))
+	return json.NewEncoder(os.Stdout).Encode(oddsmodel.Evaluate(history, q.from, oddsmodel.MinTeamMaps))
 }

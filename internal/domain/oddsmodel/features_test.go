@@ -34,7 +34,7 @@ func TestPrematchFeaturesRequireEvidenceBeforeCutoff(t *testing.T) {
 	}
 	for _, venue := range []string{"online/offline", "invalid", "offline", "online"} {
 		e.Venues[m.ID] = []VenueObservation{{Observed: at.Add(-time.Second), Venue: "online"}, {Observed: at.Add(-time.Second), Venue: venue}, {Observed: at, Venue: "offline"}}
-		if (e.venue(m) == "online") != (venue == "online") {
+		if (e.venue(m, at) == "online") != (venue == "online") {
 			t.Fatal("accepted uncertain venue or used later data")
 		}
 	}
@@ -62,7 +62,7 @@ func TestPrematchFeatureHoldoutUsesSameMatches(t *testing.T) {
 	add(first, second, start.Add(5*time.Minute))
 	add(first, second, start.Add(48*time.Hour))
 	target := history[len(history)-1]
-	if p := e.opponentSignal(history, target, enrichment.SourceValveVRS); math.Abs(p-.9) > 1e-8 {
+	if p := e.opponentSignal(history, target, enrichment.SourceValveVRS, TrainingCutoff(prematchTime(target))); math.Abs(p-.9) > 1e-8 {
 		t.Fatal("incorrect opponent difficulty")
 	}
 	delete(e.Venues, target.ID)
@@ -77,6 +77,33 @@ func TestPrematchFeatureHoldoutUsesSameMatches(t *testing.T) {
 	if hltv.Count != 0 || hltv.Candidate != nil || hltv.Baseline != nil || venue.Count != 2 || venue.Days != 1 {
 		t.Fatal("unobserved signal has a score")
 	}
+	event := common.NewEventID()
+	a, b := history[len(history)-3], history[len(history)-2]
+	polls := map[common.MatchID]PollTime{
+		a.ID:      {CreatedAt: start.Add(-2 * time.Hour), EventID: event, PublicationTimeKnown: true},
+		b.ID:      {CreatedAt: start.Add(-10 * time.Minute), EventID: event},
+		target.ID: {CreatedAt: target.StartedAt, EventID: common.NewEventID()},
+	}
+	polled := AuditPollFeatures(history, start, competition.GameCS2, e, polls)
+	if polled.Eligible != 2 || polled.Predicted != 2 || polled.Polls == nil ||
+		polled.Polls.WithPublicationTime != 1 || polled.Polls.WithoutPublicationTime != 1 || polled.Polls.EarlierHour != 1 {
+		t.Fatal("wrong poll cohort or cutoff")
+	}
+	if polled.Polls.Tournaments != 1 || polled.Polls.VenueKnown != 1 {
+		t.Fatal("wrong tournament or venue coverage")
+	}
+	if r := polled.Comparisons[0]; r.Count != 2 || r.Days != 1 || r.Tournaments != 1 {
+		t.Fatal("polls in one tournament counted as independent tournaments")
+	}
+	if v := polled.Comparisons[2]; v.Count != 1 || v.Tournaments != 1 {
+		t.Fatal("venue first seen after poll creation must not be used")
+	}
+	for _, archive := range []map[common.MatchID]PollTime{nil, {}} {
+		none := AuditPollFeatures(history, start, competition.GameCS2, e, archive)
+		if none.Polls == nil || none.Eligible != 0 || none.Predicted != 0 || none.Comparisons[0].Paired != nil {
+			t.Fatal("absence of polls must not imply a T-15 replay")
+		}
+	}
 	empty := AuditFeatures(history, start, competition.GameCS2, PrematchEvidence{})
 	for _, item := range empty.Comparisons {
 		if item.Count != 0 || item.Baseline != nil || item.Candidate != nil {
@@ -86,7 +113,7 @@ func TestPrematchFeatureHoldoutUsesSameMatches(t *testing.T) {
 	for i := range history {
 		history[i].AvailableAt = start.Add(72 * time.Hour)
 	}
-	if e.opponentSignal(history, target, enrichment.SourceValveVRS) != 0 {
+	if e.opponentSignal(history, target, enrichment.SourceValveVRS, TrainingCutoff(prematchTime(target))) != 0 {
 		t.Fatal("prior scores not available at forecast time")
 	}
 }
@@ -97,24 +124,24 @@ func TestPairedLossResamplesWholeDays(t *testing.T) {
 		Final:  competition.MatchScore{First: 1},
 	}
 	var empty FeatureComparison
-	empty.observe(m, .5, 0)
+	empty.observe(m, .5, 0, common.EventID{})
 	empty.summarize()
 	if empty.Paired != nil {
 		t.Fatal("no evidence must not produce statistics")
 	}
 	var one FeatureComparison
-	one.observe(m, .5, .9)
+	one.observe(m, .5, .9, common.EventID{})
 	one.summarize()
 	if one.Paired == nil || one.Paired.ImprovedDays != 1 || one.Paired.Interval != nil {
 		t.Fatal("one day cannot establish a day interval")
 	}
 
 	var s FeatureComparison
-	s.observe(m, .5, .9)
+	s.observe(m, .5, .9, common.EventID{})
 	m.StartedAt = m.StartedAt.In(time.FixedZone("local", 3*3600))
-	s.observe(m, .5, .9)
+	s.observe(m, .5, .9, common.EventID{})
 	m.StartedAt = m.StartedAt.Add(time.Hour)
-	s.observe(m, .5, .1)
+	s.observe(m, .5, .1, common.EventID{})
 	s.summarize()
 	if s.Days != 2 || s.Count != 3 || s.Paired == nil || s.Paired.ImprovedDays != 1 || s.Paired.Interval == nil {
 		t.Fatal("expected a paired comparison over two UTC days")
@@ -138,5 +165,58 @@ func TestDayIntervalKeepsWithinDayCorrelation(t *testing.T) {
 	i := dayInterval(days)
 	if i.LogLoss != [2]float64{-.5, -.5} || i.Brier != [2]float64{.25, .25} || *i != *dayInterval(days) {
 		t.Fatal("resampling changed a constant daily mean")
+	}
+}
+
+func TestPollAuditTrainsAtCreationAndKeepsKickoffDates(t *testing.T) {
+	start := time.Date(2026, 12, 11, 0, 45, 0, 0, time.UTC)
+	created := start.Add(-time.Hour)
+	cutoff := TrainingCutoff(created)
+	format := competition.SeriesFormat{Kind: competition.BestOf, Size: 3}
+	first, second, other := common.NewTeamID(), common.NewTeamID(), common.NewTeamID()
+	var history []Match
+	for i := 1; i <= 5; i++ {
+		at := start.AddDate(0, 0, -i)
+		for _, id := range []common.TeamID{first, second} {
+			history = append(history, Match{ID: common.NewMatchID(), First: id, Second: other, Format: format,
+				StartedAt: at, AvailableAt: at.Add(time.Hour), Final: competition.MatchScore{First: 2}})
+		}
+	}
+	target := Match{ID: common.NewMatchID(), First: first, Second: second, Format: format,
+		StartedAt: start, AvailableAt: start.Add(time.Hour), Final: competition.MatchScore{First: 2}}
+	history = append(history, target)
+	polls := map[common.MatchID]PollTime{target.ID: {CreatedAt: created, EventID: common.NewEventID()}}
+	for _, when := range []time.Time{cutoff, cutoff.Add(time.Minute), cutoff.Add(-time.Second)} {
+		history[0].AvailableAt = when
+		got := AuditPollFeatures(history, start, competition.GameCS2, PrematchEvidence{}, polls)
+		if got.Eligible != 1 || (got.Predicted == 1) != when.Before(cutoff) || got.Polls.EarlierHour != 1 {
+			t.Fatal("training used a result outside the poll's training hour")
+		}
+		original := AuditFeatures(history, start, competition.GameCS2, PrematchEvidence{})
+		if original.Polls != nil || original.Eligible != 1 || original.Predicted != 1 {
+			t.Fatal("standard T-15 audit changed")
+		}
+	}
+}
+
+func TestOpponentRatingExcludesResultsLearnedAfterThePoll(t *testing.T) {
+	start := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+	created := start.Add(-6 * time.Hour)
+	m := Match{First: common.NewTeamID(), Second: common.NewTeamID(), StartedAt: start}
+	src := enrichment.SourceValveVRS
+	e := PrematchEvidence{Ranks: make(map[common.TeamID][]RankObservation)}
+	var history []Match
+	for i, id := range []common.TeamID{m.First, m.Second} {
+		other := common.NewTeamID()
+		earlier := created.AddDate(0, 0, -1)
+		e.Ranks[other] = []RankObservation{{Source: src, Rank: i + 1, Observed: earlier, Published: earlier}}
+		history = append(history, Match{First: id, Second: other, StartedAt: created.Add(-time.Hour), AvailableAt: created,
+			Format: competition.SeriesFormat{Kind: competition.BestOf, Size: 1}, Final: competition.MatchScore{First: 1}})
+	}
+	if e.opponentSignal(history, m, src, TrainingCutoff(created)) != 0 {
+		t.Fatal("result at the poll cutoff used too early")
+	}
+	if e.opponentSignal(history, m, src, TrainingCutoff(prematchTime(m))) == 0 {
+		t.Fatal("known results missing from the later replay")
 	}
 }

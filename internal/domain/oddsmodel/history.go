@@ -140,7 +140,15 @@ func Evaluate(history []Match, since time.Time, minMaps int) Evaluation {
 	return out
 }
 
+func prematchTime(m Match) time.Time { return m.StartedAt.Add(-PrematchHorizon) }
+
 func replayPrematch(history []Match, since time.Time, visit func(Match, model)) {
+	replayAt(history, since, prematchTime, func(m Match, rating model, _ time.Time) {
+		visit(m, rating)
+	})
+}
+
+func replayAt(history []Match, since time.Time, forecast func(Match) time.Time, visit func(Match, model, time.Time)) {
 	byStart := append([]Match(nil), history...)
 	byAvailability := append([]Match(nil), history...)
 	sort.SliceStable(byStart, func(i, j int) bool { return byStart[i].StartedAt.Before(byStart[j].StartedAt) })
@@ -151,12 +159,16 @@ func replayPrematch(history []Match, since time.Time, visit func(Match, model)) 
 		if match.StartedAt.Before(since) || !match.AvailableAt.After(match.StartedAt) || !validResult(match) {
 			continue
 		}
-		cutoff := TrainingCutoff(match.StartedAt.Add(-PrematchHorizon))
+		at := forecast(match)
+		if at.IsZero() || !at.Before(match.StartedAt) {
+			continue
+		}
+		cutoff := TrainingCutoff(at)
 		if !cutoff.Equal(previousCutoff) {
 			rating = trainSorted(byAvailability, cutoff)
 			previousCutoff = cutoff
 		}
-		visit(match, rating)
+		visit(match, rating, at)
 	}
 }
 

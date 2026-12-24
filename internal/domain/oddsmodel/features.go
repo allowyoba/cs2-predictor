@@ -47,8 +47,7 @@ func (e PrematchEvidence) rank(team common.TeamID, source enrichment.Source, at 
 	return last.Rank
 }
 
-func (e PrematchEvidence) venue(m Match) string {
-	at := m.StartedAt.Add(-PrematchHorizon)
+func (e PrematchEvidence) venue(m Match, at time.Time) string {
 	venue := ""
 	for _, v := range e.Venues[m.ID] {
 		if v.Observed.IsZero() || !v.Observed.Before(at) {
@@ -62,7 +61,37 @@ func (e PrematchEvidence) venue(m Match) string {
 	return venue
 }
 
+// PollTime is the earliest creation of a published poll with matching participants.
+type PollTime struct {
+	CreatedAt            time.Time
+	EventID              common.EventID
+	PublicationTimeKnown bool
+}
+
+type PollCoverage struct {
+	Tournaments            int `json:"tournaments"`
+	VenueKnown             int `json:"with_venue"`
+	WithoutPublicationTime int `json:"without_publication_time"`
+	WithPublicationTime    int `json:"with_publication_time"`
+	EarlierHour            int `json:"earlier_training_hour"`
+}
+
+func (c *PollCoverage) record(poll PollTime, m Match, venue string) {
+	if poll.PublicationTimeKnown {
+		c.WithPublicationTime++
+	} else {
+		c.WithoutPublicationTime++
+	}
+	if venue != "" {
+		c.VenueKnown++
+	}
+	if TrainingCutoff(poll.CreatedAt).Before(TrainingCutoff(prematchTime(m))) {
+		c.EarlierHour++
+	}
+}
+
 type FeatureAudit struct {
+	Polls       *PollCoverage       `json:"at_poll_creation,omitempty"`
 	Version     string              `json:"version"`
 	Eligible    int                 `json:"eligible"`
 	Predicted   int                 `json:"predicted"`
@@ -71,13 +100,15 @@ type FeatureAudit struct {
 }
 
 type FeatureComparison struct {
-	Feature   string       `json:"feature"`
-	Count     int          `json:"count"`
-	Days      int          `json:"match_days"`
-	Baseline  *FeatureLoss `json:"baseline"`
-	Candidate *FeatureLoss `json:"candidate"`
-	Paired    *PairedLoss  `json:"candidate_minus_baseline,omitempty"`
-	clusters  []dayLoss
+	Tournaments int          `json:"tournaments,omitempty"`
+	Feature     string       `json:"feature"`
+	Count       int          `json:"count"`
+	Days        int          `json:"match_days"`
+	Baseline    *FeatureLoss `json:"baseline"`
+	Candidate   *FeatureLoss `json:"candidate"`
+	Paired      *PairedLoss  `json:"candidate_minus_baseline,omitempty"`
+	events      map[common.EventID]struct{}
+	clusters    []dayLoss
 }
 
 type FeatureLoss struct {
@@ -109,9 +140,15 @@ func (s *FeatureLoss) add(m Match, p float64, n int) FeatureLoss {
 	return FeatureLoss{LogLoss: logLoss, Brier: brierLoss}
 }
 
-func (s *FeatureComparison) observe(m Match, base, signal float64) {
+func (s *FeatureComparison) observe(m Match, base, signal float64, event common.EventID) {
 	if signal <= 0 || signal >= 1 {
 		return
+	}
+	if event != (common.EventID{}) {
+		if s.events == nil {
+			s.events = make(map[common.EventID]struct{})
+		}
+		s.events[event] = struct{}{}
 	}
 	if s.Count == 0 {
 		s.Baseline = &FeatureLoss{}
@@ -133,6 +170,8 @@ func (s *FeatureComparison) observe(m Match, base, signal float64) {
 }
 
 func (s *FeatureComparison) summarize() {
+	s.Tournaments = len(s.events)
+	s.events = nil
 	s.Days = len(s.clusters)
 	if s.Days == 0 {
 		return
@@ -189,8 +228,7 @@ func (s *opponentSample) add(rank int) {
 	}
 }
 
-func (e PrematchEvidence) opponentSignal(history []Match, m Match, source enrichment.Source) float64 {
-	cutoff := TrainingCutoff(m.StartedAt.Add(-PrematchHorizon))
+func (e PrematchEvidence) opponentSignal(history []Match, m Match, source enrichment.Source, cutoff time.Time) float64 {
 	since := cutoff.AddDate(0, 0, -90)
 	var first, second opponentSample
 	for _, prior := range history {
@@ -203,7 +241,7 @@ func (e PrematchEvidence) opponentSignal(history []Match, m Match, source enrich
 		if !validResult(prior) {
 			continue
 		}
-		at := prior.StartedAt.Add(-PrematchHorizon)
+		at := prematchTime(prior)
 		for _, pair := range [][2]common.TeamID{{prior.First, prior.Second}, {prior.Second, prior.First}} {
 			switch pair[0] {
 			case m.First:
@@ -219,15 +257,13 @@ func (e PrematchEvidence) opponentSignal(history []Match, m Match, source enrich
 	return logistic(second.sum/float64(second.count) - first.sum/float64(first.count))
 }
 
-func (e PrematchEvidence) venueSignal(history []Match, m Match) float64 {
-	venue := e.venue(m)
+func (e PrematchEvidence) venueSignal(history []Match, m Match, cutoff time.Time, venue string) float64 {
 	if venue == "" {
 		return 0
 	}
-	cutoff := TrainingCutoff(m.StartedAt.Add(-PrematchHorizon))
 	var same []Match
 	for _, prior := range history {
-		if prior.AvailableAt.Before(cutoff) && e.venue(prior) == venue {
+		if prior.AvailableAt.Before(cutoff) && e.venue(prior, prematchTime(prior)) == venue {
 			same = append(same, prior)
 		}
 	}
@@ -240,6 +276,18 @@ func (e PrematchEvidence) venueSignal(history []Match, m Match) float64 {
 
 // AuditFeatures is an offline replay. It never changes quotes or AI inputs.
 func AuditFeatures(history []Match, from time.Time, game competition.GameCode, e PrematchEvidence) FeatureAudit {
+	return auditFeatures(history, from, game, e, nil)
+}
+
+// An empty poll archive must not fall back to the usual T−15 experiment.
+func AuditPollFeatures(history []Match, from time.Time, game competition.GameCode, e PrematchEvidence, polls map[common.MatchID]PollTime) FeatureAudit {
+	if polls == nil {
+		polls = make(map[common.MatchID]PollTime)
+	}
+	return auditFeatures(history, from, game, e, polls)
+}
+
+func auditFeatures(history []Match, from time.Time, game competition.GameCode, e PrematchEvidence, polls map[common.MatchID]PollTime) FeatureAudit {
 	out := FeatureAudit{Version: Version, Unrecorded: []string{"confirmed_substitutions", "player_form", "map_veto"}}
 	var sources []enrichment.Source
 	for _, source := range []enrichment.Source{enrichment.SourceValveVRS, enrichment.SourceHLTV, enrichment.SourceOpenDota} {
@@ -251,7 +299,20 @@ func AuditFeatures(history []Match, from time.Time, game competition.GameCode, e
 	}
 	venue := len(out.Comparisons)
 	out.Comparisons = append(out.Comparisons, FeatureComparison{Feature: "tournament_venue"})
-	replayPrematch(history, from, func(m Match, rating model) {
+	events := make(map[common.EventID]struct{})
+	forecast := prematchTime
+	if polls != nil {
+		out.Polls = &PollCoverage{}
+		forecast = func(m Match) time.Time { return polls[m.ID].CreatedAt }
+	}
+	replayAt(history, from, forecast, func(m Match, rating model, at time.Time) {
+		cutoff := TrainingCutoff(at)
+		poll := polls[m.ID]
+		matchVenue := e.venue(m, at)
+		if out.Polls != nil {
+			out.Polls.record(poll, m, matchVenue)
+			events[poll.EventID] = struct{}{}
+		}
 		out.Eligible++
 		if rating.teams[m.First].maps < MinTeamMaps || rating.teams[m.Second].maps < MinTeamMaps {
 			return
@@ -259,10 +320,13 @@ func AuditFeatures(history []Match, from time.Time, game competition.GameCode, e
 		out.Predicted++
 		base := rating.mapProbability(m)
 		for i, source := range sources {
-			out.Comparisons[i].observe(m, base, e.opponentSignal(history, m, source))
+			out.Comparisons[i].observe(m, base, e.opponentSignal(history, m, source, cutoff), poll.EventID)
 		}
-		out.Comparisons[venue].observe(m, base, e.venueSignal(history, m))
+		out.Comparisons[venue].observe(m, base, e.venueSignal(history, m, cutoff, matchVenue), poll.EventID)
 	})
+	if out.Polls != nil {
+		out.Polls.Tournaments = len(events)
+	}
 	for i := range out.Comparisons {
 		out.Comparisons[i].summarize()
 	}
