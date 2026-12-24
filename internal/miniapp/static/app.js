@@ -1282,32 +1282,68 @@
   // have riding right now. This is what the app is opened for on a match
   // day, so it sits above the finished ones rather than behind a tab.
 
-  function pollLink(url, label, deadline, reload) {
+  let lastPollTap = 0;
+  function pollLink(url, label, check) {
     if (!/^https:\/\/t\.me\/c\/[1-9]\d*\/(?:[1-9]\d*\/)?[1-9]\d*$/.test(url)) return null;
-    const validUntil = reload ? Date.parse(deadline) : Infinity;
+    const validUntil = check ? Date.parse(check.deadline) : Infinity;
     if (!(validUntil > Date.now())) return null;
     const epoch = screenEpoch;
     const link = el('a', 'stream-link', label);
     link.href = url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    link.addEventListener('click', (event) => {
-      if (revoked || suspended || epoch !== screenEpoch || !link.isConnected) {
+    link.addEventListener('click', async (event) => {
+      if (check || tg?.openTelegramLink) event.preventDefault();
+      const current = () => !revoked && !suspended && epoch === screenEpoch && link.isConnected;
+      if (!current() || link.hasAttribute('aria-busy')) {
         event.preventDefault();
         return;
       }
-      // A suspended webview may deliver the tap before its deadline timer.
-      if (Date.now() >= validUntil) {
-        event.preventDefault();
-        void reload();
-        return;
+      const tap = ++lastPollTap;
+      if (check) {
+        if (Date.now() >= validUntil) {
+          void check.reload();
+          return;
+        }
+        const name = link.getAttribute('aria-label');
+        link.setAttribute('aria-busy', 'true');
+        link.textContent = t('ui.poll_check');
+        if (name) link.setAttribute('aria-label', link.textContent);
+        // A reschedule or an early start can invalidate a visible link before its timer.
+        const request = check.read();
+        try {
+          const fresh = await request;
+          if (!current() || tap !== lastPollTap) return;
+          if (Date.now() >= validUntil || !check.matches(fresh)) {
+            announce('ui.poll_changed');
+            void check.reload(request);
+            return;
+          }
+        } catch {
+          if (current() && tap === lastPollTap) void check.reload(request);
+          return;
+        } finally {
+          link.removeAttribute('aria-busy');
+          link.textContent = label;
+          if (name) link.setAttribute('aria-label', name);
+        }
       }
-      if (tg?.openTelegramLink) {
-        event.preventDefault();
-        tg.openTelegramLink(url);
+      try {
+        if (tg?.openTelegramLink) tg.openTelegramLink(url);
+        else if (check) window.location.assign(url);
+      } catch {
+        announce('ui.poll_no_link', true);
       }
     });
     return link;
+  }
+
+  function matchPoll(entry, read, reload, candidates, field = 'closes_at') {
+    const deadline = entry[field];
+    return { deadline, read, reload, matches: (body) => candidates(body).some((row) =>
+      row.poll_url === entry.poll_url && Date.parse(row[field]) === Date.parse(deadline) &&
+      row.first_team === entry.first_team && row.second_team === entry.second_team &&
+      row.predicted === entry.predicted && row.status === entry.status && row.series === entry.series) };
   }
 
   function votingOpen(entry) {
@@ -1359,7 +1395,8 @@
     const deadline = el('time', null, t('ui.poll_deadline', clock));
     deadline.dateTime = date.toISOString();
     actions.append(deadline);
-    const link = pollLink(entry.poll_url, t('ui.vote'), entry.closes_at, loadActive);
+    const link = pollLink(entry.poll_url, t('ui.vote'),
+      matchPoll(entry, activeRequest, loadActive, (body) => body.unanswered || []));
     if (link) {
       link.setAttribute('aria-label', t('ui.poll_match', entry.first_team, entry.second_team, entry.chat));
       actions.append(link);
@@ -1505,7 +1542,8 @@
     const actions = el('div', 'match-actions');
     actions.append(el('span', null, entry.live ? t('ui.live_now') : matchStartText(entry)));
     const poll = votingOpen(entry)
-      ? pollLink(entry.poll_url, t('ui.change_pick'), entry.closes_at, loadActive)
+      ? pollLink(entry.poll_url, t('ui.change_pick'),
+        matchPoll(entry, activeRequest, loadActive, (body) => (body.entries || []).filter(votingOpen)))
       : closed ? pollLink(entry.poll_url, t('ui.open_poll')) : null;
     if (poll) {
       poll.setAttribute('aria-label', t('ui.open_match_link', poll.textContent, entry.first_team, entry.second_team, entry.chat));
@@ -1708,7 +1746,11 @@
       body.append(row);
     }
     const link = voting
-      ? pollLink(data.poll_url, t('ui.vote'), data.deadline, renderYearElection)
+      ? pollLink(data.poll_url, t('ui.vote'), {
+        deadline: data.deadline, read: yearElectionRequest, reload: renderYearElection,
+        matches: (fresh) => fresh.poll_url === data.poll_url && fresh.stage === data.stage &&
+          fresh.year === data.year && Date.parse(fresh.deadline) === until,
+      })
       : results || stage === 'closing' ? pollLink(data.poll_url, t(results ? 'ui.view_results' : 'ui.open_poll')) : null;
     if (link) {
       link.className = 'wide-link';
@@ -1719,7 +1761,13 @@
     body.append(rules);
   }
 
-  async function renderYearElection() {
+  function yearElectionRequest() {
+    const query = new URLSearchParams({chat: annualChat});
+    if (annualYear) query.set('year', annualYear);
+    return fetchJSON('/api/miniapp/v1/me/year-election?' + query, {signed: true, requestKey: 'year-election'});
+  }
+
+  async function renderYearElection(preview) {
     clearTimeout(annualTimer);
     const revision = ++annualRevision;
     const root = document.querySelector('#yearElection');
@@ -1757,9 +1805,7 @@
     body.append(emptyLine(t('ui.loading_menu')));
     root.replaceChildren(controls, body);
     try {
-      const query = new URLSearchParams({chat: annualChat});
-      if (annualYear) query.set('year', annualYear);
-      const data = await fetchJSON('/api/miniapp/v1/me/year-election?' + query, {signed: true, requestKey: 'year-election'});
+      const data = await (preview || yearElectionRequest());
       if (revision !== annualRevision) return;
       if (data.year) year.value = String(data.year);
       showYearBallot(body, data);
@@ -2714,7 +2760,9 @@
     if (details.length) card.append(el('p', 'bracket-summary', details.join(' · ')));
     if (match.corrected) card.append(el('p', 'field-hint', t('ui.score_recalculated')));
     if (scope.chat < 0 && match.first_team && match.second_team && !match.actual) {
-      const link = pollLink(match.poll_url, t(match.predicted ? 'ui.change_pick' : 'ui.vote'), match.closes_at, loadPlayoffs);
+      const link = pollLink(match.poll_url, t(match.predicted ? 'ui.change_pick' : 'ui.vote'),
+        matchPoll(match, playoffRequest, (preview) => loadPlayoffs('', preview),
+          (body) => (body.entries || []).filter((row) => !row.actual)));
       if (link) card.append(link);
     }
     return card;
@@ -2886,7 +2934,12 @@
 
   }
 
-  async function loadPlayoffs(notice = '') {
+  function playoffRequest() {
+    const path = '/api/miniapp/v1/me/playoffs' + scopeQuery({ event: playoffEvent });
+    return fetchJSON(path, { signed: true, requestKey: 'playoffs' });
+  }
+
+  async function loadPlayoffs(notice = '', preview) {
     const root = document.querySelector('#playoffRounds');
     const revision = (loadVersions.get('playoffs') || 0) + 1;
     loadVersions.set('playoffs', revision);
@@ -2897,8 +2950,7 @@
     }
     root.replaceChildren(emptyLine(t('ui.loading')));
     try {
-      const path = '/api/miniapp/v1/me/playoffs' + scopeQuery({ event: playoffEvent });
-      const body = await fetchJSON(path, { signed: true, requestKey: 'playoffs' });
+      const body = await (preview || playoffRequest());
       if (revision !== loadVersions.get('playoffs')) return;
       renderPlayoffs(root, body, notice);
     } catch (error) {
@@ -2906,7 +2958,13 @@
     }
   }
 
-  async function loadSchedule() {
+  let scheduleTimer;
+  function scheduleRequest() {
+    return fetchJSON('/api/miniapp/v1/me/schedule' + scopeQuery(), { signed: true, requestKey: 'schedule' });
+  }
+
+  async function loadSchedule(preview) {
+    clearTimeout(scheduleTimer);
     const root = document.querySelector('#scheduleList');
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     setText('#scheduleZone', zone ? t('ui.clock_zone', zone) : '');
@@ -2914,31 +2972,40 @@
     loadVersions.set('schedule', revision);
     root.replaceChildren(emptyLine(t('ui.loading')));
     try {
-      const body = await fetchJSON('/api/miniapp/v1/me/schedule' + scopeQuery(), { signed: true, requestKey: 'schedule' });
+      const body = await (preview || scheduleRequest());
       if (revision !== loadVersions.get('schedule')) return;
       const rows = [];
       let day = '';
+      let next = Infinity;
+      const now = Date.now();
       for (const entry of body.entries) {
-        const date = new Date(entry.starts_at);
-        if (Number.isFinite(date.getTime()) && date.toDateString() !== day) {
+        const starts = Date.parse(entry.starts_at);
+        if (starts <= now) continue;
+        const date = new Date(starts);
+        if (Number.isFinite(starts)) next = Math.min(next, starts);
+        if (Number.isFinite(starts) && date.toDateString() !== day) {
           day = date.toDateString();
           rows.push(el('h2', 'schedule-label', date.toLocaleDateString(i18n.tag, { weekday: 'long', month: 'long', day: 'numeric' })));
         }
         const row = el('article', 'match-row schedule-row');
         const main = el('div', 'match-main');
         const when = el('div', 'schedule-time');
-        const time = Number.isFinite(date.getTime()) ? date.toLocaleTimeString(i18n.tag, { hour: '2-digit', minute: '2-digit' }) : t('ui.time_to_be_confirmed');
+        const time = Number.isFinite(starts) ? date.toLocaleTimeString(i18n.tag, { hour: '2-digit', minute: '2-digit' }) : t('ui.time_to_be_confirmed');
         when.append(el('strong', null, time));
         if (entry.status === 'POSTPONED') when.append(el('span', null, t('ui.rescheduled')));
         main.append(teamPair(entry), when);
         row.append(fixtureContext(entry), main);
-        const link = pollLink(entry.poll_url, t('ui.open_poll'), entry.starts_at, loadSchedule);
+        const link = pollLink(entry.poll_url, t('ui.open_poll'),
+          matchPoll(entry, scheduleRequest, loadSchedule, (data) => data.entries, 'starts_at'));
         if (link) {
           link.setAttribute('aria-label', t('ui.open_match_link', link.textContent, entry.first_team, entry.second_team, entry.event));
           row.append(link);
         }
         rows.push(row);
       }
+      if (Number.isFinite(next)) scheduleTimer = setTimeout(() => {
+        if (!revoked && !suspended && activeScreen() === 'schedule' && revision === loadVersions.get('schedule')) void loadSchedule();
+      }, Math.min(2147483647, Math.max(50, next - Date.now() + 50)));
       if (body.truncated) rows.push(emptyLine(t('ui.schedule_preview_limit')));
       root.replaceChildren(...(rows.length ? rows : [emptyLine(t('ui.schedule_empty'))]));
     } catch (error) {
@@ -3085,6 +3152,7 @@
   function cancelScreenReads({ keepDashboard = false, keepSettings = false } = {}) {
     ++screenEpoch;
     clearUnanswered();
+    clearTimeout(scheduleTimer);
     clearTimeout(playoffTimer);
     document.querySelector('#playoffRounds')?.replaceChildren();
     resetInsights();

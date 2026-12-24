@@ -20,6 +20,11 @@ try {
   const firstDashboard = new Promise((resolve) => { releaseDashboard = resolve; });
   let firstLoad = true;
   let showOpenPolls = true;
+  const pollDeadline = Date.now() + 1800000;
+  let activeDeadline = pollDeadline;
+  let scheduleDeadline = pollDeadline;
+  let activeRefusal;
+  let holdActive;
   let awardsAccess = true;
   let failAnnualRequest = false;
   let failMedalRequest = false;
@@ -113,13 +118,15 @@ try {
         { name: 'ALPHA', logo: '/app/brand.png', chip: 'dark' }] } });
     }
     if (routePath.endsWith('/active')) {
+      if (holdActive) await holdActive;
+      if (activeRefusal) return route.fulfill({ status: activeRefusal });
       if (url.searchParams.get('chat') === '-556' && !failedScopedActive) {
         failedScopedActive = true;
         return route.fulfill({ status: 503 });
       }
       const open = { game: 'CS2', first_team: 'Alpha Academy', second_team: 'Beta Challengers',
         scoring: { mode: 'series', series: 'BO3', awards: [3, 1, 0] },
-        series: 'BO3', chat: 'Test Chat', event: 'Open Cup', closes_at: new Date(Date.now() + 1800000).toISOString(),
+        series: 'BO3', chat: 'Test Chat', event: 'Open Cup', closes_at: new Date(activeDeadline).toISOString(),
         poll_url: 'https://t.me/c/1123456789/17/42' };
       const price_rows = [['2:0', '2.50', '2.20'], ['2:1', '3.50', '3.10'], ['1:2', '4.50', '4.60'], ['0:2', '5.50', '5.60']]
         .map(([score, model, market]) => ({ score, model, market }));
@@ -341,7 +348,7 @@ try {
     }
     if (routePath.endsWith('/schedule')) {
       const match = { game: 'CS2', event: 'Cup', first_team: 'Alpha', second_team: 'Beta',
-        starts_at: new Date(Date.now() + 1800000).toISOString(), poll_url: 'https://t.me/c/1123456789/17/42' };
+        starts_at: new Date(scheduleDeadline).toISOString(), poll_url: 'https://t.me/c/1123456789/17/42' };
       return route.fulfill({ json: { truncated: true, entries: [match,
         { ...match, first_team: 'Late', starts_at: new Date(Date.now() - 1000).toISOString() },
         { ...match, first_team: 'Invalid', poll_url: 'https://example.invalid/' }] } });
@@ -354,7 +361,7 @@ try {
         candidates: [{user_id: 1, name: 'Same', score: 76}, {user_id: 2, name: 'Same', score: 68}],
         counts: [1, 2], winner_id: 2,
         poll_url: selected ? 'https://t.me/c/1123456789/17/43' : 'https://t.me/c/1123456789/41',
-        deadline: new Date(Date.now() + (selected ? 1800000 : -1000)).toISOString() } });
+        deadline: new Date(selected ? pollDeadline : Date.now() - 1000).toISOString() } });
     }
     if (routePath.endsWith('/playoffs/pick')) {
       assert.equal(route.request().method(), 'POST');
@@ -398,7 +405,7 @@ try {
     if (routePath.endsWith('/playoffs')) {
       const events = [{ id: 'cup', name: 'Spring Cup', game: 'CS2' }, { id: 'summer', name: 'Summer Cup', game: 'CS2' }];
       const selected = url.searchParams.get('event') || 'cup';
-      const poll = { poll_url: 'https://t.me/c/1123456789/17/42', closes_at: new Date(playoffDeadline || Date.now() + 3600000).toISOString() };
+      const poll = { poll_url: 'https://t.me/c/1123456789/17/42', closes_at: new Date(playoffDeadline || pollDeadline).toISOString() };
       const final = selected !== 'summer' ? undefined : finalClosed
         ? { closed: true, saved: savedFinal, actual: { winner: finalTeams[1], other: finalTeams[0] }, grade: { champion: false, finalists: 2 } }
         : { closed: false, candidates: finalTeams, closes_at: poll.closes_at, key: savedFinal ? 'revised' : 'preview', saved: savedFinal };
@@ -490,8 +497,12 @@ try {
     await link.waitFor();
     const url = await link.getAttribute('href');
     const before = await page.evaluate(() => window.Telegram.WebApp.openedPolls.length);
+    const checks = () => requests.filter((path) => path.split('?')[0].endsWith(endpoint)).length;
+    const initial = checks();
     await link.click();
+    await page.waitForFunction((n) => window.Telegram.WebApp.openedPolls.length > n, before);
     assert.deepEqual(await page.evaluate(() => window.Telegram.WebApp.openedPolls.slice(-1)), [url]);
+    assert.equal(checks(), initial + 1, 'one signed check before opening ' + endpoint);
     // Advance only the click handler's clock, as if the webview had paused timers.
     const reloaded = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith(endpoint));
     const prevented = await link.evaluate((node) => {
@@ -505,11 +516,66 @@ try {
     assert.equal(await page.evaluate(() => window.Telegram.WebApp.openedPolls.length), before + 1);
     await link.waitFor();
   };
-  await checkDeadline(page.locator('#openPollList a').first(), '/active');
+  const openLink = page.locator('#openPollList a').first();
+  const opens = () => page.evaluate(() => window.Telegram.WebApp.openedPolls.length);
+  const activeReads = () => requests.filter((path) => path.endsWith('/active')).length;
+  const beforeChanges = await opens();
+  const beforeChecks = activeReads();
+  activeDeadline += 60000;
+  await openLink.click();
+  await page.locator('#appStatus').getByText('This poll changed.', { exact: false }).waitFor();
+  const newTime = await page.locator('#openPollList time').first().getAttribute('datetime');
+  assert.equal(Date.parse(newTime), activeDeadline);
+  assert.equal(await opens(), beforeChanges);
+  assert.equal(activeReads(), beforeChecks + 1);
+  for (const status of [503, 403]) {
+    const reads = activeReads();
+    activeRefusal = status;
+    await openLink.click();
+    const retry = page.locator('#activeList').getByRole('button', { name: 'Try again' });
+    await retry.waitFor();
+    assert.equal(activeReads(), reads + 1);
+    assert.equal(await page.locator('#openPollList a, #activeList a').count(), 0);
+    assert.equal(await opens(), beforeChanges);
+    activeRefusal = undefined;
+    await retry.click();
+    await openLink.waitFor();
+  }
+  let unblock;
+  holdActive = new Promise((resolve) => { unblock = resolve; });
+  const held = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/active'));
+  await openLink.evaluate((node) => { node.click(); node.click(); });
+  await held;
+  assert.equal(await openLink.getAttribute('aria-busy'), 'true');
+  assert.equal(await opens(), beforeChanges);
+  const readsWhileBusy = activeReads();
+  unblock();
+  holdActive = null;
+  await page.waitForFunction((n) => window.Telegram.WebApp.openedPolls.length > n, beforeChanges);
+  assert.equal(await opens(), beforeChanges + 1);
+  assert.equal(activeReads(), readsWhileBusy);
+  // A response from a hidden webview must not navigate after resume.
+  holdActive = new Promise((resolve) => { unblock = resolve; });
+  const pendingLink = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/active'));
+  await openLink.click();
+  await pendingLink;
+  await page.evaluate(() => window.Telegram.WebApp.deactivated());
+  unblock();
+  holdActive = null;
+  await page.evaluate(() => window.Telegram.WebApp.activated());
+  await page.locator('#app[data-state="ready"]').waitFor();
+  await openLink.waitFor();
+  assert.equal(await opens(), beforeChanges + 1);
+  await checkDeadline(openLink, '/active');
   await checkDeadline(page.locator('#activeList a[href$="/42"]'), '/active');
+  const beforeStart = await opens();
+  showOpenPolls = false;
+  await openLink.click();
+  await openLink.waitFor({ state: 'detached' });
+  assert.equal(await opens(), beforeStart);
+  assert.equal(await page.locator('#activeList a[href$="/42"]').count(), 0);
   await page.locator('#activeList a[href$="/40"]').click();
   assert.equal(await page.evaluate(() => window.Telegram.WebApp.openedPolls.at(-1)), 'https://t.me/c/1123456789/40');
-  showOpenPolls = false;
   const alphaCrest = page.locator('#activeList [data-crest-name="Alpha"] img');
   await alphaCrest.waitFor();
   assert.equal(await alphaCrest.getAttribute('src'), '/app/brand.svg');
@@ -631,6 +697,19 @@ try {
   const scheduleLinks = page.locator('#scheduleList a');
   assert.equal(await scheduleLinks.count(), 1);
   await checkDeadline(scheduleLinks, '/schedule');
+  assert.equal(await page.locator('#scheduleList').getByText('Late', { exact: true }).count(), 0);
+  const beforeExpiry = await opens();
+  scheduleDeadline = Date.now() + 1500;
+  const replacement = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/schedule'));
+  await scheduleLinks.click();
+  await replacement;
+  const expired = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/schedule'));
+  await expired;
+  await page.locator('#scheduleList').getByText('Showing the next 100 matches.', { exact: false }).waitFor();
+  assert.equal(await page.locator('#scheduleList .schedule-row').count(), 0, 'expired starts disappear together');
+  assert.equal(await scheduleLinks.count(), 0);
+  assert.equal(await opens(), beforeExpiry);
+  scheduleDeadline = pollDeadline;
   await page.locator('#chatRailRow').getByText('Personal subscriptions').waitFor();
   const personalExport = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/schedule/ics'));
   await page.locator('#exportSchedule').click();

@@ -30,7 +30,9 @@ run unattended for months.
 - **The Mini App** opens from a private chat. Matches shows unanswered polls, saved picks and
   the schedule. Results includes your history, comparisons and competitions. Insights covers
   form, games and teams. Menu leads to tools and help. Open Profile from the header.
-  Telegram launch data and group access are checked by the server.
+  The server checks Telegram launch data and group access. Before opening a live poll,
+  the app checks access and the deadline again. If the match moved or started early,
+  the app refreshes the list.
   See [Mini App access](docs/miniapp/SECURITY.md).
 - **Notifications have individual switches** — chat membership alerts default to on; other notices are opt-in — nudges, recaps, digests and other alerts stay silent until
   asked for. Direct replies to something you just did (a poll result, an unsubscribe confirmation) are not
