@@ -199,7 +199,7 @@ var callbackRoutes = []callbackRoute{
 	{match: exact("menu:upcoming"), handle: simple((*UpdateHandler).upcoming)},
 	{match: prefixed("menu:upcoming:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		game := parseGameToken(strings.TrimPrefix(data, "menu:upcoming:"))
-		if game == "" {
+		if game == "" || !settings.GameEnabled(game) {
 			return false, h.upcoming(ctx, target, settings)
 		}
 		return false, h.upcomingMatches(ctx, target, settings, game)

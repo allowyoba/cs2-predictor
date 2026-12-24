@@ -2,7 +2,6 @@ package telegram
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 
@@ -14,12 +13,6 @@ import (
 
 const pollSchedulePrefix = "schedule:poll:"
 
-func editPollButtons(ctx context.Context, client *Client, chatID, messageID int64, buttons [][]InlineButton) (json.RawMessage, error) {
-	return client.Call(ctx, "editMessageReplyMarkup", map[string]any{
-		"chat_id": chatID, "message_id": messageID, "reply_markup": InlineKeyboard{InlineKeyboard: buttons},
-	})
-}
-
 func (p *PollMessagePublisher) publishSchedule(ctx context.Context, target common.PollMessageNotification, state common.PollMessage) error {
 	if target.ChatID >= 0 || state.ChatID.Value != target.ChatID || state.PollID.Value.String() != target.PollID || state.ReplyID <= 0 || state.TelegramPollID == "" {
 		return &common.DiscardedError{Reason: "poll destination changed"}
@@ -29,7 +22,7 @@ func (p *PollMessagePublisher) publishSchedule(ctx context.Context, target commo
 		label := pollScheduleText(p.Texts, state, false)
 		rows = append(rows, []InlineButton{button(label, pollSchedulePrefix+state.PollID.Value.String())})
 	}
-	_, err := editPollButtons(ctx, p.Client, state.ChatID.Value, state.ReplyID, rows)
+	_, err := editMessageButtons(ctx, p.Client, state.ChatID.Value, state.ReplyID, rows)
 	var api *APIError
 	if err != nil && (!errors.As(err, &api) || !api.IsNotModified()) {
 		return pollCheckError(err)

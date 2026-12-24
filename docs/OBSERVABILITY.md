@@ -186,6 +186,17 @@ snapshot. The menu hides a snapshot older than one hour.
   bot link counts when Telegram delivers the start command. The explicit
   **My day** button in a reminder uses `surface="private",section="reminder"`.
 
+### Menu cleanup
+
+`menu_oldest_age_seconds` measures time since creation across tracked private and group
+menus. Opening another section does not reset that clock. The worker checks up to 100
+menus every 10 minutes after they reach 47 hours. The warning starts above 47 hours
+30 minutes and must persist for five minutes. Check the worker and retry timestamps
+if the age keeps rising. Telegram [limits deletion](https://core.telegram.org/bots/api#deletemessage)
+to messages under 48 hours old. After that, a rejected text edit on a card can
+fall back to [removing the keyboard](https://core.telegram.org/bots/api#editmessagereplymarkup).
+A rate limit or transport failure leaves the tracked menu for a later attempt.
+
 ### Telegram membership checks
 
 `getChatMember` and `getChatAdministrators` use the bot's global request limit.

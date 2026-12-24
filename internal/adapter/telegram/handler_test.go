@@ -348,6 +348,14 @@ func (fakeCatalog) FindUnstartedMatches(context.Context, common.EventID) ([]comp
 	return nil, nil
 }
 
+func (fakeCatalog) HasChatSubscriptions(context.Context, common.ChatID) (bool, error) {
+	return false, nil
+}
+
+func (fakeCatalog) FindChatMatches(context.Context, common.ChatID, competition.GameCode, time.Time, int) ([]competition.Match, error) {
+	return nil, nil
+}
+
 // FindPlayableMatchesForEvents widens the same fixture by one status; these
 // tests only ever seed unstarted matches, so it answers the same way.
 func (c fakeCatalog) FindPlayableMatchesForEvents(ctx context.Context, ids []common.EventID) ([]competition.Match, error) {

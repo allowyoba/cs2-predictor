@@ -158,6 +158,74 @@ func TestUpcoming_SingleGameChatSkipsThePicker(t *testing.T) {
 	}
 }
 
+func TestUpcomingDisabledGameReturnsToCurrentSchedule(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	upcomingGamesFixture(h, time.Date(2026, 9, 8, 10, 0, 0, 0, time.UTC))
+	settings := statsSettings(competition.GameCS2)
+	tapUpcoming(t, h, settings, "menu:upcoming:d")
+	buttons, _ := findKeyboardButtons(*calls)
+	body := lastText(*calls)
+	if strings.Contains(body, "Dota Team") || !strings.Contains(body, "CS Team") || !slices.Equal(buttons, []string{"menu:main"}) {
+		t.Error("a stale game button did not return to the single enabled schedule")
+	}
+}
+
+func TestUpcomingEmptyScheduleRespectsGrants(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		grant          chat.Permission
+		noGames, group bool
+		want           string
+	}{
+		{name: "member"},
+		{name: "admin in shared menu", grant: chat.PermissionManageMatches, group: true},
+		{name: "matches", grant: chat.PermissionManageMatches, want: "menu:targets"},
+		{name: "events", grant: chat.PermissionManageEvents, want: "events:add"},
+		{name: "no games", grant: chat.PermissionManageEvents, noGames: true},
+		{name: "first setup", grant: chat.PermissionManageGroupSettings, noGames: true, want: "settings:games"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, locale := range []common.LocaleCode{common.LocaleEN, common.LocaleRU} {
+				server, calls := newRecordingServer(t)
+				defer server.Close()
+				h, chats := newTestHandler(t, server)
+				h.Targets = &fakeTargets{}
+				s := statsSettings(competition.GameCS2)
+				s.Locale = locale
+				if tc.noGames {
+					s.EnabledGames = nil
+				}
+				user := common.UserID{Value: 42}
+				target := common.ChatID(user)
+				if tc.group {
+					target = s.ChatID
+				}
+				if tc.grant != "" {
+					if err := chats.SetModeratorPermissions(t.Context(), s.ChatID, user, []chat.Permission{tc.grant}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := h.upcoming(t.Context(), sendTarget(target, nil), s); err != nil {
+					t.Fatal(err)
+				}
+				buttons, _ := findKeyboardButtons(*calls)
+				want := []string{"menu:main"}
+				if tc.want != "" {
+					want = append([]string{tc.want}, want...)
+				}
+				if !slices.Equal(buttons, want) {
+					t.Errorf("setup options: got %v, want %v", buttons, want)
+				}
+				if tc.want == "" && !tc.noGames && !strings.Contains(lastText(*calls), h.Texts.Get("upcoming.no_subscriptions_group", locale)) {
+					t.Error("missing guidance for members")
+				}
+			}
+		})
+	}
+}
+
 // A stale button from an old message must degrade to the picker rather than
 // be refused.
 func TestUpcoming_UnknownGameTokenOpensThePicker(t *testing.T) {
