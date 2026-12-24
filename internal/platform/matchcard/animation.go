@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/draw"
 	"image/gif"
 	"math"
 
@@ -15,7 +14,11 @@ import (
 )
 
 func encodeAnimation(ctx context.Context, first *image.RGBA, mask *image.Alpha) (Media, error) {
-	quantized := median.Quantizer(240).Palette(paletteSample(first, mask))
+	if err := ctx.Err(); err != nil {
+		return Media{}, err
+	}
+	sample, highlights := paletteSample(first, mask)
+	quantized := median.Quantizer(240).Palette(sample)
 	colors := quantized.ColorPalette()
 	indexes := make(map[color.RGBA]uint8)
 	for _, ink := range []color.RGBA{background, foreground, muted, green, gold} {
@@ -47,7 +50,7 @@ func encodeAnimation(ctx context.Context, first *image.RGBA, mask *image.Alpha) 
 		rect := current.Rect
 		if i > 0 {
 			progress := float64(i) / (frames - 1)
-			changed, err := palette.shine(current, first, mask, progress)
+			changed, err := palette.shine(current, first, highlights, progress)
 			if err != nil {
 				return Media{}, err
 			}
@@ -86,29 +89,21 @@ func (p gifPalette) index(c color.RGBA) (uint8, error) {
 }
 
 // Always start from the original ink, so the highlight never accumulates.
-func (p gifPalette) shine(current *image.Paletted, base *image.RGBA, mask *image.Alpha, progress float64) (image.Rectangle, error) {
+func (p gifPalette) shine(current *image.Paletted, base *image.RGBA, highlights []image.Point, progress float64) (image.Rectangle, error) {
 	var changed image.Rectangle
 	phase := -0.3 + 1.8*progress
 	width, height := current.Rect.Dx(), current.Rect.Dy()
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			if mask.AlphaAt(x, y).A == 0 {
-				continue
-			}
-			distance := float64(x)/float64(width) + float64(y)/float64(height)*.2 - phase
-			mix := .25 * math.Exp(-(distance/.065)*(distance/.065))
-			c := base.RGBAAt(x, y)
-			c.R += uint8(float64(255-c.R) * mix)
-			c.G += uint8(float64(255-c.G) * mix)
-			c.B += uint8(float64(255-c.B) * mix)
-			index, err := p.index(c)
-			if err != nil {
-				return image.Rectangle{}, err
-			}
-			if current.ColorIndexAt(x, y) != index {
-				current.SetColorIndex(x, y, index)
-				changed = changed.Union(image.Rect(x, y, x+1, y+1))
-			}
+	for _, point := range highlights {
+		x, y := point.X, point.Y
+		distance := float64(x)/float64(width) + float64(y)/float64(height)*.2 - phase
+		mix := .25 * math.Exp(-(distance/.065)*(distance/.065))
+		index, err := p.index(lighten(base.RGBAAt(x, y), mix))
+		if err != nil {
+			return image.Rectangle{}, err
+		}
+		if current.ColorIndexAt(x, y) != index {
+			current.SetColorIndex(x, y, index)
+			changed = changed.Union(image.Rect(x, y, x+1, y+1))
 		}
 	}
 	if changed.Empty() {
@@ -127,26 +122,51 @@ func copyFrame(current *image.Paletted, rect image.Rectangle) *image.Paletted {
 	return frame
 }
 
-func paletteSample(base *image.RGBA, mask *image.Alpha) *image.RGBA {
-	bounds := base.Bounds()
+func lighten(c color.RGBA, mix float64) color.RGBA {
+	c.R += uint8(float64(255-c.R) * mix)
+	c.G += uint8(float64(255-c.G) * mix)
+	c.B += uint8(float64(255-c.B) * mix)
+	return c
+}
+
+// The background has an exact palette slot. Keep one sample of it and
+// preserve the relative weights of the other colors across the six shades.
+func paletteSample(base *image.RGBA, mask *image.Alpha) (*image.RGBA, []image.Point) {
 	const levels = 6
-	sample := image.NewRGBA(image.Rect(0, 0, bounds.Dx()*levels, bounds.Dy()))
-	for level := 0; level < levels; level++ {
-		offset := level * bounds.Dx()
-		draw.Draw(sample, bounds.Add(image.Pt(offset, 0)), base, image.Point{}, draw.Src)
-		strength := float64(level) * .05
-		for y := 0; y < bounds.Dy(); y++ {
-			for x := 0; x < bounds.Dx(); x++ {
-				if mask.AlphaAt(x, y).A == 0 {
-					continue
+	bounds := base.Bounds()
+	pixels, lit := 0, 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if mask.AlphaAt(x, y).A != 0 {
+				lit++
+			} else if base.RGBAAt(x, y) == background {
+				continue
+			}
+			pixels++
+		}
+	}
+	sample := image.NewRGBA(image.Rect(0, 0, 1+pixels*levels, 1))
+	sample.SetRGBA(0, 0, background)
+	highlights := make([]image.Point, 0, lit)
+	i := 1
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			c := base.RGBAAt(x, y)
+			animated := mask.AlphaAt(x, y).A != 0
+			if animated {
+				highlights = append(highlights, image.Pt(x, y))
+			} else if c == background {
+				continue
+			}
+			for level := range levels {
+				shade := c
+				if animated {
+					shade = lighten(c, float64(level)*.05)
 				}
-				c := base.RGBAAt(x, y)
-				c.R += uint8(float64(255-c.R) * strength)
-				c.G += uint8(float64(255-c.G) * strength)
-				c.B += uint8(float64(255-c.B) * strength)
-				sample.SetRGBA(x+offset, y, c)
+				sample.SetRGBA(i, 0, shade)
+				i++
 			}
 		}
 	}
-	return sample
+	return sample, highlights
 }

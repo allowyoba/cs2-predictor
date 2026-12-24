@@ -53,6 +53,17 @@ func (f *fakePendingApprovals) Create(_ context.Context, p chat.PendingApproval)
 	f.items[p.ID.String()] = p
 	return nil
 }
+func (f *fakePendingApprovals) OpenFor(_ context.Context, proposal chat.PendingApproval) (*chat.PendingApproval, error) {
+	for _, p := range f.items {
+		if p.ChatID != proposal.ChatID || p.Kind != proposal.Kind || p.Subject != proposal.Subject || p.Expired(proposal.CreatedAt) {
+			continue
+		}
+		if p.EventID == nil && proposal.EventID == nil || p.EventID != nil && proposal.EventID != nil && *p.EventID == *proposal.EventID {
+			return &p, nil
+		}
+	}
+	return nil, nil
+}
 func (f *fakePendingApprovals) Find(_ context.Context, id common.RequestID) (*chat.PendingApproval, error) {
 	p, ok := f.items[id.String()]
 	if !ok {
@@ -60,9 +71,13 @@ func (f *fakePendingApprovals) Find(_ context.Context, id common.RequestID) (*ch
 	}
 	return &p, nil
 }
-func (f *fakePendingApprovals) Resolve(_ context.Context, id common.RequestID) error {
+func (f *fakePendingApprovals) Resolve(_ context.Context, id common.RequestID, now time.Time) (bool, error) {
+	p, ok := f.items[id.String()]
+	if !ok || p.Expired(now) {
+		return false, nil
+	}
 	delete(f.items, id.String())
-	return nil
+	return true, nil
 }
 
 // newSelectiveServer behaves like newRecordingServer but returns a
@@ -111,6 +126,7 @@ func (f *fakeOutbox) Defer(context.Context, uuid.UUID, time.Time, time.Time) err
 func setupUnsubscribeTest(t *testing.T, admins []common.UserID, unreachable map[int64]bool, eventID common.EventID, chatID common.ChatID) (*UpdateHandler, *fakeChats, *fakePendingApprovals, *[]map[string]any) {
 	t.Helper()
 	server, calls := newSelectiveServer(t, unreachable)
+	t.Cleanup(server.Close)
 	handler, chats := newTestHandler(t, server)
 	handler.Authorization = chat.NewAuthorizationService(chats, &fakeAdminMembership{admins: admins})
 	handler.Catalog = &dataCatalog{events: map[common.EventID]competition.Event{eventID: {ID: eventID, Name: "Major", Game: competition.GameCS2}}}
@@ -393,6 +409,23 @@ func TestRejectUnsubscribe_OtherManagerRejects_NotifiesRequesterWithoutUnsubscri
 	}
 }
 
+func testConfirmationPublisher(t *testing.T, server *httptest.Server, chats chat.Repository, texts *Texts) (*UnsubscribeConfirmationPublisher, common.RequestID) {
+	t.Helper()
+	ctx := context.Background()
+	id, group, event := common.NewRequestID(), common.ChatID{Value: -1}, common.NewEventID()
+	if _, err := chats.Save(ctx, chat.Settings{ChatID: group, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	pending := newFakePendingApprovals()
+	if err := pending.Create(ctx, chat.PendingApproval{ID: id, Kind: chat.ApprovalUnsubscribe, ChatID: group, RequestedBy: common.UserID{Value: 1}, EventID: &event, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	return &UnsubscribeConfirmationPublisher{Client: NewClient(Config{BaseURL: server.URL, Token: "test-token"}, server.Client()),
+		Chats: chats, Texts: texts, Clock: common.SystemUTCClock(), Approvals: pending,
+		Subscriptions: &dataSubs{subs: []subscription.EventSubscription{{ChatID: group, EventID: event, Active: true}}},
+		Authorization: chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})}, id
+}
+
 func TestUnsubscribeConfirmationPublisher_SendsConfirmAndRejectButtons(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
@@ -401,14 +434,13 @@ func TestUnsubscribeConfirmationPublisher_SendsConfirmAndRejectButtons(t *testin
 		t.Fatal(err)
 	}
 	chats := newFakeChats()
-	pub := NewUnsubscribeConfirmationPublisher(NewClient(Config{BaseURL: server.URL, Token: "test-token"}, server.Client()), chats, texts, nil)
+	pub, requestID := testConfirmationPublisher(t, server, chats, texts)
 
-	requestID := common.NewRequestID()
 	payload, _ := json.Marshal(common.UnsubscribeConfirmationNotification{
 		UserID: 2, RequestID: requestID.String(), ChatTitle: "Test Chat",
 		EventName: "Major", Requester: "Admin", Locale: string(common.LocaleRU),
 	})
-	if err := pub.Publish(context.Background(), common.OutboxMessage{Payload: string(payload)}); err != nil {
+	if err := pub.Publish(context.Background(), common.OutboxMessage{AggregateID: "-1", Payload: string(payload)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -440,13 +472,13 @@ func TestUnsubscribeConfirmationPublisher_MarksUnreachableInsteadOfFailing(t *te
 	}
 	chats := dmAvailabilityChats{newFakeChats()}
 	_ = chats.SetDMReachable(context.Background(), common.UserID{Value: 2}, true)
-	pub := NewUnsubscribeConfirmationPublisher(NewClient(Config{BaseURL: server.URL, Token: "test-token"}, server.Client()), chats, texts, nil)
+	pub, requestID := testConfirmationPublisher(t, server, chats, texts)
 
 	payload, _ := json.Marshal(common.UnsubscribeConfirmationNotification{
-		UserID: 2, RequestID: common.NewRequestID().String(), ChatTitle: "Test Chat", EventName: "Major",
+		UserID: 2, RequestID: requestID.String(), ChatTitle: "Test Chat", EventName: "Major",
 	})
 	for range 2 {
-		err := pub.Publish(context.Background(), common.OutboxMessage{Payload: string(payload)})
+		err := pub.Publish(context.Background(), common.OutboxMessage{AggregateID: "-1", Payload: string(payload)})
 		var discarded *common.DiscardedError
 		if !errors.As(err, &discarded) {
 			t.Fatalf("want discarded delivery, got %v", err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -96,7 +97,7 @@ var callbackRoutes = []callbackRoute{
 		return false, h.settingsView(ctx, target, settings, cb.Message.Chat.Type == "private")
 	}},
 
-	{match: exact("settings:odds"), guard: guardManager, handle: simple((*UpdateHandler).oddsSettings)},
+	{match: exact("settings:odds"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).oddsSettings)},
 	{match: exact("settings:odds:toggle"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
 		return h.toggleOdds(ctx, cb, target, settings)
 	}},
@@ -128,41 +129,41 @@ var callbackRoutes = []callbackRoute{
 	{match: exact("menu:main"), handle: routeMenuMain},
 	{match: exact("menu:stats"), handle: simple((*UpdateHandler).statsMenu)},
 	{match: exact("menu:events"), handle: simple((*UpdateHandler).eventMenu)},
-	{match: exact("menu:targets"), guard: guardManager, handle: simple((*UpdateHandler).targetsMenu)},
-	{match: exact("targets:search"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: exact("menu:targets"), guard: guardPermission(chat.PermissionManageMatches), handle: simple((*UpdateHandler).targetsMenu)},
+	{match: exact("targets:search"), guard: guardPermission(chat.PermissionManageMatches), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.requestTargetSearch(ctx, cb, settings)
 	}},
-	{match: exact("targets:mine"), guard: guardManager, handle: simple((*UpdateHandler).targetsMine)},
-	{match: prefixed("targets:sub:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: exact("targets:mine"), guard: guardPermission(chat.PermissionManageMatches), handle: simple((*UpdateHandler).targetsMine)},
+	{match: prefixed("targets:sub:"), guard: guardPermission(chat.PermissionManageMatches), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.subscribeTarget(ctx, cb, target, settings, strings.TrimPrefix(data, "targets:sub:"))
 	}},
-	{match: prefixed("targets:unsub:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("targets:unsub:"), guard: guardPermission(chat.PermissionManageMatches), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.unsubscribeTarget(ctx, cb, target, settings, strings.TrimPrefix(data, "targets:unsub:"))
 	}},
-	{match: prefixed("targets:browse:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("targets:browse:"), guard: guardPermission(chat.PermissionManageMatches), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.browseTargets(ctx, target, settings, browseTeams, parseBrowsePage(data, "targets:browse:"))
 	}},
-	{match: prefixed("targets:pbrowse:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("targets:pbrowse:"), guard: guardPermission(chat.PermissionManageMatches), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.browseTargets(ctx, target, settings, browsePlayers, parseBrowsePage(data, "targets:pbrowse:"))
 	}},
-	{match: exact("targets:psearch"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: exact("targets:psearch"), guard: guardPermission(chat.PermissionManageMatches), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.requestPlayerSearch(ctx, cb, settings)
 	}},
 	// Before targets:sub:/targets:unsub: would be reached by a prefix test,
 	// these two have their own prefixes — "psub"/"punsub" share no prefix
 	// with them, so the order here is documentation rather than load-bearing.
-	{match: prefixed("targets:psub:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("targets:psub:"), guard: guardPermission(chat.PermissionManageMatches), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.subscribePlayer(ctx, cb, target, settings, strings.TrimPrefix(data, "targets:psub:"))
 	}},
-	{match: prefixed("targets:punsub:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("targets:punsub:"), guard: guardPermission(chat.PermissionManageMatches), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.unsubscribePlayer(ctx, cb, target, settings, strings.TrimPrefix(data, "targets:punsub:"))
 	}},
-	{match: exact("events:add"), guard: guardManager, handle: simple((*UpdateHandler).eventAddMenu)},
-	{match: prefixed("events:add:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: exact("events:add"), guard: guardPermission(chat.PermissionManageEvents), handle: simple((*UpdateHandler).eventAddMenu)},
+	{match: prefixed("events:add:"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		_, game := splitGame(data)
 		return false, h.eventAddGameMenu(ctx, target, settings, game)
 	}},
-	{match: prefixed("events:search"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("events:search"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		_, game := splitGame(data)
 		scoped, err := eventGameSettings(settings, game)
 		if err != nil {
@@ -170,32 +171,28 @@ var callbackRoutes = []callbackRoute{
 		}
 		return false, h.requestEventSearch(ctx, cb, scoped)
 	}},
-	{match: prefixed("events:browse:"), guard: guardManager, handle: routeEventsBrowse},
-	{match: exact("events:cleanup"), guard: guardManager, handle: simple((*UpdateHandler).cleanupMenu)},
-	{match: exact("events:cleanup:go"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("events:browse:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeEventsBrowse},
+	{match: func(data string) bool {
+		return data == "events:cleanup" || strings.HasPrefix(data, "events:cleanup:page:")
+	}, guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.cleanupMenu(ctx, target, settings, parseBrowsePage(data, "events:cleanup:page:"))
+	}},
+	{match: exact("events:cleanup:go"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.cleanupFinished(ctx, cb, target, settings)
 	}},
-	{match: exact("events:mine"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.subscribedEvents(ctx, target, settings, cb.Message.Chat.Type == "private")
+	{match: func(data string) bool { return data == "events:mine" || strings.HasPrefix(data, "events:mine:") }, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.subscribedEventsPage(ctx, target, settings, cb.Message.Chat.Type == "private", parseBrowsePage(data, "events:mine:"))
 	}},
 	{match: prefixed("events:view:"), handle: routeEventsView},
-	{match: prefixed("major:set:"), guard: guardManager, handle: routeMajorFinalSetting},
-	{match: prefixed("major:full:"), guard: guardManager, handle: routeMajorFinalFormat},
-	{match: prefixed("major:diag:"), guard: guardManager, handle: routeMajorFinalDiagnostics},
+	{match: prefixed("major:set:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeMajorFinalSetting},
+	{match: prefixed("major:full:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeMajorFinalFormat},
+	{match: prefixed("major:diag:"), guard: guardPermission(chat.PermissionViewStats), handle: routeMajorFinalDiagnostics},
 	{match: prefixed("major:board:"), handle: routeMajorFinalBoard},
-	// guardManager mirrors the requireManager check routeMenuMain already
-	// runs before it will render this same screen's "⚙️ Settings" button
-	// for the DM panel — but that check only fired one hop up, in the
-	// parent route. A callback naming "menu:settings" directly (a forged/
-	// replayed callback_data reaching this route without going through
-	// menu:main first — Telegram doesn't cryptographically bind
-	// callback_data to the button tapped) skipped it entirely.
-	// Every one of this screen's own child actions already requires at
-	// least this bar (or the stricter guardPermission), so gating the
-	// parent screen the same way costs no legitimate moderator anything.
+	// Every active manager can see the access section. Each write checks its own permission.
 	{match: exact("menu:settings"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.settingsView(ctx, target, settings, cb.Message.Chat.Type == "private")
 	}},
+	{match: prefixed(pollSchedulePrefix), guard: guardGroupMember, handle: routePollSchedule},
 	{match: exact("schedule:refresh"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, _ replyTarget, settings chat.Settings, _ string) (bool, error) {
 		return h.refreshSchedule(ctx, cb, settings)
 	}},
@@ -272,7 +269,7 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("fy:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.routeFollowYear(ctx, cb, target, settings, data)
 	}},
-	{match: prefixed("tmode:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("tmode:"), guard: guardPermission(chat.PermissionManageMatches), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.toggleFollowMode(ctx, cb, target, settings, data)
 	}},
 
@@ -384,31 +381,29 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("settings:pollmedia:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.setPollMedia(ctx, target, settings.ChatID, settings.Locale, strings.TrimPrefix(data, "settings:pollmedia:"))
 	}},
-	{match: prefixed("settings:notifycat:"), guard: guardManager, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("settings:notifycat:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.chatPreferenceCategoryMenu(ctx, target, settings.ChatID, settings.Locale, strings.TrimPrefix(data, "settings:notifycat:"))
 	}},
 	{match: prefixed("settings:notify:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsNotifyToggle},
 	{match: exact("settings:stream_language"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsStreamLanguage},
 	{match: exact("settings:games"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).gamesView)},
-	{match: prefixed("settings:games:toggle:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsGamesToggle},
-	{match: prefixed("subscribe:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("settings:games:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsGamesToggle},
+	{match: prefixed("subscribe:"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.subscribe(ctx, cb, target, settings, strings.TrimPrefix(data, "subscribe:"))
 	}},
-	{match: prefixed(crossSellDismissPrefix), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed(crossSellDismissPrefix), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.dismissCrossSell(ctx, target, settings, trimCrossSellDismiss(data))
 	}},
-	{match: prefixed("unsubscribe:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("unsubscribe:"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.unsubscribe(ctx, cb, target, settings, strings.TrimPrefix(data, "unsubscribe:"))
 	}},
 	{match: prefixed("unsubok:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		// Deliberately ignores the settings routed here — see
-		// confirmUnsubscribe's doc comment.
 		return h.confirmUnsubscribe(ctx, cb, strings.TrimPrefix(data, "unsubok:"))
 	}},
 	{match: prefixed("unsubreject:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.rejectUnsubscribe(ctx, cb, strings.TrimPrefix(data, "unsubreject:"))
 	}},
-	{match: prefixed("event-topic:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("event-topic:"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.setEventTopic(ctx, cb, settings, strings.TrimPrefix(data, "event-topic:"))
 	}},
 }
@@ -443,11 +438,19 @@ func routeEventsBrowse(h *UpdateHandler, ctx context.Context, cb *CallbackQuery,
 }
 
 func routeEventsView(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	id, err := uuid.Parse(strings.TrimPrefix(data, "events:view:"))
+	raw, suffix, hasPage := strings.Cut(strings.TrimPrefix(data, "events:view:"), ":")
+	id, err := uuid.Parse(raw)
 	if err != nil {
 		return false, newValidationError("invalid event id")
 	}
-	return false, h.eventDetails(ctx, target, settings, common.EventID{Value: id}, cb.Message.Chat.Type == "private")
+	var page uint64
+	if hasPage {
+		page, err = strconv.ParseUint(suffix, 36, 31)
+		if err != nil {
+			return false, newValidationError("invalid subscription page")
+		}
+	}
+	return false, h.eventDetailsPage(ctx, target, settings, common.EventID{Value: id}, cb.Message.Chat.Type == "private", int(page))
 }
 
 // routeStatsPage dispatches "stats:p:<kind>:..." to the parser for that one
@@ -1008,30 +1011,34 @@ func routeSettingsStreamLanguage(h *UpdateHandler, ctx context.Context, cb *Call
 	return true, h.settingsView(ctx, target, settings, cb.Message.Chat.Type == "private")
 }
 
-// routeSettingsGamesToggle switches a game on immediately, and routes a
-// switch-off through the two-manager approval instead — see games_flow.go
-// for why the two directions are deliberately not symmetric.
 func routeSettingsGamesToggle(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	code := competition.GameCode(strings.TrimPrefix(data, "settings:games:toggle:"))
-	var supported bool
-	for _, g := range competition.Games {
-		if g == code {
-			supported = true
-			break
+	action, raw, _ := strings.Cut(strings.TrimPrefix(data, "settings:games:"), ":")
+	code := competition.GameCode(raw)
+	if !slices.Contains(competition.Games, code) {
+		return false, newValidationError("unknown game")
+	}
+	// Old keyboards have a toggle. New ones carry the intended state to avoid reversing a stale choice.
+	if action == "toggle" {
+		action = ternary(settings.GameEnabled(code), "off", "on")
+	}
+	switch action {
+	case "review", "off":
+		if !settings.GameEnabled(code) {
+			return false, h.gamesView(ctx, target, settings)
 		}
-	}
-	if !supported {
-		return false, newValidationError("unknown game code %q", code)
-	}
-
-	if settings.GameEnabled(code) {
+		if action == "review" {
+			return false, h.reviewGameDisable(ctx, target, settings, code)
+		}
 		return h.requestGameDisable(ctx, cb, target, settings, code)
+	case "on":
+		updated, err := h.enableGame(ctx, settings, code, &cb.From)
+		if err != nil {
+			return false, err
+		}
+		return false, h.gamesView(ctx, target, updated)
+	default:
+		return false, newValidationError("invalid game action")
 	}
-	settings, err := h.setGameEnabled(ctx, settings, code, true, &cb.From)
-	if err != nil {
-		return false, err
-	}
-	return true, h.gamesView(ctx, target, settings)
 }
 
 func routeSettingsDeferMatches(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {

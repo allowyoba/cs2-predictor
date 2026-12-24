@@ -68,6 +68,10 @@ func (h *UpdateHandler) moderatorsView(ctx context.Context, target replyTarget, 
 	if err != nil {
 		return err
 	}
+	controls, err := h.visibleControls(ctx, target, settings.ChatID)
+	if err != nil {
+		return err
+	}
 	text := h.Texts.Get("moderators.title", settings.Locale)
 	var rows [][]InlineButton
 	if len(mods) == 0 {
@@ -84,11 +88,15 @@ func (h *UpdateHandler) moderatorsView(ctx context.Context, target replyTarget, 
 				handle = " @" + escapeHTML(mod.Username)
 			}
 			lines = append(lines, "• "+bold(escapeHTML(name))+handle)
-			rows = append(rows, []InlineButton{button("👤 "+truncate(name, 30), cbModeratorCard(mod.UserID))})
+			if controls.admin {
+				rows = append(rows, []InlineButton{button("👤 "+truncate(name, 30), cbModeratorCard(mod.UserID))})
+			}
 		}
 		text += "\n\n" + strings.Join(lines, "\n")
 	}
-	rows = append(rows, []InlineButton{button(h.Texts.Get("moderators.add", settings.Locale), "moderators:add")})
+	if controls.admin {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("moderators.add", settings.Locale), "moderators:add")})
+	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:access")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }

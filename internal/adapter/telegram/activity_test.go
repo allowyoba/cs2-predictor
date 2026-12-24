@@ -77,11 +77,17 @@ func TestReminderKeepsDirectLinkAndOpensPrivateDay(t *testing.T) {
 	metrics := app.NewMetrics(reg)
 	h.Metrics = metrics
 	dest := prediction.ReminderTarget{ChatID: id, ClosesAt: h.Clock.Now().Add(20 * time.Minute), Link: "https://t.me/c/883/17/42"}
-	store := &reminderTargets{next: []prediction.ReminderTarget{dest, dest}}
+	fresh := dest
+	fresh.FirstTeam, fresh.SecondTeam, fresh.ChatTitle = "First & Co", "Second", "Current <group>"
+	store := &reminderTargets{next: []prediction.ReminderTarget{dest, fresh}}
 	publisher := pollReminderPublisher{client: h.Client, chats: chats, texts: h.Texts, store: store, clock: h.Clock, lead: 30 * time.Minute, authorization: h.Authorization}
 	payload, _ := json.Marshal(common.PollReminderNotification{UserID: user.Value, FirstTeam: "Alpha", SecondTeam: "Beta"})
 	if err := publisher.Publish(t.Context(), common.OutboxMessage{AggregateID: common.NewPollID().Value.String(), OccurredAt: h.Clock.Now(), Payload: string(payload)}); err != nil {
 		t.Fatal(err)
+	}
+	text := recordedText((*calls)[0])
+	if strings.Contains(text, "Alpha") || !strings.Contains(text, "Current &lt;group&gt;") || !strings.Contains(text, "First &amp; Co") || !strings.Contains(text, "Second") {
+		t.Fatal("reminder used stale or unescaped labels")
 	}
 	data := "pstats:reminder:" + strconv.FormatInt(id.Value, 36)
 	body, _ := json.Marshal((*calls)[0]["reply_markup"])

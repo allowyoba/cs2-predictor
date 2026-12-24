@@ -21,10 +21,11 @@ const checkedMessage = `{"message_id":18,"message_thread_id":9,"chat":{"type":"s
 func TestSurveyCheckVerifiesReturnedMessage(t *testing.T) {
 	topic := int64(9)
 	target := surveyResult{ChatID: -883, MessageID: 18, Topic: &topic}
-	report := common.SurveyReport{CloseDate: 100, Question: "Choose"}
+	report := common.SurveyCheck{PollID: "abc", CloseDate: 100, Question: "Choose"}
 	read := func(data string) bool {
 		t.Helper()
-		result, ok := target.checkedSurvey(json.RawMessage(data), "abc", report)
+		result, issue := target.checkedSurvey(json.RawMessage(data), report)
+		ok := issue == ""
 		if ok && (!result.FromCheck || result.ChatID.Value != target.ChatID || result.MessageID != 18 || result.Multiple || len(result.Counts) != 2 || result.Counts[1] != 2) {
 			t.Fatal("unbound check")
 		}
@@ -67,11 +68,17 @@ func TestSurveyCheckVerifiesReturnedMessage(t *testing.T) {
 
 type checkCapture struct {
 	surveyCapture
-	report common.SurveyReport
+	report common.SurveyCheck
+	issues []common.SurveyCheckIssue
 }
 
-func (c *checkCapture) BeginSurveyCheck(context.Context, string, common.ChatID, int64, *int64) (common.SurveyReport, error) {
+func (c *checkCapture) BeginSurveyCheck(context.Context, string, common.ChatID, int64, *int64) (common.SurveyCheck, error) {
 	return c.report, nil
+}
+
+func (c *checkCapture) RecordSurveyCheckIssue(_ context.Context, _ common.SurveyCheck, issue common.SurveyCheckIssue) error {
+	c.issues = append(c.issues, issue)
+	return nil
 }
 
 func TestSurveyCheckReplayAndRateLimit(t *testing.T) {
@@ -110,7 +117,7 @@ func TestSurveyCheckReplayAndRateLimit(t *testing.T) {
 	if p.Publish(ctx, e) != nil || calls.Load() != 0 {
 		t.Fatal("completed poll was edited")
 	}
-	store.report = common.SurveyReport{CloseDate: 100, Question: "Choose"}
+	store.report = common.SurveyCheck{PollID: "abc", CloseDate: 100, Question: "Choose"}
 	var wait *common.DeferredError
 	if !errors.As(p.Publish(ctx, e), &wait) || !wait.HoldRecipient || len(store.results) != 0 {
 		t.Fatal("rate limit not deferred")
@@ -124,6 +131,9 @@ func TestSurveyCheckReplayAndRateLimit(t *testing.T) {
 	}
 	if err := p.Publish(ctx, e); err == nil || err.Error() != "telegram_500" {
 		t.Fatal("unexpected failure category")
+	}
+	if len(store.issues) != 1 || store.issues[0] != common.SurveyCheckUnavailable {
+		t.Fatal("only a permanent failure should be recorded")
 	}
 	if calls.Load() != 5 || len(store.results) != 1 {
 		t.Fatal("failure changed stored result")
@@ -169,5 +179,31 @@ func TestSurveyCheckLinksConfirmedSummary(t *testing.T) {
 	}
 	if !store.sent || store.summaryID != 57 || calls.Load() != 2 {
 		t.Fatal("incorrect receipt")
+	}
+}
+
+func TestSurveyCheckRejectionCategories(t *testing.T) {
+	topic := int64(9)
+	target := surveyResult{ChatID: -883, MessageID: 18, Topic: &topic}
+	check := common.SurveyCheck{PollID: "abc", CloseDate: 100, Question: "Choose"}
+	for _, tc := range []struct {
+		before, after string
+		want          common.SurveyCheckIssue
+	}{
+		{`"message_thread_id":9`, `"message_thread_id":10`, common.SurveyCheckMismatch},
+		{`"question":"Choose"`, `"question":"Other"`, common.SurveyCheckMismatch},
+		{`"is_closed":true`, `"is_closed":false`, common.SurveyCheckNotClosed},
+		{`"edit_date":150`, `"edit_date":99`, common.SurveyCheckNotClosed},
+		{`"total_voter_count":3`, `"total_voter_count":0`, common.SurveyCheckNoTally},
+		{`"total_voter_count":3,`, "", common.SurveyCheckNoTally},
+		{`"total_voter_count":3`, `"total_voter_count":-1`, common.SurveyCheckTotals},
+		{`"voter_count":1`, `"voter_count":null`, common.SurveyCheckTotals},
+		{`"voter_count":2`, `"voter_count":1`, common.SurveyCheckTotals},
+	} {
+		raw := strings.Replace(checkedMessage, tc.before, tc.after, 1)
+		result, issue := target.checkedSurvey(json.RawMessage(raw), check)
+		if issue != tc.want || !issue.Valid() || result.TotalVoters != nil || len(result.Counts) != 0 {
+			t.Errorf("wrong rejection for %s or leaked counts", tc.want)
+		}
 	}
 }

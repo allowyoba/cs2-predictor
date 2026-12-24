@@ -68,6 +68,7 @@ type AdminMetrics interface {
 // and poll answers.
 type UpdateHandler struct {
 	Schedules          common.TopicScheduleStore
+	PollMessages       common.PollMessageStore
 	ScheduleLock       common.ClusterLock
 	Cards              *CardManager
 	Widgets            *WidgetManager
@@ -82,7 +83,7 @@ type UpdateHandler struct {
 	Chats          chat.Repository
 	Authorization  *chat.AuthorizationService
 	Catalog        competition.Catalog
-	Subscriptions  subscription.Repository
+	Subscriptions  subscription.ManagementRepository
 	Odds           OddsStore
 	Scoring        scoring.Repository
 	DeliveryHealth interface {
@@ -227,11 +228,7 @@ func (h *UpdateHandler) requireManager(ctx context.Context, chatID common.ChatID
 	return nil
 }
 
-// requirePermission is requireManager's granular sibling: Telegram
-// owner/admin always pass; a moderator passes only with the specific
-// permission asked for. Used for the settings surfaces that map cleanly
-// onto one of the four granted permissions (manage_group_settings,
-// view_stats) — see chat.Permission's doc comment for the full mapping.
+// requirePermission records the chat only after checking the specific capability.
 func (h *UpdateHandler) requirePermission(ctx context.Context, chatID common.ChatID, userID common.UserID, permission chat.Permission) error {
 	if err := h.Authorization.RequirePermission(ctx, chatID, userID, permission); err != nil {
 		h.recordAdminAction("require_permission", "denied")
@@ -262,7 +259,7 @@ func (h *UpdateHandler) logAdminAction(ctx context.Context, chatID common.ChatID
 		CreatedAt: h.Clock.Now(),
 	}
 	if err := h.AdminActions.Record(ctx, action); err != nil {
-		loggerFrom(ctx, h.Log).Warn("admin action log failed", "chatId", chatID.Value, "kind", kind, "error", err)
+		loggerFrom(ctx, h.Log).Warn("admin action log failed", "kind", kind)
 	}
 }
 
@@ -306,7 +303,7 @@ func (h *UpdateHandler) markDMReachable(ctx context.Context, userID common.UserI
 		return
 	}
 	if err := h.Chats.SetDMReachable(ctx, userID, true); err != nil {
-		loggerFrom(ctx, h.Log).Warn("dm reachability record failed", "userId", userID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("dm reachability record failed")
 	}
 }
 
@@ -328,7 +325,7 @@ func (h *UpdateHandler) recordManaged(ctx context.Context, chatID common.ChatID,
 func (h *UpdateHandler) userLocale(ctx context.Context, userID common.UserID) common.LocaleCode {
 	locale, err := h.Chats.UserLocale(ctx, userID)
 	if err != nil {
-		loggerFrom(ctx, h.Log).Warn("user locale lookup failed, falling back to default", "userId", userID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("user locale lookup failed, falling back to default")
 		return common.LocaleRU
 	}
 	if locale == nil {
@@ -362,7 +359,7 @@ func (h *UpdateHandler) userZone(ctx context.Context, userID common.UserID) *tim
 func (h *UpdateHandler) resolveUserLocale(ctx context.Context, userID common.UserID, from *User) common.LocaleCode {
 	stored, err := h.Chats.UserLocale(ctx, userID)
 	if err != nil {
-		loggerFrom(ctx, h.Log).Warn("user locale lookup failed, falling back to default", "userId", userID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("user locale lookup failed, falling back to default")
 		return common.LocaleRU
 	}
 	if stored != nil {
@@ -558,7 +555,10 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 	if msg.Text == nil {
 		return nil
 	}
-	text := strings.TrimSpace(*msg.Text)
+	text, addressed := h.addressedText(*msg.Text)
+	if !addressed {
+		return nil
+	}
 
 	// isEventSearchReply's flow can only be entered via the events:search
 	// button, which (since the group /menu hands Events off to a DM — see
@@ -579,15 +579,15 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 		cmdErr = h.searchPlayers(ctx, msg, settings, text)
 	} else {
 		switch {
-		case strings.HasPrefix(text, "/start"), strings.HasPrefix(text, "/menu"):
+		case text == "/start", strings.HasPrefix(text, "/start "), text == "/menu":
 			cmdErr = h.menu(ownerCtx, sendTarget(chatID, msg.MessageThreadID), settings, false)
-		case strings.HasPrefix(text, "/events"):
+		case text == "/events", strings.HasPrefix(text, "/events "):
 			if handled, err := h.tryRedirectToDMAdmin(ctx, settings, msg.MessageThreadID, "dm.redirect_events"); handled {
 				cmdErr = err
 			} else {
 				cmdErr = h.searchEvents(ctx, msg, settings, strings.TrimSpace(strings.TrimPrefix(text, "/events")))
 			}
-		case strings.HasPrefix(text, "/stats"):
+		case text == "/stats":
 			cmdErr = h.statsMenu(ctx, sendTarget(chatID, msg.MessageThreadID), settings)
 		case strings.HasPrefix(text, "/timezone "):
 			if handled, err := h.tryRedirectToDMAdmin(ctx, settings, msg.MessageThreadID, "dm.redirect_timezone"); handled {
@@ -597,11 +597,11 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 			}
 		case h.scheduleCommand(text):
 			cmdErr = h.manageSchedule(ctx, msg, settings, text)
-		case h.surveyRecoveryCommand(text):
+		case text == "/survey_result":
 			cmdErr = h.recoverSurvey(ctx, msg, settings)
 		case text == "/topic", text == "/topic here":
 			cmdErr = h.setTopic(ctx, msg, settings)
-		case strings.HasPrefix(text, "/topics"):
+		case text == "/topics":
 			// Per-event topic binding stays a lightweight group-only command
 			// (like /topic itself), not part of the DM admin hand-off: binding
 			// only works when invoked from inside the actual forum topic
@@ -609,11 +609,13 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 			// with dmContext=false shows the bind-topic buttons but never
 			// unsubscribe, which is DM-only administration (see events:mine).
 			cmdErr = h.subscribedEvents(ownerCtx, sendTarget(chatID, msg.MessageThreadID), settings, false)
-		case strings.HasPrefix(text, "/moderator add"):
+		case text == "/moderator":
+			cmdErr = h.sendText(ctx, settings.ChatID, h.Texts.Get("moderator.usage", settings.Locale), msg.MessageThreadID)
+		case text == "/moderator add":
 			cmdErr = h.changeModerator(ctx, msg, settings, true)
-		case strings.HasPrefix(text, "/moderator remove"):
+		case text == "/moderator remove":
 			cmdErr = h.changeModerator(ctx, msg, settings, false)
-		case strings.HasPrefix(text, "/help"):
+		case text == "/help":
 			cmdErr = h.helpView(ctx, sendTarget(chatID, msg.MessageThreadID), settings.Locale, "menu:main", false)
 		}
 	}
@@ -642,6 +644,7 @@ func parseAdminDeepLink(text string) (common.ChatID, bool) {
 
 // statsDeepLinkPrefix opens a group-scoped, read-only statistics panel in DM.
 const statsDeepLinkPrefix = "stats_"
+const playerDeepLinkPrefix = "player_"
 
 func parseStatsDeepLink(text string) (common.ChatID, bool) {
 	return parseGroupLink(text, statsDeepLinkPrefix)
@@ -789,14 +792,14 @@ func parseEventSearch(query string) (override *bool, rest string) {
 // subscriptions are being managed: reached from a DM admin session, those
 // two differ, and the search results/browse screen must land back in the
 // DM the user is looking at, not silently post into the managed group.
-// requireManager and filterUnsubscribedEvents still correctly key off
+// requirePermission and filterUnsubscribedEvents still correctly key off
 // settings.ChatID, the chat being managed.
 func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings chat.Settings, rawQuery string) error {
 	override, query := parseEventSearch(rawQuery)
 	if msg.From == nil {
 		return newValidationError("message.from is required")
 	}
-	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: msg.From.ID}); err != nil {
+	if err := h.requirePermission(ctx, settings.ChatID, common.UserID{Value: msg.From.ID}, chat.PermissionManageEvents); err != nil {
 		return err
 	}
 	replyChatID := common.ChatID{Value: msg.Chat.ID}
@@ -912,16 +915,39 @@ func (h *UpdateHandler) changeTimezone(ctx context.Context, msg *Message, settin
 	return h.sendText(ctx, replyChatID, h.Texts.Get("timezone.set_confirmed", settings.Locale, code(escapeHTML(loc.String()))), nil)
 }
 
+// withActiveGroup re-reads the group under its settings lock. Keep Telegram calls outside.
+func (h *UpdateHandler) withActiveGroup(ctx context.Context, id common.ChatID, change func(context.Context, chat.Settings) error) error {
+	if id.Value >= 0 {
+		return chat.ErrAccessDenied
+	}
+	apply := func(txCtx context.Context) error {
+		current, err := h.Chats.Find(txCtx, id)
+		if err != nil {
+			return err
+		}
+		if current == nil || !current.Active {
+			return chat.ErrAccessDenied
+		}
+		return change(txCtx, *current)
+	}
+	if tx, ok := h.Chats.(chat.SettingsTransaction); ok {
+		return tx.UpdateChatSettings(ctx, id, apply)
+	}
+	return h.inTx(ctx, apply)
+}
+
 func (h *UpdateHandler) setTopic(ctx context.Context, msg *Message, settings chat.Settings) error {
 	if msg.From == nil {
 		return newValidationError("message.from is required")
 	}
-	if err := h.requireManager(ctx, settings.ChatID, common.UserID{Value: msg.From.ID}); err != nil {
+	if err := h.requirePermission(ctx, settings.ChatID, common.UserID{Value: msg.From.ID}, chat.PermissionManageGroupSettings); err != nil {
 		return err
 	}
-	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
-		next.DefaultTopicID = msg.MessageThreadID
-		return true
+	err := h.withActiveGroup(ctx, settings.ChatID, func(txCtx context.Context, current chat.Settings) error {
+		current.DefaultTopicID = msg.MessageThreadID
+		saved, err := h.Chats.Save(txCtx, current)
+		settings = saved
+		return err
 	})
 	if err != nil {
 		return err

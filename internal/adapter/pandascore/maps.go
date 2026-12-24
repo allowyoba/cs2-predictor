@@ -86,21 +86,12 @@ func mapGameScores(games []mapGameDTO, first, second int64) []competition.MapSco
 		}
 		a, aOK := resultFor(game.Scores, first)
 		b, bOK := resultFor(game.Scores, second)
-		if !aOK || !bOK || a < 0 || b < 0 || a == b {
+		if !aOK || !bOK || a == b {
 			continue
 		}
 		out = append(out, competition.MapScore{Position: game.Position, Name: game.Map.Name, First: a, Second: b})
 	}
 	return out
-}
-
-func resultFor(results []resultDTO, id int64) (int, bool) {
-	for _, r := range results {
-		if r.TeamID == id {
-			return r.Score, true
-		}
-	}
-	return 0, false
 }
 
 func (p *Provider) optionalMapScores(ctx context.Context, m competition.Match, game competition.GameCode) []competition.MapScore {

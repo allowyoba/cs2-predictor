@@ -116,9 +116,6 @@ func editPublishedPost(ctx context.Context, client *Client, body map[string]any,
 	method := "editMessageText"
 	switch post.Media {
 	case "photo", "animation":
-		if fields["parse_mode"] == "HTML" {
-			fields["text"] = boundedHTMLCaption(stringValue(fields["text"]))
-		}
 		return editAttachedCard(ctx, client, fields, post, intent)
 	case "widget":
 		if err := refreshWidgetData(ctx, client, widget, *post); err != nil {
@@ -137,24 +134,53 @@ func editAttachedCard(ctx context.Context, client *Client, fields map[string]any
 	if cover, ok := ctx.Value(hiddenStandingsKey{}).(matchcard.Scene); ok {
 		return replaceCard(ctx, client, fields, post, cover, false)
 	}
+	enabled := intent != nil
 	motion := post.Media == "animation"
-	if intent != nil && intent.manager.Switches != nil {
+	if enabled && intent.manager.Switches != nil {
 		prefs, err := intent.manager.Switches.NotifySettings(ctx, common.ScopeChat, intent.source.Value)
 		if err != nil {
 			return err
 		}
-		if !common.ChatNotificationEnabled(prefs, common.ChatVisualCards) {
-			intent = nil
-		}
+		enabled = common.ChatNotificationEnabled(prefs, common.ChatVisualCards)
 		motion = common.ChatNotificationEnabled(prefs, common.ChatWidgetMotion)
 	}
-	if intent != nil {
-		return replaceCard(ctx, client, fields, post, intent.scene, motion)
+	if enabled {
+		err := replaceCard(ctx, client, fields, post, intent.scene, motion)
+		if err == nil || !replacementMediaUnavailable(err) {
+			return err
+		}
 	}
-	fields["caption"] = fields["text"]
+	text := stringValue(fields["text"])
+	if intent != nil {
+		notice := ternary(intent.scene.English, "The image below is out of date.", "На изображении ниже прежние данные.")
+		text = notice + "\n\n" + text
+		fields["show_caption_above_media"] = true
+	}
+	fields["caption"] = attachedCaption(text, fields["parse_mode"])
 	delete(fields, "text")
 	_, err := client.Call(ctx, "editMessageCaption", fields)
 	return err
+}
+
+func attachedCaption(text string, mode any) string {
+	if mode == "HTML" {
+		return boundedHTMLCaption(text)
+	}
+	return truncate(text, 1024)
+}
+
+var errCardRender = errors.New("replacement card render failed")
+
+func replacementMediaUnavailable(err error) bool {
+	if errors.Is(err, errCardRender) {
+		return true
+	}
+	var api *APIError
+	if !errors.As(err, &api) || api.Method != "editMessageMedia" || !mediaRefused(api) {
+		return false
+	}
+	return !api.isDescriptionContains("not enough rights to send") ||
+		api.isDescriptionContains("send photo", "send animation", "send gif", "send media")
 }
 
 func replaceCard(ctx context.Context, client *Client, fields map[string]any, post *common.PublishedPost, scene matchcard.Scene, motion bool) error {
@@ -162,10 +188,13 @@ func replaceCard(ctx context.Context, client *Client, fields map[string]any, pos
 	media, err := matchcard.DefaultRenderer.Render(render, scene, motion)
 	cancel()
 	if err != nil {
-		if motion && ctx.Err() == nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if motion {
 			return replaceCard(ctx, client, fields, post, scene, false)
 		}
-		return err
+		return errCardRender
 	}
 	typ := "photo"
 	if media.MIME == "image/gif" {
@@ -173,12 +202,18 @@ func replaceCard(ctx context.Context, client *Client, fields map[string]any, pos
 	}
 	body := maps.Clone(fields)
 	body["card_media"] = inputFile{Name: media.Filename, Data: media.Data}
-	body["media"] = map[string]any{"type": typ, "media": "attach://card_media", "caption": stringValue(fields["text"]), "parse_mode": "HTML"}
+	input := map[string]any{
+		"type": typ, "media": "attach://card_media",
+		"caption": attachedCaption(stringValue(fields["text"]), fields["parse_mode"]),
+	}
+	if mode, ok := fields["parse_mode"].(string); ok {
+		input["parse_mode"] = mode
+	}
+	body["media"] = input
 	delete(body, "text")
 	delete(body, "parse_mode")
 	_, err = client.Call(ctx, "editMessageMedia", body)
-	var api *APIError
-	if motion && errors.As(err, &api) && mediaRefused(api) {
+	if motion && replacementMediaUnavailable(err) {
 		return replaceCard(ctx, client, fields, post, scene, false)
 	}
 	if err == nil {

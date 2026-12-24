@@ -2,9 +2,31 @@ package telegram
 
 import (
 	"context"
+	"strings"
+	"unicode"
 
 	"cs2predictor/internal/platform/common"
 )
+
+// Telegram may include the bot name in a command selected from the menu.
+func (h *UpdateHandler) addressedText(raw string) (string, bool) {
+	text := strings.TrimSpace(raw)
+	if !strings.HasPrefix(text, "/") {
+		return text, true
+	}
+	pos := strings.IndexFunc(text, unicode.IsSpace)
+	if pos < 0 {
+		pos = len(text)
+	}
+	command, bot, explicit := strings.Cut(text[:pos], "@")
+	if explicit && (bot == "" || !strings.EqualFold(bot, h.BotUsername)) {
+		return "", false
+	}
+	if pos == len(text) {
+		return command, true
+	}
+	return command + " " + strings.TrimSpace(text[pos:]), true
+}
 
 // groupCommands/privateCommands are the "/" command hints Telegram shows
 // while typing — see RegisterCommands. Kept as plain functions of locale
@@ -53,37 +75,37 @@ func groupAdminCommands(locale common.LocaleCode) []BotCommand {
 func privateCommands(locale common.LocaleCode) []BotCommand {
 	if locale == common.LocaleEN {
 		return []BotCommand{
-			{Command: "start", Description: "Open the home screen"},
-			{Command: "menu", Description: "Open the home screen"},
-			{Command: "teams", Description: "Favorite teams, group rank and reminder filters"},
+			{Command: "menu", Description: "Open the main menu"},
+			{Command: "today", Description: "Matches, your predictions and points today"},
+			{Command: "stats", Description: "Results by period and chat"},
+			{Command: "bets", Description: "Prediction history"},
+			{Command: "teams", Description: "My teams and reminders"},
+			{Command: "duels", Description: "Challenge a group member or review your duels"},
 			{Command: "league", Description: "This month’s league, divisions and archive"},
 			{Command: "weekly", Description: "Weekly challenges and badges"},
 			{Command: "records", Description: "Personal records and a card to share"},
-			{Command: "duels", Description: "Challenge a group member or review your duels"},
-			{Command: "today", Description: "Your open polls, results and rank today"},
-			{Command: "stats", Description: "Your results by period"},
-			{Command: "bets", Description: "Your predictions and results"},
-			{Command: "settings", Description: "Your preferences and notifications"},
-			{Command: "idea", Description: "Send feedback"},
+			{Command: "settings", Description: "Personal settings and notifications"},
+			{Command: "help", Description: "How to play and earn points"},
+			{Command: "idea", Description: "Suggest an improvement"},
 			{Command: "paysupport", Description: "Payment and refund support"},
-			{Command: "help", Description: "Help and command reference"},
+			{Command: "start", Description: "Return home"},
 		}
 	}
 	return []BotCommand{
-		{Command: "start", Description: "Открыть главный экран"},
-		{Command: "menu", Description: "Открыть главный экран"},
-		{Command: "teams", Description: "Избранные команды, рейтинг и напоминания"},
+		{Command: "menu", Description: "Открыть главное меню"},
+		{Command: "today", Description: "Матчи, мои прогнозы и очки за день"},
+		{Command: "stats", Description: "Итоги по периодам и чатам"},
+		{Command: "bets", Description: "История прогнозов"},
+		{Command: "teams", Description: "Мои команды и напоминания"},
+		{Command: "duels", Description: "Вызвать на дуэль или посмотреть свои поединки"},
 		{Command: "league", Description: "Лига месяца, уровни и архив"},
 		{Command: "weekly", Description: "Задания недели и значки"},
 		{Command: "records", Description: "Личные рекорды и карточка для пересылки"},
-		{Command: "duels", Description: "Вызвать на дуэль или посмотреть свои поединки"},
-		{Command: "today", Description: "Открытые опросы, итоги дня и место в группе"},
-		{Command: "stats", Description: "Ваши результаты по периодам"},
-		{Command: "bets", Description: "Ваши прогнозы и результаты"},
 		{Command: "settings", Description: "Личные настройки и уведомления"},
-		{Command: "idea", Description: "Отправить предложение"},
+		{Command: "help", Description: "Как играть и получать очки"},
+		{Command: "idea", Description: "Предложить улучшение"},
 		{Command: "paysupport", Description: "Помощь с оплатой и возвратами"},
-		{Command: "help", Description: "Справка по возможностям и командам"},
+		{Command: "start", Description: "Вернуться на главный экран"},
 	}
 }
 

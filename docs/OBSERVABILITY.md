@@ -45,14 +45,25 @@ The default scheduler checks subscribed events on three time scales.
 
 - Every 45 seconds, check events with an unsettled published poll from five minutes before
   a scheduled start. Stop the extra checks after six hours without a start or twelve
-  hours of live play. A provider cooldown or 600 regular requests on one token in
+  hours of live play. When the provider marks a match finished before reporting
+  both scores, continue extra checks for up to 15 minutes after the finish. A
+  provider cooldown or 600 regular requests on one token in
   the last hour pauses extra batches. Every actual request still passes the shared
   reservation check, including the dedicated deadline pool.
 - Every three minutes, refresh upcoming events inside 90 minutes of kickoff, live events,
-  incomplete snapshots and retries. Older unfinished matches in events reported as over
-  move to the full pass after a day.
+  incomplete snapshots and retries. A published poll awaiting both scores keeps
+  even a finished event in the regular pass for 30 minutes after the finish.
+  Both windows use the last match update if no finish time is available. The bot
+  stops these checks once it records the score or settlement, or cancels the poll.
+  Older unfinished matches in events reported as over move to the full pass after a day.
 - Every 30 minutes, check all subscribed events for changes, including corrected scores.
   Intervals are fixed delays after work completes. Check job duration when investigating lag.
+
+A missing, null, negative or contradictory team score leaves the match
+unscored. The same applies when the score cannot end a series of the reported
+format. A repeated incomplete report for the same match, format and opponents
+retains a previously confirmed final score and its maps. An explicit forfeit
+or cancellation still follows its own handling.
 
 The `match_refresh_extra` business operation records selection attempts and event counts.
 A `skipped` outcome indicates budget pressure and `empty` means no extra fetch was needed.
@@ -153,7 +164,25 @@ snapshot. The menu hides a snapshot older than one hour.
   bot link counts when Telegram delivers the start command. The explicit
   **My day** button in a reminder uses `surface="private",section="reminder"`.
 
+### Telegram membership checks
+
+`getChatMember` and `getChatAdministrators` use the bot's global request limit.
+The chat's [message budget](https://core.telegram.org/bots/faq) stays available
+for polls, images and other deliveries while people open menus. Both lookups
+still respect Telegram's `retry_after`. Permissions are checked again on actions.
+
 ## Investigation
+
+The bot and the retired team-order repair log fixed operation names, aggregate
+counts and bounded error categories. The repair reports the dry-run flag,
+checked and matching records, affected events and resettled polls. Use a
+database copy to review individual records. Keep operator previews and exported
+training data out of shared logs.
+
+The release image check reports a failed stage and an error category. It
+keeps Docker commands, child output, container logs and response bodies out
+of CI logs. Reproduce the failing stage with the same image revisions and
+isolated fixtures before investigating private diagnostics.
 
 - Database snapshot stale: check database connectivity and migration version, SQL error rate and pool saturation. Do not treat retained domain gauges as current until sampling recovers.
 - Match settlement backlog: compare `settlement_pending` and `settlement_oldest_age_seconds` with settlement operation errors and `retry-match-settlements` logs. Age tracks the first enqueue and continues through retry delays. For rows already queued at migration time, age starts when the migration runs.
@@ -194,6 +223,24 @@ adds a button that copies `/survey_result`. The edit sends no new message.
 topic, message, poll, question, mode and options. The poll must be anonymous,
 closed and edited after the deadline, with a consistent positive tally. A
 missing or zero tally in this response still needs a webhook or an admin reply.
+If the check ends without a verified result, the bot records a single
+`recheckIssue` against the matching attempt. This field is separate from
+the webhook's `closureIssue`. The available reasons are listed below.
+
+| Value | Meaning |
+| --- | --- |
+| `unavailable` | Telegram declined the message edit with a permanent error. |
+| `mismatch` | The response could not be tied to the original message, poll, choices or voting mode. |
+| `not_closed` | The response did not confirm a closed poll edited after the deadline. |
+| `no_tally` | The voter count was absent or zero. The result remains unknown. |
+| `totals` | The option totals were incomplete or inconsistent. |
+
+Only the category is saved. The bot discards raw responses and unverified counts.
+A rate limit or transient error leaves the attempt eligible for normal retries.
+After five minutes the private admin history shows the reason and recovery
+steps. A specific webhook rejection takes precedence. A confirmed result
+removes the warning while preserving the diagnosis in the database.
+
 The first verified result queues the summary. Once the receipt is stored, the
 bot tries to replace the helper with a link to the summary or remove it in
 basic groups. A failed button update must never replay the summary.
@@ -511,6 +558,10 @@ For a backtest without connecting to the bot database, run:
 go run ./cmd/backtest-odds-archive -since 2026-02-01 -bookmaker pinnacle \
   < fixtures.jsonl > training.jsonl
 ```
+
+The command reserves stdout for training rows. Diagnostics on stderr identify
+the one-based record number and validation step without echoing input or
+rejected arguments. Discard the output file if the command fails.
 
 Each record supplies `fixture_id`, two stable team IDs `first_team_id` and
 `second_team_id` in the provider's orientation, `starts_at`, `available_at`,

@@ -62,14 +62,7 @@
       throw error;
     }
   }
-  /** Which crest set to ask for; mirrors the chat setting of the same name. */
-  /**
-   * logoSource is which crests this person asked for, as the dashboard
-   * reports it. A personal setting, made in the bot's own DM settings:
-   * crests are only ever rendered here, so a chat-wide switch for them was
-   * a control nobody could see the effect of. The query parameter is still
-   * honoured so the page can be opened against a deployment by hand.
-   */
+  // The dashboard supplies the logo source used across the deployment.
   let logoSource = params.get('logos') === 'hltv' ? 'hltv' : 'provider';
 
   /**
@@ -186,9 +179,10 @@
 
   /** initialsOf is the fallback mark: the first letters of a team's words. */
   function initialsOf(name) {
-    const words = name.split(/\s+/).filter(Boolean);
-    const letters = words.length > 1 ? words.slice(0, 2).map((w) => w[0]) : [name.slice(0, 2)];
-    return letters.join('').toUpperCase();
+    const words = name.split(/\s+/).map((w) => w.match(/[\p{L}\p{Nd}]/gu)).filter(Boolean);
+    if (!words.length) return '—';
+    const letters = words.length > 1 ? [words[0][0], words[1][0]] : words[0].slice(0, 2);
+    return letters.map((c) => [...c.toUpperCase()].length === 1 ? c.toUpperCase() : c).join('');
   }
 
   // --- rendering ------------------------------------------------------
@@ -208,6 +202,7 @@
    */
   function teamMark(game, name) {
     const wrap = el('span', 'team-logo');
+    wrap.setAttribute('aria-hidden', 'true');
     wrap.dataset.crestGame = game; wrap.dataset.crestName = name;
     const initials = el('b', null, initialsOf(name));
     const url = logoFor(game, name);
@@ -275,25 +270,46 @@
   function teamPair(entry) {
     const teams = el('div', 'match-teams');
     const game = entry.game.toLowerCase();
-    teams.append(teamMark(game, entry.first_team), el('strong', null, entry.first_team),
-      el('span', 'vs', 'vs'), teamMark(game, entry.second_team), el('strong', null, entry.second_team));
+    for (const name of [entry.first_team, entry.second_team]) {
+      const team = el('div', 'fixture-side');
+      team.append(teamMark(game, name || ''), el('strong', null, name || '—'));
+      teams.append(team);
+    }
     return teams;
   }
 
-  function matchRow(entry) {
-    const row = el('article', 'match-row');
-    const main = el('div', 'match-main');
-    const teams = teamPair(entry);
+  function fixtureContext(entry) {
     const meta = el('div', 'match-meta');
-    meta.append(el('span', null, entry.event || gameLabel(entry.game)), el('span', null, '·'),
-      el('span', null, new Date(entry.played_at).toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' })));
-    main.append(teams, meta);
+    const label = [gameLabel(entry.game), entry.series, entry.event].filter(Boolean).join(' · ');
+    meta.append(el('span', null, label));
+    if (entry.chat) meta.append(el('span', 'match-chat', entry.chat));
+    return meta;
+  }
 
-    const result = el('div', `match-result ${entry.correct ? 'correct' : 'wrong'}`);
-    result.append(el('strong', null, entry.actual),
-      el('span', null, RESULT_TEXT[resultOf(entry)]));
-    row.append(main, result);
-    const details = scoreDetails(entry); main.append(details);
+  function resultLine(entry, saved) {
+    const side = el('div', 'match-result ' + (saved ? 'pending' : resultOf(entry)));
+    side.append(el('span', null, saved ? t('ui.your_prediction') : RESULT_TEXT[resultOf(entry)]));
+    side.append(el('strong', null, saved ? entry.predicted : entry.actual));
+    return side;
+  }
+
+  function matchRow(entry, history = false) {
+    const row = el('article', 'match-row settled-row' + (history ? ' history-card' : ''));
+    const main = el('div', 'match-main');
+    const where = entry.chats > 1 ? t('ui.and_more', entry.chat, entry.chats - 1) : entry.chat;
+    const meta = fixtureContext({ ...entry, chat: where });
+    if (!history) {
+      const date = new Date(entry.played_at).toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' });
+      meta.append(el('span', 'played-date', date));
+    }
+    const summary = el('div', 'match-actions settled-summary');
+    const points = entry.points || 0;
+    summary.append(el('span', null, t('ui.pick_value', entry.predicted || '—')),
+      el('strong', null, t('ui.earned_points', points > 0 ? '+' + points : points)));
+    main.append(teamPair(entry), resultLine(entry, false));
+    row.append(meta, main, summary);
+    if (history) showConsensus(row, entry);
+    row.append(scoreDetails(entry));
     return row;
   }
 
@@ -376,32 +392,14 @@
       }
       logoSource = data.user.logo_source;
     }
-    const summary = data.summary || {};
-    setText('#accuracyValue', summary.accuracy ?? 0);
-    setText('#accuracySub', t('ui.correct_out_of_predictions', summary.correct ?? 0, summary.predictions ?? 0));
-    setText('#sampleValue', summary.predictions ?? 0);
-    setText('#streakValue', data.form?.current_streak ?? 0);
-    setText('#bestStreakValue', data.form?.best_streak ?? 0);
-    renderFormStrip(data.form?.recent || []);
-    // The ring is the number: it used to be drawn at a fixed 82% whatever
-    // the figure inside it said.
-    const orbit = document.querySelector('#formOrbit');
-    if (data.form?.recent?.length) {
-      const wins = data.form.recent.filter(Boolean).length;
-      const share = Math.round((wins / data.form.recent.length) * 100);
-      setText('#formScore', share);
-      orbit?.style.setProperty('--form-fill', `${share}%`);
-    } else {
-      setText('#formScore', '—');
-      orbit?.style.setProperty('--form-fill', '0%');
-    }
-    const trend = data.trend;
-    setText('#trendValue', trend
-      ? t('ui.pp', trend.delta_pp > 0 ? '↗ +' : trend.delta_pp < 0 ? '↘ −' : '→ ', Math.abs(trend.delta_pp))
-      : t('ui.not_enough_data'));
-    renderGameRail(data.games || []);
+    setText('#logoSourceHint', t('ui.help_logos_source', logoSource === 'hltv' ? 'HLTV' : t('ui.provider')));
+    const recent = data.form?.recent || [];
+    document.querySelector('#dayForm').hidden = !recent.length;
+    const wins = recent.filter(Boolean).length;
+    setText('#formScore', t('ui.score_form', wins, recent.length));
+    setText('#streakValue', t('ui.series_now', data.form?.current_streak ?? 0));
+    renderFormStrip(recent);
     renderAnalytics(data);
-    renderAchievements(data);
     renderProfile(data);
   }
 
@@ -411,14 +409,66 @@
    * renderAnalytics shows the breakdown for the selected discipline or all
    * disciplines together. The rail must filter the figures as well as the crests.
    */
+  const insightButtons = [...document.querySelectorAll('[data-insight]')];
+  let insightSection = 'form';
+  const loadedInsights = new Set();
+
+  function selectPanel(group, section) {
+    for (const button of document.querySelectorAll('[data-' + group + ']')) {
+      button.setAttribute('aria-pressed', String(button.dataset[group] === section));
+    }
+    for (const panel of document.querySelectorAll('[data-' + group + '-panel]')) panel.hidden = panel.dataset[group + 'Panel'] !== section;
+  }
+
+  function showInsights(section) {
+    insightSection = section;
+    selectPanel('insight', section);
+    if (loadedInsights.has(section)) return;
+    if (section !== 'teams' && !loadedInsights.has('history')) {
+      loadedInsights.add('history');
+      void loadOverviewHistory(true);
+    }
+    loadedInsights.add(section);
+    if (section === 'form') void loadProgress();
+    if (section === 'games') void loadSegments();
+  }
+
+  function resetInsights() {
+    loadedInsights.clear();
+    for (const id of ['#heatmapCard', '#mistakesCard', '#opponentsCard', '#fingerprintCard', '#tournamentCard']) {
+      document.querySelector(id).hidden = true;
+    }
+    for (const selector of ['#segmentsStatus', '#rollingWindow', '#rollingCaption', '#rollingChart', '#rollingLegend',
+      '#rollingTable', '#streakSummary', '#streakTimeline', '#progressBody']) document.querySelector(selector).replaceChildren();
+    document.querySelector('#streakTimeline').removeAttribute('aria-label');
+  }
+
+  function chartTable(caption, columns, rows) {
+    const details = el('details', 'score-details chart-data');
+    const table = el('table', 'odds-table');
+    table.append(el('caption', 'sr-only', caption));
+    const header = table.createTHead().insertRow();
+    for (const label of columns) {
+      const cell = el('th', null, label);
+      cell.scope = 'col';
+      header.append(cell);
+    }
+    const body = table.createTBody();
+    for (const values of rows) {
+      const row = body.insertRow();
+      const label = el('th', null, values[0]);
+      label.scope = 'row';
+      row.append(label, ...values.slice(1).map((value) => el('td', null, value)));
+    }
+    details.append(el('summary', null, t('ui.trend_detail')), table);
+    return details;
+  }
+
   function renderAnalytics(data) {
     // The rail's own options, which the API deliberately doesn't narrow.
     const all = [...(data.games || [])].filter((g) => g.predictions > 0);
     const games = scope.game ? all.filter((g) => g.game.toLowerCase() === scope.game) : all;
 
-    setText('#analyticsGameLabel', scope.game && games.length
-      ? gameLabel(games[0].game)
-      : (all.length ? t('ui.all_games') : '—'));
     setText('#analyticsGameCount', games.length || '—');
     const total = games.reduce((sum, g) => sum + g.predictions, 0);
     setText('#analyticsCoverage', total ? t('ui.predictions', total) : t('ui.no_data'));
@@ -511,9 +561,12 @@
 
   async function loadSegments() {
     const revision = (loadVersions.get('segments') || 0) + 1; loadVersions.set('segments', revision);
+    const status = document.querySelector('#segmentsStatus');
+    status.replaceChildren(emptyLine(t('ui.loading')));
     try {
       const body = await fetchJSON(`/api/miniapp/v1/me/segments${scopeQuery()}`, { signed: true, requestKey: 'segments' });
       if (revision !== loadVersions.get('segments')) return;
+      status.replaceChildren();
       renderHeatmap(body);
       renderMistakes(body);
       renderOpponents(body);
@@ -521,6 +574,7 @@
     } catch (error) {
       if (revision !== loadVersions.get('segments')) return;
       if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
+      status.replaceChildren(failedLine(describeFailure(error, t('ui.analytics_breakdown')), loadSegments));
       for (const id of ['heatmapCard', 'mistakesCard', 'opponentsCard', 'fingerprintCard']) {
         document.querySelector('#' + id).hidden = true;
       }
@@ -668,6 +722,8 @@
     const root = document.querySelector('#teamScatter');
     if (!root) return;
     const points = (teams || []).filter((t) => t.predictions > 0);
+    const values = document.querySelector('#scatterTable');
+    values.replaceChildren();
     if (points.length < MIN_SCATTER_POINTS) {
       root.replaceChildren(emptyLine(t('ui.appears_once_teams_have_enough_prediction_history', MIN_SCATTER_POINTS)));
       return;
@@ -717,6 +773,8 @@
       svg.append(dot);
     }
     root.replaceChildren(svg);
+    values.append(chartTable(t('ui.accuracy_and_sample_size'), [t('ui.chart_team'), t('ui.chart_counts'), t('ui.accuracy_2')],
+      points.map((point) => [point.team, point.predictions, percentText(point.accuracy)])));
   }
 
   const MIN_SCATTER_POINTS = 3;
@@ -916,6 +974,10 @@
     // Below the window there is no rolling average yet, only a shorter
     // and shorter prefix — which would draw a wild line out of two
     // predictions and call it form.
+    const values = document.querySelector('#rollingTable');
+    values.replaceChildren();
+    switcher.hidden = ordered.length < MIN_ROLLING_SAMPLE;
+    setText('#rollingCaption', switcher.hidden ? '' : t('ui.trend_matches', rollingWindow));
     if (ordered.length < MIN_ROLLING_SAMPLE) {
       chart.replaceChildren(emptyLine(t('ui.at_least_settled_predictions_are_needed_for_a_useful_chart', MIN_ROLLING_SAMPLE)));
       legend.replaceChildren();
@@ -942,6 +1004,8 @@
     const latest = series[series.length - 1];
     const earliest = series[0];
     const delta = latest - earliest;
+    values.append(chartTable(t('ui.trend_caption', size), [t('ui.chart_label'), t('ui.accuracy_2')],
+      series.map((value, i) => [t('ui.points_range', i + 1, i + size), percentText(value)])));
     legend.replaceChildren(
       legendItem('accent', t('ui.now', latest)),
       legendItem('muted', t(allTime ? 'ui.all_time' : 'ui.history_sample_accuracy', overall)),
@@ -950,12 +1014,8 @@
     );
   }
 
-  /** MIN_ROLLING_SAMPLE is the shortest history worth drawing a line for. */
-  const MIN_ROLLING_SAMPLE = 12;
-
-  /** MIN_ROLLING_POINTS is the fewest points that still read as a line
-   * rather than as a dot with an axis around it. */
   const MIN_ROLLING_POINTS = 5;
+  const MIN_ROLLING_SAMPLE = ROLLING_WINDOWS[0] + MIN_ROLLING_POINTS - 1;
 
   /**
    * plural picks the current language's count form. "1 прогнозов" is the kind of wrong that
@@ -1023,9 +1083,11 @@
     if (!root) return;
     const tail = ordered.slice(-STREAK_TIMELINE_LENGTH);
     if (tail.length === 0) {
+      root.setAttribute('aria-label', t('ui.your_sequence_of_results_will_appear_here'));
       root.replaceChildren(emptyLine(t('ui.your_sequence_of_results_will_appear_here')));
       return;
     }
+    root.setAttribute('aria-label', tail.map((entry) => t(entry.correct ? 'ui.correct_2' : 'ui.error')).join(', '));
     root.replaceChildren(...tail.map((entry) => {
       const mark = el('i', 'streak-mark ' + (entry.correct ? 'won' : 'lost'));
       const when = new Date(entry.played_at).toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' });
@@ -1075,7 +1137,8 @@
       if (day.rank) path += (path ? ' H' + x(i) + ' V' : 'M' + x(i) + ' ') + y(day.rank);
     });
     svg.append(svgNode('path', { d: path, class: 'rolling-line' }));
-    svg.append(svgNode('circle', { cx: x(days.length - 1), cy: y(days.at(-1).rank), r: 3, class: 'rolling-head' }));
+    const latest = days.lastIndexOf(ranked.at(-1));
+    svg.append(svgNode('circle', { cx: x(latest), cy: y(days[latest].rank), r: 3, class: 'rolling-head' }));
     if (days[selected].rank) {
       svg.append(svgNode('line', { x1: x(selected), x2: x(selected), y1: 4, y2: 84, class: 'rolling-avg' }));
       svg.append(svgNode('circle', { cx: x(selected), cy: y(days[selected].rank), r: 5, class: 'rolling-head' }));
@@ -1162,8 +1225,14 @@
       grid.replaceChildren(...days.slice(start).map((day, offset) => {
         const button = el('button', 'cal-cell lvl-' + calendarLevel(day), day.date.slice(-2));
         button.dataset.day = day.date;
-        button.setAttribute('aria-label', description(day));
-        button.append(el('small', null, day.predictions ? String(Math.round(day.correct * 100 / day.predictions)) : '–'));
+        const rate = day.predictions ? String(Math.round(day.correct * 100 / day.predictions)) : '–';
+        const value = el('small', null, rate);
+        if (day.predictions) value.append(el('span', 'sr-only', '%'));
+        const info = el('span', null, description(day));
+        info.id = 'day-' + day.date;
+        info.hidden = true;
+        button.append(' ', value, info);
+        button.setAttribute('aria-describedby', info.id);
         button.addEventListener('click', () => choose(start + offset));
         return button;
       }));
@@ -1249,7 +1318,7 @@
     const rows = entry.price_rows;
     if (!rows?.length && !entry.model_prices && !entry.market_prices) return;
     const details = el('details', 'score-details odds-preview');
-    details.append(el('summary', null, t('ui.preview_prices')));
+    details.append(el('summary', null, t('ui.odds_brief')));
     if (rows?.length) {
       const table = el('table', 'odds-table');
       table.setAttribute('aria-label', t('ui.preview_prices'));
@@ -1282,11 +1351,8 @@
   function unansweredRow(entry) {
     const row = el('article', 'match-row unanswered-row');
     const main = el('div', 'match-main');
-    const context = [entry.chat, gameLabel(entry.game), entry.series, entry.event].filter(Boolean).join(' · ');
-    main.append(teamPair(entry), el('div', 'match-meta', context));
-    addScoring(main, entry);
-    addOddsPreview(main, entry);
-    const actions = el('div', 'match-result');
+    main.append(teamPair(entry));
+    const actions = el('div', 'match-actions');
     const date = new Date(entry.closes_at);
     const clock = date.toLocaleString(i18n.tag, { day: 'numeric', month: 'short',
       hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
@@ -1300,20 +1366,54 @@
     } else {
       actions.append(el('span', 'field-hint', t('ui.poll_no_link')));
     }
-    row.append(main, actions);
+    row.append(fixtureContext(entry), main, actions);
+    const facts = el('div', 'match-facts');
+    addScoring(facts, entry);
+    addOddsPreview(facts, entry);
+    if (facts.childElementCount) row.append(facts);
     return row;
+  }
+
+  function renderDayNote(unanswered, entries) {
+    const note = document.querySelector('#dayNote');
+    note.replaceChildren();
+    note.hidden = true;
+    if (unanswered) return;
+    if (entries.length) {
+      if (entries.some(votingOpen)) {
+        note.hidden = false;
+        note.className = 'day-complete';
+        note.append(el('span', null, t('ui.all_answered')));
+      }
+      return;
+    }
+    const scoped = scopeIsNarrowed();
+    const newcomer = !dashboard.summary?.predictions && !scoped;
+    note.className = 'day-empty';
+    note.hidden = false;
+    note.append(el('h2', null, t('ui.upcoming_empty')));
+    note.append(el('p', null, t(scoped ? 'ui.upcoming_clear' : newcomer ? 'ui.upcoming_new' : 'ui.upcoming_browse')));
+    const action = el('button', 'text-action', t(scoped ? 'ui.scope_reset' : newcomer ? 'ui.daily_help' : 'ui.next_matches'));
+    action.addEventListener('click', () => scoped ? setScope('', null) : showScreen(newcomer ? 'help' : 'schedule', { deeper: true }));
+    note.append(action);
   }
 
   let deadlineTimer;
   function clearUnanswered() {
     clearTimeout(deadlineTimer);
+    const note = document.querySelector('#dayNote');
+    note.hidden = true;
+    note.replaceChildren();
     document.querySelector('#openPolls').hidden = true;
     document.querySelector('#openPollList').replaceChildren();
     setText('#openPollCount', '');
   }
 
   function renderUnanswered(body) {
-    const polls = (body.unanswered || []).filter((entry) => Date.parse(entry.closes_at) > Date.now());
+    const now = Date.now();
+    const polls = (body.unanswered || []).filter((entry) => Date.parse(entry.closes_at) > now)
+      .sort((a, b) => Date.parse(a.closes_at) - Date.parse(b.closes_at));
+    renderDayNote(polls.length, body.entries || []);
     if (polls.length) {
       const list = document.querySelector('#openPollList');
       list.replaceChildren(unansweredRow(polls[0]));
@@ -1321,7 +1421,11 @@
         const more = el('details', 'more-polls');
         const rest = el('div', 'match-list');
         rest.append(...polls.slice(1).map(unansweredRow));
-        more.append(el('summary', null, t('ui.poll_more', polls.length - 1)), rest);
+        const summary = el('summary', null, t('ui.poll_more', polls.length - 1));
+        more.addEventListener('toggle', () => {
+          summary.textContent = more.open ? t('ui.poll_fewer') : t('ui.poll_more', polls.length - 1);
+        });
+        more.append(summary, rest);
         list.append(more);
       }
       setText('#openPollCount', polls.length);
@@ -1340,6 +1444,7 @@
     const root = document.querySelector('#activeList');
     if (!root) return;
     clearUnanswered();
+    root.closest('section').hidden = false;
     root.replaceChildren(emptyLine(t('ui.loading')));
     setText('#activeCount', '');
     try {
@@ -1358,10 +1463,13 @@
     const root = document.querySelector('#activeList');
     if (!root) return;
     if (entries.length === 0) {
-      root.replaceChildren(emptyLine(t('ui.no_predictions_waiting_for_a_result_answer_a_poll_to_add_one')));
+      root.closest('section').hidden = true;
+      root.replaceChildren();
       return;
     }
-    const groups = [entries.filter(votingOpen), entries.filter((e) => !votingOpen(e) && !e.live), entries.filter((e) => e.live)];
+    const groups = [[], [], []];
+    for (const entry of entries) groups[votingOpen(entry) ? 0 : entry.live ? 2 : 1].push(entry);
+    groups[0].sort((a, b) => Date.parse(a.closes_at) - Date.parse(b.closes_at));
     const nodes = [];
     groups.forEach((items, i) => { if (items.length) nodes.push(el('h3', 'date-label', t(['ui.voting_open','ui.starting_soon','ui.match_live'][i])), ...items.map(activeRow)); });
     root.replaceChildren(...nodes);
@@ -1390,39 +1498,37 @@
   function activeRow(entry) {
     const row = el('article', 'match-row active-row');
     const main = el('div', 'match-main');
-    const teams = teamPair(entry);
+    main.append(teamPair(entry), resultLine(entry, true));
+    row.append(fixtureContext(entry), main);
 
-    const meta = el('div', 'match-meta');
-    const source = [entry.chat, entry.event || gameLabel(entry.game)].filter(Boolean).join(' · ');
-    meta.append(el('span', null, source), el('span', null, '·'),
-      el('span', null, entry.live ? t('ui.live_now') : matchStartText(entry)));
-    main.append(teams, meta);
-    addScoring(main, entry);
     const closed = entry.poll_closed === true && !entry.voting_open;
-    if (closed) showConsensus(main, entry);
-    addOddsPreview(main, entry);
-    if (closed && entry.ai && entry.ai_state?.status !== 'DISABLED') main.append(aiForecastDetails(entry.ai));
-    else if (entry.ai_state && entry.ai_state.status !== 'DISABLED') {
-      const stateKeys = {SAVED:'ui.ai_saved',REQUESTED:'ui.ai_requested',FAILED:'ui.ai_failed',STALE:'ui.ai_stale',INTERRUPTED:'ui.ai_interrupted',INSUFFICIENT:'ui.ai_insufficient',WAITING:'ui.ai_waiting',UNAVAILABLE:'ui.ai_unavailable',QUOTA:'ui.ai_quota',PENDING:'ui.ai_pending'};
-      main.append(el('p', 'field-hint', t(stateKeys[entry.ai_state.status] || 'ui.ai_unavailable')));
-    }
-
-    const side = el('div', 'match-result pending');
-    side.append(el('strong', null, entry.predicted), el('span', null, t('ui.your_prediction')));
+    const actions = el('div', 'match-actions');
+    actions.append(el('span', null, entry.live ? t('ui.live_now') : matchStartText(entry)));
     const poll = votingOpen(entry)
       ? pollLink(entry.poll_url, t('ui.change_pick'), entry.closes_at, loadActive)
       : closed ? pollLink(entry.poll_url, t('ui.open_poll')) : null;
-    if (poll) side.append(poll);
-    // The broadcast, when there is one: the single most useful thing to
-    // offer somebody looking at a match they have money on.
+    if (poll) {
+      poll.setAttribute('aria-label', t('ui.open_match_link', poll.textContent, entry.first_team, entry.second_team, entry.chat));
+      actions.append(poll);
+    }
     if (entry.stream) {
       const watch = el('a', 'stream-link', t('ui.watch'));
       watch.href = entry.stream;
       watch.target = '_blank';
       watch.rel = 'noopener noreferrer';
-      side.append(watch);
+      actions.append(watch);
     }
-    row.append(main, side);
+    row.append(actions);
+    const facts = el('div', 'match-facts');
+    addScoring(facts, entry);
+    addOddsPreview(facts, entry);
+    if (closed) showConsensus(facts, entry);
+    if (closed && entry.ai && entry.ai_state?.status !== 'DISABLED') facts.append(aiForecastDetails(entry.ai));
+    else if (entry.ai_state && entry.ai_state.status !== 'DISABLED') {
+      const stateKeys = {SAVED:'ui.ai_saved',REQUESTED:'ui.ai_requested',FAILED:'ui.ai_failed',STALE:'ui.ai_stale',INTERRUPTED:'ui.ai_interrupted',INSUFFICIENT:'ui.ai_insufficient',WAITING:'ui.ai_waiting',UNAVAILABLE:'ui.ai_unavailable',QUOTA:'ui.ai_quota',PENDING:'ui.ai_pending'};
+      facts.append(el('p', 'field-hint', t(stateKeys[entry.ai_state.status] || 'ui.ai_unavailable')));
+    }
+    if (facts.childElementCount) row.append(facts);
     return row;
   }
 
@@ -1435,6 +1541,7 @@
   function startsAtText(value) {
     if (!value) return t('ui.time_to_be_confirmed');
     const at = new Date(value);
+    if (!Number.isFinite(at.getTime())) return t('ui.time_to_be_confirmed');
     const today = new Date();
     const sameDay = at.toDateString() === today.toDateString();
     const time = at.toLocaleTimeString(i18n.tag, { hour: '2-digit', minute: '2-digit' });
@@ -1444,18 +1551,29 @@
 
   // --- chats -------------------------------------------------------------
 
+  let chatMedalTotal = null;
+
   async function loadChats() {
     const revision = (loadVersions.get('chats') || 0) + 1; loadVersions.set('chats', revision);
     const root = document.querySelector('#chatStandings');
-    if (!root) return;
+    const medals = document.querySelector('#medalList');
+    if (!root || !medals) return;
+    root.replaceChildren(emptyLine(t('ui.loading')));
+    medals.closest('section').hidden = false;
+    medals.replaceChildren(emptyLine(t('ui.loading')));
+    if (dashboard) renderAchievements(dashboard);
     try {
       const body = await fetchJSON(`/api/miniapp/v1/me/chats${scopeQuery()}`, { signed: true, requestKey: 'chats' });
       if (revision !== loadVersions.get('chats')) return;
-      renderChats(body.chats || []);
-      renderMedals(body.medals || []);
+      if (!Array.isArray(body.chats) || !Array.isArray(body.medals)) throw new Error('invalid chat statistics');
+      chatMedalTotal = body.medals.length;
+      renderChats(body.chats);
+      renderMedals(body.medals);
+      if (dashboard) renderAchievements(dashboard);
     } catch (error) {
       if (revision !== loadVersions.get('chats')) return;
-      if (error instanceof ForbiddenError || error instanceof UnauthenticatedError) return;
+      if (revoked || suspended) return;
+      medals.closest('section').hidden = true;
       root.replaceChildren(failedLine(describeFailure(error, t('ui.chat_statistics')), loadChats));
     }
   }
@@ -1499,14 +1617,11 @@
     const root = document.querySelector('#chatStandings');
     if (!root) return;
     if (chats.length === 0) {
-      chatMedalTotal = 0;
       root.replaceChildren(emptyLine(scopeIsNarrowed()
         ? t('ui.no_settled_predictions_match_this_filter_yet')
         : t('ui.your_chats_appear_here_once_they_have_settled_predictions')));
       return;
     }
-    chatMedalTotal = chats.reduce((sum, c) => sum + c.gold + c.silver + c.bronze, 0);
-    if (dashboard) renderAchievements(dashboard);
     root.replaceChildren(...chats.map((chat) => {
       const row = el('article', 'chat-row');
       const copy = el('div', 'chat-copy');
@@ -1599,7 +1714,9 @@
       link.className = 'wide-link';
       body.append(link);
     }
-    body.append(el('p', 'field-hint', t('ui.year_rules')));
+    const rules = el('details', 'score-details');
+    rules.append(el('summary', null, t('ui.award_rules')), el('p', null, t('ui.year_rules')));
+    body.append(rules);
   }
 
   async function renderYearElection() {
@@ -1633,7 +1750,9 @@
     }
     group.addEventListener('change', () => { annualChat = group.value; annualYear = null; void renderYearElection(); });
     year.addEventListener('change', () => { annualYear = Number(year.value); void renderYearElection(); });
-    controls.append(group, year);
+    if (groups.length > 1) controls.append(group);
+    else controls.append(el('strong', 'year-chat', groups[0].title));
+    controls.append(year);
     const body = el('div');
     body.append(emptyLine(t('ui.loading_menu')));
     root.replaceChildren(controls, body);
@@ -1654,21 +1773,20 @@
   let annualChat = null;
   let annualTimer;
   let annualRevision = 0;
-  let yearAwards = [];
-  let yearAwardsLoaded = false;
+  let yearAwards = null;
   let yearAwardsBusy = false;
   let yearAwardsError = false;
   async function loadYearAwards() {
-    if (yearAwardsLoaded || yearAwardsBusy) return;
+    if (yearAwardsBusy) return;
     yearAwardsBusy = true;
     const revision = (loadVersions.get('year-awards') || 0) + 1;
     loadVersions.set('year-awards', revision);
     try {
-      const response = await fetchJSON('/api/miniapp/v1/me/year-awards', {signed: true, requestKey: 'year-awards'});
+      const filter = scope.chat === null ? '' : '?chat=' + encodeURIComponent(scope.chat);
+      const response = await fetchJSON('/api/miniapp/v1/me/year-awards' + filter, {signed: true, requestKey: 'year-awards'});
       if (revision !== loadVersions.get('year-awards')) return;
       if (!Array.isArray(response)) throw new Error('invalid awards response');
-      yearAwards = response;
-      yearAwardsLoaded = true;
+      yearAwards = response.filter((award) => scope.chat === null || award.chat_id === scope.chat);
       yearAwardsError = false;
     } catch (_) {
       if (revision === loadVersions.get('year-awards')) yearAwardsError = true;
@@ -1682,14 +1800,13 @@
 
   function achievementsFor(data) {
     const inputs = achievementInputs(data);
-    return yearAwards.map((award) => ({
+    return (yearAwards || []).map((award) => ({
       title: t('ui.year_award', award.year), rule: award.chat_title + ' · ' + t('ui.year_votes', award.votes || 0), goal: 1, value: 1, url: award.poll_url,
-    })).concat(ACHIEVEMENTS.map((item) => ({
-      title: item.title,
-      rule: item.rule,
-      goal: item.goal,
-      value: Math.max(0, item.of(inputs) || 0),
-    })));
+    })).concat(ACHIEVEMENTS.flatMap((item) => {
+      const value = item.of(inputs);
+      if (value === null) return [];
+      return [{ title: item.title, rule: item.rule, goal: item.goal, value: Math.max(0, value || 0) }];
+    }));
   }
 
   /**
@@ -1715,7 +1832,7 @@
         : t('ui.your_predictions_appear_here_after_the_first_finished_matches')));
       return;
     }
-    root.replaceChildren(...recentEntries.slice(0, RECENT_ON_DASHBOARD).map(matchRow));
+    root.replaceChildren(...recentEntries.slice(0, RECENT_ON_DASHBOARD).map((entry) => matchRow(entry)));
   }
 
   /** renderAchievements shows the catalogue in full, earned or not, with
@@ -1723,11 +1840,13 @@
   function renderAchievements(data) {
     const list = document.querySelector('#achievementList');
     const summary = document.querySelector('#achievementSummary');
-    if (!list || !summary) return;
+    if (!list || !summary || dashboardScope !== scopeQuery()) return;
 
     const items = achievementsFor(data);
     const earned = items.filter((item) => item.value >= item.goal).length;
-    summary.replaceChildren(
+    // The total needs both the medal count and the annual awards.
+    if (chatMedalTotal === null || yearAwards === null) summary.replaceChildren();
+    else summary.replaceChildren(
       summaryTile(String(earned), t('ui.earned')),
       summaryTile(String(items.length - earned), t('ui.in_progress')),
       summaryTile(percentText(Math.round((earned / items.length) * 100)), t('ui.in_the_catalogue')),
@@ -1736,7 +1855,9 @@
     const cards = items.map((item) => {
       const done = item.value >= item.goal;
       const card = el('article', 'achievement-card' + (done ? ' earned' : ''));
-      card.append(el('div', 'achievement-medal', done ? '✓' : `${Math.min(item.value, item.goal)}`));
+      const badge = el('div', 'achievement-medal', done ? '✓' : String(Math.min(item.value, item.goal)));
+      badge.setAttribute('aria-hidden', 'true');
+      card.append(badge);
 
       const body = el('div');
       const head = el('div', 'achievement-head');
@@ -1747,14 +1868,15 @@
       fill.style.width = `${Math.min(100, Math.round((item.value / item.goal) * 100))}%`;
       bar.append(fill);
       body.append(head, el('p', null, item.rule), bar);
-      if (item.url) {const link=el('a','stream-link',t('ui.view_results'));link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';body.append(link);}
+      const link = item.url && pollLink(item.url, t('ui.view_results'));
+      if (link) body.append(link);
       card.append(body);
       return {card, done, item};
     });
     const earnedCards = cards.filter((c) => c.done);
     const goals = cards.filter((c) => !c.done).sort((a,b) => b.item.value/b.item.goal - a.item.value/a.item.goal);
-    list.replaceChildren(el('h3', 'date-label', t('ui.earned')), ...earnedCards.map((c) => c.card),
-      el('h3', 'date-label', t('ui.next_goals')), ...goals.map((c) => c.card));
+    const group = (title, items) => items.length ? [el('h3', 'date-label', t(title)), ...items.map((item) => item.card)] : [];
+    list.replaceChildren(...group('ui.next_goals', goals), ...group('ui.awards_earned', earnedCards));
     if (yearAwardsError) list.prepend(failedLine(t('ui.year_awards_failed'), loadYearAwards));
   }
 
@@ -1770,9 +1892,9 @@
     const user = data.user || {};
     const summary = data.summary || {};
     setText('#profile-title', user.display_name || '—');
-    const initial = (user.display_name || '?').slice(0, 1).toUpperCase();
+    const initial = [...(user.display_name || '?')][0].toLocaleUpperCase(i18n.tag);
     setText('#profileAvatar', initial);
-    setText('#profilePill', initial);
+    document.querySelector('#profilePill').dataset.initial = initial;
     setText('#profileSubtitle', summary.predictions
       ? t('ui.predictions_across_tournaments', summary.predictions, summary.tournaments)
       : t('ui.your_profile_appears_after_your_first_predictions'));
@@ -1780,6 +1902,8 @@
     const form = data.form || {};
     const kpis = document.querySelector('#profileKpis');
     if (kpis) {
+      kpis.hidden = !summary.predictions;
+      kpis.closest('section').hidden = kpis.hidden;
       kpis.replaceChildren(
         kpiTile(t('ui.predictions_5'), String(summary.predictions || 0), t('ui.all_time_2')),
         kpiTile(t('ui.accuracy'), summary.predictions ? percentText(summary.accuracy) : '—', t('ui.all_time_2')),
@@ -1788,9 +1912,6 @@
       );
     }
 
-    // The recent-form strip and its trend delta are the same read as the
-    // dashboard's own "текущая форма" card, just without the big headline
-    // number — the profile already has that in the KPI grid above.
     const formBlock = document.querySelector('#profileFormBlock');
     if (formBlock) formBlock.hidden = !(form.recent || []).length;
     renderFormStrip(form.recent || [], '#profileFormStrip');
@@ -1860,9 +1981,6 @@
   }
 
   // --- history ----------------------------------------------------------
-
-  /** chatMedalTotal is every medal won across chats, for the catalogue. */
-  let chatMedalTotal = 0;
 
   /**
    * historyResult is the one narrowing this screen owns: correct or
@@ -2079,9 +2197,17 @@
     }
   }
 
+  function clearResults() {
+    document.querySelector('#resultsSummary').hidden = true;
+    document.querySelector('#resultsBreakdown').hidden = true;
+    document.querySelector('#resultsChats').replaceChildren();
+    setText('#resultsAI', '');
+    document.querySelector('#resultsStatus').replaceChildren(emptyLine(t('ui.results_pending')));
+  }
+
   async function loadResults() {
     const revision = (loadVersions.get('results') || 0) + 1; loadVersions.set('results', revision);
-    const root = document.querySelector('#resultsChats');
+    clearResults();
     try {
       const data = await fetchJSON(`/api/miniapp/v1/me/results${scopeQuery({ period: resultsPeriod })}`, { signed: true, requestKey: 'results' });
       if (revision !== loadVersions.get('results')) return;
@@ -2093,10 +2219,7 @@
       renderResults(data);
     } catch (error) {
       if (revision !== loadVersions.get('results')) return;
-      setText('#resultsAccuracy', '—');
-      setText('#resultsSub', '');
-      setText('#resultsDelta', '—');
-      root?.replaceChildren(failedLine(describeFailure(error, t('ui.results')), loadResults));
+      document.querySelector('#resultsStatus').replaceChildren(failedLine(describeFailure(error, t('ui.results')), loadResults));
     }
   }
 
@@ -2112,13 +2235,19 @@
   function renderResults(data) {
     const switcher = document.querySelector('#resultsPeriodSwitch');
     if (switcher) {
-      switcher.replaceChildren(...resultsPeriodOptions(data).map((option) => {
+      const options = resultsPeriodOptions(data);
+      switcher.hidden = options.length < 2;
+      switcher.replaceChildren(...options.map((option) => {
         const active = option.key === resultsPeriod;
         const button = el('button', 'window-chip' + (active ? ' active' : ''), option.label);
         button.setAttribute('aria-pressed', String(active));
         button.addEventListener('click', () => {
           if (resultsPeriod === option.key) return;
           resultsPeriod = option.key;
+          for (const chip of switcher.children) {
+            chip.classList.toggle('active', chip === button);
+            chip.setAttribute('aria-pressed', String(chip === button));
+          }
           haptic();
           void loadResults();
         });
@@ -2128,12 +2257,24 @@
 
     const summary = data.summary || {};
     const hasData = (summary.predictions || 0) > 0;
-    setText('#resultsAccuracy', hasData ? summary.accuracy : '—');
-    setText('#resultsSub', hasData ? t('ui.of_correct', summary.correct, summary.predictions) : t('ui.no_settled_predictions_in_this_period'));
-    setText('#resultsPoints', hasData ? summary.points : '—');
-    setText('#resultsPredictions', hasData ? summary.predictions : '—');
-    setText('#resultsAccuracySample', hasData ? t('ui.exact_scores', summary.exact) : t('ui.exact_scores_2'));
-    setText('#resultsTournaments', hasData ? summary.tournaments : '—');
+    const card = document.querySelector('#resultsSummary');
+    const status = document.querySelector('#resultsStatus');
+    status.replaceChildren();
+    card.hidden = !hasData;
+    if (!hasData) {
+      const note = emptyLine(t('ui.no_settled_predictions_in_this_period'));
+      status.append(note);
+    }
+    const accuracy = Number.isFinite(summary.accuracy) ? summary.accuracy : null;
+    setText('#resultsAccuracy', accuracy === null ? '—' : percentText(accuracy));
+    const meter = card.querySelector('.result-meter');
+    meter.hidden = accuracy === null;
+    meter.firstElementChild.style.width = percentText(Math.min(100, Math.max(0, accuracy || 0)));
+    setText('#resultsSub', summary.correct == null ? '' : t('ui.across_picks', summary.correct, summary.predictions));
+    setText('#resultsPoints', summary.points ?? '—');
+    setText('#resultsPredictions', summary.predictions ?? '—');
+    setText('#resultsAccuracySample', summary.exact == null ? '' : t('ui.exact_scores', summary.exact));
+    setText('#resultsTournaments', summary.tournaments ?? '—');
     const aiRoot = document.querySelector('#resultsAI');
     if (aiRoot) {
       aiRoot.hidden = !summary.ai;
@@ -2143,7 +2284,8 @@
 
     const deltaEl = document.querySelector('#resultsDelta');
     if (deltaEl) {
-      if (typeof data.delta_pp === 'number') {
+      deltaEl.parentElement.hidden = !Number.isFinite(data.delta_pp);
+      if (Number.isFinite(data.delta_pp)) {
         const sign = data.delta_pp > 0 ? '+' : '';
         deltaEl.textContent = t('ui.pp', sign, data.delta_pp);
         deltaEl.className = 'delta ' + (data.delta_pp > 0 ? 'up' : data.delta_pp < 0 ? 'down' : '');
@@ -2156,8 +2298,8 @@
     const chatsRoot = document.querySelector('#resultsChats');
     if (chatsRoot) {
       const chats = data.chats || [];
+      document.querySelector('#resultsBreakdown').hidden = !chats.length && !summary.ai && !data.ai_quality?.groups?.length;
       chatsRoot.replaceChildren(...chats.map(resultsChatRow));
-      if (!chats.length) chatsRoot.replaceChildren(emptyLine(t('ui.no_predictions_in_any_chat_during_this_period_yet')));
       if (data.ai_quality?.groups?.length) chatsRoot.append(aiQualityDetails(data.ai_quality));
     }
   }
@@ -2221,6 +2363,8 @@
     loadVersions.set(key, revision);
     const maxWindow = Math.max(...ROLLING_WINDOWS);
     const query = scopeQuery({ limit: showForm ? maxWindow : RECENT_ON_DASHBOARD });
+    const target = document.querySelector(showForm ? '#rollingChart' : '#recentMatches');
+    target.replaceChildren(emptyLine(t('ui.loading')));
     try {
       const body = await (preview || historyRequest(query, key));
       if (revision !== loadVersions.get(key)) return;
@@ -2283,15 +2427,23 @@
     const feed = document.querySelector('#historyFeed');
     if (!feed) return;
     if (!append && entries.length === 0) {
-      feed.replaceChildren(emptyLine(t('ui.your_predictions_appear_here_after_the_first_finished_matches')));
+      feed.replaceChildren(emptyLine(t(historyResult ? 'ui.filter_empty' : scopeIsNarrowed()
+        ? 'ui.none_for_scope' : 'ui.your_predictions_appear_here_after_the_first_finished_matches')));
+      if (historyResult) {
+        const clear = el('button', 'text-action', t('ui.simple_reset'));
+        clear.addEventListener('click', () => { historyResult = ''; updateHistoryFilter(); void loadHistory(); });
+        feed.append(clear);
+      }
       return;
     }
     const nodes = [];
     let lastDay = feed.dataset.lastDay || '';
     for (const entry of entries) {
-      const day = new Date(entry.played_at).toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short' });
+      const played = new Date(entry.played_at);
+      const year = played.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
+      const day = played.toLocaleDateString(i18n.tag, { day: '2-digit', month: 'short', year });
       if (day !== lastDay) {
-        nodes.push(el('div', 'date-label', day.toUpperCase()));
+        nodes.push(el('h2', 'date-label', day));
         lastDay = day;
       }
       nodes.push(historyCard(entry));
@@ -2302,35 +2454,7 @@
   }
 
   function historyCard(entry) {
-    const result = resultOf(entry);
-    const card = el('article', `history-card ${entry.correct ? 'correct' : 'wrong'}`);
-    const status = el('div', 'history-status');
-    const badgeClass = { exact: 'exact', correct: 'success', wrong: 'danger' }[result];
-    status.append(
-      el('span', 'game-mini', gameLabel(entry.game)),
-      el('span', `result-badge ${badgeClass}`, RESULT_TEXT[result]),
-      el('small', null, entry.points > 0 ? `+${entry.points}` : '0'),
-    );
-
-    // first_team/second_team, exactly as the API names them: reading
-    // entry.first here is how this screen rendered blank team names.
-    const matchup = el('div', 'matchup');
-    const game = entry.game.toLowerCase();
-    const left = el('div', 'team-side');
-    left.append(teamMark(game, entry.first_team), el('strong', null, entry.first_team));
-    const versus = el('div', 'versus');
-    versus.append(el('b', null, entry.actual), el('span', null, t('ui.prediction_3', entry.predicted)));
-    const right = el('div', 'team-side right');
-    right.append(teamMark(game, entry.second_team), el('strong', null, entry.second_team));
-    matchup.append(left, versus, right);
-
-    const foot = el('div', 'history-foot');
-    const where = entry.chats > 1 ? t('ui.and_more', entry.chat, entry.chats - 1) : entry.chat || '';
-    foot.append(el('span', null, entry.event || ''), el('span', null, where));
-    card.append(status, matchup);
-    showConsensus(card, entry);
-    card.append(foot, scoreDetails(entry));
-    return card;
+    return matchRow(entry, true);
   }
 
   /**
@@ -2341,9 +2465,10 @@
   function renderFormStrip(recent, selector = '#formStrip') {
     const strip = document.querySelector(selector);
     if (!strip) return;
+    strip.setAttribute('aria-label', t('ui.recent_results') + ' · ' + recent.map((won) => t(won ? 'ui.correct_2' : 'ui.error')).join(', '));
     strip.replaceChildren(...recent.map((won) => {
       const mark = el('i', won ? 'form-mark won' : 'form-mark lost');
-      mark.setAttribute('aria-label', won ? t('ui.correct_2') : t('ui.error'));
+      mark.setAttribute('aria-hidden', 'true');
       return mark;
     }));
   }
@@ -2424,7 +2549,7 @@
       // because a logo alone is a guess about what somebody recognises.
       const logo = entry.logo ? gameLogoImage(entry.logo, entry.label) : el('i', 'game-dot');
       chip.append(logo, el('span', null, entry.label));
-      if (entry.accuracy !== null) chip.append(el('small', null, percentText(entry.accuracy)));
+      if (entry.accuracy !== null) chip.append(el('small', null, t('ui.scope_stats', percentText(entry.accuracy))));
       chip.addEventListener('click', () => setGame(entry.code));
       return chip;
     }));
@@ -2453,7 +2578,7 @@
       const chip = el('button', 'chat-chip' + (active ? ' active' : ''));
       chip.setAttribute('aria-pressed', String(active)); chip.dataset.chatId = entry.id === null ? '' : String(entry.id);
       chip.append(el('span', null, entry.label));
-      if (entry.count) chip.append(el('small', null, String(entry.count)));
+      if (entry.count) chip.append(el('small', null, t('ui.predictions', entry.count)));
       chip.addEventListener('click', () => setChat(entry.id));
       return chip;
     }));
@@ -2506,6 +2631,8 @@
 
   function showPersonalContent(visible) {
     for (const element of document.querySelectorAll('main, .bottom-nav, .header-actions')) element.hidden = !visible;
+    if (visible) syncBackButton(activeScreen());
+    else document.querySelector('#appBack').hidden = true;
   }
 
   let revoked = false;
@@ -2514,9 +2641,10 @@
     invalidateSession();
     cancelScreenReads();
     dashboard = dashboardScope = settings = adminChatID = annualChat = null;
-    yearAwards = []; recentEntries = []; annualChats = [];
+    recentEntries = []; annualChats = [];
     settingDrafts.clear(); expandedSettings.clear(); screenStack.length = 0;
-    for (const selector of ['main', '#chatRail', '#gameRail', '#profilePill', '#appStatus']) {
+    delete document.querySelector('#profilePill').dataset.initial;
+    for (const selector of ['main', '#chatRail', '#gameRail', '#profilePill', '#appStatus', '#chatRailRow span', '#gameRailRow span']) {
       document.querySelector(selector)?.replaceChildren();
     }
     try { tg?.BackButton?.hide?.(); } catch (_) { /* Optional on older clients. */ }
@@ -2525,7 +2653,7 @@
   function showAccessNotice(kind) {
     const notice = document.querySelector('#accessNotice');
     const shell = document.querySelector('#app'); if (!notice || !shell) return;
-    if (!document.querySelector('#sheetBackdrop').hidden) document.querySelector('#closeSheet').click();
+    closeSheet(false);
     showPersonalContent(false);
     if (kind !== 'failed' && dashboard && !revoked) clearPersonalContent();
     else cancelScreenReads();
@@ -2780,22 +2908,37 @@
 
   async function loadSchedule() {
     const root = document.querySelector('#scheduleList');
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    setText('#scheduleZone', zone ? t('ui.clock_zone', zone) : '');
     const revision = (loadVersions.get('schedule') || 0) + 1;
     loadVersions.set('schedule', revision);
     root.replaceChildren(emptyLine(t('ui.loading')));
     try {
       const body = await fetchJSON('/api/miniapp/v1/me/schedule' + scopeQuery(), { signed: true, requestKey: 'schedule' });
       if (revision !== loadVersions.get('schedule')) return;
-      const rows = body.entries.map((entry) => {
-        const row = el('article', 'match-row');
+      const rows = [];
+      let day = '';
+      for (const entry of body.entries) {
+        const date = new Date(entry.starts_at);
+        if (Number.isFinite(date.getTime()) && date.toDateString() !== day) {
+          day = date.toDateString();
+          rows.push(el('h2', 'schedule-label', date.toLocaleDateString(i18n.tag, { weekday: 'long', month: 'long', day: 'numeric' })));
+        }
+        const row = el('article', 'match-row schedule-row');
         const main = el('div', 'match-main');
-        main.append(el('strong', null, `${entry.first_team || '—'} · ${entry.second_team || '—'}`),
-          el('p', 'match-meta', `${entry.event} · ${gameLabel(entry.game)} · ${matchStartText(entry)}`));
+        const when = el('div', 'schedule-time');
+        const time = Number.isFinite(date.getTime()) ? date.toLocaleTimeString(i18n.tag, { hour: '2-digit', minute: '2-digit' }) : t('ui.time_to_be_confirmed');
+        when.append(el('strong', null, time));
+        if (entry.status === 'POSTPONED') when.append(el('span', null, t('ui.rescheduled')));
+        main.append(teamPair(entry), when);
+        row.append(fixtureContext(entry), main);
         const link = pollLink(entry.poll_url, t('ui.open_poll'), entry.starts_at, loadSchedule);
-        if (link) main.append(link);
-        row.append(main);
-        return row;
-      });
+        if (link) {
+          link.setAttribute('aria-label', t('ui.open_match_link', link.textContent, entry.first_team, entry.second_team, entry.event));
+          row.append(link);
+        }
+        rows.push(row);
+      }
       if (body.truncated) rows.push(emptyLine(t('ui.schedule_preview_limit')));
       root.replaceChildren(...(rows.length ? rows : [emptyLine(t('ui.schedule_empty'))]));
     } catch (error) {
@@ -2854,15 +2997,19 @@
       case 'duels': void loadMenu({}, 'duels'); break;
       case 'playoffs': void loadPlayoffs(); break;
       case 'comparison': void loadComparison(); break;
-      case 'analytics': void loadProgress(); void loadSegments(); void loadOverviewHistory(true); break;
+      case 'analytics': showInsights(insightSection); break;
       case 'history': void loadHistory(); break;
       case 'results': void loadResults(); break;
       case 'achievements': void loadChats(); void loadYearAwards(); void renderYearElection(); break;
       case 'profile': void loadAdminEntry(); break;
-      case 'admin': void loadMenu(menuAction, 'admin'); void loadSettings(); break;
+      case 'admin':
+        void loadMenu(menuAction, 'admin', Boolean(menuAction));
+        if (!menuAction) void loadSettings();
+        break;
       case 'admin-settings': void loadSettings(); break;
       case 'menu':
-        if (menuAction || (!revalidating && !document.querySelector('#menuSurface').childNodes.length)) void loadMenu(menuAction);
+        if (menuAction) openBotMenu(menuAction);
+        else showDirectory();
         break;
       case 'settings':
         if (settings) renderSettings(settings);
@@ -2883,9 +3030,11 @@
         scope.chat = null;
         return refresh();
       }
+      closeSheet(false);
       i18n.setLocale(data.user.locale);
-      applyDashboard(data);
+      updateHistoryFilter();
       renderFilterBar(data.games || [], data.chats || []);
+      applyDashboard(data);
       loadScreenData(activeScreen(), { preview: epoch === screenEpoch ? preview : undefined, revalidateSettings: revalidating });
       revalidating = false;
       const notice = document.querySelector('#accessNotice');
@@ -2907,20 +3056,27 @@
    * filtered set, and recomputing half of them here is how two screens
    * start disagreeing.
    */
-  async function setGame(game) {
-    if (scope.game === game) return;
-    scope.game = game;
-    for (const chip of document.querySelectorAll('#gameRail .game-chip')) { const active = chip.dataset.game === game; chip.classList.toggle('active', active); chip.setAttribute('aria-pressed', String(active)); }
-    currentGame = game || currentGame;
-    document.documentElement.dataset.game = game || 'all';
-    haptic();
-    await refresh();
+  function setGame(game) {
+    return setScope(game, scope.chat);
   }
 
-  async function setChat(chatID) {
-    if (scope.chat === chatID) return;
-    scope.chat = chatID;
-    for (const chip of document.querySelectorAll('#chatRail .chat-chip')) { const active = chip.dataset.chatId === (chatID === null ? '' : String(chatID)); chip.classList.toggle('active', active); chip.setAttribute('aria-pressed', String(active)); }
+  function setChat(chat) {
+    return setScope(scope.game, chat);
+  }
+
+  async function setScope(game, chat) {
+    closeSheet();
+    if (scope.game === game && scope.chat === chat) return;
+    scope.game = game;
+    scope.chat = chat;
+    currentGame = game || currentGame;
+    document.documentElement.dataset.game = game || 'all';
+    for (const chip of document.querySelectorAll('#gameRail button, #chatRail button')) {
+      const selected = chip.dataset.game !== undefined ? chip.dataset.game === game : chip.dataset.chatId === String(chat ?? '');
+      chip.classList.toggle('active', selected);
+      chip.setAttribute('aria-pressed', String(selected));
+    }
+    updateContextFilters();
     haptic();
     await refresh();
   }
@@ -2931,7 +3087,9 @@
     clearUnanswered();
     clearTimeout(playoffTimer);
     document.querySelector('#playoffRounds')?.replaceChildren();
-    document.querySelector('#progressBody')?.replaceChildren();
+    resetInsights();
+    clearResults();
+    document.querySelector('#resultsPeriodSwitch').replaceChildren();
     document.querySelector('#comparisonBody')?.replaceChildren();
     invalidateGroupMenus();
     for (const [key, version] of loadVersions) {
@@ -2943,6 +3101,12 @@
     ++annualRevision;
     clearTimeout(annualTimer);
     yearAwardsBusy = false;
+    yearAwardsError = false;
+    yearAwards = null;
+    chatMedalTotal = null;
+    for (const selector of ['#achievementList', '#achievementSummary', '#medalList', '#chatStandings', '#yearElection']) {
+      document.querySelector(selector)?.replaceChildren();
+    }
     if (!keepSettings) {
       ++adminChatRevision;
       cancelRequest('admin-chat-settings');
@@ -2955,7 +3119,7 @@
     if (suspended || revoked || !loadVersions.has('dashboard')) return;
     if (['unauthenticated', 'forbidden'].includes(document.querySelector('#app').dataset.state)) return;
     suspended = true;
-    if (!document.querySelector('#sheetBackdrop').hidden) document.querySelector('#closeSheet').click();
+    closeSheet(false);
     rememberSettingsUI();
     cancelScreenReads();
     ++refreshRevision;
@@ -2972,7 +3136,6 @@
     suspended = false;
     revalidating = true;
     settings = null;
-    yearAwardsLoaded = false; yearAwards = [];
     for (const selector of ['#adminSurface', '#favoritesSurface', '#favoritesStatus', '#duelsSurface', '#duelsStatus', '#menuSurface', '#menuStatus', '#adminStatus', '#adminChat', '#chatSettings', '#personalSettings', '#yearElection']) {
       document.querySelector(selector)?.replaceChildren();
     }
@@ -2987,7 +3150,7 @@
     const revision = ++refreshRevision;
     cancelRequest('schedule-export');
     recentEntries = [];
-    for (const selector of ['#scheduleList', '#historyFeed', '#activeList', '#recentMatches', '#rollingChart', '#playoffRounds', '#chatStandings', '#medalList', '#yearElection']) {
+    for (const selector of ['#scheduleList', '#historyFeed', '#activeList', '#recentMatches', '#rollingChart', '#playoffRounds']) {
       document.querySelector(selector)?.replaceChildren(emptyLine(t('ui.loading')));
     }
     setText('#activeCount', '');
@@ -3078,6 +3241,7 @@
     configureInput(field, options.key || label, value);
     const caption = el('label', null, label); caption.htmlFor = field.id;
     field.required = !!options.required;
+    if (options.placeholder) field.placeholder = options.placeholder;
     if (options.maxLength) field.maxLength = options.maxLength;
     if (type === 'number') { field.min = '0'; field.step = '1'; field.inputMode = 'numeric'; }
     const submit = el('button', 'menu-action', t('ui.save')); submit.type = 'submit';
@@ -3086,6 +3250,19 @@
     if (options.hint) {
       const hint = el('p', 'field-hint', options.hint); hint.id = field.id + '-hint';
       field.setAttribute('aria-describedby', hint.id); row.append(hint);
+    }
+    if (options.deviceZone) {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (zone && validZone(zone)) {
+        const useZone = el('button', 'text-action use-zone', t('ui.device_zone', zone));
+        useZone.type = 'button';
+        useZone.addEventListener('click', () => {
+          field.value = zone;
+          field.dispatchEvent(new Event('input'));
+          field.focus({ preventScroll: true });
+        });
+        row.append(useZone);
+      }
     }
     bindSettingForm(row, [field], submit, () => save(field.value.trim()), options.validate ? () => options.validate(field.value) : undefined);
     return row;
@@ -3135,10 +3312,20 @@
   const settingDrafts = new Map();
   const expandedSettings = new Map();
 
+  function fieldValue(field) {
+    return field.type === 'checkbox' ? String(field.checked) : field.value;
+  }
+
+  function trackChoice(chat, field, key) {
+    field.dataset.settingKey = 'chat-' + chat.id + '-' + key;
+    field.dataset.savedValue = fieldValue(field);
+  }
+
   function rememberSettingsUI() {
     const fields = [...document.querySelectorAll('[data-setting-key]')];
     for (const field of fields) {
-      if (field.value !== field.defaultValue) settingDrafts.set(field.dataset.settingKey, field.value);
+      const value = fieldValue(field);
+      if (value !== (field.dataset.savedValue ?? field.defaultValue)) settingDrafts.set(field.dataset.settingKey, value);
       else settingDrafts.delete(field.dataset.settingKey);
     }
     for (const section of document.querySelectorAll('[data-settings-section]')) {
@@ -3157,14 +3344,18 @@
     for (const draft of state.drafts) {
       const field = fields.find((entry) => entry.dataset.settingKey === draft.key);
       if (!field) continue;
-      const saved = field.value === draft.value.trim() || field.type === 'number' && field.value !== '' && Number(field.value) === Number(draft.value);
+      const saved = fieldValue(field) === draft.value.trim() || field.type === 'number' && field.value !== '' && Number(field.value) === Number(draft.value);
       if (saved) settingDrafts.delete(draft.key);
-      else if (field.value !== draft.value) { field.value = draft.value; field.dispatchEvent(new Event('input')); }
+      else {
+        if (field.type === 'checkbox') field.checked = draft.value === 'true';
+        else field.value = draft.value;
+        field.dispatchEvent(new Event(field.dataset.savedValue != null ? 'change' : 'input'));
+      }
     }
     for (const section of document.querySelectorAll('[data-settings-section]')) {
       if (expandedSettings.has(section.dataset.settingsSection)) section.open = expandedSettings.get(section.dataset.settingsSection);
     }
-    for (const owner of [document.querySelector('#personalSettings'), ...document.querySelectorAll('#chatSettings .settings-card')]) {
+    for (const owner of [document.querySelector('#personalSettings'), ...document.querySelectorAll('#chatSettings .chat-editor')]) {
       if (!owner) continue;
       for (const button of owner.querySelectorAll('button, select')) {
         if (!button.dataset.settingsControl) button.dataset.settingsControl = (owner.dataset.owner || 'personal') + ':' + (button.id || button.getAttribute('aria-label') || button.querySelector('strong')?.textContent || button.textContent);
@@ -3292,6 +3483,23 @@
     return { image, play };
   }
 
+  function menuRoute(item) {
+    return item.callback_data?.split('|').pop() || '';
+  }
+
+  function presentMenuButton(button, item, categories) {
+    const route = menuRoute(item);
+    const label = item.text || '';
+    if (categories) {
+      button.setAttribute('aria-pressed', String(Boolean(item.disabled)));
+      button.textContent = label.replace(/^✓\s+/, '');
+    } else if (route.startsWith('setup:pick:') && /^[✓○]\s/.test(label)) {
+      button.setAttribute('aria-pressed', String(label.startsWith('✓')));
+      button.textContent = label.slice(2);
+    }
+    if (['danger', 'success', 'primary'].includes(item.style)) button.dataset.style = item.style;
+  }
+
   function menuMessage(message, surface) {
     const card = el('article', 'settings-card menu-card');
     if (message.rich_message?.blocks) for (const block of message.rich_message.blocks) card.append(richMenuBlock(block));
@@ -3305,14 +3513,28 @@
     for (const buttons of message.reply_markup?.inline_keyboard || []) {
       if (surface === 'duels' && buttons.some((item) => item.callback_data?.startsWith('season:month:'))
           && buttons.some((item) => item.callback_data?.startsWith('season:week:'))) continue;
+      const categories = buttons.length === 3 && buttons.some((item) => item.disabled) &&
+        buttons.some((item) => /^(?:setup:pick:|settings:survey(?::list:|$))/.test(menuRoute(item)));
       const row = el('div', 'menu-actions');
+      if (categories) {
+        row.classList.add('menu-categories');
+        row.setAttribute('role', 'group');
+        row.setAttribute('aria-label', t('ui.setup_tab_picker'));
+      }
       for (const item of buttons) {
-        const button = el('button', 'menu-action', item.text); button.disabled = !!item.disabled;
+        if (item.web_app?.url) continue;
+        const button = el('button', 'menu-action', item.text);
+        button.disabled = Boolean(item.disabled);
         if (item.callback_data) button.dataset.menuAction = item.callback_data;
-        if (['danger', 'success', 'primary'].includes(item.style)) button.dataset.style = item.style;
+        const back = message.back_callback && item.callback_data === message.back_callback;
+        if (back) button.classList.add('menu-back');
+        presentMenuButton(button, item, categories);
         if (item.callback_data) button.addEventListener('click', () => {
+          if (back && atEmbeddedRoot(surface, item.callback_data)) { goBack(); return; }
           const action = { callback: item.callback_data };
-          if (item.callback_data === 'pstats:menu' && surface !== 'menu') showScreen('menu', { deeper: true, menuAction: action });
+          if (item.callback_data === 'hub:admin' && surface === 'admin') loadScreenData('admin');
+          else if (item.callback_data === 'hub:admin' && surface === 'menu') showScreen('admin', { deeper: true });
+          else if (item.callback_data === 'pstats:menu' && surface !== 'menu') showScreen('menu', { deeper: true, menuAction: action });
           else void loadMenu(action, surface);
         });
         else if (item.copy_text?.text) button.addEventListener('click', async () => {
@@ -3323,11 +3545,11 @@
             button.textContent = t('ui.copy_manual');
           }
         });
-        else if (item.url || item.web_app?.url) button.addEventListener('click', () => openMenuLink(item.url || item.web_app.url));
+        else if (item.url) button.addEventListener('click', () => openMenuLink(item.url));
         else button.disabled = true;
         row.append(button);
       }
-      card.append(row);
+      if (row.childElementCount) card.append(row);
     }
     if (message.topic_binding || message.reply_markup?.force_reply) {
       const form = el('form', 'menu-input-form'); const input = el('input'); input.required = true;
@@ -3358,6 +3580,19 @@
     for (const tab of competitionChoices) tab.setAttribute('aria-pressed', String(tab.dataset.competition === section));
   }
 
+  // Only follow the return action supplied with the current screen. Never replay a previous request.
+  const menuEntryBack = new Map();
+  function atEmbeddedRoot(surface, callback) {
+    return callback && callback === menuEntryBack.get(surface);
+  }
+
+  function returnInMenu(surface) {
+    const back = document.querySelector('#' + surface + 'Surface .menu-back');
+    if (!back || back.disabled || atEmbeddedRoot(surface, back.dataset.menuAction)) return false;
+    back.click();
+    return true;
+  }
+
   const menuBusy = new Map();
   let menuEpoch = 0;
 
@@ -3369,6 +3604,7 @@
       const home = document.querySelector('#' + surface + 'Home');
       if (home) home.disabled = false;
       menuBusy.delete(surface);
+      menuEntryBack.delete(surface);
       const root = document.querySelector('#' + surface + 'Surface');
       root?.removeAttribute('aria-busy');
       root?.replaceChildren();
@@ -3384,18 +3620,21 @@
       if (picker) picker.hidden = true;
     }
     document.querySelector('#adminEntryStatus')?.replaceChildren();
+    document.querySelector('#menuEntryStatus')?.replaceChildren();
     document.querySelector('#adminSettingsStatus')?.replaceChildren();
-    for (const button of document.querySelectorAll('#adminOpen, #adminSettingsOpen')) button.hidden = true;
+    for (const button of document.querySelectorAll('#adminOpen, #menuAdmin, #adminSettingsOpen')) button.hidden = true;
     const form = document.querySelector('#favoriteSearch');
     form?.reset();
     for (const field of document.querySelectorAll('#favoritesHome, #favoriteSearch input, #favoriteSearch button, #duelsHome, [data-competition]')) field.disabled = false;
   }
 
   async function loadAdminEntry() {
+    const screen = activeScreen();
     const epoch = screenEpoch;
-    const current = () => epoch === screenEpoch && activeScreen() === 'profile' && !suspended && !revoked;
-    const entry = document.querySelector('#adminOpen');
-    const status = document.querySelector('#adminEntryStatus');
+    const profile = screen === 'profile';
+    const current = () => epoch === screenEpoch && activeScreen() === screen && !suspended && !revoked;
+    const entry = document.querySelector(profile ? '#adminOpen' : '#menuAdmin');
+    const status = document.querySelector(profile ? '#adminEntryStatus' : '#menuEntryStatus');
     try {
       const view = await fetchJSON('/api/miniapp/v1/me/admin?view=entry', { signed: true, requestKey: 'admin-entry' });
       if (!current()) return;
@@ -3410,7 +3649,32 @@
     }
   }
 
-  async function loadMenu(action = {}, surface = 'menu') {
+  function showDirectory() {
+    const directory = document.querySelector('#menuDirectory');
+    menuBusy.delete('menu');
+    menuEntryBack.delete('menu');
+    const root = document.querySelector('#menuSurface');
+    root.removeAttribute('aria-busy');
+    root.replaceChildren();
+    const status = document.querySelector('#menuStatus');
+    status.hidden = true;
+    status.replaceChildren();
+    directory.hidden = false;
+    const home = document.querySelector('#menuHome');
+    home.hidden = true;
+    home.disabled = false;
+    void loadAdminEntry();
+    syncBackButton('menu');
+  }
+
+  function openBotMenu(action) {
+    document.querySelector('#menuDirectory').hidden = true;
+    document.querySelector('#menuHome').hidden = false;
+    syncBackButton('menu');
+    void loadMenu(action, 'menu', true);
+  }
+
+  async function loadMenu(action = {}, surface = 'menu', entry = false) {
     const isAdmin = surface === 'admin';
     const isDuels = surface === 'duels';
     const isTeams = surface === 'favorites';
@@ -3430,8 +3694,17 @@
     const disabled = controls.map((control) => control.disabled);
     controls.forEach((control) => { control.disabled = true; });
     const previousHeading = root.querySelector('.menu-copy')?.textContent;
+    const landing = (isAdmin || isDuels || isTeams) && !Object.keys(action).length;
+    const selection = root.contains(focusedControl) && focusedControl.matches('.menu-action[aria-pressed]') ? {
+      label: focusedControl.textContent,
+      category: !!focusedControl.closest('.menu-categories'),
+      top: focusedControl.getBoundingClientRect().top,
+    } : null;
+    if (isAdmin) {
+      document.querySelector('#adminDirectory').hidden = !landing;
+      home.hidden = true;
+    }
     try {
-      const landing = (isAdmin || isDuels || isTeams) && !Object.keys(action).length;
       const chat = (isDuels || isTeams) && Number(scope.chat) < 0 ? '?chat=' + encodeURIComponent(scope.chat) : '';
       const section = isDuels ? competitionSection : surface;
       const view = landing
@@ -3447,16 +3720,42 @@
       const cards = [], messages = [];
       for (const message of view.messages || []) {
         if (message.callback_query_id) { if (message.text) messages.push(message.text); continue; }
-        const card = menuMessage(message, surface); if (card.childNodes.length) cards.push(card);
+        const card = menuMessage(message, surface);
+        if (isAdmin && landing && card.querySelector('.menu-actions')) {
+          card.querySelector('.menu-copy')?.remove();
+          card.classList.add('admin-links');
+        }
+        if (card.childNodes.length) cards.push(card);
       }
-      if (cards.length) { root.replaceChildren(...cards); requestAnimationFrame(updateTableHints); }
+      if (entry || landing) menuEntryBack.delete(surface);
+      if (cards.length && entry) {
+        const initialReturn = view.messages?.find((item) => item.back_callback)?.back_callback;
+        if (initialReturn) menuEntryBack.set(surface, initialReturn);
+      }
+      if (cards.length) {
+        root.replaceChildren(...cards);
+        requestAnimationFrame(updateTableHints);
+      }
       else if (landing || !root.childNodes.length) root.replaceChildren(emptyLine(t(isAdmin ? 'ui.admin_empty' : 'ui.menu_empty')));
       notice.textContent = messages.join('\n'); notice.hidden = !messages.length;
       if (cards.length && activeScreen() === surface) {
         const input = root.querySelector('input');
-        if (previousHeading !== root.querySelector('.menu-copy')?.textContent) {
+        const pressed = selection && [...root.querySelectorAll('.menu-action[aria-pressed]')].find((item) =>
+          item.textContent === selection.label && Boolean(item.closest('.menu-categories')) === selection.category);
+        if (pressed) {
+          const focus = pressed.disabled ? pressed.closest('.menu-categories') : pressed;
+          if (focus) {
+            if (focus !== pressed) focus.tabIndex = -1;
+            focus.focus({ preventScroll: true });
+            window.scrollBy({ top: pressed.getBoundingClientRect().top - selection.top, behavior: 'instant' });
+          }
+        } else if (previousHeading !== root.querySelector('.menu-copy')?.textContent) {
           window.scrollTo({ top: 0, behavior: 'auto' });
-          const focus = input || root; focus.tabIndex = focus === root ? -1 : focus.tabIndex; focus.focus({ preventScroll: true });
+          if (action.callback || action.text) {
+            const focus = input || root;
+            if (focus === root) focus.tabIndex = -1;
+            focus.focus({ preventScroll: true });
+          }
         }
       }
     } catch (error) {
@@ -3469,6 +3768,7 @@
     } finally {
       const owns = menuBusy.get(surface) === generation;
       if (owns) {
+        if (isAdmin) home.hidden = (landing && !notice.classList.contains('is-error')) || Boolean(root.querySelector('.menu-back'));
         menuBusy.delete(surface); root.removeAttribute('aria-busy');
         controls.forEach((control, i) => { if (control.isConnected) control.disabled = disabled[i]; });
       }
@@ -3525,6 +3825,7 @@
     const personal = screen === 'settings';
     const root = document.querySelector(personal ? '#personalSettings' : screen === 'admin' ? '#adminSettingsStatus' : '#chatSettings');
     if (!root) return;
+    if (!root.childElementCount && screen !== 'admin') root.append(emptyLine(t('ui.settings_loading')));
     try {
       await settingsWrite.catch(() => {});
       if (revision !== loadVersions.get('settings')) return;
@@ -3548,24 +3849,26 @@
     }
   }
 
+  const languageOptions = { RU: 'ui.russian', EN: 'ui.english_name' };
+
   function renderSettings(data) {
     const remembered = rememberSettingsUI();
-    try {
-      const personal = document.querySelector('#personalSettings');
-      if (personal) {
-        personal.replaceChildren(
-          choiceRow(t('ui.language'), data.personal.locale === 'EN' ? 'English' : t('ui.russian'),
-            () => patchPersonal({ locale: data.personal.locale === 'EN' ? 'RU' : 'EN' }), undefined, 'personal-locale'),
-          // The operator chooses one logo source for the whole installation.
-          // Show it here as read-only so teams look the same for everyone.
-          choiceRow(t('ui.team_logos_cs2'), logoSource === 'hltv' ? 'HLTV' : t('ui.provider'), null,
-            t('ui.bot_wide_setting_changed_by_an_operator')),
-          editableSetting(t('ui.timezone'), data.personal.timezone, (timezone) => patchPersonal({ timezone }), 'text', { key: 'personal-timezone', hint: t('ui.zone_hint'), validate: (value) => validZone(value) ? '' : t('ui.zone_invalid') }),
-          editableSetting(t('ui.leaderboard_name'), data.personal.nickname, (nickname) => patchPersonal({ nickname }), 'text', { key: 'personal-nickname', hint: t('ui.nickname_hint'), maxLength: 40 }),
-          ...preferenceSections(data.personal.notify, (entry, on) => patchPersonal({ notify: { kind: entry.kind, on } }), 'personal'),
-        );
-      }
-    } finally { restoreSettingsUI(remembered); updateContextFilters(); }
+    const personal = document.querySelector('#personalSettings');
+    const prefs = data.personal;
+    const notifications = preferenceSections(prefs.notify, (entry, on) => patchPersonal({ notify: { kind: entry.kind, on } }), 'personal');
+    personal.replaceChildren(
+      settingSelect(personal, 'personal-locale', 'ui.language', prefs.locale, languageOptions, (locale) => patchPersonal({ locale })),
+      editableSetting(t('ui.leaderboard_name'), prefs.nickname, (nickname) => patchPersonal({ nickname }), 'text', {
+        key: 'personal-nickname', hint: t('ui.nickname_hint'), placeholder: t('ui.nickname_default'), maxLength: 40,
+      }),
+      editableSetting(t('ui.timezone'), prefs.timezone, (timezone) => patchPersonal({ timezone }), 'text', {
+        key: 'personal-timezone', hint: t('ui.zone_hint'), deviceZone: true, placeholder: t('ui.zone_default'),
+        validate: (value) => validZone(value) ? '' : t('ui.zone_invalid'),
+      }),
+      ...(notifications.length ? [el('h2', 'settings-heading', t('ui.personal_notify')), ...notifications] : []),
+    );
+    restoreSettingsUI(remembered);
+    updateContextFilters();
   }
 
   function discardUnavailableDrafts(chats) {
@@ -3601,7 +3904,7 @@
       ++adminChatRevision;
       cancelRequest('admin-chat-settings');
       root.removeAttribute('aria-busy');
-      root.replaceChildren(emptyLine(t(chats.length ? 'ui.admin_select_group' : 'ui.admin_empty')));
+      root.replaceChildren(...(chats.length ? [] : [emptyLine(t('ui.admin_empty'))]));
     }
     else if (activeScreen() === 'admin-settings') void loadAdminChatSettings();
   }
@@ -3686,6 +3989,18 @@
       settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'), controls, prefix + ':' + category, false));
   }
 
+  // Keep the native picker and let the visible value wrap on narrow screens.
+  function choicePicker(select) {
+    const frame = el('div', 'choice-picker');
+    const value = el('span', 'choice-value');
+    value.setAttribute('aria-hidden', 'true');
+    const sync = () => { value.textContent = select.selectedOptions[0]?.textContent || ''; };
+    select.addEventListener('change', sync);
+    sync();
+    frame.append(select, value);
+    return frame;
+  }
+
   function pollMediaSetting(chat, patch) {
     const box = el('div', 'poll-media-setting');
     const label = el('label', null, t('ui.poll_card_mode'));
@@ -3716,6 +4031,7 @@
       }
       apply.disabled = select.value === current;
     };
+    trackChoice(chat, select, 'poll-media');
     select.addEventListener('change', render);
     apply.addEventListener('click', async () => {
       apply.disabled = true; select.disabled = true;
@@ -3723,54 +4039,105 @@
       catch (error) { settingsSaveError(box, error); apply.disabled = false; }
       finally { select.disabled = false; }
     });
-    render(); box.append(label, select, preview, apply); return box;
+    render(); box.append(label, choicePicker(select), preview, apply); return box;
   }
 
   function oddsPolicySetting(chat, patch) {
-    const box=el('div','poll-media-setting');
-    const current=chat.odds_policy || {enabled:false,mode:'INFO',rankings:'BOTH',primary:'STANDARD'};
-    const enabled=el('input'); enabled.type='checkbox'; enabled.checked=current.enabled;
-    const enabledLabel=el('label','setting-row',t('ui.odds_enabled')); enabledLabel.append(enabled);
-    const modeLabels={WAIT:'ui.odds_mode_WAIT',INFO:'ui.odds_mode_INFO',LATE:'ui.odds_mode_LATE',SEPARATE:'ui.odds_mode_SEPARATE'};
-    const helpLabels={WAIT:'ui.odds_help_WAIT',INFO:'ui.odds_help_INFO',LATE:'ui.odds_help_LATE',SEPARATE:'ui.odds_help_SEPARATE'};
-    const rankingLabels={BOTH:'ui.odds_rank_BOTH',STANDARD:'ui.odds_rank_STANDARD',ODDS:'ui.odds_rank_ODDS'};
-    const mode=el('select'); mode.id='odds-mode-'+chat.id;
-    for (const value of ['WAIT','INFO','LATE','SEPARATE']) {const option=el('option',null,t(modeLabels[value]));option.value=value;option.selected=value===current.mode;mode.append(option);}
-    const modeLabel=el('label',null,t('ui.odds_publication'));modeLabel.htmlFor=mode.id;
-    const ranking=el('select');ranking.id='odds-ranking-'+chat.id;
-    const selected=current.rankings==='BOTH'?'BOTH':current.primary;
-    for (const value of ['BOTH','STANDARD','ODDS']) {const option=el('option',null,t(rankingLabels[value]));option.value=value;option.selected=value===selected;ranking.append(option);}
-    const rankingLabel=el('label',null,t('ui.odds_rankings'));rankingLabel.htmlFor=ranking.id;
-    const help=el('p','field-hint');help.setAttribute('aria-live','polite');
-    const render=()=>{help.textContent=t(helpLabels[mode.value]);};mode.addEventListener('change',render);render();
-    const apply=el('button','wide-link',t('ui.odds_save'));apply.addEventListener('click',async()=>{
-      apply.disabled=true;mode.disabled=true;ranking.disabled=true;enabled.disabled=true;
-      try {await patch({odds_policy:{enabled:enabled.checked,mode:mode.value,rankings:ranking.value==='BOTH'?'BOTH':'SINGLE',primary:ranking.value==='BOTH'?'STANDARD':ranking.value}});announce('ui.saved');}
-      catch(error){settingsSaveError(box,error);}
-      finally{apply.disabled=false;mode.disabled=false;ranking.disabled=false;enabled.disabled=false;}
+    const box = el('div', 'poll-media-setting');
+    const current = chat.odds_policy || { enabled: false, mode: 'INFO', rankings: 'BOTH', primary: 'STANDARD' };
+    const enabled = el('input');
+    enabled.type = 'checkbox';
+    enabled.checked = current.enabled;
+    trackChoice(chat, enabled, 'odds-enabled');
+    const enabledLabel = el('label', 'setting-row', t('ui.odds_enabled'));
+    enabledLabel.append(enabled);
+    const help = el('p', 'field-hint');
+    help.setAttribute('aria-live', 'polite');
+    function choice(key, labelKey, labels, selected) {
+      const select = el('select');
+      select.id = key + '-' + chat.id;
+      const label = el('label', null, t(labelKey));
+      label.htmlFor = select.id;
+      for (const [value, text] of Object.entries(labels)) {
+        const option = el('option', null, t(text));
+        option.value = value;
+        option.selected = value === selected;
+        select.append(option);
+      }
+      trackChoice(chat, select, key);
+      return [label, select];
+    }
+    const [modeLabel, mode] = choice('odds-mode', 'ui.odds_publication', {
+      WAIT: 'ui.odds_mode_WAIT', INFO: 'ui.odds_mode_INFO', LATE: 'ui.odds_mode_LATE', SEPARATE: 'ui.odds_mode_SEPARATE',
+    }, current.mode);
+    const [rankingLabel, ranking] = choice('odds-ranking', 'ui.odds_rankings', {
+      BOTH: 'ui.odds_rank_BOTH', STANDARD: 'ui.odds_rank_STANDARD', ODDS: 'ui.odds_rank_ODDS',
+    }, current.rankings === 'BOTH' ? 'BOTH' : current.primary);
+    const modeHelp = { WAIT: 'ui.odds_help_WAIT', INFO: 'ui.odds_help_INFO', LATE: 'ui.odds_help_LATE', SEPARATE: 'ui.odds_help_SEPARATE' };
+    const apply = el('button', 'wide-link', t('ui.odds_save'));
+    const controls = [enabled, mode, ranking];
+    const render = () => {
+      help.textContent = t(modeHelp[mode.value]);
+      apply.disabled = controls.every((field) => fieldValue(field) === field.dataset.savedValue);
+    };
+    for (const field of controls) field.addEventListener('change', render);
+    apply.addEventListener('click', async () => {
+      apply.disabled = true;
+      for (const field of controls) field.disabled = true;
+      const both = ranking.value === 'BOTH';
+      try {
+        await patch({ odds_policy: {
+          enabled: enabled.checked, mode: mode.value, rankings: both ? 'BOTH' : 'SINGLE',
+          primary: both ? current.primary : ranking.value,
+        } });
+        announce('ui.saved');
+      } catch (error) {
+        settingsSaveError(box, error);
+      } finally {
+        for (const field of controls) field.disabled = false;
+        render();
+      }
     });
-    box.append(enabledLabel,modeLabel,mode,help,rankingLabel,ranking,el('p','field-hint',t('ui.odds_future')),apply);return box;
+    render();
+    box.append(enabledLabel, modeLabel, choicePicker(mode), help, rankingLabel, choicePicker(ranking), el('p', 'field-hint', t('ui.odds_future')), apply);
+    return box;
+  }
+
+  function groupMenuButton(chat, label, callback) {
+    const button = el('button', 'wide-link group-action', t(label));
+    button.dataset.settingsControl = 'chat-' + chat.id + ':' + callback;
+    button.addEventListener('click', () => {
+      if (!button.isConnected || adminChatID !== String(chat.id) || activeScreen() !== 'admin-settings') return;
+      const menuAction = callback.startsWith('manage:open:') ? { callback } : { chat_id: Number(chat.id), callback };
+      showScreen('admin', { deeper: true, menuAction });
+    });
+    return button;
   }
 
   function chatSettingsCard(chat) {
-    const card = el('article', 'settings-card');
+    const card = el('article', 'chat-editor');
     card.dataset.owner = 'chat-' + chat.id;
-    card.append(el('h3', null, chat.title || t('ui.untitled')), el('p', 'field-hint', t('ui.settings_scope_hint')));
-    const manage = el('button', 'wide-link', t('ui.menu_group'));
-    manage.addEventListener('click', () => { showScreen('admin', { deeper: true, menuAction: { callback: 'manage:open:' + Number(chat.id).toString(36) } }); });
-    card.append(manage);
+    card.setAttribute('aria-label', chat.title || t('ui.untitled'));
+    if (chat.can_start_setup) {
+      const entry = el('section', 'setup-entry');
+      entry.append(groupMenuButton(chat, 'ui.admin_setup', 'setup:pick:0'), el('p', 'field-hint', t('ui.admin_setup_hint')));
+      card.append(entry);
+    }
     const patch = (body) => patchChat(chat.id, body);
-    const language = choiceRow(t('ui.language'), chat.locale === 'EN' ? 'English' : t('ui.russian'), () => patch({ locale: chat.locale === 'EN' ? 'RU' : 'EN' }));
-    const stream = choiceRow(t('ui.stream_language'), chat.stream_language === 'EN' ? 'English' : t('ui.russian'), () => patch({ stream_language: chat.stream_language === 'EN' ? 'RU' : 'EN' }));
+    const language = settingSelect(card, 'language-' + chat.id, 'ui.language', chat.locale, languageOptions, (locale) => patch({ locale }));
+    const stream = settingSelect(card, 'stream-language-' + chat.id, 'ui.stream_language', chat.stream_language || chat.locale, languageOptions,
+      (stream_language) => patch({ stream_language }));
     const zone = editableSetting(t('ui.timezone'), chat.timezone, (timezone) => patch({ timezone }), 'text', {
       key: 'chat-' + chat.id + '-timezone', required: true, hint: t('ui.chat_zone_hint'), validate: (value) => validZone(value) ? '' : t('ui.zone_invalid'),
     });
     const topic = editableSetting(t('ui.prediction_topic'), chat.default_topic_id, (value) => patch({ default_topic_id: value === '' ? 0 : Number(value) }), 'number', {
       key: 'chat-' + chat.id + '-topic', hint: t('ui.topic_hint'), validate: (value) => (value === '' || Number.isSafeInteger(Number(value)) && Number(value) >= 0) ? '' : t('ui.topic_invalid'),
     });
-    const topTier = choiceRow(t('ui.default_tournaments'), chat.top_tier_only ? t('ui.top_tier_only') : t('ui.all'), () => patch({ top_tier_only: !chat.top_tier_only }));
+    const topTier = settingSelect(card, 'tier-' + chat.id, 'ui.default_tournaments', chat.top_tier_only ? 'top' : 'all',
+      { all: 'ui.all', top: 'ui.top_tier_only' }, (value) => patch({ top_tier_only: value === 'top' }));
     const publication = switchRow({ kind: 'publication', on: chat.publish_matches_immediately }, (on) => patch({ publish_matches_immediately: on }), t('ui.publication_immediate'));
-    const resultFormat = choiceRow(t('ui.result_format'), t(chat.result_plain_text ? 'ui.result_text' : 'ui.result_table'), () => patch({result_plain_text: !chat.result_plain_text}));
+    const resultFormat = settingSelect(card, 'result-format-' + chat.id, 'ui.result_format', chat.result_plain_text ? 'text' : 'table',
+      { table: 'ui.result_table', text: 'ui.result_text' }, (value) => patch({ result_plain_text: value === 'text' }));
     const matchUpdates = switchRow({ kind: 'match-updates', on: chat.match_updates_immediate !== false }, (on) => patch({match_updates_immediate: on}), t('ui.match_updates'));
     const exactTiebreak = switchRow({ kind: 'exact-tiebreak', on: chat.exact_tiebreak === true }, (on) => patch({ exact_tiebreak: on }), t('ui.exact_tiebreak'));
     const quietSilent = switchRow({ kind: 'quiet-silent', on: chat.quiet_silent === true }, (on) => patch({ quiet_silent: on }), t('ui.quiet_silent'));
@@ -3801,23 +4168,33 @@
     const gameControls = [];
     for (const game of chat.games) {
       const label = GAME_TOGGLE_LABELS[game.game] || game.game;
-      gameControls.push(switchRow({ kind: game.game, on: game.enabled }, (on) => patch({ game: { game: game.game, enabled: on } }), label));
-      if (game.enabled) gameControls.push(switchRow({ kind: game.game + ':auto', on: game.auto_subscribe }, (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
+      if (!game.enabled) {
+        gameControls.push(switchRow({ kind: game.game, on: false }, () => patch({ game: { game: game.game, enabled: true } }), label));
+        continue;
+      }
+      const review = el('button', 'setting-row');
+      review.append(el('strong', null, label), el('span', 'setting-value', t('ui.game_disable_review')));
+      review.addEventListener('click', () => {
+        if (!review.isConnected || adminChatID !== String(chat.id)) return;
+        showScreen('admin', { deeper: true, menuAction: { chat_id: Number(chat.id), callback: 'settings:games:review:' + game.game } });
+      });
+      gameControls.push(review, switchRow({ kind: game.game + ':auto', on: game.auto_subscribe },
+        (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
     }
-    const grouped = groupPreferences((chat.notify || []).filter((entry) => !['model_odds','market_odds','market_late'].includes(entry.kind)), (entry, on) => patch({ notify: { kind: entry.kind, on } }));
+    const grouped = groupPreferences((chat.notify || []).filter((entry) => !['model_odds', 'market_odds', 'market_late', 'poll_media'].includes(entry.kind)), (entry, on) => patch({ notify: { kind: entry.kind, on } }));
     const categorySection = (category, extra = []) => settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'),
       [...(grouped.get(category) || []), ...extra, el('p', 'field-hint', t(PREFERENCE_HINTS[category]))], chat.id + ':' + category, false);
     const presetKeys={minimal:'ui.preset_minimal',basic:'ui.preset_basic',all:'ui.preset_all',custom:'ui.preset_custom'};
-    const presets = el('button', 'wide-link', t('ui.notification_presets')+' · '+t(presetKeys[chat.notify_preset] || presetKeys.custom));
-    presets.addEventListener('click', () => { showScreen('admin', { deeper: true, menuAction: { chat_id: Number(chat.id), callback: 'settings:presets' } }); });
+    const presets = groupMenuButton(chat, 'ui.notification_presets', 'settings:presets');
+    presets.textContent += ' · ' + t(presetKeys[chat.notify_preset] || presetKeys.custom);
     const yearPreview = el('div');
-    const yearButton = el('button', 'wide-link', t('ui.year_preview'));
-    yearButton.addEventListener('click', () => {
-      showScreen('admin', { deeper: true, menuAction: { chat_id: Number(chat.id), callback: 'settings:year:' } });
-    });
-    yearPreview.append(yearButton, el('p', 'field-hint', t('ui.year_hint')));
-    const advanced = [topic];
-    if (hasCS2(chat)) advanced.unshift(choiceRow(t('ui.team_flags_cs2'), chat.prefer_hltv_flags ? 'HLTV' : t('ui.provider'), () => patch({ prefer_hltv_flags: !chat.prefer_hltv_flags }), t('ui.other_games_always_use_the_match_provider')));
+    yearPreview.append(groupMenuButton(chat, 'ui.year_preview', 'settings:year:'), el('p', 'field-hint', t('ui.year_hint')));
+    const appearance = [language];
+    if (hasCS2(chat)) {
+      appearance.push(settingSelect(card, 'team-flags-' + chat.id, 'ui.team_flags_cs2', chat.prefer_hltv_flags ? 'hltv' : 'provider',
+        { provider: 'ui.provider', hltv: 'ui.hltv_label' }, (value) => patch({ prefer_hltv_flags: value === 'hltv' })),
+        el('p', 'field-hint', t('ui.other_games_always_use_the_match_provider')));
+    }
     const previewOptions = new Map((chat.notify || []).map((entry) => [entry.kind, entry]));
     const oddsControls = [oddsPolicySetting(chat, patch)];
     for (const kind of ['model_odds', 'market_odds', 'market_late']) {
@@ -3826,18 +4203,29 @@
       oddsControls.push(switchRow(entry, (on) => patch({ notify: { kind, on } }), t('ui.' + kind)));
     }
     oddsControls.push(el('p', 'field-hint', t('ui.odds_preview_help')));
+    const section = (key, title, controls) => settingsSection(t(title), controls, chat.id + ':' + key, false);
     card.append(
-      settingsSection(t('ui.game_settings'), [topTier, ...gameControls], chat.id + ':games', false),
-      settingsSection(t('ui.poll_settings'), [publication, scoring, exactTiebreak, el('p', 'field-hint', t('ui.scoring_hint')), pollMediaSetting(chat, patch), ...(groupPreferences((chat.notify || []).filter((entry) => entry.kind !== 'poll_media'), (entry, on) => patch({notify:{kind:entry.kind,on}})).get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint'))], chat.id + ':polls'),
-      settingsSection(t('ui.odds_section'), oddsControls, chat.id + ':odds', false),
-      categorySection('ai'),
-      settingsSection(t('ui.notification_settings'), [presets,
-        categorySection('matches', [notificationMode, el('p', 'field-hint', t('ui.notification_mode_help')), resultFormat, matchUpdates, aiRanked, leaderboard]), categorySection('tournaments', [eventTable]), categorySection('standings', [yearPreview]),
-        settingsSection(t('ui.quiet_hours') + ' · ' + quietText(chat), [quietSetting(chat, patch), quietSilent, el('p', 'field-hint', t('ui.quiet_scope_hint'))], chat.id + ':notify:quiet', false)], chat.id + ':notify', false),
-      categorySection('appearance'),
-      categorySection('experimental'),
-      settingsSection(t('ui.language_time'), [language, stream, zone], chat.id + ':time', false),
-      settingsSection(t('ui.advanced_settings'), advanced, chat.id + ':advanced', false),
+      section('games', 'ui.game_settings', [topTier, publication, ...gameControls]),
+      section('polls', 'ui.poll_settings', [
+        scoring, el('p', 'field-hint', t('ui.scoring_hint')), exactTiebreak, pollMediaSetting(chat, patch),
+        ...(grouped.get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint')),
+        categorySection('ai', [aiRanked]), section('odds', 'ui.odds_section', oddsControls),
+        groupMenuButton(chat, 'ui.admin_single_poll', 'settings:survey'),
+      ]),
+      section('notify', 'ui.notification_settings', [
+        presets, section('time', 'ui.admin_timing', [zone, topic, stream]),
+        settingsSection(t('ui.quiet_hours') + ' · ' + quietText(chat), [
+          quietSetting(chat, patch), quietSilent, el('p', 'field-hint', t('ui.quiet_scope_hint')),
+        ], chat.id + ':notify:quiet', false),
+        matchUpdates, categorySection('matches'), categorySection('tournaments'), categorySection('standings', [yearPreview]),
+      ]),
+      section('results', 'ui.result_settings', [
+        notificationMode, el('p', 'field-hint', t('ui.notification_mode_help')), resultFormat, leaderboard, eventTable,
+        groupMenuButton(chat, 'ui.result_lists', 'settings:result_lists'),
+      ]),
+      section('appearance-root', 'ui.appearance_settings', [...appearance, categorySection('appearance'), categorySection('experimental')]),
+      groupMenuButton(chat, 'ui.admin_members', 'settings:section:access'),
+      groupMenuButton(chat, 'ui.menu_group', 'manage:open:' + Number(chat.id).toString(36)),
     );
     return card;
   }
@@ -3865,34 +4253,17 @@
       option.selected = value === current;
       select.append(option);
     }
+    const picker = choicePicker(select);
     select.addEventListener('change', async () => {
       select.disabled = true;
       try { await write(select.value); current = select.value; announce('ui.saved'); }
-      catch (error) { select.value = current; settingsSaveError(card, error); }
-      finally { select.disabled = false; }
+      catch (error) {
+        select.value = current;
+        picker.querySelector('.choice-value').textContent = select.selectedOptions[0]?.textContent || '';
+        settingsSaveError(card, error);
+      } finally { select.disabled = false; restoreSettingControl(select.dataset.settingsControl); }
     });
-    row.append(label, select);
-    return row;
-  }
-
-  /** Without onTap, show the value and where it can be changed. */
-  function choiceRow(label, value, onTap, hint, controlKey) {
-    const row = el(onTap ? 'button' : 'div', 'setting-row' + (onTap ? '' : ' is-static'));
-    if (controlKey) row.dataset.settingsControl = controlKey;
-    const copy = el('div');
-    copy.append(el('strong', null, label));
-    if (hint) copy.append(el('small', null, hint));
-    row.append(copy, el('span', 'setting-value', value));
-    if (onTap) {
-      row.addEventListener('click', async () => {
-        if (row.disabled) return;
-        row.disabled = true;
-        haptic();
-        try { await onTap(); announce('ui.saved'); }
-        catch (error) { settingsSaveError(row.parentElement, error); }
-        finally { row.disabled = false; restoreSettingControl(row.dataset.settingsControl); }
-      });
-    }
+    row.append(label, picker);
     return row;
   }
 
@@ -3969,7 +4340,7 @@
 
   function patchChat(chatID, body) {
     const epoch = screenEpoch;
-    const current = () => epoch === screenEpoch && activeScreen() === 'admin-settings' && String(chatID) === adminChatID;
+    const current = () => epoch === screenEpoch && activeScreen() === 'admin-settings' && String(chatID) === adminChatID && !revoked && !suspended;
     loadVersions.set('settings', (loadVersions.get('settings') || 0) + 1);
     return queueSettingsWrite(async () => {
       const root = document.querySelector('#chatSettings');
@@ -3997,7 +4368,7 @@
   // --- navigation -----------------------------------------------------
 
   const screens = [...document.querySelectorAll('.screen')];
-  const navButtons = [...document.querySelectorAll('.bottom-nav button')];
+  const navButtons = [...document.querySelectorAll('[data-target]')];
   const screenStack = [];
   const screenScroll = new Map();
   const parentTab = { favorites: 'profile', schedule: 'dashboard', playoffs: 'results', comparison: 'results', duels: 'results', history: 'results', achievements: 'profile', settings: 'profile', admin: 'profile', 'admin-settings': 'profile', help: 'profile' };
@@ -4005,19 +4376,39 @@
   function activeScreen() { return screens.find((screen) => screen.classList.contains('is-active'))?.dataset.screen || 'dashboard'; }
 
   function goBack() {
+    if (activeSheet) { closeSheet(); return; }
     if (revoked || suspended) return;
     const current = activeScreen();
+    if (returnInMenu(current)) return;
+    if (current === 'menu' && !screenStack.length && document.querySelector('#menuDirectory').hidden) {
+      showDirectory();
+      return;
+    }
     showScreen(screenStack.pop() || parentTab[current] || 'dashboard', { back: true });
   }
 
   function updateContextFilters() {
-    const wrap = document.querySelector('#filterBar'); if (!wrap) return;
+    const wrap = document.querySelector('#filterBar');
     const current = activeScreen();
-    setText('#chatRail button[data-chat-id=""] span', t(current === 'schedule' ? 'ui.personal_subscriptions' : current === 'favorites' ? 'ui.favorites_choose' : 'ui.all_chats'));
-    const hasChat = !document.querySelector('#chatRailRow')?.hidden;
-    const hasGame = current !== 'favorites' && !document.querySelector('#gameRailRow')?.hidden;
-    const scoped = ['dashboard', 'favorites', 'analytics', 'schedule', 'results', 'playoffs', 'comparison', 'history', 'achievements', 'profile'].includes(current);
-    wrap.hidden = document.querySelector('main').hidden || !(scoped && (hasChat || hasGame));
+    const chatLabel = current === 'schedule' ? 'ui.personal_subscriptions' : current === 'favorites' ? 'ui.favorites_choose' : 'ui.all_chats';
+    setText('#chatRail button[data-chat-id=""] span', t(chatLabel));
+    const gameButton = document.querySelector('#gameRailRow');
+    const chatButton = document.querySelector('#chatRailRow');
+    const year = current === 'achievements' && !document.querySelector('[data-award-panel="year"]').hidden;
+    const chatOnly = current === 'favorites' || current === 'duels' || year;
+    gameButton.hidden = chatOnly || !document.querySelector('#gameRail button');
+    chatButton.hidden = !document.querySelector('#chatRail button');
+    for (const [button, rail, label, active] of [
+      [gameButton, '#gameRail', 'ui.game', scope.game],
+      [chatButton, '#chatRail', 'ui.chat', scope.chat],
+    ]) {
+      const selection = document.querySelector(rail + ' [aria-pressed="true"] span')?.textContent || '';
+      button.querySelector('span').textContent = selection;
+      button.setAttribute('aria-label', t(label) + ' · ' + selection);
+      button.classList.toggle('is-filtered', Boolean(active));
+    }
+    const scoped = chatOnly || ['dashboard', 'analytics', 'schedule', 'results', 'playoffs', 'comparison', 'history', 'achievements', 'profile'].includes(current);
+    wrap.hidden = document.querySelector('main').hidden || !scoped || (chatButton.hidden && gameButton.hidden);
   }
 
   function showScreen(name, { deeper = false, back = false, menuAction } = {}) {
@@ -4036,13 +4427,15 @@
       screen.classList.add('is-entering');
       if (back) screen.classList.add('from-back');
     }
-    const selectedTab = parentTab[name] || name;
+    const isTab = (screen) => navButtons.some((button) => button.dataset.target === screen);
+    const selectedTab = isTab(name) ? name : [...screenStack].reverse().find(isTab) || parentTab[name];
     for (const button of navButtons) {
       const active = button.dataset.target === selectedTab;
       button.classList.toggle('active', active);
       if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
     }
     updateContextFilters(); requestAnimationFrame(updateTableHints);
+    if (name === 'history') updateHistoryFilter();
     window.scrollTo({ top: deeper ? 0 : screenScroll.get(name) || 0, behavior: 'auto' });
     if (current !== name) {
       const heading = screens.find((screen) => screen.dataset.screen === name)?.querySelector('h1');
@@ -4058,9 +4451,11 @@
 
   function syncBackButton(name) {
     const inline = document.querySelector('#appBack');
-    if (inline) inline.hidden = screenStack.length === 0 && !parentTab[name];
+    const subpage = name === 'menu' && document.querySelector('#menuDirectory')?.hidden;
+    if (inline) inline.hidden = document.querySelector('main').hidden ||
+      (!subpage && !screenStack.length && !parentTab[name] && name !== 'profile');
     const back = tg?.BackButton; if (!back) return;
-    try { if (name === 'dashboard' && screenStack.length === 0) back.hide(); else back.show(); }
+    try { if (!activeSheet && name === 'dashboard' && screenStack.length === 0) back.hide(); else back.show(); }
     catch (_) { /* The in-app button remains available. */ }
   }
 
@@ -4068,43 +4463,109 @@
 
   document.querySelector('#exportSchedule')?.addEventListener('click', downloadSchedule);
 
-  function initFilters() {
-    for (const chip of document.querySelectorAll('.filter-rail .chip')) {
-      chip.addEventListener('click', () => {
-        for (const other of document.querySelectorAll('.filter-rail .chip')) other.classList.remove('selected');
-        chip.classList.add('selected');
-      });
-    }
+  let activeSheet = null;
+
+  function closeSheet(restoreFocus = true) {
+    if (!activeSheet) return;
+    const { backdrop, trigger } = activeSheet;
+    activeSheet = null;
+    backdrop.hidden = true;
+    document.querySelector('#app').inert = false;
+    document.body.style.overflow = '';
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) trigger.focus({ preventScroll: true });
+    syncBackButton(activeScreen());
   }
 
-  function initSheet() {
-    const backdrop = document.querySelector('#sheetBackdrop'); if (!backdrop) return;
-    const dialog = document.querySelector('#historyFilterDialog');
+  function showSheet(backdrop, trigger, first) {
+    if (revoked || suspended || activeSheet) return;
+    activeSheet = { backdrop, trigger };
+    backdrop.hidden = false;
+    document.querySelector('#app').inert = true;
+    document.body.style.overflow = 'hidden';
+    trigger.setAttribute('aria-expanded', 'true');
+    const dialog = backdrop.querySelector('#scopeDialog, #historyFilterDialog');
+    dialog.scrollTop = 0;
+    (first || dialog).focus({ preventScroll: true });
+    if (first) first.scrollIntoView({ block: 'nearest' });
+    syncBackButton(activeScreen());
+    haptic('impact');
+  }
+
+  function showHistoryFilter() {
     const trigger = document.querySelector('#filterButton');
-    const shell = document.querySelector('#app');
-    trigger?.setAttribute('aria-controls', 'historyFilterDialog'); trigger?.setAttribute('aria-expanded', 'false');
-    let previousFocus;
-    const open = () => {
-      previousFocus = document.activeElement;
-      const select = document.querySelector('#filterResult'); if (select) select.value = historyResult;
-      backdrop.hidden = false; shell.inert = true; document.body.style.overflow = 'hidden';
-      trigger?.setAttribute('aria-expanded', 'true'); select?.focus(); haptic('impact');
-    };
-    const close = () => {
-      backdrop.hidden = true; shell.inert = false; document.body.style.overflow = '';
-      trigger?.setAttribute('aria-expanded', 'false'); previousFocus?.focus({ preventScroll: true });
-    };
-    trigger?.addEventListener('click', open);
-    document.querySelector('#closeSheet')?.addEventListener('click', close);
-    document.querySelector('#applyFilters')?.addEventListener('click', () => {
-      historyResult = document.querySelector('#filterResult')?.value || ''; void loadHistory(); close();
+    const select = document.querySelector('#filterResult');
+    select.value = historyResult;
+    showSheet(document.querySelector('#sheetBackdrop'), trigger, select);
+  }
+
+  function updateHistoryFilter() {
+    const button = document.querySelector('#filterButton');
+    button.classList.toggle('is-filtered', Boolean(historyResult));
+    const select = document.querySelector('#filterResult');
+    select.value = historyResult;
+    const outcome = select.selectedOptions[0]?.textContent;
+    button.querySelector('span').textContent = historyResult ? outcome : t('ui.outcome');
+    button.setAttribute('aria-label', historyResult ? t('ui.history_res', outcome) : t('ui.outcome'));
+  }
+
+  function filterChatNames() {
+    const query = document.querySelector('#chatSearch').value.toLocaleLowerCase(i18n.tag).trim();
+    const options = [...document.querySelectorAll('#chatRail button')];
+    for (const option of options) {
+      const label = option.querySelector('span').textContent.toLocaleLowerCase(i18n.tag);
+      option.hidden = Boolean(query) && (!option.dataset.chatId || !label.includes(query));
+    }
+    document.querySelector('#emptySearch').hidden = !query || options.some((option) => !option.hidden);
+  }
+
+  function showScope(game) {
+    const trigger = document.querySelector(game ? '#gameRailRow' : '#chatRailRow');
+    document.querySelector('#scopeTitle').textContent = t(game ? 'ui.scope_game' : 'ui.scope_chat');
+    const games = document.querySelector('#gameRail'), chats = document.querySelector('#chatRail');
+    games.hidden = !game;
+    chats.hidden = game;
+    const search = document.querySelector('#chatSearch');
+    search.value = '';
+    search.hidden = game || chats.childElementCount < 8;
+    filterChatNames();
+    document.querySelector('#clearScope').hidden = !scopeIsNarrowed();
+    const selected = (game ? games : chats).querySelector('[aria-pressed="true"]');
+    showSheet(document.querySelector('#scopeBackdrop'), trigger, selected);
+  }
+
+  function initSheets() {
+    const button = document.querySelector('#filterButton');
+    button.setAttribute('aria-controls', 'historyFilterDialog');
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', showHistoryFilter);
+    document.querySelector('#applyFilters').addEventListener('click', () => {
+      historyResult = document.querySelector('#filterResult').value;
+      updateHistoryFilter();
+      closeSheet();
+      void loadHistory();
     });
-    backdrop.addEventListener('click', (event) => { if (event.target === backdrop) close(); });
+    document.querySelector('#gameRailRow').addEventListener('click', () => showScope(true));
+    document.querySelector('#chatRailRow').addEventListener('click', () => showScope(false));
+    document.querySelector('#chatSearch').addEventListener('input', filterChatNames);
+    document.querySelector('#clearScope').addEventListener('click', () => setScope('', null));
+    for (const close of document.querySelectorAll('#closeSheet, #closeScope')) close.addEventListener('click', () => closeSheet());
+    for (const backdrop of document.querySelectorAll('.sheet-backdrop')) {
+      backdrop.addEventListener('click', (event) => { if (event.target === backdrop) closeSheet(); });
+    }
     document.addEventListener('keydown', (event) => {
-      if (backdrop.hidden) return;
-      if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+      if (!activeSheet) {
+        if (event.key === 'Escape' && !document.querySelector('#appBack').hidden) {
+          event.preventDefault();
+          goBack();
+        }
+        return;
+      }
+      if (event.key === 'Escape') { event.preventDefault(); closeSheet(); return; }
       if (event.key !== 'Tab') return;
-      const focusable = [...dialog.querySelectorAll('button, select, input, a[href]')].filter((control) => !control.disabled);
+      const focusable = [...activeSheet.backdrop.querySelectorAll('button, select, input, a[href]')]
+        .filter((control) => !control.disabled && control.getClientRects().length);
       const first = focusable[0], last = focusable[focusable.length - 1];
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -4147,9 +4608,16 @@
   function init() {
     initTelegram();
     window.addEventListener('resize', updateTableHints);
+    if (window.ResizeObserver) {
+      const nav = document.querySelector('.bottom-nav');
+      new ResizeObserver(() => {
+        if (nav.offsetHeight) document.documentElement.style.setProperty('--measured-nav-height', nav.offsetHeight + 'px');
+      }).observe(nav, { box: 'border-box' });
+    }
     document.querySelector('#appBack').addEventListener('click', goBack);
     document.querySelector('#feedbackOpen').addEventListener('click', () => { showScreen('menu', { deeper: true, menuAction: { callback: 'idea:menu' } }); });
-    document.querySelector('#oddsContestsOpen').addEventListener('click', () => { void loadMenu({callback:'odds:mine'}); });
+    document.querySelector('#oddsContestsOpen').addEventListener('click', () => openBotMenu({ callback: 'odds:mine' }));
+    document.querySelector('#botOpen').addEventListener('click', () => openBotMenu({}));
     document.querySelector('#adminChat').addEventListener('change', (event) => {
       adminChatID = event.target.value || null;
       void loadAdminChatSettings();
@@ -4172,8 +4640,8 @@
       void loadMenu({ callback: 'team:home:' + group + ':0', search }, 'favorites');
     });
     document.querySelector('#duelsHome').addEventListener('click', () => { void loadMenu({}, 'duels'); });
-    document.querySelector('#adminHome').addEventListener('click', () => { void loadMenu({}, 'admin'); });
-    document.querySelector('#menuHome').addEventListener('click', () => { void loadMenu(); });
+    document.querySelector('#adminHome').addEventListener('click', () => loadScreenData('admin'));
+    document.querySelector('#menuHome').addEventListener('click', showDirectory);
     themePicker.addEventListener('change', () => {
       try {
         localStorage.setItem(themeStorageKey, themePicker.value);
@@ -4196,7 +4664,15 @@
       /* older clients have no BackButton */
     }
 
-    for (const button of navButtons) button.addEventListener('click', () => showScreen(button.dataset.target));
+    for (const button of navButtons) button.addEventListener('click', () => {
+      const destination = button.dataset.target;
+      if (destination === activeScreen()) {
+        if (destination === 'menu' && document.querySelector('#menuDirectory').hidden) showDirectory();
+        window.scrollTo({ top: 0 });
+        return;
+      }
+      showScreen(destination, { deeper: destination === 'profile' && parentTab[activeScreen()] !== 'profile' });
+    });
     // A link into another screen goes deeper; a tab doesn't.
     for (const button of document.querySelectorAll('[data-go]')) {
       button.addEventListener('click', () => showScreen(button.dataset.go, { deeper: true }));
@@ -4230,8 +4706,18 @@
         button.disabled = false;
       }
     });
-    initFilters();
-    initSheet();
+    for (const button of insightButtons) button.addEventListener('click', () => {
+      if (insightSection === button.dataset.insight) return;
+      haptic();
+      showInsights(button.dataset.insight);
+    });
+    for (const tab of document.querySelectorAll('[data-award]')) tab.addEventListener('click', () => {
+      if (tab.getAttribute('aria-pressed') === 'true') return;
+      haptic();
+      selectPanel('award', tab.dataset.award);
+      updateContextFilters();
+    });
+    initSheets();
 
     document.addEventListener('visibilitychange', () => document.hidden ? suspend() : resume());
     window.addEventListener('pagehide', suspend);

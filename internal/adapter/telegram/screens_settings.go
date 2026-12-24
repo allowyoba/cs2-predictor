@@ -26,6 +26,49 @@ func (h *UpdateHandler) localeName(of, in common.LocaleCode) string {
 func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, settings chat.Settings, dmContext bool) error {
 	locale := settings.Locale
 	category, _ := ctx.Value(settingsCategoryKey{}).(string)
+	controls, err := h.visibleControls(ctx, target, settings.ChatID)
+	if err != nil {
+		return err
+	}
+	sections := h.settingsSections(settings, controls)
+	text := bold(escapeHTML(h.Texts.Get("menu.settings", locale)))
+	var rows [][]InlineButton
+	if category == "" && controls.admin {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.title", locale), "setup:pick:0")})
+	}
+	if !controls.settings && category != "access" {
+		category = ""
+	}
+	for _, section := range sections {
+		if !controls.settings && section.category != "access" {
+			continue
+		}
+		if category == "" {
+			rows = append(rows, []InlineButton{button(h.Texts.Get(section.titleKey, locale), "settings:section:"+section.category)})
+		}
+		if category == section.category {
+			text += "\n" + bold(escapeHTML(h.Texts.Get(section.titleKey, locale))) + "\n" + h.Texts.Get(section.titleKey+"_hint", locale)
+			rows = section.rows
+		}
+	}
+	if dmContext && controls.settings && category == "" {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("settings.apply_all", locale), "bulk:menu")})
+	}
+	back := "menu:main"
+	if category != "" {
+		back = "settings:root"
+	}
+	rows = append(rows, []InlineButton{h.backButton(locale, back)})
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+type settingsSection struct {
+	category, titleKey string
+	rows               [][]InlineButton
+}
+
+func (h *UpdateHandler) settingsSections(settings chat.Settings, controls panelControls) []settingsSection {
+	locale := settings.Locale
 	mode := h.Texts.Get("settings.tournaments_all", locale)
 	if settings.DefaultTopTierOnly {
 		mode = h.Texts.Get("settings.tournaments_top", locale)
@@ -35,62 +78,45 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 		{button(h.Texts.Get("settings.tournaments_label", locale, mode), "settings:top_tier")},
 		{button(h.Texts.Get("settings.auto_subscribe_label", locale, h.autoSubscribeState(settings)), "settings:auto_subscribe")},
 		h.switchRow(locale, "settings.defer_matches", "settings:defer_matches", !settings.PublishMatchesImmediately),
+	}
+	polls := [][]InlineButton{
+		{button(h.Texts.Get("notify.section.polls", locale), "settings:notifycat:polls")},
 		{button(h.Texts.Get("settings.scoring", locale, h.pointsModeLabel(settings.PointsMode, locale)), "settings:scoring")},
+		{button(h.Texts.Get("notify.section.ai", locale), "settings:notifycat:ai")},
+		{button(h.Texts.Get("settings.ai_ranked", locale, h.settingState(settings.AIBenchmarkRanked, locale)), "settings:ai_ranked")},
+		{button(h.Texts.Get("survey.title", locale), "settings:survey")},
 	}
 	if h.Odds != nil {
-		tournaments = append(tournaments, []InlineButton{button(h.Texts.Get("odds.button", locale), "settings:odds")})
+		polls = append(polls, []InlineButton{button(h.Texts.Get("odds.button", locale), "settings:odds")})
 	}
 	appearance := [][]InlineButton{{button(h.Texts.Get("settings.language_label", locale, h.localeName(locale, locale)), "settings:locale")}}
 	if settings.GameEnabled(competition.GameCS2) {
 		appearance = append(appearance, []InlineButton{button(h.flagSourceLabel(settings), "settings:flags")})
 	}
 	appearance = append(appearance, []InlineButton{button(h.Texts.Get("notify.section.appearance", locale), "settings:notifycat:appearance")}, []InlineButton{button(h.Texts.Get("notify.section.experimental", locale), "settings:notifycat:experimental")})
-	sections := []struct {
-		category, titleKey string
-		rows               [][]InlineButton
-	}{
+	access := []InlineButton{button(h.Texts.Get("settings.moderators", locale), "settings:moderators")}
+	if controls.stats {
+		access = append(access, button(h.Texts.Get("settings.history", locale), "settings:history"))
+	}
+	return []settingsSection{
 		{"tournaments", "settings.section_tournaments", tournaments},
+		{"polls", "settings.section_polls", polls},
 		{"messages", "settings.section_messages", [][]InlineButton{
 			{button(h.Texts.Get("settings.notifications", locale), "settings:notify")},
-			{button(h.Texts.Get("survey.title", locale), "settings:survey")},
-			{button(h.Texts.Get("notify.section.polls", locale), "settings:notifycat:polls")},
-			{button(h.Texts.Get("notify.section.ai", locale), "settings:notifycat:ai")},
 			{button(h.Texts.Get("settings.match_updates", locale, h.settingState(settings.MatchUpdatesImmediate, locale)), "settings:match_updates")},
-			{button(h.Texts.Get("settings.ai_ranked", locale, h.settingState(settings.AIBenchmarkRanked, locale)), "settings:ai_ranked")},
-			{button(h.Texts.Get("settings.result_format", locale, h.Texts.Get(ternary(settings.ResultPlainText, "settings.result_text", "settings.result_table"), locale)), "settings:result_format")},
-			{button(h.Texts.Get("settings.result_size", locale, h.resultSizeLabel(settings)), "settings:result_size")},
-			{button(h.Texts.Get("settings.notification_mode", locale, h.reportLabel("notification_mode", int(settings.NotificationMode), locale)), "settings:notification_mode")},
-			{button(h.Texts.Get("settings.event_table", locale, h.reportLabel("event_table", int(settings.EventTableMode), locale)), "settings:event_table")},
-			{button(h.Texts.Get("settings.result_lists", locale, h.resultListVisibilityLabel(settings.ResultListVisibility, locale)), "settings:result_lists")},
 			{button(h.Texts.Get("settings.timezone_label", locale, settings.Timezone), "settings:timezone")},
 			{button(h.Texts.Get("settings.stream_language_label", locale, h.localeName(settings.StreamLocale(), locale)), "settings:stream_language")},
 		}},
+		{"results", "settings.section_results", [][]InlineButton{
+			{button(h.Texts.Get("settings.notification_mode", locale, h.reportLabel("notification_mode", int(settings.NotificationMode), locale)), "settings:notification_mode")},
+			{button(h.Texts.Get("settings.result_format", locale, h.Texts.Get(ternary(settings.ResultPlainText, "settings.result_text", "settings.result_table"), locale)), "settings:result_format")},
+			{button(h.Texts.Get("settings.result_size", locale, h.resultSizeLabel(settings)), "settings:result_size")},
+			{button(h.Texts.Get("settings.event_table", locale, h.reportLabel("event_table", int(settings.EventTableMode), locale)), "settings:event_table")},
+			{button(h.Texts.Get("settings.result_lists", locale, h.resultListVisibilityLabel(settings.ResultListVisibility, locale)), "settings:result_lists")},
+		}},
 		{"appearance", "settings.section_appearance", appearance},
-		{"access", "settings.section_access", [][]InlineButton{{button(h.Texts.Get("settings.moderators", locale), "settings:moderators"), button(h.Texts.Get("settings.history", locale), "settings:history")}}},
+		{"access", "settings.section_access", [][]InlineButton{access}},
 	}
-	text := bold(escapeHTML(h.Texts.Get("menu.settings", locale)))
-	var rows [][]InlineButton
-	for _, section := range sections {
-		if category == "" {
-			rows = append(rows, []InlineButton{button(h.Texts.Get(section.titleKey, locale), "settings:section:"+section.category)})
-		}
-		if category == section.category {
-			text += "\n" + bold(escapeHTML(h.Texts.Get(section.titleKey, locale)))
-			rows = section.rows
-		}
-	}
-	if category == "" {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.title", locale), "setup:pick:0")})
-	}
-	if dmContext && category == "" {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("settings.apply_all", locale), "bulk:menu")})
-	}
-	back := "menu:main"
-	if category != "" {
-		back = "settings:root"
-	}
-	rows = append(rows, []InlineButton{h.backButton(locale, back)})
-	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
 // gameLabelKey maps a GameCode to its i18n key — the only place that
@@ -173,12 +199,12 @@ func (h *UpdateHandler) flagSourceLabel(settings chat.Settings) string {
 func (h *UpdateHandler) gamesView(ctx context.Context, target replyTarget, settings chat.Settings) error {
 	rows := make([][]InlineButton, 0, len(competition.Games)+1)
 	for _, code := range competition.Games {
-		mark := "⬜️ "
+		mark, action := "⬜️ ", "on"
 		if settings.GameEnabled(code) {
-			mark = "✅ "
+			mark, action = "✅ ", "review"
 		}
 		label := mark + h.Texts.Get(gameLabelKey(code), settings.Locale)
-		rows = append(rows, []InlineButton{button(label, "settings:games:toggle:"+string(code))})
+		rows = append(rows, []InlineButton{button(label, "settings:games:"+action+":"+string(code))})
 	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:tournaments")})
 	text := bold(h.Texts.Get("settings.games_title", settings.Locale))
@@ -288,7 +314,7 @@ func (h *UpdateHandler) resultSizeView(ctx context.Context, target replyTarget, 
 		}
 		choices = append(choices, button(label, "settings:result_size:"+strconv.Itoa(size)))
 	}
-	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("settings.result_size_help", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{choices, {h.backButton(settings.Locale, "settings:section:messages")}}})
+	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("settings.result_size_help", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{choices, {h.backButton(settings.Locale, "settings:section:results")}}})
 }
 
 func (h *UpdateHandler) setResultSize(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, raw string) (bool, error) {
@@ -318,9 +344,11 @@ func settingsCategoryForCallback(data string) string {
 		name    string
 		actions []string
 	}{
-		{"tournaments", []string{"games", "top_tier", "auto_subscribe", "defer_matches", "odds", "scoring", "exact_tiebreak"}},
-		{"messages", []string{"notify", "match_updates", "ai_ranked", "result_format", "result_size", "result_lists", "event_table", "notification_mode", "quiet", "quiet_silent", "timezone", "tz", "stream_language"}},
-		{"appearance", []string{"locale", "flags"}},
+		{"tournaments", []string{"games", "top_tier", "auto_subscribe", "defer_matches"}},
+		{"polls", []string{"odds", "scoring", "exact_tiebreak", "ai_ranked", "survey", "notifycat:polls", "notifycat:ai"}},
+		{"messages", []string{"notify", "match_updates", "quiet", "quiet_silent", "timezone", "tz", "stream_language"}},
+		{"results", []string{"result_format", "result_size", "result_lists", "event_table", "notification_mode"}},
+		{"appearance", []string{"locale", "flags", "notifycat:appearance", "notifycat:experimental"}},
 		{"access", []string{"moderators", "history"}},
 	} {
 		if data == "settings:section:"+category.name {

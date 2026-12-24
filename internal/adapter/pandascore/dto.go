@@ -44,7 +44,7 @@ type opponentDTO struct {
 
 type resultDTO struct {
 	TeamID int64 `json:"team_id"`
-	Score  int   `json:"score"`
+	Score  *int  `json:"score"`
 }
 
 type streamDTO struct {

@@ -97,9 +97,11 @@ type PollPublication struct {
 }
 
 type ReminderTarget struct {
-	ChatID   common.ChatID
-	ClosesAt time.Time
-	Link     string
+	ChatID                common.ChatID
+	ClosesAt              time.Time
+	Link                  string
+	ChatTitle             string
+	FirstTeam, SecondTeam string
 }
 
 type ReminderPoll struct {

@@ -36,7 +36,10 @@ func (s *stubActive) PredictionsForChats(context.Context, common.UserID, competi
 func (s *stubActive) UserMedals(context.Context, common.UserID) ([]scoring.EventMedal, error) {
 	return s.medals, nil
 }
-func (s *stubActive) UserChatStats(context.Context, common.UserID) ([]scoring.UserChatStanding, error) {
+func (s *stubActive) UserPredictionChats(context.Context, common.UserID) ([]scoring.UserChatStanding, error) {
+	return s.standings, nil
+}
+func (s *stubActive) UserChatStatsForPeriod(context.Context, common.UserID, scoring.StatsPeriod) ([]scoring.UserChatStanding, error) {
 	return s.standings, nil
 }
 
@@ -314,5 +317,42 @@ func TestActiveEntryRequiresCurrentDeadlineOrConfirmedClosure(t *testing.T) {
 	row.VotingOpen = false
 	if e := activeEntry(row, now, nil, ai); e.VotingOpen || !e.PollClosed || e.PollURL == "" || e.AI == nil || e.Consensus == nil || e.ModelPrices != "" {
 		t.Fatal("confirmed result lost its read-only view")
+	}
+}
+
+type filteredPlayerStats struct {
+	*stubActive
+	period scoring.StatsPeriod
+	user   common.UserID
+}
+
+func (s *filteredPlayerStats) UserChatStatsForPeriod(_ context.Context, user common.UserID, period scoring.StatsPeriod) ([]scoring.UserChatStanding, error) {
+	s.user, s.period = user, period
+	return []scoring.UserChatStanding{{ChatID: common.ChatID{Value: -10}, Points: 3, Predictions: 2, CorrectPredictions: 1, Tournaments: 1}}, nil
+}
+
+func TestChatStatisticsAndMedalsShareFilters(t *testing.T) {
+	id := common.ChatID{Value: -10}
+	active := &filteredPlayerStats{stubActive: &stubActive{
+		standings: []scoring.UserChatStanding{{ChatID: id, Points: 8, Predictions: 3, CorrectPredictions: 2, Tournaments: 2}},
+		medals: []scoring.EventMedal{
+			{ChatID: id, Game: competition.GameCS2, Place: 1}, {ChatID: id, Game: competition.GameDota2, Place: 2},
+			{ChatID: common.ChatID{Value: -11}, Game: competition.GameCS2, Place: 3},
+		},
+	}}
+	handler := chatsHandler(miniAppTestDeps(&stubAccess{}, &stubMiniAppStats{}, 7), active)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, miniAppRequest(t, "/api/miniapp/v1/me/chats?game=cs2&chat=-10&user_id=8", signInitData(t, `{"id":7}`, time.Now())))
+	var body chatsDTO
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Count != 1 || len(body.Chats) != 1 || len(body.Medals) != 1 {
+		t.Fatal("wrong number of chats or medals for filters")
+	}
+	c := body.Chats[0]
+	if c.Points != 3 || c.Accuracy != 50 || c.Predictions != 2 || c.Tournaments != 1 || c.Gold != 1 || c.Silver != 0 || c.Bronze != 0 {
+		t.Fatal("chat results and medals use different filters")
+	}
+	if active.user.Value != 7 || active.period.Kind != scoring.PeriodAllTime || active.period.Game != competition.GameCS2 ||
+		active.period.ChatID == nil || *active.period.ChatID != id {
+		t.Fatal("missing actor, chat or game in grouped query")
 	}
 }

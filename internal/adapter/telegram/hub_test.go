@@ -32,15 +32,12 @@ func TestStartLanding_NoRolesGoesStraightToPersonalDashboard(t *testing.T) {
 		t.Fatalf("managed group checks = %d, want 1", chats.managedChatChecks)
 	}
 	body := findSendMessageText(t, *calls)
-	if strings.Contains(body, ru(t, "hub.title")) {
+	if !strings.Contains(body, ru(t, "private.cabinet_choose")) || slicesContainLabel(buttonLabels(t, lastKeyboardCall(t, *calls)), ru(t, "hub.admin")) {
 		t.Fatalf("expected the personal dashboard directly, not the hub, got %q", body)
 	}
 }
 
-// Someone who manages at least one chat gets the explicit hub instead,
-// offering "personal" and "manage" but not "system" (they're not an
-// operator).
-func TestStartLanding_ManagerSeesHubWithPersonalAndManageOnly(t *testing.T) {
+func TestStartLanding_ManagerSeesPredictionsAndManagementTogether(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server)
@@ -58,11 +55,11 @@ func TestStartLanding_ManagerSeesHubWithPersonalAndManageOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := findSendMessageText(t, *calls)
-	if !strings.Contains(body, ru(t, "hub.title")) {
-		t.Fatalf("expected the hub screen, got %q", body)
+	if !strings.Contains(body, ru(t, "private.cabinet_choose")) {
+		t.Fatalf("expected the shared personal screen, got %q", body)
 	}
 	labels := buttonLabels(t, lastKeyboardCall(t, *calls))
-	if !slicesContainLabel(labels, ru(t, "hub.personal")) || !slicesContainLabel(labels, ru(t, "hub.admin")) {
+	if !slicesContainLabel(labels, ru(t, "private.results")) || !slicesContainLabel(labels, ru(t, "hub.admin")) {
 		t.Fatalf("expected personal + manage buttons, got %v", labels)
 	}
 	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "hub:admin")); err != nil {
@@ -77,8 +74,7 @@ func TestStartLanding_ManagerSeesHubWithPersonalAndManageOnly(t *testing.T) {
 	}
 }
 
-// A root operator sees all three hub entries, including system tools.
-func TestStartLanding_RootOperatorSeesAllThreePanels(t *testing.T) {
+func TestStartLanding_RootOperatorReachesSystemToolsThroughManagement(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
@@ -88,7 +84,7 @@ func TestStartLanding_RootOperatorSeesAllThreePanels(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels := buttonLabels(t, lastKeyboardCall(t, *calls))
-	for _, want := range []string{ru(t, "hub.personal"), ru(t, "hub.admin")} {
+	for _, want := range []string{ru(t, "private.results"), ru(t, "hub.admin")} {
 		if !slicesContainLabel(labels, want) {
 			t.Fatalf("expected button %q, got %v", want, labels)
 		}

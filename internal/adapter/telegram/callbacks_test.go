@@ -178,6 +178,33 @@ func (s *dataSubs) Unsubscribe(_ context.Context, _ common.ChatID, eventID commo
 	})
 	return nil
 }
+func (s *dataSubs) UnsubscribeIfCurrent(ctx context.Context, id common.ChatID, eventID common.EventID, requestedAt time.Time) (bool, error) {
+	for _, sub := range s.subs {
+		if sub.ChatID == id && sub.EventID == eventID && !sub.SubscribedAt.After(requestedAt) {
+			return true, s.Unsubscribe(ctx, id, eventID)
+		}
+	}
+	return false, nil
+}
+func (s *dataSubs) ManagedSubscriptions(ctx context.Context, id common.ChatID) ([]subscription.EventSubscription, error) {
+	return s.Subscriptions(ctx, id)
+}
+func (s *dataSubs) ArchiveFinished(ctx context.Context, id common.ChatID, candidates []subscription.EventSubscription) ([]common.EventID, error) {
+	var out []common.EventID
+	for _, sub := range candidates {
+		if sub.ChatID != id {
+			continue
+		}
+		removed, err := s.UnsubscribeIfCurrent(ctx, id, sub.EventID, sub.SubscribedAt)
+		if err != nil {
+			return nil, err
+		}
+		if removed {
+			out = append(out, sub.EventID)
+		}
+	}
+	return out, nil
+}
 func (s *dataSubs) SubscribedChats(context.Context, common.EventID) ([]common.ChatID, error) {
 	return nil, nil
 }

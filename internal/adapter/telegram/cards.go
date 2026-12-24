@@ -91,7 +91,7 @@ func (m *CardManager) send(ctx context.Context, source common.ChatID, scene matc
 		return nil, false, nil
 	}
 	raw, handled, err := m.sendRendered(ctx, scene, media, payload)
-	if richMethodUnavailable(err) && payload["message_id"] == nil && length > 0 && length <= 4096 {
+	if richMethodUnavailable("sendMessage", err) && payload["message_id"] == nil && length > 0 && length <= 4096 {
 		return m.sendWithoutRich(ctx, scene, media, payload, length)
 	}
 	return raw, handled, err
@@ -112,12 +112,6 @@ func (m *CardManager) sendWithoutRich(ctx context.Context, scene matchcard.Scene
 func withoutMediaPresentation(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, cardIntentKey{}, (*cardIntent)(nil))
 	return context.WithValue(ctx, widgetIntentKey{}, (*widgetIntent)(nil))
-}
-
-func richMethodUnavailable(err error) bool {
-	var api *APIError
-	return errors.As(err, &api) && api.Method == "sendRichMessage" &&
-		(api.ErrorCode == 404 || api.ErrorCode == 400 && api.isDescriptionContains("method not found", "rich messages are not supported"))
 }
 
 func (m *CardManager) sendRendered(ctx context.Context, scene matchcard.Scene, media matchcard.Media, payload map[string]any) (json.RawMessage, bool, error) {

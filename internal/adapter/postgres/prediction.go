@@ -244,15 +244,22 @@ func (r *PredictionRepository) queryPollIDs(ctx context.Context, clause string, 
 	return ids, rows.Err()
 }
 
+// Check only the candidate's match. A self-join can scan all open polls before LIMIT.
+const reminderCandidate = ` AND (NOT p.bot_managed_deadline OR p.telegram_message_id>0 AND EXISTS (
+ SELECT 1 FROM esport_match m
+ JOIN telegram_chat c ON c.id=p.chat_id AND c.active
+ ` + currentMatchJoins + `
+ WHERE m.id=p.match_id` + currentMatchConditions + visiblePollSubscription + `))`
+
 func (r *PredictionRepository) PollsAwaitingReminder(ctx context.Context, now, closingBefore time.Time, limit int) ([]prediction.ReminderPoll, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT id, chat_id, match_id, closes_at FROM match_poll
+		SELECT id, chat_id, match_id, closes_at FROM match_poll p
 		WHERE status = 'OPEN' AND reminded_at IS NULL AND telegram_poll_id IS NOT NULL
-		AND closes_at > $1 AND closes_at <= $2 ORDER BY closes_at, id LIMIT $3`,
-		now, closingBefore, limit)
+		AND closes_at > $2 AND closes_at <= $1`+reminderCandidate+` ORDER BY closes_at, id LIMIT $3`,
+		closingBefore, now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -265,35 +272,33 @@ func (r *PredictionRepository) PollsAwaitingReminder(ctx context.Context, now, c
 
 func (r *PredictionRepository) ClaimReminder(ctx context.Context, pollID common.PollID, closesAt, now time.Time) (bool, error) {
 	tag, err := executor(ctx, r.pool).Exec(ctx, `
-		UPDATE match_poll SET reminded_at = $3
-		WHERE id = $1 AND closes_at = $2 AND closes_at > $3 AND status = 'OPEN'
-		AND reminded_at IS NULL AND telegram_poll_id IS NOT NULL`, pollID.Value, closesAt, now)
+		UPDATE match_poll p SET reminded_at = $2
+		WHERE id = $1 AND closes_at = $3 AND closes_at > $2 AND status = 'OPEN'
+		AND reminded_at IS NULL AND telegram_poll_id IS NOT NULL`+reminderCandidate, pollID.Value, now, closesAt)
 	return tag.RowsAffected() == 1, err
 }
 
 // PollReminderTarget returns the active group and current deadline only while the recipient can still vote.
 func (r *PredictionRepository) PollReminderTarget(ctx context.Context, pollID common.PollID, user common.UserID, now, latest, queuedAt time.Time) (prediction.ReminderTarget, error) {
-	var closesAt time.Time
-	var chatID int64
+	var target prediction.ReminderTarget
 	var msg, topic *int64
 	err := executor(ctx, r.pool).QueryRow(ctx, `
-		SELECT p.closes_at,p.chat_id,p.telegram_message_id,p.topic_id FROM match_poll p
-		JOIN esport_match m ON m.id = p.match_id
-		JOIN telegram_chat c ON c.id=p.chat_id AND c.active
-  JOIN tournament_event e ON e.id=m.event_id AND e.status IN ('UPCOMING','RUNNING')
-  JOIN chat_enabled_game g ON g.chat_id=c.id AND g.game_id=e.game_id
-  JOIN notification_preference np ON np.scope = 'user' AND np.subject_id = $2 AND np.kind = $5 AND np.enabled
-		WHERE p.id = $1 AND p.status = 'OPEN' AND p.telegram_poll_id IS NOT NULL
-		AND p.closes_at > $3 AND p.closes_at <= $4 AND p.reminded_at <= $6
-		AND m.status IN ('NOT_STARTED','POSTPONED') AND (m.actual_started_at IS NULL OR m.actual_started_at > $3)
-		AND (NOT p.bot_managed_deadline OR p.closes_at=m.scheduled_at)
-  AND NOT EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id = p.id AND v.user_id = $2)
-		AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id = p.telegram_poll_id AND v.user_id = $2)
-	`+reminderTeamFilter("$2", "p.id"), pollID.Value, user.Value, now, latest, string(common.NotifyPollReminders), queuedAt).Scan(&closesAt, &chatID, &msg, &topic)
+		SELECT p.closes_at,p.chat_id,p.telegram_message_id,p.topic_id,c.title,`+pollTeamNames+
+		currentPollJoins+noRecordedVote+`
+		AND p.id=$3 AND p.closes_at<=$4 AND p.reminded_at<=$6
+		AND (NOT p.bot_managed_deadline OR p.telegram_message_id>0`+visiblePollSubscription+`)
+		AND EXISTS (SELECT 1 FROM notification_preference np
+			WHERE np.scope='user' AND np.subject_id=$1 AND np.kind=$5 AND np.enabled)
+	`+reminderTeamFilter("$1", "p.id"), user.Value, now, pollID.Value, latest, string(common.NotifyPollReminders), queuedAt).
+		Scan(&target.ClosesAt, &target.ChatID.Value, &msg, &topic, &target.ChatTitle, &target.FirstTeam, &target.SecondTeam)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return prediction.ReminderTarget{}, nil
 	}
-	return prediction.ReminderTarget{ChatID: common.ChatID{Value: chatID}, ClosesAt: closesAt, Link: common.TelegramMessageURL(chatID, msg, topic)}, err
+	if err != nil {
+		return prediction.ReminderTarget{}, err
+	}
+	target.Link = common.TelegramMessageURL(target.ChatID.Value, msg, topic)
+	return target, nil
 }
 
 // ChatParticipants lists everyone who has voted in this chat since the
@@ -305,17 +310,21 @@ func (r *PredictionRepository) ChatParticipants(ctx context.Context, chatID comm
 
 func (r *PredictionRepository) PendingReminderParticipants(ctx context.Context, chatID common.ChatID, pollID common.PollID, since time.Time) ([]common.UserID, error) {
 	return r.queryChatParticipants(ctx, `
-		AND NOT EXISTS (SELECT 1 FROM prediction_vote current_vote WHERE current_vote.poll_id = $3 AND current_vote.user_id = v.user_id)
-		AND NOT EXISTS (SELECT 1 FROM early_telegram_vote ev JOIN match_poll current_poll ON current_poll.telegram_poll_id = ev.telegram_poll_id
-			WHERE current_poll.id = $3 AND ev.user_id = v.user_id)`+reminderTeamFilter("v.user_id", "$3"), chatID.Value, since, pollID.Value)
+		JOIN match_poll p ON p.id=$3 AND p.chat_id=$1 AND p.status='OPEN'
+		WHERE NOT EXISTS (SELECT 1 FROM prediction_vote current_vote WHERE current_vote.poll_id=p.id AND current_vote.user_id=v.user_id)
+		  AND NOT EXISTS (SELECT 1 FROM early_telegram_vote ev WHERE ev.telegram_poll_id=p.telegram_poll_id AND ev.user_id=v.user_id)`+
+		reminderTeamFilter("v.user_id", "p.id"), chatID.Value, since, pollID.Value)
 }
 
 func (r *PredictionRepository) queryChatParticipants(ctx context.Context, condition string, args ...any) ([]common.UserID, error) {
+	// Apply per-player filters once, after the indexed lookup of this chat's votes.
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT DISTINCT v.user_id
-		  FROM prediction_vote v
-		  JOIN match_poll p ON p.id = v.poll_id
-		 WHERE p.chat_id = $1 AND v.voted_at >= $2`+condition, args...)
+		SELECT v.user_id FROM (
+		    SELECT DISTINCT user_id
+		      FROM prediction_vote
+		     WHERE poll_id = ANY(ARRAY(SELECT id FROM match_poll WHERE chat_id=$1))
+		       AND voted_at >= $2
+		) v`+condition, args...)
 	if err != nil {
 		return nil, err
 	}

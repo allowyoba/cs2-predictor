@@ -15,7 +15,8 @@ import (
 // SurveyCheckPublisher verifies only the bot's own overdue polls.
 type SurveyCheckPublisher struct {
 	Store interface {
-		BeginSurveyCheck(context.Context, string, common.ChatID, int64, *int64) (common.SurveyReport, error)
+		BeginSurveyCheck(context.Context, string, common.ChatID, int64, *int64) (common.SurveyCheck, error)
+		RecordSurveyCheckIssue(context.Context, common.SurveyCheck, common.SurveyCheckIssue) error
 		CompleteSettingsSurvey(context.Context, common.SurveyClosure) (bool, error)
 	}
 	Elections interface {
@@ -42,24 +43,36 @@ func (p *SurveyCheckPublisher) Publish(ctx context.Context, event common.OutboxM
 	if event.Type == "telegram.annual-election-check" {
 		return p.checkElection(ctx, event.AggregateID, target)
 	}
+	return p.checkSettings(ctx, event.AggregateID, target)
+}
+
+func (p *SurveyCheckPublisher) checkSettings(ctx context.Context, pollID string, target surveyResult) error {
 	id := common.ChatID{Value: target.ChatID}
-	report, err := p.Store.BeginSurveyCheck(ctx, event.AggregateID, id, target.MessageID, target.Topic)
-	if err != nil || report.CloseDate == 0 || report.Question == "" {
+	check, err := p.Store.BeginSurveyCheck(ctx, pollID, id, target.MessageID, target.Topic)
+	if err != nil || check.CloseDate == 0 || check.Question == "" {
 		return err
 	}
 	locale := resolveLocale(ctx, p.Chats, id)
 	raw, err := p.requestSurveyCheck(ctx, target, locale)
-	if err != nil {
-		return err
-	}
-	result, ok := target.checkedSurvey(raw, event.AggregateID, report)
-	if !ok {
-		return nil
-	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	_, err = p.Store.CompleteSettingsSurvey(saveCtx, result)
-	return err
+	if err != nil {
+		var discarded *common.DiscardedError
+		if errors.As(err, &discarded) {
+			return errors.Join(err, p.Store.RecordSurveyCheckIssue(saveCtx, check, common.SurveyCheckUnavailable))
+		}
+		return err
+	}
+	result, issue := target.checkedSurvey(raw, check)
+	if issue != "" {
+		return p.Store.RecordSurveyCheckIssue(saveCtx, check, issue)
+	}
+	saved, err := p.Store.CompleteSettingsSurvey(saveCtx, result)
+	if err != nil || saved {
+		return err
+	}
+	// The store verifies option labels, order and choice mode against the original.
+	return p.Store.RecordSurveyCheckIssue(saveCtx, check, common.SurveyCheckMismatch)
 }
 
 func (p *SurveyCheckPublisher) checkElection(ctx context.Context, pollID string, target surveyResult) error {
@@ -81,12 +94,13 @@ func (p *SurveyCheckPublisher) checkElection(ctx context.Context, pollID string,
 			return err
 		}
 		// The chat language may have changed since publication.
-		poll, ok := target.checkedPoll(raw, pollID, b.Deadline.Unix(),
+		poll, issue := target.checkedPoll(raw, pollID, b.Deadline.Unix(),
 			p.Texts.Get("election.question", common.LocaleRU, b.Year),
 			p.Texts.Get("election.question", common.LocaleEN, b.Year))
-		if !ok {
+		if issue != "" {
 			return nil
 		}
+		var ok bool
 		if counts, ok = poll.electionCounts(*b); !ok {
 			return nil
 		}
@@ -125,16 +139,10 @@ func pollCheckError(err error) error {
 }
 
 func (s surveyResult) sameSurveyTopic(m Message) bool {
-	if m.Chat.ID != s.ChatID || !isGroupChat(m.Chat) {
-		return false
-	}
-	if s.Topic == nil || m.MessageThreadID == nil {
-		return s.Topic == m.MessageThreadID
-	}
-	return *s.Topic == *m.MessageThreadID
+	return m.inGroupTopic(s.ChatID, s.Topic)
 }
 
-func (s surveyResult) checkedPoll(raw json.RawMessage, pollID string, deadline int64, questions ...string) (ElectionPoll, bool) {
+func (s surveyResult) checkedPoll(raw json.RawMessage, pollID string, deadline int64, questions ...string) (ElectionPoll, common.SurveyCheckIssue) {
 	var m struct {
 		Message
 		EditDate int64 `json:"edit_date"`
@@ -143,32 +151,42 @@ func (s surveyResult) checkedPoll(raw json.RawMessage, pollID string, deadline i
 			AllowsMultiple *bool `json:"allows_multiple_answers"`
 		} `json:"poll"`
 	}
-	if json.Unmarshal(raw, &m) != nil || m.EditDate < deadline || !s.sameSurveyTopic(m.Message) || m.MessageID != s.MessageID ||
-		m.Poll == nil || m.Poll.ID != pollID || m.Poll.Anonymous == nil || !*m.Poll.Anonymous || m.Poll.AllowsMultiple == nil ||
-		!slices.Contains(questions, m.Poll.Question) || m.Poll.Kind != "regular" || !m.Poll.IsClosed {
-		return ElectionPoll{}, false
-	}
-	// A cached hidden tally may report zero. Leave zero confirmation to the webhook or admin.
-	if m.Poll.TotalVoterCount == nil || *m.Poll.TotalVoterCount <= 0 {
-		return ElectionPoll{}, false
+	if json.Unmarshal(raw, &m) != nil || !s.sameSurveyTopic(m.Message) || m.MessageID != s.MessageID ||
+		m.Poll == nil || m.Poll.ID != pollID || m.Poll.Anonymous == nil || !*m.Poll.Anonymous ||
+		m.Poll.AllowsMultiple == nil || !slices.Contains(questions, m.Poll.Question) || m.Poll.Kind != "regular" {
+		return ElectionPoll{}, common.SurveyCheckMismatch
 	}
 	m.Poll.Multiple = *m.Poll.AllowsMultiple
-	return m.Poll.ElectionPoll, true
+	if issue := m.Poll.recheckIssue(m.EditDate, deadline); issue != "" {
+		return ElectionPoll{}, issue
+	}
+	return m.Poll.ElectionPoll, ""
 }
 
-func (s surveyResult) checkedSurvey(raw json.RawMessage, pollID string, report common.SurveyReport) (common.SurveyClosure, bool) {
-	poll, ok := s.checkedPoll(raw, pollID, report.CloseDate, report.Question)
-	if !ok {
-		return common.SurveyClosure{}, false
+func (p ElectionPoll) recheckIssue(edited, deadline int64) common.SurveyCheckIssue {
+	if edited < deadline || !p.IsClosed {
+		return common.SurveyCheckNotClosed
+	}
+	// A cached hidden tally may report zero. Only a webhook or admin can confirm it here.
+	if p.TotalVoterCount == nil || *p.TotalVoterCount == 0 {
+		return common.SurveyCheckNoTally
+	}
+	return ""
+}
+
+func (s surveyResult) checkedSurvey(raw json.RawMessage, check common.SurveyCheck) (common.SurveyClosure, common.SurveyCheckIssue) {
+	poll, issue := s.checkedPoll(raw, check.PollID, check.CloseDate, check.Question)
+	if issue != "" {
+		return common.SurveyClosure{}, issue
 	}
 	result, valid := poll.surveyClosure()
 	if !valid {
-		return common.SurveyClosure{}, false
+		return common.SurveyClosure{}, common.SurveyCheckTotals
 	}
 	result.ChatID = common.ChatID{Value: s.ChatID}
 	result.MessageID = s.MessageID
 	result.FromCheck = true
-	return result, true
+	return result, ""
 }
 
 func (p *SettingsSurveyPublisher) linkSurveySummary(ctx context.Context, result surveyResult, sent Message, locale common.LocaleCode) {
@@ -184,7 +202,5 @@ func (p *SettingsSurveyPublisher) linkSurveySummary(ctx context.Context, result 
 }
 
 func (s surveyResult) editSurveyButtons(ctx context.Context, client *Client, buttons [][]InlineButton) (json.RawMessage, error) {
-	return client.Call(ctx, "editMessageReplyMarkup", map[string]any{
-		"chat_id": s.ChatID, "message_id": s.MessageID, "reply_markup": InlineKeyboard{InlineKeyboard: buttons},
-	})
+	return editPollButtons(ctx, client, s.ChatID, s.MessageID, buttons)
 }

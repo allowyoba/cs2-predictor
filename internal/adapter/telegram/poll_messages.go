@@ -21,7 +21,14 @@ type PollMessagePublisher struct {
 	Clock  common.Clock
 }
 
-var pollMessageKinds = map[string]string{"telegram.ai-forecast": common.PollMessageAI, "telegram.poll-gif": common.PollMessageGIF, "telegram.poll-stream": common.PollMessageStream, "telegram.poll-pin": common.PollMessagePin, "telegram.poll-unpin": common.PollMessageUnpin}
+var pollMessageKinds = map[string]string{
+	"telegram.ai-forecast":   common.PollMessageAI,
+	"telegram.poll-gif":      common.PollMessageGIF,
+	"telegram.poll-stream":   common.PollMessageStream,
+	"telegram.poll-pin":      common.PollMessagePin,
+	"telegram.poll-unpin":    common.PollMessageUnpin,
+	common.PollScheduleEvent: common.PollMessageSchedule,
+}
 
 func (p *PollMessagePublisher) Supports(kind string) bool { return pollMessageKinds[kind] != "" }
 
@@ -50,6 +57,9 @@ func (p *PollMessagePublisher) Publish(ctx context.Context, message common.Outbo
 	}
 	if state.MessageID != nil {
 		return nil
+	}
+	if kind == common.PollMessageSchedule {
+		return p.publishSchedule(ctx, n, *state)
 	}
 	if kind == common.PollMessagePin || kind == common.PollMessageUnpin {
 		return p.publishPin(ctx, *state, kind)

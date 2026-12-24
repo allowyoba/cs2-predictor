@@ -28,3 +28,11 @@ type Repository interface {
 	ActiveEventIDs(ctx context.Context) ([]common.EventID, error)
 	Subscriptions(ctx context.Context, chatID common.ChatID) ([]EventSubscription, error)
 }
+
+// ManagementRepository guards actions that can outlive the subscription they target.
+type ManagementRepository interface {
+	Repository
+	UnsubscribeIfCurrent(ctx context.Context, chatID common.ChatID, eventID common.EventID, requestedAt time.Time) (bool, error)
+	ManagedSubscriptions(ctx context.Context, chatID common.ChatID) ([]EventSubscription, error)
+	ArchiveFinished(ctx context.Context, chatID common.ChatID, candidates []EventSubscription) ([]common.EventID, error)
+}

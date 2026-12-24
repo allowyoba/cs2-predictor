@@ -23,6 +23,11 @@ func (r *PollMessageRepository) PollSaved(ctx context.Context, p prediction.Poll
 	if p.TelegramMessageID == nil {
 		return nil
 	}
+	if p.Status == prediction.PollClosed || p.Status == prediction.PollCancelled {
+		if err := r.clearPollSchedule(ctx, p); err != nil {
+			return err
+		}
+	}
 	switch p.Status {
 	case prediction.PollOpen:
 		return r.enqueue(ctx, p, common.PollMessagePin, "telegram.poll-pin", `EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='pin_polls' AND n.enabled)`)
@@ -54,10 +59,16 @@ func (r *PollMessageRepository) enqueue(ctx context.Context, p prediction.Poll, 
 	return err
 }
 func (r *PollMessageRepository) PollMessage(ctx context.Context, id common.PollID, kind string, at time.Time) (*common.PollMessage, error) {
+	if kind == common.PollMessageSchedule {
+		return r.pollSchedule(ctx, id, at)
+	}
 	if kind == common.PollMessageGIF {
 		return nil, nil
 	}
+	return r.pollReply(ctx, id, kind, at)
+}
 
+func (r *PollMessageRepository) pollReply(ctx context.Context, id common.PollID, kind string, at time.Time) (*common.PollMessage, error) {
 	var m common.PollMessage
 	m.PollID = id
 	var status prediction.PollStatus
@@ -112,6 +123,13 @@ func (r *PollMessageRepository) PollMessage(ctx context.Context, id common.PollI
 	return &m, nil
 }
 func (r *PollMessageRepository) MarkPollMessageDelivered(ctx context.Context, message common.PollMessage, kind string, messageID int64) error {
+	if kind == common.PollMessageSchedule {
+		// A second move or closure may have arrived while Telegram was editing.
+		_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE poll_message_delivery SET message_id=$3
+			WHERE poll_id=$1 AND kind=$2 AND queued_at=$4 AND message_id IS NULL`,
+			message.PollID.Value, kind, messageID, message.QueuedAt)
+		return err
+	}
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE poll_message_delivery SET message_id=$3 WHERE poll_id=$1 AND kind=$2 AND message_id IS NULL`, message.PollID.Value, kind, messageID)
 		if err != nil {

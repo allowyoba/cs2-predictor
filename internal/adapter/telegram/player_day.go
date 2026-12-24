@@ -130,11 +130,9 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 	var tools []InlineButton
 	if _, ok := h.Scoring.(scoring.PlayerProgressReader); ok {
 		tools = append(tools, button(h.Texts.Get("records.title", locale), seasonRoute("records", view.group.ChatID, 0)))
-
 	}
 	if _, ok := h.Chats.(subscription.FavoriteRepository); ok {
 		tools = append(tools, button(h.Texts.Get("favorites.title", locale), favoriteRoute("home", view.group.ChatID, "0")))
-
 	}
 	if len(tools) > 0 {
 		rows = append(rows, tools)
@@ -160,10 +158,10 @@ func (h *UpdateHandler) playerCard(ctx context.Context, view *playerView, locale
 func (h *UpdateHandler) playerContent(view *playerView, locale common.LocaleCode, full bool) (string, [][]InlineButton) {
 	id := view.group.ChatID
 	title := bold(escapeHTML(truncate(view.group.Title, 50)))
-	if full {
-		title = bold(h.Texts.Get("day.title", locale)) + " · " + title + "\n" + escapeHTML(view.zone.String())
+	if !full {
+		return h.playerSummary(view, locale, title)
 	}
-	lines := []string{title}
+	lines := []string{bold(h.Texts.Get("day.title", locale)) + " · " + title}
 	rows := [][]InlineButton{}
 	for _, poll := range view.Open[:min(scoring.PlayerPageSize, len(view.Open))] {
 		if poll.ChatID != id || !h.Clock.Now().Before(poll.ClosesAt) {
@@ -179,6 +177,8 @@ func (h *UpdateHandler) playerContent(view *playerView, locale common.LocaleCode
 	}
 	if len(rows) > 0 {
 		lines = append(lines, h.Texts.Get("day.pending", locale, escapeHTML(view.zone.String())))
+	} else if len(lines) == 1 && len(view.Waiting) == 0 {
+		lines = append(lines, h.Texts.Get("day.caught_up", locale))
 	}
 	nav := []InlineButton{}
 	if view.page > 0 {
@@ -192,16 +192,47 @@ func (h *UpdateHandler) playerContent(view *playerView, locale common.LocaleCode
 	}
 	lines = append(lines, h.dayWaiting(view, locale, full)...)
 	lines = append(lines, h.dayResults(view, locale, full)...)
-	if !full {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("day.title", locale), playerCallback(id, 0))})
-	} else {
-		controls := []InlineButton{button(h.Texts.Get("day.refresh", locale), playerCallback(id, view.page))}
-		if view.otherGroups {
-			controls = append(controls, button(h.Texts.Get("day.switch", locale), playerCallback(id, -1)))
-		}
-		rows = append(rows, controls)
+	controls := []InlineButton{button(h.Texts.Get("day.refresh", locale), playerCallback(id, view.page))}
+	if view.otherGroups {
+		controls = append(controls, button(h.Texts.Get("day.switch", locale), playerCallback(id, -1)))
 	}
+	rows = append(rows, controls)
 	return strings.Join(lines, "\n"), rows
+}
+
+func (h *UpdateHandler) playerSummary(view *playerView, locale common.LocaleCode, title string) (string, [][]InlineButton) {
+	id := view.group.ChatID
+	lines := []string{title}
+	var rows [][]InlineButton
+	for _, poll := range view.Open {
+		if poll.ChatID != id || !h.Clock.Now().Before(poll.ClosesAt) {
+			continue
+		}
+		name := truncate(poll.First, 32) + " — " + truncate(poll.Second, 32)
+		when := poll.ClosesAt.In(view.zone).Format("02.01 15:04 MST")
+		lines = append(lines, bold(escapeHTML(name)), h.Texts.Get("private.vote_before", locale, nativeTime(poll.ClosesAt, when)))
+		if link := common.TelegramMessageURL(id.Value, &poll.MessageID, poll.TopicID); link != "" {
+			rows = append(rows, []InlineButton{primaryLink(h.Texts.Get("day.vote", locale), link)})
+		}
+		break
+	}
+	if len(lines) == 1 {
+		if waiting := h.dayWaiting(view, locale, false); len(waiting) > 0 {
+			lines = append(lines, waiting...)
+		} else {
+			lines = append(lines, h.Texts.Get("day.caught_up", locale))
+		}
+	}
+	lines = append(lines, h.dayResults(view, locale, false)...)
+	rows = append(rows, []InlineButton{button(h.Texts.Get("day.matches", locale), playerCallback(id, 0))})
+	return strings.Join(lines, "\n"), rows
+}
+
+func predictionEditLink(item scoring.ActivePrediction, now time.Time) string {
+	if item.Live || item.PollClosed || !item.VotingOpen || !now.Before(item.ClosesAt) {
+		return ""
+	}
+	return common.TelegramMessageURL(item.ChatID.Value, item.PollMessageID, item.PollTopicID)
 }
 
 func (h *UpdateHandler) dayWaiting(view *playerView, locale common.LocaleCode, full bool) []string {
@@ -214,7 +245,11 @@ func (h *UpdateHandler) dayWaiting(view *playerView, locale common.LocaleCode, f
 			lines = append(lines, h.Texts.Get("day.waiting", locale))
 		}
 		name := escapeHTML(truncate(item.FirstTeamName, 21) + " — " + truncate(item.SecondTeamName, 21))
-		lines = append(lines, name+" · "+code(item.PredictedScore.String()))
+		line := name + " · " + code(item.PredictedScore.String())
+		if url := predictionEditLink(item, h.Clock.Now()); url != "" {
+			line += " · " + link(url, h.Texts.Get("day.change", locale))
+		}
+		lines = append(lines, line)
 		if full && item.PollClosed && !item.VotingOpen && item.TotalVotes > 1 {
 			lines = append(lines, h.consensusLine(locale, item.Consensus, item.FirstTeamName, item.SecondTeamName, item.SameChoice, item.TotalVotes))
 		}
@@ -225,12 +260,30 @@ func (h *UpdateHandler) dayWaiting(view *playerView, locale common.LocaleCode, f
 	return lines
 }
 
+func dayMatchKey(n int, locale common.LocaleCode) string {
+	if n == 1 {
+		return "day.match_one"
+	}
+	if locale == common.LocaleRU && (n%100 < 11 || n%100 > 14) {
+		switch n % 10 {
+		case 1:
+			return "day.match_one"
+		case 2, 3, 4:
+			return "day.match_few"
+		}
+	}
+	return "day.match_many"
+}
+
 func (h *UpdateHandler) dayResults(view *playerView, locale common.LocaleCode, full bool) []string {
 	row := view.Standing
 	if row.Predictions == 0 {
 		return []string{h.Texts.Get("day.first", locale)}
 	}
-	lines := []string{h.Texts.Get("day.points", locale, view.PointsToday, view.SettledToday)}
+	var lines []string
+	if n := view.SettledToday; n > 0 {
+		lines = append(lines, h.Texts.Get("day.points", locale, view.PointsToday, n, h.Texts.Get(dayMatchKey(n, locale), locale)))
+	}
 	if full {
 		for _, item := range view.Results {
 			line := escapeHTML(truncate(item.First, 18)+" — "+truncate(item.Second, 18)) + " · " + h.Texts.Get("day.result", locale, item.Predicted.String(), item.Actual.String(), item.Points)

@@ -65,28 +65,7 @@ func (h *UpdateHandler) surveyHistory(ctx context.Context, cb *CallbackQuery, ta
 func (h *UpdateHandler) surveyReport(item common.SurveyReport, s chat.Settings, no int) string {
 	title := bold(fmt.Sprintf("%d. %s", no, escapeHTML(truncate(item.Question, 300))))
 	if !item.Completed {
-		switch item.ClosureIssue {
-		case "mode":
-			return title + "\n" + h.Texts.Get("setup.reject_mode", s.Locale)
-		case "options":
-			return title + "\n" + h.Texts.Get("setup.reject_options", s.Locale)
-		case "totals":
-			return title + "\n" + h.Texts.Get("setup.reject_totals", s.Locale)
-		}
-		if item.CloseDate <= 0 {
-			return title + "\n" + h.Texts.Get("setup.unknown", s.Locale)
-		}
-		deadline := time.Unix(item.CloseDate, 0).In(chat.ZoneOrDefault(s.Timezone))
-		switch now := h.Clock.Now(); {
-		case now.Before(deadline):
-			return title + "\n" + h.Texts.Get("setup.open_until", s.Locale, nativeTime(deadline, deadline.Format("02.01 15:04 MST")))
-		case now.Before(deadline.Add(5 * time.Minute)):
-			return title + "\n" + h.Texts.Get("setup.waiting", s.Locale)
-		case item.OpenUpdateSeen:
-			return title + "\n" + h.Texts.Get("setup.open_only", s.Locale)
-		default:
-			return title + "\n" + h.Texts.Get("survey.reply_required", s.Locale)
-		}
+		return title + "\n" + h.pendingSurveyStatus(item, s)
 	}
 	key := "setup.unconfirmed"
 	switch {
@@ -106,6 +85,34 @@ func (h *UpdateHandler) surveyReport(item common.SurveyReport, s chat.Settings, 
 		lines = append(lines, fmt.Sprintf("• %s · %d", escapeHTML(truncate(label, 100)), item.Counts[i]))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func (h *UpdateHandler) pendingSurveyStatus(item common.SurveyReport, s chat.Settings) string {
+	switch item.ClosureIssue {
+	case "mode":
+		return h.Texts.Get("setup.reject_mode", s.Locale)
+	case "options":
+		return h.Texts.Get("setup.reject_options", s.Locale)
+	case "totals":
+		return h.Texts.Get("setup.reject_totals", s.Locale)
+	}
+	if item.CloseDate <= 0 {
+		return h.Texts.Get("setup.unknown", s.Locale)
+	}
+	deadline := time.Unix(item.CloseDate, 0).In(chat.ZoneOrDefault(s.Timezone))
+	switch now := h.Clock.Now(); {
+	case now.Before(deadline):
+		return h.Texts.Get("setup.open_until", s.Locale, nativeTime(deadline, deadline.Format("02.01 15:04 MST")))
+	case now.Before(deadline.Add(5 * time.Minute)):
+		return h.Texts.Get("setup.waiting", s.Locale)
+	case item.RecheckIssue.Valid():
+		key := "setup.recheck_" + string(item.RecheckIssue)
+		return h.Texts.Get(key, s.Locale)
+	case item.OpenUpdateSeen:
+		return h.Texts.Get("setup.open_only", s.Locale)
+	default:
+		return h.Texts.Get("survey.reply_required", s.Locale)
+	}
 }
 
 func (h *UpdateHandler) surveyLinks(item common.SurveyReport, s chat.Settings, no int) []InlineButton {

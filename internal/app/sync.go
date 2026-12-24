@@ -23,6 +23,7 @@ import (
 type CompetitionSynchronization struct {
 	Gateway          *CompetitionProviderGateway
 	RunTx            TxRunner
+	PollSchedules    PollScheduleQueue
 	DeadlineChecks   DeadlineCheckStore
 	DeadlineProvider MatchDeadlineProvider
 	Catalog          competition.Catalog
@@ -846,7 +847,7 @@ func (s *CompetitionSynchronization) settleFinishedMatch(ctx context.Context, ma
 
 func (s *CompetitionSynchronization) saveMatchSnapshot(ctx context.Context, previous *competition.Match, incoming competition.Match) (competition.Match, error) {
 	err := inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
-		if unchangedFinalSnapshot(previous, incoming) {
+		if incompleteFinalRepeat(previous, incoming) || unchangedFinalSnapshot(previous, incoming) {
 			incoming = *previous
 		} else {
 			saved, err := s.Catalog.SaveMatch(ctx, incoming)
@@ -862,7 +863,12 @@ func (s *CompetitionSynchronization) saveMatchSnapshot(ctx context.Context, prev
 			if _, err := s.Predictions.Reschedule(ctx, incoming.ID, *incoming.ScheduledAt); err != nil {
 				return err
 			}
-			return s.notePollSchedule(ctx, incoming)
+			if err := s.notePollSchedule(ctx, incoming); err != nil {
+				return err
+			}
+		}
+		if s.PollSchedules != nil && pollScheduleChanged(previous, incoming) {
+			return s.PollSchedules.QueuePollSchedules(ctx, incoming.ID, s.Clock.Now())
 		}
 		return nil
 	})
