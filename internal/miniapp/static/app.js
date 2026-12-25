@@ -3531,7 +3531,7 @@
     card.append(save);
   }
 
-  function cardPreview(className, alt, still, animation, onUnavailable) {
+  function cardPreview(className, alt, still, animation, onPreviewError) {
     const image = el('img', className);
     image.alt = alt;
     const play = animation && el('button', 'wide-link', t('ui.play_card_animation'));
@@ -3544,8 +3544,13 @@
     }
     image.addEventListener('error', () => {
       if (play) play.remove();
-      if (animation && image.getAttribute('src') === animation) image.src = still;
-      else { image.remove(); onUnavailable?.(); }
+      if (animation && image.getAttribute('src') === animation) {
+        image.src = still;
+        onPreviewError?.('animation');
+      } else {
+        image.remove();
+        onPreviewError?.('image');
+      }
     });
     image.src = still;
     return { image, play };
@@ -4083,17 +4088,25 @@
     }
     const preview = el('div', 'menu-details');
     preview.setAttribute('aria-live', 'polite');
+    const playback = el('p', 'field-hint', t(PREFERENCE_HINTS.polls));
+    playback.id = select.id + '-playback';
     const apply = el('button', 'wide-link', t('ui.apply_media'));
     const render = () => {
+      const animated = select.value === 'ANIMATION';
+      playback.hidden = !animated;
+      if (animated) select.setAttribute('aria-describedby', playback.id);
+      else select.removeAttribute('aria-describedby');
       const withCard = select.value !== 'NONE';
       const hint = el('p', 'field-hint', t(withCard ? 'ui.media_unavailable' : 'ui.media_disabled_hint'));
       preview.replaceChildren(el('strong', null, t('ui.preview_poll')), hint);
       if (chat.preview_match_id && withCard) {
-        hint.textContent = t(select.value === 'ANIMATION' ? 'ui.media_motion_hint' : 'ui.media_preview_hint');
+        hint.textContent = t(animated ? 'ui.media_motion_hint' : 'ui.media_preview_hint');
         const params = new URLSearchParams({tz:chat.timezone || 'Europe/Moscow',lang:chat.locale === 'EN' ? 'en' : 'ru'});
         const url = '/api/miniapp/v1/matches/' + encodeURIComponent(chat.preview_match_id) + '/card?' + params + '&motion=';
         const { image, play } = cardPreview('poll-media-preview', t('ui.preview_poll'), url + '0',
-          select.value === 'ANIMATION' ? url + '1' : null, () => { hint.textContent = t('ui.media_unavailable'); });
+          animated ? url + '1' : null, (kind) => {
+            hint.textContent = t(kind === 'animation' ? 'ui.media_still_fallback' : 'ui.media_unavailable');
+          });
         preview.prepend(image);
         if (play) image.after(play);
       }
@@ -4107,7 +4120,7 @@
       catch (error) { settingsSaveError(box, error); apply.disabled = false; }
       finally { select.disabled = false; }
     });
-    render(); box.append(label, choicePicker(select), preview, apply); return box;
+    render(); box.append(label, choicePicker(select), playback, preview, apply); return box;
   }
 
   function oddsPolicySetting(chat, patch) {
