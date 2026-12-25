@@ -16,8 +16,10 @@ Later changes, recorded opt-outs and ambiguous restores are preserved. Missing
 settings use the same defaults in Telegram, the Mini App and the delivery code.
 The poll preview starts with a still image even when animation is selected.
 Choose **Play animation** to load the GIF. If playback fails, the preview
-returns to the still image. Previewing a format leaves chat settings unchanged
-until an administrator saves it.
+returns to the still image and explains why. The selected format stays in the
+form until a manager changes it or saves it. Previewing never updates the group.
+Telegram clients may display the animation as a file. Choose **Static card**
+for an inline image across clients.
 
 ## Layout and delivery
 

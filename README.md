@@ -390,9 +390,11 @@ the link to the posted results. If the message is definitely missing, a Telegram
 admin can retry just that delivery five minutes after the attempt. The general
 queue retry skips these messages.
 
-You can change your answer in the native poll before it closes. Group setup and
-annual elections are anonymous. Match predictions use a single, identified answer
-so a new choice replaces the old one in scoring.
+In the Mini App, tap **Change pick** to open the original Telegram poll before
+voting closes. If you cannot choose a different score directly, retract your
+vote in the poll menu and pick again. Each match counts one identified answer.
+Retracting a vote without choosing another score leaves no pick for that match.
+Group setup and annual elections are anonymous.
 
 **Apply decisions manually** in the selected group's settings. To repeat one question,
 use `Chat settings → Polls and points → Single group poll` with permission to manage group settings.
@@ -416,7 +418,10 @@ unverified zero remains pending. See [survey diagnostics](docs/OBSERVABILITY.md#
 
 New match and Player of the Year polls include a static image by default.
 Long lists stay together with their image in a single rich message.
-Choose a still image, animation or no image in Polls. Results, rankings and awards
+Choose **Static card**, **Animated card** or **No card** in Polls.
+Some Telegram clients may open animations as files. If the animation preview
+fails, the Mini App shows a static card and keeps your selection. Tap
+**Save card appearance** to apply it. Results, rankings and awards
 have separate card and animation switches in Cards and animations. Cards default to on and
 animations default to off. Explicit chat settings and previously posted messages
 are preserved. Polls and captions keep the original names. Cards use the bundled
