@@ -145,6 +145,14 @@ func (g *CompetitionProviderGateway) UpcomingEvents(ctx context.Context) ([]comp
 // something needs attention, but callers should persist the matches that
 // did come back rather than discard them.
 func (g *CompetitionProviderGateway) Matches(ctx context.Context, events []competition.Event) ([]competition.Match, error) {
+	return g.matches(ctx, events, false)
+}
+
+type fullMatchProvider interface {
+	FullMatches(context.Context, []competition.Event) ([]competition.Match, error)
+}
+
+func (g *CompetitionProviderGateway) matches(ctx context.Context, events []competition.Event, full bool) ([]competition.Match, error) {
 	if len(events) == 0 {
 		return nil, nil
 	}
@@ -165,6 +173,9 @@ func (g *CompetitionProviderGateway) Matches(ctx context.Context, events []compe
 	for _, preferred := range order {
 		group := byProvider[preferred]
 		matches, err := execute(ctx, g, "matches", preferred, func(p competition.DataProvider) ([]competition.Match, error) {
+			if provider, ok := p.(fullMatchProvider); full && ok {
+				return provider.FullMatches(ctx, group)
+			}
 			return p.Matches(ctx, group)
 		})
 		all = append(all, matches...)

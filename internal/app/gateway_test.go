@@ -491,3 +491,33 @@ func TestGateway_ReportsEachHealthTransitionOnce(t *testing.T) {
 		t.Fatalf("expected no further transitions, got down=%v recovered=%v", observer.down, observer.recovered)
 	}
 }
+
+type sweepProvider struct {
+	*fixedProvider
+	full int
+}
+
+func (p *sweepProvider) FullMatches(context.Context, []competition.Event) ([]competition.Match, error) {
+	p.full++
+	return nil, nil
+}
+
+func TestMatchSweepRouting(t *testing.T) {
+	p := &sweepProvider{fixedProvider: &fixedProvider{name: "PRIMARY"}}
+	gw, err := NewCompetitionProviderGateway([]competition.DataProvider{p}, ProviderRoutingConfig{Order: []string{"PRIMARY"}, CircuitBreakerThreshold: 2, CircuitBreakerBaseDelay: time.Minute, CircuitBreakerMaxDelay: time.Hour}, nil, &mutableClock{t: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := CompetitionSynchronization{Gateway: gw}
+	for _, full := range []bool{false, true} {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		_, err = s.fetchMatchSnapshot(ctx, []competition.Event{{Provider: "PRIMARY"}}, full)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p.full != 1 || p.matchCalls != 1 {
+		t.Fatalf("full=%d regular=%d", p.full, p.matchCalls)
+	}
+}

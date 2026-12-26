@@ -199,6 +199,15 @@ type gameBatch struct {
 
 // Matches fetches independent event batches and returns completed batches even if one fails.
 func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]competition.Match, error) {
+	return p.matches(ctx, events, false)
+}
+
+// FullMatches also covers withdrawals with no begin_at on cold sweeps.
+func (p *Provider) FullMatches(ctx context.Context, events []competition.Event) ([]competition.Match, error) {
+	return p.matches(ctx, events, true)
+}
+
+func (p *Provider) matches(ctx context.Context, events []competition.Event, full bool) ([]competition.Match, error) {
 	batchSize := p.config.EventBatchSize
 	if batchSize < 1 {
 		batchSize = 1
@@ -247,7 +256,7 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 				ids = append(ids, e.ExternalID)
 			}
 			path := p.matchesPath(gb.game, ids)
-			dtos, err := fetchPages[matchDTO](ctx, p, path, -1)
+			dtos, err := p.fetchMatchBatch(ctx, path, full)
 			batchMatches := make([]competition.Match, 0, len(dtos))
 			for _, dto := range dtos {
 				mapped := mapMatch(dto, gb.game.code)
@@ -269,6 +278,26 @@ func (p *Provider) Matches(ctx context.Context, events []competition.Event) ([]c
 type matchBatchResult struct {
 	matches  []competition.Match
 	complete bool
+}
+
+func (p *Provider) fetchMatchBatch(ctx context.Context, path string, full bool) ([]matchDTO, error) {
+	matches, err := fetchPages[matchDTO](ctx, p, path, -1)
+	if err != nil || !full || !strings.Contains(path, "range[begin_at]=") {
+		return matches, err
+	}
+	path = strings.Replace(path, "range[begin_at]=", "range[scheduled_at]=", 1) + "&filter[status]=canceled,postponed"
+	extra, err := fetchPages[matchDTO](ctx, p, path, -1)
+	seen := make(map[int64]bool, len(matches))
+	for _, m := range matches {
+		seen[m.ID] = true
+	}
+	for _, m := range extra {
+		if !seen[m.ID] && (m.Status == "canceled" || m.Status == "postponed") {
+			matches = append(matches, m)
+			seen[m.ID] = true
+		}
+	}
+	return matches, err
 }
 
 func mergeMatchBatches(batches []gameBatch, results []matchBatchResult, err error) ([]competition.Match, error) {
