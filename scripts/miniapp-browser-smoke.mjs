@@ -190,7 +190,7 @@ try {
       const days = Array.from({ length: 70 }, (_, index) => {
         const date = new Date(Date.UTC(2026, 11, 22 - 69 + index)).toISOString().slice(0, 10);
         const played = index % 4 !== 0;
-        return { date, predictions: played ? 3 : 0, correct: played ? 2 : 0, exact: played ? 1 : 0, points: played ? 3 : 0,
+        return { date, predictions: played ? 3 : 0, correct: index === 69 ? 3 : played ? 2 : 0, exact: played ? 1 : 0, points: played ? 3 : 0,
           rank: group && index > 5 ? (index < 30 ? 4 : index > 58 ? 1 : 2) : undefined };
       });
       return route.fulfill({ json: { timezone: 'Europe/Berlin', days, records: { predictions: 162, active_days: 54, longest_run: 9, exact_run: 4, best_day: '2026-03-29', best_points: 17 } } });
@@ -669,6 +669,25 @@ try {
   const progress = page.locator('#progressBody');
   await progress.getByText('Show all days').waitFor();
   assert.equal(await progress.locator('.cal-cell').count(), 14);
+  const calendarViewport = page.viewportSize();
+  for (const width of [320, 390, 430]) {
+    await page.setViewportSize({ width, height: 720 });
+    for (const scale of [100, 135, 200]) {
+      const fits = await progress.locator('.cal-cell').last().evaluate((cell, size) => {
+        document.documentElement.style.fontSize = size + '%';
+        const value = cell.querySelector('small');
+        const digits = document.createRange();
+        digits.selectNodeContents(value.firstChild);
+        const box = cell.getBoundingClientRect();
+        return value.firstChild.textContent === '100' && digits.getClientRects().length === 1 &&
+          box.width >= 44 && box.height >= 44 && cell.scrollWidth <= cell.clientWidth &&
+          cell.parentElement.scrollWidth <= cell.parentElement.clientWidth;
+      }, scale);
+      assert.ok(fits, 'calendar targets and percentages must fit at ' + width + 'px / ' + scale + '%');
+    }
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+  await page.setViewportSize(calendarViewport);
   assert.equal(await progress.locator('svg').count(), 0);
   await progress.getByText('Show all days').click();
   assert.equal(await progress.locator('.cal-cell').count(), 70);
