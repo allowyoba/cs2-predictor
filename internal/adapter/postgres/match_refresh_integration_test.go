@@ -95,6 +95,15 @@ func TestLiveRefreshLimitsScopeAndTracksBudget(t *testing.T) {
 			t.Fatalf("metric %s expected %v, got %v", name, want, values[name])
 		}
 	}
+	run("UPDATE match_settlement SET settled_at=$1", now.Add(-time.Second))
+	if got := sample(); got["result_detection_samples_24h"] != 0 || got["result_detection_p95_seconds_24h"] != 0 {
+		t.Fatal("invalid result observation after settlement")
+	}
+	run("UPDATE match_settlement SET settled_at=$1", now.Add(time.Hour))
+	run("UPDATE esport_match SET result_observed_at=$1", now.Add(time.Minute))
+	if sample()["result_detection_samples_24h"] != 0 {
+		t.Fatal("invalid result observation in future")
+	}
 	run("DELETE FROM provider_request_budget WHERE provider IN ('PANDASCORE_REGULAR','PANDASCORE_DEADLINE')")
 	values = sample()
 	for _, name := range []string{

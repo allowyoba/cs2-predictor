@@ -75,9 +75,11 @@ func (s *StateSampler) Sample(ctx context.Context) {
  ), detected AS (
  SELECT EXTRACT(EPOCH FROM m.result_observed_at-m.finished_at) AS seconds
  FROM esport_match m
- WHERE m.result_observed_at>=now()-interval '24 hours' AND m.finished_at<=m.result_observed_at
+ WHERE m.result_observed_at BETWEEN now()-interval '24 hours' AND now() AND m.finished_at<=m.result_observed_at
    AND EXISTS(SELECT 1 FROM match_poll p JOIN match_settlement ms ON ms.poll_id=p.id
      WHERE p.match_id=m.id AND p.status='CLOSED' AND p.telegram_message_id IS NOT NULL AND ms.revision=1)
+   AND NOT EXISTS(SELECT 1 FROM match_poll p JOIN match_settlement ms ON ms.poll_id=p.id
+     WHERE p.match_id=m.id AND ms.settled_at<m.result_observed_at)
  ), requests AS (
  SELECT count(*) FILTER(WHERE NOT deadline_check) AS regular, count(*) FILTER(WHERE deadline_check) AS urgent
  FROM pandascore_request WHERE requested_at>now()-interval '1 hour' GROUP BY token_hash
@@ -92,7 +94,10 @@ func (s *StateSampler) Sample(ctx context.Context) {
  JOIN match_poll p ON p.id::text=o.aggregate_id
  JOIN match_settlement s ON s.poll_id=p.id AND s.revision=1
  JOIN esport_match m ON m.id=p.match_id
- WHERE o.event_type='telegram.match-result' AND o.occurred_at>=now()-interval '24 hours'
+ WHERE o.event_type='telegram.match-result' AND o.aggregate_type='MATCH_POLL' AND o.discarded_at IS NULL
+   AND o.occurred_at>=now()-interval '24 hours' AND d.created_at<=now()
+   AND p.status='CLOSED' AND p.chat_id::text=o.payload->>'chatId'
+   AND p.telegram_message_id::text=o.payload->>'replyToMessageId' AND m.result_observed_at<=s.settled_at
    AND m.result_observed_at IS NOT NULL AND m.result_observed_at<=o.occurred_at
    AND d.created_at>=o.occurred_at AND p.telegram_message_id IS NOT NULL
  GROUP BY p.id,m.result_observed_at
