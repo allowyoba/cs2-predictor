@@ -30,8 +30,8 @@ func TestVoteIntegrityAndIdempotentRestore(t *testing.T) {
 	run(`INSERT INTO match_settlement(poll_id,result_hash,settled_at,exact_points)VALUES($1,'done',now(),2)`, poll.Value)
 	run(`INSERT INTO poll_option(poll_id,option_index,first_score,second_score) VALUES($1,1,1,2)`, poll.Value)
 	run(`INSERT INTO prediction_vote_revision(poll_id,user_id,option_index,recorded_at) VALUES
-	 ($1,101,0,$2),($1,102,0,$2),($1,102,1,$2),($1,103,0,$2),($1,103,NULL,$2),
-	 ($1,101,NULL,$3),($1,103,1,$3)`, poll.Value, cutoff.Add(-time.Minute), cutoff)
+	 ($1,101,0,$2),($1,102,0,$2),($1,102,1,$2),($1,103,0,$2),($1,103,NULL,$4),
+	 ($1,101,NULL,$3),($1,103,1,$3)`, poll.Value, cutoff.Add(-time.Minute), cutoff, cutoff.Add(-2*time.Minute))
 	run(`INSERT INTO score_award(poll_id,user_id,points,kind,awarded_at) VALUES($1,102,1,'EXACT_SCORE',now())`, poll.Value)
 	run(`UPDATE early_telegram_vote SET received_at=now()-interval '6 minutes'`)
 	check := func(expected, missing, mismatch, incorrect, stuck int) {

@@ -252,10 +252,23 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if result, _, err := settlements.Result(ctx, poll.ID); err != nil || result.NeedsVoteRecount {
 			t.Fatalf("vote at kickoff changed settlement: %+v, %v", result, err)
 		}
-		if err := inbound.RecordTelegramVote(ctx, telegramPoll, prediction.TelegramVote{UserID: voter, OptionIDs: []int{1}, DisplayName: "Voter", UpdateID: 16, ReceivedAt: actualStart.Add(-time.Millisecond)}); err != nil {
-			t.Fatal(err)
+		// A retry keeps its first receipt time even if an older update arrived later.
+		received := actualStart.Add(-3 * time.Millisecond)
+		for _, answer := range []prediction.TelegramVote{
+			{UserID: voter, OptionIDs: []int{1}, UpdateID: 16, ReceivedAt: received},
+			{UserID: withdrew, OptionIDs: []int{0}, UpdateID: 17, ReceivedAt: actualStart.Add(-2 * time.Millisecond)},
+			{UserID: withdrew, OptionIDs: []int{}, UpdateID: 18, ReceivedAt: received},
+		} {
+			answer.DisplayName = "Voter"
+			if err := inbound.RecordTelegramVote(ctx, telegramPoll, answer); err != nil {
+				t.Fatal(err)
+			}
 		}
 		sync.RetryPendingSettlements(ctx)
+		votes, err := polls.Votes(ctx, poll.ID)
+		if err != nil || len(votes) != 1 || votes[0].UserID != voter || votes[0].OptionIndex != 1 || !votes[0].VotedAt.Equal(received) {
+			t.Fatalf("recount replaced a revote or withdrawal: votes=%d err=%v", len(votes), err)
+		}
 		if result, _, err := settlements.Result(ctx, poll.ID); err != nil || result != originalResult {
 			t.Fatalf("recount did not clear the corrected settlement: %+v, %v", result, err)
 		}

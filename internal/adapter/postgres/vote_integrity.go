@@ -19,7 +19,7 @@ WITH settled AS (
 ), latest AS (
  SELECT DISTINCT ON (r.poll_id,r.user_id) r.poll_id,r.user_id,r.option_index,r.recorded_at
  FROM settled s JOIN prediction_vote_revision r ON r.poll_id=s.id AND r.recorded_at<s.cutoff
- ORDER BY r.poll_id,r.user_id,r.recorded_at DESC,r.revision_id DESC
+ ORDER BY r.poll_id,r.user_id,r.revision_id DESC
 ), stored AS (
  SELECT v.poll_id,v.user_id,v.option_index,v.voted_at
  FROM settled s JOIN prediction_vote v ON v.poll_id=s.id

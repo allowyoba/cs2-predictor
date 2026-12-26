@@ -152,7 +152,10 @@ and contains no participant names or votes.
 
 The private delivery view and `bot_database_state` compare settled votes with
 the latest accepted revision strictly before the earlier of the poll deadline
-and actual start. A withdrawal cancels the preceding choice. Coverage is limited
+and actual start. Each update keeps its first receipt time for this cutoff.
+Among eligible updates, the last revision accepted under the poll lock wins.
+This preserves Telegram's update order across retries, even when requests
+arrive out of order. A withdrawal cancels the preceding choice. Coverage is limited
 to closed bot-managed polls for finished matches settled within 30 days.
 Pending jobs, recounts and buffered updates defer the comparison.
 

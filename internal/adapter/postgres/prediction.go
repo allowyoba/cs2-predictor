@@ -598,11 +598,12 @@ func (r *PredictionRepository) TrackVote(ctx context.Context, pollID common.Poll
 
 func (r *PredictionRepository) RestoreVotesAtCutoff(ctx context.Context, pollID common.PollID, cutoff time.Time) error {
 	return r.WithPollLock(ctx, pollID, func(ctx context.Context) error {
-		// If start arrived late, restore the last valid choice, including withdrawals.
+		// Receipt time determines eligibility. The poll lock serializes accepted revisions,
+		// including retries whose first receipt predates the previous update.
 		_, err := executor(ctx, r.pool).Exec(ctx, `WITH latest AS (
 			SELECT DISTINCT ON (user_id) user_id,option_index,recorded_at
 			FROM prediction_vote_revision WHERE poll_id=$1 AND recorded_at<$2
-			ORDER BY user_id,recorded_at DESC,revision_id DESC
+			ORDER BY user_id,revision_id DESC
 		), removed AS (
 			DELETE FROM prediction_vote v WHERE v.poll_id=$1
 			AND EXISTS (SELECT 1 FROM prediction_vote_revision r WHERE r.poll_id=$1 AND r.user_id=v.user_id)
