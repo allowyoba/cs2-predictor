@@ -121,9 +121,13 @@ ORDER BY day DESC, provider;
 
 `result_detection_p95_seconds_24h` measures the gap between the provider's end time and
 the first recorded score for a match with an initial settlement. Each match counts once.
-Missing or future end times are excluded. Check `result_detection_samples_24h` before
+Missing or future end times, future observations and scores observed after a settlement
+are excluded. A later provider update can replace the original observation time. Check `result_detection_samples_24h` before
 interpreting this value. This includes provider lag. The separate delivery metric starts
-when the score is recorded and ends at the Telegram receipt.
+when the score is recorded and ends at the first Telegram receipt for that poll.
+Only non-discarded result events matching the original chat and poll message qualify.
+The score must be observed by settlement time and the receipt must fall between
+event creation and the sample time.
 
 ## Result delivery
 

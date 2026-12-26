@@ -138,6 +138,21 @@ func TestRecoverMissingSettlementsPreservesClaimAndPublishesOnce(t *testing.T) {
        SELECT id::text,'{}',now()-interval '1 minute' FROM outbox_event WHERE event_type='telegram.match-result';
        UPDATE outbox_event SET occurred_at=now()-interval '2 minutes' WHERE event_type='telegram.match-result'`)
 	checkLatency(1, 120)
+	exec("UPDATE outbox_event SET discarded_at=now() WHERE event_type='telegram.match-result'")
+	checkLatency(0, 0)
+	exec("UPDATE outbox_event SET discarded_at=NULL WHERE event_type='telegram.match-result'; UPDATE match_poll SET telegram_message_id=43")
+	checkLatency(0, 0)
+	exec("UPDATE match_poll SET telegram_message_id=42")
+	checkLatency(1, 120)
+	exec("UPDATE telegram_delivery_receipt SET created_at=now()+interval '1 hour'")
+	checkLatency(0, 0)
+	exec(`UPDATE telegram_delivery_receipt SET created_at=now()-interval '1 minute';
+		UPDATE outbox_event SET payload=jsonb_set(payload,'{chatId}','0') WHERE event_type='telegram.match-result'`)
+	checkLatency(0, 0)
+	exec(`UPDATE outbox_event SET payload=jsonb_set(payload,'{chatId}',to_jsonb(p.chat_id)) FROM match_poll p
+		WHERE event_type='telegram.match-result' AND aggregate_id=p.id::text;
+		UPDATE telegram_delivery_receipt SET created_at=m.result_observed_at+interval '2 minutes' FROM esport_match m`)
+	checkLatency(1, 120)
 	exec("UPDATE match_settlement SET revision=2")
 	checkLatency(0, 0)
 	exec("UPDATE match_settlement SET needs_vote_recount=true")
