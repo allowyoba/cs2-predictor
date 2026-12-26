@@ -14,11 +14,16 @@ import (
 
 const beforeStart = `LEAST(p.closes_at,m.actual_started_at)`
 
+const comparisonOrder = `(CASE
+ WHEN (t1.team_id,t2.team_id)=(p.first_team_id,p.second_team_id) THEN 1
+ WHEN (t2.team_id,t1.team_id)=(p.first_team_id,p.second_team_id) THEN -1
+ ELSE verified_result_team_order(t1.team_id,t2.team_id,p.first_team_id,p.second_team_id) END)`
+
 const comparisonPolls = `
  SELECT p.id,p.match_id,g.code AS game,m.series_kind,m.series_size,
  ` + beforeStart + ` AS deadline,v.option_index,po.first_score AS mine_a,po.second_score AS mine_b,
- CASE WHEN p.first_team_id=t1.team_id THEN m.first_score ELSE m.second_score END AS actual_a,
- CASE WHEN p.first_team_id=t1.team_id THEN m.second_score ELSE m.first_score END AS actual_b
+ CASE WHEN ` + comparisonOrder + `=1 THEN m.first_score ELSE m.second_score END AS actual_a,
+ CASE WHEN ` + comparisonOrder + `=1 THEN m.second_score ELSE m.first_score END AS actual_b
  FROM prediction_vote v
  JOIN match_poll p ON p.id=v.poll_id AND p.status='CLOSED' AND p.telegram_message_id IS NOT NULL
  JOIN telegram_chat c ON c.id=p.chat_id AND c.active
@@ -30,11 +35,11 @@ const comparisonPolls = `
  JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
  JOIN poll_option po ON po.poll_id=v.poll_id AND po.option_index=v.option_index
  WHERE v.user_id=$1 AND v.voted_at < ` + beforeStart + ` AND ` + beforeStart + ` <=now()
- AND p.first_team_id IS NOT NULL AND p.second_team_id IS NOT NULL AND ` + pollTeamsMatch + `
+ AND p.first_team_id IS NOT NULL AND p.second_team_id IS NOT NULL AND ` + comparisonOrder + `<>0
  AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL AND m.series_size BETWEEN 1 AND 15
  AND NOT EXISTS(SELECT 1 FROM early_telegram_vote ev WHERE ev.telegram_poll_id=p.telegram_poll_id)
  AND EXISTS(SELECT 1 FROM poll_option o WHERE o.poll_id=p.id AND
-  CASE WHEN p.first_team_id=t1.team_id THEN o.first_score=m.first_score AND o.second_score=m.second_score
+  CASE WHEN ` + comparisonOrder + `=1 THEN o.first_score=m.first_score AND o.second_score=m.second_score
   ELSE o.first_score=m.second_score AND o.second_score=m.first_score END)`
 
 const comparisonBallots = `
@@ -45,8 +50,8 @@ const comparisonBallots = `
 const comparisonPicks = `
  SELECT b.game,b.series_kind,b.series_size,b.mine_a,b.mine_b,b.actual_a,b.actual_b,
  b.deadline,counts.n,counts.same,counts.left_votes,counts.right_votes,
- CASE WHEN f.first_team_id=p.first_team_id THEN f.first_score ELSE f.second_score END,
- CASE WHEN f.first_team_id=p.first_team_id THEN f.second_score ELSE f.first_score END,
+ CASE WHEN ` + aiPublishedOrder + `=1 THEN f.first_score ELSE f.second_score END,
+ CASE WHEN ` + aiPublishedOrder + `=1 THEN f.second_score ELSE f.first_score END,
  i.snapshot,i.recorded_at,
  CASE WHEN os.poll_id IS NOT NULL THEN (
   SELECT jsonb_object_agg(o.first_score::text||':'||o.second_score::text,q.price_cents)
@@ -61,8 +66,7 @@ const comparisonPicks = `
  LEFT JOIN ai_poll_entry x ON x.poll_id=b.id AND x.match_id=b.match_id AND x.enrolled_at<b.deadline AND ` + aiOptedIn + `
  LEFT JOIN ai_prediction f ON f.match_id=x.match_id AND f.predicted_at<b.deadline
  AND f.series_kind=b.series_kind AND f.series_size=b.series_size
- AND ((f.first_team_id=p.first_team_id AND f.second_team_id=p.second_team_id)
-   OR (f.second_team_id=p.first_team_id AND f.first_team_id=p.second_team_id))
+ AND ` + aiPublishedOrder + `<>0
  LEFT JOIN poll_internal_odds_snapshot i ON i.poll_id=p.id AND i.recorded_at<b.deadline
  LEFT JOIN poll_odds_snapshot os ON os.poll_id=p.id AND os.bookmaker LIKE 'internal:%'
  AND os.trained_before<=os.observed_at AND os.observed_at<b.deadline

@@ -410,6 +410,47 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 	if _, err := pool.Exec(ctx, "UPDATE match_poll SET second_team_id=$2 WHERE id=$1", savedPolls[0].ID.Value, second.ID.Value); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("verified replacement in reversed match", func(t *testing.T) {
+		id := savedPolls[1].ID
+		setTeam := func(external string) {
+			t.Helper()
+			tag, err := pool.Exec(ctx, `UPDATE match_team SET team_id=(
+				SELECT id FROM team WHERE external_id=$2 AND (provider_id,game_id)=(SELECT provider_id,game_id FROM team WHERE id=$3)
+			) WHERE match_id=$1 AND position=2`, matches[1].ID.Value, external, first.ID.Value)
+			if err != nil || tag.RowsAffected() != 1 {
+				t.Fatalf("alias regression fixture: %v", err)
+			}
+		}
+		setTeam("ai-replaced-opponent")
+		defer setTeam(first.ExternalID)
+		if got, err := stats.AIForecast(ctx, id); err != nil || got != nil {
+			t.Fatalf("unverified alias regression: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO verified_provider_team_alias(provider_id,game_id,external_id,canonical_external_id)
+			SELECT provider_id,game_id,'ai-replaced-opponent',external_id FROM team WHERE id=$1`, first.ID.Value); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := pool.Exec(ctx, "DELETE FROM verified_provider_team_alias WHERE external_id='ai-replaced-opponent'"); err != nil {
+				t.Error(err)
+			}
+		}()
+		if states, err := stats.AIStates(ctx, user, []common.PollID{id}); err != nil || states[id].Status != "SAVED" {
+			t.Fatalf("verified alias regression in AI status: %v", err)
+		}
+		if got, err := stats.AIComparisons(ctx, chatID, scoring.AllTime()); err != nil || got.Summary.Predictions != 3 || got.Users[user] == nil || got.Users[user].Common != 2 {
+			t.Fatalf("verified alias regression in standings: %v", err)
+		}
+		if got, err := stats.AIForecast(ctx, id); err != nil || got == nil || got.Score != "1:2" {
+			t.Fatalf("alias regression in match order: %v", err)
+		}
+		if got, err := stats.AIForecastForPollOrder(ctx, id); err != nil || got == nil || got.Score != "2:1" {
+			t.Fatalf("alias regression in poll order: %v", err)
+		}
+		if got, err := stats.AIQuality(ctx, user, scoring.AllTime()); err != nil || len(got.Groups) != 1 || got.Groups[0].Predictions != 2 {
+			t.Fatalf("alias regression in quality: %v", err)
+		}
+	})
 	rollbackHorizonFixture := errors.New("rollback horizon fixture")
 	err = pg.RunInTx(ctx, pool, func(txCtx context.Context) error {
 		// Move the match dates expressed in this transaction instead of rewriting stored forecasts.

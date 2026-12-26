@@ -192,13 +192,12 @@ func (r *AIPredictionRepository) Enroll(ctx context.Context, now time.Time) erro
  JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
  WHERE c.active AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL AND m.status='NOT_STARTED'
  AND p.closes_at>$1 AND m.scheduled_at>$1 AND (m.actual_started_at IS NULL OR m.actual_started_at>$1)
- AND f.predicted_at<p.closes_at
- AND ((f.first_team_id=t1.team_id AND f.second_team_id=t2.team_id)
-   OR (f.first_team_id=t2.team_id AND f.second_team_id=t1.team_id))
+ AND f.predicted_at<p.closes_at AND p.first_team_id IS NOT NULL AND p.second_team_id IS NOT NULL
+ AND `+aiTeamOrder+`<>0
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND `+aiOptedIn+` AND EXISTS(SELECT 1 FROM poll_option o WHERE o.poll_id=p.id AND
- ((p.first_team_id=f.first_team_id AND p.second_team_id=f.second_team_id AND o.first_score=f.first_score AND o.second_score=f.second_score)
- OR (p.first_team_id=f.second_team_id AND p.second_team_id=f.first_team_id AND o.first_score=f.second_score AND o.second_score=f.first_score)))
+ ((`+aiPublishedOrder+`=1 AND o.first_score=f.first_score AND o.second_score=f.second_score)
+ OR (`+aiPublishedOrder+`=-1 AND o.first_score=f.second_score AND o.second_score=f.first_score)))
  ON CONFLICT(poll_id) DO NOTHING`, now)
 	return err
 }
@@ -276,8 +275,8 @@ func (r *AIPredictionRepository) previousAssessments(ctx context.Context, m comp
     jsonb_build_object('match_id',mm.id,'played_at',COALESCE(mm.actual_started_at,mm.scheduled_at),
      'first_team_id',f.first_team_id,'second_team_id',f.second_team_id,
      'first',a.name,'second',b.name,'predicted_score',jsonb_build_object('first',f.first_score,'second',f.second_score),
-     'actual_score',jsonb_build_object('first',CASE WHEN t1.team_id=f.first_team_id THEN mm.first_score ELSE mm.second_score END,
-      'second',CASE WHEN t1.team_id=f.first_team_id THEN mm.second_score ELSE mm.first_score END),
+     'actual_score',jsonb_build_object('first',CASE WHEN `+aiTeamOrder+`=1 THEN mm.first_score ELSE mm.second_score END,
+      'second',CASE WHEN `+aiTeamOrder+`=1 THEN mm.second_score ELSE mm.first_score END),
      'confidence',f.confidence,'reason',left(f.reason,240),
      'model',f.model,'profile',f.profile,'predicted_at',f.predicted_at) payload
    FROM ai_prediction f JOIN esport_match mm ON mm.id=f.match_id
@@ -286,7 +285,7 @@ func (r *AIPredictionRepository) previousAssessments(ctx context.Context, m comp
    WHERE mm.id<>$4 AND (f.first_team_id=s.team_id OR f.second_team_id=s.team_id)
     AND mm.status='FINISHED' AND mm.first_score IS NOT NULL AND mm.second_score IS NOT NULL
     AND mm.series_kind=f.series_kind AND mm.series_size=f.series_size
-    AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
+    AND `+aiTeamOrder+`<>0
     AND COALESCE(mm.actual_started_at,mm.scheduled_at)<$3
     AND COALESCE(mm.actual_started_at,mm.scheduled_at)>=$3::timestamptz-interval '90 days'
     AND f.predicted_at<COALESCE(mm.actual_started_at,mm.scheduled_at) AND mm.updated_at<=$3

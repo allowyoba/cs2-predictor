@@ -100,6 +100,18 @@ func TestCompareForecastsFrozenSourcesAndCutoffs(t *testing.T) {
 	if s.Count != 1 || s.AI.Exact != 1 || s.Model.Exact != 1 || s.Mine.Correct != 1 || s.Mine.Exact != 0 || s.MajorityCorrect != 1 {
 		t.Fatal("wrong common match")
 	}
+	exec(`INSERT INTO team(id,game_id,provider_id,external_id,name)
+		SELECT gen_random_uuid(),game_id,provider_id,'comparison-alias','Alias' FROM team WHERE id=$1`, m.SecondTeam.ID.Value)
+	exec(`UPDATE match_poll SET first_team_id=(SELECT id FROM team WHERE external_id='comparison-alias') WHERE id=$1`, p.ID.Value)
+	if read(scope).Total.Eligible != 0 {
+		t.Fatal("unverified replacement included")
+	}
+	exec(`INSERT INTO verified_provider_team_alias(provider_id,game_id,external_id,canonical_external_id)
+		SELECT provider_id,game_id,'comparison-alias',external_id FROM team WHERE id=$1`, m.SecondTeam.ID.Value)
+	if got := read(scope).Total.Shared; got.Count != 1 || got.AI.Exact != 1 || got.Model.Exact != 1 {
+		t.Fatal("verified alias lost poll order")
+	}
+	exec(`UPDATE match_poll SET first_team_id=$1 WHERE id=$2`, m.SecondTeam.ID.Value, p.ID.Value)
 	q := r.Total.Quality
 	if q == nil || q.Count != 1 || math.Abs(q.LogLoss-math.Log(2)) > 1e-8 || math.Abs(q.Brier-0.125) > 1e-8 || len(q.Bins) != 1 || q.Bins[0].Hits != 1 {
 		t.Fatal("snapshot changed, or invalid quality")

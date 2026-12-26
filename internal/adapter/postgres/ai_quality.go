@@ -13,12 +13,12 @@ func (r *ScoringRepository) AIQuality(ctx context.Context, user common.UserID, p
 	clause, extra := userPeriodClause(period)
 	args := append([]any{user.Value}, extra...)
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT g.code,m.series_kind,m.series_size,array_agg(p.points_mode::text),
- f.first_score,f.second_score,m.first_score,m.second_score,t1.team_id=f.first_team_id,f.confidence,
+ f.first_score,f.second_score,m.first_score,m.second_score,`+aiTeamOrder+`=1,f.confidence,
  floor(EXTRACT(EPOCH FROM (COALESCE(m.actual_started_at,m.scheduled_at) - f.predicted_at)))::bigint`+aiComparisonFrom+`
  JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1 AND v.voted_at<`+beforeStart+`
  JOIN telegram_chat c ON c.id=p.chat_id
  JOIN tournament_event e ON e.id=m.event_id JOIN game g ON g.id=e.game_id
- WHERE `+aiComparisonEligible+clause+` GROUP BY m.id,g.code,f.match_id,t1.team_id`, args...)
+ WHERE `+aiComparisonEligible+clause+` GROUP BY m.id,g.code,f.match_id,t1.team_id,t2.team_id`, args...)
 	if err != nil {
 		return nil, err
 	}
