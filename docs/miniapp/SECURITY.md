@@ -21,9 +21,11 @@ A saved personal language overrides the signed user's `language_code`; UI use of
 
 ## Authorization
 
-- Ordinary users start without a Mini App grant and request it from the bot/app.
+- With approval enabled, ordinary users request a Mini App grant from the bot or app.
 - Root operators from `DEPLOY_NOTIFY_CHAT_IDS` grant access and are exempt from the grant check.
-- Authenticated users without a grant get `403` and their access state.
+- When approval is required, authenticated users without a grant get `403` and their access state.
+  An empty `status` means no request exists yet. The app offers a request button and waits for a tap.
+  A group-specific refusal without this field keeps the personal dashboard available.
 - `GET` and `POST /me/access` allow a verified launch without a grant; other personal routes require one.
 - Operator status does not authorize reading another user's personal stats.
 - The management index contains historical grants. Before returning a group's name or settings,

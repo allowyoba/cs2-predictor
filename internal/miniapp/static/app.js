@@ -57,7 +57,7 @@
       // A chat-level refusal does not revoke the player's personal account.
       if (options?.signed && dashboard && !revoked) {
         if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
-        else if (error instanceof ForbiddenError && error.access.status) showAccessNotice('forbidden');
+        else if (error instanceof ForbiddenError && error.requiresApproval) showAccessNotice('forbidden');
       }
       throw error;
     }
@@ -2016,7 +2016,7 @@
   /** describeFailure turns an error into something worth reading. */
   function describeFailure(error, subject) {
     if (error instanceof ForbiddenError) {
-      return error.access?.status !== undefined ? t('ui.access_required') : t('ui.permission_changed');
+      return error.requiresApproval ? t('ui.access_required') : t('ui.permission_changed');
     }
     if (error instanceof UnauthenticatedError) {
       return t('ui.open_the_app_from_the_bot_outside_telegram_it_can_t_verify_who_you_are');
@@ -3110,7 +3110,7 @@
       document.querySelector('#app').dataset.state = 'ready'; updateContextFilters();
     } catch (error) {
       if (revision !== loadVersions.get('dashboard')) return;
-      if (error instanceof ForbiddenError && error.access.status) showAccessNotice('forbidden');
+      if (error instanceof ForbiddenError && error.requiresApproval) showAccessNotice('forbidden');
       else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
       else showAccessNotice('failed');
     }

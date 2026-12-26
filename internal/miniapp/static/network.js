@@ -76,7 +76,8 @@
   class ForbiddenError extends Error {
     constructor(body) {
       super('forbidden');
-      this.access = body || {};
+      // An empty status means the player has never requested access.
+      this.requiresApproval = typeof body?.status === 'string';
     }
   }
 
