@@ -38,7 +38,8 @@ try {
   let locale = 'EN';
   let failedHistory = false;
   let accessRequests = 0;
-  let accessStatus = 'NONE';
+  let accessStatus = '';
+  let approvalRequired = false;
   let autoSubscribe = true;
   let pollMediaMode;
   let oddsPolicy = { enabled: false, mode: 'INFO', rankings: 'BOTH', primary: 'ODDS' };
@@ -153,11 +154,13 @@ try {
         if (accessRequests === 1) return route.fulfill({ status: 503 });
         accessStatus = 'PENDING';
       }
-      return route.fulfill({ json: { status: accessStatus } });
+      return route.fulfill({ headers: { 'Content-Language': 'en' }, json: { status: accessStatus } });
     }
     if (routePath.endsWith('/dashboard')) {
       if (firstLoad) { firstLoad = false; await firstDashboard; }
-      if (url.searchParams.get('chat') === '-555') return route.fulfill({status:403, json:{status:'PENDING'}});
+      if (approvalRequired || url.searchParams.get('chat') === '-555') {
+        return route.fulfill({ status: 403, json: { status: accessStatus, operator: false } });
+      }
       return route.fulfill({ json: {
         user: { display_name: 'Tester', locale },
         summary: { predictions: 1, accuracy: 100, correct: 1, exact: 1, points: 2, tournaments: 1 },
@@ -1289,6 +1292,15 @@ try {
   await entryChecked;
   await page.locator('#adminOpen').waitFor({ state: 'hidden' });
   assert.equal(await entryRetry.count(), 0, 'denied access must not prompt for retry');
+  approvalRequired = true;
+  await page.reload();
+  await page.locator('#app[data-state="forbidden"]').waitFor();
+  await page.locator('#accessNotice').getByRole('button', { name: 'Request access' }).waitFor();
+  assert.equal(await page.locator('main').isHidden(), true);
+  assert.equal(accessRequests, 0);
+  approvalRequired = false;
+  await page.reload();
+  await page.locator('#app[data-state="ready"]').waitFor();
   await page.locator('[data-target="results"]').click();
   await chooseChat('Test Chat');
   await page.locator('#accessNotice').waitFor({state:'visible'});
