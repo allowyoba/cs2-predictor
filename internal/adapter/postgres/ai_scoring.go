@@ -31,6 +31,20 @@ const pollTeamsMatch = `(p.first_team_id IS NULL OR p.second_team_id IS NULL OR
 	(p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id) OR
 	(p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))`
 
+// Only fall back to verified provider aliases when the stored pair has changed.
+const aiTeamOrder = `(CASE
+ WHEN (t1.team_id,t2.team_id)=(f.first_team_id,f.second_team_id) THEN 1
+ WHEN (t2.team_id,t1.team_id)=(f.first_team_id,f.second_team_id) THEN -1
+ ELSE verified_result_team_order(t1.team_id,t2.team_id,f.first_team_id,f.second_team_id) END)`
+
+const aiPublishedOrder = `(CASE
+ WHEN (p.first_team_id,p.second_team_id)=(f.first_team_id,f.second_team_id) THEN 1
+ WHEN (p.second_team_id,p.first_team_id)=(f.first_team_id,f.second_team_id) THEN -1
+ ELSE verified_result_team_order(p.first_team_id,p.second_team_id,f.first_team_id,f.second_team_id) END)`
+
+const aiPollOrder = `(CASE WHEN p.first_team_id IS NULL OR p.second_team_id IS NULL THEN ` + aiTeamOrder + `
+ ELSE ` + aiPublishedOrder + ` END)`
+
 const aiForecastMatchFrom = `
  FROM ai_poll_entry x JOIN match_poll p ON p.id=x.poll_id JOIN ai_prediction f ON f.match_id=x.match_id
  JOIN esport_match m ON m.id=x.match_id
@@ -46,8 +60,8 @@ const aiTimelyForecast = `p.match_id=x.match_id
 const aiSettledForecastEligible = `m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL AND p.status='CLOSED'
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
  AND ` + aiTimelyForecast + `
- AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
- AND ` + pollTeamsMatch + ` AND ` + aiOptedIn
+ AND ` + aiTeamOrder + `<>0
+ AND ` + aiPollOrder + `<>0 AND ` + aiOptedIn
 
 const aiComparisonEligible = aiSettledForecastEligible + `
  AND NOT COALESCE(ms.needs_vote_recount,false)
@@ -63,7 +77,7 @@ func aiComparisonQuery(chatID common.ChatID, period scoring.StatsPeriod, zone *t
 		voteJoin += " AND v.user_id=$" + strconv.Itoa(len(args))
 	}
 	return `SELECT p.id,v.user_id,COALESCE(a.points,0),f.first_score,f.second_score,
- m.first_score,m.second_score,m.series_kind,m.series_size,(t1.team_id=f.first_team_id),p.points_mode` + aiComparisonFrom + `
+ m.first_score,m.second_score,m.series_kind,m.series_size,` + aiTeamOrder + `=1,p.points_mode` + aiComparisonFrom + `
  LEFT JOIN prediction_vote v ON ` + voteJoin + `
  LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
  WHERE p.chat_id=$1 AND ` + aiComparisonEligible + clause, args
@@ -146,15 +160,15 @@ func (r *ScoringRepository) aiForecasts(ctx context.Context, ids []common.PollID
 		values[i] = id.Value
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT p.id,f.model,f.predicted_at,
- CASE WHEN (CASE WHEN $2 AND p.first_team_id IS NOT NULL AND p.second_team_id IS NOT NULL THEN p.first_team_id ELSE t1.team_id END)=f.first_team_id THEN f.first_score::text||':'||f.second_score::text ELSE f.second_score::text||':'||f.first_score::text END,
+ CASE WHEN (CASE WHEN $2 THEN `+aiPollOrder+` ELSE `+aiTeamOrder+` END)=1 THEN f.first_score::text||':'||f.second_score::text ELSE f.second_score::text||':'||f.first_score::text END,
  f.confidence,f.reason,f.reason_en,COALESCE((SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='FACT'),'{}'::text[]),COALESCE((SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='MISSING'),'{}'::text[]) FROM ai_poll_entry x JOIN ai_prediction f ON f.match_id=x.match_id JOIN match_poll p ON p.id=x.poll_id
  JOIN esport_match m ON m.id=x.match_id
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
  WHERE p.id=ANY($1) AND p.status='CLOSED' AND m.status NOT IN ('CANCELLED','FORFEIT')
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
- AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t2.team_id=f.first_team_id AND t1.team_id=f.second_team_id))
+ AND `+aiTeamOrder+`<>0
  AND `+aiTimelyForecast+`
- AND `+pollTeamsMatch+` AND `+aiOptedIn, values, pollOrder)
+ AND `+aiPollOrder+`<>0 AND `+aiOptedIn, values, pollOrder)
 	if err != nil {
 		return nil, err
 	}

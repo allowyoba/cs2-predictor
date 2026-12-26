@@ -17,7 +17,7 @@ func (r *ScoringRepository) AIStates(ctx context.Context, user common.UserID, id
  OR NOT COALESCE(f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at) AND f.predicted_at<p.closes_at,false)
  OR EXISTS(SELECT 1 FROM ai_poll_entry x WHERE x.poll_id=p.id AND NOT (`+aiTimelyForecast+`))
  OR NOT EXISTS(SELECT 1 FROM match_team t1 JOIN match_team t2 ON t2.match_id=t1.match_id AND t2.position=2
- WHERE t1.match_id=m.id AND t1.position=1 AND ((t1.team_id=f.first_team_id AND t2.team_id=f.second_team_id) OR (t1.team_id=f.second_team_id AND t2.team_id=f.first_team_id)))) THEN 'STALE'
+ WHERE t1.match_id=m.id AND t1.position=1 AND `+aiTeamOrder+`<>0 AND `+aiPollOrder+`<>0)) THEN 'STALE'
  WHEN f.match_id IS NOT NULL THEN 'SAVED'
  WHEN a.status='REQUESTED' AND a.attempted_at<now()-interval '2 minutes' THEN 'INTERRUPTED'
  WHEN a.status IS NOT NULL THEN a.status
