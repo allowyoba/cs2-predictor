@@ -200,7 +200,7 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		// this batch from being processed too.
 		observedAfter := s.Clock.Now()
 		fetchStarted := time.Now()
-		loaded, err := s.fetchMatchSnapshot(ctx, activeEvents)
+		loaded, err := s.fetchMatchSnapshot(ctx, activeEvents, fullSweep)
 		fetchDuration := time.Since(fetchStarted)
 		s.Metrics.RecordBusiness("match_snapshot_fetch", matchSyncStageResult(err, err != nil && len(loaded) > 0), fetchDuration, len(loaded))
 		incomplete := incompleteMatchSnapshots(activeEvents, err)
@@ -243,16 +243,16 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 	})
 }
 
-func (s *CompetitionSynchronization) fetchMatchSnapshot(ctx context.Context, events []competition.Event) ([]competition.Match, error) {
+func (s *CompetitionSynchronization) fetchMatchSnapshot(ctx context.Context, events []competition.Event, full bool) ([]competition.Match, error) {
 	deadline, bounded := ctx.Deadline()
 	if !bounded {
-		return s.Gateway.Matches(ctx, events)
+		return s.Gateway.matches(ctx, events, full)
 	}
 	// Reserve part of the remaining budget to save results from completed batches.
 	remaining := time.Until(deadline)
 	fetchCtx, cancel := context.WithTimeout(ctx, remaining-remaining/3)
 	defer cancel()
-	return s.Gateway.Matches(fetchCtx, events)
+	return s.Gateway.matches(fetchCtx, events, full)
 }
 
 func (s *CompetitionSynchronization) recordFullMatchSyncTimeout(ctx context.Context, fullSweep bool) {

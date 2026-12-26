@@ -93,3 +93,34 @@ func TestMatches_OmitsTheWindowWhenItIsNotConfigured(t *testing.T) {
 		t.Fatalf("expected no window, got %v", queries)
 	}
 }
+
+func TestFullMatchesRecoversWithdrawals(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			if q.Get("range[begin_at]") != "" {
+				_, _ = w.Write([]byte(`[{"id":1,"status":"running"}]`))
+				return
+			}
+			if q.Get("range[scheduled_at]") == "" || q.Get("filter[status]") != "canceled,postponed" || q.Get("filter[serie_id]") != "12" {
+				t.Error("missing recovery filters")
+			}
+			if fail {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`[{"id":1,"status":"postponed"},{"id":2,"status":"canceled","forfeit":true,"begin_at":null,"scheduled_at":"2026-03-01T10:00:00Z"},{"id":3,"status":"postponed"},{"id":4,"status":"canceled"},{"id":4,"status":"canceled"}]`))
+		}))
+		cfg := DefaultConfig()
+		cfg.BaseURL, cfg.Token = server.URL, "test"
+		p := NewProvider(cfg, server.Client())
+		m, err := p.FullMatches(context.Background(), []competition.Event{{ExternalID: "12", Game: competition.GameCS2}})
+		server.Close()
+		if (err != nil) != fail || len(m) == 0 || m[0].Status != competition.MatchRunning {
+			t.Fatalf("primary snapshot: %d, %v", len(m), err)
+		}
+		if !fail && (len(m) != 4 || m[1].Status != competition.MatchForfeit || m[1].ScheduledAt == nil || m[2].Status != competition.MatchPostponed || m[3].Status != competition.MatchCancelled) {
+			t.Fatalf("unexpected recovery (%d matches)", len(m))
+		}
+	}
+}
