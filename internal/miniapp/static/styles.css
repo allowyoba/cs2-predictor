@@ -640,7 +640,13 @@ button.wide-link[data-go]::after, button.wide-link.group-choice::after { margin:
 .streak-mark{width:12px;height:12px;border-radius:4px;background:rgba(var(--neutral-rgb),.10)}
 .streak-mark.won{background:var(--success)}
 
-.calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:12px 0}
+.calendar {
+  display: grid;
+  /* Keep at most seven columns and leave room for three digits at large text sizes. */
+  grid-template-columns: repeat(auto-fit, minmax(max(44px, 2rem, (100% - 24px) / 7), 1fr));
+  gap: 4px;
+  margin: 12px 0;
+}
 .cal-cell{
   min-height:46px; padding:4px 0; border:1px solid transparent; border-radius:8px;
   color:var(--text); background:rgba(var(--neutral-rgb),.07);
