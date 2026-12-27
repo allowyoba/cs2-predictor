@@ -37,6 +37,8 @@ try {
   let changedSettings = 0;
   let locale = 'EN';
   let failedHistory = false;
+  let failFormHistory = false;
+  let emptyFormHistory = false;
   let accessRequests = 0;
   let accessStatus = '';
   let approvalRequired = false;
@@ -323,6 +325,8 @@ try {
     }
     if (routePath.endsWith('/history') && ['100', '4'].includes(url.searchParams.get('limit'))) {
       const count = Number(url.searchParams.get('limit'));
+      if (failFormHistory) return route.fulfill({ status: 503 });
+      if (emptyFormHistory) return route.fulfill({ json: { entries: [] } });
       return route.fulfill({ json: {
         entries: Array.from({ length: count }, (_, index) => ({ game: 'CS2', first_team: 'Alpha', second_team: 'Beta',
           event: 'Analytics Cup', event_id: index < count / 2 ? 'cup-a' : 'cup-b', played_at: new Date(Date.UTC(2026, 11, 3 - index)).toISOString(),
@@ -668,7 +672,21 @@ try {
   await page.locator('#resultsChats summary').click();
   await page.locator('#resultsChats').getByText('Outcome 100% · exact score 100% · points 5').waitFor();
   await page.locator('#resultsChats').getByText('Accuracy counts each match once.', { exact: false }).waitFor();
+  failFormHistory = true;
   await page.locator('[data-target="analytics"]').click();
+  const timeline = page.locator('#streakTimeline');
+  await page.locator('#rollingChart .load-failed').waitFor();
+  assert.equal(await timeline.ariaSnapshot(), '', 'failed history must not expose an unnamed graphic');
+  failFormHistory = false;
+  emptyFormHistory = true;
+  await page.locator('#rollingChart').getByRole('button', { name: 'Try again' }).click();
+  await timeline.getByText('Your sequence of results will appear here.').waitFor();
+  assert.match(await timeline.ariaSnapshot(), /Your sequence of results will appear here/);
+  emptyFormHistory = false;
+  await page.locator('[data-target="dashboard"]').click();
+  await page.locator('[data-target="analytics"]').click();
+  await timeline.locator('.streak-mark').first().waitFor();
+  assert.match(await timeline.ariaSnapshot(), /correct|error/i);
   const progress = page.locator('#progressBody');
   await progress.getByText('Show all days').waitFor();
   assert.equal(await progress.locator('.cal-cell').count(), 14);
