@@ -52,7 +52,7 @@ func (r *CompetitionRepository) canonicalTeam(ctx context.Context, gameID, provi
 		return t, err
 	}
 	rows, err = ex.Query(ctx, `SELECT t.id FROM team t JOIN data_provider p ON p.id=t.provider_id
- WHERE t.game_id=$1 AND lower(t.name)=$2 AND p.code='RANKING_CATALOG' FOR UPDATE OF t`, gameID, strings.ToLower(t.Name))
+ WHERE t.game_id=$1 AND lower(btrim(t.name))=$2 AND p.code='RANKING_CATALOG' FOR UPDATE OF t`, gameID, strings.ToLower(strings.TrimSpace(t.Name)))
 	if err != nil {
 		return t, err
 	}

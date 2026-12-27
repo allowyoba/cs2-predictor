@@ -186,16 +186,38 @@ func TestOddsBudgetConcurrentReservationsAndMonthReset(t *testing.T) {
 }
 
 func TestRankingTeamAndPlayerSurviveProviderAdoption(t *testing.T) {
+	for _, names := range []struct{ ranked, provider string }{
+		{"Imported Team", "Imported Team"},
+		{"Imported Team", "  IMPORTED Team  "},
+		{"  Imported Team  ", "imported team"},
+	} {
+		t.Run(names.ranked+"/"+names.provider, func(t *testing.T) {
+			checkRankingTeamAndPlayerSurviveProviderAdoption(t, names.ranked, names.provider)
+		})
+	}
+}
+
+func checkRankingTeamAndPlayerSurviveProviderAdoption(t *testing.T, rankedName, providerName string) {
+	t.Helper()
 	pool, ctx := newTestPool(t)
 	r := pg.NewEnrichmentRepository(pool)
 	catalog := pg.NewCompetitionRepository(pool)
 	rosters := pg.NewRosterRepository(pool)
-	identity := enrichment.TeamIdentity{Name: "Imported Team", Roster: []string{"player"}}
+	identity := enrichment.TeamIdentity{Name: rankedName, Roster: []string{"player"}}
 	id, err := r.ImportRankedTeam(ctx, enrichment.SourceHLTV, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ranked := enrichment.RankedTeam{Identity: identity, Source: enrichment.SourceHLTV, PublishedAt: time.Now()}
+	rank := 20
+	ranking := enrichment.NewTeamRanking(id, ranked)
+	ranking.GlobalRank = &rank
+	if err := r.SaveRanking(ctx, ranking); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SaveIdentity(ctx, id, enrichment.SourceHLTV, "imported-team", identity.Name, enrichment.ConfidenceExactName); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.ImportRankingRoster(ctx, enrichment.SourceHLTV, enrichment.NewTeamRanking(id, ranked)); err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +230,7 @@ func TestRankingTeamAndPlayerSurviveProviderAdoption(t *testing.T) {
 		t.Fatal(err)
 	}
 	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
-	m := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "adopt", Format: format, Status: competition.MatchNotStarted, FirstTeam: &competition.Team{ID: common.NewTeamID(), Name: identity.Name, ExternalID: "123"}}
+	m := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "adopt", Format: format, Status: competition.MatchNotStarted, FirstTeam: &competition.Team{ID: common.NewTeamID(), Name: providerName, ExternalID: "123"}}
 	saved, err := catalog.SaveMatch(ctx, m)
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +240,14 @@ func TestRankingTeamAndPlayerSurviveProviderAdoption(t *testing.T) {
 	}
 	if _, err := catalog.SaveMatch(ctx, m); err != nil {
 		t.Fatalf("second adoption: %v", err)
+	}
+	stored, err := r.FindRanking(ctx, id, enrichment.SourceHLTV)
+	if err != nil || stored == nil || stored.GlobalRank == nil || *stored.GlobalRank != rank {
+		t.Fatalf("ranking lost: %+v, %v", stored, err)
+	}
+	linked, err := r.FindTeamByExternalID(ctx, enrichment.SourceHLTV, "imported-team")
+	if err != nil || linked == nil || *linked != id {
+		t.Fatalf("identity lost: %v, %v", linked, err)
 	}
 	chats := pg.NewChatRepository(pool)
 	chatID := common.ChatID{Value: -204}
@@ -289,4 +319,34 @@ func TestBlockedDMQueueIsDiscardedAndUnblockAllowsNewMessages(t *testing.T) {
 	}
 	enqueue(`{"userId":709}`)
 	assertPending(2)
+}
+
+func TestRankingTeamAdoptionRejectsAmbiguousNames(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	catalog := pg.NewCompetitionRepository(pool)
+	if _, err := pool.Exec(ctx, `INSERT INTO data_provider(code,display_name) VALUES('RANKING_CATALOG','Ranking catalog') ON CONFLICT(code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	for _, externalID := range []string{"catalog-a", "catalog-b"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO team(id,game_id,provider_id,external_id,name)
+ SELECT $1,g.id,p.id,$2,'  Duplicate Team  ' FROM game g CROSS JOIN data_provider p
+ WHERE g.code='CS2' AND p.code='RANKING_CATALOG'`, common.NewTeamID().Value, externalID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	event := competition.Event{ID: common.NewEventID(), Game: competition.GameCS2, Name: "ambiguous", ExternalID: "ambiguous", Provider: "PANDASCORE", Status: competition.EventUpcoming}
+	if _, err := catalog.SaveEvent(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	teamID := common.NewTeamID()
+	m := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "ambiguous", Format: format, Status: competition.MatchNotStarted, FirstTeam: &competition.Team{ID: teamID, Name: "duplicate team", ExternalID: "ambiguous-team"}}
+	saved, err := catalog.SaveMatch(ctx, m)
+	if err != nil || saved.FirstTeam == nil || saved.FirstTeam.ID != teamID {
+		t.Fatalf("ambiguous team adopted: %+v, %v", saved.FirstTeam, err)
+	}
+	var remaining int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM team t JOIN data_provider p ON p.id=t.provider_id WHERE p.code='RANKING_CATALOG' AND t.external_id IN ('catalog-a','catalog-b')`).Scan(&remaining); err != nil || remaining != 2 {
+		t.Fatalf("catalog changed: %d, %v", remaining, err)
+	}
 }
