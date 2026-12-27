@@ -440,7 +440,9 @@
     }
     for (const selector of ['#segmentsStatus', '#rollingWindow', '#rollingCaption', '#rollingChart', '#rollingLegend',
       '#rollingTable', '#streakSummary', '#streakTimeline', '#progressBody']) document.querySelector(selector).replaceChildren();
-    document.querySelector('#streakTimeline').removeAttribute('aria-label');
+    const timeline = document.querySelector('#streakTimeline');
+    timeline.hidden = true;
+    timeline.removeAttribute('aria-label');
   }
 
   function chartTable(caption, columns, rows) {
@@ -1081,6 +1083,7 @@
     const root = document.querySelector('#streakTimeline');
     const summary = document.querySelector('#streakSummary');
     if (!root) return;
+    root.hidden = false;
     const tail = ordered.slice(-STREAK_TIMELINE_LENGTH);
     if (tail.length === 0) {
       root.setAttribute('aria-label', t('ui.your_sequence_of_results_will_appear_here'));
