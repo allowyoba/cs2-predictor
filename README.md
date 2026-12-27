@@ -27,7 +27,7 @@ run unattended for months.
 
 - **Paginated leaderboards** (10 rows/page) with quick filters for month / year / all-time / by tournament, your
   own row always visible even off-page, plus a ↑/↓ trend versus the previous period.
-- **The Mini App** opens from a private chat. Matches shows unanswered polls, saved picks and
+- **The Mini App** opens from the persistent **Mini App** button in a private chat. Matches shows unanswered polls, saved picks and
   the schedule. Results includes your history, comparisons and competitions. Insights covers
   form, games and teams. Menu leads to tools and help. Open Profile from the header.
   The server checks Telegram launch data and group access. Before opening a live poll,
@@ -169,6 +169,8 @@ Everyone starts on the same personal screen. An open pick leads directly to the 
 Managers can open Administration to choose a group. Tournament subscriptions and team follows
 have separate entries. Telegram and the Mini App share the same six settings sections.
 Private command hints contain personal shortcuts; operator tools stay in the role-gated system panel.
+The private menu opens the configured Mini App directly. When the application has no Mini App URL,
+it restores the command menu. Slash commands remain available in either mode.
 Group members see `/menu`, `/stats`, and `/help`; Telegram admins also see `/schedule`, `/topic`, `/moderator` and `/survey_result`.
 Other group management actions are available through the menu. The bot verifies its
 identity before serving requests and refreshes scoped hints in the background. It

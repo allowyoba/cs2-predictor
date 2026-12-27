@@ -634,6 +634,9 @@ func run() error {
 			if err := telegram.RegisterCommands(ctx, telegramClient); err != nil && ctx.Err() == nil {
 				log.Warn("registering telegram command hints failed", "error", err)
 			}
+			if err := telegramClient.SetChatMenuButton(ctx, cfg.MiniAppURL); err != nil && ctx.Err() == nil {
+				log.Warn("registering telegram private menu failed", "error", err)
+			}
 		},
 		(&app.SearchKeyBackfill{Store: rosterRepo, Lock: clusterLock, Log: log}).Run,
 	)
