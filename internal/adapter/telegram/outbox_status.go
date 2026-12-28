@@ -20,7 +20,7 @@ import (
 // loop would just burn the budget again.
 
 func (h *UpdateHandler) outboxStatusView(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "hub:system")}}}
+	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "ops:home")}}}
 	if !h.isRootTeamMatchOperator(userID) {
 		common.DenyNavigation(ctx)
 		return h.respond(ctx, target, h.Texts.Get("error.forbidden", locale), back)
@@ -58,14 +58,14 @@ func (h *UpdateHandler) outboxStatusView(ctx context.Context, target replyTarget
 	}
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("outbox.replay", locale), "hub:outbox:confirm")},
-		{h.backButton(locale, "hub:system")},
+		{h.backButton(locale, "ops:home")},
 	}}
 	return h.respond(ctx, target, text, kb)
 }
 
 func (h *UpdateHandler) confirmOutboxReplay(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	if !h.isRootTeamMatchOperator(userID) {
-		return h.refuse(ctx, target, locale, "hub:system")
+		return h.refuse(ctx, target, locale, "ops:home")
 	}
 	replay := button(h.Texts.Get("outbox.replay", locale), "hub:outbox:replay")
 	replay.Style = "danger"
@@ -78,10 +78,10 @@ func (h *UpdateHandler) confirmOutboxReplay(ctx context.Context, target replyTar
 
 func (h *UpdateHandler) replayDeadLetters(ctx context.Context, cb *CallbackQuery, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	if !h.isRootTeamMatchOperator(userID) {
-		return h.refuse(ctx, target, locale, "hub:system")
+		return h.refuse(ctx, target, locale, "ops:home")
 	}
 	if h.DeadLetters == nil {
-		back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "hub:system")}}}
+		back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "ops:home")}}}
 		return h.respond(ctx, target, h.Texts.Get("outbox.unavailable", locale), back)
 	}
 	released, err := h.DeadLetters.ReplayDeadLetters(ctx)

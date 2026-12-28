@@ -228,7 +228,7 @@ func TestStatsOnlyModeratorCannotChangeAppearanceOrOdds(t *testing.T) {
 	chats.permissions[[2]int64{-1, 1}] = chat.PresetStatsOnly()
 	actions := []string{"cfg:pollmedia:NONE", "cfg:odds:enable:on", "cfg:odds:policy:reset"}
 	for _, entry := range previewSwitches {
-		actions = append(actions, entry.callback)
+		actions = append(actions, entry.callback+":on", entry.callback+":off")
 	}
 	for _, data := range actions {
 		*calls = nil

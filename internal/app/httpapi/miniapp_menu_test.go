@@ -81,7 +81,7 @@ func TestMiniAppAdminLandingUsesVerifiedIdentityAndHidesDeniedMenu(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			menu := &recordingMenu{err: tc.err}
 			w := httptest.NewRecorder()
-			adminMenuHandler(grantedDeps(), menu).ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/admin?user_id=99&callback=hub:system", tc.token, nil))
+			adminMenuHandler(grantedDeps(), menu).ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/admin?user_id=99&callback=ops:home", tc.token, nil))
 			if w.Code != tc.status {
 				t.Fatalf("status=%d body=%s", w.Code, w.Body)
 			}

@@ -144,7 +144,7 @@ func (h *UpdateHandler) privateResultsMenu(ctx context.Context, target replyTarg
 func (h *UpdateHandler) privateSettingsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	back := "d:home"
 	rows := [][]InlineButton{
-		{button(h.Texts.Get("notify.menu_entry", locale), "notify:menu"), button(h.Texts.Get("dm.language", locale), "pstats:locale")},
+		{button(h.Texts.Get("notify.menu_entry", locale), "prefs:home"), button(h.Texts.Get("dm.language", locale), "pstats:locale")},
 		{button(h.Texts.Get("dm.timezone", locale), "pstats:timezone")},
 		{button(h.Texts.Get("dm.rename", locale), "pstats:rename")},
 	}

@@ -114,7 +114,7 @@ func TestSystemToolsMenu_DeniedForNonOperator(t *testing.T) {
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "hub:system")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "ops:home")); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(lastText(*calls), ru(t, "error.forbidden")) {
@@ -130,7 +130,7 @@ func TestSystemToolsMenu_RootSeesProviderStatusAndOperatorsButDelegateDoesNot(t 
 	handler.TeamMatchOperators = newFakeTeamMatchOperatorRepo()
 	handler.TeamMatchOperators.(*fakeTeamMatchOperatorRepo).appointed[2] = true
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "hub:system")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "ops:home")); err != nil {
 		t.Fatal(err)
 	}
 	rootLabels := buttonLabels(t, lastKeyboardCall(t, *calls))
@@ -142,7 +142,7 @@ func TestSystemToolsMenu_RootSeesProviderStatusAndOperatorsButDelegateDoesNot(t 
 	}
 
 	*calls = nil
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "hub:system")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "ops:home")); err != nil {
 		t.Fatal(err)
 	}
 	delegateLabels := buttonLabels(t, lastKeyboardCall(t, *calls))
@@ -193,7 +193,7 @@ func TestProviderStatusView_OffersBackToSystemTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons([]map[string]any{lastKeyboardCall(t, *calls)})
-	if !containsPrefix(cds, "hub:system") {
+	if !containsPrefix(cds, "ops:home") {
 		t.Fatalf("expected a back-to-system-tools button, got %v", cds)
 	}
 }
@@ -211,7 +211,7 @@ func TestListTeamMatchOperators_OffersBackToSystemTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons([]map[string]any{lastKeyboardCall(t, *calls)})
-	if !containsPrefix(cds, "hub:system") {
+	if !containsPrefix(cds, "ops:home") {
 		t.Fatalf("expected a back-to-system-tools button, got %v", cds)
 	}
 }

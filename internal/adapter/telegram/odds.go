@@ -26,9 +26,18 @@ var previewSwitches = []struct {
 	{common.ChatMarketLate, "cfg:odds:market_late"},
 }
 
+func isPreviewPreference(kind common.ChatNotificationKind) bool {
+	for _, entry := range previewSwitches {
+		if entry.kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
 func previewKind(data string) common.ChatNotificationKind {
 	for _, entry := range previewSwitches {
-		if entry.callback == data {
+		if data == entry.callback+":on" || data == entry.callback+":off" {
 			return entry.kind
 		}
 	}
@@ -241,7 +250,7 @@ func (h *UpdateHandler) previewRows(settings chat.Settings, values map[string]bo
 		if entry.kind == common.ChatMarketLate && !values[string(common.ChatMarketOdds)] {
 			continue
 		}
-		rows = append(rows, h.switchRow(settings.Locale, chatNotifyLabelKey(entry.kind), entry.callback, values[string(entry.kind)]))
+		rows = append(rows, h.switchRow(settings.Locale, chatNotifyLabelKey(entry.kind), entry.callback+ternary(values[string(entry.kind)], ":off", ":on"), values[string(entry.kind)]))
 	}
 	return rows
 }

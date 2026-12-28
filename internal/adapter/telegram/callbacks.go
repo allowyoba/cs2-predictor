@@ -177,7 +177,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.adminHub(ctx, target, userID, locale)
 	case data == "admin:open:groups":
 		err = h.managedChatsMenu(ctx, target, userID, locale, "admin:open")
-	case data == "hub:system":
+	case data == "ops:home":
 		err = h.systemToolsMenu(ctx, target, userID, locale)
 	case data == "hub:provider_status":
 		err = h.providerStatusView(ctx, target, userID, locale)
@@ -197,19 +197,19 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.replayDeadLetters(ctx, cb, target, userID, locale)
 	// Alerts are configured for the chat they arrive in, which is the same
 	// chat id the deployment lists as an operator contact.
-	case data == "hub:alerts":
+	case data == "ops:alerts":
 		if !h.isRootTeamMatchOperator(userID) {
-			err = h.refuse(ctx, target, locale, "hub:system")
+			err = h.refuse(ctx, target, locale, "ops:home")
 			break
 		}
 		err = h.alertsMenu(ctx, target, common.ChatID{Value: cb.Message.Chat.ID}, locale)
-	case strings.HasPrefix(data, "alerts:toggle:"):
+	case strings.HasPrefix(data, "ops:alert:"):
 		if !h.isRootTeamMatchOperator(userID) {
-			err = h.refuse(ctx, target, locale, "hub:system")
+			err = h.refuse(ctx, target, locale, "ops:home")
 			break
 		}
-		err = h.toggleAlert(ctx, target, common.ChatID{Value: cb.Message.Chat.ID}, locale,
-			strings.TrimPrefix(data, "alerts:toggle:"))
+		err = h.setAlert(ctx, target, common.ChatID{Value: cb.Message.Chat.ID}, locale,
+			strings.TrimPrefix(data, "ops:alert:"))
 	case data == "hub:team_match_operators":
 		err = h.listTeamMatchOperators(ctx, target, userID, locale)
 	case data == "tmatch_admin:add":
@@ -353,14 +353,12 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.decideMiniAppAccessFromQueue(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "hub:access:grant:"), chat.MiniAppGranted)
 	case strings.HasPrefix(data, "hub:access:deny:"):
 		err = h.decideMiniAppAccessFromQueue(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "hub:access:deny:"), chat.MiniAppDenied)
-	case data == "hub:miniapp_approval":
-		err = h.toggleMiniAppApproval(ctx, target, userID, locale)
-	case data == "hub:crest_source":
-		err = h.toggleCrestSource(ctx, target, userID, locale)
-	case data == "notify:menu":
+	case strings.HasPrefix(data, "ops:review:") || strings.HasPrefix(data, "ops:apply:"):
+		err = h.systemSettingAction(ctx, target, userID, locale, data)
+	case data == "prefs:home":
 		err = h.notificationsMenu(ctx, target, userID, locale)
-	case strings.HasPrefix(data, "notify:toggle:"):
-		err = h.toggleNotification(ctx, target, userID, locale, strings.TrimPrefix(data, "notify:toggle:"))
+	case strings.HasPrefix(data, "prefs:set:"):
+		err = h.setNotification(ctx, target, userID, locale, strings.TrimPrefix(data, "prefs:set:"))
 	case data == "pstats:achievements":
 		err = h.achievementsView(ctx, target, userID, locale)
 	case data == "pstats:insights":

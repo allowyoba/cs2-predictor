@@ -18,7 +18,7 @@ func (h *UpdateHandler) activityView(ctx context.Context, target replyTarget, us
 	}
 	keys := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("host.refresh", locale), "hub:activity")},
-		{h.backButton(locale, "hub:system")},
+		{h.backButton(locale, "ops:home")},
 	}}
 	if h.Activity != nil {
 		if stats, ok := h.Activity.Activity(); ok && h.Clock.Now().Sub(stats.At) <= time.Hour {

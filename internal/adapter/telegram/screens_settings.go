@@ -380,7 +380,7 @@ func settingsCategoryForCallback(data string) string {
 	}{
 		{"tournaments", []string{"games", "top_tier", "auto_subscribe", "defer_matches"}},
 		{"polls", []string{"odds", "scoring", "exact_tiebreak", "ai_ranked", "notifycat:polls", "notifycat:ai"}},
-		{"messages", []string{"notify", "match_updates", "quiet", "quiet_silent", "timezone", "tz", "stream_language"}},
+		{"messages", []string{"notify", "pref", "match_updates", "quiet", "quiet_silent", "timezone", "tz", "stream_language"}},
 		{"results", []string{"result_format", "result_size", "result_lists", "event_table", "notification_mode"}},
 		{"appearance", []string{"locale", "flags", "notifycat:appearance", "notifycat:experimental"}},
 		{"access", []string{"moderators", "history"}}, {"surveys", []string{"survey"}},

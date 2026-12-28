@@ -22,7 +22,7 @@ import (
 func (h *UpdateHandler) providerStatusView(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("providers.refresh", locale), "hub:provider_status")},
-		{h.backButton(locale, "hub:system")},
+		{h.backButton(locale, "ops:home")},
 	}}
 	if !h.isRootTeamMatchOperator(userID) {
 		common.DenyNavigation(ctx)

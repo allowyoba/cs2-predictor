@@ -20,7 +20,7 @@ import (
 func (h *UpdateHandler) hostStatusView(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("host.refresh", locale), "hub:host_status")},
-		{h.backButton(locale, "hub:system")},
+		{h.backButton(locale, "ops:home")},
 	}}
 	if !h.isRootTeamMatchOperator(userID) {
 		common.DenyNavigation(ctx)

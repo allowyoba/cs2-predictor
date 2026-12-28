@@ -18,7 +18,7 @@ func (h *UpdateHandler) deliveryView(ctx context.Context, target replyTarget, us
 	keys := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("delivery.issues", locale), "hub:delivery:list")},
 		{button(h.Texts.Get("host.refresh", locale), "hub:delivery")},
-		{h.backButton(locale, "hub:system")},
+		{h.backButton(locale, "ops:home")},
 	}}
 	if h.DeliveryHealth != nil {
 		if sample, ok := h.DeliveryHealth.DeliveryHealth(); ok && h.Clock.Now().Sub(sample.At) <= 3*time.Minute {

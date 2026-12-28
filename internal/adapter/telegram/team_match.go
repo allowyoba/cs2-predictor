@@ -106,7 +106,7 @@ func (h *UpdateHandler) handleTeamMatchAdminCommand(ctx context.Context, chatID 
 // authenticated).
 func (h *UpdateHandler) listTeamMatchOperators(ctx context.Context, target replyTarget, actor common.UserID, locale common.LocaleCode) error {
 	if !h.isRootTeamMatchOperator(actor) {
-		return h.refuse(ctx, target, locale, "hub:system")
+		return h.refuse(ctx, target, locale, "ops:home")
 	}
 	operators, err := h.TeamMatchOperators.ListOperators(ctx)
 	if err != nil {
@@ -125,7 +125,7 @@ func (h *UpdateHandler) listTeamMatchOperators(ctx context.Context, target reply
 		rows = append(rows, []InlineButton{button(operatorLabel(id, profiles), cbTeamMatchAdminRemove(id))})
 	}
 	rows = append(rows, []InlineButton{button(h.Texts.Get("teammatch.admin_add", locale), "tmatch_admin:add")})
-	rows = append(rows, []InlineButton{h.backButton(locale, "hub:system")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "ops:home")})
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -142,7 +142,7 @@ func operatorLabel(id common.UserID, profiles map[common.UserID]chat.UserProfile
 
 func (h *UpdateHandler) teamMatchAdminAddMenu(ctx context.Context, target replyTarget, actor common.UserID, locale common.LocaleCode) error {
 	if !h.isRootTeamMatchOperator(actor) {
-		return h.refuse(ctx, target, locale, "hub:system")
+		return h.refuse(ctx, target, locale, "ops:home")
 	}
 	chats, err := h.managedGroups(ctx, actor)
 	if err != nil {
@@ -171,7 +171,7 @@ const teamMatchParticipantWindow = 90 * 24 * time.Hour
 // candidate — the same N+1 this package avoids elsewhere.
 func (h *UpdateHandler) teamMatchAdminPickUserMenu(ctx context.Context, target replyTarget, actor common.UserID, locale common.LocaleCode, chatID common.ChatID) error {
 	if !h.isRootTeamMatchOperator(actor) {
-		return h.refuse(ctx, target, locale, "hub:system")
+		return h.refuse(ctx, target, locale, "ops:home")
 	}
 	groups, err := h.managedGroups(ctx, actor)
 	if err != nil {
@@ -210,7 +210,7 @@ func (h *UpdateHandler) teamMatchAdminPickUserMenu(ctx context.Context, target r
 // just reached via chat/participant taps instead of a typed numeric id.
 func (h *UpdateHandler) appointTeamMatchOperator(ctx context.Context, target replyTarget, actor common.UserID, locale common.LocaleCode, appointee common.UserID) error {
 	if !h.isRootTeamMatchOperator(actor) {
-		return h.refuse(ctx, target, locale, "hub:system")
+		return h.refuse(ctx, target, locale, "ops:home")
 	}
 	if h.TeamMatchOperators == nil {
 		return newValidationError("team match operators are not configured")
@@ -227,7 +227,7 @@ func (h *UpdateHandler) appointTeamMatchOperator(ctx context.Context, target rep
 // toggles (an operator can always be re-appointed the same way).
 func (h *UpdateHandler) removeTeamMatchOperator(ctx context.Context, target replyTarget, actor common.UserID, locale common.LocaleCode, operatorID common.UserID) error {
 	if !h.isRootTeamMatchOperator(actor) {
-		return h.refuse(ctx, target, locale, "hub:system")
+		return h.refuse(ctx, target, locale, "ops:home")
 	}
 	if h.TeamMatchOperators == nil {
 		return newValidationError("team match operators are not configured")
@@ -245,7 +245,7 @@ func (h *UpdateHandler) removeTeamMatchOperator(ctx context.Context, target repl
 // list.
 func (h *UpdateHandler) teamMatchQueueMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, page int) error {
 	if !h.isTeamMatchOperator(ctx, userID) {
-		return h.refuse(ctx, target, locale, "hub:system")
+		return h.refuse(ctx, target, locale, "ops:home")
 	}
 	if h.TeamMatches == nil {
 		return newValidationError("team match review is not configured")
@@ -257,7 +257,7 @@ func (h *UpdateHandler) teamMatchQueueMenu(ctx context.Context, target replyTarg
 	// This list is opened from the system panel, so back returns there —
 	// not to the personal dashboard, which is a different section
 	// entirely and was never on the way here.
-	back := []InlineButton{h.backButton(locale, "hub:system")}
+	back := []InlineButton{h.backButton(locale, "ops:home")}
 	if len(pending) == 0 {
 		return h.respond(ctx, target, bold(h.Texts.Get("teammatch.title", locale))+"\n\n"+h.Texts.Get("teammatch.empty", locale),
 			&InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
@@ -295,7 +295,7 @@ func (h *UpdateHandler) teamMatchQueueMenu(ctx context.Context, target replyTarg
 // automatic tiers already handle anything less ambiguous).
 func (h *UpdateHandler) teamMatchCardMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, reqID common.RequestID) error {
 	if !h.isTeamMatchOperator(ctx, userID) {
-		return h.refuse(ctx, target, locale, "hub:system")
+		return h.refuse(ctx, target, locale, "ops:home")
 	}
 	req, candidates, err := h.TeamMatches.FindRequest(ctx, reqID)
 	if err != nil {

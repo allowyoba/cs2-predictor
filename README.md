@@ -366,11 +366,17 @@ invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-acti
   group still follows the tournament or a match participant. A postponement without a date
   keeps an unsent reminder eligible for scheduling when the new time is known.
 
+## System settings
+
+Under **Administration → System tools**, root operators can review and confirm changes to Mini App
+approval and the team logo source. These settings affect everyone. Disabling approval preserves
+previous decisions but stops enforcing denials at the next access check.
+
 ## Setting up a group by vote
 
-1. In a DM, open `/start → Administration → Choose a group → Chat settings → Setup polls`.
-   In the Mini App, open **Profile → Administration → Chat settings**, choose your group,
-   then select **Setup polls**. A current Telegram group administrator is required.
+1. In a DM, open `/admin`. If prompted, select a group, then open **Surveys → Setup polls**.
+   In the Mini App, open **Profile → Administration → Chat settings**, select the group if prompted,
+   then open **Polls → Setup polls**. A current Telegram group administrator is required.
 2. Select any of the 13 questions across the three sections. Choices are kept across
    sections. Tap **Review selection** and check the
    group, default topic and options. Refresh the preview if the topic or questions change.
@@ -443,7 +449,7 @@ appears above the old image with a warning that the image is out of date.
 
 ### Holiday greetings
 
-In **Settings → Messages → Notifications → Holiday greetings**, managers can independently
+In **Notifications → Alerts and quiet hours → Holiday greetings**, managers can independently
 enable New Year (1 January), Christmas (7 January), and Victory Day (9 May).
 The same switches are available in the Mini App's chat notification settings.
 All three are off by default; notification presets leave these opt-ins unchanged.

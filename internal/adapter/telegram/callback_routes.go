@@ -108,10 +108,9 @@ var callbackRoutes = []callbackRoute{
 		return false, h.reviewOddsChoice(ctx, target, s, data)
 	}},
 	{match: func(data string) bool { return previewKind(data) != "" }, guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		if err := h.flipChatNotification(ctx, settings.ChatID, previewKind(data)); err != nil {
+		if err := h.setChatNotification(ctx, cb, settings.ChatID, previewKind(data), strings.HasSuffix(data, ":on")); err != nil {
 			return false, err
 		}
-		h.logAdminAction(ctx, settings.ChatID, &cb.From, "notify", string(previewKind(data)))
 		return false, h.oddsPicker(ctx, target, settings, "sources")
 	}},
 	{match: prefixed("cfg:odds:policy:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
@@ -386,7 +385,7 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("cfg:notifycat:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.chatPreferenceCategoryMenu(ctx, target, settings.ChatID, settings.Locale, strings.TrimPrefix(data, "cfg:notifycat:"))
 	}},
-	{match: prefixed("cfg:notify:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsNotifyToggle},
+	{match: prefixed("cfg:pref:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsPreference},
 	{match: exact("cfg:stream_language"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsStreamLanguage},
 	{match: exact("cfg:games"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).gamesView)},
 	{match: prefixed("cfg:games:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsGamesToggle},
@@ -928,14 +927,15 @@ func routeSettingsNotify(h *UpdateHandler, ctx context.Context, cb *CallbackQuer
 	return false, h.chatNotificationsMenu(ctx, target, settings.ChatID, settings.Locale)
 }
 
-// routeSettingsNotifyToggle flips one of those switches.
-func routeSettingsNotifyToggle(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	kind := strings.TrimPrefix(data, "cfg:notify:")
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "notify", kind)
-	if err := h.toast(ctx, cb.ID, "✅ "+h.Texts.Get("notify.chat.title", settings.Locale)); err != nil {
+func routeSettingsPreference(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	kind, on, err := parsePreference(strings.TrimPrefix(data, "cfg:pref:"))
+	if err != nil {
 		return false, err
 	}
-	return true, h.toggleChatNotification(ctx, target, settings.ChatID, settings.Locale, kind)
+	if err = h.setChatNotification(ctx, cb, settings.ChatID, common.ChatNotificationKind(kind), on); err != nil {
+		return false, err
+	}
+	return false, h.chatPreferenceCategoryMenu(ctx, target, settings.ChatID, settings.Locale, common.PreferenceCategory(common.ScopeChat, kind))
 }
 
 // routeSettingsStreamLanguage cycles the broadcast language between the

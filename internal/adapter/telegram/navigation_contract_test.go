@@ -100,7 +100,7 @@ func navigationScreens() []screenUnderTest {
 			// Opened from the system panel, so it returns there — this one
 			// used to drop the reader into the personal dashboard, a
 			// section they were never in.
-			name: "team match review", back: "hub:system", private: true,
+			name: "team match review", back: "ops:home", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				h.TeamMatchOperatorChatIDs = []int64{7}
 				h.TeamMatches = emptyTeamMatches{}

@@ -17,7 +17,7 @@ func (h *UpdateHandler) miniAppAccessQueue(ctx context.Context, target replyTarg
 	if !h.isRootTeamMatchOperator(userID) {
 		return h.refuse(ctx, target, locale, "admin:open")
 	}
-	back := []InlineButton{h.backButton(locale, "hub:system")}
+	back := []InlineButton{h.backButton(locale, "ops:home")}
 	repo, ok := h.miniAppAccessRepo()
 	if !ok {
 		return h.respond(ctx, target, h.Texts.Get("miniapp.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
