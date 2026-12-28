@@ -109,7 +109,7 @@ func TestApprovalRecipientsHaveActionPermission(t *testing.T) {
 		data := cbUnsubscribe(event)
 		if kind == chat.ApprovalDisableGame {
 			wantID = 4
-			data = "cfg:games:toggle:" + string(competition.GameCS2)
+			data = "cfg:games:off:" + string(competition.GameCS2)
 			if err := chats.SetEnabledGames(ctx, group, []competition.GameCode{competition.GameCS2}); err != nil {
 				t.Fatal(err)
 			}

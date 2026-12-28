@@ -155,7 +155,7 @@ func TestMenuNavigationDoesNotDuplicateTelegramTapsOrChangeSession(t *testing.T)
 		callback, result string
 	}{
 		{chat.RoleAdministrator, "cfg:root", "ok"},
-		{chat.RoleMember, "cfg:locale", "denied"},
+		{chat.RoleMember, "cfg:locale:EN", "denied"},
 		{chat.RoleLeft, "cfg:root", "denied"},
 		{chat.RoleAdministrator, "unknown", "invalid"},
 	} {
@@ -172,7 +172,7 @@ func TestMenuNavigationDoesNotDuplicateTelegramTapsOrChangeSession(t *testing.T)
 	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
 	for _, id := range []int64{0, 42, -7, -1} {
 		chats.settings[-1] = chat.Settings{ChatID: g, Active: false}
-		if _, err := h.Menu(t.Context(), user, common.LocaleEN, common.MenuAction{ChatID: &id, Callback: "cfg:locale"}); !errors.Is(err, chat.ErrAccessDenied) {
+		if _, err := h.Menu(t.Context(), user, common.LocaleEN, common.MenuAction{ChatID: &id, Callback: "cfg:locale:EN"}); !errors.Is(err, chat.ErrAccessDenied) {
 			t.Error("accepted unavailable or private context")
 		}
 	}

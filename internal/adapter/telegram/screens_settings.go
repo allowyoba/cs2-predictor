@@ -102,7 +102,7 @@ func (h *UpdateHandler) settingsSections(settings chat.Settings, controls panelC
 	if h.Odds != nil {
 		polls = append(polls, []InlineButton{button(h.Texts.Get("odds.button", locale), "cfg:odds")})
 	}
-	appearance := [][]InlineButton{{button(h.Texts.Get("settings.language_label", locale, h.localeName(locale, locale)), "cfg:locale")}}
+	appearance := [][]InlineButton{h.groupLanguageRow(settings, false)}
 	if settings.GameEnabled(competition.GameCS2) {
 		appearance = append(appearance, []InlineButton{button(h.flagSourceLabel(settings), settingAction("flags", settings.PreferHLTVFlags))})
 	}
@@ -128,7 +128,7 @@ func (h *UpdateHandler) settingsSections(settings chat.Settings, controls panelC
 			{button(h.Texts.Get("settings.notifications", locale), "cfg:notify")},
 			{button(h.Texts.Get("settings.match_updates", locale, h.settingState(settings.MatchUpdatesImmediate, locale)), settingAction("match_updates", settings.MatchUpdatesImmediate))},
 			{button(h.Texts.Get("settings.timezone_label", locale, settings.Timezone), "cfg:timezone")},
-			{button(h.Texts.Get("settings.stream_language_label", locale, h.localeName(settings.StreamLocale(), locale)), "cfg:stream_language")},
+			h.groupLanguageRow(settings, true),
 		}},
 		{"surveys", "settings.section_surveys", surveys}, accessSection,
 		{"results", "settings.section_results", [][]InlineButton{
@@ -486,4 +486,20 @@ func (h *UpdateHandler) setGroupRule(ctx context.Context, cb *CallbackQuery, tar
 	default:
 		return false, h.settingsView(ctx, target, saved)
 	}
+}
+
+func (h *UpdateHandler) groupLanguageRow(s chat.Settings, stream bool) []InlineButton {
+	key, current, label := "locale", s.Locale, "settings.language_label"
+	if stream {
+		key, current, label = "stream_language", s.StreamLocale(), "settings.stream_short"
+	}
+	var row []InlineButton
+	for _, lang := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		text := h.Texts.Get(label, s.Locale, string(lang))
+		if current == lang {
+			text = "✓ " + text
+		}
+		row = append(row, button(text, "cfg:"+key+":"+string(lang)))
+	}
+	return row
 }

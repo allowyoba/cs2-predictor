@@ -403,11 +403,7 @@ func TestSubscribedEvents_OffersTopicButtonOnlyInsideAnActualTopic(t *testing.T)
 	}
 }
 
-// TestSettingsGamesToggleCallback_TogglesAndRequiresManager mirrors
-// TestSettingsTopTierCallback_TogglesAndRequiresManager for
-// "cfg:games:toggle:<code>": a manager can turn a game on and back
-// off, a plain member can't change it at all.
-func TestSettingsGamesToggleCallback_TogglesAndRequiresManager(t *testing.T) {
+func TestGameSelectionRequiresManagerAndDisableApproval(t *testing.T) {
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
 	handler, chats := newTestHandler(t, srv)
@@ -415,7 +411,7 @@ func TestSettingsGamesToggleCallback_TogglesAndRequiresManager(t *testing.T) {
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: chatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
-	data := "cfg:games:toggle:" + string(competition.GameDota2)
+	data := "cfg:games:on:" + string(competition.GameDota2)
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
@@ -432,7 +428,7 @@ func TestSettingsGamesToggleCallback_TogglesAndRequiresManager(t *testing.T) {
 		t.Fatal("expected the games view to be re-rendered after toggling")
 	}
 
-	// A plain member must not be able to toggle it back off.
+	data = "cfg:games:off:" + string(competition.GameDota2)
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleMember})
 	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)

@@ -304,7 +304,7 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("cfg:result_size:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.setResultSize(ctx, cb, target, settings, strings.TrimPrefix(data, "cfg:result_size:"))
 	}},
-	{match: exact("cfg:locale"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsLocale},
+	{match: prefixed("cfg:locale:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsLocale},
 	{match: prefixed("cfg:defer_matches:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setGroupRule},
 	{match: prefixed("cfg:top_tier:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setGroupRule},
 	{match: exact("cfg:auto_subscribe"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsAutoSubscribe},
@@ -334,9 +334,9 @@ var callbackRoutes = []callbackRoute{
 		return false, h.chatPreferenceCategoryMenu(ctx, target, settings.ChatID, settings.Locale, strings.TrimPrefix(data, "cfg:notifycat:"))
 	}},
 	{match: prefixed("cfg:pref:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsPreference},
-	{match: exact("cfg:stream_language"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsStreamLanguage},
+	{match: prefixed("cfg:stream_language:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsLocale},
 	{match: exact("cfg:games"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).gamesView)},
-	{match: prefixed("cfg:games:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsGamesToggle},
+	{match: gameSettingAction, guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsGame},
 	{match: prefixed("subscribe:"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.subscribe(ctx, cb, target, settings, strings.TrimPrefix(data, "subscribe:"))
 	}},
@@ -649,24 +649,31 @@ func routeModeratorsRemoveDo(h *UpdateHandler, ctx context.Context, cb *Callback
 }
 
 func routeSettingsLocale(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	key, raw, _ := strings.Cut(strings.TrimPrefix(data, "cfg:"), ":")
+	lang := common.LocaleCode(raw)
+	if lang != common.LocaleRU && lang != common.LocaleEN {
+		return false, newValidationError("invalid language")
+	}
+	stream := key == "stream_language"
+	changed := false
 	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
-		nextLocale := common.LocaleEN
-		if next.Locale == common.LocaleEN {
-			nextLocale = common.LocaleRU
+		field := &next.Locale
+		if stream {
+			field = &next.StreamLanguage
 		}
-		next.Locale = nextLocale
-		return true
+		changed = *field != lang
+		*field = lang
+		return changed
 	})
 	if err != nil {
 		return false, err
 	}
-	newLocale := settings.Locale
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "locale", newLocale.Tag())
-	toastText := "✅ Язык: RU"
-	if newLocale == common.LocaleEN {
-		toastText = "✅ Language: EN"
+	if changed {
+		h.logAdminAction(ctx, settings.ChatID, &cb.From, key, lang.Tag())
 	}
-	if err := h.toast(ctx, cb.ID, toastText); err != nil {
+	label := ternary(stream, "settings.stream_language_label", "settings.language_label")
+	toast := h.Texts.Get(label, settings.Locale, h.localeName(lang, settings.Locale))
+	if err := h.toast(ctx, cb.ID, "✓ "+toast); err != nil {
 		return false, err
 	}
 	return true, h.settingsView(ctx, target, settings)
@@ -747,39 +754,11 @@ func routeSettingsPreference(h *UpdateHandler, ctx context.Context, cb *Callback
 	return false, h.chatPreferenceCategoryMenu(ctx, target, settings.ChatID, settings.Locale, common.PreferenceCategory(common.ScopeChat, kind))
 }
 
-// routeSettingsStreamLanguage cycles the broadcast language between the
-// bot's own languages — with only two of them, a picker screen would be a
-// pointless extra tap, same reasoning as routeSettingsLocale.
-func routeSettingsStreamLanguage(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
-		nextLocale := common.LocaleEN
-		if next.StreamLocale() == common.LocaleEN {
-			nextLocale = common.LocaleRU
-		}
-		next.StreamLanguage = nextLocale
-		return true
-	})
-	if err != nil {
-		return false, err
-	}
-	next := settings.StreamLanguage
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "stream_language", next.Tag())
-	toast := h.Texts.Get("settings.stream_language_label", settings.Locale, h.localeName(next, settings.Locale))
-	if err := h.toast(ctx, cb.ID, "✅ "+toast); err != nil {
-		return false, err
-	}
-	return true, h.settingsView(ctx, target, settings)
-}
-
-func routeSettingsGamesToggle(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+func routeSettingsGame(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 	action, raw, _ := strings.Cut(strings.TrimPrefix(data, "cfg:games:"), ":")
 	code := competition.GameCode(raw)
 	if !slices.Contains(competition.Games, code) {
 		return false, newValidationError("unknown game")
-	}
-	// Old keyboards have a toggle. New ones carry the intended state to avoid reversing a stale choice.
-	if action == "toggle" {
-		action = ternary(settings.GameEnabled(code), "off", "on")
 	}
 	switch action {
 	case "review", "off":
@@ -803,4 +782,8 @@ func routeSettingsGamesToggle(h *UpdateHandler, ctx context.Context, cb *Callbac
 
 func routeDashboardRanking(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, s chat.Settings, data string) (bool, error) {
 	return false, h.dashboardRanking(ctx, target, s, common.UserID{Value: cb.From.ID}, data == "g:odds")
+}
+
+func gameSettingAction(data string) bool {
+	return strings.HasPrefix(data, "cfg:games:review:") || strings.HasPrefix(data, "cfg:games:on:") || strings.HasPrefix(data, "cfg:games:off:")
 }

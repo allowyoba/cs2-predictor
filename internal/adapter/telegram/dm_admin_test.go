@@ -269,7 +269,7 @@ func TestPrivateCallback_DelegatesSettingsToggleToTheManagedChat(t *testing.T) {
 	userID := common.UserID{Value: 42}
 	_ = chats.SetDMSession(context.Background(), userID, groupChatID)
 
-	data := "cfg:locale"
+	data := "cfg:locale:EN"
 	privateMessageID := int64(999)
 	cb := &CallbackQuery{
 		ID:      "cb1",
@@ -322,7 +322,7 @@ func TestPrivateCallback_NoDMSessionRejectsUnknownButton(t *testing.T) {
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
 
-	data := "cfg:locale" // group-style callback data, but no DM session set
+	data := "cfg:locale:EN" // group-style callback data, but no DM session set
 	cb := &CallbackQuery{
 		ID:      "cb1",
 		From:    User{ID: 42, FirstName: "Admin"},

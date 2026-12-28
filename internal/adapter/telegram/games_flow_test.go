@@ -10,11 +10,8 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// dota2ToggleCallback is the tap on Dota 2's toggle, made by manager 1 —
-// every test here is about what the toggle does, not about who tapped it
-// or which game it was.
-func dota2ToggleCallback() *CallbackQuery {
-	data := "cfg:games:toggle:" + string(competition.GameDota2)
+func dota2SettingCallback(action string) *CallbackQuery {
+	data := "cfg:games:" + action + ":" + string(competition.GameDota2)
 	return &CallbackQuery{
 		ID: "cb-games", From: User{ID: 1, FirstName: "Manager"},
 		Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data,
@@ -34,7 +31,7 @@ func TestGames_EnablingAnnouncesItInTheChat(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := handler.handleCallback(context.Background(), managementTap(dota2ToggleCallback())); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(dota2SettingCallback("on"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -84,7 +81,7 @@ func TestGames_DisablingWaitsForASecondManager(t *testing.T) {
 	approvals := newFakePendingApprovals()
 	handler.PendingApprovals = approvals
 
-	if err := handler.handleCallback(context.Background(), managementTap(dota2ToggleCallback())); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(dota2SettingCallback("off"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -164,7 +161,7 @@ func TestGames_DisablingIsSelfConfirmableWithNoOtherManager(t *testing.T) {
 	approvals := newFakePendingApprovals()
 	handler.PendingApprovals = approvals
 
-	if err := handler.handleCallback(context.Background(), managementTap(dota2ToggleCallback())); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(dota2SettingCallback("off"))); err != nil {
 		t.Fatal(err)
 	}
 	var pending chat.PendingApproval
@@ -214,7 +211,7 @@ func TestGames_RejectingADisableRequestUsesGameWording(t *testing.T) {
 	approvals := newFakePendingApprovals()
 	handler.PendingApprovals = approvals
 
-	if err := handler.handleCallback(context.Background(), managementTap(dota2ToggleCallback())); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(dota2SettingCallback("off"))); err != nil {
 		t.Fatal(err)
 	}
 	var pending chat.PendingApproval

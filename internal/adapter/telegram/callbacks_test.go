@@ -565,7 +565,7 @@ func TestSettingsLocaleCallback_TogglesAndRequiresManager(t *testing.T) {
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: chatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
-	data := "cfg:locale"
+	data := "cfg:locale:EN"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
@@ -592,7 +592,7 @@ func TestSettingsLocaleCallback_DeniedForPlainMember(t *testing.T) {
 	_, _ = chats.Save(context.Background(), original)
 	// newTestHandler already wires a MEMBER-role membership by default.
 
-	data := "cfg:locale"
+	data := "cfg:locale:EN"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Random"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)

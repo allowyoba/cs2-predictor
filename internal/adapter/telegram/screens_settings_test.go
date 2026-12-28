@@ -16,10 +16,10 @@ import (
 // rendered is unreachable, and nothing else in the bot links to it.
 var settingsRoutes = []string{
 	"cfg:games", "cfg:top_tier:on", "cfg:auto_subscribe:CS2:on",
-	"cfg:notify", "cfg:timezone", "cfg:stream_language",
+	"cfg:notify", "cfg:timezone", "cfg:stream_language:RU", "cfg:stream_language:EN",
 	"cfg:notifycat:polls", "cfg:notifycat:ai",
 	"cfg:notifycat:appearance", "cfg:notifycat:experimental",
-	"cfg:locale", "cfg:flags:on", "cfg:defer_matches:off",
+	"cfg:locale:RU", "cfg:locale:EN", "cfg:flags:on", "cfg:defer_matches:off",
 	"cfg:result_size", "cfg:result_format:on", "cfg:result_lists",
 	"cfg:event_table", "cfg:notification_mode", "cfg:ai_ranked:on",
 	"cfg:match_updates:on", "cfg:scoring", "cfg:survey",
@@ -181,5 +181,34 @@ func TestSettingsCategoryBackStaysInItsBranch(t *testing.T) {
 	data, _ = findKeyboardButtons(*calls)
 	if !slices.Contains(data, "cfg:root") || slices.Contains(data, "cfg:games") {
 		t.Fatalf("wrong section %v", data)
+	}
+}
+
+func TestGroupLanguageButtonsAreIdempotent(t *testing.T) {
+	h, log, s, calls := setupHistoryTest(t)
+	for i, data := range []string{"cfg:locale:EN", "cfg:stream_language:EN", "cfg:locale:RU", "cfg:stream_language:RU"} {
+		for range 2 {
+			*calls = nil
+			if _, err := h.routeCallback(t.Context(), dmCallback(data), s, data); err != nil {
+				t.Fatal(err)
+			}
+			if len(log.recorded) != i+1 || !strings.HasPrefix(allButtonLabels(*calls)[data], "✓ ") {
+				t.Fatalf("language selection not stable for %s", data)
+			}
+		}
+	}
+}
+
+func TestRetiredGroupSwitchesCannotMutateSettings(t *testing.T) {
+	h, log, s, _ := setupHistoryTest(t)
+	for _, data := range []string{"cfg:locale", "cfg:stream_language", "cfg:games:toggle:CS2"} {
+		answered, err := h.routeCallback(t.Context(), dmCallback(data), s, data)
+		if err != nil || !answered {
+			t.Fatal("old switch did not expire")
+		}
+	}
+	current, err := h.Chats.Find(t.Context(), s.ChatID)
+	if err != nil || len(log.recorded) != 0 || current.Locale != s.Locale || current.StreamLanguage != s.StreamLanguage || current.GameEnabled(competition.GameCS2) {
+		t.Fatal("expired switch mutated settings")
 	}
 }

@@ -13,10 +13,10 @@ func TestCallbackScope_RoundTrips(t *testing.T) {
 	chatID := common.ChatID{Value: -1001234567890}
 	userID := common.UserID{Value: 42}
 
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("x", "cfg:locale")}}}
+	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("x", "cfg:locale:EN")}}}
 	chatScope(chatID).applyToKeyboard(&kb)
 	gotScope, payload := splitCallbackScope(*kb.InlineKeyboard[0][0].CallbackData)
-	if gotScope.chatID == nil || *gotScope.chatID != chatID || payload != "cfg:locale" {
+	if gotScope.chatID == nil || *gotScope.chatID != chatID || payload != "cfg:locale:EN" {
 		t.Fatalf("chat scope round trip = %+v, %q", gotScope, payload)
 	}
 
@@ -110,7 +110,7 @@ func TestDM_PanelsForDifferentChatsStayIndependent(t *testing.T) {
 
 	// Now use a button from chat A's older panel: it carries A's stamp, so it
 	// must toggle A's locale, not B's.
-	data := chatScope(chatA).prefix() + "cfg:locale"
+	data := chatScope(chatA).prefix() + "cfg:locale:EN"
 	cb := &CallbackQuery{
 		ID: "cb1", From: User{ID: 42, FirstName: "Admin"},
 		Message: &Message{MessageID: 1, Chat: Chat{ID: 42, Type: "private"}}, Data: &data,

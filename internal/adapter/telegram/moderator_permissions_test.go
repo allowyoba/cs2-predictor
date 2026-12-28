@@ -232,7 +232,7 @@ func TestGranularPermission_StatsOnlyModeratorCannotChangeLocale(t *testing.T) {
 	_, _ = chats.Save(context.Background(), original)
 	_ = chats.AddModerator(context.Background(), chat.Moderator{ChatID: chatID, UserID: common.UserID{Value: 1}, AppointedBy: common.UserID{Value: 999}, Permissions: chat.PresetStatsOnly()})
 
-	data := "cfg:locale"
+	data := "cfg:locale:EN"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "StatsMod"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
@@ -259,7 +259,7 @@ func TestGranularPermission_GroupSettingsModeratorCanChangeLocale(t *testing.T) 
 	_, _ = chats.Save(context.Background(), original)
 	_ = chats.AddModerator(context.Background(), chat.Moderator{ChatID: chatID, UserID: common.UserID{Value: 1}, AppointedBy: common.UserID{Value: 999}, Permissions: []chat.Permission{chat.PermissionManageGroupSettings}})
 
-	data := "cfg:locale"
+	data := "cfg:locale:EN"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "SettingsMod"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
