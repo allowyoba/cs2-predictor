@@ -703,19 +703,24 @@ func TestAIContextUsesCompleteCurrentOddsInMatchOrder(t *testing.T) {
 	now := m.ScheduledAt.Add(-10 * time.Minute)
 	ai := pg.NewAIPredictionRepository(pool)
 	poll := common.NewPollID()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	ctx = pg.WithTx(ctx, tx)
 	run := func(query string, args ...any) {
 		t.Helper()
-		if _, err := pool.Exec(ctx, query, args...); err != nil {
+		if _, err := tx.Exec(ctx, query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	setup := func() {
-		run("INSERT INTO match_poll(id,chat_id,match_id,status,closes_at,first_team_id,second_team_id,telegram_message_id) VALUES($1,-883,$2,'OPEN',$3,$4,$5,10)", poll.Value, m.ID.Value, m.ScheduledAt, m.SecondTeam.ID.Value, m.FirstTeam.ID.Value)
-		run("INSERT INTO poll_odds_snapshot(poll_id,fixture_id,bookmaker,format_kind,format_size,observed_at) VALUES($1,'game','book','BEST_OF',3,$2)", poll.Value, now)
-		for i, score := range m.Format.PossibleScores() {
-			run("INSERT INTO poll_option(poll_id,option_index,first_score,second_score) VALUES($1,$2,$3,$4)", poll.Value, i, score.First, score.Second)
-			run("INSERT INTO poll_option_odds(poll_id,option_index,price_cents) VALUES($1,$2,$3)", poll.Value, i, 200+i)
-		}
+
+	run("INSERT INTO match_poll(id,chat_id,match_id,status,closes_at,first_team_id,second_team_id,telegram_message_id) VALUES($1,-883,$2,'OPEN',$3,$4,$5,10)", poll.Value, m.ID.Value, m.ScheduledAt, m.SecondTeam.ID.Value, m.FirstTeam.ID.Value)
+	run("INSERT INTO poll_odds_snapshot(poll_id,fixture_id,bookmaker,format_kind,format_size,observed_at) VALUES($1,'game','book','BEST_OF',3,$2)", poll.Value, now)
+	for i, score := range m.Format.PossibleScores() {
+		run("INSERT INTO poll_option(poll_id,option_index,first_score,second_score) VALUES($1,$2,$3,$4)", poll.Value, i, score.First, score.Second)
+		run("INSERT INTO poll_option_odds(poll_id,option_index,price_cents) VALUES($1,$2,$3)", poll.Value, i, 200+i)
 	}
 	check := func(want int) {
 		t.Helper()
@@ -751,8 +756,8 @@ func TestAIContextUsesCompleteCurrentOddsInMatchOrder(t *testing.T) {
 			}
 		}
 	}
-	setup()
 	check(1)
+	run("SAVEPOINT complete_line")
 	for _, q := range []string{
 		"UPDATE match_poll SET status='CANCELLED'",
 		"UPDATE match_poll SET telegram_message_missing=true",
@@ -769,8 +774,7 @@ func TestAIContextUsesCompleteCurrentOddsInMatchOrder(t *testing.T) {
 	} {
 		run(q)
 		check(0)
-		run("DELETE FROM match_poll WHERE id=$1", poll.Value)
-		setup()
+		run("ROLLBACK TO SAVEPOINT complete_line")
 	}
 	run("UPDATE poll_odds_snapshot SET bookmaker='internal:test',fixture_id=$1,observed_at=$2,trained_before=$3", m.ID.Value.String(), now.Add(-time.Hour), now.Add(-2*time.Hour))
 	check(1)
