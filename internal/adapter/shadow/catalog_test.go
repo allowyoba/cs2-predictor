@@ -61,7 +61,7 @@ func TestCatalogGuards(t *testing.T) {
 				return &http.Response{StatusCode: tc.status, Header: http.Header{"Retry-After": {"120"}, "Location": {"https://example.invalid/"}}, Body: io.NopCloser(strings.NewReader(`{"fixtures":[]}`))}, nil
 			})}}
 			before := time.Now()
-			_, err := c.Fixtures(t.Context(), "", quota.Allowance{})
+			_, err := c.Fixtures(t.Context(), "cs2", quota.Allowance{})
 			if calls != tc.want || f.calls != tc.want {
 				t.Fatal("unexpected attempts")
 			}
@@ -86,5 +86,22 @@ func TestCatalogExcludesUncertainEvents(t *testing.T) {
 	}
 	if _, err = moviEvents([]byte(`{"matches":[]}`), now); err == nil {
 		t.Fatal("unknown schema accepted")
+	}
+}
+
+func TestCatalogMatchesRequireConfirmedFormat(t *testing.T) {
+	start := time.Now().UTC()
+	target := Target{Game: "cs2", Home: "A", Away: "B", Start: start, Kind: "BEST_OF", Size: 3}
+	row := Fixture{Game: "cs2", Home: "B", Away: "A", Start: start, BestOf: 3}
+	if target.classify([]Fixture{row}) != "matched" || target.classify([]Fixture{row, row}) != "ambiguous" {
+		t.Fatal("identity or deduplication")
+	}
+	row.BestOf = 0
+	if target.classify([]Fixture{row}) != "candidate" {
+		t.Fatal("unknown format counted")
+	}
+	row.Start = start.Add(time.Hour)
+	if target.classify([]Fixture{row}) != "missing" {
+		t.Fatal("old fixture reused")
 	}
 }

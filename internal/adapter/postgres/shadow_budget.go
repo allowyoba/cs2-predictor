@@ -71,3 +71,18 @@ func (r *OddsRepository) FinishShadow(ctx context.Context, provider string, id, 
  WHERE provider=$1 AND id=$2 AND NOT finished AND $3::bigint BETWEEN 0 AND compressed_bytes`, provider, id, compressed)
 	return err
 }
+
+// ClaimCatalog uses a short lease so a slow upstream never holds a database connection.
+func (r *OddsRepository) ClaimCatalog(ctx context.Context, key string, token []byte) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `INSERT INTO provider_http_cache(cache_key,response,expires_at)
+ VALUES($1,$2,clock_timestamp()+interval '30 seconds')
+ ON CONFLICT(cache_key) DO UPDATE SET response=excluded.response,expires_at=excluded.expires_at
+ WHERE provider_http_cache.expires_at<=clock_timestamp()`, key, token)
+	return tag.RowsAffected() == 1, err
+}
+
+func (r *OddsRepository) PublishCatalog(ctx context.Context, key string, token, body []byte, expires time.Time) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `UPDATE provider_http_cache SET response=$3,expires_at=$4
+ WHERE cache_key=$1 AND response=$2 AND expires_at>clock_timestamp() AND $4::timestamptz>clock_timestamp()`, key, token, body, expires)
+	return tag.RowsAffected() == 1, err
+}

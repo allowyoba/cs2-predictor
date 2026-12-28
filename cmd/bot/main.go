@@ -23,6 +23,7 @@ import (
 	"cs2predictor/internal/adapter/openrouter"
 	"cs2predictor/internal/adapter/pandascore"
 	pg "cs2predictor/internal/adapter/postgres"
+	"cs2predictor/internal/adapter/shadow"
 	"cs2predictor/internal/adapter/telegram"
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/app/httpapi"
@@ -510,6 +511,10 @@ func run() error {
 		runBackgroundAfter("roster-sync", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 75*time.Second), rosters.Dispatch)
 		oddsLifecycle := &app.OddsLifecycle{Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
+		for source, key := range cfg.Enrichment.ShadowKeys {
+			sampler := shadow.Observer{Store: market, Lock: clusterLock, Log: log, Catalog: shadow.Catalog{Source: source, Key: key, Client: shadow.Client{Budget: market, Transport: httpClient.Transport}}}
+			runBackgroundAfter("shadow-"+source, 15*time.Minute, 90*time.Second, sampler.Dispatch)
+		}
 		if cfg.Enrichment.OddsPAPIKey != "" {
 			client := newHTTPClient(cfg.HTTP, false)
 			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

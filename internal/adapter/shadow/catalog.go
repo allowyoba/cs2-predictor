@@ -23,7 +23,7 @@ type Catalog struct {
 }
 
 // Fixtures is a diagnostic catalog. Missing format or game never implies a match.
-func (c Catalog) Fixtures(ctx context.Context, game string, account quota.Allowance) ([]Fixture, error) {
+func (c Catalog) load(ctx context.Context, game string, account quota.Allowance) ([]Fixture, error) {
 	if strings.TrimSpace(c.Key) == "" {
 		return nil, ErrDeferred
 	}
