@@ -1668,6 +1668,7 @@
       const copy = el('div', 'chat-copy');
       copy.append(el('strong', null, chat.chat),
         el('small', null, t('ui.predictions_points', chat.predictions, percentText(chat.accuracy), chat.points)));
+      appendOddsReturn(copy, chat.odds);
       row.append(copy);
       const medals = el('div', 'medal-row');
       // Only the medals won: a row of zeroes reads as a scoreboard
@@ -2389,10 +2390,19 @@
   /** resultsChatRow draws one chat's own record for the selected period —
    * the same bar-and-percentage row the discipline breakdown uses, so a
    * magnitude reads the same way everywhere in the app. */
+  function appendOddsReturn(copy, odds) {
+    if (!odds || !(odds.stakes > 0) || !Number.isFinite(odds.balance) || !Number.isFinite(odds.roi)) return;
+    const value = (n, digits) => n.toLocaleString(i18n.tag, {
+      signDisplay: 'exceptZero', minimumFractionDigits: digits, maximumFractionDigits: digits,
+    });
+    copy.append(el('small', 'odds-return', t('ui.odds_return', value(odds.balance, 2), value(odds.roi, 1), odds.stakes)));
+  }
+
   function resultsChatRow(chat) {
     const row = el('div', 'segment-row' + (chat.accuracy < 50 ? ' is-warning' : ''));
     const copy = el('div', 'segment-copy');
     copy.append(el('strong', null, chat.title), el('small', null, t('ui.predictions_points_2', chat.predictions, chat.points)));
+    appendOddsReturn(copy, chat.odds);
     if (chat.ai) {
       const comparison = el('small', null, aiComparisonText(chat.ai));
       comparison.title = t('ui.ai_hint');

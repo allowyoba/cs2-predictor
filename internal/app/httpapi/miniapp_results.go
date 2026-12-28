@@ -34,6 +34,7 @@ type periodOptionDTO struct {
 // UserChatStanding narrowed to a period rather than all-time, which is why
 // it isn't the same type the achievements screen uses.
 type resultsChatDTO struct {
+	Odds        *scoring.OddsReturn  `json:"odds,omitempty"`
 	AI          *common.AIComparison `json:"ai,omitempty"`
 	ID          int64                `json:"id"`
 	Title       string               `json:"title"`
@@ -225,7 +226,7 @@ func groupedResultsChats(ctx context.Context, deps MiniAppDeps, reader periodCha
 				continue
 			}
 		}
-		out = append(out, resultsChatDTO{AI: ai, ID: c.ChatID.Value, Title: c.ChatTitle,
+		out = append(out, resultsChatDTO{Odds: scoring.VirtualReturn(c.OddsProfit, c.OddsStakes), AI: ai, ID: c.ChatID.Value, Title: c.ChatTitle,
 			Predictions: c.Predictions, Accuracy: c.AccuracyPercent(), Points: c.Points})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Points > out[j].Points })

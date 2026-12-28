@@ -113,7 +113,7 @@ func (h *UpdateHandler) renderOddsPeriod(ctx context.Context, target replyTarget
 	page = max(0, min(page, pages-1))
 	start := page * leaderboardPageSize
 	visible := rows[start:min(start+leaderboardPageSize, len(rows))]
-	body := oddsRows(visible)
+	body := oddsDetails(visible, settings.Locale)
 	if body == "" {
 		body = h.Texts.Get("stats.empty", settings.Locale)
 	}
@@ -201,8 +201,24 @@ func (h *UpdateHandler) personalOddsText(ctx context.Context, settings chat.Sett
 	}
 	for _, r := range rows {
 		if r.UserID.Value == user {
-			return h.Texts.Get("odds.title", settings.Locale) + "\n" + oddsRows([]scoring.UserStanding{r}), nil
+			return h.Texts.Get("odds.title", settings.Locale) + "\n" + oddsDetails([]scoring.UserStanding{r}, settings.Locale), nil
 		}
 	}
 	return "", nil
+}
+
+func oddsDetails(rows []scoring.UserStanding, locale common.LocaleCode) string {
+	var lines []string
+	for _, s := range rows {
+		result := scoring.VirtualReturn(s.Points, s.Predictions)
+		if result == nil {
+			continue
+		}
+		values := fmt.Sprintf("<b>%+.2f</b> · ROI %+.1f%%", result.Balance, result.ROI)
+		if locale == common.LocaleRU {
+			values = strings.ReplaceAll(values, ".", ",")
+		}
+		lines = append(lines, fmt.Sprintf("%d. %s · %d/%d\n%s", s.Rank, escapeHTML(s.DisplayName), s.ExactPredictions, s.Predictions, values))
+	}
+	return strings.Join(lines, "\n")
 }

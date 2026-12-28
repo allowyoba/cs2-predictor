@@ -99,3 +99,13 @@ the final hour. Frozen polls retain the price and source already published.
 The database records the model version, training cutoff, and quote time.
 
 [Training and evaluation](OBSERVABILITY.md#evaluate-internal-odds)
+
+## Personal return
+
+Telegram's detailed odds standings and the Mini App's personal chat breakdown
+show balance in virtual units. One settled prediction costs one unit (1000
+internally). ROI is the net balance divided by the number of settled stakes,
+expressed as a percentage. For example, a single correct pick at 1.64 yields
++0.64 and +64% ROI. A wrong pick yields −1.00 and −100% ROI. Missing prices,
+cancellations and pending recounts contribute neither balance nor stakes.
+The Mini App omits this field when there are no qualifying stakes.

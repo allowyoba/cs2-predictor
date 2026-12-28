@@ -107,16 +107,22 @@ func (r *ScoringRepository) UserChatStats(ctx context.Context, userID common.Use
 func (r *ScoringRepository) UserChatStatsForPeriod(ctx context.Context, userID common.UserID, period scoring.StatsPeriod) ([]scoring.UserChatStanding, error) {
 	clause, extraArgs := userPeriodClause(period)
 	args := append([]any{userID.Value}, extraArgs...)
-	rows, err := executor(ctx, r.pool).Query(ctx, `
+	rows, err := executor(ctx, r.pool).Query(ctx, pricedVotes+` AND v.user_id=$1`+clause+`
+ ), balances AS (
+ SELECT chat_id,sum(CASE WHEN exact THEN price_cents::bigint*10 ELSE 0 END)-count(*)*1000 AS profit,count(*) AS stakes
+ FROM priced GROUP BY chat_id
+ )
+
 		SELECT c.id, c.title,
 		       COALESCE(SUM(a.points), 0) AS points,
 		       COUNT(a.poll_id) FILTER (WHERE a.kind IN ('EXACT_SCORE','OUTCOME')) AS correct_count,
 		       COUNT(DISTINCT v.poll_id) AS prediction_count,
-		       COUNT(DISTINCT m.event_id) AS tournament_count
+		       COUNT(DISTINCT m.event_id) AS tournament_count, COALESCE(max(b.profit),0), COALESCE(max(b.stakes),0)
 		  FROM prediction_vote v
 		  JOIN match_poll p ON p.id = v.poll_id
 		  JOIN telegram_chat c ON c.id = p.chat_id
 		  JOIN esport_match m ON m.id = p.match_id
+		  LEFT JOIN balances b ON b.chat_id=p.chat_id
 		  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
 		 WHERE v.user_id = $1
 		   AND p.status='CLOSED' AND m.status = 'FINISHED'`+clause+`
@@ -130,7 +136,7 @@ func (r *ScoringRepository) UserChatStatsForPeriod(ctx context.Context, userID c
 	var out []scoring.UserChatStanding
 	for rows.Next() {
 		var row scoring.UserChatStanding
-		if err := rows.Scan(&row.ChatID.Value, &row.ChatTitle, &row.Points, &row.CorrectPredictions, &row.Predictions, &row.Tournaments); err != nil {
+		if err := rows.Scan(&row.ChatID.Value, &row.ChatTitle, &row.Points, &row.CorrectPredictions, &row.Predictions, &row.Tournaments, &row.OddsProfit, &row.OddsStakes); err != nil {
 			return nil, err
 		}
 		out = append(out, row)

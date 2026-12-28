@@ -101,24 +101,7 @@ func (r *OddsRepository) OddsLeaderboardPeriod(ctx context.Context, chat common.
 	}
 	clause, extra := periodClause(period, zone)
 	args := append([]any{chat.Value}, extra...)
-	rows, err := executor(ctx, r.pool).Query(ctx, `WITH votes AS (
- SELECT v.poll_id,v.user_id,v.option_index,false separate FROM prediction_vote v LEFT JOIN poll_odds_policy op ON op.poll_id=v.poll_id WHERE op.mode IS NULL OR op.mode IN ('WAIT','LATE') OR (op.mode='INSTANT' AND op.state='READY')
- UNION ALL SELECT v.poll_id,v.user_id,v.option_index,true separate FROM odds_prediction_vote v JOIN poll_odds_policy op ON op.poll_id=v.poll_id WHERE op.mode='SEPARATE'
- ), priced AS (
- SELECT v.user_id,COALESCE(NULLIF(u.nickname,''),u.display_name,'') display_name,r.price_cents,
- CASE WHEN NOT v.separate THEN a.kind='EXACT_SCORE' ELSE o.first_score=CASE WHEN t1.team_id=p.first_team_id THEN m.first_score ELSE m.second_score END AND o.second_score=CASE WHEN t1.team_id=p.first_team_id THEN m.second_score ELSE m.first_score END END exact
- FROM match_poll p JOIN esport_match m ON m.id=p.match_id JOIN match_settlement ms ON ms.poll_id=p.id AND NOT ms.needs_vote_recount
- JOIN votes v ON v.poll_id=p.id JOIN poll_option o ON o.poll_id=v.poll_id AND o.option_index=v.option_index
- JOIN poll_odds_snapshot os ON os.poll_id=p.id JOIN poll_option_odds r ON r.poll_id=p.id AND r.option_index=v.option_index
- JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
- LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
- LEFT JOIN telegram_user u ON u.id=v.user_id
- WHERE p.chat_id=$1 AND m.status='FINISHED' AND p.status<>'CANCELLED' AND os.format_kind=m.series_kind AND os.format_size=m.series_size
- AND (NOT EXISTS(SELECT 1 FROM poll_odds_policy pol WHERE pol.poll_id=p.id AND pol.mode='INSTANT')
- OR (os.bookmaker LIKE 'internal:%' AND os.fixture_id=m.id::text AND os.trained_before<=os.observed_at AND os.observed_at<p.closes_at
- AND NOT EXISTS(SELECT 1 FROM poll_option po WHERE po.poll_id=p.id AND NOT EXISTS(SELECT 1 FROM poll_option_odds pr WHERE pr.poll_id=p.id AND pr.option_index=po.option_index))))
- AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.first_team_id)
- AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.second_team_id)`+clause+`)
+	rows, err := executor(ctx, r.pool).Query(ctx, pricedVotes+` AND p.chat_id=$1`+clause+`)
  SELECT user_id,display_name,sum(CASE WHEN exact THEN price_cents::bigint*10 ELSE 0 END)-count(*)*1000,count(*) FILTER(WHERE exact),count(*) FROM priced GROUP BY user_id,display_name ORDER BY 3 DESC,user_id`, args...)
 	if err != nil {
 		return nil, err
@@ -143,3 +126,23 @@ func (r *OddsRepository) OddsLeaderboardPeriod(ctx context.Context, chat common.
 	}
 	return out, rows.Err()
 }
+
+const pricedVotes = `WITH votes AS (
+ SELECT v.poll_id,v.user_id,v.option_index,false separate FROM prediction_vote v LEFT JOIN poll_odds_policy op ON op.poll_id=v.poll_id WHERE op.mode IS NULL OR op.mode IN ('WAIT','LATE') OR (op.mode='INSTANT' AND op.state='READY')
+ UNION ALL SELECT v.poll_id,v.user_id,v.option_index,true separate FROM odds_prediction_vote v JOIN poll_odds_policy op ON op.poll_id=v.poll_id WHERE op.mode='SEPARATE'
+ ), priced AS (
+ SELECT p.chat_id,v.user_id,COALESCE(NULLIF(u.nickname,''),u.display_name,'') display_name,r.price_cents,
+ CASE WHEN NOT v.separate THEN a.kind='EXACT_SCORE' ELSE o.first_score=CASE WHEN t1.team_id=p.first_team_id THEN m.first_score ELSE m.second_score END AND o.second_score=CASE WHEN t1.team_id=p.first_team_id THEN m.second_score ELSE m.first_score END END exact
+ FROM match_poll p JOIN esport_match m ON m.id=p.match_id JOIN match_settlement ms ON ms.poll_id=p.id AND NOT ms.needs_vote_recount
+ JOIN votes v ON v.poll_id=p.id JOIN poll_option o ON o.poll_id=v.poll_id AND o.option_index=v.option_index
+ JOIN poll_odds_snapshot os ON os.poll_id=p.id JOIN poll_option_odds r ON r.poll_id=p.id AND r.option_index=v.option_index
+ JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
+ LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
+ LEFT JOIN telegram_user u ON u.id=v.user_id
+ JOIN telegram_chat c ON c.id=p.chat_id
+ WHERE m.status='FINISHED' AND p.status<>'CANCELLED' AND os.format_kind=m.series_kind AND os.format_size=m.series_size
+ AND (NOT EXISTS(SELECT 1 FROM poll_odds_policy pol WHERE pol.poll_id=p.id AND pol.mode='INSTANT')
+ OR (os.bookmaker LIKE 'internal:%' AND os.fixture_id=m.id::text AND os.trained_before<=os.observed_at AND os.observed_at<p.closes_at
+ AND NOT EXISTS(SELECT 1 FROM poll_option po WHERE po.poll_id=p.id AND NOT EXISTS(SELECT 1 FROM poll_option_odds pr WHERE pr.poll_id=p.id AND pr.option_index=po.option_index))))
+ AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.first_team_id)
+ AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.second_team_id)`
