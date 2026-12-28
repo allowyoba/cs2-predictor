@@ -125,6 +125,13 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("odds:vote:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.oddsContest(ctx, cb, target, settings, data)
 	}},
+	{match: prefixed("stats:ob:t:"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		id, page, back, err := parseEventBoard(strings.Split(data, ":"))
+		if err != nil {
+			return false, err
+		}
+		return false, h.renderOddsPeriod(ctx, target, settings, scoring.ForEvent(id), page, back)
+	}},
 	{match: prefixed("stats:ob:"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.oddsPeriodRoute(ctx, target, settings, data)
 	}},
@@ -169,12 +176,12 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("targets:punsub:"), guard: guardPermission(chat.PermissionManageMatches), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.unsubscribePlayer(ctx, cb, target, settings, strings.TrimPrefix(data, "targets:punsub:"))
 	}},
-	{match: exact("events:add"), guard: guardPermission(chat.PermissionManageEvents), handle: simple((*UpdateHandler).eventAddMenu)},
-	{match: prefixed("events:add:"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: exact("tour:add"), guard: guardPermission(chat.PermissionManageEvents), handle: simple((*UpdateHandler).eventAddMenu)},
+	{match: prefixed("tour:add:"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		_, game := splitGame(data)
 		return false, h.eventAddGameMenu(ctx, target, settings, game)
 	}},
-	{match: prefixed("events:search"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("tour:search"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		_, game := splitGame(data)
 		scoped, err := eventGameSettings(settings, game)
 		if err != nil {
@@ -182,19 +189,20 @@ var callbackRoutes = []callbackRoute{
 		}
 		return false, h.requestEventSearch(ctx, cb, scoped)
 	}},
-	{match: prefixed("events:browse:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeEventsBrowse},
+	{match: prefixed("tour:browse:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeEventsBrowse},
 	{match: func(data string) bool {
-		return data == "events:cleanup" || strings.HasPrefix(data, "events:cleanup:page:")
+		return data == "tour:cleanup" || strings.HasPrefix(data, "tour:cleanup:page:")
 	}, guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.cleanupMenu(ctx, target, settings, parseBrowsePage(data, "events:cleanup:page:"))
+		return false, h.cleanupMenu(ctx, target, settings, parseBrowsePage(data, "tour:cleanup:page:"))
 	}},
-	{match: exact("events:cleanup:go"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: exact("tour:cleanup:go"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.cleanupFinished(ctx, cb, target, settings)
 	}},
-	{match: func(data string) bool { return data == "events:mine" || strings.HasPrefix(data, "events:mine:") }, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.subscribedEventsPage(ctx, target, settings, cb.Message.Chat.Type == "private", parseBrowsePage(data, "events:mine:"))
-	}},
-	{match: prefixed("events:view:"), handle: routeEventsView},
+	{match: func(data string) bool {
+		return data == "tour:list" || strings.HasPrefix(data, "tour:list:") || data == "tour:read" || strings.HasPrefix(data, "tour:read:")
+	}, handle: routeTournamentList},
+	{match: prefixed("tour:v:"), handle: routeEventsView},
+	{match: prefixed("tour:m:"), handle: routeEventsView},
 	{match: prefixed("major:set:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeMajorFinalSetting},
 	{match: prefixed("major:full:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeMajorFinalFormat},
 	{match: prefixed("major:diag:"), guard: guardPermission(chat.PermissionViewStats), handle: routeMajorFinalDiagnostics},
@@ -439,7 +447,8 @@ func routeEventsBrowse(h *UpdateHandler, ctx context.Context, cb *CallbackQuery,
 }
 
 func routeEventsView(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	raw, suffix, hasPage := strings.Cut(strings.TrimPrefix(data, "events:view:"), ":")
+	managed := strings.HasPrefix(data, "tour:m:") && cb.Message.Chat.Type == "private"
+	raw, suffix, hasPage := strings.Cut(data[len("tour:m:"):], ":")
 	id, err := uuid.Parse(raw)
 	if err != nil {
 		return false, newValidationError("invalid event id")
@@ -451,7 +460,13 @@ func routeEventsView(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, t
 			return false, newValidationError("invalid subscription page")
 		}
 	}
-	return false, h.eventDetailsPage(ctx, target, settings, common.EventID{Value: id}, cb.Message.Chat.Type == "private", int(page))
+	if target.topicID != nil && target.chatID.Value < 0 {
+		allowed, err := h.Authorization.HasPermission(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}, chat.PermissionManageEvents)
+		if err != nil || !allowed {
+			target.topicID = nil
+		}
+	}
+	return false, h.eventDetailsPage(ctx, target, settings, common.EventID{Value: id}, managed, int(page))
 }
 
 // routeStatsPage dispatches "stats:p:<kind>:..." to the parser for that one
@@ -531,15 +546,11 @@ func routeStatsPageMonth(h *UpdateHandler, ctx context.Context, target replyTarg
 }
 
 func routeStatsPageEvent(h *UpdateHandler, ctx context.Context, target replyTarget, settings chat.Settings, viewer common.UserID, parts []string) (bool, error) {
-	if len(parts) != 5 {
-		return false, newValidationError("invalid event leaderboard page callback")
+	id, page, back, err := parseEventBoard(parts)
+	if err != nil {
+		return false, err
 	}
-	id, idErr := uuid.Parse(parts[3])
-	page, pageErr := strconv.Atoi(parts[4])
-	if idErr != nil || pageErr != nil || page < 0 {
-		return false, newValidationError("invalid event leaderboard page")
-	}
-	return false, h.renderLeaderboard(ctx, target, settings, scoring.ForEvent(common.EventID{Value: id}), "stats:events", viewer, page)
+	return false, h.renderLeaderboard(ctx, target, settings, scoring.ForEvent(id), back, viewer, page)
 }
 
 // routeEventBetsForUser handles "stats:evbets:u:<eventId>:<userId>" — an

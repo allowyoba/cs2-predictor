@@ -171,7 +171,7 @@ func compactUUID(id uuid.UUID) string {
 }
 
 func cbSubscribe(eventID common.EventID) string   { return "subscribe:" + compactUUID(eventID.Value) }
-func cbEventView(eventID common.EventID) string   { return "events:view:" + compactUUID(eventID.Value) }
+func cbEventView(eventID common.EventID) string   { return "tour:m:" + compactUUID(eventID.Value) }
 func cbUnsubscribe(eventID common.EventID) string { return "unsubscribe:" + compactUUID(eventID.Value) }
 func cbEventTopic(eventID common.EventID) string  { return "event-topic:" + compactUUID(eventID.Value) }
 func cbStatsEvent(eventID common.EventID) string  { return "stats:event:" + compactUUID(eventID.Value) }

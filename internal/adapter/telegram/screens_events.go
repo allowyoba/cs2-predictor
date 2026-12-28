@@ -95,9 +95,9 @@ func (h *UpdateHandler) eventMenu(ctx context.Context, target replyTarget, setti
 	if err != nil {
 		return err
 	}
-	actions := []InlineButton{button(h.Texts.Get("events.mine", settings.Locale), "events:mine")}
+	actions := []InlineButton{button(h.Texts.Get("events.mine", settings.Locale), "tour:list")}
 	if controls.events {
-		actions = append([]InlineButton{button(h.Texts.Get("events.add", settings.Locale), "events:add")}, actions...)
+		actions = append([]InlineButton{button(h.Texts.Get("events.add", settings.Locale), "tour:add")}, actions...)
 	}
 	back := "g:home"
 	if target.chatID.Value > 0 && controls.events {
@@ -111,7 +111,7 @@ func (h *UpdateHandler) eventAddMenu(ctx context.Context, target replyTarget, se
 	if len(settings.EnabledGames) == 1 {
 		return h.eventAddGameMenu(ctx, target, settings, settings.EnabledGames[0])
 	}
-	return h.eventGameMenu(ctx, target, settings, "events:add")
+	return h.eventGameMenu(ctx, target, settings, "tour:add")
 }
 func (h *UpdateHandler) eventGameMenu(ctx context.Context, target replyTarget, settings chat.Settings, action string) error {
 	rows := [][]InlineButton{}
@@ -143,16 +143,16 @@ func (h *UpdateHandler) eventAddGameMenu(ctx context.Context, target replyTarget
 		return err
 	}
 	if len(scoped.EnabledGames) != 1 {
-		return h.eventGameMenu(ctx, target, settings, "events:add")
+		return h.eventGameMenu(ctx, target, settings, "tour:add")
 	}
-	back := "events:add"
+	back := "tour:add"
 	if len(settings.EnabledGames) == 1 {
 		back = "admin:events"
 	}
 	rows := [][]InlineButton{
-		{button(h.Texts.Get("events.browse_top", settings.Locale), appendGame("events:browse:top:0", game))},
-		{button(h.Texts.Get("events.browse_all", settings.Locale), appendGame("events:browse:all:0", game))},
-		{button(h.Texts.Get("events.search", settings.Locale), appendGame("events:search", game))},
+		{button(h.Texts.Get("events.browse_top", settings.Locale), appendGame("tour:browse:top:0", game))},
+		{button(h.Texts.Get("events.browse_all", settings.Locale), appendGame("tour:browse:all:0", game))},
+		{button(h.Texts.Get("events.search", settings.Locale), appendGame("tour:search", game))},
 		{h.backButton(settings.Locale, back)},
 	}
 	title := bold(escapeHTML(h.Texts.Get(gameLabelKey(game), settings.Locale))) + "\n\n" + h.Texts.Get("events.add_choose", settings.Locale)
@@ -163,7 +163,7 @@ const eventBrowsePageSize = 8
 
 func parseEventBrowseCallback(data string) (mode string, page int, err error) {
 	parts := strings.Split(data, ":")
-	if len(parts) != 4 || parts[0] != "events" || parts[1] != "browse" || (parts[2] != "top" && parts[2] != "all") {
+	if len(parts) != 4 || parts[0] != "tour" || parts[1] != "browse" || (parts[2] != "top" && parts[2] != "all") {
 		return "", 0, newValidationError("invalid event browse callback")
 	}
 	page, err = strconv.Atoi(parts[3])
@@ -179,7 +179,7 @@ func (h *UpdateHandler) renderEventBrowse(ctx context.Context, target replyTarge
 		if topTierOnly {
 			mode = "top"
 		}
-		return h.eventGameMenu(ctx, target, settings, "events:browse:"+mode+":0")
+		return h.eventGameMenu(ctx, target, settings, "tour:browse:"+mode+":0")
 	}
 	game := settings.EnabledGames[0]
 	// The catalog is the cache: browsing never calls PandaScore directly.
@@ -223,11 +223,11 @@ func (h *UpdateHandler) renderEventBrowse(ctx context.Context, target replyTarge
 	}
 	totalPages := maxPage + 1
 	if nav := paginationRow(page, totalPages, fmt.Sprintf("%d / %d", page+1, totalPages), func(p int) string {
-		return appendGame(fmt.Sprintf("events:browse:%s:%d", mode, p), game)
+		return appendGame(fmt.Sprintf("tour:browse:%s:%d", mode, p), game)
 	}); nav != nil {
 		rows = append(rows, nav)
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, appendGame("events:add", game))})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, appendGame("tour:add", game))})
 
 	title := h.Texts.Get("events.browse_all", settings.Locale)
 	if topTierOnly {
@@ -386,7 +386,7 @@ func (h *UpdateHandler) filterUnsubscribedEvents(ctx context.Context, chatID com
 // or replies to that person. mentionHTML also works without an @username.
 func (h *UpdateHandler) requestEventSearch(ctx context.Context, cb *CallbackQuery, settings chat.Settings) error {
 	if len(settings.EnabledGames) != 1 {
-		return h.eventGameMenu(ctx, editTargetFromCallback(cb, settings.ChatID), settings, "events:search")
+		return h.eventGameMenu(ctx, editTargetFromCallback(cb, settings.ChatID), settings, "tour:search")
 	}
 	ctx = promptPresentation(ctx, cb)
 	text := h.Texts.Get("events.search_prompt", settings.Locale) + "\n🎮 " + string(settings.EnabledGames[0]) + "\n" + mentionHTML(cb.From)
@@ -411,7 +411,7 @@ func (h *UpdateHandler) subscribedEvents(ctx context.Context, target replyTarget
 }
 
 func (h *UpdateHandler) subscribedEventsPage(ctx context.Context, target replyTarget, settings chat.Settings, dmContext bool, page int) error {
-	controls, err := h.visibleControls(ctx, target, settings.ChatID)
+	controls, err := h.tournamentControls(ctx, target, settings.ChatID, dmContext)
 	if err != nil {
 		return err
 	}
@@ -429,20 +429,21 @@ func (h *UpdateHandler) subscribedEventsPage(ctx context.Context, target replyTa
 		return err
 	}
 	live, finished := splitByLiveness(subs, byID, h.Clock.Now())
-	visible := pageOfSubscriptions(append(live, finished...), page, "events:mine:")
-	rows := h.subscriptionRows(visible, byID, settings.Locale)
+	listRoute := ternary(dmContext, "tour:list", "tour:read")
+	visible := pageOfSubscriptions(append(live, finished...), page, listRoute+":")
+	rows := h.subscriptionRows(visible, byID, settings.Locale, dmContext)
 	if len(visible.nav) > 0 {
 		rows = append(rows, visible.nav)
 	}
 	if canEdit && len(finished) > 0 {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("events.cleanup", settings.Locale, len(finished)), "events:cleanup")})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("events.cleanup", settings.Locale, len(finished)), "tour:cleanup")})
 	}
 	// An empty list is a dead end unless it says what to do next: in the
 	// DM panel that is the tournament picker one row down, and in a group
 	// the same handoff every other administrative action uses.
 	hasEvents := len(rows) > 0
 	if !hasEvents && canEdit {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("events.add", settings.Locale), "events:add")})
+		rows = append(rows, h.emptyTournamentActions(settings, controls)...)
 	}
 	back := "admin:events"
 	if !dmContext {
@@ -463,7 +464,7 @@ func (h *UpdateHandler) subscribedEventsPage(ctx context.Context, target replyTa
 	return h.respond(ctx, target, managedScreenContext(target, settings, body), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func (h *UpdateHandler) subscriptionRows(page subscriptionPage, byID map[common.EventID]competition.Event, locale common.LocaleCode) [][]InlineButton {
+func (h *UpdateHandler) subscriptionRows(page subscriptionPage, byID map[common.EventID]competition.Event, locale common.LocaleCode, managed bool) [][]InlineButton {
 	var live, finished []competition.Event
 	now := h.Clock.Now()
 	for _, sub := range page.items {
@@ -482,10 +483,7 @@ func (h *UpdateHandler) subscriptionRows(page subscriptionPage, byID map[common.
 		if !event.IsSubscribable(now) {
 			label += " · " + h.eventStatusText(event.Status, locale)
 		}
-		callback := cbEventView(event.ID)
-		if page.index > 0 {
-			callback += ":" + strconv.FormatInt(int64(page.index), 36)
-		}
+		callback := tournamentDetailsRoute(event.ID, managed, page.index)
 		return []InlineButton{button(label, callback)}
 	}
 	return append(h.gameSectionRows(live, locale, row), h.gameSectionRows(finished, locale, row)...)
@@ -512,8 +510,9 @@ func (h *UpdateHandler) eventDetailsPage(ctx context.Context, target replyTarget
 	if tier := strings.ToUpper(strings.TrimSpace(string(event.Tier))); tier != "" && event.Tier != competition.TierUnranked {
 		lines = append(lines, h.Texts.Get("events.tier", settings.Locale, event.Tier.Badge()+tier))
 	}
-	rows := [][]InlineButton{{button(h.Texts.Get("menu.stats", settings.Locale), cbStatsEvent(eventID))}}
-	controls, err := h.visibleControls(ctx, target, settings.ChatID)
+	detail := tournamentDetailsRoute(eventID, dmContext, page)
+	rows := [][]InlineButton{{button(h.Texts.Get("menu.stats", settings.Locale), leaderboardPageData(scoring.ForEvent(eventID), 0, detail))}}
+	controls, err := h.tournamentControls(ctx, target, settings.ChatID, dmContext)
 	if err != nil {
 		return err
 	}
@@ -526,10 +525,10 @@ func (h *UpdateHandler) eventDetailsPage(ctx context.Context, target replyTarget
 	if err != nil {
 		return err
 	}
-	if controls.events && event.IsSubscribable(h.Clock.Now()) {
+	if (controls.events || target.chatID.Value < 0 && target.topicID != nil) && event.IsSubscribable(h.Clock.Now()) {
 		rows = append(rows, h.eventManagementRows(ctx, target, settings.Locale, eventID, dmContext)...)
 	}
-	back := "events:mine"
+	back := ternary(dmContext, "tour:list", "tour:read")
 	if page > 0 {
 		back += ":" + strconv.Itoa(page)
 	}
@@ -754,7 +753,7 @@ func (h *UpdateHandler) upcomingBody(ctx context.Context, target replyTarget, s 
 	}
 	var rows [][]InlineButton
 	if controls.events {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("events.add", s.Locale), "events:add")})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("events.add", s.Locale), "tour:add")})
 	}
 	if controls.matches && h.Targets != nil {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("targets.menu_entry", s.Locale), "admin:targets")})

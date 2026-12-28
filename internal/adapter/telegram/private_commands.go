@@ -83,7 +83,7 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 	// (chat.Repository.DMSession) currently points at: the DM side of the
 	// group command surface handed off here by tryRedirectToDMAdmin
 	// (/events, /timezone), plus the "reply with a tournament name"
-	// continuation of the events:search button (see requestEventSearch).
+	// continuation of the tour:search button (see requestEventSearch).
 	// No active session falls through to the personal dashboard, same as
 	// any other free text.
 	settings, ok, err := h.currentManagedChat(ctx, userID)

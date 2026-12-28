@@ -332,7 +332,7 @@ func leaderboardPageBase(period scoring.StatsPeriod, page int, backData string) 
 	case scoring.PeriodMonth:
 		return fmt.Sprintf("stats:p:m:%04d%02d:%d:%s", period.Year, period.Month, page, statsBackCode(backData))
 	case scoring.PeriodEvent:
-		return fmt.Sprintf("stats:p:e:%s:%d", strings.ReplaceAll(period.EventID.Value.String(), "-", ""), page)
+		return eventBoardRoute(period.EventID, page, backData)
 	default:
 		return fmt.Sprintf("stats:p:a:%d", page)
 	}
@@ -429,7 +429,7 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 		if len(pageOpt) > 0 {
 			page = pageOpt[0]
 		}
-		return h.renderOddsPeriod(ctx, target, settings, period, page)
+		return h.renderOddsPeriod(ctx, target, settings, period, page, backData)
 	}
 	standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, period)
 	if err != nil {
@@ -543,8 +543,11 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 	}
 	ctx = withWidget(ctx, h.Widgets, settings.ChatID, widget.View{MinPredictions: map[bool]int{true: 20, false: 0}[minSample], Kind: "leaderboard", Title: settings.Title + " · " + periodName, Locale: string(settings.Locale), Period: period, Order: map[scoring.StandingOrder]string{scoring.OrderPoints: "p", scoring.OrderAccuracy: "a", scoring.OrderMedals: "m", scoring.OrderPredictions: "n"}[order], Panels: appendOddsPanel(standingWidgetPanels(h.Texts.Get("rich.participant", settings.Locale), widgetStandings), h.Texts.Get("odds.title", settings.Locale), oddsPreview)})
 	kb := h.leaderboardKeyboard(settings, period, backData, page, totalPages, order, minSample, filtersOpen, viewerPage)
+	last := len(kb.InlineKeyboard) - 1
+	exit := kb.InlineKeyboard[last]
+	kb.InlineKeyboard = kb.InlineKeyboard[:last]
 	if policy.ShowOdds() && h.Odds != nil {
-		kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{button(h.Texts.Get("odds.full", settings.Locale), oddsPeriodCallback(period, 0))})
+		kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{button(h.Texts.Get("odds.full", settings.Locale), oddsBoardRoute(period, 0, backData))})
 	}
 	if period.Kind == scoring.PeriodEvent {
 		on, err := h.majorFinalEnabled(ctx, settings.ChatID, period.EventID)
@@ -555,6 +558,7 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 			kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{button(h.Texts.Get("major.final", settings.Locale), majorFinalCallback(period.EventID, 0))})
 		}
 	}
+	kb.InlineKeyboard = append(kb.InlineKeyboard, exit)
 	return h.respond(richContext(ctx, blocks), target, text, kb)
 }
 

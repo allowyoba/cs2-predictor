@@ -139,13 +139,13 @@ func TestFollowedScheduleMatchesTelegramMenu(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE esport_match SET scheduled_at=NULL WHERE id=$1", match.ID.Value); err != nil {
 		t.Fatal(err)
 	}
-	if s := check("waiting for new date", 0, false); !strings.Contains(s, texts.Get("upcoming.empty", common.LocaleEN)) || strings.Contains(s, "events:add") {
+	if s := check("waiting for new date", 0, false); !strings.Contains(s, texts.Get("upcoming.empty", common.LocaleEN)) || strings.Contains(s, "tour:add") {
 		t.Error("active team subscription mistaken for an empty list of subscriptions")
 	}
 	if err := targets.UnsubscribeTarget(ctx, id, target.Kind, target.TargetID); err != nil {
 		t.Fatal(err)
 	}
-	if s := check("unsubscribed", 0, false); !strings.Contains(s, "events:add") {
+	if s := check("unsubscribed", 0, false); !strings.Contains(s, "tour:add") {
 		t.Error("empty state has no setup link")
 	}
 }

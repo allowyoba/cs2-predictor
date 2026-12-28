@@ -564,7 +564,7 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 		return nil
 	}
 
-	// isEventSearchReply's flow can only be entered via the events:search
+	// isEventSearchReply's flow can only be entered via the tour:search
 	// button, which (since the group /menu hands Events off to a DM — see
 	// the /events case below) is only ever rendered inside a DM. Kept here
 	// as a defensive fallback rather than removed outright, in case an
@@ -611,7 +611,7 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 			// only works when invoked from inside the actual forum topic
 			// thread being bound, which a DM can't represent. subscribedEvents
 			// with dmContext=false shows the bind-topic buttons but never
-			// unsubscribe, which is DM-only administration (see events:mine).
+			// unsubscribe, which is DM-only administration (see tour:list).
 			cmdErr = h.subscribedEvents(ownerCtx, sendTarget(chatID, msg.MessageThreadID), settings, false)
 		case text == "/moderator":
 			cmdErr = h.sendText(ctx, settings.ChatID, h.Texts.Get("moderator.usage", settings.Locale), msg.MessageThreadID)
@@ -819,7 +819,7 @@ func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings
 	}
 	settings = scoped
 	if len(settings.EnabledGames) != 1 {
-		return h.eventGameMenu(ctx, sendTarget(replyChatID, msg.MessageThreadID), settings, "events:search")
+		return h.eventGameMenu(ctx, sendTarget(replyChatID, msg.MessageThreadID), settings, "tour:search")
 	}
 	topTierOnly := settings.DefaultTopTierOnly
 	if override != nil {
@@ -841,7 +841,7 @@ func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings
 	rows := h.gameSectionRows(found, settings.Locale, func(e competition.Event) []InlineButton {
 		return []InlineButton{button(eventLabel(e), cbSubscribe(e.ID))}
 	})
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, appendGame("events:add", settings.EnabledGames[0]))})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, appendGame("tour:add", settings.EnabledGames[0]))})
 
 	header := bold(escapeHTML(query))
 	body := header + "\n\n" + h.Texts.Get("events.search_pick_prompt", settings.Locale)

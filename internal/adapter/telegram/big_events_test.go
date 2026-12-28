@@ -367,7 +367,7 @@ func TestSubscribedEvents_OffersTopicButtonOnlyInsideAnActualTopic(t *testing.T)
 	subDataSubs := &dataSubs{subs: []subscription.EventSubscription{{ChatID: chatID, EventID: eventID, Active: true}}}
 	handler.Subscriptions = subDataSubs
 
-	data := "events:mine"
+	data := "tour:list"
 
 	// Inside a topic, select the tournament before offering the bind action.
 	threadID := int64(99)
@@ -377,10 +377,10 @@ func TestSubscribedEvents_OffersTopicButtonOnlyInsideAnActualTopic(t *testing.T)
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !containsAll(cds, cbEventView(eventID)) || containsPrefix(cds, "event-topic:") {
+	if !containsAll(cds, tournamentDetailsRoute(eventID, false, 0)) || containsPrefix(cds, "event-topic:") {
 		t.Fatalf("expected a tournament picker before the topic action, got %v", cds)
 	}
-	data = cbEventView(eventID)
+	data = tournamentDetailsRoute(eventID, false, 0)
 	if err := handler.handleCallback(context.Background(), cbInTopic); err != nil {
 		t.Fatal(err)
 	}

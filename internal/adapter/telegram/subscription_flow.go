@@ -89,8 +89,8 @@ func (h *UpdateHandler) subscribe(ctx context.Context, cb *CallbackQuery, target
 	// that already excludes what was just added, instead of leaving the
 	// person to navigate back from the main menu for each one.
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("events.add_another", settings.Locale), "events:add")},
-		{button(h.Texts.Get("events.mine", settings.Locale), "events:mine")},
+		{button(h.Texts.Get("events.add_another", settings.Locale), "tour:add")},
+		{button(h.Texts.Get("events.mine", settings.Locale), "tour:list")},
 	}}
 	return false, h.respond(ctx, target, text, &kb)
 }
@@ -212,7 +212,7 @@ func (h *UpdateHandler) unsubscribe(ctx context.Context, cb *CallbackQuery, targ
 		kb = InlineKeyboard{InlineKeyboard: [][]InlineButton{
 			{button(h.Texts.Get("events.unsubscribe_confirm", settings.Locale), "unsubok:"+token)},
 			{button(h.Texts.Get("events.unsubscribe_withdraw", settings.Locale), "unsubreject:"+token)},
-			{h.backButton(settings.Locale, "events:mine")},
+			{h.backButton(settings.Locale, "tour:list")},
 		}}
 	} else {
 		text = h.Texts.Get("events.unsubscribe_pending", settings.Locale, bold(escapeHTML(name)))
@@ -221,7 +221,7 @@ func (h *UpdateHandler) unsubscribe(ctx context.Context, cb *CallbackQuery, targ
 		// live decisions, instead of leaving them to expire in a day.
 		kb = InlineKeyboard{InlineKeyboard: [][]InlineButton{
 			{button(h.Texts.Get("events.unsubscribe_withdraw", settings.Locale), "unsubreject:"+token)},
-			{h.backButton(settings.Locale, "events:mine")},
+			{h.backButton(settings.Locale, "tour:list")},
 		}}
 	}
 	return false, h.respond(ctx, target, text, &kb)
@@ -252,7 +252,7 @@ func (h *UpdateHandler) enqueueConfirmationRequests(ctx context.Context, kind ch
 }
 
 func (h *UpdateHandler) approvalExit(locale common.LocaleCode, kind chat.ApprovalKind) *InlineKeyboard {
-	label, action := "events.mine", "events:mine"
+	label, action := "events.mine", "tour:list"
 	if kind == chat.ApprovalDisableGame {
 		label, action = "settings.games", "cfg:games"
 	}

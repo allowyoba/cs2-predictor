@@ -52,13 +52,13 @@ func TestSubscribedEvents_OffersCleanupAndSortsFinishedLast(t *testing.T) {
 	handler, settings, ids, calls := setupCleanupTest(t)
 	live := ids[0]
 
-	data := "events:mine"
+	data := "tour:list"
 	if _, err := handler.routeCallback(context.Background(), dmCallback(data), settings, data); err != nil {
 		t.Fatal(err)
 	}
 
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "events:cleanup") {
+	if !slices.Contains(cds, "tour:cleanup") {
 		t.Fatalf("expected a cleanup button with two finished subscriptions, got %v", cds)
 	}
 	// The live tournament must come first even though a finished one was
@@ -73,7 +73,7 @@ func TestSubscribedEvents_OffersCleanupAndSortsFinishedLast(t *testing.T) {
 func TestSubscribedEvents_NoCleanupButtonInGroup(t *testing.T) {
 	handler, settings, _, calls := setupCleanupTest(t)
 
-	data := "events:mine"
+	data := "tour:list"
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 1, FirstName: "Admin"},
 		Message: &Message{MessageID: 5, Chat: Chat{ID: -1, Type: "supergroup"}}, Data: &data}
 	if _, err := handler.routeCallback(context.Background(), cb, settings, data); err != nil {
@@ -81,7 +81,7 @@ func TestSubscribedEvents_NoCleanupButtonInGroup(t *testing.T) {
 	}
 
 	cds, _ := findKeyboardButtons(*calls)
-	if slices.Contains(cds, "events:cleanup") {
+	if slices.Contains(cds, "tour:cleanup") {
 		t.Fatalf("cleanup must be DM-only, but the group menu offered it: %v", cds)
 	}
 }
@@ -89,7 +89,7 @@ func TestSubscribedEvents_NoCleanupButtonInGroup(t *testing.T) {
 func TestCleanupMenu_NamesEveryFinishedTournamentBeforeRemoving(t *testing.T) {
 	handler, settings, _, calls := setupCleanupTest(t)
 
-	data := "events:cleanup"
+	data := "tour:cleanup"
 	if _, err := handler.routeCallback(context.Background(), dmCallback(data), settings, data); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestCleanupFinished_RemovesOnlyFinishedSubscriptions(t *testing.T) {
 	handler, settings, ids, _ := setupCleanupTest(t)
 	live, overA, overB := ids[0], ids[1], ids[2]
 
-	data := "events:cleanup:go"
+	data := "tour:cleanup:go"
 	if _, err := handler.routeCallback(context.Background(), dmCallback(data), settings, data); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestCleanupFinished_UsesCurrentStateNotTheRenderedCount(t *testing.T) {
 	ended.Status = competition.EventFinished
 	catalog.events[live] = ended
 
-	data := "events:cleanup:go"
+	data := "tour:cleanup:go"
 	if _, err := handler.routeCallback(context.Background(), dmCallback(data), settings, data); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestCleanupMenu_NothingFinishedSaysSo(t *testing.T) {
 	handler, settings, ids, calls := setupCleanupTest(t)
 	handler.Subscriptions = &dataSubs{subs: []subscription.EventSubscription{{ChatID: settings.ChatID, EventID: ids[0]}}}
 
-	data := "events:cleanup"
+	data := "tour:cleanup"
 	if _, err := handler.routeCallback(context.Background(), dmCallback(data), settings, data); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestSplitByLiveness_TreatsUnknownEventsAsFinished(t *testing.T) {
 
 func TestCleanupRejectsGroupCallbacksEvenForAdmin(t *testing.T) {
 	h, settings, _, _ := setupCleanupTest(t)
-	for _, data := range []string{"events:cleanup", "events:cleanup:page:2", "events:cleanup:go"} {
+	for _, data := range []string{"tour:cleanup", "tour:cleanup:page:2", "tour:cleanup:go"} {
 		cb := dmCallback(data)
 		cb.Message.Chat = Chat{ID: settings.ChatID.Value, Type: "supergroup"}
 		if _, err := h.routeCallback(t.Context(), cb, settings, data); !errors.Is(err, chat.ErrAccessDenied) {
@@ -205,7 +205,7 @@ func TestCompletedTournamentKeepsStatsWithoutLiveActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	buttons, _ := findKeyboardButtons(*calls)
-	if slices.Contains(buttons, cbUnsubscribe(ids[1])) || slices.Contains(buttons, cbEventTopic(ids[1])) || !slices.Contains(buttons, cbStatsEvent(ids[1])) {
+	if slices.Contains(buttons, cbUnsubscribe(ids[1])) || slices.Contains(buttons, cbEventTopic(ids[1])) || !slices.Contains(buttons, eventBoardRoute(ids[1], 0, cbEventView(ids[1]))) {
 		t.Fatal("finished event offers live management actions or omits results")
 	}
 }
@@ -227,22 +227,22 @@ func TestLongSubscriptionListsHaveReachablePages(t *testing.T) {
 		keys, _ := findKeyboardButtons(*calls)
 		return keys
 	}
-	if !slices.Contains(render("events:mine"), "events:mine:1") {
+	if !slices.Contains(render("tour:list"), "tour:list:1") {
 		t.Fatal("last subscriptions cannot be reached")
 	}
 	last := subs.subs[len(subs.subs)-1].EventID
-	lastPage := render("events:mine:999")
-	if !slices.Contains(lastPage, "events:mine:1") || !slices.Contains(lastPage, cbEventView(last)+":2") {
+	lastPage := render("tour:list:999")
+	if !slices.Contains(lastPage, "tour:list:1") || !slices.Contains(lastPage, cbEventView(last)+":2") {
 		t.Fatal("invalid last page")
 	}
-	if !slices.Contains(render(cbEventView(last)+":2"), "events:mine:2") {
+	if !slices.Contains(render(cbEventView(last)+":2"), "tour:list:2") {
 		t.Fatal("back lost the subscription page")
 	}
-	if !slices.Contains(render("events:cleanup"), "events:cleanup:page:1") {
+	if !slices.Contains(render("tour:cleanup"), "tour:cleanup:page:1") {
 		t.Fatal("long removal preview has no next page")
 	}
-	lastPreview := render("events:cleanup:page:999")
-	if !slices.Contains(lastPreview, "events:cleanup:go") || !strings.Contains(lastText(*calls), "Finished 22") {
+	lastPreview := render("tour:cleanup:page:999")
+	if !slices.Contains(lastPreview, "tour:cleanup:go") || !strings.Contains(lastText(*calls), "Finished 22") {
 		t.Fatal("missing last tournament or confirmation")
 	}
 	if len(subs.unsubscribed) > 0 {
@@ -261,7 +261,7 @@ func TestMixedGamesKeepLiveEventsAheadOfArchives(t *testing.T) {
 		}
 		catalog.events[id] = event
 	}
-	if _, err := h.routeCallback(t.Context(), dmCallback("events:mine"), settings, "events:mine"); err != nil {
+	if _, err := h.routeCallback(t.Context(), dmCallback("tour:list"), settings, "tour:list"); err != nil {
 		t.Fatal(err)
 	}
 	buttons, _ := findKeyboardButtons(*calls)

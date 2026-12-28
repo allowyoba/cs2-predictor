@@ -71,14 +71,14 @@ func (h *UpdateHandler) cleanupMenu(ctx context.Context, target replyTarget, set
 	if err != nil {
 		return err
 	}
-	back := []InlineButton{h.backButton(settings.Locale, "events:mine")}
+	back := []InlineButton{h.backButton(settings.Locale, "tour:list")}
 	if len(finished) == 0 {
 		return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("events.cleanup_none", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
 	}
 
 	// Grouped by game for the same reason the lists are: a confirmation is
 	// only useful if you can see at a glance what you are about to remove.
-	visible := pageOfSubscriptions(finished, page, "events:cleanup:page:")
+	visible := pageOfSubscriptions(finished, page, "tour:cleanup:page:")
 	events := make([]competition.Event, 0, len(visible.items))
 	for _, s := range visible.items {
 		event, ok := byID[s.EventID]
@@ -95,7 +95,7 @@ func (h *UpdateHandler) cleanupMenu(ctx context.Context, target replyTarget, set
 	if len(visible.nav) > 0 {
 		rows = append(rows, visible.nav)
 	}
-	rows = append(rows, []InlineButton{button(h.Texts.Get("events.cleanup_apply", settings.Locale, len(finished)), "events:cleanup:go")}, back)
+	rows = append(rows, []InlineButton{button(h.Texts.Get("events.cleanup_apply", settings.Locale, len(finished)), "tour:cleanup:go")}, back)
 	kb := InlineKeyboard{InlineKeyboard: rows}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }

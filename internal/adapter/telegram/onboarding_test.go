@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,7 +64,12 @@ func TestSubscribedEvents_EmptyStateOffersTheNextStep(t *testing.T) {
 		defer server.Close()
 		h, _ := newTestHandler(t, server)
 		settings := chat.Settings{ChatID: common.ChatID{Value: -1}, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true, EnabledGames: games}
-		if err := h.subscribedEvents(context.Background(), sendTarget(settings.ChatID, nil), settings, dmContext); err != nil {
+		recipient := settings.ChatID
+		if dmContext {
+			recipient = common.ChatID{Value: 42}
+			h.Authorization = chat.NewAuthorizationService(h.Chats, fakeMembership{role: chat.RoleAdministrator})
+		}
+		if err := h.subscribedEvents(context.Background(), sendTarget(recipient, nil), settings, dmContext); err != nil {
 			t.Fatal(err)
 		}
 		return (*calls)[len(*calls)-1]
@@ -79,13 +85,17 @@ func TestSubscribedEvents_EmptyStateOffersTheNextStep(t *testing.T) {
 		t.Fatalf("expected the DM panel's empty state, got %q", text)
 	}
 	markup, _ := json.Marshal(withGames["reply_markup"])
-	if !strings.Contains(string(markup), "events:add") {
+	if !strings.Contains(string(markup), "tour:add") {
 		t.Fatalf("expected the add-tournament button on an empty list, got %s", markup)
 	}
 
 	// No games picked: searching can't help yet, so the screen says the
 	// real reason instead of "nothing found".
 	noGames := render(t, nil, true)
+	keys, _ := findKeyboardButtons([]map[string]any{noGames})
+	if !slices.Contains(keys, "cfg:games") || slices.Contains(keys, "tour:add") {
+		t.Fatal("empty game picker offered instead of game settings")
+	}
 	if text := recordedText(noGames); !strings.Contains(text, texts.Get("events.empty_no_games", common.LocaleRU)) {
 		t.Fatalf("expected the no-games explanation, got %q", text)
 	}
@@ -98,7 +108,7 @@ func TestSubscribedEvents_EmptyStateOffersTheNextStep(t *testing.T) {
 		t.Fatalf("expected the group wording, got %q", text)
 	}
 	groupMarkup, _ := json.Marshal(inGroup["reply_markup"])
-	if strings.Contains(string(groupMarkup), "events:add") {
+	if strings.Contains(string(groupMarkup), "tour:add") {
 		t.Fatalf("the add button belongs to the DM panel only, got %s", groupMarkup)
 	}
 }

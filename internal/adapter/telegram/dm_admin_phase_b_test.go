@@ -76,7 +76,7 @@ func TestSubscribedEvents_GroupContextDefersActionsUntilTournamentIsSelected(t *
 	if containsPrefix(cds, "event-topic:") {
 		t.Fatalf("subscription list should not render per-tournament actions inline, got buttons %v", cds)
 	}
-	if !containsPrefix(cds, "events:view:") {
+	if !containsPrefix(cds, "tour:v:") {
 		t.Fatalf("subscription list must offer a tournament detail entry, got buttons %v", cds)
 	}
 
@@ -116,7 +116,7 @@ func TestSubscribedEvents_DMContextDefersUnsubscribeUntilTournamentIsSelected(t 
 	if containsPrefix(cds, "event-topic:") {
 		t.Fatalf("DM context must never offer Bind topic (no topic concept in a DM), got buttons %v", cds)
 	}
-	if !containsPrefix(cds, "events:view:") {
+	if !containsPrefix(cds, "tour:m:") {
 		t.Fatalf("subscription list must offer a tournament detail entry, got buttons %v", cds)
 	}
 
@@ -245,7 +245,7 @@ func TestTopicsCommand_RendersTournamentPickerBeforeBindAction(t *testing.T) {
 	if containsPrefix(cds, "event-topic:") {
 		t.Fatalf("/topics should keep the first screen selection-only, got %v", cds)
 	}
-	if !containsPrefix(cds, "events:view:") {
+	if !containsPrefix(cds, "tour:v:") {
 		t.Fatalf("/topics should offer tournament selection, got %v", cds)
 	}
 }
@@ -353,7 +353,7 @@ func TestPrivateMessage_SearchReplyDelegatesToManagedChat(t *testing.T) {
 		t.Fatal("expected the search-by-reply flow to run against the managed chat and reply in the DM")
 	}
 	keys, _ := json.Marshal(lastKeyboardCall(t, *calls)["reply_markup"])
-	if !strings.Contains(string(keys), chatScope(groupChatID).prefix()+"events:add") {
+	if !strings.Contains(string(keys), chatScope(groupChatID).prefix()+"tour:add") {
 		t.Error("event search lost its group context")
 	}
 }

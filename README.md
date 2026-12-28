@@ -20,6 +20,7 @@ run unattended for months.
   A group without records shows an empty view. To combine records, open **Profile → Results → All chats**
   and select a period. Back returns to the month list or the shortcut that opened the report.
 - **Group dashboard.** Open `/menu` to see up to two matches. Rankings opens the top five.
+  Tournaments shows group subscriptions. From a tournament leaderboard, Back returns to the tournament card and then to the original list page.
   Results shows the latest five settled matches from that group. Profile opens a private conversation.
 
 - **Message-editing UI.** Tapping through a menu rewrites the same message instead of spamming new ones; a Back
@@ -512,7 +513,7 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | Where | Command / action | What happens |
 |---|---|---|
 | Group | `/menu` | Opens the main menu |
-| Group | `/events Cologne` (`top`/`all` variants) | Search + subscribe; `Tournaments → Add → Search by name` does the same via ForceReply. Already-subscribed events are filtered out. |
+| Group | `/events Cologne` (`top`/`all` variants) | Search and subscribe. In a DM, open `/admin`, select the group and open **Games and tournaments → Tournaments → Add tournament**. Choose a game if prompted, then **Search by name**. The search excludes existing subscriptions. |
 | Group | `/stats` | Latest month/year with data, all-time, per-tournament, a period picker for older data |
 | Group | `/timezone Europe/Moscow` | Sets the chat's timezone (managers only) — or `Chat settings → Delivery and time → Timezone` for 8 common zones one tap away |
 | Group | `/schedule` · `/schedule off` | Managers start or stop one shared list of up to six open polls in this topic. Members can refresh it. The bot edits only the original post and respects card preferences. Personal statistics and administration open in private after a fresh access check. |

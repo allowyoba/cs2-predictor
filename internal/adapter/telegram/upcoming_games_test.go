@@ -182,7 +182,7 @@ func TestUpcomingEmptyScheduleRespectsGrants(t *testing.T) {
 		{name: "member"},
 		{name: "admin in shared menu", grant: chat.PermissionManageMatches, group: true},
 		{name: "matches", grant: chat.PermissionManageMatches, want: "admin:targets"},
-		{name: "events", grant: chat.PermissionManageEvents, want: "events:add"},
+		{name: "events", grant: chat.PermissionManageEvents, want: "tour:add"},
 		{name: "no games", grant: chat.PermissionManageEvents, noGames: true},
 		{name: "first setup", grant: chat.PermissionManageGroupSettings, noGames: true, want: "cfg:games"},
 	} {

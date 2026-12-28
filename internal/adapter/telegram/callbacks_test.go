@@ -733,7 +733,7 @@ func TestEventsSearchCallback_MentionsClickerSoSelectiveActuallyScopes(t *testin
 	_, _ = chats.Save(context.Background(), chat.Settings{EnabledGames: []competition.GameCode{competition.GameCS2}, ChatID: common.ChatID{Value: -1}, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
-	data := "events:search"
+	data := "tour:search"
 	clicker := User{ID: 424242, FirstName: "Sasha"}
 	cb := &CallbackQuery{ID: "cb1", From: clicker, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
@@ -927,13 +927,13 @@ func TestEventsBrowseCallback_RoutesTopAndAllWithPagination(t *testing.T) {
 	handler.Catalog = catalog
 	handler.Subscriptions = &dataSubs{}
 
-	data := "events:browse:top:0"
+	data := "tour:browse:top:0"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
 	}
 	if !catalog.gotTopTierOnly {
-		t.Fatal("expected events:browse:top: to search with topTierOnly=true")
+		t.Fatal("expected tour:browse:top: to search with topTierOnly=true")
 	}
 	var labels []string
 	for _, b := range lastEditedButtons(t, *calls) {
@@ -949,13 +949,13 @@ func TestEventsBrowseCallback_RoutesTopAndAllWithPagination(t *testing.T) {
 	}
 
 	*calls = nil
-	data = "events:browse:all:0"
+	data = "tour:browse:all:0"
 	cb2 := &CallbackQuery{ID: "cb2", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb2); err != nil {
 		t.Fatal(err)
 	}
 	if catalog.gotTopTierOnly {
-		t.Fatal("expected events:browse:all: to search with topTierOnly=false")
+		t.Fatal("expected tour:browse:all: to search with topTierOnly=false")
 	}
 }
 
@@ -1014,7 +1014,7 @@ func TestEventsBrowse_ChoosesGameBeforeQuery(t *testing.T) {
 	catalog := &searchCatalog{results: []competition.Event{{ID: common.NewEventID(), Name: "CS Major", Game: competition.GameCS2}, {ID: common.NewEventID(), Name: "The International", Game: competition.GameDota2}}}
 	handler.Catalog = catalog
 	handler.Subscriptions = &dataSubs{}
-	data := "events:browse:all:0"
+	data := "tour:browse:all:0"
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -1023,11 +1023,11 @@ func TestEventsBrowse_ChoosesGameBeforeQuery(t *testing.T) {
 		t.Fatal("queried a mixed-game list")
 	}
 	callbacks, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(callbacks, "events:browse:all:0:c") || !slices.Contains(callbacks, "events:browse:all:0:d") {
+	if !slices.Contains(callbacks, "tour:browse:all:0:c") || !slices.Contains(callbacks, "tour:browse:all:0:d") {
 		t.Fatalf("game picker missing: %v", callbacks)
 	}
 	*calls = nil
-	data = "events:browse:all:0:d"
+	data = "tour:browse:all:0:d"
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
 	}
@@ -1057,7 +1057,7 @@ func TestEventsBrowse_SingleGameKeepsAFlatList(t *testing.T) {
 	handler.Catalog = &searchCatalog{results: events}
 	handler.Subscriptions = &dataSubs{}
 
-	data := "events:browse:all:0"
+	data := "tour:browse:all:0"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)

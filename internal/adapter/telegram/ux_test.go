@@ -28,7 +28,7 @@ func TestScreens_NoDeadEnds(t *testing.T) {
 
 	for _, data := range []string{
 		"g:home", "g:stats", "admin:events", "cfg:root", "g:rules",
-		"g:matches", "events:add", "events:mine", "cfg:moderators",
+		"g:matches", "tour:add", "tour:list", "cfg:moderators",
 		"cfg:history", "cfg:timezone", "stats:all", "stats:years", "stats:events",
 	} {
 		*calls = nil
@@ -151,7 +151,7 @@ func TestSubscribedEvents_SaysHowManyAreHidden(t *testing.T) {
 	handler.Catalog = &dataCatalog{events: events}
 	handler.Subscriptions = &dataSubs{subs: subs}
 
-	data := "events:mine"
+	data := "tour:list"
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 1, FirstName: "Admin"},
 		Message: &Message{MessageID: 5, Chat: Chat{ID: -1, Type: "supergroup"}}, Data: &data}
 	if _, err := handler.routeCallback(context.Background(), cb, settings, data); err != nil {

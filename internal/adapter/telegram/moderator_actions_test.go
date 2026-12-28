@@ -32,7 +32,7 @@ func TestModeratorActionPermissions(t *testing.T) {
 	}{
 		{chat.PermissionManageEvents, []string{
 			cbSubscribe(event), cbUnsubscribe(event), cbEventTopic(event), crossSellDismissPrefix + compactUUID(event.Value),
-			"events:cleanup:go", "major:set:" + compactUUID(event.Value) + ":1", "major:full:" + compactUUID(event.Value) + ":1",
+			"tour:cleanup:go", "major:set:" + compactUUID(event.Value) + ":1", "major:full:" + compactUUID(event.Value) + ":1",
 		}},
 		{chat.PermissionManageMatches, []string{
 			"targets:sub:" + compactUUID(event.Value), "targets:unsub:" + compactUUID(event.Value),
@@ -385,7 +385,7 @@ func TestPrivateManagerMenuOnlyShowsGrantedActions(t *testing.T) {
 		}
 		check("cfg:section:access", map[string]bool{"cfg:history": grant == chat.PermissionViewStats, "cfg:moderators": true})
 		check("cfg:moderators", map[string]bool{"moderators:add": false, "moderators:card:": false})
-		check("admin:events", map[string]bool{"events:add": events, "events:mine": true})
+		check("admin:events", map[string]bool{"tour:add": events, "tour:list": true})
 		check(cbEventView(event), map[string]bool{"unsubscribe:": events, "event-topic:": events, "stats:": true})
 	}
 }

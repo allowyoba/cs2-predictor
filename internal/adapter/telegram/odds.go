@@ -162,7 +162,7 @@ func (h *UpdateHandler) oddsBoard(ctx context.Context, target replyTarget, setti
 	if len(parts) > 1 {
 		page, _ = strconv.Atoi(parts[1])
 	}
-	return h.renderOddsPeriod(ctx, target, settings, scoring.ForEvent(common.EventID{Value: id}), page)
+	return h.renderOddsPeriod(ctx, target, settings, scoring.ForEvent(common.EventID{Value: id}), page, "g:stats")
 }
 
 func (h *UpdateHandler) changeOddsPolicy(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {

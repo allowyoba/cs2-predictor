@@ -85,31 +85,21 @@ func markMenuFailure(ctx context.Context, err error) {
 	}
 }
 
+var navigationAreas = map[string]string{
+	"bulk": "settings", "cfg": "settings", "admin": "manage", "ask": "survey",
+	"tour": "events", "fav": "team", "prefs": "notify", "ops": "hub",
+}
+
 func navigationSection(data string) string {
-	if strings.HasPrefix(data, "bulk:") {
-		return "settings"
-	}
-	if strings.HasPrefix(data, "ask:") || strings.HasPrefix(data, "cfg:survey:") {
+	if strings.HasPrefix(data, "cfg:survey:") {
 		return "survey"
 	}
 	area, rest, _ := strings.Cut(data, ":")
-	if area == "cfg" {
-		return "settings"
-	}
-	if area == "admin" {
-		return "manage"
+	if section, ok := navigationAreas[area]; ok {
+		return section
 	}
 	if area == "d" || area == "g" {
 		return dashboardSection(rest)
-	}
-	if area == "fav" {
-		return "team"
-	}
-	if area == "prefs" {
-		return "notify"
-	}
-	if area == "ops" {
-		return "hub"
 	}
 	if area == "me" || area == "pstats" {
 		sub, _, _ := strings.Cut(rest, ":")
