@@ -132,7 +132,7 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 		tools = append(tools, button(h.Texts.Get("records.title", locale), seasonRoute("records", view.group.ChatID, 0)))
 	}
 	if _, ok := h.Chats.(subscription.FavoriteRepository); ok {
-		tools = append(tools, button(h.Texts.Get("favorites.title", locale), favoriteRoute("home", view.group.ChatID, "0")))
+		tools = append(tools, button(h.Texts.Get("favorites.title", locale), favoriteListRoute("d"+strconv.FormatInt(int64(view.page), 36), view.group.ChatID, 0)))
 	}
 	if len(tools) > 0 {
 		rows = append(rows, tools)

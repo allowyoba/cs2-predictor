@@ -530,7 +530,7 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |
 | Any | Unsubscribe | Needs the second confirmation described above, except the bulk "clean up finished tournaments" flow |
 
-**My teams** is available from Profile in a DM, and through the schedule, profile and settings in the Mini App. Saving a team adds it to your personal schedule, including the calendar export. A match involving two favorites appears once. Group follows are managed separately by the group’s managers. Results use scored, closed polls, including draws. Your own place is shown even outside the top five.
+**My teams** is available from Profile, Predictions and Notifications in a DM, and through the schedule, profile and settings in the Mini App. Returning from a team card in Telegram keeps your list page. Saving a team adds it to your personal schedule, including the calendar export. A match involving two favorites appears once. Group follows are managed separately by the group’s managers. Results use scored, closed polls, including draws. Your own place is shown even outside the top five.
 
 Reminders remain opt-in for previously active players. Choose all matches, favorites only or off. With no favorites the favorites-only filter sends nothing. Both queueing and delivery check the current favorite list. A global reminder switch preserves the chosen filter.
 

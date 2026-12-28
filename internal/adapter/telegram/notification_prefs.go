@@ -73,7 +73,7 @@ func (h *UpdateHandler) notificationsMenu(ctx context.Context, target replyTarge
 			return err
 		}
 		key := "favorites." + string(mode)
-		rows = append(rows, []InlineButton{button(h.Texts.Get("favorites.title", locale)+" · "+h.Texts.Get(key, locale), "team:home")})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("favorites.title", locale)+" · "+h.Texts.Get(key, locale), favoriteListRoute("n", common.ChatID{Value: callbackScopeFrom(ctx).origin}, 0))})
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, "d:settings")})
 

@@ -73,7 +73,7 @@ func menuLanding(deps MiniAppDeps, menu common.MenuSurface, entry string) http.H
 			}
 			if selected.ChatID != nil {
 				action.Callback += ":" + strconv.FormatInt(selected.ChatID.Value, 36) + ":0"
-			} else if entry == "team:home" {
+			} else if entry == "fav:list:m" {
 				action.Callback += ":0:0"
 			}
 		}
@@ -99,7 +99,7 @@ func validMenuSearch(action common.MenuAction) bool {
 	if action.Search == "" {
 		return true
 	}
-	return utf8.RuneCountInString(action.Search) <= 64 && (action.Callback == "team:home" || strings.HasPrefix(action.Callback, "team:home:"))
+	return utf8.RuneCountInString(action.Search) <= 64 && strings.HasPrefix(action.Callback, "fav:list:m:")
 }
 
 func validMenuAction(action common.MenuAction) bool {

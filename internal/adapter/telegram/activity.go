@@ -102,6 +102,9 @@ func navigationSection(data string) string {
 	if area == "d" || area == "g" {
 		return dashboardSection(rest)
 	}
+	if area == "fav" {
+		return "team"
+	}
 	if area == "prefs" {
 		return "notify"
 	}

@@ -161,7 +161,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	case strings.HasPrefix(data, "pstats:reminder:"):
 		page := "me:day:" + strings.TrimPrefix(data, "pstats:reminder:") + ":0"
 		err = h.playerCallback(ctx, sendTarget(target.chatID, nil), userID, locale, page)
-	case strings.HasPrefix(data, "team:"):
+	case strings.HasPrefix(data, "fav:"):
 		err = h.favoritesScreen(ctx, target, userID, locale, data, "")
 	case strings.HasPrefix(data, "season:"):
 		err = h.seasonScreen(ctx, target, userID, locale, data)

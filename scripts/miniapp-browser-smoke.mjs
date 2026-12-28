@@ -182,14 +182,14 @@ try {
       const personal = !url.searchParams.has('chat');
       return route.fulfill({ json: { messages: [{ text: personal ? 'Personal list' : 'Visible teams' }] } });
     }
-    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.startsWith('team:')) {
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.startsWith('fav:')) {
       const action = route.request().postDataJSON();
       favoriteActions++;
       if (action.search) {
         assert.equal(action.search, 'Alpha');
-        assert.equal(action.callback, 'team:home:-fg:0');
+        assert.equal(action.callback, 'fav:list:m:-fg:0');
         return route.fulfill({ json: { messages: [{ text: 'Search results', reply_markup: { inline_keyboard: [
-          [{ text: 'Open team', callback_data: 'team:info:-fg:fixture' }],
+          [{ text: 'Open team', callback_data: 'fav:open:m:-fg:0:fixture' }],
         ] } }] } });
       }
       return route.fulfill({ json: { messages: [{ text: 'Group rank 3' }] } });

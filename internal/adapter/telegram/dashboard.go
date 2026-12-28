@@ -137,7 +137,7 @@ func (h *UpdateHandler) dashboardProfile(ctx context.Context, target replyTarget
 		{entry("insights.title", form)},
 	}
 	if _, ok := h.Chats.(subscription.FavoriteRepository); ok {
-		rows[2] = append(rows[2], entry("favorites.title", "team:home"))
+		rows[2] = append(rows[2], entry("favorites.title", favoriteListRoute("p", id, 0)))
 	}
 	if id.Value != 0 {
 		if row := h.competitionsRow(locale, id); len(row) > 0 {

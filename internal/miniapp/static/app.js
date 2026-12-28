@@ -4788,7 +4788,7 @@
       const search = document.querySelector('#favoriteName').value.trim();
       if (!search) return;
       const group = Number(scope.chat) < 0 ? Number(scope.chat).toString(36) : '0';
-      void loadMenu({ callback: 'team:home:' + group + ':0', search }, 'favorites');
+      void loadMenu({ callback: 'fav:list:m:' + group + ':0', search }, 'favorites');
     });
     document.querySelector('#duelsHome').addEventListener('click', () => { void loadMenu({}, 'duels'); });
     document.querySelector('#adminHome').addEventListener('click', () => loadScreenData('admin'));

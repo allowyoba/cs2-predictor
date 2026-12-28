@@ -34,8 +34,8 @@ func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale c
 	switch {
 	case action.TopicID != nil:
 		err = h.menuTopic(ctx, userID, action)
-	case strings.HasPrefix(action.Callback, "team:"):
-		if action.Search != "" && action.Callback != "team:home" && !strings.HasPrefix(action.Callback, "team:home:") {
+	case strings.HasPrefix(action.Callback, "fav:"):
+		if action.Search != "" && !strings.HasPrefix(action.Callback, "fav:list:m:") {
 			return view, common.ErrInvalidMenuAction
 		}
 		err = h.favoritesScreen(ctx, target, userID, locale, action.Callback, strings.TrimSpace(action.Search))
