@@ -133,7 +133,7 @@ func (r *EnrichmentRepository) SaveRanking(ctx context.Context, ranking enrichme
  ON CONFLICT(team_id,source,position) DO UPDATE SET player=excluded.player WHERE team_ranking_player.player IS DISTINCT FROM excluded.player`, ranking.TeamID.Value, string(ranking.Source), ranking.Roster); err != nil {
 			return err
 		}
-		return nil
+		return r.confirmMappedRequests(ctx, ranking.TeamID, ranking.Source)
 	}
 	return RunInTx(ctx, r.pool, save)
 }
