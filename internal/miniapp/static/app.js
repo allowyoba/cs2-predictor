@@ -3887,6 +3887,9 @@
  get player_of_year() { return t('ui.player_of_year'); },
     get milestones() { return t('ui.milestones'); },
     get target_cross_sell() { return t('ui.cross_sell'); },
+    get holiday_new_year() { return t('ui.holiday_new_year'); },
+    get holiday_christmas() { return t('ui.holiday_christmas'); },
+    get holiday_victory_day() { return t('ui.holiday_victory_day'); },
   };
 
   const GAME_TOGGLE_LABELS = { CS2: 'CS2', DOTA2: 'Dota 2' };
@@ -4033,6 +4036,7 @@
     matches: 'ui.notify_section_matches',
     tournaments: 'ui.notify_section_tournaments',
     standings: 'ui.notify_section_standings',
+    holidays: 'ui.notify_section_holidays',
     appearance: 'ui.notify_section_appearance',
     experimental: 'ui.notify_section_experimental',
     operations: 'ui.notify_section_operations',
@@ -4046,6 +4050,7 @@
     matches: 'ui.notify_hint_matches',
     tournaments: 'ui.notify_hint_tournaments',
     standings: 'ui.notify_hint_standings',
+    holidays: 'ui.notify_hint_holidays',
     appearance: 'ui.notify_hint_appearance',
     experimental: 'ui.notify_hint_experimental',
   };
@@ -4301,7 +4306,7 @@
         settingsSection(t('ui.quiet_hours') + ' · ' + quietText(chat), [
           quietSetting(chat, patch), quietSilent, el('p', 'field-hint', t('ui.quiet_scope_hint')),
         ], chat.id + ':notify:quiet', false),
-        matchUpdates, categorySection('matches'), categorySection('tournaments'), categorySection('standings', [yearPreview]),
+        matchUpdates, categorySection('matches'), categorySection('tournaments'), categorySection('standings', [yearPreview]), categorySection('holidays'),
       ]),
       section('results', 'ui.result_settings', [
         notificationMode, el('p', 'field-hint', t('ui.notification_mode_help')), resultFormat, leaderboard, eventTable,

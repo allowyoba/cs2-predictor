@@ -107,6 +107,9 @@ func (h *UpdateHandler) toggleNotification(ctx context.Context, target replyTarg
 // --- what the bot posts into a chat -----------------------------------
 
 var chatPreferenceLabels = map[common.ChatNotificationKind]string{
+	common.ChatHolidayNewYear:        "notify.chat.holiday_new_year",
+	common.ChatHolidayChristmas:      "notify.chat.holiday_christmas",
+	common.ChatHolidayVictoryDay:     "notify.chat.holiday_victory_day",
 	common.ChatNotifyNewEvents:       "notify.chat.new_events",
 	common.ChatNotifyEventEve:        "notify.chat.event_eve",
 	common.ChatNotifyEventFinished:   "notify.chat.event_finished",
@@ -147,7 +150,7 @@ func (h *UpdateHandler) chatNotificationsMenu(ctx context.Context, target replyT
 	}
 
 	rows := [][]InlineButton{{button(h.Texts.Get(presetLabel(common.NotificationPresetName(prefs)), locale), "settings:presets")}}
-	for _, category := range []string{"matches", "tournaments", "standings"} {
+	for _, category := range []string{"matches", "tournaments", "standings", "holidays"} {
 		on, total := preferenceCount(prefs, category)
 		rows = append(rows, []InlineButton{button(fmt.Sprintf("%s · %d/%d", h.Texts.Get(preferenceTitleKey(category), locale), on, total), "settings:notifycat:"+category)})
 	}
@@ -312,6 +315,7 @@ var preferenceTitles = map[string]string{
 	"matches":      "notify.section.matches",
 	"tournaments":  "notify.section.tournaments",
 	"standings":    "notify.section.standings",
+	"holidays":     "notify.section.holidays",
 	"appearance":   "notify.section.appearance",
 	"experimental": "notify.section.experimental",
 	"operations":   "notify.section.operations",
@@ -328,6 +332,7 @@ var preferenceHints = map[string]string{
 	"matches":      "notify.hint.matches",
 	"tournaments":  "notify.hint.tournaments",
 	"standings":    "notify.hint.standings",
+	"holidays":     "notify.hint.holidays",
 	"appearance":   "notify.hint.appearance",
 	"experimental": "notify.hint.experimental",
 }

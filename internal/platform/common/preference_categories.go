@@ -1,6 +1,6 @@
 package common
 
-var ChatPreferenceCategories = []string{"polls", "ai", "matches", "tournaments", "standings", "appearance", "experimental"}
+var ChatPreferenceCategories = []string{"polls", "ai", "matches", "tournaments", "standings", "appearance", "experimental", "holidays"}
 var PersonalPreferenceCategories = []string{"matches", "tournaments"}
 var OperatorPreferenceCategories = []string{"operations", "delivery", "membership", "releases"}
 
@@ -29,6 +29,8 @@ func chatPreferenceCategory(kind ChatNotificationKind) string {
 		return "tournaments"
 	case ChatNotifyDigests, ChatNotifyMilestones, ChatPlayerYear:
 		return "standings"
+	case ChatHolidayNewYear, ChatHolidayChristmas, ChatHolidayVictoryDay:
+		return "holidays"
 	case ChatVisualCards, ChatWidgetMotion:
 		return "appearance"
 	case ChatWidgets, ChatModelOdds, ChatMarketOdds, ChatMarketLate:

@@ -46,6 +46,8 @@ try {
   let pollMediaMode;
   let oddsPolicy = { enabled: false, mode: 'INFO', rankings: 'BOTH', primary: 'ODDS' };
   let quiet = { quiet_from: 1380, quiet_to: 510, quiet_silent: true };
+  const holidayNotify = ['holiday_new_year', 'holiday_christmas', 'holiday_victory_day'].map((kind) => ({ kind, category: 'holidays', on: false }));
+  let savedNotify;
   let animationPreviews = 0;
   let rejectGroupSaves = false;
   let personalTimezone = '';
@@ -286,7 +288,12 @@ try {
       if (route.request().method() === 'PATCH' && 'quiet_from' in route.request().postDataJSON()) {
         quiet = { ...quiet, ...route.request().postDataJSON() };
       }
-      return route.fulfill({ json: { id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [], can_start_setup: setupAllowed, ...quiet,
+      if (route.request().method() === 'PATCH' && route.request().postDataJSON().notify) {
+        savedNotify = route.request().postDataJSON().notify;
+        const entry = holidayNotify.find((entry) => entry.kind === savedNotify.kind);
+        assert.ok(entry, 'unknown holiday preference'); entry.on = savedNotify.on;
+      }
+      return route.fulfill({ json: { id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: holidayNotify, can_start_setup: setupAllowed, ...quiet,
         preview_match_id: 'card-fixture', poll_media_mode: pollMediaMode, odds_policy: oddsPolicy,
         games: [{ game: 'DOTA2', enabled: true, auto_subscribe: autoSubscribe }] } });
     }
@@ -1206,6 +1213,20 @@ try {
   await cardMode.selectOption('NONE');
   const notifications = page.locator('[data-settings-section="-556:notify"]');
   if (!await notifications.evaluate((section) => section.open)) await notifications.locator(':scope > summary').click();
+  const holidays = page.locator('[data-settings-section="-556:holidays"]');
+  await holidays.locator(':scope > summary').click();
+  assert.match(await holidays.textContent(), /10:00/);
+  const holidaySwitches = holidays.getByRole('switch');
+  assert.equal(await holidaySwitches.count(), 3);
+  for (const toggle of await holidaySwitches.all()) assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  const newYear = holidays.getByRole('switch', { name: /New Year/ });
+  await newYear.click();
+  await page.waitForFunction(() => document.querySelector('[data-settings-section="-556:holidays"] [role="switch"]')?.getAttribute('aria-checked') === 'true');
+  assert.deepEqual(savedNotify, { kind: 'holiday_new_year', on: true });
+  assert.deepEqual(holidayNotify.map((entry) => entry.on), [true, false, false]);
+  await newYear.click();
+  await page.waitForFunction(() => document.querySelector('[data-settings-section="-556:holidays"] [role="switch"]')?.getAttribute('aria-checked') === 'false');
+  assert.deepEqual(holidayNotify.map((entry) => entry.on), [false, false, false]);
   const windowSection = page.locator('[data-settings-section="-556:notify:quiet"]');
   const windowTitle = windowSection.locator(':scope > summary');
   assert.match(await windowTitle.textContent(), /23:00–08:30/);

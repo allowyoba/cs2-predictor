@@ -59,6 +59,9 @@ const (
 	// offer. Reuses this same switchboard rather than a parallel
 	// notification path, same as every other proactive message here.
 	ChatNotifyTargetCrossSell ChatNotificationKind = "target_cross_sell"
+	ChatHolidayNewYear        ChatNotificationKind = "holiday_new_year"
+	ChatHolidayChristmas      ChatNotificationKind = "holiday_christmas"
+	ChatHolidayVictoryDay     ChatNotificationKind = "holiday_victory_day"
 )
 
 // ChatNotificationKinds is the catalogue, in the order the settings screen
@@ -84,6 +87,9 @@ var ChatNotificationKinds = []ChatNotificationKind{
 	ChatMarketLate,
 	ChatNotifyMilestones,
 	ChatNotifyTargetCrossSell,
+	ChatHolidayNewYear,
+	ChatHolidayChristmas,
+	ChatHolidayVictoryDay,
 }
 
 // KnownChatNotification reports whether kind is one of the catalogue's,

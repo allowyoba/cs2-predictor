@@ -425,13 +425,27 @@ Some Telegram clients may open animations as files. If the animation preview
 fails, the Mini App shows a static card and keeps your selection. Tap
 **Save card appearance** to apply it. Results, rankings and awards
 have separate card and animation switches in Cards and animations. Cards default to on and
-animations default to off. Explicit chat settings and previously posted messages
-are preserved. Polls and captions keep the original names. Cards use the bundled
+animations default to off, including personal statistics cards. The static-media migration
+switches existing animated polls to photos and turns card motion off for all chats.
+It preserves the no-card setting and previously posted messages. Managers can explicitly
+enable animations again after the update. Polls and captions keep the original names. Cards use the bundled
 Noto Sans CJK fallback for East Asian text without external requests.
 
 When a score changes, the bot updates the original result. If cards have since
 been disabled or Telegram rejects the replacement image, the corrected score
 appears above the old image with a warning that the image is out of date.
+
+### Holiday greetings
+
+In **Settings → Messages → Notifications → Holiday greetings**, managers can independently
+enable New Year (1 January), Christmas (7 January), and Victory Day (9 May).
+The same switches are available in the Mini App's chat notification settings.
+All three are off by default; notification presets leave these opt-ins unchanged.
+Greetings are queued from 10:00 in the chat's time zone and use its current language,
+default topic and quiet-hours policy. Each holiday is queued once per chat and year.
+The sender rechecks the switch and chat status before delivery and discards a greeting
+after its local calendar day has ended. A failed enqueue rolls back the claim so a retry
+can deliver the greeting.
 
 ### Series scoring
 
