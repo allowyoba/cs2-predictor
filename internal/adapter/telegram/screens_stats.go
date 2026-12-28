@@ -280,17 +280,17 @@ func medalSummary(s scoring.UserStanding) string {
 }
 
 func standingMovement(s scoring.UserStanding) string {
-	if s.PreviousRank == nil {
+	return rankChange(s.Rank, s.PreviousRank)
+}
+
+func rankChange(rank int, previous *int) string {
+	if previous == nil || *previous == rank {
 		return ""
 	}
-	switch {
-	case s.Rank < *s.PreviousRank:
-		return fmt.Sprintf("↑%d", *s.PreviousRank-s.Rank)
-	case s.Rank > *s.PreviousRank:
-		return fmt.Sprintf("↓%d", s.Rank-*s.PreviousRank)
-	default:
-		return "•"
+	if *previous > rank {
+		return fmt.Sprintf("↑%d", *previous-rank)
 	}
+	return fmt.Sprintf("↓%d", rank-*previous)
 }
 
 func (h *UpdateHandler) statsExit(locale common.LocaleCode, backData string) *InlineKeyboard {

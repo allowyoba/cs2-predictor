@@ -122,3 +122,19 @@ func (t *Texts) Get(key string, locale common.LocaleCode, args ...any) string {
 	}
 	return template
 }
+
+// counted selects the grammatical form for a non-negative count.
+func (t *Texts) counted(key string, locale common.LocaleCode, n int, args ...any) string {
+	switch {
+	case locale == common.LocaleEN:
+		if n == 1 {
+			key += ".one"
+		}
+	case n%100 >= 11 && n%100 <= 14:
+	case n%10 == 1:
+		key += ".one"
+	case n%10 >= 2 && n%10 <= 4:
+		key += ".few"
+	}
+	return t.Get(key, locale, args...)
+}

@@ -86,7 +86,7 @@ func majorBoardsText(texts *Texts, locale common.LocaleCode, boards []majorResul
 func standingLines(rows []common.StandingNotification) string {
 	lines := make([]string, 0, len(rows))
 	for _, row := range rows {
-		lines = append(lines, fmt.Sprintf("%d. %s — %d (%+d)", row.Rank, escapeHTML(truncate(row.DisplayName, 24)), row.Points, row.PointsDelta))
+		lines = append(lines, fmt.Sprintf("%d. %s — %s", row.Rank, escapeHTML(truncate(row.DisplayName, 24)), resultPoints(row.Points, row.PointsDelta)))
 	}
 	return strings.Join(lines, "\n")
 }

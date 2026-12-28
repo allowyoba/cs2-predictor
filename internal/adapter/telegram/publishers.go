@@ -490,14 +490,7 @@ func movementIndicator(rank int, previousRank *int, texts *Texts, locale common.
 	if previousRank == nil {
 		return texts.Get("result.new", locale)
 	}
-	switch {
-	case rank < *previousRank:
-		return fmt.Sprintf("↑%d", *previousRank-rank)
-	case rank > *previousRank:
-		return fmt.Sprintf("↓%d", rank-*previousRank)
-	default:
-		return "•"
-	}
+	return rankChange(rank, previousRank)
 }
 
 // teamNames labels both teams the way the poll that was settled labelled
@@ -652,7 +645,11 @@ func (p *MatchResultPublisher) sendResult(ctx context.Context, n common.MatchRes
 
 	rowsForWidget := []widget.Row{}
 	for _, row := range n.Standings {
-		rowsForWidget = append(rowsForWidget, widget.Row{UserID: row.UserID, Name: row.DisplayName, Rank: row.Rank, PreviousRank: row.PreviousRank, Points: row.Points, Correct: row.CorrectPredictions, Predictions: row.Predictions, Exact: row.ExactPredictions, Note: fmt.Sprintf("%+d", row.PointsDelta)})
+		note := ""
+		if row.PointsDelta != 0 {
+			note = fmt.Sprintf("%+d", row.PointsDelta)
+		}
+		rowsForWidget = append(rowsForWidget, widget.Row{UserID: row.UserID, Name: row.DisplayName, Rank: row.Rank, PreviousRank: row.PreviousRank, Points: row.Points, Correct: row.CorrectPredictions, Predictions: row.Predictions, Exact: row.ExactPredictions, Note: note})
 	}
 	panels := []widget.Panel{{Title: p.texts.Get("rich.participant", locale), Rows: rowsForWidget}}
 	panels = appendOddsPanel(panels, p.texts.Get("odds.title", locale), oddsPreview)
@@ -1333,6 +1330,9 @@ func renderEventAwards(texts *Texts, locale common.LocaleCode, awards []common.E
 		}
 		title := texts.Get("award."+a.Kind, locale)
 		value := texts.Get("award.value."+a.Kind, locale, a.Value, a.Detail)
+		if a.Kind == "ironman" {
+			value = texts.counted("award.value.ironman", locale, a.Value, a.Value)
+		}
 		lines = append(lines, fmt.Sprintf("%s %s — %s (%s)",
 			icon, bold(title), code(escapeHTML(truncate(a.DisplayName, 28))), value))
 	}
@@ -1435,23 +1435,23 @@ func milestoneText(texts *Texts, locale common.LocaleCode, n common.MilestoneNot
 	if n.Kind == scoring.MilestoneCorrect || n.Kind == scoring.MilestoneGold {
 		key += "." + n.Kind
 	}
-	lines := []string{texts.Get(key, locale, escapeHTML(n.DisplayName), n.Milestone)}
+	lines := []string{texts.counted(key, locale, n.Milestone, escapeHTML(n.DisplayName), n.Milestone)}
 
 	var facts []string
 	if n.Predictions > 0 {
-		facts = append(facts, texts.Get("milestone.of_predictions", locale, n.Predictions, n.AccuracyPercent))
+		facts = append(facts, texts.counted("milestone.of_predictions", locale, n.Predictions, n.Predictions, n.AccuracyPercent))
 	}
 	if n.Events > 0 {
-		facts = append(facts, texts.Get("milestone.across_events", locale, n.Events))
+		facts = append(facts, texts.counted("milestone.across_events", locale, n.Events, n.Events))
 	}
 	if n.Days > 0 {
-		facts = append(facts, texts.Get("milestone.over_days", locale, n.Days))
+		facts = append(facts, texts.counted("milestone.over_days", locale, n.Days, n.Days))
 	}
 	if len(facts) > 0 {
 		lines = append(lines, "", strings.Join(facts, "\n"))
 	}
 	if n.DaysSincePrevious > 0 {
-		lines = append(lines, "", texts.Get("milestone.since_previous", locale, n.DaysSincePrevious))
+		lines = append(lines, "", texts.counted("milestone.since_previous", locale, n.DaysSincePrevious, n.DaysSincePrevious))
 	}
 	return strings.Join(lines, "\n")
 }

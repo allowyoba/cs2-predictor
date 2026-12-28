@@ -200,7 +200,7 @@ try {
         return { date, predictions: played ? 3 : 0, correct: index === 69 ? 3 : played ? 2 : 0, exact: played ? 1 : 0, points: played ? 3 : 0,
           rank: group && index > 5 ? (index < 30 ? 4 : index > 58 ? 1 : 2) : undefined };
       });
-      return route.fulfill({ json: { timezone: 'Europe/Berlin', days, records: { predictions: 162, active_days: 54, longest_run: 9, exact_run: 4, best_day: '2026-03-29', best_points: 17 } } });
+      return route.fulfill({ json: { timezone: 'Europe/Berlin', days: group ? days.slice(-1) : days, records: { predictions: 162, active_days: 54, longest_run: 9, exact_run: 4, best_day: '2026-03-29', best_points: 17 } } });
     }
     if (routePath.endsWith('/me/records')) {
       const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
@@ -729,6 +729,7 @@ try {
   assert.equal(await progress.locator('.history-card').count(), 0);
   await chooseChat('Other Chat');
   await progress.locator('svg').waitFor();
+  assert.equal(await progress.locator('svg').getAttribute('aria-label'), 'Last 1 day · best rank 1 · now 1');
   assert.equal(await progress.locator('.cal-cell[aria-pressed=true]').getAttribute('data-day'), '2026-12-22');
   await chooseChat('All chats');
   await progress.getByText('Select a group above', { exact: false }).waitFor();
