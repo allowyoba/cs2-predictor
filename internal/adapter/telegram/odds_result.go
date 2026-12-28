@@ -79,10 +79,13 @@ func resultStandingsText(n common.MatchResultNotification, texts *Texts, locale 
 	var lines []string
 	for _, s := range n.Standings {
 		movement := movementIndicator(s.Rank, s.PreviousRank, texts, locale)
-		lines = append(lines, fmt.Sprintf("%s %s %s %s — %s",
+		if movement != "" {
+			movement = " " + italic(movement)
+		}
+		lines = append(lines, fmt.Sprintf("%s %s %s%s — %s",
 			medalFor(s.Rank), code(escapeHTML(truncate(s.DisplayName, 24))),
-			code(statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)), italic(movement),
-			bold(fmt.Sprintf("%d (%+d)", s.Points, s.PointsDelta))))
+			code(statsBreakdown(s.ExactPredictions, s.CorrectPredictions, s.Predictions)), movement,
+			bold(resultPoints(s.Points, s.PointsDelta))))
 	}
 	standingsText := strings.Join(lines, "\n")
 	if oddsOnly {

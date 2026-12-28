@@ -523,16 +523,8 @@ func formatRankingSide(texts *Texts, locale common.LocaleCode, rank, points, pre
 	value := ""
 	if rank != nil {
 		value = fmt.Sprintf("#%d", *rank)
-		if previousRank != nil {
-			delta := *previousRank - *rank
-			switch {
-			case delta > 0:
-				value += fmt.Sprintf(" ↑%d", delta)
-			case delta < 0:
-				value += fmt.Sprintf(" ↓%d", -delta)
-			default:
-				value += " →0"
-			}
+		if change := rankChange(*rank, previousRank); change != "" {
+			value += " " + change
 		}
 	}
 	if points != nil {

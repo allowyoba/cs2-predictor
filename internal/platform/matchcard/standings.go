@@ -40,7 +40,7 @@ func paintRanking(p painter, mask *image.Alpha, s Scene) error {
 		if err := p.text(strconv.Itoa(row.Points), 724, y+15, 180, 44); err != nil {
 			return err
 		}
-		delta := "·"
+		delta := ""
 		movement := muted
 		if row.Previous != nil && *row.Previous > 0 {
 			d := *row.Previous - row.Rank

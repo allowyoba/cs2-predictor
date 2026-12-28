@@ -844,8 +844,8 @@
 
       const trend = game.trend;
       const delta = trend ? trend.delta_pp : 0;
-      cell.append(el('small', trend ? (delta >= 0 ? 'positive-text' : 'negative-text') : 'muted',
-        trend ? t('ui.pp', delta >= 0 ? '+' : '−', Math.abs(delta)) : `${game.predictions} ${plural(game.predictions, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4'))}`));
+      cell.append(el('small', delta ? (delta >= 0 ? 'positive-text' : 'negative-text') : 'muted',
+        delta ? t('ui.pp', delta >= 0 ? '+' : '−', Math.abs(delta)) : `${game.predictions} ${plural(game.predictions, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4'))}`));
       return cell;
     }));
   }
@@ -1011,8 +1011,8 @@
     legend.replaceChildren(
       legendItem('accent', t('ui.now', latest)),
       legendItem('muted', t(allTime ? 'ui.all_time' : 'ui.history_sample_accuracy', overall)),
-      legendItem(delta >= 0 ? 'up' : 'down',
-        t('ui.pp_over', delta >= 0 ? '+' : '−', Math.abs(delta), series.length, plural(series.length, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4')))),
+      ...(!delta ? [] : [legendItem(delta > 0 ? 'up' : 'down',
+        t('ui.pp_over', delta >= 0 ? '+' : '−', Math.abs(delta), series.length, plural(series.length, t('ui.prediction_2'), t('ui.predictions_3'), t('ui.predictions_4'))))]),
     );
   }
 
@@ -1124,7 +1124,7 @@
     }
     const best = Math.min(...ranked.map((day) => day.rank));
     const worst = Math.max(...ranked.map((day) => day.rank));
-    const summary = t('ui.progress_label', days.length, best, ranked.at(-1).rank);
+    const summary = t('ui.progress_label', days.length, best, ranked.at(-1).rank, plural(days.length, t('ui.day'), t('ui.days'), t('ui.days_2')));
     root.append(el('h3', 'progress-heading', t('ui.rank_path')), el('p', 'progress-info', summary));
     const svg = svgNode('svg', { viewBox: '0 0 320 88', role: 'img', 'aria-label': summary });
     const x = (i) => 38 + i * 274 / Math.max(1, days.length - 1);
@@ -1968,8 +1968,9 @@
     const trend = data.trend;
     const trendEl = document.querySelector('#profileTrend');
     if (trendEl) {
-      trendEl.textContent = trend
-        ? t('ui.pp_over_30_days', trend.delta_pp > 0 ? '↗ +' : trend.delta_pp < 0 ? '↘ −' : '→ ', Math.abs(trend.delta_pp))
+      trendEl.hidden = !trend?.delta_pp;
+      trendEl.textContent = trend?.delta_pp
+        ? t('ui.pp_over_30_days', trend.delta_pp > 0 ? '↗ +' : '↘ −', Math.abs(trend.delta_pp))
         : '';
       trendEl.className = 'delta' + (trend && trend.delta_pp !== 0 ? (trend.delta_pp > 0 ? ' positive' : ' negative') : '');
     }
@@ -2334,7 +2335,7 @@
 
     const deltaEl = document.querySelector('#resultsDelta');
     if (deltaEl) {
-      deltaEl.parentElement.hidden = !Number.isFinite(data.delta_pp);
+      deltaEl.parentElement.hidden = !Number.isFinite(data.delta_pp) || data.delta_pp === 0;
       if (Number.isFinite(data.delta_pp)) {
         const sign = data.delta_pp > 0 ? '+' : '';
         deltaEl.textContent = t('ui.pp', sign, data.delta_pp);
