@@ -396,7 +396,8 @@
     const recent = data.form?.recent || [];
     document.querySelector('#dayForm').hidden = !recent.length;
     const wins = recent.filter(Boolean).length;
-    setText('#formScore', t('ui.score_form', wins, recent.length));
+    setText('#formScore', t('ui.across_picks', wins, recent.length));
+    setText('#profileFormScore', t('ui.across_picks', wins, recent.length));
     setText('#streakValue', t('ui.series_now', data.form?.current_streak ?? 0));
     renderFormStrip(recent);
     renderAnalytics(data);
@@ -1950,6 +1951,7 @@
       : t('ui.your_profile_appears_after_your_first_predictions'));
 
     const form = data.form || {};
+    const best = form.best_streak ?? 0;
     const kpis = document.querySelector('#profileKpis');
     if (kpis) {
       kpis.hidden = !summary.predictions;
@@ -1958,7 +1960,8 @@
         kpiTile(t('ui.predictions_5'), String(summary.predictions || 0), t('ui.all_time_2')),
         kpiTile(t('ui.accuracy'), summary.predictions ? percentText(summary.accuracy) : '—', t('ui.all_time_2')),
         kpiTile(t('ui.points'), String(summary.points || 0), t('ui.all_time_2')),
-        kpiTile(t('ui.best_streak'), String(form.best_streak || 0), t('ui.correct_in_a_row')),
+        kpiTile(t('ui.best_streak'), String(best),
+          plural(best, t('ui.streak_outcomes_one'), t('ui.streak_outcomes_few'), t('ui.streak_outcomes_many'))),
       );
     }
 
@@ -2527,7 +2530,7 @@
     if (!strip) return;
     strip.setAttribute('aria-label', t('ui.recent_results') + ' · ' + recent.map((won) => t(won ? 'ui.correct_2' : 'ui.error')).join(', '));
     strip.replaceChildren(...recent.map((won) => {
-      const mark = el('i', won ? 'form-mark won' : 'form-mark lost');
+      const mark = el('i', won ? 'form-mark won' : 'form-mark lost', won ? '✓' : '×');
       mark.setAttribute('aria-hidden', 'true');
       return mark;
     }));
@@ -4340,7 +4343,7 @@
     for (const kind of ['model_odds', 'market_odds', 'market_late']) {
       const entry = previewOptions.get(kind);
       if (!entry || (kind === 'model_odds' && !(chat.games || []).some((g) => g.enabled && ['CS2', 'DOTA2'].includes(g.game))) || (kind === 'market_late' && !previewOptions.get('market_odds')?.on)) continue;
-      oddsControls.push(switchRow(entry, (on) => patch({ notify: { kind, on } }), t('ui.' + kind)));
+      oddsControls.push(switchRow(entry, (on) => patch({ notify: { kind, on } })));
     }
     oddsControls.push(el('p', 'field-hint', t('ui.odds_preview_help')));
     const section = (key, title, controls) => settingsSection(t(title), controls, chat.id + ':' + key, false);

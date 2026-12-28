@@ -19,6 +19,7 @@ try {
   let releaseDashboard;
   const firstDashboard = new Promise((resolve) => { releaseDashboard = resolve; });
   let firstLoad = true;
+  let holdFirstResults = true;
   let showOpenPolls = true;
   const pollDeadline = Date.now() + 1800000;
   let activeDeadline = pollDeadline;
@@ -332,10 +333,10 @@ try {
     }
     if (routePath.endsWith('/results')) {
       const game = url.searchParams.get('game');
-      if (!game) return;
+      if (!game && holdFirstResults) { holdFirstResults = false; return; }
       return route.fulfill({ json: {
-        summary: { predictions: 1, accuracy: 100 },
-        ai_quality: { groups: [{ game, format: 'BO3', predictions: 1, exact: 1, correct: 1, scored_polls: 2, points: 5 }] },
+        summary: { predictions: 1, accuracy: 100, correct: 1, exact: 1, points: 2, tournaments: 1 },
+        ai_quality: { groups: [{ game: game || 'CS2', format: 'BO3', predictions: 1, exact: 1, correct: 1, scored_polls: 2, points: 5 }] },
         available_months: game === 'DOTA2' ? [{ key: 'month:2026-03', label: 'March 2026' }] : [],
         available_years: [],
       } });
@@ -1405,6 +1406,16 @@ try {
     await page.goto('https://app.test/app/');
     await page.locator('#activeList .active-row').nth(1).waitFor();
     assert.equal(await page.locator('html').getAttribute('lang'), language.toLowerCase());
+    await page.locator('[data-target="results"]').click();
+    await page.locator('#resultsSummary').waitFor();
+    assert.equal(await page.locator('#resultsPoints').textContent(), '2');
+    await page.locator('[data-target="profile"]').click();
+    assert.equal(await page.locator('#profileSubtitle').textContent(), language === 'RU' ? '1 прогноз · 1 турнир' : '1 prediction · 1 tournament');
+    assert.equal(await page.locator('#profileKpis article:last-child span').textContent(), language === 'RU' ? 'верный исход' : 'correct outcome');
+    assert.equal(await page.locator('#profileFormScore').textContent(), language === 'RU' ? 'Верно 1 из 1' : '1 of 1 correct');
+    assert.equal(await page.locator('#profileFormStrip').textContent(), '✓');
+    assert.ok(await page.locator('#profileFormStrip .form-mark').evaluate((mark) => mark.clientWidth <= 32));
+    await page.locator('[data-target="dashboard"]').click();
     await page.setViewportSize({ width: 320, height: 720 });
     await page.evaluate(() => {
       const root = document.documentElement;
