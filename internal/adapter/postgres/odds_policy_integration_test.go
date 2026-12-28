@@ -8,6 +8,7 @@ import (
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/oddsmodel"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
@@ -90,6 +91,11 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 			t.Fatal(err)
 		}
 		if mode == prediction.OddsWait {
+			local := app.OddsPreparation{Settings: odds, Clock: clock, Catalog: catalog, Local: app.NewInternalOdds(&ratingFixture{OddsRepository: odds, m: m}, clock)}
+			ready, err := local.PreparePolicy(ctx, m, id)
+			if err != nil || !ready.Final || ready.Defer || !ready.Snapshot.IsInternal() || !ready.Snapshot.Matches(m.Format) {
+				t.Fatalf("cold local quote: %+v %v", ready, err)
+			}
 			later := start.Add(5 * time.Hour)
 			copyMatch := m
 			copyMatch.ScheduledAt = &later
@@ -411,5 +417,85 @@ func TestInternalOddsCutoverPreservesFrozenProviderPoll(t *testing.T) {
 	var archive int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM match_market_quote_history WHERE match_id=$1", match.ID.Value).Scan(&archive); err != nil || archive != 1 {
 		t.Fatalf("external benchmark history contaminated: %d %v", archive, err)
+	}
+}
+
+type ratingFixture struct {
+	*pg.OddsRepository
+	m competition.Match
+}
+
+func (r *ratingFixture) OddsModelHistory(_ context.Context, _ competition.GameCode, _, cutoff time.Time, _ bool) ([]oddsmodel.Match, error) {
+	var rows []oddsmodel.Match
+	for i := range 10 {
+		end := cutoff.Add(-time.Duration(i+1) * 24 * time.Hour)
+		rows = append(rows, oddsmodel.Match{ID: common.NewMatchID(), First: r.m.FirstTeam.ID, Second: r.m.SecondTeam.ID, StartedAt: end.Add(-time.Hour), AvailableAt: end, Format: r.m.Format, Final: competition.MatchScore{First: 2, Second: 1}})
+	}
+	return rows, nil
+}
+
+type failedOddsGateway struct{ oddsTestGateway }
+
+func (*failedOddsGateway) Send(context.Context, prediction.Poll) (prediction.SentPoll, error) {
+	return prediction.SentPoll{}, io.ErrUnexpectedEOF
+}
+
+func TestInstantPublication(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	odds := pg.NewOddsRepository(pool)
+	catalog := pg.NewCompetitionRepository(pool)
+	chats := pg.NewChatRepository(pool)
+	polls := pg.NewPredictionRepository(pool)
+	clock := &oddsTestClock{now: time.Now().UTC().Truncate(time.Microsecond)}
+	start := clock.now.Add(2 * time.Hour)
+	event := competition.Event{ID: common.NewEventID(), ExternalID: "odds-policies", Provider: "PANDASCORE", Game: competition.GameCS2, Name: "Policies", Status: competition.EventUpcoming}
+	if _, err := catalog.SaveEvent(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	m := competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: "policy-match", Format: format, Status: competition.MatchNotStarted, ScheduledAt: &start, FirstTeam: &competition.Team{ID: common.NewTeamID(), Name: "A", ExternalID: "pol-a"}, SecondTeam: &competition.Team{ID: common.NewTeamID(), Name: "B", ExternalID: "pol-b"}}
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+
+	odds.Bookmaker = app.InternalOddsSource
+	id := common.ChatID{Value: -9201}
+	if _, err := chats.Save(ctx, chat.Settings{ChatID: id, Active: true, Locale: common.LocaleRU, Timezone: "UTC"}); err != nil {
+		t.Fatal(err)
+	}
+	policy := prediction.DefaultOddsPolicy()
+	policy.Enabled = true
+	policy.Mode = prediction.OddsInstant
+	if err := odds.SetOddsPolicy(ctx, id, policy); err != nil {
+		t.Fatal(err)
+	}
+	gateway := &oddsTestGateway{}
+	service := prediction.NewService(polls, gateway, clock)
+	service.Odds = &app.OddsPreparation{Settings: odds, Clock: clock, Catalog: catalog, Local: app.NewInternalOdds(&ratingFixture{OddsRepository: odds, m: m}, clock)}
+	failed := prediction.NewService(polls, &failedOddsGateway{}, clock)
+	failed.Odds = service.Odds
+	if _, _, err := failed.Ensure(ctx, m, id, nil); err == nil {
+		t.Fatal("failed delivery accepted")
+	}
+	draft, err := polls.FindByMatchAndChat(ctx, m.ID, id)
+	if err != nil || draft == nil || draft.Odds != nil || draft.TelegramPollID != nil {
+		t.Fatalf("invalid draft after rollback: %v", err)
+	}
+	clock.now = clock.now.Add(time.Minute)
+	posted, _, err := service.Ensure(ctx, m, id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := clock.now
+	clock.now = clock.now.Add(time.Minute)
+	if _, _, err := service.Ensure(ctx, m, id, nil); err != nil {
+		t.Fatal(err)
+	}
+	p, err := polls.FindPoll(ctx, posted.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gateway.sent != 1 || p.OddsMode != prediction.OddsInstant || p.Odds == nil || !p.Odds.IsInternal() || !p.Odds.Matches(format) || !p.Odds.ObservedAt.Equal(first) {
+		t.Fatalf("sent %d mode %s quote %+v", gateway.sent, p.OddsMode, p.Odds)
 	}
 }

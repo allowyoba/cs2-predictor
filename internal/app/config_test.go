@@ -23,8 +23,6 @@ var configEnvVars = []string{
 	"ODDSPAPI_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED",
 	"RETENTION_SWEEP_INTERVAL", "RETENTION_PROCESSED_UPDATES_TTL",
 	"RETENTION_PUBLISHED_OUTBOX_TTL", "RETENTION_RESOLVED_REQUESTS_TTL",
-	"GRID_ENABLED", "GRID_API_KEY", "GRID_SYNC_INTERVAL",
-	"LIQUIPEDIA_ENABLED", "LIQUIPEDIA_API_KEY", "LIQUIPEDIA_SYNC_INTERVAL",
 }
 
 // withEnv clears every var LoadConfig reads (so the test is hermetic
@@ -171,72 +169,6 @@ func TestLoadConfig_ValveVRSDefaultsToEnabled(t *testing.T) {
 		}
 		if !cfg.Enrichment.ValveVRSEnabled {
 			t.Fatal("expected VALVE_VRS_ENABLED to default to true (no API key required)")
-		}
-	})
-}
-
-func TestLoadConfig_GRIDDefaultsToDisabledAndRequiresAPIKeyWhenEnabled(t *testing.T) {
-	withEnv(t, validEnv(), func() {
-		cfg, err := LoadConfig()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.Enrichment.GRIDEnabled {
-			t.Fatal("expected GRID_ENABLED to default to false (no confirmed API access)")
-		}
-	})
-
-	env := validEnv()
-	env["GRID_ENABLED"] = "true"
-	withEnv(t, env, func() {
-		if _, err := LoadConfig(); err == nil {
-			t.Fatal("expected an error when GRID_ENABLED=true but GRID_API_KEY is unset")
-		}
-	})
-
-	env2 := validEnv()
-	env2["GRID_ENABLED"] = "true"
-	env2["GRID_API_KEY"] = "grid-key"
-	withEnv(t, env2, func() {
-		cfg, err := LoadConfig()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !cfg.Enrichment.GRIDEnabled || cfg.Enrichment.GRIDAPIKey != "grid-key" {
-			t.Fatalf("cfg.Enrichment = %+v, want GRIDEnabled=true GRIDAPIKey=grid-key", cfg.Enrichment)
-		}
-	})
-}
-
-func TestLoadConfig_LiquipediaDefaultsToDisabledAndRequiresAPIKeyWhenEnabled(t *testing.T) {
-	withEnv(t, validEnv(), func() {
-		cfg, err := LoadConfig()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.Enrichment.LiquipediaEnabled {
-			t.Fatal("expected LIQUIPEDIA_ENABLED to default to false (no confirmed API access)")
-		}
-	})
-
-	env := validEnv()
-	env["LIQUIPEDIA_ENABLED"] = "true"
-	withEnv(t, env, func() {
-		if _, err := LoadConfig(); err == nil {
-			t.Fatal("expected an error when LIQUIPEDIA_ENABLED=true but LIQUIPEDIA_API_KEY is unset")
-		}
-	})
-
-	env2 := validEnv()
-	env2["LIQUIPEDIA_ENABLED"] = "true"
-	env2["LIQUIPEDIA_API_KEY"] = "lp-key"
-	withEnv(t, env2, func() {
-		cfg, err := LoadConfig()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !cfg.Enrichment.LiquipediaEnabled || cfg.Enrichment.LiquipediaAPIKey != "lp-key" {
-			t.Fatalf("cfg.Enrichment = %+v, want LiquipediaEnabled=true LiquipediaAPIKey=lp-key", cfg.Enrichment)
 		}
 	})
 }

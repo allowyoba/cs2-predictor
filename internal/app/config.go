@@ -103,10 +103,7 @@ type Config struct {
 
 // EnrichmentConfig controls the optional team/match data enrichment sources
 // layered on top of PandaScore (which remains the sole source of truth for
-// events/matches/schedule/results). GRID and Liquipedia are both gated
-// behind an API key that must be requested from each provider directly (see
-// grid.gg/open-access and liquipedia.net/api) — the adapters here are
-// unverified against the live APIs until one is configured.
+// events/matches/schedule/results).
 type EnrichmentConfig struct {
 	OddsPAPIKey     string
 	OddsBookmaker   string
@@ -114,14 +111,6 @@ type EnrichmentConfig struct {
 
 	ValveVRSEnabled      bool
 	ValveVRSSyncInterval time.Duration
-
-	GRIDEnabled      bool
-	GRIDAPIKey       string
-	GRIDSyncInterval time.Duration
-
-	LiquipediaEnabled      bool
-	LiquipediaAPIKey       string
-	LiquipediaSyncInterval time.Duration
 
 	// HLTV is weekly; the same actor fetches up to 100 VRS teams daily around active events.
 	HLTVEnabled  bool
@@ -526,29 +515,6 @@ func LoadConfig() (Config, error) {
 
 	cfg.Enrichment.ValveVRSEnabled = envBool("VALVE_VRS_ENABLED", true)
 	if cfg.Enrichment.ValveVRSSyncInterval, err = envDuration("VALVE_VRS_SYNC_INTERVAL", 6*time.Hour); err != nil {
-		return Config{}, err
-	}
-
-	// GRID and Liquipedia both require a real API key (requested from each
-	// provider directly), so unlike Valve VRS neither defaults to enabled —
-	// an operator who flips *_ENABLED without setting the matching *_API_KEY
-	// almost certainly meant to configure it, so this fails fast at startup
-	// rather than silently running with a provider that can never succeed.
-	cfg.Enrichment.GRIDEnabled = envBool("GRID_ENABLED", false)
-	cfg.Enrichment.GRIDAPIKey = os.Getenv("GRID_API_KEY")
-	if cfg.Enrichment.GRIDEnabled && strings.TrimSpace(cfg.Enrichment.GRIDAPIKey) == "" {
-		return Config{}, fmt.Errorf("GRID_API_KEY is required when GRID_ENABLED=true")
-	}
-	if cfg.Enrichment.GRIDSyncInterval, err = envDuration("GRID_SYNC_INTERVAL", 3*time.Hour); err != nil {
-		return Config{}, err
-	}
-
-	cfg.Enrichment.LiquipediaEnabled = envBool("LIQUIPEDIA_ENABLED", false)
-	cfg.Enrichment.LiquipediaAPIKey = os.Getenv("LIQUIPEDIA_API_KEY")
-	if cfg.Enrichment.LiquipediaEnabled && strings.TrimSpace(cfg.Enrichment.LiquipediaAPIKey) == "" {
-		return Config{}, fmt.Errorf("LIQUIPEDIA_API_KEY is required when LIQUIPEDIA_ENABLED=true")
-	}
-	if cfg.Enrichment.LiquipediaSyncInterval, err = envDuration("LIQUIPEDIA_SYNC_INTERVAL", 24*time.Hour); err != nil {
 		return Config{}, err
 	}
 

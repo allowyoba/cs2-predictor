@@ -166,10 +166,10 @@ func TestProviderStatus_JudgesFreshnessAgainstTheConfiguredInterval(t *testing.T
 	handler, _ := newTestHandler(t, server)
 	now := handler.Clock.Now()
 	threeHoursAgo := now.Add(-3 * time.Hour)
-	st := &enrichment.SyncState{Provider: enrichment.SourceGRID, LastSuccessAt: &threeHoursAgo}
+	st := &enrichment.SyncState{Provider: enrichment.Source("TEST_FORM"), LastSuccessAt: &threeHoursAgo}
 
-	handler.EnrichmentIntervals = map[enrichment.Source]time.Duration{enrichment.SourceGRID: 15 * time.Minute}
-	overdue := handler.enrichmentRow(common.LocaleRU, enrichment.SourceGRID, st)
+	handler.EnrichmentIntervals = map[enrichment.Source]time.Duration{enrichment.Source("TEST_FORM"): 15 * time.Minute}
+	overdue := handler.enrichmentRow(common.LocaleRU, enrichment.Source("TEST_FORM"), st)
 	if overdue.severity != severityDown {
 		t.Fatalf("a feed three hours late on a fifteen-minute schedule reads as healthy: %q", overdue.text)
 	}
@@ -177,15 +177,15 @@ func TestProviderStatus_JudgesFreshnessAgainstTheConfiguredInterval(t *testing.T
 		t.Fatalf("expected the screen to say how overdue it is, got %q", overdue.text)
 	}
 
-	handler.EnrichmentIntervals = map[enrichment.Source]time.Duration{enrichment.SourceGRID: 7 * 24 * time.Hour}
-	fine := handler.enrichmentRow(common.LocaleRU, enrichment.SourceGRID, st)
+	handler.EnrichmentIntervals = map[enrichment.Source]time.Duration{enrichment.Source("TEST_FORM"): 7 * 24 * time.Hour}
+	fine := handler.enrichmentRow(common.LocaleRU, enrichment.Source("TEST_FORM"), st)
 	if fine.severity != severityOK {
 		t.Fatalf("the same timestamp on a weekly schedule must be fine: %q", fine.text)
 	}
 
 	// The source is named the way somebody says it, not the way the
 	// database spells it.
-	if strings.Contains(fine.text, string(enrichment.SourceGRID)) && providerName(enrichment.SourceValveVRS) != "Valve VRS" {
+	if strings.Contains(fine.text, string(enrichment.Source("TEST_FORM"))) && providerName(enrichment.SourceValveVRS) != "Valve VRS" {
 		t.Fatalf("provider names are still raw constants: %q", fine.text)
 	}
 }

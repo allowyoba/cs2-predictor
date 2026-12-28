@@ -18,6 +18,7 @@ var ErrOddsContestClosed = errors.New("odds contest is not open")
 type OddsMode string
 
 const (
+	OddsInstant  OddsMode = "INSTANT"
 	OddsInfo     OddsMode = "INFO"
 	OddsWait     OddsMode = "WAIT"
 	OddsLate     OddsMode = "LATE"
@@ -35,7 +36,7 @@ func DefaultOddsPolicy() OddsPolicy {
 	return OddsPolicy{Mode: OddsInfo, Rankings: "BOTH", Primary: "STANDARD"}
 }
 func (p OddsPolicy) Validate() error {
-	if p.Mode != OddsInfo && p.Mode != OddsWait && p.Mode != OddsLate && p.Mode != OddsSeparate {
+	if p.Mode != OddsInstant && p.Mode != OddsInfo && p.Mode != OddsWait && p.Mode != OddsLate && p.Mode != OddsSeparate {
 		return fmt.Errorf("invalid odds publication mode")
 	}
 	if p.Rankings != "BOTH" && p.Rankings != "SINGLE" {
@@ -108,4 +109,26 @@ type OddsBatchProvider interface {
 // OddsBatchDiagnostics supplies a reason for completed lookups without changing the quote contract.
 type OddsBatchDiagnostics interface {
 	MatchOddsBatchWithReasons(context.Context, []competition.Match, competition.GameCode, map[common.MatchID]string) (map[common.MatchID]*OddsSnapshot, error)
+}
+
+// OddsPreset leaves the points scale untouched unless the preset explicitly selects one.
+func OddsPreset(name string) (OddsPolicy, *competition.PointsMode, error) {
+	p := DefaultOddsPolicy()
+	p.Enabled = true
+	switch name {
+	case "points":
+		p.Enabled = false
+		p.Rankings = "SINGLE"
+	case "info":
+		p.Rankings = "SINGLE"
+	case "dual":
+		p.Mode = OddsInstant
+		mode := competition.PointsSeries
+		return p, &mode, nil
+	case "contest":
+		p.Mode = OddsSeparate
+	default:
+		return OddsPolicy{}, nil, errors.New("invalid odds preset")
+	}
+	return p, nil, nil
 }

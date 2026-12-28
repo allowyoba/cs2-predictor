@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -57,8 +58,13 @@ func TestPricesOrientationCompletenessAndSharedCache(t *testing.T) {
 	for i, id := range []string{"1757", "1758", "1762", "1763"} {
 		line.Outcomes[id] = outcome{Players: map[string]selection{"0": {Active: true, Price: 1.64 + float64(i)}}}
 	}
+	line.Outcomes["1759"] = outcome{Players: map[string]selection{"0": {Active: true, Price: 8.5}}}
 	f.Odds["bookie"] = bookmaker{Active: true, Markets: map[string]market{"1757": line}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/account" {
+			_, _ = w.Write([]byte(`{"subscriptions":[{"plan":"free","is_active":true,"auto_renew":false,"request_limit":250,"request_count":3}]}`))
+			return
+		}
 		if r.URL.Query().Get("apiKey") != "secret" {
 			t.Error("missing key")
 		}
@@ -69,12 +75,17 @@ func TestPricesOrientationCompletenessAndSharedCache(t *testing.T) {
 	p := &Provider{BaseURL: server.URL, Key: "secret", Bookmaker: "bookie", Client: server.Client(), Cache: store, Clock: common.FixedClock(now)}
 	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
 	m := competition.Match{ID: common.NewMatchID(), ScheduledAt: &start, Format: format, FirstTeam: &competition.Team{Name: "A"}, SecondTeam: &competition.Team{Name: "B"}}
+	late := map[common.MatchID]*prediction.OddsSnapshot{}
+	p.applyQuotes([]quoteTarget{{match: m, fixture: f, reversed: true}}, []fixture{f}, 17, now, start, late, nil)
+	if q, ok := late[m.ID]; !ok || q != nil {
+		t.Fatal("price at kickoff was not rejected")
+	}
 	for range 2 {
 		got, err := p.MatchOdds(context.Background(), m, competition.GameCS2)
 		if err != nil || got == nil {
 			t.Fatalf("odds: %+v %v", got, err)
 		}
-		if got.Prices["2:0"] != 364 {
+		if got.Prices["2:0"] != 364 || len(got.Prices) != 4 {
 			t.Fatalf("orientation: %+v", got)
 		}
 	}
@@ -174,6 +185,10 @@ func TestBatchOnlyRequestedTournamentsAndReuseAcrossRegrouping(t *testing.T) {
 	calls := 0
 	batches := []string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/account" {
+			_, _ = w.Write([]byte(`{"subscriptions":[{"plan":"free","is_active":true,"auto_renew":false,"request_limit":250,"request_count":3}]}`))
+			return
+		}
 		calls++
 		if r.URL.Path == "/fixtures" {
 			_ = json.NewEncoder(w).Encode(fixtures)
@@ -244,5 +259,28 @@ func TestDailyQuotaReservesTwoRequestsForFinalHour(t *testing.T) {
 	}
 	if err := provider.reserveRequest(ctx, now, true); !errors.Is(err, prediction.ErrOddsQuota) {
 		t.Fatalf("late request exceeded the total quota: %v", err)
+	}
+}
+
+func TestAccountGuard(t *testing.T) {
+	for _, body := range []string{
+		`{}`,
+		`{"subscriptions":[{"plan":"free","is_active":true,"auto_renew":false,"request_limit":250,"request_count":220}]}`,
+		`{"subscriptions":[{"plan":"free","is_active":true,"auto_renew":false,"request_limit":100,"request_count":100}]}`,
+		`{"subscriptions":[{"plan":"free","is_active":true,"auto_renew":true,"request_limit":250,"request_count":0}]}`,
+		`{"subscriptions":[{"plan":"paid","is_active":true,"auto_renew":false,"request_limit":250,"request_count":0}]}`,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/account" {
+				t.Error("unexpected data request")
+			}
+			_, _ = w.Write([]byte(body))
+		}))
+		p := Provider{Client: server.Client(), BaseURL: server.URL, Cache: &cache{data: map[string][]byte{}}, Clock: common.SystemUTCClock()}
+		err := p.getObserved(t.Context(), "fixtures", url.Values{}, &[]fixture{}, nil, false, time.Time{})
+		server.Close()
+		if !errors.Is(err, prediction.ErrOddsDeferred) {
+			t.Fatalf("expected deferred, got %v", err)
+		}
 	}
 }

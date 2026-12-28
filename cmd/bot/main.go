@@ -196,10 +196,6 @@ func run() error {
 	if cfg.Enrichment.ValveVRSEnabled || cfg.Enrichment.HLTVEnabled || cfg.Enrichment.OpenDotaEnabled {
 		pollEnrichment.Rankings = enrichmentRepo
 	}
-	if cfg.Enrichment.GRIDEnabled {
-		pollEnrichment.Form = enrichmentRepo
-		pollEnrichment.H2H = enrichmentRepo
-	}
 	pollGateway := telegram.NewPollGateway(telegramClient, catalog, chats, texts, log, pollEnrichment)
 	pollGateway.InternalOdds = internalOdds
 	if cfg.Enrichment.OddsPAPIKey != "" {
@@ -218,7 +214,7 @@ func run() error {
 	// --- domain services ---
 	predictionService := prediction.NewService(predictionsRepo, pollGateway, clock)
 	predictionService.Metrics = metrics
-	predictionService.Odds = &app.OddsPreparation{Clock: clock, Metrics: metrics, Settings: oddsRepo}
+	predictionService.Odds = &app.OddsPreparation{Clock: clock, Metrics: metrics, Settings: oddsRepo, Local: internalOdds, Catalog: catalog}
 	scoringService := scoring.NewService(predictionsRepo, scoringRepo, clock)
 
 	// chatTitle names a chat in a message that lands outside it — a private
@@ -308,16 +304,16 @@ func run() error {
 		Client: telegramClient, Clock: clock, Log: log, BotUsername: *botUser.Username, BotID: botUser.ID,
 		PendingApprovals: pendingApprovals, Outbox: outbox, RunTx: runTx, Metrics: metrics,
 		AdminActions: adminActions, Invitations: invitations, CrossSell: crossSellOffers, Targets: targetSubscriptions,
-		Rosters:                  rosterRepo,
-		Milestones:               milestoneRepo,
-		InboundLimiter:           telegram.NewInboundLimiter(telegram.DefaultInboundPerSecond, telegram.DefaultInboundBurst),
-		TeamMatches:              enrichmentRepo,
-		TeamMatchHelpers:         enrichmentRepo,
-		TeamMatchOperators:       enrichmentRepo,
-		TeamRankings:             enrichmentRepo,
-		TeamIdentity:             enrichmentRepo,
-		TeamSnapshots:            enrichmentRepo,
-		TournamentMetadata:       enrichmentRepo,
+		Rosters:            rosterRepo,
+		Milestones:         milestoneRepo,
+		InboundLimiter:     telegram.NewInboundLimiter(telegram.DefaultInboundPerSecond, telegram.DefaultInboundBurst),
+		TeamMatches:        enrichmentRepo,
+		TeamMatchHelpers:   enrichmentRepo,
+		TeamMatchOperators: enrichmentRepo,
+		TeamRankings:       enrichmentRepo,
+		TeamIdentity:       enrichmentRepo,
+		TeamSnapshots:      enrichmentRepo,
+
 		TeamMatchOperatorChatIDs: cfg.TeamMatchOperatorChatIDs,
 		ProviderGateway:          gateway,
 		EnrichmentState:          enrichmentRepo,
@@ -531,7 +527,7 @@ func run() error {
 		if cfg.OpenRouterAPIKey != "" {
 			ai := &app.AIPredictor{
 				Store: pg.NewAIPredictionRepository(pool), Catalog: catalog,
-				Provider: &openrouter.Client{HTTP: &http.Client{Transport: httpClient.Transport, Timeout: 45 * time.Second}, Key: cfg.OpenRouterAPIKey},
+				Provider: &openrouter.Client{Budget: oddsRepo, HTTP: &http.Client{Transport: httpClient.Transport, Timeout: 45 * time.Second}, Key: cfg.OpenRouterAPIKey},
 				Lock:     clusterLock, Clock: clock, Log: log,
 			}
 			runBackground("ai-predictions", time.Minute, ai.Dispatch)

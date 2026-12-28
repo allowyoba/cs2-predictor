@@ -48,11 +48,10 @@ run unattended for months.
 - **CS2 team crests and flags.** The root operator selects the crest source for the whole deployment
   in System tools. Each group chooses its flag source under `Chat settings → Language and appearance`.
   Missing HLTV data falls back to the match provider.
-- **Team-data enrichment** (Valve Regional Standings, optionally HLTV ranking / GRID / Liquipedia) is context only
+- **Team-data enrichment** (Valve Regional Standings, optionally HLTV ranking) is context only
   — PandaScore alone is the source of truth for events, matches, and results. Providers are swappable with a
   circuit breaker: a failing one is skipped with exponentially growing cooldown.
-- The record beside each team covers the current tournament. If GRID has no
-  cached result, the poll description uses up to ten completed series per team
+- The record beside each team covers the current tournament. The poll description uses up to ten completed series per team
   and ten meetings between the two teams from the local history of that game.
   The figures show wins and losses, with draws listed separately. A dash
   preserves the position of a team with no history.
@@ -704,7 +703,7 @@ Only `cmd/` and `internal/` (explicitly named in `COPY`) make it into the image 
   Telegram numeric IDs) as a GitHub environment variable; unset means silent. The same list doubles as the root
   operator list for `/team_matches` (the ranking team-identity review queue) — those IDs can run
   `/team_match_admin` to delegate reviewer access, and are the only ones allowed to run `/provider_status` (DM-only
-  health screen for every configured data source: PandaScore, VRS, HLTV, GRID, Liquipedia).
+  health screen for every configured data source: PandaScore, VRS, HLTV, OpenDota).
 
 A successful ranking refresh also closes pending identity reviews when the feed's name already has
 one unambiguous mapping to a PandaScore team. It records that team as the resolution without changing

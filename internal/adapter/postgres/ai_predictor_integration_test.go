@@ -111,6 +111,11 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 	if err != nil || len(candidates) != 4 {
 		t.Fatalf("candidates: %v %v", candidates, err)
 	}
+	for _, candidate := range candidates {
+		if len(candidate.Modes) != 1 || candidate.Modes[0] != mode {
+			t.Fatalf("missing poll scoring mode %v", candidate.Modes)
+		}
+	}
 	var observed, selected int
 	if err := pool.QueryRow(ctx, "SELECT count(*),count(first_selected_at) FROM ai_prediction_opportunity").Scan(&observed, &selected); err != nil || observed != 4 || selected != 4 {
 		t.Fatalf("eligible=%d selected=%d error=%v", observed, selected, err)
@@ -126,6 +131,25 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 		t.Fatal(err)
 	}
 
+	for _, code := range []string{"invalid_answer", "save_error", "provider_rejected"} {
+		rollback := errors.New("retry fixture")
+		err := pg.RunInTx(ctx, pool, func(tx context.Context) error {
+			id := matches[3].ID
+			if ok, err := ai.BeginAttempt(tx, id, now); err != nil || !ok {
+				return fmt.Errorf("initial %s: %v", code, err)
+			}
+			if err := ai.FinishAttempt(tx, id, "FAILED", code, now); err != nil {
+				return err
+			}
+			if ok, err := ai.BeginAttempt(tx, id, now.Add(time.Minute)); err != nil || ok != (code != "provider_rejected") {
+				return fmt.Errorf("retry %s: %v %v", code, ok, err)
+			}
+			return rollback
+		})
+		if !errors.Is(err, rollback) {
+			t.Fatal(err)
+		}
+	}
 	for attempt := range 4 {
 		ok, err := ai.BeginAttempt(ctx, matches[3].ID, now.Add(time.Duration(attempt)*3*time.Minute))
 		if err != nil || ok != (attempt == 0) {
@@ -220,6 +244,13 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 		input.AttemptedAt = retryAt
 		if err := ai.Save(txCtx, input, answer, retryAt.Add(time.Second)); err != nil {
 			return fmt.Errorf("current attempt could not save after team reordering: %w", err)
+		}
+		poll.Status = prediction.PollClosed
+		if _, err := polls.SavePoll(txCtx, poll); err != nil {
+			return err
+		}
+		if forecast, err := stats.AIForecast(txCtx, poll.ID); err != nil || forecast == nil {
+			return fmt.Errorf("missing immediate enrollment: %v", err)
 		}
 		return rollbackAttemptFixture
 	})

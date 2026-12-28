@@ -19,15 +19,9 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// PollEnrichmentSources bundles the optional (nil-safe) enrichment caches
-// Send may read from when building a poll's insight lines. Every field
-// may be nil independently, e.g. a provider that isn't configured. Send
-// falls back to local results for missing form or head-to-head data.
-// No provider requests are made during publication.
+// PollEnrichmentSources holds optional rankings. Form and meetings use local results.
 type PollEnrichmentSources struct {
 	Rankings enrichment.RankingRepository
-	Form     enrichment.FormRepository
-	H2H      enrichment.HeadToHeadRepository
 }
 
 // PollGateway implements prediction.Gateway with an automatic fallback:
@@ -87,8 +81,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	var facts competition.MatchFacts
 	var haveFacts bool
 	var rankings, hltvRankings map[common.TeamID]enrichment.TeamRanking
-	var homeForm, awayForm *enrichment.RecentForm
-	var h2h *enrichment.HeadToHead
+
 	group, gctx := errgroup.WithContext(ctx)
 	// PostgreSQL transactions use one connection for all repository reads.
 	if g.SerialReads != nil && g.SerialReads(ctx) {
@@ -137,37 +130,6 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 				return nil
 			}
 			hltvRankings = r
-			return nil
-		})
-	}
-	if g.enrichment.Form != nil && match.FirstTeam != nil && match.SecondTeam != nil {
-		group.Go(func() error {
-			f, formErr := g.enrichment.Form.FindForm(gctx, match.FirstTeam.ID, enrichment.SourceGRID)
-			if formErr != nil {
-				g.log.Warn("team form lookup failed", "error", formErr)
-				return nil
-			}
-			homeForm = f
-			return nil
-		})
-		group.Go(func() error {
-			f, formErr := g.enrichment.Form.FindForm(gctx, match.SecondTeam.ID, enrichment.SourceGRID)
-			if formErr != nil {
-				g.log.Warn("team form lookup failed", "error", formErr)
-				return nil
-			}
-			awayForm = f
-			return nil
-		})
-	}
-	if g.enrichment.H2H != nil && match.FirstTeam != nil && match.SecondTeam != nil {
-		group.Go(func() error {
-			h, h2hErr := g.enrichment.H2H.FindHeadToHead(gctx, match.FirstTeam.ID, match.SecondTeam.ID, enrichment.SourceGRID)
-			if h2hErr != nil {
-				g.log.Warn("head-to-head lookup failed", "error", h2hErr)
-				return nil
-			}
-			h2h = h
 			return nil
 		})
 	}
@@ -252,7 +214,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		vrsUpdated = rankingUpdatedLabel(rankings, match.FirstTeam.ID, match.SecondTeam.ID, loc)
 		hltvUpdated = rankingUpdatedLabel(hltvRankings, match.FirstTeam.ID, match.SecondTeam.ID, loc)
 	}
-	formLine, h2hLine := pollHistory(g.texts, locale, facts, homeForm, awayForm, h2h)
+	formLine, h2hLine := pollHistory(g.texts, locale, facts)
 	description := composePollDescription(g.texts, locale, eventName, stage, match.Format.Label(), "", timeWhen,
 		vrsLine, vrsUpdated, hltvLine, hltvUpdated, formLine, h2hLine)
 
@@ -279,7 +241,9 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	case competition.PointsExact:
 		description = g.texts.Get("poll.points_exact", locale) + "\n" + description
 	}
-	if showOddsDisclosure(poll, prefs) {
+	if poll.OddsMode == prediction.OddsInstant && poll.Odds == nil {
+		description = g.texts.Get("odds.instant_missing", locale) + "\n" + description
+	} else if showOddsDisclosure(poll, prefs) {
 		description += "\n" + g.texts.Get("odds.disclosure."+string(poll.OddsMode), locale)
 	}
 	if poll.Odds != nil {
@@ -583,31 +547,21 @@ func formatRankingSide(texts *Texts, locale common.LocaleCode, rank, points, pre
 	return value
 }
 
-func pollHistory(texts *Texts, locale common.LocaleCode, facts competition.MatchFacts, first, second *enrichment.RecentForm, h2h *enrichment.HeadToHead) (string, string) {
+func pollHistory(texts *Texts, locale common.LocaleCode, facts competition.MatchFacts) (string, string) {
 	record := func(b competition.TeamBalance) string {
 		if b.Draws == 0 {
 			return formatTeamRecord(b)
 		}
 		return texts.Get("poll.record_draws", locale, b.Wins, b.Losses, b.Draws)
 	}
-	form := func(cached *enrichment.RecentForm, local competition.TeamBalance) string {
-		if cached != nil && cached.Wins+cached.Losses > 0 {
-			return record(competition.TeamBalance{Wins: cached.Wins, Losses: cached.Losses})
-		}
-		return record(local)
-	}
-	a, b := form(first, facts.FirstForm), form(second, facts.SecondForm)
+	a, b := record(facts.FirstForm), record(facts.SecondForm)
 	// Preserve the side when only one team has results.
 	if a == "" && b != "" {
 		a = "—"
 	} else if b == "" && a != "" {
 		b = "—"
 	}
-	meetings := facts.HeadToHead
-	if h2h != nil && h2h.Sample > 0 {
-		meetings = competition.TeamBalance{Wins: h2h.TeamAWins, Losses: h2h.TeamBWins}
-	}
-	return joinNonEmpty(a, b), record(meetings)
+	return joinNonEmpty(a, b), record(facts.HeadToHead)
 }
 
 // clearTopic clears whichever topic override matched what was

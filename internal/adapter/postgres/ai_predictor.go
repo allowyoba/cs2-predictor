@@ -22,7 +22,7 @@ func NewAIPredictionRepository(pool *pgxpool.Pool) *AIPredictionRepository {
 }
 
 // A second attempt consumes the same shared provider budget as the first.
-const aiRetryEligible = `a.attempts < 2 AND (a.status IN ('STALE','INTERRUPTED') OR (a.status='FAILED' AND a.error_code IN ('timeout','provider_error','incomplete_response')))`
+const aiRetryEligible = `a.attempts < 2 AND (a.status IN ('STALE','INTERRUPTED') OR (a.status='FAILED' AND a.error_code IN ('timeout','provider_error','incomplete_response','invalid_answer','save_error')))`
 
 const aiOptedIn = `EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='ai_participant' AND n.enabled)`
 
@@ -45,11 +45,12 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
 		return nil, err
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `WITH eligible AS (
- SELECT DISTINCT m.id,m.scheduled_at `+aiCandidateFrom+`
+ SELECT m.id,m.scheduled_at,array_agg(DISTINCT p.points_mode::text ORDER BY p.points_mode::text) modes `+aiCandidateFrom+`
  LEFT JOIN ai_prediction_attempt a ON a.match_id=m.id
  WHERE `+aiCandidateEligible+` AND (a.match_id IS NULL OR (`+aiRetryEligible+` AND a.finished_at <= $1::timestamptz-interval '1 minute'))
+ GROUP BY m.id,m.scheduled_at
  ), selected AS (
- SELECT id,scheduled_at FROM eligible ORDER BY scheduled_at,id LIMIT 8
+ SELECT id,scheduled_at,modes FROM eligible ORDER BY scheduled_at,id LIMIT 8
  ), observed AS (
  INSERT INTO ai_prediction_opportunity AS opportunity(match_id,first_eligible_at,first_selected_at)
  SELECT e.id,$1,CASE WHEN s.id IS NOT NULL THEN $1 END
@@ -57,7 +58,7 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
  ON CONFLICT(match_id) DO UPDATE SET first_selected_at=EXCLUDED.first_selected_at
  WHERE opportunity.first_selected_at IS NULL AND EXCLUDED.first_selected_at IS NOT NULL
  )
- SELECT id FROM selected ORDER BY scheduled_at,id`, now)
+ SELECT id,modes FROM selected ORDER BY scheduled_at,id`, now)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +66,7 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
 	var out []aipredictor.Candidate
 	for rows.Next() {
 		var c aipredictor.Candidate
-		if err := rows.Scan(&c.MatchID.Value); err != nil {
+		if err := rows.Scan(&c.MatchID.Value, &c.Modes); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -103,7 +104,7 @@ func (r *AIPredictionRepository) beginAttempt(ctx context.Context, id common.Mat
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		reserved, err := NewOddsRepository(r.pool).ReserveRequest(ctx, "openrouter-ai", now, 900, 60)
+		reserved, err := NewOddsRepository(r.pool).ReserveRequest(ctx, "openrouter-ai", now, 900, 50)
 		if err != nil {
 			return err
 		}
@@ -169,6 +170,12 @@ func (r *AIPredictionRepository) save(ctx context.Context, in aipredictor.Input,
 			return aipredictor.ErrStale
 		}
 	}
+	// Register before slower peers in the same batch can run past this poll's deadline.
+	if !in.AttemptedAt.IsZero() {
+		if err := r.enroll(ctx, now, in.Match.ID.Value); err != nil {
+			return err
+		}
+	}
 	return r.FinishAttempt(ctx, in.Match.ID, "SAVED", "", now)
 }
 func (r *AIPredictionRepository) FinishAttempt(ctx context.Context, id common.MatchID, status, code string, at time.Time) error {
@@ -185,12 +192,15 @@ func (r *AIPredictionRepository) finishAttempt(ctx context.Context, id common.Ma
 	return err
 }
 func (r *AIPredictionRepository) Enroll(ctx context.Context, now time.Time) error {
+	return r.enroll(ctx, now, nil)
+}
+func (r *AIPredictionRepository) enroll(ctx context.Context, now time.Time, matchID any) error {
 	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_poll_entry(poll_id,match_id,enrolled_at)
  SELECT p.id,m.id,$1 FROM match_poll p JOIN esport_match m ON m.id=p.match_id JOIN ai_prediction f ON f.match_id=m.id
  JOIN telegram_chat c ON c.id=p.chat_id
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
  JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- WHERE c.active AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL AND m.status='NOT_STARTED'
+ WHERE ($2::uuid IS NULL OR m.id=$2) AND c.active AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL AND m.status='NOT_STARTED'
  AND p.closes_at>$1 AND m.scheduled_at>$1 AND (m.actual_started_at IS NULL OR m.actual_started_at>$1)
  AND f.predicted_at<p.closes_at AND p.first_team_id IS NOT NULL AND p.second_team_id IS NOT NULL
  AND `+aiTeamOrder+`<>0
@@ -198,7 +208,7 @@ func (r *AIPredictionRepository) Enroll(ctx context.Context, now time.Time) erro
  AND `+aiOptedIn+` AND EXISTS(SELECT 1 FROM poll_option o WHERE o.poll_id=p.id AND
  ((`+aiPublishedOrder+`=1 AND o.first_score=f.first_score AND o.second_score=f.second_score)
  OR (`+aiPublishedOrder+`=-1 AND o.first_score=f.second_score AND o.second_score=f.first_score)))
- ON CONFLICT(poll_id) DO NOTHING`, now)
+ ON CONFLICT(poll_id) DO NOTHING`, now, matchID)
 	return err
 }
 func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Match, now time.Time) (json.RawMessage, error) {

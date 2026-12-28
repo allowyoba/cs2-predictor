@@ -15,8 +15,7 @@ import (
 // providerStatusView answers "is anything actually broken right now?" for
 // every external resource this bot depends on: the competition provider
 // gateway (PandaScore, behind CompetitionProviderGateway's own circuit
-// breaker) and every enabled enrichment source (Valve VRS, HLTV, GRID,
-// Liquipedia — each backed by provider_sync_state, the same table
+// breaker) and every enabled enrichment source (Valve VRS, HLTV — each backed by provider_sync_state, the same table
 // /healthz/ready already reads). Root-operator-only (the same
 // DEPLOY_NOTIFY_CHAT_IDS set /team_match_admin uses) since this is a
 // bot-operations concern, not something any group admin needs.
@@ -204,10 +203,7 @@ func providerName(source enrichment.Source) string {
 		return "Valve VRS"
 	case enrichment.SourceHLTV:
 		return "HLTV"
-	case enrichment.SourceGRID:
-		return "GRID"
-	case enrichment.SourceLiquipedia:
-		return "Liquipedia"
+
 	default:
 		return string(source)
 	}

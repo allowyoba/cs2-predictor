@@ -181,3 +181,25 @@ func (r *OddsRepository) DeferProvider(ctx context.Context, provider string, unt
 	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO provider_retry_state(provider,retry_after) VALUES($1,$2) ON CONFLICT(provider) DO UPDATE SET retry_after=GREATEST(provider_retry_state.retry_after,excluded.retry_after)`, provider, until)
 	return err
 }
+
+func (r *OddsRepository) FreezeInstant(ctx context.Context, p prediction.Poll) error {
+	q := p.Odds
+	if !InTransaction(ctx) || r.preview || !q.IsInternal() || q.Bookmaker != r.Bookmaker || q.FixtureID != p.MatchID.Value.String() || q.TrainedBefore == nil || q.ObservedAt.IsZero() || q.TrainedBefore.After(q.ObservedAt) || !q.ObservedAt.Before(p.ClosesAt) || !q.Matches(competition.SeriesFormat{Kind: q.FormatKind, Size: q.FormatSize}) {
+		return errors.New("invalid instant odds")
+	}
+	tag, err := executor(ctx, r.pool).Exec(ctx, `UPDATE poll_odds_policy op SET state='READY'
+ FROM match_poll p JOIN esport_match m ON m.id=p.match_id
+ WHERE op.poll_id=p.id AND p.id=$1 AND op.mode='INSTANT' AND op.state='FALLBACK'
+ AND p.status='OPEN' AND p.telegram_message_id IS NULL AND p.telegram_poll_id IS NULL
+ AND p.closes_at=m.scheduled_at AND p.closes_at>clock_timestamp() AND m.status='NOT_STARTED'
+ AND m.series_kind=$2 AND m.series_size=$3 AND m.id=$4
+ AND EXISTS (SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=1 AND t.team_id=p.first_team_id)
+ AND EXISTS (SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=2 AND t.team_id=p.second_team_id)`, p.ID.Value, q.FormatKind, q.FormatSize, p.MatchID.Value)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("instant odds no longer eligible")
+	}
+	return NewPredictionRepository(r.pool).savePollOdds(ctx, p)
+}

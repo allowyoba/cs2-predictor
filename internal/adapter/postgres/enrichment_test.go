@@ -265,15 +265,15 @@ func TestEnrichmentRepository_SaveAndFindFormRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	missing, err := repo.FindForm(ctx, spirit.ID, enrichment.SourceGRID)
+	missing, err := repo.FindForm(ctx, spirit.ID, enrichment.Source("TEST_FORM"))
 	if err != nil || missing != nil {
 		t.Fatalf("FindForm before any save = %v, %v, want nil, nil", missing, err)
 	}
 
-	if err := repo.SaveForm(ctx, spirit.ID, enrichment.RecentForm{Wins: 4, Losses: 1, Sample: 5, Source: enrichment.SourceGRID}); err != nil {
+	if err := repo.SaveForm(ctx, spirit.ID, enrichment.RecentForm{Wins: 4, Losses: 1, Sample: 5, Source: enrichment.Source("TEST_FORM")}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := repo.FindForm(ctx, spirit.ID, enrichment.SourceGRID)
+	got, err := repo.FindForm(ctx, spirit.ID, enrichment.Source("TEST_FORM"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,10 +282,10 @@ func TestEnrichmentRepository_SaveAndFindFormRoundTrips(t *testing.T) {
 	}
 
 	// Saving again must upsert, not duplicate.
-	if err := repo.SaveForm(ctx, spirit.ID, enrichment.RecentForm{Wins: 3, Losses: 2, Sample: 5, Source: enrichment.SourceGRID}); err != nil {
+	if err := repo.SaveForm(ctx, spirit.ID, enrichment.RecentForm{Wins: 3, Losses: 2, Sample: 5, Source: enrichment.Source("TEST_FORM")}); err != nil {
 		t.Fatal(err)
 	}
-	got2, err := repo.FindForm(ctx, spirit.ID, enrichment.SourceGRID)
+	got2, err := repo.FindForm(ctx, spirit.ID, enrichment.Source("TEST_FORM"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,11 +311,11 @@ func TestEnrichmentRepository_HeadToHeadIsOrderIndependent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := repo.SaveHeadToHead(ctx, a.ID, b.ID, enrichment.HeadToHead{TeamAWins: 3, TeamBWins: 1, Sample: 4, Source: enrichment.SourceGRID}); err != nil {
+	if err := repo.SaveHeadToHead(ctx, a.ID, b.ID, enrichment.HeadToHead{TeamAWins: 3, TeamBWins: 1, Sample: 4, Source: enrichment.Source("TEST_FORM")}); err != nil {
 		t.Fatal(err)
 	}
 
-	gotAB, err := repo.FindHeadToHead(ctx, a.ID, b.ID, enrichment.SourceGRID)
+	gotAB, err := repo.FindHeadToHead(ctx, a.ID, b.ID, enrichment.Source("TEST_FORM"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestEnrichmentRepository_HeadToHeadIsOrderIndependent(t *testing.T) {
 
 	// The reverse lookup order must report the record from the caller's own
 	// perspective, not the stored (canonicalized) order.
-	gotBA, err := repo.FindHeadToHead(ctx, b.ID, a.ID, enrichment.SourceGRID)
+	gotBA, err := repo.FindHeadToHead(ctx, b.ID, a.ID, enrichment.Source("TEST_FORM"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,10 +335,10 @@ func TestEnrichmentRepository_HeadToHeadIsOrderIndependent(t *testing.T) {
 
 	// Saving from the reverse order must update the same row, not create a
 	// second one — read back through either order and see the new values.
-	if err := repo.SaveHeadToHead(ctx, b.ID, a.ID, enrichment.HeadToHead{TeamAWins: 2, TeamBWins: 5, Sample: 7, Source: enrichment.SourceGRID}); err != nil {
+	if err := repo.SaveHeadToHead(ctx, b.ID, a.ID, enrichment.HeadToHead{TeamAWins: 2, TeamBWins: 5, Sample: 7, Source: enrichment.Source("TEST_FORM")}); err != nil {
 		t.Fatal(err)
 	}
-	gotAB2, err := repo.FindHeadToHead(ctx, a.ID, b.ID, enrichment.SourceGRID)
+	gotAB2, err := repo.FindHeadToHead(ctx, a.ID, b.ID, enrichment.Source("TEST_FORM"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,16 +357,16 @@ func TestEnrichmentRepository_SaveAndFindTournamentMetadataRoundTrips(t *testing
 		t.Fatal(err)
 	}
 
-	missing, err := repo.FindTournamentMetadata(ctx, event.ID, enrichment.SourceLiquipedia)
+	missing, err := repo.FindTournamentMetadata(ctx, event.ID, enrichment.Source("TEST_META"))
 	if err != nil || missing != nil {
 		t.Fatalf("FindTournamentMetadata before any save = %v, %v, want nil, nil", missing, err)
 	}
 
 	meta := enrichment.TournamentMetadata{FullName: "CCT Europe Series #8 2026", Series: "CCT Europe Series", Region: "Europe", Stage: "Group Stage"}
-	if err := repo.SaveTournamentMetadata(ctx, event.ID, meta, enrichment.SourceLiquipedia); err != nil {
+	if err := repo.SaveTournamentMetadata(ctx, event.ID, meta, enrichment.Source("TEST_META")); err != nil {
 		t.Fatal(err)
 	}
-	got, err := repo.FindTournamentMetadata(ctx, event.ID, enrichment.SourceLiquipedia)
+	got, err := repo.FindTournamentMetadata(ctx, event.ID, enrichment.Source("TEST_META"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,10 +376,10 @@ func TestEnrichmentRepository_SaveAndFindTournamentMetadataRoundTrips(t *testing
 
 	// Saving again must upsert, not duplicate.
 	meta2 := enrichment.TournamentMetadata{FullName: "CCT Europe Series #8 2026", Series: "CCT Europe Series", Region: "Europe", Stage: "Playoffs"}
-	if err := repo.SaveTournamentMetadata(ctx, event.ID, meta2, enrichment.SourceLiquipedia); err != nil {
+	if err := repo.SaveTournamentMetadata(ctx, event.ID, meta2, enrichment.Source("TEST_META")); err != nil {
 		t.Fatal(err)
 	}
-	got2, err := repo.FindTournamentMetadata(ctx, event.ID, enrichment.SourceLiquipedia)
+	got2, err := repo.FindTournamentMetadata(ctx, event.ID, enrichment.Source("TEST_META"))
 	if err != nil {
 		t.Fatal(err)
 	}

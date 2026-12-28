@@ -164,6 +164,9 @@ func (s *Service) send(ctx context.Context, stored Poll, retry *competition.Matc
 		if !allowed {
 			return errors.New("match is no longer open for voting")
 		}
+		if err := s.prepareInstant(ctx, &poll); err != nil {
+			return err
+		}
 		poll.BotManagedDeadline = true
 		sent, err := s.gateway.Send(ctx, poll)
 		if err != nil {
@@ -666,4 +669,19 @@ func (s *Service) ObserveClosed(ctx context.Context, telegramPollID string) erro
 		_, err := s.repo.SavePoll(ctx, poll)
 		return err
 	})
+}
+
+func (s *Service) prepareInstant(ctx context.Context, poll *Poll) error {
+	if poll.OddsMode == OddsInstant {
+		if planner, ok := s.Odds.(interface {
+			PrepareInstant(context.Context, Poll) (*OddsSnapshot, error)
+		}); ok {
+			var err error
+			poll.Odds, err = planner.PrepareInstant(ctx, *poll)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

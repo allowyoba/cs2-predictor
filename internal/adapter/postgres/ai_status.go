@@ -24,7 +24,7 @@ func (r *ScoringRepository) AIStates(ctx context.Context, user common.UserID, id
  WHEN m.scheduled_at IS NULL OR NOT EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id HAVING count(*)=2) THEN 'INSUFFICIENT'
  WHEN m.scheduled_at>now()+interval '15 minutes' THEN 'WAITING'
  WHEN m.status<>'NOT_STARTED' OR p.status<>'OPEN' OR p.closes_at<=now() OR m.scheduled_at<=now()+interval '1 minute' THEN 'UNAVAILABLE'
- WHEN EXISTS(SELECT 1 FROM provider_request_budget WHERE provider='openrouter-ai' AND day=(now() AT TIME ZONE 'UTC')::date AND attempts>=60) OR (SELECT COALESCE(sum(attempts),0) FROM provider_request_budget WHERE provider='openrouter-ai' AND day>=date_trunc('month',now() AT TIME ZONE 'UTC')::date AND day<(date_trunc('month',now() AT TIME ZONE 'UTC')+interval '1 month')::date)>=900 THEN 'QUOTA'
+ WHEN EXISTS(SELECT 1 FROM provider_request_budget WHERE provider='openrouter-ai' AND day=(now() AT TIME ZONE 'UTC')::date AND attempts>=50) OR (SELECT COALESCE(sum(attempts),0) FROM provider_request_budget WHERE provider='openrouter-ai' AND day>=date_trunc('month',now() AT TIME ZONE 'UTC')::date AND day<(date_trunc('month',now() AT TIME ZONE 'UTC')+interval '1 month')::date)>=900 THEN 'QUOTA'
  ELSE 'PENDING' END
  FROM match_poll p JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1
  JOIN esport_match m ON m.id=p.match_id

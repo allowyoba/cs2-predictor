@@ -93,7 +93,7 @@ func (m *Metrics) InstrumentTransport(next http.RoundTripper) http.RoundTripper 
 
 var providerDomains = map[string]string{
 	"pandascore.co": "pandascore", "oddspapi.io": "oddspapi", "apify.com": "apify",
-	"opendota.com": "opendota", "telegram.org": "telegram", "hltv.org": "hltv", "liquipedia.net": "liquipedia",
+	"opendota.com": "opendota", "telegram.org": "telegram", "hltv.org": "hltv",
 }
 
 func providerHost(host string) string {

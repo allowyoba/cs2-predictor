@@ -11,6 +11,23 @@ per tournament; a publication policy is frozen separately for each new poll.
 | 2 — INFO (default) | Publish the normal poll immediately; announce the first complete quote once in a separate message. | Informational only: ordinary points, no odds stake. |
 | 3 — LATE | Publish immediately with the lock rule disclosed. Lock a shared quote one hour before start and announce it once. | The same fixed prices apply to every native poll prediction, including early votes. Without a quote from the lock window, use standard scoring. A poll created after the lock uses an available lock-window quote immediately or falls back to standard scoring. |
 | 4 — SEPARATE | Publish the standard poll immediately; open a separate contest when the full quote is ready. | Independent selections, changeable until start, with fixed prices. Native poll votes remain unchanged. |
+| INSTANT | Publish immediately using only a complete local model quote at send time. No external lookup or second poll. | The same vote earns ordinary points and a separate net result of K − 1 for the exact score or −1 for a miss. Without a full quote only ordinary points apply. |
+
+Selecting INSTANT in advanced settings does not change the points scale or ranking visibility.
+The **Presets** menu in Telegram and Mini App previews changes before applying them.
+
+| Preset | Points | Odds | Rankings |
+| --- | --- | --- | --- |
+| Points only | Keep current scale | Disabled | Standard |
+| Points and analysis | Keep current scale | INFO | Standard |
+| Dual rankings | SERIES | INSTANT | Both |
+| Separate contest | Keep current scale | SEPARATE | Both |
+
+Presets keep the market and preview opt-ins unchanged. Telegram and Mini App
+apply the same domain rules within a chat settings transaction.
+
+A failed send rolls back the quote. A successful retry freezes a fresh quote.
+Keep migration 0150 in place while any settings or polls use INSTANT.
 
 For INFO and SEPARATE, stop waiting one hour before start. Managers can enable **Odds unavailable at deadline** in poll notification settings.
 The notice is off by default. An already published poll is
@@ -43,13 +60,15 @@ disables external requests. `ODDSPAPI_BOOKMAKER` defaults to `unibet`.
 If a matching complete quote is unavailable the poll goes out on time.
 Enable **Send missing odds later** to allow one follow-up when a complete
 quote appears before voting closes. Disabling either switch stops the
-follow-up. The four modes above still control scoring and contest notices.
+follow-up. The modes above still control scoring and contest notices.
 
 The worker checks active subscriptions and games within the next 24 hours,
 batches up to three tournaments and shares results across interested groups.
-The local budget is seven HTTP requests per UTC day, including two reserved
-for the last hour, with a ceiling of 220 per calendar month. Actual plan
-limits can be lower. See the [provider's quota rules](https://oddspapi.io/en/docs/requests-and-quota).
+The local budget is seven data request reservations per UTC day, including two reserved
+for the last hour, with a ceiling of 220 per calendar month. On cache misses the worker reserves capacity before checking the free account.
+An unavailable account, ambiguous plan, automatic renewal or exhausted allowance
+blocks the data request. Failed checks consume local reservations. Account
+lookups are separate from metered data calls. See the [provider's quota rules](https://oddspapi.io/en/docs/requests-and-quota).
 The provider receives sport and tournament filters. Polls, chat data and
 player choices stay with the bot. Market prices are stored separately from
 the scoring cache and never replace an internal quote.

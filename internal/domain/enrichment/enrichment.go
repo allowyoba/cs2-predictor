@@ -1,6 +1,5 @@
 // Package enrichment holds optional match/team context sourced from
-// providers other than PandaScore: Valve Regional Standings, plus ports
-// reserved for GRID and Liquipedia. PandaScore stays the sole source of
+// providers other than PandaScore: Valve VRS, HLTV and OpenDota. PandaScore stays the sole source of
 // truth for events, tournaments, matches, schedule and results; nothing
 // here may gate or block match sync, poll creation, or any Telegram
 // interaction. Every consumer treats a missing or failed lookup as
@@ -22,9 +21,7 @@ import (
 type Source string
 
 const (
-	SourceValveVRS   Source = "VALVE_VRS"
-	SourceGRID       Source = "GRID"
-	SourceLiquipedia Source = "LIQUIPEDIA"
+	SourceValveVRS Source = "VALVE_VRS"
 	// SourceHLTV is HLTV.org's own weekly world ranking (distinct from
 	// SourceValveVRS, which is Valve's own official standings — HLTV
 	// happens to mirror both on its site, but they are separate rankings
@@ -171,8 +168,7 @@ func (m *MatchInsight) IsEmpty() bool {
 		m.Away.Ranking == nil && m.Away.Form == nil && m.H2H == nil)
 }
 
-// TournamentMetadata is what a TournamentMetadataProvider (Liquipedia, a
-// later phase) can add to an event's own PandaScore-sourced name.
+// TournamentMetadata is what a TournamentMetadataProvider can add to an event's own PandaScore-sourced name.
 type TournamentMetadata struct {
 	FullName string
 	Series   string
