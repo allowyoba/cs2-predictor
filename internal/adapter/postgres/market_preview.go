@@ -24,8 +24,8 @@ const marketAudience = publicationAudience + `
  LEFT JOIN notification_preference l ON l.scope='chat' AND l.subject_id=a.chat_id AND l.kind='market_late'
  LEFT JOIN event_topic et ON et.chat_id=a.chat_id AND et.event_id=m.event_id
  LEFT JOIN match_poll p ON p.match_id=m.id AND p.chat_id=a.chat_id
- WHERE p.id IS NULL OR (p.status='OPEN' AND p.first_team_id=m.team_a AND p.second_team_id=m.team_b
- AND p.closes_at=m.scheduled_at AND p.topic_id IS NOT DISTINCT FROM COALESCE(et.topic_id,c.default_topic_id))
+ WHERE ` + withinPollScope + ` AND (p.id IS NULL OR (p.status='OPEN' AND p.first_team_id=m.team_a AND p.second_team_id=m.team_b
+ AND p.closes_at=m.scheduled_at AND p.topic_id IS NOT DISTINCT FROM COALESCE(et.topic_id,c.default_topic_id)))
 )`
 
 func (r *OddsRepository) marketWork(ctx context.Context, now time.Time) ([]prediction.OddsWork, error) {

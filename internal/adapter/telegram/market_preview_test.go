@@ -18,6 +18,7 @@ type testPreviews struct {
 	q      *prediction.OddsSnapshot
 	notice *int64
 	calls  int
+	game   competition.GameCode
 }
 
 func (s *testPreviews) FreezePreview(context.Context, prediction.Poll, competition.Match, bool) (*prediction.OddsSnapshot, error) {
@@ -34,7 +35,8 @@ func (s *testPreviews) MarkMarketPreview(_ context.Context, _ common.PollID, id 
 	s.notice = &id
 	return nil
 }
-func (s *testPreviews) EstimateForPoll(context.Context, common.PollID, competition.Match) (*oddsmodel.Snapshot, error) {
+func (s *testPreviews) EstimateForPoll(_ context.Context, _ common.PollID, _ competition.Match, game competition.GameCode) (*oddsmodel.Snapshot, error) {
+	s.game = game
 	return &oddsmodel.Snapshot{Probabilities: map[string]float64{"1:0": 0.8, "0:1": 0.2}}, nil
 }
 
@@ -76,6 +78,9 @@ func TestMarketPreviewSwitchesAndLateNotice(t *testing.T) {
 	toggle(common.ChatModelOdds, true)
 	if s := text(); !strings.Contains(s, "1:0 1.25") || !strings.Contains(s, "1:0 1.35") {
 		t.Fatal("both sources")
+	}
+	if line := gateway.internalOddsLine(t.Context(), poll, competition.Match{Format: format}, competition.GameDota2, common.LocaleEN); store.game != competition.GameDota2 || !strings.Contains(line, "1.25") {
+		t.Fatal("missing Dota preview")
 	}
 	store.q.ObservedAt = poll.ClosesAt
 	if strings.Contains(text(), "1.35") {

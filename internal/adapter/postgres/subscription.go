@@ -29,7 +29,7 @@ func (r *SubscriptionRepository) Subscribe(ctx context.Context, s subscription.E
 	}
 	_, err := executor(ctx, r.pool).Exec(ctx,
 		`INSERT INTO event_subscription(chat_id, event_id, subscribed_at, active,origin) VALUES ($1, $2, $3, true,COALESCE(NULLIF($4,''),'MANUAL'))
-		 ON CONFLICT (chat_id, event_id) DO UPDATE SET subscribed_at = excluded.subscribed_at, active = true,origin=excluded.origin`,
+		 ON CONFLICT (chat_id, event_id) DO UPDATE SET subscribed_at = excluded.subscribed_at, active = true,origin=excluded.origin,poll_match_ids=NULL,poll_until=NULL`,
 		s.ChatID.Value, s.EventID.Value, s.SubscribedAt, s.Origin)
 	s.Active = true
 	return s, err

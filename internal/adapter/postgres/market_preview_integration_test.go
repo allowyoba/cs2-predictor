@@ -62,6 +62,14 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 		t.Fatal(err)
 	}
 	work(1, 1)
+	if _, err := pool.Exec(ctx, "UPDATE event_subscription SET poll_match_ids=ARRAY[gen_random_uuid()],poll_until=$1 WHERE chat_id=$2", start, id.Value); err != nil {
+		t.Fatal(err)
+	}
+	work(0, 0)
+	if _, err := pool.Exec(ctx, "UPDATE event_subscription SET poll_match_ids=ARRAY[$1::uuid] WHERE chat_id=$2", m.ID.Value, id.Value); err != nil {
+		t.Fatal(err)
+	}
+	work(1, 1)
 	targets, err := previews.ShadowTargets(ctx, now, "ODDSLINK")
 	if err != nil || len(targets) != 1 || !targets[0].Observed.IsZero() {
 		t.Fatal("provider isolation", err)

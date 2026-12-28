@@ -4335,7 +4335,7 @@
     const oddsControls = [oddsPolicySetting(chat, patch)];
     for (const kind of ['model_odds', 'market_odds', 'market_late']) {
       const entry = previewOptions.get(kind);
-      if (!entry || (kind === 'model_odds' && !hasCS2(chat)) || (kind === 'market_late' && !previewOptions.get('market_odds')?.on)) continue;
+      if (!entry || (kind === 'model_odds' && !(chat.games || []).some((g) => g.enabled && ['CS2', 'DOTA2'].includes(g.game))) || (kind === 'market_late' && !previewOptions.get('market_odds')?.on)) continue;
       oddsControls.push(switchRow(entry, (on) => patch({ notify: { kind, on } }), t('ui.' + kind)));
     }
     oddsControls.push(el('p', 'field-hint', t('ui.odds_preview_help')));

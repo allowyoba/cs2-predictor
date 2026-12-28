@@ -108,23 +108,24 @@ func publicationSubscribers(ctx context.Context, repo subscription.Repository, e
 
 // A cached fan-out list is only a candidate list. Recheck before creating each new poll.
 func (p *MatchPublication) destinationCurrent(ctx context.Context, m competition.Match, id common.ChatID) (bool, error) {
-	reads, _ := ctx.Value(publicationReadsKey{}).(*publicationReads)
-	if reads == nil {
-		return true, nil
-	}
-	key := publicationPair{id, m.EventID}
-	topic, cached := reads.topics[key]
-	if !cached {
-		return true, nil
-	}
 	guard, ok := p.Eve.Catalog.(interface {
 		AutomaticPublicationCurrent(context.Context, competition.Match, common.ChatID, *int64) (bool, error)
 	})
 	if !ok {
 		return true, nil
 	}
+	settings, err := publicationChat(ctx, p.Eve.ChatSettings, id)
+	if err != nil || settings == nil {
+		return false, err
+	}
+	topic, err := publicationTopic(ctx, p.Eve.ChatSettings, *settings, m.EventID)
+	if err != nil {
+		return false, err
+	}
 	valid, err := guard.AutomaticPublicationCurrent(ctx, m, id, topic)
-	if !valid || err != nil {
+	reads, _ := ctx.Value(publicationReadsKey{}).(*publicationReads)
+	if reads != nil && (!valid || err != nil) {
+		key := publicationPair{id, m.EventID}
 		delete(reads.topics, key)
 		delete(reads.settings, id)
 		delete(reads.subscribers, m.EventID)
