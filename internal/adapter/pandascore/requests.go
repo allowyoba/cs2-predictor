@@ -49,7 +49,7 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resource, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, common.SafeRequestError(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
@@ -69,7 +69,7 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, common.SafeRequestError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -80,26 +80,36 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 		return nil, nil, fmt.Errorf("%w: HTTP %d", ErrRequestBudget, resp.StatusCode)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return nil, nil, fmt.Errorf("pandascore returned HTTP %d for %s: %s", resp.StatusCode, req.URL.Path, common.TruncateForLog(body))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		return nil, nil, fmt.Errorf("pandascore returned HTTP %d", resp.StatusCode)
 	}
 	const maxResponse = 16 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, common.SafeRequestError(err)
 	}
 	if len(body) > maxResponse {
-		return nil, nil, fmt.Errorf("pandascore response exceeded %d bytes for %s", maxResponse, req.URL.Path)
+		return nil, nil, fmt.Errorf("pandascore response exceeded %d bytes", maxResponse)
 	}
 	return body, resp.Header, nil
 }
 
 func (p *Provider) observeQuota(ctx context.Context, tokenHash string, resp *http.Response) error {
-	if p.Budget == nil || (resp.StatusCode != http.StatusTooManyRequests && strings.TrimSpace(resp.Header.Get("X-Rate-Limit-Remaining")) != "0") {
+	if p.Budget == nil {
 		return nil
 	}
 	now := p.now()
-	until := now.Add(time.Hour)
+	var until time.Time
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests || strings.TrimSpace(resp.Header.Get("X-Rate-Limit-Remaining")) == "0":
+		until = now.Add(time.Hour)
+	case resp.StatusCode == http.StatusUnauthorized:
+		until = now.Add(time.Minute)
+	case resp.StatusCode == http.StatusServiceUnavailable:
+	// Only a valid Retry-After should pause all matches on a transient 503.
+	default:
+		return nil
+	}
 	retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After"))
 	if seconds, err := strconv.ParseUint(retryAfter, 10, 32); err == nil {
 		until = now.Add(time.Duration(seconds) * time.Second)
@@ -108,6 +118,9 @@ func (p *Provider) observeQuota(ctx context.Context, tokenHash string, resp *htt
 		if until.Before(now) {
 			until = now
 		}
+	}
+	if until.IsZero() {
+		return nil
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()

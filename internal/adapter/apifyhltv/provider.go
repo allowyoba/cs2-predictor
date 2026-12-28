@@ -529,7 +529,7 @@ func (p *Provider) call(ctx context.Context, method, path string, body []byte, o
 	}
 	req, err := http.NewRequestWithContext(ctx, method, p.config.BaseURL+path, reader)
 	if err != nil {
-		return err
+		return common.SafeRequestError(err)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -543,16 +543,16 @@ func (p *Provider) call(ctx context.Context, method, path string, body []byte, o
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("apify hltv ranking request failed: %w", err)
+		return fmt.Errorf("apify hltv ranking request failed: %w", common.SafeRequestError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &apiError{status: resp.StatusCode}
+	}
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &apiError{status: resp.StatusCode, body: common.TruncateForLog(respBody)}
+		return common.SafeRequestError(err)
 	}
 	if out == nil {
 		return nil
@@ -575,16 +575,13 @@ func decodeAPIResponse(body []byte, out any) error {
 	return json.Unmarshal(body, out)
 }
 
-// apiError carries the status code so a 404 from "last run" can be told
-// apart from a real failure. The token never appears in it — only the
-// status and the (truncated) response body.
+// A 404 from "last run" is distinct from a provider failure.
 type apiError struct {
 	status int
-	body   string
 }
 
 func (e *apiError) Error() string {
-	return fmt.Sprintf("apify hltv ranking actor returned HTTP %d: %s", e.status, e.body)
+	return fmt.Sprintf("apify hltv ranking actor returned HTTP %d", e.status)
 }
 
 func isNotFound(err error) bool {

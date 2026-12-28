@@ -104,3 +104,64 @@ func TestPandaScoreReportsQuotaAndRejectsOversizedResponses(t *testing.T) {
 		t.Fatalf("oversized response result: %v", err)
 	}
 }
+
+func TestProviderErrorPrivacyAndSharedRetry(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		status int
+		retry  string
+		pause  time.Duration
+	}{
+		{503, "45", 45 * time.Second},
+		{503, now.Add(time.Minute).Format(http.TimeFormat), time.Minute},
+		{503, "broken", 0},
+		{404, "60", 0},
+		{401, "", time.Minute},
+		{403, "", 0},
+		{429, "", time.Hour},
+	} {
+		t.Run(fmt.Sprintf("%d_%s", tc.status, tc.retry), func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				w.Header().Set("Retry-After", tc.retry)
+				w.WriteHeader(tc.status)
+				_, _ = fmt.Fprint(w, "private-response ", r.Header.Get("Authorization"))
+			}))
+			defer server.Close()
+			config := DefaultConfig()
+			config.BaseURL, config.Token = server.URL, "private-token"
+			p := NewProvider(config, server.Client())
+			b := &testRequestBudget{}
+			p.Budget, p.now = b, func() time.Time { return now }
+			_, _, err := p.get(t.Context(), server.URL+"/private-path?filter=private-query", false)
+			if err == nil || strings.Contains(err.Error(), "private") || !strings.Contains(err.Error(), fmt.Sprint(tc.status)) {
+				t.Fatal("missing status or exposed upstream details")
+			}
+			if tc.pause == 0 {
+				if !b.until.IsZero() {
+					t.Fatal("unrelated requests blocked")
+				}
+				return
+			}
+			if !b.until.Equal(now.Add(tc.pause)) {
+				t.Fatalf("cooldown until %v", b.until)
+			}
+			if _, err = p.MatchForDeadline(t.Context(), competition.GameCS2, "42"); !errors.Is(err, ErrRequestBudget) || calls != 1 {
+				t.Fatal("deadline request bypassed provider cooldown")
+			}
+		})
+	}
+}
+
+func TestPandaScoreTransportErrorHidesURL(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Token = "test-token"
+	p := NewProvider(cfg, http.DefaultClient)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, _, err := p.get(ctx, "https://example.invalid/private-path?private-query", false)
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "private") {
+		t.Fatal("transport error exposed request details or lost cancellation")
+	}
+}

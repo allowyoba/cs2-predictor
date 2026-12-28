@@ -172,3 +172,20 @@ func TestParseSnapshotDate_ParsesTheTrailingDate(t *testing.T) {
 		t.Fatal("expected an error for a filename with no embedded date")
 	}
 }
+
+func TestRankingErrorsHideResponseAndURL(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("private-body"))
+	}))
+	defer server.Close()
+	base := server.URL + "/private-path"
+	p := NewProvider(Config{APIBaseURL: base, RawBaseURL: base}, server.Client())
+	_, listErr := p.listDir(t.Context(), 2026)
+	_, tableErr := p.fetchTable(t.Context(), dated{year: 2026, name: "private-file"})
+	for _, err := range []error{listErr, tableErr} {
+		if err == nil || strings.Contains(err.Error(), "private") || !strings.Contains(err.Error(), "502") {
+			t.Fatal("missing HTTP status or exposed upstream data")
+		}
+	}
+}

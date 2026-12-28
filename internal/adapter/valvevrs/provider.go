@@ -188,24 +188,24 @@ func (p *Provider) listDir(ctx context.Context, year int) ([]contentEntry, error
 	url := fmt.Sprintf("%s/repos/%s/%s/contents/live/%d", p.config.APIBaseURL, repoOwner, repoName, year)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, common.SafeRequestError(err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, common.SafeRequestError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, nil // that year's directory doesn't exist (yet, or no longer listed) — not an error
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("valve vrs github api returned HTTP %d", resp.StatusCode)
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("valve vrs github api returned HTTP %d for %s: %s", resp.StatusCode, url, common.TruncateForLog(body))
+		return nil, common.SafeRequestError(err)
 	}
 	var entries []contentEntry
 	if err := json.Unmarshal(body, &entries); err != nil {
@@ -218,19 +218,19 @@ func (p *Provider) fetchTable(ctx context.Context, file dated) ([]row, error) {
 	url := fmt.Sprintf("%s/%s/%s/main/live/%d/%s", p.config.RawBaseURL, repoOwner, repoName, file.year, file.name)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, common.SafeRequestError(err)
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, common.SafeRequestError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("valve vrs raw content returned HTTP %d", resp.StatusCode)
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("valve vrs raw content returned HTTP %d for %s: %s", resp.StatusCode, url, common.TruncateForLog(body))
+		return nil, common.SafeRequestError(err)
 	}
 	return parseTable(string(body))
 }

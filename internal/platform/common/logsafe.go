@@ -1,15 +1,14 @@
 package common
 
-import "strings"
+// Keep cancellation and timeout detection without logging the request URL.
+type requestError struct{ cause error }
 
-// TruncateForLog keeps a raw response body preview short and safe to embed
-// in an error message or log line: bounded length, and any invalid UTF-8
-// (an unexpectedly binary or corrupted response) replaced rather than
-// passed through raw.
-func TruncateForLog(body []byte) string {
-	const max = 300
-	if len(body) > max {
-		body = body[:max]
+func (requestError) Error() string   { return "provider request failed" }
+func (e requestError) Unwrap() error { return e.cause }
+
+func SafeRequestError(err error) error {
+	if err == nil {
+		return nil
 	}
-	return strings.ToValidUTF8(string(body), "�")
+	return requestError{err}
 }
