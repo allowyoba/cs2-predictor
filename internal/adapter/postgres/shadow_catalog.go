@@ -10,12 +10,19 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (r *OddsRepository) ShadowTargets(ctx context.Context, now time.Time) ([]shadow.Target, error) {
+func (r *OddsRepository) ShadowTargets(ctx context.Context, now time.Time, source string) ([]shadow.Target, error) {
 	rows, err := r.pool.Query(ctx, marketAudience+`
- SELECT DISTINCT i.id,i.team_a,i.team_b,a.name,b.name,lower(g.code::text),i.series_kind::text,i.series_size,i.scheduled_at
- FROM interested i JOIN team a ON a.id=i.team_a JOIN team b ON b.id=i.team_b
+ SELECT i.id,i.team_a,i.team_b,a.name,b.name,lower(g.code::text),i.series_kind::text,i.series_size,i.scheduled_at,last.observed_at,last.winner_lines
+ FROM (SELECT DISTINCT id,team_a,team_b,game_id,series_kind,series_size,scheduled_at FROM interested) i
+ LEFT JOIN LATERAL (
+ SELECT observed_at,winner_lines FROM shadow_catalog_observation o
+ WHERE $2::text='ODDSLINK' AND o.provider=$2 AND o.match_id=i.id
+ AND o.scheduled_at=i.scheduled_at AND o.series_kind=i.series_kind::text AND o.series_size=i.series_size
+ AND o.team_a=i.team_a AND o.team_b=i.team_b AND o.observed_at<=$1
+ ORDER BY o.observed_at DESC LIMIT 1
+ ) last ON true JOIN team a ON a.id=i.team_a JOIN team b ON b.id=i.team_b
  JOIN game g ON g.id=i.game_id WHERE i.scheduled_at>$1::timestamptz+interval '1 minute'
- ORDER BY i.scheduled_at,i.id`, now)
+ ORDER BY i.scheduled_at,i.id`, now, source)
 	if err != nil {
 		return nil, err
 	}
@@ -23,8 +30,12 @@ func (r *OddsRepository) ShadowTargets(ctx context.Context, now time.Time) ([]sh
 	var out []shadow.Target
 	for rows.Next() {
 		var t shadow.Target
-		if err := rows.Scan(&t.ID.Value, &t.A.Value, &t.B.Value, &t.Home, &t.Away, &t.Game, &t.Kind, &t.Size, &t.Start); err != nil {
+		var observed *time.Time
+		if err := rows.Scan(&t.ID.Value, &t.A.Value, &t.B.Value, &t.Home, &t.Away, &t.Game, &t.Kind, &t.Size, &t.Start, &observed, &t.Lines); err != nil {
 			return nil, err
+		}
+		if observed != nil {
+			t.Observed = *observed
 		}
 		out = append(out, t)
 	}

@@ -12,6 +12,7 @@ import (
 )
 
 type Target struct {
+	Observed               time.Time
 	Lines                  []oddsmodel.WinnerLine
 	ID                     common.MatchID
 	A, B                   common.TeamID
@@ -22,7 +23,7 @@ type Target struct {
 
 type Store interface {
 	SaveLinkAllowance(context.Context, quota.Allowance) error
-	ShadowTargets(context.Context, time.Time) ([]Target, error)
+	ShadowTargets(context.Context, time.Time, string) ([]Target, error)
 	ShadowAccount(context.Context, string) (quota.Allowance, error)
 	RecordShadowCatalog(context.Context, string, Target, time.Time, string) error
 }
@@ -43,23 +44,31 @@ func (o Observer) Dispatch(ctx context.Context) {
 	}
 }
 
+func (o Observer) Interval() time.Duration {
+	if o.Catalog.Source == "ODDSLINK" {
+		return 5 * time.Minute
+	}
+	return 15 * time.Minute
+}
+
 func (o Observer) sample(ctx context.Context) error {
-	targets, err := o.Store.ShadowTargets(ctx, time.Now().UTC())
+	return o.sampleAt(ctx, time.Now().UTC())
+}
+
+func (o Observer) sampleAt(ctx context.Context, now time.Time) error {
+	targets, err := o.Store.ShadowTargets(ctx, now, o.Catalog.Source)
 	if err != nil || len(targets) == 0 {
 		return err
+	}
+	groups, games := samplingGroups(targets, now, o.Catalog.Source)
+	if len(games) == 0 {
+		return nil
 	}
 	account, err := o.allowance(ctx)
 	if err != nil || account.Remaining <= 0 {
 		return err
 	}
-	groups := map[string][]Target{}
-	for _, t := range targets {
-		groups[t.Game] = append(groups[t.Game], t)
-	}
-	for _, game := range []string{"cs2", "dota2"} {
-		if len(groups[game]) == 0 {
-			continue
-		}
+	for _, game := range games {
 		if err := o.sampleGroup(ctx, game, groups[game], account); err != nil {
 			return err
 		}
@@ -116,4 +125,31 @@ func (t Target) matches(row Fixture, a, b string) bool {
 	}
 	h, v := enrichment.NormalizeTeamName(row.Home), enrichment.NormalizeTeamName(row.Away)
 	return a == h && b == v || a == v && b == h
+}
+
+// Fetch the earliest deadline first and share its response with other fixtures.
+func samplingGroups(targets []Target, now time.Time, source string) (map[string][]Target, []string) {
+	groups := map[string][]Target{}
+	due := map[string]time.Time{}
+	var games []string
+	for _, t := range targets {
+		if t.Game != "cs2" && t.Game != "dota2" {
+			continue
+		}
+		if source != "ODDSLINK" || t.linkDue(now) {
+			at, ok := due[t.Game]
+			if !ok {
+				games = append(games, t.Game)
+			}
+			if !ok || t.Start.Before(at) {
+				due[t.Game] = t.Start
+			}
+		}
+		t.Lines = nil
+		groups[t.Game] = append(groups[t.Game], t)
+	}
+	if len(games) == 2 && due[games[1]].Before(due[games[0]]) {
+		games[0], games[1] = games[1], games[0]
+	}
+	return groups, games
 }

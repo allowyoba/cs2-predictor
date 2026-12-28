@@ -513,7 +513,7 @@ func run() error {
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
 		for source, key := range cfg.Enrichment.ShadowKeys {
 			sampler := shadow.Observer{Store: market, Lock: clusterLock, Log: log, Catalog: shadow.Catalog{Source: source, Key: key, Client: shadow.Client{Budget: market, Transport: httpClient.Transport}}}
-			runBackgroundAfter("shadow-"+source, 15*time.Minute, 90*time.Second, sampler.Dispatch)
+			runBackgroundAfter("shadow-"+source, sampler.Interval(), 90*time.Second, sampler.Dispatch)
 		}
 		if cfg.Enrichment.OddsPAPIKey != "" {
 			client := newHTTPClient(cfg.HTTP, false)

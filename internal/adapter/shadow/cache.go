@@ -43,7 +43,7 @@ func (c Catalog) snapshot(ctx context.Context, game string, account quota.Allowa
 	}
 	key := "shadow:v1:" + c.Source
 	if c.Source == "ODDSLINK" {
-		key += ":" + game
+		key = "shadow:v2:ODDSLINK:" + game
 	}
 	token := []byte("lease:" + uuid.NewString())
 	wait := 100 * time.Millisecond
@@ -84,7 +84,7 @@ func (c Catalog) refresh(ctx context.Context, store catalogStore, key string, to
 		}
 	}
 	if c.Source == "ODDSLINK" {
-		ttl = 3 * time.Hour
+		ttl = 4 * time.Minute
 	}
 	if err != nil {
 		// Suppress a retry wave after an unavailable or malformed response.
