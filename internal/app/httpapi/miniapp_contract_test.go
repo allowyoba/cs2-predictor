@@ -212,7 +212,7 @@ func TestMiniappContract_ThePageOnlyReadsFieldsTheAPIEmits(t *testing.T) {
 		emitted[key] = true
 	}
 	for key := range jsonKeys(t, chatsDTO{Chats: []chatStandingDTO{{
-		Chat: "c", Predictions: 1, Accuracy: 1, Points: 1, Tournaments: 1, Gold: 1, Silver: 1, Bronze: 1,
+		Chat: "c", Odds: scoring.VirtualReturn(640, 1), Predictions: 1, Accuracy: 1, Points: 1, Tournaments: 1, Gold: 1, Silver: 1, Bronze: 1,
 	}}}) {
 		emitted[key] = true
 	}

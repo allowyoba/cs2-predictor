@@ -439,7 +439,7 @@ try {
       if (failMedalRequest) { failMedalRequest = false; return route.fulfill({ status: 503 }); }
       if (url.searchParams.get('game') === 'DOTA2') return route.fulfill({ json: { chats: [], medals: [] } });
       return route.fulfill({ json: {
-        chats: [{ id: -556, chat: 'Other Chat', predictions: 2, points: 3, accuracy: 50, gold: 1, silver: 0, bronze: 0 }],
+        chats: [{ id: -556, chat: 'Other Chat', predictions: 2, points: 3, accuracy: 50, gold: 1, silver: 0, bronze: 0, odds: { balance: 0.64, roi: 32, stakes: 2 } }],
         medals: [{ chat: 'Other Chat', event: 'Medal fixture', game: 'CS2', place: 1, awarded_at: '2026-03-10T00:00:00Z' }],
       } });
     }
@@ -907,6 +907,7 @@ try {
     assert.equal(await page.locator('[data-award-panel]:visible').count(), 1);
     assert.equal(await page.locator('[data-award="' + section + '"]').getAttribute('aria-pressed'), 'true');
   };
+  await page.locator('.chat-row .odds-return').filter({ hasText: 'Balance +0.64 · ROI +32.0% · settled 2' }).waitFor();
   await page.locator('#medalList').getByText('Medal fixture').waitFor();
   await showAward('goals');
   await achievements.getByText('Selected award', { exact: false }).waitFor();

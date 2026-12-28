@@ -213,14 +213,29 @@ type AnnualInsightsRepository interface {
 	AnnualSpecials(ctx context.Context, chatID common.ChatID, year int) (AnnualSpecials, error)
 }
 
+type OddsReturn struct {
+	Balance float64 `json:"balance"`
+	ROI     float64 `json:"roi"`
+	Stakes  int     `json:"stakes"`
+}
+
+func VirtualReturn(profit, stakes int) *OddsReturn {
+	if stakes <= 0 {
+		return nil
+	}
+	balance := float64(profit) / 1000
+	return &OddsReturn{Balance: balance, ROI: balance * 100 / float64(stakes), Stakes: stakes}
+}
+
 type UserChatStanding struct {
-	ChatID             common.ChatID
-	ChatTitle          string
-	Points             int
-	CorrectPredictions int
-	Predictions        int
-	Tournaments        int
-	ActiveGames        []competition.GameCode
+	OddsProfit, OddsStakes int
+	ChatID                 common.ChatID
+	ChatTitle              string
+	Points                 int
+	CorrectPredictions     int
+	Predictions            int
+	Tournaments            int
+	ActiveGames            []competition.GameCode
 }
 
 func (s UserChatStanding) AccuracyPercent() int {

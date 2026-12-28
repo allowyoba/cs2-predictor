@@ -115,6 +115,9 @@ esac
             "APIFY_RANKING_CHECK_INTERVAL": "",
             "APIFY_MAX_TEAMS": "",
             "ODDSPAPI_KEY": "",
+            "PROPLINE_KEY": "",
+            "MOVIODDS_KEY": "",
+            "ODDSLINK_KEY": "",
             "ODDSPAPI_BOOKMAKER": "",
             "OPENDOTA_ENABLED": "",
             "PANDASCORE_MAP_SCORES_ENABLED": "",
@@ -200,7 +203,7 @@ esac
             self.assertEqual(release["rollback_image"], self.previous_image)
 
     def test_env_file_is_created_from_scratch_on_a_first_install(self):
-        for key in ("OPENROUTER_API_KEY", "ODDSPAPI_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED"):
+        for key in ("OPENROUTER_API_KEY", "ODDSPAPI_KEY", "PROPLINE_KEY", "MOVIODDS_KEY", "ODDSLINK_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED"):
             self.env.pop(key, None)
         (self.app / ".env").unlink()
         result = self.run_deploy()

@@ -62,15 +62,16 @@ type activeDTO struct {
 
 // chatStandingDTO is one chat's record and medal count.
 type chatStandingDTO struct {
-	ID          int64  `json:"id"`
-	Chat        string `json:"chat"`
-	Predictions int    `json:"predictions"`
-	Accuracy    int    `json:"accuracy"`
-	Points      int    `json:"points"`
-	Tournaments int    `json:"tournaments"`
-	Gold        int    `json:"gold"`
-	Silver      int    `json:"silver"`
-	Bronze      int    `json:"bronze"`
+	Odds        *scoring.OddsReturn `json:"odds,omitempty"`
+	ID          int64               `json:"id"`
+	Chat        string              `json:"chat"`
+	Predictions int                 `json:"predictions"`
+	Accuracy    int                 `json:"accuracy"`
+	Points      int                 `json:"points"`
+	Tournaments int                 `json:"tournaments"`
+	Gold        int                 `json:"gold"`
+	Silver      int                 `json:"silver"`
+	Bronze      int                 `json:"bronze"`
 }
 
 // medalDTO is one medal, said out loud: which place, in which tournament,
@@ -232,7 +233,7 @@ func chatsHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 				medal = *count
 			}
 			body.Chats = append(body.Chats, chatStandingDTO{
-				ID: standing.ChatID.Value, Chat: standing.ChatTitle, Predictions: standing.Predictions,
+				Odds: scoring.VirtualReturn(standing.OddsProfit, standing.OddsStakes), ID: standing.ChatID.Value, Chat: standing.ChatTitle, Predictions: standing.Predictions,
 				Accuracy: standing.AccuracyPercent(), Points: standing.Points,
 				Tournaments: standing.Tournaments,
 				Gold:        medal.Gold, Silver: medal.Silver, Bronze: medal.Bronze,

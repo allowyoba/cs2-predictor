@@ -1,0 +1,53 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"cs2predictor/internal/adapter/shadow"
+	"cs2predictor/internal/platform/quota"
+	"github.com/jackc/pgx/v5"
+)
+
+func (r *OddsRepository) ShadowTargets(ctx context.Context, now time.Time) ([]shadow.Target, error) {
+	rows, err := r.pool.Query(ctx, marketAudience+`
+ SELECT DISTINCT i.id,i.team_a,i.team_b,a.name,b.name,lower(g.code::text),i.series_kind::text,i.series_size,i.scheduled_at
+ FROM interested i JOIN team a ON a.id=i.team_a JOIN team b ON b.id=i.team_b
+ JOIN game g ON g.id=i.game_id WHERE i.scheduled_at>$1::timestamptz+interval '1 minute'
+ ORDER BY i.scheduled_at,i.id`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []shadow.Target
+	for rows.Next() {
+		var t shadow.Target
+		if err := rows.Scan(&t.ID.Value, &t.A.Value, &t.B.Value, &t.Home, &t.Away, &t.Game, &t.Kind, &t.Size, &t.Start); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (r *OddsRepository) ShadowAccount(ctx context.Context, provider string) (quota.Allowance, error) {
+	var a quota.Allowance
+	err := r.pool.QueryRow(ctx, `SELECT observed_at,reset_at,remaining,bytes_remaining FROM shadow_account
+ WHERE provider=$1 AND reset_at>now() AND observed_at BETWEEN now()-interval '24 hours' AND now()`, provider).Scan(&a.ObservedAt, &a.ResetAt, &a.Remaining, &a.BytesRemaining)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return quota.Allowance{}, nil
+	}
+	return a, err
+}
+
+func (r *OddsRepository) RecordShadowCatalog(ctx context.Context, provider string, t shadow.Target, observed time.Time, outcome string) error {
+	_, err := r.pool.Exec(ctx, `INSERT INTO shadow_catalog_observation(provider,match_id,team_a,team_b,scheduled_at,series_kind,series_size,observed_at,outcome)
+ SELECT $1,m.id,$3,$4,m.scheduled_at,m.series_kind::text,m.series_size,$8,$9
+ FROM esport_match m JOIN match_team a ON a.match_id=m.id AND a.position=1
+ JOIN match_team b ON b.match_id=m.id AND b.position=2
+ WHERE m.id=$2 AND a.team_id=$3 AND b.team_id=$4 AND m.scheduled_at=$5 AND m.series_kind::text=$6
+ AND m.series_size=$7 AND m.status='NOT_STARTED' AND m.scheduled_at>clock_timestamp() AND m.scheduled_at>$8
+ ON CONFLICT DO NOTHING`, provider, t.ID.Value, t.A.Value, t.B.Value, t.Start, t.Kind, t.Size, observed, outcome)
+	return err
+}

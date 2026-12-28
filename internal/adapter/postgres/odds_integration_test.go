@@ -145,6 +145,22 @@ func checkOddsMode(t *testing.T, pointsMode competition.PointsMode) {
 	if len(standings) != 2 || standings[0].Points != 640 || standings[1].Points != -1000 {
 		t.Fatalf("net standings: %+v", standings)
 	}
+	for i, want := range []float64{64, -100, 0} {
+		personal, err := pg.NewScoringRepository(pool).UserChatStatsForPeriod(ctx, common.UserID{Value: int64(i + 1)}, scoring.ForEvent(event.ID))
+		if err != nil || len(personal) != 1 {
+			t.Fatalf("personal odds %v rows %d", err, len(personal))
+		}
+		result := scoring.VirtualReturn(personal[0].OddsProfit, personal[0].OddsStakes)
+		if i == 2 {
+			if result != nil {
+				t.Fatal("ordinary prediction counted")
+			}
+			continue
+		}
+		if result == nil || result.Stakes != 1 || result.ROI != want || result.Balance != want/100 {
+			t.Fatalf("return %+v", result)
+		}
+	}
 	m.Score = &competition.MatchScore{First: 2, Second: 1}
 	if _, err := svc.Settle(ctx, event, m, *loaded); err != nil {
 		t.Fatal(err)

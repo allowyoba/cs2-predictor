@@ -254,3 +254,11 @@ func TestMiniAppMemberCanChooseIndependentPredictionWithoutNativeVote(t *testing
 		t.Fatalf("Mini App leaked screens into Telegram: %v", *calls)
 	}
 }
+
+func TestOddsDetailsShowVirtualReturn(t *testing.T) {
+	rows := []scoring.UserStanding{{DisplayName: "A<B", Rank: 1, Points: 3200, Predictions: 1, ExactPredictions: 1}, {DisplayName: "unpriced"}}
+	got := oddsDetails(rows, common.LocaleRU)
+	if got != "1. A&lt;B · 1/1\n<b>+3,20</b> · ROI +320,0%" {
+		t.Fatal(got)
+	}
+}

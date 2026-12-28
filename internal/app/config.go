@@ -106,6 +106,7 @@ type Config struct {
 // events/matches/schedule/results).
 type EnrichmentConfig struct {
 	OddsPAPIKey     string
+	ShadowKeys      map[string]string
 	OddsBookmaker   string
 	OpenDotaEnabled bool
 
@@ -519,6 +520,12 @@ func LoadConfig() (Config, error) {
 	}
 
 	cfg.OpenRouterAPIKey = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
+	cfg.Enrichment.ShadowKeys = make(map[string]string)
+	for _, source := range []string{"PROPLINE", "MOVIODDS", "ODDSLINK"} {
+		if key := strings.TrimSpace(os.Getenv(source + "_KEY")); key != "" {
+			cfg.Enrichment.ShadowKeys[source] = key
+		}
+	}
 	cfg.Enrichment.OddsPAPIKey = strings.TrimSpace(os.Getenv("ODDSPAPI_KEY"))
 	cfg.Enrichment.OddsBookmaker = envString("ODDSPAPI_BOOKMAKER", "unibet")
 	cfg.Enrichment.OpenDotaEnabled = envBool("OPENDOTA_ENABLED", false)

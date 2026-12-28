@@ -33,8 +33,17 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 	if _, err := subs.Subscribe(ctx, subscription.EventSubscription{ChatID: id, EventID: m.EventID, SubscribedAt: now, Active: true}); err != nil {
 		t.Fatal(err)
 	}
-	work := func(n int) {
+	work := func(n, expectedTargets int) {
 		t.Helper()
+		targets, err := previews.ShadowTargets(ctx, now)
+		if err != nil || len(targets) != expectedTargets || expectedTargets == 1 && (targets[0].ID != m.ID || targets[0].Game != "cs2") {
+			t.Fatalf("shadow targets %d want %d: %v", len(targets), expectedTargets, err)
+		}
+		if expectedTargets == 1 {
+			if err := previews.RecordShadowCatalog(ctx, "PROPLINE", targets[0], now, "candidate"); err != nil {
+				t.Fatal(err)
+			}
+		}
 		jobs, err := previews.OddsWork(ctx, now)
 		if err != nil || len(jobs) != n || n == 1 && jobs[0].MatchID != m.ID {
 			t.Fatalf("work %d want %d: %v", len(jobs), n, err)
@@ -46,15 +55,15 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	work(0)
+	work(0, 0)
 	toggle(common.ChatMarketOdds, true)
-	work(0)
+	work(0, 0)
 	if err := chats.SetEnabledGames(ctx, id, []competition.GameCode{competition.GameCS2}); err != nil {
 		t.Fatal(err)
 	}
-	work(1)
+	work(1, 1)
 	toggle(common.ChatMarketOdds, false)
-	work(0)
+	work(0, 0)
 	toggle(common.ChatMarketOdds, true)
 	toggle(common.ChatMarketLate, true)
 
@@ -74,12 +83,12 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 	if q, err := previews.FreezePreview(ctx, poll, m, true); err != nil || q != nil {
 		t.Fatalf("missing preview: %v", err)
 	}
-	work(1)
+	work(1, 1)
 	quote.Bookmaker = "book"
 	if err := previews.RecordOddsSearch(ctx, m, 2, quote, now); err != nil {
 		t.Fatal(err)
 	}
-	work(0)
+	work(0, 1)
 	if q, err := scoring.QuoteForMatch(ctx, m); err != nil || q == nil || !q.IsInternal() {
 		t.Fatal("preview replaced scoring cache")
 	}
