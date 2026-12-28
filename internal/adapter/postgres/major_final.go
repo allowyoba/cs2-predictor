@@ -64,7 +64,7 @@ func (r *ChatRepository) MajorFinalReady(ctx context.Context, chatID common.Chat
 
 func (r *ChatRepository) MajorFinalBlockers(ctx context.Context, chatID common.ChatID, eventID common.EventID) ([]scoring.MajorFinalBlocker, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT COALESCE(es.name, ''), m.external_id, p.telegram_message_id, p.topic_id, `+majorStageUnmapped+majorFinalBlockerFrom+`
+		SELECT COALESCE(es.name, ''), m.external_id, CASE WHEN NOT p.telegram_message_missing THEN p.telegram_message_id END, p.topic_id, `+majorStageUnmapped+majorFinalBlockerFrom+`
 		ORDER BY m.scheduled_at NULLS LAST, m.id LIMIT 15`, chatID.Value, eventID.Value)
 	if err != nil {
 		return nil, err

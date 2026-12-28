@@ -64,8 +64,8 @@ func (r *ScoringRepository) activePredictions(ctx context.Context, userID common
 		SELECT p.id,c.id, c.title, COALESCE(c.stream_language, ''), c.locale,
 		       g.code, e.name,
 		       m.scheduled_at, p.closes_at,
-		       CASE WHEN p.status='CLOSED' OR p.closes_at=m.scheduled_at THEN p.telegram_message_id END,
-		       CASE WHEN p.status='CLOSED' OR p.closes_at=m.scheduled_at THEN p.topic_id END, m.status, p.status='CLOSED',
+		       CASE WHEN NOT p.telegram_message_missing AND (p.status='CLOSED' OR p.closes_at=m.scheduled_at) THEN p.telegram_message_id END,
+		       CASE WHEN NOT p.telegram_message_missing AND (p.status='CLOSED' OR p.closes_at=m.scheduled_at) THEN p.topic_id END, m.status, p.status='CLOSED',
 		       (p.status='OPEN' AND p.closes_at=m.scheduled_at AND p.closes_at>now()
 		        AND e.status IN ('UPCOMING','RUNNING') AND m.status IN ('NOT_STARTED','POSTPONED')
 		        AND (m.actual_started_at IS NULL OR m.actual_started_at > now())) IS TRUE,

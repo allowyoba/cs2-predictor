@@ -317,6 +317,32 @@ func TestPollLinksUsePublishedOrderAndRejectStaleSchedules(t *testing.T) {
 	if err != nil || len(active) != 1 || active[0].VotingOpen || !active[0].PollClosed {
 		t.Error("confirmed poll closure missing from active predictions")
 	}
+	polls := pg.NewPredictionRepository(pool)
+	stored, err := polls.FindPoll(ctx, poll)
+	if err != nil || stored == nil {
+		t.Fatal("poll unavailable")
+	}
+	stored.TelegramMessageMissing = true
+	if _, err := polls.SavePoll(ctx, *stored); err != nil {
+		t.Fatal(err)
+	}
+	stored.TelegramMessageMissing = false
+	if _, err := polls.SavePoll(ctx, *stored); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = polls.FindPoll(ctx, poll)
+	if err != nil || stored == nil || !stored.TelegramMessageMissing || stored.TelegramMessageID == nil {
+		t.Fatal("lost unavailable message marker or identity")
+	}
+	links, err = polls.PublishedPollLinksForChat(ctx, []common.MatchID{stored.MatchID}, id)
+	if err != nil || len(links) != 0 {
+		t.Fatal("missing message linked")
+	}
+	active, err = repo.ActivePredictions(ctx, common.UserID{Value: 102}, 5)
+	if err != nil || len(active) != 1 || active[0].PollMessageID != nil || !active[0].PollClosed {
+		t.Fatal("missing message link or vote state incorrect")
+	}
+
 }
 
 type betweenPredictionReads struct {

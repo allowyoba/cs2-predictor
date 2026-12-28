@@ -48,7 +48,7 @@ func (r *PredictionRepository) scanPoll(ctx context.Context, row pgx.Row) (*pred
 	var observedAt, trainedBefore *time.Time
 	var chatVal int64
 	var firstTeamVal, secondTeamVal *uuid.UUID
-	if err := row.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize, &observedAt, &trainedBefore, &p.OddsMode, &p.PointsMode, &p.BotManagedDeadline); err != nil {
+	if err := row.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize, &observedAt, &trainedBefore, &p.OddsMode, &p.PointsMode, &p.BotManagedDeadline, &p.TelegramMessageMissing); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
@@ -78,7 +78,7 @@ func (r *PredictionRepository) scanPoll(ctx context.Context, row pgx.Row) (*pred
 	return &p, optRows.Err()
 }
 
-const pollSelect = `SELECT p.id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, coalesce(stream_url, ''), os.fixture_id, os.bookmaker, os.format_kind, os.format_size, os.observed_at, os.trained_before, COALESCE(op.mode,''), p.points_mode, p.bot_managed_deadline FROM match_poll p LEFT JOIN poll_odds_snapshot os ON os.poll_id=p.id LEFT JOIN poll_odds_policy op ON op.poll_id=p.id`
+const pollSelect = `SELECT p.id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, coalesce(stream_url, ''), os.fixture_id, os.bookmaker, os.format_kind, os.format_size, os.observed_at, os.trained_before, COALESCE(op.mode,''), p.points_mode, p.bot_managed_deadline,p.telegram_message_missing FROM match_poll p LEFT JOIN poll_odds_snapshot os ON os.poll_id=p.id LEFT JOIN poll_odds_policy op ON op.poll_id=p.id`
 
 // applyPollTeamAnchor sets Poll's team anchor from two nullable scanned
 // columns — nil (an older poll, saved before this anchor existed) leaves
@@ -116,7 +116,7 @@ func (r *PredictionRepository) PublishedPollLinksForChat(ctx context.Context, ma
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT match_id,status,closes_at,telegram_message_id,topic_id,first_team_id,second_team_id
 		FROM match_poll WHERE match_id=ANY($1) AND chat_id=$2
-		AND telegram_message_id IS NOT NULL AND status<>'CANCELLED'`, ids, chatID.Value)
+		AND telegram_message_id IS NOT NULL AND NOT telegram_message_missing AND status<>'CANCELLED'`, ids, chatID.Value)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +157,7 @@ func (r *PredictionRepository) queryPolls(ctx context.Context, query string, arg
 		var observedAt, trainedBefore *time.Time
 		var chatVal int64
 		var firstTeamVal, secondTeamVal *uuid.UUID
-		if err := rows.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize, &observedAt, &trainedBefore, &p.OddsMode, &p.PointsMode, &p.BotManagedDeadline); err != nil {
+		if err := rows.Scan(&p.ID.Value, &chatVal, &p.MatchID.Value, &p.TopicID, &p.TelegramPollID, &p.TelegramMessageID, &p.Status, &p.ClosesAt, &firstTeamVal, &secondTeamVal, &p.StreamURL, &fixture, &bookmaker, &formatKind, &formatSize, &observedAt, &trainedBefore, &p.OddsMode, &p.PointsMode, &p.BotManagedDeadline, &p.TelegramMessageMissing); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -379,19 +379,20 @@ func (r *PredictionRepository) savePoll(ctx context.Context, p *prediction.Poll)
 		secondTeamVal = &p.SecondTeamID.Value
 	}
 	err := ex.QueryRow(ctx,
-		`INSERT INTO match_poll(id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, stream_url, points_mode, bot_managed_deadline, created_at, updated_at, published_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, (SELECT points_mode FROM telegram_chat WHERE id=$2), $12, now(), now(), CASE WHEN $6::bigint IS NOT NULL THEN clock_timestamp() END)
+		`INSERT INTO match_poll(id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, stream_url, points_mode, bot_managed_deadline, created_at, updated_at, published_at, telegram_message_missing)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, (SELECT points_mode FROM telegram_chat WHERE id=$2), $12, now(), now(), CASE WHEN $6::bigint IS NOT NULL THEN clock_timestamp() END,$14)
 		 ON CONFLICT (id) DO UPDATE SET topic_id=excluded.topic_id, telegram_poll_id=excluded.telegram_poll_id,
-		   telegram_message_id=excluded.telegram_message_id, status=excluded.status, closes_at=excluded.closes_at,
+		   telegram_message_missing=excluded.telegram_message_missing OR (match_poll.telegram_message_missing AND match_poll.telegram_message_id IS NOT DISTINCT FROM excluded.telegram_message_id),
+     telegram_message_id=excluded.telegram_message_id, status=excluded.status, closes_at=excluded.closes_at,
      published_at=CASE WHEN match_poll.telegram_message_id IS NULL AND match_poll.telegram_poll_id IS NULL
           THEN COALESCE(match_poll.published_at,excluded.published_at) ELSE match_poll.published_at END,
 		   stream_url=COALESCE(excluded.stream_url,match_poll.stream_url), bot_managed_deadline=excluded.bot_managed_deadline,
 		   reminded_at=CASE WHEN $13::bigint > 0 AND excluded.status='OPEN' AND excluded.closes_at > match_poll.closes_at
 		       AND excluded.closes_at > match_poll.reminded_at + ($13 * interval '1 microsecond')
 		       THEN NULL ELSE match_poll.reminded_at END, updated_at=now()
-		 RETURNING points_mode`,
+		 RETURNING points_mode,telegram_message_missing`,
 		p.ID.Value, p.ChatID.Value, p.MatchID.Value, p.TopicID, p.TelegramPollID, p.TelegramMessageID, p.Status, p.ClosesAt,
-		firstTeamVal, secondTeamVal, nullIfEmpty(p.StreamURL), p.BotManagedDeadline, r.ReminderLead.Microseconds()*2).Scan(&p.PointsMode)
+		firstTeamVal, secondTeamVal, nullIfEmpty(p.StreamURL), p.BotManagedDeadline, r.ReminderLead.Microseconds()*2, p.TelegramMessageMissing).Scan(&p.PointsMode, &p.TelegramMessageMissing)
 	if err != nil {
 		return err
 	}
