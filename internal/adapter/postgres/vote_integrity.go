@@ -1,10 +1,44 @@
 package postgres
 
+import (
+	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/scoring"
+)
+
+type awardCheck struct {
+	Size, Exact, Side, Total  int
+	Kind                      competition.SeriesKind
+	Mode                      competition.PointsMode
+	Home, Away, First, Second *int
+	Points                    *int
+	Award                     *scoring.AwardKind
+}
+
+func (c awardCheck) inconsistent() bool {
+	if c.First == nil || c.Second == nil || c.Home == nil || c.Away == nil || c.Side == 0 {
+		return true
+	}
+	actual := competition.MatchScore{First: *c.Home, Second: *c.Away}
+	if c.Side < 0 {
+		actual.First, actual.Second = actual.Second, actual.First
+	}
+	format := competition.SeriesFormat{Kind: c.Kind, Size: c.Size}
+	predicted := competition.MatchScore{First: *c.First, Second: *c.Second}
+	points, kind, ok := scoring.CalculateWithMode(predicted, actual, format, c.Mode)
+	if c.Exact != c.Mode.ExactAward(format) {
+		return true
+	}
+	if !ok {
+		return c.Points != nil || c.Award != nil
+	}
+	return c.Points == nil || c.Award == nil || *c.Points != points || *c.Award != kind
+}
+
 // Use the settlement cutoff and the last revision, including withdrawals.
 // Both sides are read in one snapshot, outside active recounts.
 const voteIntegrity = `
 WITH settled AS (
- SELECT p.id, LEAST(p.closes_at,m.actual_started_at) AS cutoff, s.exact_points, m.first_score, m.second_score,
+ SELECT p.id, LEAST(p.closes_at,m.actual_started_at) AS cutoff, s.exact_points,p.points_mode,m.series_kind,m.series_size, m.first_score, m.second_score,
         CASE WHEN (p.first_team_id,p.second_team_id)=(t1.team_id,t2.team_id) THEN 1
              WHEN (p.first_team_id,p.second_team_id)=(t2.team_id,t1.team_id) THEN -1
              ELSE verified_result_team_order(t1.team_id,t2.team_id,p.first_team_id,p.second_team_id) END AS side
@@ -24,20 +58,19 @@ WITH settled AS (
  SELECT v.poll_id,v.user_id,v.option_index,v.voted_at
  FROM settled s JOIN prediction_vote v ON v.poll_id=s.id
 ), checked AS (
- SELECT s.exact_points, a.points, a.kind,
-        CASE s.side WHEN 1 THEN (o.first_score,o.second_score)=(s.first_score,s.second_score)
-                    WHEN -1 THEN (o.second_score,o.first_score)=(s.first_score,s.second_score) END AS exact
+ SELECT s.series_kind kind,s.series_size size,s.points_mode mode,s.exact_points exact,coalesce(s.side,0) side,
+        s.first_score home,s.second_score away,o.first_score AS "first",o.second_score AS "second",
+        a.points,a.kind award,count(*) total
  FROM stored v JOIN settled s ON s.id=v.poll_id
- JOIN poll_option o ON o.poll_id=v.poll_id AND o.option_index=v.option_index
  LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
+ LEFT JOIN poll_option o ON o.poll_id=v.poll_id AND o.option_index=v.option_index
  WHERE s.exact_points>0
+ GROUP BY 1,2,3,4,5,6,7,8,9,10,11
 )
 SELECT count(l.option_index) AS votes,
        count(*) FILTER (WHERE l.option_index IS NOT NULL AND v.user_id IS NULL) AS missing,
        count(*) FILTER (WHERE v.user_id IS NOT NULL AND
          (l.option_index,l.recorded_at) IS DISTINCT FROM (v.option_index,v.voted_at)) AS mismatched,
-       (SELECT count(*) FROM checked WHERE points>exact_points
-        OR (exact AND (kind IS DISTINCT FROM 'EXACT_SCORE' OR points IS DISTINCT FROM exact_points))
-        OR (NOT exact AND kind='EXACT_SCORE')) AS incorrect,
+       (SELECT coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb) FROM checked c) AS incorrect,
        (SELECT count(*) FROM early_telegram_vote WHERE received_at<now()-interval '5 minutes') AS buffered
 FROM latest l FULL JOIN stored v USING(poll_id,user_id)`

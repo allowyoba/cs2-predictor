@@ -168,7 +168,7 @@ Pending jobs, recounts and buffered updates defer the comparison.
 | `vote_expected_30d` | Active choices in the revision history at the cutoff |
 | `vote_missing_30d` | Expected choices absent from the votes used for scoring |
 | `vote_mismatch_30d` | Stored choices with a different option or timestamp, or no valid revision |
-| `award_inconsistent_30d` | Exact awards missing, assigned to a wrong score or outside the saved points rule |
+| `award_inconsistent_30d` | Missing or incorrect awards against the poll’s scoring mode, result and team order, including outcome and distance points |
 | `early_vote_overdue` | Telegram updates buffered for over five minutes, including unbound polls |
 
 Exact-score checks use the confirmed team order and skip unknown pairs. The database enforces a corresponding vote and at most one award per poll and player. A wrong prediction

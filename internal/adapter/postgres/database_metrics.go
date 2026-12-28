@@ -39,6 +39,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	var health common.DeliveryHealth
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	var checks []awardCheck
 	var urgent, published, late float64
 	var discoverySamples, discoveryP95, regularRequests, deadlineRequests float64
 	var regularToday, deadlineToday, regularYesterday, deadlineYesterday float64
@@ -151,7 +152,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge,
 		&settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore,
 		&health.Ready, &health.Held, &health.Retry, &health.Deferred, &health.Confirmed, &health.Uncertain,
-		&published, &late, &health.Votes, &health.MissingVotes, &health.MismatchedVotes, &health.AwardErrors, &health.StuckVotes,
+		&published, &late, &health.Votes, &health.MissingVotes, &health.MismatchedVotes, &checks, &health.StuckVotes,
 		&discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests,
 		&regularToday, &deadlineToday, &regularYesterday, &deadlineYesterday,
 		&delivered, &deliveryP95, &surveyOverdue, &summaryOverdue, &electionOverdue)
@@ -159,6 +160,11 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		s.health.Store(nil)
 		s.up.Set(0)
 		return
+	}
+	for _, check := range checks {
+		if check.inconsistent() {
+			health.AwardErrors += check.Total
+		}
 	}
 	health.At = now
 	health.Missing, health.Published, health.Late, health.Overdue = int(urgent), int(published), int(late), int(overdueClose)

@@ -228,7 +228,13 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		var delayedPoints int
 		err = pool.QueryRow(ctx, "SELECT points FROM score_award WHERE poll_id=$1 AND user_id=$2", poll.ID.Value, voter.Value).Scan(&delayedPoints)
 		if err != nil || delayedPoints != 1 {
-			t.Fatalf("late processing did not correct points: %d, %v", delayedPoints, err)
+			var option int
+			var dirty, queued, due bool
+			diag := pool.QueryRow(ctx, `SELECT v.option_index,s.needs_vote_recount,q.generation IS NOT NULL,COALESCE(q.retry_at<=now(),false)
+ FROM match_poll p JOIN prediction_vote v ON v.poll_id=p.id
+ JOIN match_settlement s ON s.poll_id=p.id LEFT JOIN pending_match_settlement q ON q.match_id=p.match_id
+ WHERE p.id=$1 AND v.user_id=$2`, poll.ID.Value, voter.Value).Scan(&option, &dirty, &queued, &due)
+			t.Fatalf("late processing did not correct points: %d, %v (option=%d dirty=%v queued=%v due=%v diagnostic=%v)", delayedPoints, err, option, dirty, queued, due, diag)
 		}
 		var payload []byte
 		err = pool.QueryRow(ctx, `SELECT payload FROM outbox_event WHERE aggregate_id=$1
