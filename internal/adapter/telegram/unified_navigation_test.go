@@ -42,7 +42,8 @@ func TestHomeShowsOneOpenMatchThenTheSavedPick(t *testing.T) {
 		}
 	}
 	view.Open = nil
-	pick := scoring.ActivePrediction{ChatID: id, FirstTeamName: "Saved", SecondTeamName: "Beta", PredictedScore: competition.MatchScore{First: 2, Second: 1}, VotingOpen: true, ClosesAt: now.Add(time.Hour), PollMessageID: &msg, PollTopicID: &topic}
+	start := now.Add(time.Hour)
+	pick := scoring.ActivePrediction{ChatID: id, ScheduledAt: &start, FirstTeamName: "Saved", SecondTeamName: "Beta", PredictedScore: competition.MatchScore{First: 2, Second: 1}, VotingOpen: true, ClosesAt: now.Add(time.Hour), PollMessageID: &msg, PollTopicID: &topic}
 	for _, tc := range []struct {
 		state    string
 		editable bool

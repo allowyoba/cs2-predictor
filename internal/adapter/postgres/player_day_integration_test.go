@@ -159,6 +159,11 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 	if len(d.Open) != 0 || len(d.Waiting) != 1 || d.Waiting[0].PointsMode != competition.PointsSeries || d.Waiting[0].Format.Size != 3 || len(d.Results) != 0 || d.Waiting[0].Consensus != nil {
 		t.Fatal("accepted vote should wait privately")
 	}
+	run("UPDATE esport_match SET actual_started_at=$1 WHERE id=(SELECT match_id FROM match_poll WHERE id=$2)", now.Add(-time.Minute), poll.Value)
+	if waiting := read(user).Waiting; len(waiting) != 1 || !waiting[0].Live || waiting[0].VotingOpen || waiting[0].PollClosed || waiting[0].Consensus != nil {
+		t.Fatal("actual start must close voting actions without revealing consensus")
+	}
+	run("UPDATE esport_match SET actual_started_at=NULL WHERE id=(SELECT match_id FROM match_poll WHERE id=$1)", poll.Value)
 	run("UPDATE esport_match SET scheduled_at=NULL WHERE id=(SELECT match_id FROM match_poll WHERE id=$1)", poll.Value)
 	if waiting := read(user).Waiting; len(waiting) != 1 || waiting[0].PollClosed || waiting[0].VotingOpen || waiting[0].PollMessageID != nil || waiting[0].ScheduledAt != nil || waiting[0].Consensus != nil {
 		t.Fatal("missing or stale pending prediction at unknown start")

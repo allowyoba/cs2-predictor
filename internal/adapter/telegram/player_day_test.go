@@ -137,3 +137,55 @@ func TestPrivateDayShowsConsensusOnlyAfterClosure(t *testing.T) {
 		}
 	}
 }
+
+func TestSavedPredictionScheduleAndEditSafety(t *testing.T) {
+	srv, _ := newRecordingServer(t)
+	defer srv.Close()
+	h, _ := newTestHandler(t, srv)
+	now := time.Date(2026, 12, 29, 2, 0, 0, 0, time.UTC)
+	h.Clock = common.FixedClock(now)
+	start := now.Add(time.Hour)
+	moved := start.Add(time.Hour)
+	id := common.ChatID{Value: -1000000001123}
+	msg := int64(61)
+	v := &playerView{group: chat.Settings{ChatID: id, Title: "A"}, zone: time.FixedZone("MSK", 3*3600)}
+	for _, locale := range []common.LocaleCode{common.LocaleEN, common.LocaleRU} {
+		for _, tc := range []struct {
+			state    string
+			at       *time.Time
+			label    string
+			editable bool
+		}{
+			{"voting", &start, "06:00", true},
+			{"moved", &moved, "07:00", false},
+			{"unknown", nil, "day.time_unknown", false},
+			{"started", &start, "upcoming.live", false},
+			{"closed", &start, "06:00", false},
+		} {
+			item := scoring.ActivePrediction{ChatID: id, FirstTeamName: "Team", SecondTeamName: "Other", ScheduledAt: tc.at, ClosesAt: start, PollMessageID: &msg, VotingOpen: true, Status: competition.MatchNotStarted}
+			switch tc.state {
+			case "started":
+				item.Live = true
+			case "closed":
+				item.PollClosed = true
+				item.VotingOpen = false
+			case "moved":
+				item.Status = competition.MatchPostponed
+			}
+			v.Waiting = []scoring.ActivePrediction{item}
+			for _, full := range []bool{false, true} {
+				text, _ := h.playerContent(v, locale, full)
+				label := tc.label
+				if strings.Contains(label, ".") {
+					label = h.Texts.Get(label, locale)
+				}
+				if !strings.Contains(text, label) || strings.Contains(text, "t.me/") != tc.editable || strings.Contains(text, h.Texts.Get("day.answered", locale)) != tc.editable {
+					t.Fatalf("incorrect %s state for %s, full=%v: %s", tc.state, locale, full, text)
+				}
+				if tc.state == "moved" && (strings.Contains(text, "06:00") || !strings.Contains(text, h.Texts.Get("dashboard.postponed", locale))) {
+					t.Fatal("obsolete schedule or missing reschedule notice")
+				}
+			}
+		}
+	}
+}
