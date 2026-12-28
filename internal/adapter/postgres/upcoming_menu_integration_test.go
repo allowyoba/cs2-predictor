@@ -161,8 +161,14 @@ func checkFollowedScheduleCard(t *testing.T, ctx context.Context, h *telegram.Up
 				t.Error("schedule edit changed destination")
 			}
 			rich, buttons := r.FormValue("rich_message"), r.FormValue("reply_markup")
-			if !strings.Contains(rich, "Aurora") || strings.Contains(rich, "Unrelated") || !strings.Contains(rich, "attach://card_media") || !strings.Contains(buttons, "/17/42") {
-				t.Error("followed schedule missing from card or keyboard")
+			if !strings.Contains(rich, "attach://card_media") || len(r.MultipartForm.File["card_media"]) != 1 || r.MultipartForm.File["card_media"][0].Size == 0 {
+				t.Error("missing schedule image")
+			}
+			if strings.Contains(rich, "Aurora") || strings.Contains(rich, "Delta") || strings.Contains(rich, "/17/42") || strings.Contains(rich+buttons, "Unrelated") {
+				t.Error("repeated vote or unrelated match in schedule")
+			}
+			if !strings.Contains(buttons, "Delta — Aurora") || strings.Count(buttons, "/17/42") != 1 {
+				t.Error("missing vote button, wrong team order or duplicate link")
 			}
 			_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":27}}`)
 		case strings.HasSuffix(r.URL.Path, "/answerCallbackQuery"):

@@ -571,7 +571,7 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 		back = "g:matches"
 	}
 	text := title + "\n\n" + body
-	rows = append(rows, h.upcomingVoteRows(upcoming, settings.Locale)...)
+
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, back)})
 	kb := InlineKeyboard{InlineKeyboard: rows}
 	ctx = withWidget(ctx, h.Widgets, settings.ChatID, upcomingWidgetView(upcoming, settings, title))
@@ -684,7 +684,8 @@ func (h *UpdateHandler) nearestUpcoming(settings chat.Settings, matches []compet
 
 func (h *UpdateHandler) upcomingBody(ctx context.Context, target replyTarget, s chat.Settings, matches []upcomingMatch, loc *time.Location) (string, [][]InlineButton, error) {
 	if len(matches) > 0 {
-		return h.renderUpcomingGroups(matches, s, h.Clock.Now().In(loc)), nil, nil
+		body, rows := h.renderUpcomingGroups(matches, s, h.Clock.Now().In(loc))
+		return body, rows, nil
 	}
 	if len(s.EnabledGames) > 0 {
 		followed, err := h.Catalog.HasChatSubscriptions(ctx, s.ChatID)
@@ -727,21 +728,34 @@ func (h *UpdateHandler) upcomingBody(ctx context.Context, target replyTarget, s 
 // fewer characters, but Telegram's message limit is still the ceiling.
 const upcomingMatchLimit = 10
 
-func (h *UpdateHandler) upcomingVoteRows(items []upcomingMatch, locale common.LocaleCode) [][]InlineButton {
-	var open []upcomingMatch
-	for _, item := range items {
-		if item.votingOpen && item.pollURL != "" {
-			open = append(open, item)
-		}
-	}
+func (h *UpdateHandler) upcomingVoteRows(open []upcomingMatch, s chat.Settings) (string, [][]InlineButton) {
 	slices.SortStableFunc(open, func(a, b upcomingMatch) int { return a.closesAt.Compare(b.closesAt) })
+	lines := []string{bold(h.Texts.Get("upcoming.voting", s.Locale)) + " · " + escapeHTML(chatZone(s).String())}
 	var rows [][]InlineButton
-	for _, item := range open[:min(3, len(open))] {
-		label := h.Texts.Get("upcoming.vote_until", locale, item.closesAt.Format("02.01 15:04"),
-			truncate(formatTeamCompact(item.match.FirstTeam), 12), truncate(formatTeamCompact(item.match.SecondTeam), 12))
-		rows = append(rows, []InlineButton{urlButton(label, item.pollURL)})
+	for i, item := range open {
+		m := item.match
+		prefix := ""
+		if len(open) > 1 {
+			prefix = strconv.Itoa(i+1) + ". "
+		}
+		name := func(t *competition.Team) string {
+			return teamNameWithFlag(t, truncate(formatTeamCompact(t), 12), item.preferHLTVFlags)
+		}
+		label := h.Texts.Get("upcoming.vote_until", s.Locale, item.closesAt.Format("02.01 15:04"), name(m.FirstTeam), name(m.SecondTeam))
+		rows = append(rows, []InlineButton{urlButton(prefix+label, item.pollURL)})
+		info := prefix + escapeHTML(truncate(item.eventName, 50))
+		if meta := upcomingFormat(m); meta != "" {
+			info += " · " + escapeHTML(meta)
+		}
+		if !item.when.Equal(item.closesAt) || m.Status == competition.MatchPostponed {
+			info += " · " + matchStatusIcon(m.Status) + " " + nativeTime(item.when, item.when.Format("02.01 15:04"))
+		}
+		if stream, ok := m.StreamFor(s.StreamLocale()); ok {
+			info += " · " + streamLine(h.Texts, s.Locale, s.StreamLocale(), stream)
+		}
+		lines = append(lines, info)
 	}
-	return rows
+	return strings.Join(lines, "\n"), rows
 }
 
 type upcomingMatch struct {
@@ -760,32 +774,39 @@ type upcomingMatch struct {
 	preferHLTVFlags bool
 }
 
-// renderUpcomingGroups groups the next ten chronological matches by event
-// identity, preserving the order of each event's earliest match.
-func (h *UpdateHandler) renderUpcomingGroups(upcoming []upcomingMatch, settings chat.Settings, now time.Time) string {
-	groups := [][]upcomingMatch{{}, {}, {}}
+func (h *UpdateHandler) renderUpcomingGroups(upcoming []upcomingMatch, settings chat.Settings, now time.Time) (string, [][]InlineButton) {
+	var open, soon, live []upcomingMatch
 	for _, item := range upcoming {
-		index := 1
-		if item.votingOpen {
-			index = 0
-		} else if item.match.Status == competition.MatchRunning {
-			index = 2
+		switch {
+		case item.votingOpen && item.pollURL != "":
+			open = append(open, item)
+		case item.match.Status == competition.MatchRunning:
+			live = append(live, item)
+		default:
+			soon = append(soon, item)
 		}
-		groups[index] = append(groups[index], item)
 	}
-	if len(groups[0]) == 0 && len(groups[2]) == 0 {
-		return h.renderUpcomingEvents(upcoming, settings, now)
+	if len(open) == 0 && len(live) == 0 {
+		return h.renderUpcomingEvents(soon, settings, now), nil
 	}
 	var blocks []string
-	for i, items := range groups {
-		if len(items) == 0 {
-			continue
+	var rows [][]InlineButton
+	for _, section := range []struct {
+		key   string
+		items []upcomingMatch
+	}{{"upcoming.soon", soon}, {"upcoming.live", live}} {
+		if len(section.items) > 0 {
+			blocks = append(blocks, bold(h.Texts.Get(section.key, settings.Locale))+"\n\n"+h.renderUpcomingEvents(section.items, settings, now))
 		}
-		key := []string{"upcoming.voting", "upcoming.soon", "upcoming.live"}[i]
-		blocks = append(blocks, bold(h.Texts.Get(key, settings.Locale))+"\n\n"+h.renderUpcomingEvents(items, settings, now))
 	}
-	return strings.Join(blocks, "\n\n")
+	if len(open) > 0 {
+		text, buttons := h.upcomingVoteRows(open, settings)
+		blocks = append(blocks, text)
+		rows = buttons
+	}
+	return strings.Join(blocks, "\n\n"), rows
 }
+
 func (h *UpdateHandler) renderUpcomingEvents(upcoming []upcomingMatch, settings chat.Settings, now time.Time) string {
 	locale := settings.Locale
 	var eventOrder []common.EventID
@@ -824,6 +845,22 @@ func gameOf(byEvent map[common.EventID]competition.Event, eventID common.EventID
 	return ""
 }
 
+func upcomingFormat(m competition.Match) string {
+	meta := ""
+	if m.Format.Size > 0 {
+		meta = m.Format.Label()
+	}
+	if m.Stage != nil {
+		if stage := strings.TrimSpace(*m.Stage); stage != "" {
+			if meta != "" {
+				meta += " · "
+			}
+			meta += truncate(stage, 40)
+		}
+	}
+	return meta
+}
+
 // upcomingMatchLines renders one match under its day heading. Time and teams
 // are the primary line; format and stage are secondary metadata; the
 // broadcast link, labelled by platform, comes last — with its language
@@ -835,15 +872,12 @@ func (h *UpdateHandler) upcomingMatchLines(item upcomingMatch, settings chat.Set
 	first := h.Crests.name(item.match.FirstTeam, formatTeamCompact(item.match.FirstTeam), item.preferHLTVFlags)
 	second := h.Crests.name(item.match.SecondTeam, formatTeamCompact(item.match.SecondTeam), item.preferHLTVFlags)
 	match := matchStatusIcon(item.match.Status) + " " + nativeTime(item.when, item.when.Format("15:04")) + " " + bold(first.HTML()) + " — " + bold(second.HTML())
-	meta := item.match.Format.Label()
-	if item.match.Stage != nil {
-		if stage := strings.TrimSpace(*item.match.Stage); stage != "" {
-			meta += " · " + stage
-		}
+	lines := match
+	if meta := upcomingFormat(item.match); meta != "" {
+		lines += "\n  " + escapeHTML(meta)
 	}
-	lines := match + "\n  " + escapeHTML(meta)
 	if item.pollURL != "" {
-		lines += "\n  <a href=\"" + escapeHTML(item.pollURL) + "\">" + h.Texts.Get(ternary(item.votingOpen, "upcoming.vote", "upcoming.poll"), locale) + "</a>"
+		lines += "\n  <a href=\"" + escapeHTML(item.pollURL) + "\">" + h.Texts.Get("upcoming.poll", locale) + "</a>"
 	}
 	preferred := settings.StreamLocale()
 	if stream, ok := item.match.StreamFor(preferred); ok {

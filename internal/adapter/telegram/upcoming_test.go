@@ -306,12 +306,15 @@ func TestUpcomingVoteRowsByDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, locale := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
-		rows := h.upcomingVoteRows(items, locale)
-		if len(rows) != 3 {
+		body, rows := h.renderUpcomingGroups(items, chat.Settings{Locale: locale}, now)
+		if strings.Count(body, "North") != 4 || strings.Contains(body, "/17/101") {
+			t.Fatal("duplicated open votes or lost inactive matches")
+		}
+		if len(rows) != 4 {
 			t.Fatalf("rows: %v", rows)
 		}
 		for j, row := range rows {
-			if len(row) != 1 || row[0].URL == nil || *row[0].URL != fmt.Sprintf("https://t.me/c/1234567890/17/%d", 101+j) || !strings.Contains(row[0].Text, fmt.Sprintf("15:%d · North — Orbit", 20+j*10)) {
+			if len(row) != 1 || row[0].URL == nil || *row[0].URL != fmt.Sprintf("https://t.me/c/1234567890/17/%d", 100+(j+1)%4) || !strings.Contains(row[0].Text, fmt.Sprintf("15:%d · North — Orbit", 20+j*10)) {
 				t.Fatalf("button: %+v", row)
 			}
 		}
@@ -364,11 +367,36 @@ func TestUpcomingLinksFollowOriginalPoll(t *testing.T) {
 				t.Error("different order from published options")
 			}
 			if tc.vote {
-				rows := h.upcomingVoteRows(items, common.LocaleRU)
+				_, rows := h.renderUpcomingGroups(items, chat.Settings{Locale: common.LocaleRU}, now)
 				if len(rows) != 1 || !strings.Contains(rows[0][0].Text, "Alpha — Bravo") {
 					t.Error("wrong vote button order")
 				}
 			}
 		})
+	}
+}
+
+func TestOpenVoteKeepsStartStreamAndFlags(t *testing.T) {
+	srv, _ := newRecordingServer(t)
+	defer srv.Close()
+	h, _ := newTestHandler(t, srv)
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	stage := "A & B"
+	format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	item := upcomingMatch{eventName: "Cup <1>", votingOpen: true, preferHLTVFlags: true, pollURL: "https://t.me/c/1234567890/42", when: now.Add(time.Hour), closesAt: now.Add(45 * time.Minute), match: competition.Match{
+		Status: competition.MatchPostponed, Format: format, Stage: &stage,
+		FirstTeam: &competition.Team{Name: "North", Location: "FR", HLTVLocation: "DE"}, SecondTeam: &competition.Team{Name: "Orbit"},
+		Streams: []competition.Stream{{URL: "https://kick.com/cct_cs2", Official: true, Language: "en", Main: true}},
+	}}
+	for _, locale := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		body, rows := h.renderUpcomingGroups([]upcomingMatch{item}, chat.Settings{Locale: locale, Timezone: "UTC"}, now)
+		for _, want := range []string{"UTC", "Cup &lt;1&gt;", "BO3", "A &amp; B", "⏸", "13:00", "https://kick.com/cct_cs2"} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("missing %s in %s", want, body)
+			}
+		}
+		if strings.Contains(body, "North") || strings.Contains(body, item.pollURL) || len(rows) != 1 || !strings.Contains(rows[0][0].Text, "12:45 · 🇩🇪 North — Orbit") {
+			t.Fatal("incorrect vote action")
+		}
 	}
 }
