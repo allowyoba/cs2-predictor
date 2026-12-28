@@ -365,6 +365,11 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		} else {
 			err = h.renderPersonalInsights(ctx, target, userID, locale, game, chatID)
 		}
+	case data == "me:rules:settings" || data == "me:rules:home":
+		back := ternary(data == "me:rules:settings", "me:help", "me:help:home")
+		err = h.rulesView(ctx, target, chat.Settings{ChatID: target.chatID, Locale: locale}, back)
+	case data == "me:help:home":
+		err = h.helpView(ctx, target, locale, "d:home", true)
 	case data == "me:help":
 		err = h.helpView(ctx, target, locale, "d:settings", true)
 	case data == "me:rename":

@@ -192,23 +192,15 @@ var callbackRoutes = []callbackRoute{
 		}
 		return false, h.upcomingMatches(ctx, target, settings, game)
 	}},
-	{match: prefixed("sr:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.rulesView(ctx, target, settings, "rank:p:"+strings.TrimPrefix(data, "sr:"))
+	{match: prefixed("rank:q:"), handle: routeStatsPage},
+	{match: exact("g:rules"), handle: func(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, s chat.Settings, _ string) (bool, error) {
+		return false, h.rulesView(ctx, target, s, "g:home")
 	}},
-	{match: prefixed("g:rules"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		// The rules are reachable from more than one place now (the menu,
-		// and the help screen in either surface), so the screen carries
-		// where it came from rather than always returning to the group
-		// menu — which, from a private chat, is a menu the reader was
-		// never on.
-		back := strings.TrimPrefix(strings.TrimPrefix(data, "g:rules"), ":")
-		if back == "" {
-			back = "g:home"
-		}
-		return false, h.rulesView(ctx, target, settings, back)
+	{match: exact("g:guide"), handle: func(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, s chat.Settings, _ string) (bool, error) {
+		return false, h.rulesView(ctx, target, s, "g:help")
 	}},
-	{match: exact("menu:help"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.helpView(ctx, target, settings.Locale, "g:home", cb.Message.Chat.Type == "private")
+	{match: exact("g:help"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.helpView(ctx, target, settings.Locale, "g:home", false)
 	}},
 	{match: prefixed("rank:p:"), handle: routeStatsPage},
 	{match: prefixed("rank:x:"), handle: routeStatsPage},
@@ -476,6 +468,9 @@ func routeStatsPage(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, ta
 	board, err := parseRankingPage(data)
 	if err != nil {
 		return false, err
+	}
+	if strings.HasPrefix(data, "rank:q:") {
+		return false, h.rulesView(ctx, target, settings, "rank:p:"+strings.TrimPrefix(data, "rank:q:"))
 	}
 	viewer := common.UserID{Value: cb.From.ID}
 	if strings.HasPrefix(data, "rank:c:") || strings.HasPrefix(data, "rank:r:") {

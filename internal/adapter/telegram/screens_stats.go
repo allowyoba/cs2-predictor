@@ -407,7 +407,7 @@ func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scori
 	// answer used to live one menu up, next to the command reference,
 	// where nobody looking at a table would think to go.
 	rows = append(rows, []InlineButton{
-		button(h.Texts.Get("menu.rules", settings.Locale), "sr:"+strings.TrimPrefix(filterData, "rank:p:")),
+		button(h.Texts.Get("menu.rules", settings.Locale), "rank:q:"+strings.TrimPrefix(filterData, "rank:p:")),
 		h.backButton(settings.Locale, backData),
 	})
 	return &InlineKeyboard{InlineKeyboard: rows}

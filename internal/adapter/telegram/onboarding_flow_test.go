@@ -27,6 +27,7 @@ func TestOnboarding_GreetsAGroupTheMomentItIsAdded(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	h, chats := newTestHandler(t, server)
+	h.BotUsername = "example_bot"
 
 	if err := h.handleMyChatMember(context.Background(), addedToChat(-100, "Прогнозы")); err != nil {
 		t.Fatal(err)
@@ -50,7 +51,7 @@ func TestOnboarding_GreetsAGroupTheMomentItIsAdded(t *testing.T) {
 	}
 	// And the one step that unblocks everything else is a tap away.
 	markup, _ := json.Marshal((*calls)[0]["reply_markup"])
-	if !strings.Contains(string(markup), "cfg:games") {
+	if !strings.Contains(string(markup), "start=games_") || !strings.Contains(string(markup), "start=setup_") || strings.Contains(string(markup), "callback_data") {
 		t.Fatalf("expected a route to the games screen, got %s", markup)
 	}
 }
@@ -142,5 +143,62 @@ func TestOnboarding_StaysQuietForAChatThatAlreadyFollowsATournament(t *testing.T
 		if text := recordedText(c); strings.Contains(text, ru(t, "onboarding.pick_tournament")) {
 			t.Fatal("a chat past its first game must not be nudged again")
 		}
+	}
+}
+
+func TestOnboardingLinksOpenScopedPrivateSteps(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	h.BotUsername = "example_bot"
+	id := common.ChatID{Value: -100}
+	s, err := chats.Save(t.Context(), chat.Settings{ChatID: id, Title: "Group", Locale: common.LocaleRU, Timezone: "UTC", Active: true, EnabledGames: []competition.GameCode{competition.GameCS2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(role chat.MemberRole, step string) []string {
+		t.Helper()
+		*calls = nil
+		h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: role})
+		link, ok := h.groupStartLink(id, step+"_")
+		if !ok {
+			t.Fatal("missing link")
+		}
+		_, payload, _ := strings.Cut(link, "?start=")
+		text := "/start " + payload
+		if err := h.handlePrivateMessage(t.Context(), &Message{Text: &text, From: &User{ID: 1}, Chat: Chat{ID: 1, Type: "private"}}); err != nil {
+			t.Fatal(err)
+		}
+		buttons, _ := findKeyboardButtons(*calls)
+		return buttons
+	}
+	for step, want := range map[string]string{"games": "cfg:games:", "events": "tour:browse:", "setup": "ask:pick:", "guide": "g:guide"} {
+		buttons := open(chat.RoleAdministrator, step)
+		if !containsPrefix(buttons, want) || containsPrefix(buttons, "ask:send:") {
+			t.Fatalf("invalid step %s: %v", step, buttons)
+		}
+		markup, _ := json.Marshal((*calls)[len(*calls)-1]["reply_markup"])
+		if !strings.Contains(string(markup), chatScope(s.ChatID).prefix()) {
+			t.Fatalf("missing group scope for %s", step)
+		}
+		if got := containsPrefix(open(chat.RoleMember, step), want); got != (step == "guide") {
+			t.Fatalf("member access for %s", step)
+		}
+		if containsPrefix(open(chat.RoleLeft, step), want) {
+			t.Fatal("left member opened group step")
+		}
+	}
+}
+
+func TestOnboardingWithoutBotNameExplainsFallback(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	h.BotUsername = ""
+	if err := h.handleMyChatMember(t.Context(), addedToChat(-100, "Example")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(lastText(*calls), "/admin") {
+		t.Fatal("missing private command fallback")
 	}
 }

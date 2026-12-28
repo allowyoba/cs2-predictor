@@ -284,7 +284,7 @@ func TestRules_LiveOnTheBoardThatShowsThePoints(t *testing.T) {
 	cds, _ := findKeyboardButtons(*calls)
 	var rules int
 	for _, cd := range cds {
-		if cd == "sr:a:0" {
+		if cd == "rank:q:a:0" {
 			rules++
 		}
 	}
@@ -292,7 +292,7 @@ func TestRules_LiveOnTheBoardThatShowsThePoints(t *testing.T) {
 		t.Fatalf("the leaderboard offers the rules %d times, want exactly one: %v", rules, cds)
 	}
 	*calls = nil
-	data = "sr:a:0"
+	data = "rank:q:a:0"
 	if err := handler.handleCallback(ctx, cb); err != nil {
 		t.Fatal(err)
 	}

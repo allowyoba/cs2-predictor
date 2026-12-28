@@ -34,7 +34,7 @@ func (h *UpdateHandler) enableGame(ctx context.Context, settings chat.Settings, 
 	}
 	h.announceGameChange(ctx, settings, code, true, actor)
 	if h.onboardingNeedsTournament(ctx, settings) {
-		return settings, h.sendOnboardingStep(ctx, settings, "onboarding.pick_tournament", "tour:add", "events.add")
+		return settings, h.sendOnboardingStep(ctx, settings, "onboarding.pick_tournament", "events_", "events.add")
 	}
 	return settings, nil
 }

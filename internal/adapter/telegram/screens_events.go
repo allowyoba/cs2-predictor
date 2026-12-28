@@ -66,7 +66,7 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 func (h *UpdateHandler) readOnlyGroupMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
 	rows := [][]InlineButton{
 		h.groupNavigation(settings.Locale),
-		{button(h.Texts.Get("menu.help", settings.Locale), "menu:help")},
+		{button(h.Texts.Get("menu.help", settings.Locale), "g:help")},
 		{h.backButton(settings.Locale, "d:home")},
 	}
 	text := "🎮 " + bold(escapeHTML(settings.Title)) + "\n" + h.Texts.Get("menu.view_context", settings.Locale)

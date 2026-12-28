@@ -216,6 +216,9 @@ Choose a game or chat where applicable. Period selection belongs to Results. Bac
 an open sheet first. In embedded menus it follows the return action supplied by the server.
 A previous write or confirmation is never replayed to reconstruct the screen.
 
+
+Group welcome links open game selection, tournament setup, help or the setup poll draft in private. Opening a draft never publishes a poll.
+
 In Telegram, use **Settings → Administration** or `/admin` in private. A single managed group
 opens directly for non-operators. The seven sections are Games and tournaments, Predictions,
 Appearance, Notifications, Surveys, Access and Advanced. Visibility depends on permissions.

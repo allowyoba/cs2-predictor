@@ -134,6 +134,12 @@ func (h *UpdateHandler) startLink(ctx context.Context, target replyTarget, user 
 	if family == "duel" && token != "" {
 		return h.duelScreen(ctx, target, user, locale, "duel:view:"+token)
 	}
+	switch family {
+	case "guide", "games", "events", "setup":
+		if id, valid := parseGroupLink(text, family+"_"); valid {
+			return h.openGroupStep(ctx, target, user, locale, id, family)
+		}
+	}
 	if id, valid := parseAdminDeepLink(text); valid {
 		return h.openManagedChat(ctx, target, user, locale, id)
 	}
@@ -160,6 +166,7 @@ func (h *UpdateHandler) startLink(ctx context.Context, target replyTarget, user 
 }
 
 var linkSections = map[string]string{
+	"guide": "help", "games": "manage", "events": "manage", "setup": "survey",
 	"profile": "pstats", "duel": "duel", "admin": "manage", "player": "me:day",
 	"eb": "stats", "stats": "stats", "pstats": "me:results", "invite": "invite",
 }

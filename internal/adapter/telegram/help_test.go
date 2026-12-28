@@ -52,7 +52,7 @@ func TestMenuHelpCallback_RendersAndBacksToMainMenu(t *testing.T) {
 	chatID := common.ChatID{Value: -1}
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: chatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 
-	data := "menu:help"
+	data := "g:help"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Any"}, Message: &Message{MessageID: 1, Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestMenuHelpCallback_RendersAndBacksToMainMenu(t *testing.T) {
 		}
 	}
 	if edited == nil {
-		t.Fatal("expected an editMessageText call for menu:help")
+		t.Fatal("expected an editMessageText call for g:help")
 	}
 	text := recordedText(edited)
 	if !strings.Contains(text, ru(t, "help.group")) {
@@ -146,5 +146,31 @@ func TestPstatsHelpCallback_ManagerBacksToSettings(t *testing.T) {
 	btn, _ := lastRow[0].(map[string]any)
 	if btn["callback_data"] != "d:settings" {
 		t.Fatalf("expected the back button to point at settings, got %+v", btn)
+	}
+}
+
+func TestPrivateRulesDoNotDependOnManagedGroup(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	for _, origin := range []string{"home", "settings"} {
+		data := "me:rules:" + origin
+		*calls = nil
+		if err := h.handleCallback(t.Context(), dmCallback(data)); err != nil {
+			t.Fatal(err)
+		}
+		buttons, _ := findKeyboardButtons(*calls)
+		want := ternary(origin == "home", "me:help:home", "me:help")
+		if len(buttons) != 1 || buttons[0] != want {
+			t.Fatalf("unexpected return %v", buttons)
+		}
+		*calls = nil
+		if err := h.handleCallback(t.Context(), dmCallback(want)); err != nil {
+			t.Fatal(err)
+		}
+		buttons, _ = findKeyboardButtons(*calls)
+		if !containsPrefix(buttons, data) || !containsPrefix(buttons, "d:"+origin) {
+			t.Fatal("lost help origin")
+		}
 	}
 }
