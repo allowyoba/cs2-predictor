@@ -697,3 +697,81 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 	})
 
 }
+
+func TestAIContextUsesCompleteCurrentOddsInMatchOrder(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	now := m.ScheduledAt.Add(-10 * time.Minute)
+	ai := pg.NewAIPredictionRepository(pool)
+	poll := common.NewPollID()
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setup := func() {
+		run("INSERT INTO match_poll(id,chat_id,match_id,status,closes_at,first_team_id,second_team_id,telegram_message_id) VALUES($1,-883,$2,'OPEN',$3,$4,$5,10)", poll.Value, m.ID.Value, m.ScheduledAt, m.SecondTeam.ID.Value, m.FirstTeam.ID.Value)
+		run("INSERT INTO poll_odds_snapshot(poll_id,fixture_id,bookmaker,format_kind,format_size,observed_at) VALUES($1,'game','book','BEST_OF',3,$2)", poll.Value, now)
+		for i, score := range m.Format.PossibleScores() {
+			run("INSERT INTO poll_option(poll_id,option_index,first_score,second_score) VALUES($1,$2,$3,$4)", poll.Value, i, score.First, score.Second)
+			run("INSERT INTO poll_option_odds(poll_id,option_index,price_cents) VALUES($1,$2,$3)", poll.Value, i, 200+i)
+		}
+	}
+	check := func(want int) {
+		t.Helper()
+		raw, err := ai.Context(ctx, m, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload struct {
+			Cache struct {
+				Lines []struct {
+					First  string `json:"first_team_id"`
+					Prices []struct {
+						First, Second int
+						Price         float64 `json:"decimal_odds"`
+					} `json:"prices"`
+				} `json:"odds_snapshots"`
+			} `json:"cached_context"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatal(err)
+		}
+		lines := payload.Cache.Lines
+		if len(lines) != want {
+			t.Fatalf("lines=%d want %d", len(lines), want)
+		}
+		if want > 0 {
+			if lines[0].First != m.FirstTeam.ID.Value.String() || len(lines[0].Prices) != 4 {
+				t.Fatal("incorrect line")
+			}
+			price := lines[0].Prices[0]
+			if price.First != 2 || price.Second != 0 || price.Price != 2.03 {
+				t.Fatal("incorrect reversed price")
+			}
+		}
+	}
+	setup()
+	check(1)
+	for _, q := range []string{
+		"UPDATE match_poll SET status='CANCELLED'",
+		"UPDATE match_poll SET telegram_message_missing=true",
+		"UPDATE match_poll SET telegram_message_id=NULL",
+		"UPDATE match_poll SET first_team_id=NULL,second_team_id=NULL",
+		"UPDATE match_poll SET closes_at=closes_at+interval '1 hour'",
+		"UPDATE poll_odds_snapshot SET format_size=5",
+		"UPDATE poll_odds_snapshot SET observed_at=observed_at+interval '1 second'",
+		"UPDATE poll_odds_snapshot SET observed_at=observed_at-interval '31 minutes'",
+		"UPDATE poll_odds_snapshot SET bookmaker='internal:test',trained_before=observed_at",
+		"UPDATE poll_odds_snapshot SET bookmaker='internal:test',fixture_id=(SELECT match_id::text FROM match_poll),trained_before=observed_at+interval '1 second'",
+		"DELETE FROM poll_option_odds WHERE option_index=1",
+		"UPDATE poll_option SET first_score=5 WHERE option_index=1",
+	} {
+		run(q)
+		check(0)
+		run("DELETE FROM match_poll WHERE id=$1", poll.Value)
+		setup()
+	}
+	run("UPDATE poll_odds_snapshot SET bookmaker='internal:test',fixture_id=$1,observed_at=$2,trained_before=$3", m.ID.Value.String(), now.Add(-time.Hour), now.Add(-2*time.Hour))
+	check(1)
+}
