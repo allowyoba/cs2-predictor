@@ -220,7 +220,8 @@ func (h *UpdateHandler) oddsContest(ctx context.Context, cb *CallbackQuery, targ
 	for _, o := range poll.Options {
 		rows = append(rows, []InlineButton{button(poll.Odds.Label(o.Score), fmt.Sprintf("odds:vote:%s:%d", id.String(), o.Index))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:stats")})
+	back := contestBack(parts, settings.ChatID, target.chatID.Value > 0)
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, back)})
 	text, err := h.oddsContestText(ctx, *poll, settings)
 	if errors.Is(err, prediction.ErrOddsContestClosed) {
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("odds.contest_closed", settings.Locale))
@@ -261,43 +262,6 @@ func oddsContestOpen(p *prediction.Poll, chat common.ChatID, now time.Time) bool
 	return p != nil && p.ChatID == chat && p.OddsMode == prediction.OddsSeparate && p.Odds != nil && p.Status == prediction.PollOpen && now.Before(p.ClosesAt)
 }
 
-func (h *UpdateHandler) oddsContests(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings) (bool, error) {
-	store, ok := h.Odds.(interface {
-		ActiveOddsContests(context.Context, common.ChatID) ([]prediction.Poll, error)
-	})
-	if !ok || h.Authorization == nil {
-		return false, chat.ErrAccessDenied
-	}
-	member, err := h.Authorization.IsMember(ctx, settings.ChatID, common.UserID{Value: cb.From.ID})
-	if err != nil {
-		return false, err
-	}
-	if !member {
-		return false, chat.ErrAccessDenied
-	}
-	polls, err := store.ActiveOddsContests(ctx, settings.ChatID)
-	if err != nil {
-		return false, err
-	}
-	rows := [][]InlineButton{}
-	for _, p := range polls {
-		m, err := h.Catalog.FindMatch(ctx, p.MatchID)
-		if err != nil {
-			return false, err
-		}
-		if m == nil || !m.ParticipantsKnown() {
-			continue
-		}
-		rows = append(rows, []InlineButton{button(truncate(m.FirstTeam.Name+" — "+m.SecondTeam.Name, 45), "odds:play:"+p.ID.Value.String())})
-	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:stats")})
-	text := h.Texts.Get("odds.contests", settings.Locale)
-	if len(polls) == 0 {
-		text += "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
-	}
-	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
-}
-
 func quietOddsNotice(ctx context.Context, chats chat.Repository, id common.ChatID, now time.Time, payload map[string]any) error {
 	settings, err := chats.Find(ctx, id)
 	if err != nil {
@@ -315,47 +279,6 @@ func quietOddsNotice(ctx context.Context, chats chat.Repository, id common.ChatI
 	return nil
 }
 
-func (h *UpdateHandler) personalOddsContests(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode) error {
-	store, ok := h.Odds.(interface {
-		ActiveOddsContestsAll(context.Context) ([]prediction.Poll, error)
-	})
-	if !ok || h.Authorization == nil {
-		return chat.ErrAccessDenied
-	}
-	polls, err := store.ActiveOddsContestsAll(ctx)
-	if err != nil {
-		return err
-	}
-	titles, err := h.oddsMemberChats(ctx, polls, user)
-	if err != nil {
-		return err
-	}
-	rows := [][]InlineButton{}
-	for _, p := range polls {
-		title, member := titles[p.ChatID]
-		if !member {
-			continue
-		}
-		m, err := h.Catalog.FindMatch(ctx, p.MatchID)
-		if err != nil {
-			return err
-		}
-		if !prediction.OddsPollMatches(p, m, h.Clock.Now()) {
-			continue
-		}
-		callback := chatScope(p.ChatID).prefix() + "odds:play:" + p.ID.Value.String()
-		rows = append(rows, []InlineButton{button(truncate(title+" · "+m.FirstTeam.Name+" — "+m.SecondTeam.Name, 45), callback)})
-		if len(rows) >= 30 {
-			break
-		}
-	}
-	text := h.Texts.Get("odds.contests", locale)
-	if len(rows) == 0 {
-		text += "\n\n" + h.Texts.Get("stats.empty", locale)
-	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "d:profile")})
-	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
-}
 func (h *UpdateHandler) oddsMemberChats(ctx context.Context, polls []prediction.Poll, user common.UserID) (map[common.ChatID]string, error) {
 	titles := map[common.ChatID]string{}
 	checked := map[common.ChatID]bool{}

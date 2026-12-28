@@ -16,6 +16,8 @@ import (
 )
 
 type oddsModesStore struct {
+	contests  []prediction.Poll
+	selected  common.ChatID
 	policy    prediction.OddsPolicy
 	poll      *prediction.Poll
 	notice    *int64
@@ -201,6 +203,11 @@ func TestMatchResultHonorsRankingSelection(t *testing.T) {
 	}
 }
 
+func (s *oddsModesStore) ActiveOddsContests(_ context.Context, id common.ChatID) ([]prediction.Poll, error) {
+	s.selected = id
+	return s.contests, nil
+}
+
 func (s *oddsModesStore) ActiveOddsContestsAll(context.Context) ([]prediction.Poll, error) {
 	if s.poll == nil {
 		return nil, nil
@@ -224,7 +231,7 @@ func TestMiniAppMemberCanChooseIndependentPredictionWithoutNativeVote(t *testing
 	p := prediction.Poll{ID: common.NewPollID(), ChatID: group, MatchID: m.ID, FirstTeamID: m.FirstTeam.ID, SecondTeamID: m.SecondTeam.ID, OddsMode: prediction.OddsSeparate, Odds: &prediction.OddsSnapshot{FixtureID: "f", Bookmaker: "b", FormatKind: format.Kind, FormatSize: 1, Prices: map[string]int{"1:0": 200, "0:1": 300}}, Status: prediction.PollOpen, ClosesAt: start, Options: []prediction.Option{{Index: 0, Score: competition.MatchScore{First: 1}}, {Index: 1, Score: competition.MatchScore{Second: 1}}}}
 	store := &oddsModesStore{poll: &p}
 	h.Odds = store
-	view, err := h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{Callback: "odds:mine", ActorName: "Verified Member"})
+	view, err := h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{Callback: "lines:0:0", ActorName: "Verified Member"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,6 +240,37 @@ func TestMiniAppMemberCanChooseIndependentPredictionWithoutNativeVote(t *testing
 		t.Fatalf("member contest missing: %s", raw)
 	}
 	scoped := chatScope(group).prefix()
+	other := p
+	other.ChatID = common.ChatID{Value: -200}
+	other.ID = common.NewPollID()
+	store.contests = []prediction.Poll{other}
+	for range 32 {
+		copyPoll := p
+		copyPoll.ID = common.NewPollID()
+		store.contests = append(store.contests, copyPoll)
+	}
+	store.contests = append(store.contests, p)
+	check := func(action string) string {
+		t.Helper()
+		v, e := h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{Callback: action})
+		if e != nil {
+			t.Fatal(e)
+		}
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	first := check(contestRoute(group, 0))
+	if store.selected != group || !strings.Contains(first, dashboardRoute("profile", group)) || strings.Count(first, "odds:play:") != 8 || strings.Contains(first, chatScope(other.ChatID).prefix()) {
+		t.Fatal("mixed contest groups")
+	}
+	last := check(contestRoute(group, 4))
+	open := scoped + "odds:play:" + strings.ReplaceAll(p.ID.Value.String(), "-", "") + ":p4"
+	if !strings.Contains(last, open) || strings.Count(last, "odds:play:") != 1 || !strings.Contains(last, contestRoute(group, 3)) {
+		t.Fatal("missing last page")
+	}
+	if !strings.Contains(check(open), contestRoute(group, 4)) {
+		t.Fatal("contest detail lost page")
+	}
 	view, err = h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{Callback: scoped + "odds:play:" + p.ID.Value.String(), ActorName: "Verified Member"})
 	if err != nil {
 		t.Fatal(err)

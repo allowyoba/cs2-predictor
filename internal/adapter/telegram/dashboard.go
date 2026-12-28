@@ -149,7 +149,7 @@ func (h *UpdateHandler) dashboardProfile(ctx context.Context, target replyTarget
 		}
 	}
 	if h.Odds != nil {
-		rows = append(rows, []InlineButton{entry("odds.contests", "odds:mine")})
+		rows = append(rows, []InlineButton{entry("odds.contests", contestRoute(id, 0))})
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, dashboardRoute("home", id))})
 	return h.respond(ctx, target, title, &InlineKeyboard{InlineKeyboard: rows})

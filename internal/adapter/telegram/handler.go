@@ -344,7 +344,7 @@ func (h *UpdateHandler) userLocale(ctx context.Context, userID common.UserID) co
 func (h *UpdateHandler) userZone(ctx context.Context, userID common.UserID) *time.Location {
 	zone, err := h.Chats.UserTimezone(ctx, userID)
 	if err != nil {
-		loggerFrom(ctx, h.Log).Warn("user timezone lookup failed, falling back to default", "userId", userID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("user timezone lookup failed, falling back to default")
 		return chat.ZoneOrDefault(chat.DefaultTimezone)
 	}
 	if zone == nil {
@@ -372,7 +372,7 @@ func (h *UpdateHandler) resolveUserLocale(ctx context.Context, userID common.Use
 		locale = common.LocaleEN
 	}
 	if err := h.Chats.SetUserLocale(ctx, userID, locale); err != nil {
-		loggerFrom(ctx, h.Log).Warn("user locale seed failed", "userId", userID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("user locale seed failed")
 	}
 	return locale
 }
@@ -420,7 +420,7 @@ func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update, 
 	log := loggerFrom(ctx, h.Log)
 
 	if actor, ok := updateActor(update); ok && update.PreCheckoutQuery == nil && (update.Message == nil || update.Message.SuccessfulPayment == nil) && !h.InboundLimiter.Allow(actor) {
-		log.Debug("inbound rate limit exceeded, dropping update", "userId", actor)
+		log.Debug("inbound rate limit exceeded, dropping update")
 		h.recordAdminAction("inbound_rate_limit", "dropped")
 		if update.CallbackQuery != nil {
 			// Otherwise the tapped button's own loading spinner sits there

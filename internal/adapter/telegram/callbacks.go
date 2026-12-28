@@ -160,8 +160,8 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 
 	case data == "noop":
 		err = nil
-	case data == "odds:mine":
-		err = h.personalOddsContests(ctx, target, userID, locale)
+	case strings.HasPrefix(data, "lines:"):
+		err = h.personalOddsContests(ctx, target, userID, locale, strings.TrimPrefix(data, "lines:"))
 	case strings.HasPrefix(data, "pstats:reminder:"):
 		page := "me:day:" + strings.TrimPrefix(data, "pstats:reminder:") + ":0"
 		err = h.playerCallback(ctx, sendTarget(target.chatID, nil), userID, locale, page)

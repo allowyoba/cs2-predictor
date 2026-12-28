@@ -116,8 +116,8 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("cfg:odds:policy:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.changeOddsPolicy(ctx, cb, target, settings, data)
 	}},
-	{match: exact("odds:contests"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return h.oddsContests(ctx, cb, target, settings)
+	{match: prefixed("rank:open:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return h.oddsContests(ctx, cb, target, settings, strings.TrimPrefix(data, "rank:open:"))
 	}},
 	{match: prefixed("odds:play:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.oddsContest(ctx, cb, target, settings, data)

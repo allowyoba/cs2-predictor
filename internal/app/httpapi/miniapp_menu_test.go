@@ -36,7 +36,7 @@ func TestMiniAppMenuRequiresSignedUserAndCannotChooseAnActor(t *testing.T) {
 		{"signed", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), common.MenuAction{Callback: "d:settings"}, http.StatusOK, 1},
 		{"team search", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), common.MenuAction{Callback: "fav:list:m:-fg:0", Search: "Alpha"}, http.StatusOK, 1},
 		{"unexpected search", signInitData(t, `{"id":42}`, time.Now()), common.MenuAction{Callback: "fav:save:m:-fg:0:fixture", Search: "Alpha"}, http.StatusBadRequest, 0},
-		{"forged profile", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), map[string]any{"ActorName": "Forged", "callback": "odds:mine"}, http.StatusBadRequest, 0},
+		{"forged profile", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), map[string]any{"ActorName": "Forged", "callback": "lines:0:0"}, http.StatusBadRequest, 0},
 		{"forged actor", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), map[string]any{"user_id": 99, "callback": "d:settings"}, http.StatusBadRequest, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

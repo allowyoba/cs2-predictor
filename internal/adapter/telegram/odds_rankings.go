@@ -94,7 +94,7 @@ func (h *UpdateHandler) oddsMenuRows(ctx context.Context, settings chat.Settings
 	if _, ok := h.Odds.(oddsPeriodReader); !ok {
 		return nil
 	}
-	rows := [][]InlineButton{{button(h.Texts.Get("odds.contests", settings.Locale), "odds:contests")}}
+	rows := [][]InlineButton{{button(h.Texts.Get("odds.contests", settings.Locale), "rank:open:0")}}
 	policy, err := h.oddsRankingPolicy(ctx, settings.ChatID)
 	if err == nil && policy.ShowOdds() {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.full", settings.Locale), oddsBoardRoute(scoring.AllTime(), 0, "g:stats"))})

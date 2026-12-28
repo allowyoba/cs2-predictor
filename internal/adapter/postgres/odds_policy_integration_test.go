@@ -124,6 +124,15 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 	if provider.calls != 1 {
 		t.Fatalf("shared refresh calls=%d", provider.calls)
 	}
+	separate := saved[prediction.OddsSeparate]
+	active, err := odds.ActiveOddsContests(ctx, separate.ChatID)
+	if err != nil || len(active) != 1 || active[0].ID != separate.ID {
+		t.Fatal("scoped contest", err)
+	}
+	allActive, err := odds.ActiveOddsContestsAll(ctx)
+	if err != nil || len(allActive) != 1 || allActive[0].ID != separate.ID {
+		t.Fatal("all contests", err)
+	}
 	for _, mode := range []prediction.OddsMode{prediction.OddsInfo, prediction.OddsSeparate} {
 		p, err := polls.FindPoll(ctx, saved[mode].ID)
 		if err != nil || p.Odds == nil {
@@ -163,7 +172,6 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 		t.Fatalf("policy was rewritten: %+v %v", unchanged, err)
 	}
 	// Separate contest predictions are independent of native poll votes.
-	separate := saved[prediction.OddsSeparate]
 	v := prediction.Vote{PollID: separate.ID, UserID: common.UserID{Value: 99001}, DisplayName: "Player", OptionIndex: 0, VotedAt: clock.now}
 	if err := odds.SaveOddsVote(ctx, common.ChatID{Value: -999}, v); err == nil {
 		t.Fatal("cross-chat vote accepted")

@@ -350,6 +350,8 @@ invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-acti
 
 ## Finding an open prediction
 
+For independent predictions, open **Profile → Odds contests**. The selected group limits the list in Telegram and the Mini App. Each page shows up to eight matches with their start times. Back from a match restores the list page.
+
 - In a **group**, open `/menu → Matches` and choose a game if prompted. The menu and
   Mini App calendar include tournament, team and player follows for the selected group.
   A player follows their current roster. A match appears once even when several follows
