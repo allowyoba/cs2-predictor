@@ -324,7 +324,7 @@ func TestPrivateMessage_EventsCommandRepliesIntoDMNotManagedChat(t *testing.T) {
 	}
 }
 
-func TestPrivateMessage_SearchReplyDelegatesToManagedChat(t *testing.T) {
+func TestPrivateMessage_SearchReplyUsesPromptAfterGroupSwitch(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server)
@@ -332,10 +332,13 @@ func TestPrivateMessage_SearchReplyDelegatesToManagedChat(t *testing.T) {
 	groupChatID := common.ChatID{Value: -1}
 	_, _ = chats.Save(context.Background(), chat.Settings{EnabledGames: []competition.GameCode{competition.GameCS2}, ChatID: groupChatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	userID := common.UserID{Value: 42}
-	_ = chats.SetDMSession(context.Background(), userID, groupChatID)
+	handler.BotID = 1234
+	other := common.ChatID{Value: -2}
+	_, _ = chats.Save(t.Context(), chat.Settings{EnabledGames: []competition.GameCode{competition.GameCS2}, ChatID: other, Locale: common.LocaleRU, Active: true})
+	_ = chats.SetDMSession(t.Context(), userID, other)
 
 	promptText := stripHTML(handler.Texts.Get("events.search_prompt", common.LocaleRU)) + "\nTest User"
-	reply := &Message{Chat: Chat{ID: 42, Type: "private"}, MessageID: 100, Text: strPtr(promptText)}
+	reply := &Message{Chat: Chat{ID: 42, Type: "private"}, MessageID: 100, Text: strPtr(promptText), From: &User{ID: handler.BotID}, ReplyMarkup: &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("Back", chatScope(groupChatID).prefix()+"admin:events")}}}}
 	msg := &Message{Chat: Chat{ID: 42, Type: "private"}, From: &User{ID: 42}, Text: strPtr("FISSURE"), ReplyToMessage: reply}
 	if err := handler.handlePrivateMessage(context.Background(), msg); err != nil {
 		t.Fatal(err)
@@ -376,5 +379,75 @@ func TestPrivateMessage_NoDMSessionEventsCommandFallsBackToPersonalStats(t *test
 	}
 	if !found {
 		t.Fatal("with no active DM session, /events should fall back to the personal-stats screen")
+	}
+}
+
+func TestSearchPromptsCarryOriginalGroupAndRejectInvalidReplies(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	h.BotID = 101
+	actor := common.UserID{Value: 42}
+	a, b := common.ChatID{Value: -10}, common.ChatID{Value: -11}
+	roles := membershipByGroup{a: chat.RoleAdministrator, b: chat.RoleAdministrator}
+	h.Authorization = chat.NewAuthorizationService(chats, roles)
+	for _, id := range []common.ChatID{a, b} {
+		_, err := chats.Save(t.Context(), chat.Settings{ChatID: id, Title: "A & B", Active: true, Locale: common.LocaleEN, EnabledGames: []competition.GameCode{competition.GameCS2}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct{ entry, back string }{{"tour:search:c", "admin:events"}, {"fl:search", "admin:targets"}, {"fl:psearch", "admin:targets"}} {
+		view, err := h.Menu(t.Context(), actor, common.LocaleEN, common.MenuAction{ChatID: &a.Value, Callback: test.entry})
+		if err != nil || len(view.Messages) == 0 {
+			t.Fatal("missing prompt", test.entry, err)
+		}
+		var sent struct {
+			Text   string         `json:"text"`
+			Back   string         `json:"back_callback"`
+			Markup InlineKeyboard `json:"reply_markup"`
+		}
+		for _, m := range view.Messages {
+			if err = json.Unmarshal(m, &sent); err != nil {
+				t.Fatal(err)
+			}
+			if sent.Markup.ForceReply {
+				break
+			}
+		}
+		if !sent.Markup.ForceReply || sent.Back != chatScope(a).prefix()+test.back || !strings.Contains(sent.Text, "A &amp; B") {
+			t.Fatal("unbound prompt", test.entry)
+		}
+		prompt := stripHTML(sent.Text)
+		reply := Message{From: &User{ID: h.BotID}, Chat: Chat{ID: actor.Value, Type: "private"}, Text: &prompt, ReplyMarkup: &sent.Markup}
+		msg := &Message{From: &User{ID: actor.Value}, Chat: reply.Chat, Text: strPtr("query"), ReplyToMessage: &reply}
+		if err = chats.SetDMSession(t.Context(), actor, b); err != nil {
+			t.Fatal(err)
+		}
+		group, ok, err := h.privateCommandGroup(t.Context(), msg, actor)
+		if err != nil || !ok || group.ChatID != a {
+			t.Fatal("search moved to another group", test.entry, err)
+		}
+		reject := func() {
+			t.Helper()
+			if _, ok, err := h.privateCommandGroup(t.Context(), msg, actor); ok || err != chat.ErrAccessDenied {
+				t.Fatal("accepted invalid prompt", test.entry)
+			}
+		}
+		reply.ReplyMarkup = nil
+		reject()
+		reply.ReplyMarkup = &sent.Markup
+		reply.From.ID = actor.Value
+		reject()
+		reply.From.ID = h.BotID
+		reply.ForwardOrigin = &struct{}{}
+		reject()
+		reply.ForwardOrigin = nil
+		roles[a] = chat.RoleMember
+		reject()
+		roles[a] = chat.RoleAdministrator
+	}
+	if len(*calls) != 0 {
+		t.Fatal("Mini App prompt sent to Telegram")
 	}
 }

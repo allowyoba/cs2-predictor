@@ -16,19 +16,8 @@ import (
 // requestPlayerSearch prompts for a nickname, the same ForceReply pattern the
 // team and tournament searches use.
 func (h *UpdateHandler) requestPlayerSearch(ctx context.Context, cb *CallbackQuery, settings chat.Settings) error {
-	ctx = promptPresentation(ctx, cb)
 	text := h.Texts.Get("targets.search_player_prompt", settings.Locale) + "\n" + mentionHTML(cb.From)
-	payload := map[string]any{
-		"chat_id":      cb.Message.Chat.ID,
-		"text":         text,
-		"parse_mode":   "HTML",
-		"reply_markup": h.promptKeyboard(ctx, settings.Locale, "admin:targets"),
-	}
-	if cb.Message != nil && cb.Message.MessageThreadID != nil {
-		payload["message_thread_id"] = *cb.Message.MessageThreadID
-	}
-	_, err := h.Client.Call(ctx, "sendMessage", payload)
-	return err
+	return h.sendSearchPrompt(ctx, cb, settings, text, "admin:targets")
 }
 
 func isPlayerSearchReply(msg *Message, locale common.LocaleCode, texts *Texts) bool {

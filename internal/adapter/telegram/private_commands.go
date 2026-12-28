@@ -79,14 +79,7 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 		return h.handleCommandError(ctx, chat.Settings{ChatID: chatID, Locale: locale}, nil, h.applyNicknameReply(ctx, msg, userID, locale, text))
 	}
 
-	// Everything below operates on the chat the user's DM session
-	// (chat.Repository.DMSession) currently points at: the DM side of the
-	// group command surface handed off here by tryRedirectToDMAdmin
-	// (/events, /timezone), plus the "reply with a tournament name"
-	// continuation of the tour:search button (see requestEventSearch).
-	// No active session falls through to the personal dashboard, same as
-	// any other free text.
-	settings, ok, err := h.currentManagedChat(ctx, userID)
+	settings, ok, err := h.privateCommandGroup(ctx, msg, userID)
 	if err == nil && !ok {
 		return h.privateStatsMenu(ctx, sendTarget(chatID, nil), userID, locale)
 	}
@@ -99,6 +92,54 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 		return err
 	}
 	return h.handleCommandError(ctx, chat.Settings{ChatID: chatID, Locale: locale}, nil, err)
+}
+
+// A reply belongs to its original prompt, even after another panel was opened.
+func (h *UpdateHandler) privateCommandGroup(ctx context.Context, msg *Message, user common.UserID) (chat.Settings, bool, error) {
+	reply := msg.ReplyToMessage
+	if p := surfaceFrom(ctx); reply == nil || (p != nil && p.menu != nil) {
+		return h.currentManagedChat(ctx, user)
+	}
+	back := h.searchPromptBack(msg)
+	if back == "" {
+		return h.currentManagedChat(ctx, user)
+	}
+	id, ok := h.searchPromptGroup(reply, msg.Chat.ID, back)
+	if !ok {
+		return chat.Settings{}, false, chat.ErrAccessDenied
+	}
+	group, err := h.managedGroup(ctx, id, user)
+	if err != nil {
+		return chat.Settings{}, false, err
+	}
+	return *group, true, nil
+}
+
+func (h *UpdateHandler) searchPromptBack(msg *Message) string {
+	for _, l := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		if isEventSearchReply(msg, l, h.Texts) {
+			return "admin:events"
+		}
+		if isTargetSearchReply(msg, l, h.Texts) || isPlayerSearchReply(msg, l, h.Texts) {
+			return "admin:targets"
+		}
+	}
+	return ""
+}
+
+func (h *UpdateHandler) searchPromptGroup(reply *Message, dm int64, back string) (common.ChatID, bool) {
+	if reply.ForwardOrigin != nil || reply.Chat.ID != dm || reply.ReplyMarkup == nil || reply.From == nil || h.BotID == 0 || reply.From.ID != h.BotID {
+		return common.ChatID{}, false
+	}
+	rows := reply.ReplyMarkup.InlineKeyboard
+	if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0].CallbackData == nil {
+		return common.ChatID{}, false
+	}
+	scope, route := splitCallbackScope(*rows[0][0].CallbackData)
+	if scope.chatID == nil || scope.chatID.Value >= 0 || route != back {
+		return common.ChatID{}, false
+	}
+	return *scope.chatID, true
 }
 
 func (h *UpdateHandler) managedCommand(ctx context.Context, msg *Message, settings chat.Settings, userID common.UserID, locale common.LocaleCode, text string) error {

@@ -370,28 +370,28 @@ func (h *UpdateHandler) filterUnsubscribedEvents(ctx context.Context, chatID com
 	return out, nil
 }
 
-// requestEventSearch sends ForceReply into the chat where the manager tapped the
-// button, which may differ from the managed settings.ChatID.
-//
-// Mention the tapping user: selective only scopes ForceReply when the message mentions
-// or replies to that person. mentionHTML also works without an @username.
-func (h *UpdateHandler) requestEventSearch(ctx context.Context, cb *CallbackQuery, settings chat.Settings) error {
-	if len(settings.EnabledGames) != 1 {
-		return h.eventGameMenu(ctx, editTargetFromCallback(cb, settings.ChatID), settings, "tour:search")
-	}
+func (h *UpdateHandler) sendSearchPrompt(ctx context.Context, cb *CallbackQuery, s chat.Settings, text, back string) error {
 	ctx = promptPresentation(ctx, cb)
-	text := h.Texts.Get("events.search_prompt", settings.Locale) + "\n🎮 " + string(settings.EnabledGames[0]) + "\n" + mentionHTML(cb.From)
-	payload := map[string]any{
-		"chat_id":      cb.Message.Chat.ID,
-		"text":         text,
-		"parse_mode":   "HTML",
-		"reply_markup": h.promptKeyboard(ctx, settings.Locale, "admin:events"),
+	if cb.Message.Chat.Type == "private" {
+		ctx = withCallbackScope(ctx, chatScope(s.ChatID))
+		if title := strings.Join(strings.Fields(s.Title), " "); title != "" {
+			text += "\n" + bold(escapeHTML(truncate(title, 50)))
+		}
 	}
-	if cb.Message != nil && cb.Message.MessageThreadID != nil {
+	payload := map[string]any{"chat_id": cb.Message.Chat.ID, "text": text, "parse_mode": "HTML", "reply_markup": h.promptKeyboard(ctx, s.Locale, back)}
+	if cb.Message.MessageThreadID != nil {
 		payload["message_thread_id"] = *cb.Message.MessageThreadID
 	}
 	_, err := h.Client.Call(ctx, "sendMessage", payload)
 	return err
+}
+
+func (h *UpdateHandler) requestEventSearch(ctx context.Context, cb *CallbackQuery, settings chat.Settings) error {
+	if len(settings.EnabledGames) != 1 {
+		return h.eventGameMenu(ctx, editTargetFromCallback(cb, settings.ChatID), settings, "tour:search")
+	}
+	text := h.Texts.Get("events.search_prompt", settings.Locale) + "\n🎮 " + string(settings.EnabledGames[0]) + "\n" + mentionHTML(cb.From)
+	return h.sendSearchPrompt(ctx, cb, settings, text, "admin:events")
 }
 
 // subscribedEvents is deliberately selection-only. Tournament-specific

@@ -91,6 +91,8 @@ infrastructure)</summary>
   Returning to a screen refreshes the data without replaying previous actions.
 
 - **Your own display name** for leaderboards, independent of your real Telegram name — `Settings → ✏️ My name in results`, one-tap reset back to your Telegram name.
+- Private search prompts for tournaments, teams and players name the selected group. Replies use the group from the original message and check permissions again. Reopen search if Telegram no longer includes the original keyboard.
+
 - **My tournaments** lists active subscriptions first, ten per page. Returning from a tournament
   restores the page. Managers with tournament permission can review finished events in private
   and confirm cleanup across all pages. If the selection changes or a subscription is renewed,

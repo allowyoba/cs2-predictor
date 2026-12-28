@@ -36,19 +36,8 @@ func (h *UpdateHandler) targetsMenu(ctx context.Context, target replyTarget, set
 // pattern requestEventSearch uses (see its doc comment for why selective
 // needs the mention).
 func (h *UpdateHandler) requestTargetSearch(ctx context.Context, cb *CallbackQuery, settings chat.Settings) error {
-	ctx = promptPresentation(ctx, cb)
 	text := h.Texts.Get("targets.search_prompt", settings.Locale) + "\n" + mentionHTML(cb.From)
-	payload := map[string]any{
-		"chat_id":      cb.Message.Chat.ID,
-		"text":         text,
-		"parse_mode":   "HTML",
-		"reply_markup": h.promptKeyboard(ctx, settings.Locale, "admin:targets"),
-	}
-	if cb.Message != nil && cb.Message.MessageThreadID != nil {
-		payload["message_thread_id"] = *cb.Message.MessageThreadID
-	}
-	_, err := h.Client.Call(ctx, "sendMessage", payload)
-	return err
+	return h.sendSearchPrompt(ctx, cb, settings, text, "admin:targets")
 }
 
 func isTargetSearchReply(msg *Message, locale common.LocaleCode, texts *Texts) bool {

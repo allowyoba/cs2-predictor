@@ -209,14 +209,9 @@ func (h *UpdateHandler) alert(ctx context.Context, callbackID, text string) erro
 	return err
 }
 
-// backButton is the "go back up one level" button appended to every
-// submenu; data is the parent menu's own routeCallback data string. The
-// label comes from the bundle like every other button label, so it stays
-// in one place and tests can assert on the key rather than the rendered
-// text.
-func (h *UpdateHandler) promptKeyboard(ctx context.Context, locale common.LocaleCode, back string) *InlineKeyboard {
-	keyboard := &InlineKeyboard{ForceReply: true, InlineKeyboard: [][]InlineButton{{h.backButton(locale, back)}}}
-	h.scopeKeyboard(ctx, keyboard)
+func (h *UpdateHandler) promptKeyboard(ctx context.Context, locale common.LocaleCode, back string) InlineKeyboard {
+	keyboard := InlineKeyboard{ForceReply: true, InlineKeyboard: [][]InlineButton{{h.backButton(locale, back)}}}
+	h.scopeKeyboard(ctx, &keyboard)
 	return keyboard
 }
 
