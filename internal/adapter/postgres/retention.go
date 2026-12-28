@@ -33,16 +33,29 @@ func (r *RetentionRepository) DeleteProcessedUpdatesBefore(ctx context.Context, 
 	return tag.RowsAffected(), nil
 }
 
+// Keep only the verified poll binding and queue time on the existing receipt.
+const preserveResultLatency = `
+ RETURNING id,occurred_at,aggregate_type,aggregate_id,event_type,published_at,discarded_at,
+           payload->>'chatId' AS chat,payload->>'replyToMessageId' AS reply
+), linked AS (
+ UPDATE telegram_delivery_receipt d SET result_poll_id=p.id,result_queued_at=o.occurred_at
+ FROM removed o JOIN match_poll p ON p.id::text=o.aggregate_id AND p.chat_id::text=o.chat
+   AND p.telegram_message_id::text=o.reply
+ WHERE o.event_type='telegram.match-result' AND o.aggregate_type='MATCH_POLL'
+   AND o.published_at IS NOT NULL AND o.discarded_at IS NULL
+   AND o.occurred_at>=now()-interval '30 days' AND d.delivery_key=o.id::text
+   AND d.created_at BETWEEN o.occurred_at AND now() AND d.result_poll_id IS NULL
+)
+SELECT count(*) FROM removed`
+
 // DeletePublishedOutboxBefore drops outbox rows that were successfully
 // published before the cutoff. Unpublished rows are never touched, however
 // old: those are still owed to somebody.
 func (r *RetentionRepository) DeletePublishedOutboxBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	tag, err := executor(ctx, r.pool).Exec(ctx,
-		`DELETE FROM outbox_event WHERE coalesce(published_at, discarded_at) < $1`, cutoff)
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
+	var deleted int64
+	err := executor(ctx, r.pool).QueryRow(ctx, `WITH removed AS (
+ DELETE FROM outbox_event WHERE coalesce(published_at, discarded_at) < $1`+preserveResultLatency, cutoff).Scan(&deleted)
+	return deleted, err
 }
 
 // DeleteResolvedUnsubscribesBefore drops approval requests that were
@@ -83,18 +96,16 @@ func (r *RetentionRepository) DeletePublishedOutboxExceeding(ctx context.Context
 	if maxRows <= 0 {
 		return 0, nil
 	}
-	tag, err := executor(ctx, r.pool).Exec(ctx, `
-		DELETE FROM outbox_event
+	var deleted int64
+	err := executor(ctx, r.pool).QueryRow(ctx, `WITH removed AS (
+ DELETE FROM outbox_event
 		 WHERE coalesce(published_at, discarded_at) IS NOT NULL
 		   AND (coalesce(published_at, discarded_at), occurred_at, id) < (
 		     SELECT coalesce(published_at, discarded_at), occurred_at, id FROM outbox_event
 		     WHERE coalesce(published_at, discarded_at) IS NOT NULL
 		     ORDER BY coalesce(published_at, discarded_at) DESC, occurred_at DESC, id DESC
-		     OFFSET ($1 - 1) LIMIT 1)`, maxRows)
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
+		     OFFSET ($1 - 1) LIMIT 1)`+preserveResultLatency, maxRows).Scan(&deleted)
+	return deleted, err
 }
 
 // DeleteAdminActionsBefore trims the per-chat change history. Only the
