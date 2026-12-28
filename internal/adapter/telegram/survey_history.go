@@ -18,7 +18,7 @@ type surveyHistoryReader interface {
 const surveysPerPage = 3
 
 func surveyPageData(mask, page int) string {
-	return fmt.Sprintf("setup:history:%d:%d", mask, page)
+	return fmt.Sprintf("ask:history:%d:%d", mask, page)
 }
 
 func (h *UpdateHandler) surveyHistory(ctx context.Context, cb *CallbackQuery, target replyTarget, s chat.Settings, mask int, raw string) error {
@@ -58,7 +58,7 @@ func (h *UpdateHandler) surveyHistory(ctx context.Context, cb *CallbackQuery, ta
 		}
 	}
 	nav := h.surveyNavigation(s.Locale, mask, page, len(list), surveyPageData)
-	rows = append(rows, nav, []InlineButton{h.backButton(s.Locale, "setup:pick:"+strconv.Itoa(mask))})
+	rows = append(rows, nav, []InlineButton{h.backButton(s.Locale, "ask:pick:"+strconv.Itoa(mask))})
 	return h.respond(ctx, target, managedScreenContext(target, s, strings.Join(lines, "\n\n")), &InlineKeyboard{InlineKeyboard: rows})
 }
 

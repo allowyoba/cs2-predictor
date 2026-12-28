@@ -37,6 +37,10 @@ func (h *UpdateHandler) managedChatsMenu(ctx context.Context, target replyTarget
 	if len(chats) == 1 {
 		return h.openManagedChat(ctx, target, userID, locale, chats[0].ChatID)
 	}
+	return h.groupPicker(ctx, target, locale, chats, backData)
+}
+func (h *UpdateHandler) groupPicker(ctx context.Context, target replyTarget, locale common.LocaleCode, chats []chat.ManagedChatSummary, backData string) error {
+	back := []InlineButton{h.backButton(locale, backData)}
 	rows := make([][]InlineButton, 0, len(chats)+1)
 	for _, c := range chats {
 		rows = append(rows, []InlineButton{button("👥 "+truncate(c.Title, 40), cbManageOpen(c.ChatID))})
@@ -54,7 +58,7 @@ func (h *UpdateHandler) openManagedChat(ctx context.Context, target replyTarget,
 	settings, err := h.managedGroup(ctx, targetChatID, userID)
 	if errors.Is(err, chat.ErrAccessDenied) {
 		common.DenyNavigation(ctx)
-		kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "hub:admin:groups")}}}
+		kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "admin:open:groups")}}}
 		return h.respond(withCallbackScope(ctx, callbackScope{}), target, h.Texts.Get("dm.admin_denied", locale), &kb)
 	}
 	if err != nil {
@@ -145,7 +149,7 @@ func (h *UpdateHandler) privateSettingsMenu(ctx context.Context, target replyTar
 		{button(h.Texts.Get("dm.rename", locale), "pstats:rename")},
 	}
 	if h.hasHubAccess(ctx, userID) {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.admin", locale), "hub:admin")})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.admin", locale), "admin:open")})
 	}
 	rows = append(rows, []InlineButton{button(h.Texts.Get("menu.help", locale), "pstats:help")})
 	rows = append(rows,

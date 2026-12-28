@@ -68,12 +68,12 @@ func TestDashboardManagerOpensSettings(t *testing.T) {
 	if !slicesContainLabel(buttonLabels(t, lastKeyboardCall(t, *calls)), ru(t, "hub.admin")) {
 		t.Fatal("missing management")
 	}
-	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "hub:admin")); err != nil {
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "admin:open")); err != nil {
 		t.Fatal(err)
 	}
 	labels = buttonLabels(t, lastKeyboardCall(t, *calls))
-	if !slicesContainLabel(labels, ru(t, "hub.manage")) {
-		t.Fatalf("group management missing: %v", labels)
+	if !slicesContainLabel(labels, ru(t, "settings.section_tournaments")) || slicesContainLabel(labels, ru(t, "hub.manage")) {
+		t.Fatal("one group should open directly")
 	}
 	if slicesContainLabel(labels, ru(t, "hub.system")) {
 		t.Fatalf("expected no system-tools button for a non-operator, got %v", labels)
@@ -101,7 +101,7 @@ func TestStartLanding_RootOperatorReachesSystemToolsThroughManagement(t *testing
 	if !slicesContainLabel(buttonLabels(t, lastKeyboardCall(t, *calls)), ru(t, "hub.admin")) {
 		t.Fatal("missing operator tools")
 	}
-	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "hub:admin")); err != nil {
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "admin:open")); err != nil {
 		t.Fatal(err)
 	}
 	if labels := buttonLabels(t, lastKeyboardCall(t, *calls)); !slicesContainLabel(labels, ru(t, "hub.system")) {
@@ -237,4 +237,43 @@ func lastKeyboardCall(t *testing.T, calls []map[string]any) map[string]any {
 	}
 	t.Fatalf("no recorded call carried a reply_markup: %+v", calls)
 	return nil
+}
+
+func TestManagerBackReturnsToPickerOrSettings(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
+	user := common.UserID{Value: 1}
+	tap := func(data string) []string {
+		t.Helper()
+		*calls = nil
+		if err := h.handleCallback(t.Context(), teamMatchPrivateCB(1, data)); err != nil {
+			t.Fatal(err)
+		}
+		keys, _ := findKeyboardButtons(*calls)
+		return keys
+	}
+	for _, n := range []int64{-1, -2} {
+		id := common.ChatID{Value: n}
+		chats.settings[n] = chat.Settings{ChatID: id, Active: true, Title: "Group", Locale: common.LocaleRU}
+		chats.managed[[2]int64{n, user.Value}] = true
+		keys := tap("admin:open")
+		if n == -2 {
+			if !slices.Contains(keys, cbManageOpen(id)) {
+				t.Fatal("missing picker")
+			}
+			keys = tap(cbManageOpen(id))
+		}
+		if !slices.Contains(keys, "admin:return") {
+			t.Fatal("missing group exit")
+		}
+		keys = tap(chatScope(id).prefix() + "admin:return")
+		if n == -1 && !slices.Contains(keys, "d:home") {
+			t.Fatal("single group loops back to itself")
+		}
+		if n == -2 && !slices.Contains(keys, cbManageOpen(id)) {
+			t.Fatal("lost group picker")
+		}
+	}
 }

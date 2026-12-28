@@ -25,24 +25,34 @@ func (h *UpdateHandler) hasHubAccess(ctx context.Context, user common.UserID) bo
 }
 
 func (h *UpdateHandler) adminHub(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
+	return h.adminLanding(ctx, target, userID, locale, false)
+}
+
+func (h *UpdateHandler) adminLanding(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, returning bool) error {
 	ctx = withCallbackScope(ctx, callbackScope{})
 	groups, err := h.managedGroups(ctx, userID)
 	if err != nil {
 		return err
 	}
-	var rows [][]InlineButton
-	if len(groups) > 0 {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.manage", locale), "hub:admin:groups")})
-	}
-	if h.isTeamMatchOperator(ctx, userID) {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.system", locale), "hub:system")})
-	}
-	if len(rows) == 0 {
+	if !h.isTeamMatchOperator(ctx, userID) {
+		switch {
+		case len(groups) > 1:
+			return h.groupPicker(ctx, target, locale, groups, "d:settings")
+		case returning:
+			return h.privateSettingsMenu(ctx, target, userID, locale)
+		case len(groups) == 1:
+			return h.openManagedChat(ctx, target, userID, locale, groups[0].ChatID)
+		}
 		if p := surfaceFrom(ctx); p != nil && p.menu != nil {
 			return chat.ErrAccessDenied
 		}
 		return h.refuse(ctx, target, locale, "d:home")
 	}
+	var rows [][]InlineButton
+	if len(groups) > 0 {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.manage", locale), "admin:open:groups")})
+	}
+	rows = append(rows, []InlineButton{button(h.Texts.Get("hub.system", locale), "hub:system")})
 	if p := surfaceFrom(ctx); p == nil || p.menu == nil {
 		rows = append(rows, []InlineButton{h.backButton(locale, "d:settings")})
 	}
@@ -122,7 +132,7 @@ func (h *UpdateHandler) systemToolsMenu(ctx context.Context, target replyTarget,
 			[]InlineButton{button(h.Texts.Get("hub.team_match_operators", locale), "hub:team_match_operators")},
 		)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "hub:admin")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "admin:open")})
 	return h.respond(ctx, target, bold(h.Texts.Get("hub.system_title", locale)), &InlineKeyboard{InlineKeyboard: rows})
 }
 

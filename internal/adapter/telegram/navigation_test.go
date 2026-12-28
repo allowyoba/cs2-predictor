@@ -80,9 +80,9 @@ func TestSettingsToggle_AnswersOnceViaToastNotTwice(t *testing.T) {
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: chatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
-	data := "settings:top_tier"
+	data := "cfg:top_tier"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 5, Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 

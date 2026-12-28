@@ -21,9 +21,9 @@ var previewSwitches = []struct {
 	kind     common.ChatNotificationKind
 	callback string
 }{
-	{common.ChatModelOdds, "settings:odds:model"},
-	{common.ChatMarketOdds, "settings:odds:market"},
-	{common.ChatMarketLate, "settings:odds:market_late"},
+	{common.ChatModelOdds, "cfg:odds:model"},
+	{common.ChatMarketOdds, "cfg:odds:market"},
+	{common.ChatMarketLate, "cfg:odds:market_late"},
 }
 
 func previewKind(data string) common.ChatNotificationKind {
@@ -39,59 +39,106 @@ func (h *UpdateHandler) oddsSettings(ctx context.Context, target replyTarget, se
 	if h.Odds == nil {
 		return nil
 	}
-	enabled, err := h.Odds.OddsEnabled(ctx, settings.ChatID)
+	l := settings.Locale
+	policy, err := h.oddsRankingPolicy(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
-	state := h.Texts.Get("odds.off", settings.Locale)
-	if enabled {
-		state = h.Texts.Get("odds.on", settings.Locale)
-	}
-	text := h.Texts.Get("odds.settings", settings.Locale, state)
-	rows := [][]InlineButton{h.switchRow(settings.Locale, "odds.toggle", "settings:odds:toggle", enabled)}
-	if prefs, ok := h.Chats.(common.NotifySwitchboard); ok {
-		values, err := prefs.NotifySettings(ctx, common.ScopeChat, settings.ChatID.Value)
+	_, advanced := h.Odds.(prediction.OddsPolicyStore)
+	if !advanced {
+		policy.Enabled, err = h.Odds.OddsEnabled(ctx, settings.ChatID)
 		if err != nil {
 			return err
 		}
-		rows = append(rows, h.previewRows(settings, values)...)
-		text += "\n\n" + h.Texts.Get("odds.preview_help", settings.Locale)
 	}
-	if store, ok := h.Odds.(prediction.OddsPolicyStore); ok {
-		rows = append([][]InlineButton{{button(h.Texts.Get("odds.presets", settings.Locale), "settings:odds:policy:preview:menu")}}, rows...)
-		policy, err := store.OddsPolicy(ctx, settings.ChatID)
-		if err != nil {
-			return err
-		}
-		text += "\n\n" + h.Texts.Get("odds.policy.help", settings.Locale) + "\n\n" + h.Texts.Get(oddsModeLabel(policy.Mode), settings.Locale)
-		for _, mode := range []prediction.OddsMode{prediction.OddsInstant, prediction.OddsWait, prediction.OddsInfo, prediction.OddsLate, prediction.OddsSeparate} {
-			rows = append(rows, []InlineButton{button(statsFilterLabel(policy.Mode == mode, h.Texts.Get(oddsModeLabel(mode), settings.Locale)), "settings:odds:policy:mode:"+string(mode))})
-		}
-		for _, choice := range []string{"BOTH", "STANDARD", "ODDS"} {
-			selected := policy.Rankings == "BOTH" && choice == "BOTH" || policy.Rankings == "SINGLE" && policy.Primary == choice
-			rows = append(rows, []InlineButton{button(statsFilterLabel(selected, h.Texts.Get(oddsRankingLabel(choice), settings.Locale)), "settings:odds:policy:ranking:"+choice)})
-		}
+	state := h.Texts.Get(ternary(policy.Enabled, "odds.on", "odds.off"), l)
+	text := h.Texts.Get("odds.settings", l, state)
+	rows := [][]InlineButton{h.switchRow(l, "odds.toggle", "cfg:odds:enable:"+ternary(policy.Enabled, "off", "on"), policy.Enabled)}
+	if advanced {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.presets", l), "cfg:odds:policy:preview:menu")},
+			[]InlineButton{button(h.Texts.Get("odds.publication", l, h.Texts.Get(oddsModeLabel(policy.Mode), l)), "cfg:odds:pick:mode")},
+			[]InlineButton{button(h.Texts.Get("odds.display", l, h.Texts.Get(oddsRankingLabel(rankingChoice(policy)), l)), "cfg:odds:pick:ranking")})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:polls")})
+	if _, ok := h.Chats.(common.NotifySwitchboard); ok {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.sources", l), "cfg:odds:pick:sources")})
+	}
+	rows = append(rows, []InlineButton{h.backButton(l, "cfg:section:polls")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
-func (h *UpdateHandler) toggleOdds(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings) (bool, error) {
-	if h.Odds == nil {
-		return false, nil
+
+func rankingChoice(policy prediction.OddsPolicy) string {
+	if policy.Rankings == "BOTH" {
+		return "BOTH"
 	}
-	var enabled bool
-	if err := chat.WithSettingsTransaction(ctx, h.Chats, settings.ChatID, func(txCtx context.Context) error {
-		current, err := h.Odds.OddsEnabled(txCtx, settings.ChatID)
+	return policy.Primary
+}
+
+func (h *UpdateHandler) oddsPicker(ctx context.Context, target replyTarget, s chat.Settings, field string) error {
+	l := s.Locale
+	var rows [][]InlineButton
+	var text string
+	if field == "sources" {
+		repo, err := h.switchboard()
 		if err != nil {
 			return err
 		}
-		enabled = !current
-		return h.Odds.SetOddsEnabled(txCtx, settings.ChatID, enabled)
-	}); err != nil {
+		prefs, err := repo.NotifySettings(ctx, common.ScopeChat, s.ChatID.Value)
+		if err != nil {
+			return err
+		}
+		rows = h.previewRows(s, prefs)
+		text = h.Texts.Get("odds.preview_help", l)
+	} else {
+		policy, err := h.oddsRankingPolicy(ctx, s.ChatID)
+		if err != nil {
+			return err
+		}
+		text = h.Texts.Get("odds.policy.help", l)
+		switch field {
+		case "mode":
+			for _, mode := range []prediction.OddsMode{prediction.OddsInstant, prediction.OddsWait, prediction.OddsInfo, prediction.OddsLate, prediction.OddsSeparate} {
+				rows = append(rows, []InlineButton{button(statsFilterLabel(policy.Mode == mode, h.Texts.Get(oddsModeLabel(mode), l)), "cfg:odds:review:mode:"+string(mode))})
+			}
+		case "ranking":
+			text = h.Texts.Get("odds.display_help", l)
+			for _, choice := range []string{"BOTH", "STANDARD", "ODDS"} {
+				rows = append(rows, []InlineButton{button(statsFilterLabel(rankingChoice(policy) == choice, h.Texts.Get(oddsRankingLabel(choice), l)), "cfg:odds:review:ranking:"+choice)})
+			}
+		default:
+			return newValidationError("invalid odds page")
+		}
+	}
+	rows = append(rows, []InlineButton{h.backButton(l, "cfg:odds")})
+	return h.respond(ctx, target, managedScreenContext(target, s, text), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) reviewOddsChoice(ctx context.Context, target replyTarget, s chat.Settings, data string) error {
+	field, value, ok := strings.Cut(strings.TrimPrefix(data, "cfg:odds:review:"), ":")
+	policy := prediction.DefaultOddsPolicy()
+	if !ok || applyOddsPolicyChoice(&policy, field, value) != nil {
+		return newValidationError("invalid odds selection")
+	}
+	l := s.Locale
+	title, details := oddsRankingLabel(value), h.Texts.Get("odds.display_help", l)
+	if field == "mode" {
+		title = oddsModeLabel(policy.Mode)
+		disclosure := "odds.disclosure." + value
+		details = h.Texts.Get(disclosure, l) + "\n" + h.Texts.Get("odds.effective", l)
+	}
+	rows := [][]InlineButton{{button(h.Texts.Get("odds.apply", l), "cfg:odds:policy:"+field+":"+value)}, {h.backButton(l, "cfg:odds:pick:"+field)}}
+	text := bold(h.Texts.Get(title, l)) + "\n" + details
+	return h.respond(ctx, target, managedScreenContext(target, s, text), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) setOddsEnabled(ctx context.Context, cb *CallbackQuery, target replyTarget, s chat.Settings, enabled bool) (bool, error) {
+	if h.Odds == nil {
+		return false, newValidationError("odds unavailable")
+	}
+	if err := chat.WithSettingsTransaction(ctx, h.Chats, s.ChatID, func(tx context.Context) error { return h.Odds.SetOddsEnabled(tx, s.ChatID, enabled) }); err != nil {
 		return false, err
 	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "odds", ternary(enabled, "on", "off"))
-	return false, h.oddsSettings(ctx, target, settings)
+	h.logAdminAction(ctx, s.ChatID, &cb.From, "odds", ternary(enabled, "on", "off"))
+	return false, h.oddsSettings(ctx, target, s)
 }
 func (h *UpdateHandler) oddsBoard(ctx context.Context, target replyTarget, settings chat.Settings, data string) error {
 	if h.Odds == nil {
@@ -114,7 +161,7 @@ func (h *UpdateHandler) changeOddsPolicy(ctx context.Context, cb *CallbackQuery,
 	if !ok {
 		return false, nil
 	}
-	parts := strings.Split(strings.TrimPrefix(data, "settings:odds:policy:"), ":")
+	parts := strings.Split(strings.TrimPrefix(data, "cfg:odds:policy:"), ":")
 	if len(parts) != 2 {
 		return false, newValidationError("invalid odds setting")
 	}
@@ -209,18 +256,18 @@ func (h *UpdateHandler) previewOddsPreset(ctx context.Context, target replyTarge
 	}
 	text := h.Texts.Get("odds.presets", locale)
 	var rows [][]InlineButton
-	back := "settings:odds"
+	back := "cfg:odds"
 	if name == "menu" {
 		for _, key := range []string{"points", "info", "dual", "contest"} {
-			rows = append(rows, []InlineButton{button(h.Texts.Get(labels[key].title, locale), "settings:odds:policy:preview:"+key)})
+			rows = append(rows, []InlineButton{button(h.Texts.Get(labels[key].title, locale), "cfg:odds:policy:preview:"+key)})
 		}
 	} else {
 		if _, _, err := prediction.OddsPreset(name); err != nil {
 			return newValidationError("invalid odds preset")
 		}
 		text = h.Texts.Get(labels[name].title, locale) + "\n\n" + h.Texts.Get(labels[name].example, locale) + "\n\n" + h.Texts.Get("odds.effective", locale)
-		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.apply", locale), "settings:odds:policy:preset:"+name)})
-		back = "settings:odds:policy:preview:menu"
+		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.apply", locale), "cfg:odds:policy:preset:"+name)})
+		back = "cfg:odds:policy:preview:menu"
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, back)})
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})

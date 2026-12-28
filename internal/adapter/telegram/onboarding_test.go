@@ -42,7 +42,7 @@ func TestMenu_PointsAFreshChatAtPickingItsGames(t *testing.T) {
 		t.Fatalf("expected the menu to name the missing step, got %q", text)
 	}
 	markup, _ := json.Marshal(fresh["reply_markup"])
-	if !strings.Contains(string(markup), "settings:games") {
+	if !strings.Contains(string(markup), "cfg:games") {
 		t.Fatalf("expected a direct route to the games screen, got %s", markup)
 	}
 

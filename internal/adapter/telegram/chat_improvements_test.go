@@ -67,7 +67,7 @@ func TestMenuTrackingIncludesPrivateMenusAndExcludesMessagesWithoutMenus(t *test
 	settings := targetTestChat(t, h, chats, common.ChatID{Value: -100})
 	store := &menuTestStore{}
 	h.MenuMessages = store
-	keyboard := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("Menu", "menu:events")}}}
+	keyboard := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("Menu", "admin:events")}}}
 	if err := h.send(context.Background(), settings.ChatID, "Menu", keyboard, nil); err != nil {
 		t.Fatal(err)
 	}

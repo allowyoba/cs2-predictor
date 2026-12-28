@@ -57,7 +57,7 @@ func TestPlayers_MenuOffersThePlayerEntry(t *testing.T) {
 	handler, chats := newTestHandler(t, server)
 	settings := targetTestChat(t, handler, chats, common.ChatID{Value: -100})
 
-	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "menu:targets")); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(targetCallback(settings.ChatID.Value, "admin:targets"))); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)

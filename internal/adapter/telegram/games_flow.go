@@ -64,8 +64,8 @@ func (h *UpdateHandler) reviewGameDisable(ctx context.Context, target replyTarge
 	name := h.Texts.Get(gameLabelKey(code), settings.Locale)
 	text := h.Texts.Get("games.disable_review", settings.Locale, bold(escapeHTML(name)))
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("games.disable_request", settings.Locale), "settings:games:off:"+string(code))},
-		{h.backButton(settings.Locale, "settings:games")},
+		{button(h.Texts.Get("games.disable_request", settings.Locale), "cfg:games:off:"+string(code))},
+		{h.backButton(settings.Locale, "cfg:games")},
 	}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }

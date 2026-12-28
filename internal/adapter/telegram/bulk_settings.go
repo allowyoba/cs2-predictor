@@ -92,7 +92,7 @@ func (h *UpdateHandler) bulkMenu(ctx context.Context, cb *CallbackQuery, target 
 	if err != nil {
 		return err
 	}
-	back := []InlineButton{h.backButton(settings.Locale, "menu:settings")}
+	back := []InlineButton{h.backButton(settings.Locale, "cfg:section:results")}
 	if len(targets) == 0 {
 		return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("bulk.no_targets", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
 	}
@@ -194,6 +194,6 @@ func (h *UpdateHandler) bulkApply(ctx context.Context, cb *CallbackQuery, screen
 	if skipped > 0 {
 		text += "\n" + h.Texts.Get("bulk.skipped", settings.Locale, skipped)
 	}
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "menu:settings")}}}
+	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "cfg:section:results")}}}
 	return h.respond(ctx, screen, managedScreenContext(screen, settings, text), &kb)
 }

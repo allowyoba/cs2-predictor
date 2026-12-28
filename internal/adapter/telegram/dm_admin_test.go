@@ -95,7 +95,7 @@ func TestMenu_ShowsDMHandoffButtonInGroupWhenBotUsernameSet(t *testing.T) {
 		t.Fatalf("expected a DM deep-link URL button in the group /menu keyboard, got urls %v", urls)
 	}
 	for _, cd := range cds {
-		if cd == "menu:events" || cd == "menu:settings" {
+		if cd == "admin:events" || cd == "cfg:root" {
 			t.Fatalf("expected the direct events/settings buttons to be replaced by the DM handoff button, found %q", cd)
 		}
 	}
@@ -114,7 +114,7 @@ func TestMenu_KeepsAdministrationPrivateWithoutBotUsername(t *testing.T) {
 	}
 
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "g:events") || slices.Contains(cds, "menu:settings") {
+	if !slices.Contains(cds, "g:events") || slices.Contains(cds, "cfg:root") {
 		t.Fatalf("expected read-only events when BotUsername is unresolved, got %v", cds)
 	}
 }
@@ -269,7 +269,7 @@ func TestPrivateCallback_DelegatesSettingsToggleToTheManagedChat(t *testing.T) {
 	userID := common.UserID{Value: 42}
 	_ = chats.SetDMSession(context.Background(), userID, groupChatID)
 
-	data := "settings:locale"
+	data := "cfg:locale"
 	privateMessageID := int64(999)
 	cb := &CallbackQuery{
 		ID:      "cb1",
@@ -291,7 +291,7 @@ func TestPrivateCallback_DelegatesSettingsToggleToTheManagedChat(t *testing.T) {
 		t.Fatalf("group chat locale = %v, want EN (the toggle should have applied to the managed chat)", saved.Locale)
 	}
 
-	// Exactly one answerCallbackQuery call — the settings:locale handler
+	// Exactly one answerCallbackQuery call — the cfg:locale handler
 	// already toasts (answered=true); handlePrivateCallback must not also
 	// call it, or Telegram would reject the second attempt.
 	answerCalls := 0
@@ -322,7 +322,7 @@ func TestPrivateCallback_NoDMSessionRejectsUnknownButton(t *testing.T) {
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
 
-	data := "settings:locale" // group-style callback data, but no DM session set
+	data := "cfg:locale" // group-style callback data, but no DM session set
 	cb := &CallbackQuery{
 		ID:      "cb1",
 		From:    User{ID: 42, FirstName: "Admin"},

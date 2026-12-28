@@ -115,12 +115,15 @@ func TestTargets_MenuIsReachableFromPrivateManagement(t *testing.T) {
 	if err := handler.openManagedChat(t.Context(), sendTarget(common.ChatID{Value: 1}, nil), common.UserID{Value: 1}, common.LocaleRU, settings.ChatID); err != nil {
 		t.Fatal(err)
 	}
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, chatScope(settings.ChatID).prefix()+"cfg:section:tournaments")); err != nil {
+		t.Fatal(err)
+	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "menu:targets") {
+	if !slices.Contains(cds, "admin:targets") {
 		t.Fatalf("missing private team management %v", cds)
 	}
 	*calls = nil
-	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, chatScope(settings.ChatID).prefix()+"menu:targets")); err != nil {
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, chatScope(settings.ChatID).prefix()+"admin:targets")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ = findKeyboardButtons(*calls)

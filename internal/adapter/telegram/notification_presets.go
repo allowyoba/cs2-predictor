@@ -15,9 +15,9 @@ func (h *UpdateHandler) notificationPresets(ctx context.Context, target replyTar
 	if name == "" {
 		rows := [][]InlineButton{}
 		for _, key := range []string{"minimal", "basic", "all"} {
-			rows = append(rows, []InlineButton{button(h.Texts.Get(presetLabel(key), settings.Locale), "settings:preset:"+key)})
+			rows = append(rows, []InlineButton{button(h.Texts.Get(presetLabel(key), settings.Locale), "cfg:preset:"+key)})
 		}
-		rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:notify")})
+		rows = append(rows, []InlineButton{h.backButton(settings.Locale, "cfg:notify")})
 		return h.respond(ctx, target, h.Texts.Get("notify.preset.choose", settings.Locale), &InlineKeyboard{InlineKeyboard: rows})
 	}
 	desired := common.NotificationPreset(name)
@@ -57,7 +57,7 @@ func (h *UpdateHandler) notificationPresets(ctx context.Context, target replyTar
 		}
 	}
 	lines = append(lines, "", h.quietHoursLabel(settings), h.Texts.Get("notify.quiet_scope_hint", settings.Locale))
-	return h.respond(ctx, target, strings.Join(lines, "\n"), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(h.Texts.Get("notify.preset.apply", settings.Locale), "settings:presetapply:"+name)}, {h.backButton(settings.Locale, "settings:presets")}}})
+	return h.respond(ctx, target, strings.Join(lines, "\n"), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(h.Texts.Get("notify.preset.apply", settings.Locale), "cfg:presetapply:"+name)}, {h.backButton(settings.Locale, "cfg:presets")}}})
 }
 
 func presetLabel(name string) string {

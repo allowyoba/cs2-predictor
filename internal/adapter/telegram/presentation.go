@@ -43,7 +43,7 @@ func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale c
 		err = h.seasonScreen(ctx, target, userID, locale, action.Callback)
 	case strings.HasPrefix(action.Callback, "duel:"):
 		err = h.duelScreen(ctx, target, userID, locale, action.Callback)
-	case action.Callback == "hub:admin":
+	case action.Callback == "admin:open":
 		err = h.adminHub(ctx, target, userID, locale)
 	case action.Callback != "":
 		cb := CallbackQuery{ID: "miniapp", From: user, Message: &Message{MessageID: -1, Chat: Chat{ID: userID.Value, Type: "private"}}, Data: &action.Callback}

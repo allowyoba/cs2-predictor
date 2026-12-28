@@ -15,7 +15,7 @@ const adminAccessPagePrefix = "hub:access:next:"
 
 func (h *UpdateHandler) miniAppAccessQueue(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, cursor string) error {
 	if !h.isRootTeamMatchOperator(userID) {
-		return h.refuse(ctx, target, locale, "hub:admin")
+		return h.refuse(ctx, target, locale, "admin:open")
 	}
 	back := []InlineButton{h.backButton(locale, "hub:system")}
 	repo, ok := h.miniAppAccessRepo()
@@ -94,7 +94,7 @@ func parseAdminAccessCursor(cursor string) (*chat.MiniAppRequestCursor, error) {
 
 func (h *UpdateHandler) miniAppAccessRequest(ctx context.Context, target replyTarget, operator common.UserID, locale common.LocaleCode, raw string) error {
 	if !h.isRootTeamMatchOperator(operator) {
-		return h.refuse(ctx, target, locale, "hub:admin")
+		return h.refuse(ctx, target, locale, "admin:open")
 	}
 	subjectID, cursor, _ := strings.Cut(raw, ":")
 	if _, err := parseAdminAccessCursor(cursor); err != nil {

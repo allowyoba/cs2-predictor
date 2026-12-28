@@ -190,7 +190,7 @@ func TestGroupedSurveySelectionAndReturnPath(t *testing.T) {
 			keys, _ := run(surveyTabRoute(i))
 			for _, n := range tab.questions {
 				bit := 1 << (n - 1)
-				if n < 1 || n > len(surveyOptionCounts) || seen&bit != 0 || !slices.Contains(keys, "settings:survey:preview:"+strconv.Itoa(n)) {
+				if n < 1 || n > len(surveyOptionCounts) || seen&bit != 0 || !slices.Contains(keys, "cfg:survey:preview:"+strconv.Itoa(n)) {
 					t.Fatal("missing or duplicate question")
 				}
 				seen |= bit
@@ -198,7 +198,7 @@ func TestGroupedSurveySelectionAndReturnPath(t *testing.T) {
 				if strings.HasPrefix(label, surveyShortPrefix) || utf8.RuneCountInString(label) > 26 {
 					t.Fatalf("invalid question label %d", n)
 				}
-				back, preview := run("settings:survey:preview:" + strconv.Itoa(n))
+				back, preview := run("cfg:survey:preview:" + strconv.Itoa(n))
 				if !slices.Contains(back, surveyTabRoute(i)) || !strings.Contains(preview, escapeHTML(h.surveyForGroup(s, n).Question)) {
 					t.Fatal("preview lost the selected category or full question")
 				}
@@ -208,18 +208,18 @@ func TestGroupedSurveySelectionAndReturnPath(t *testing.T) {
 			t.Fatal("not all questions are reachable")
 		}
 		for _, step := range []struct{ screen, next string }{
-			{"setup:pick:0", "setup:pick:1"}, {"setup:pick:1", "setup:pick:1:1"}, {"setup:pick:1:1", "setup:pick:17:1"},
-			{"setup:pick:17:1", "setup:review:17:1"}, {"setup:review:17:1", "setup:pick:17:1"},
+			{"ask:pick:0", "ask:pick:1"}, {"ask:pick:1", "ask:pick:1:1"}, {"ask:pick:1:1", "ask:pick:17:1"},
+			{"ask:pick:17:1", "ask:review:17:1"}, {"ask:review:17:1", "ask:pick:17:1"},
 		} {
 			buttons, _ := run(step.screen)
 			if !slices.Contains(buttons, step.next) {
 				t.Fatalf("lost selection between %s and %s", step.screen, step.next)
 			}
-			if !strings.Contains(step.screen, ":review:") && containsPrefix(buttons, "setup:send:") {
+			if !strings.Contains(step.screen, ":review:") && containsPrefix(buttons, "ask:send:") {
 				t.Fatal("publish exposed before review")
 			}
 		}
-		_, body := run("setup:review:" + strconv.Itoa(setupAll))
+		_, body := run("ask:review:" + strconv.Itoa(setupAll))
 		if utf8.RuneCountInString(body) > 4096 || !strings.Contains(body, h.Texts.Get("survey.multiple", locale)) || strings.Contains(body, "{0}") {
 			t.Fatal("invalid all-question review")
 		}
@@ -277,10 +277,10 @@ func TestAppBackUsesOnlyTheScopedReturnAction(t *testing.T) {
 	chats.settings[id.Value] = s
 	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
 	for _, tc := range []struct{ action, back string }{
-		{"setup:pick:17:1", "settings:root"},
-		{"setup:review:17:1", "setup:pick:17:1"},
-		{"settings:survey:preview:13", "settings:survey:list:1"},
-		{"settings:section:results", "settings:root"},
+		{"ask:pick:17:1", "cfg:section:surveys"},
+		{"ask:review:17:1", "ask:pick:17:1"},
+		{"cfg:survey:preview:13", "cfg:survey:list:1"},
+		{"cfg:section:results", "cfg:root"},
 	} {
 		view, err := h.Menu(t.Context(), common.UserID{Value: 42}, common.LocaleEN, common.MenuAction{ChatID: &id.Value, Callback: tc.action})
 		if err != nil || len(view.Messages) < 1 || len(*calls) != 0 {
@@ -293,7 +293,7 @@ func TestAppBackUsesOnlyTheScopedReturnAction(t *testing.T) {
 			t.Fatalf("incorrect return action for %s", tc.action)
 		}
 	}
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(h.Texts.Get("nav.back", common.LocaleRU), "setup:send:1")}}}
+	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(h.Texts.Get("nav.back", common.LocaleRU), "ask:send:1")}}}
 	if kb.menuBack() != "" {
 		t.Fatal("a label must never mark a write as a back action")
 	}

@@ -565,9 +565,9 @@ func TestSettingsLocaleCallback_TogglesAndRequiresManager(t *testing.T) {
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: chatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
-	data := "settings:locale"
+	data := "cfg:locale"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -592,9 +592,9 @@ func TestSettingsLocaleCallback_DeniedForPlainMember(t *testing.T) {
 	_, _ = chats.Save(context.Background(), original)
 	// newTestHandler already wires a MEMBER-role membership by default.
 
-	data := "settings:locale"
+	data := "cfg:locale"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Random"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -602,21 +602,21 @@ func TestSettingsLocaleCallback_DeniedForPlainMember(t *testing.T) {
 	if updated.Locale != common.LocaleRU {
 		t.Fatalf("locale = %s, want unchanged RU (access should have been denied)", updated.Locale)
 	}
-	body := privateCallbackAlert(t, *calls)
+	body := managementNotice(t, *calls)
 	if !strings.Contains(body, ru(t, "error.forbidden")) {
 		t.Fatalf("expected the forbidden reply, got %q", body)
 	}
 }
 
-// menu:settings and settings:moderators must deny a plain, non-privileged
+// cfg:root and cfg:moderators must deny a plain, non-privileged
 // group member exactly like every one of their own child actions already
-// does (settings:locale above, settings:timezone, moderators:add, ...) —
+// does (cfg:locale above, cfg:timezone, moderators:add, ...) —
 // regression coverage for a gap where both routes had no guard at all and
 // so were reachable (including via a forged/replayed callback_data
 // naming a chat the caller has nothing to do with — Telegram doesn't bind
 // callback_data to the button tapped) with no check whatsoever.
 func TestMenuSettingsAndModeratorsCallback_DeniedForPlainMember(t *testing.T) {
-	for _, data := range []string{"menu:settings", "settings:moderators", "settings:root", "settings:section:messages"} {
+	for _, data := range []string{"cfg:root", "cfg:moderators", "cfg:section:messages"} {
 		t.Run(data, func(t *testing.T) {
 			srv, calls := newRecordingServer(t)
 			defer srv.Close()
@@ -626,10 +626,10 @@ func TestMenuSettingsAndModeratorsCallback_DeniedForPlainMember(t *testing.T) {
 			// newTestHandler already wires a MEMBER-role membership by default.
 
 			cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Random"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-			if err := handler.handleCallback(context.Background(), cb); err != nil {
+			if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 				t.Fatal(err)
 			}
-			body := privateCallbackAlert(t, *calls)
+			body := managementNotice(t, *calls)
 			if !strings.Contains(body, ru(t, "error.forbidden")) {
 				t.Fatalf("%s: expected the forbidden reply, got %q", data, body)
 			}
@@ -971,7 +971,7 @@ func TestModeratorRemove_RequiresConfirmationBeforeRemoving(t *testing.T) {
 
 	askData := cbModeratorRemove(modID)
 	cb := &CallbackQuery{ID: "ask", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 1, Chat: Chat{ID: -1, Type: "group"}}, Data: &askData}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	if stillMod, _ := chats.IsModerator(context.Background(), chatID, modID); !stillMod {
@@ -993,7 +993,7 @@ func TestModeratorRemove_RequiresConfirmationBeforeRemoving(t *testing.T) {
 
 	doData := cbModeratorRemoveDo(modID)
 	cb2 := &CallbackQuery{ID: "do", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 1, Chat: Chat{ID: -1, Type: "group"}}, Data: &doData}
-	if err := handler.handleCallback(context.Background(), cb2); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb2)); err != nil {
 		t.Fatal(err)
 	}
 	if stillMod, _ := chats.IsModerator(context.Background(), chatID, modID); stillMod {

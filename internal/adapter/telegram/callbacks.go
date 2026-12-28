@@ -48,6 +48,9 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 		h.recordNavigation(nil, "group", data, chat.ErrAccessDenied)
 		return h.alert(ctx, cb.ID, h.Texts.Get("menu.not_yours", settings.Locale))
 	}
+	if strings.HasPrefix(data, "cfg:") || strings.HasPrefix(data, "ask:") || strings.HasPrefix(data, "admin:") || strings.HasPrefix(data, "moderators:") {
+		return h.alert(ctx, cb.ID, h.Texts.Get("dashboard.private_admin", settings.Locale))
+	}
 	return h.groupCallback(withCallbackScope(ctx, scope), cb, *settings, data)
 }
 
@@ -168,10 +171,12 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.playerCallback(ctx, target, userID, locale, data)
 	case strings.HasPrefix(data, "d:"):
 		err = h.dashboardAction(withCallbackScope(ctx, callbackScope{}), target, userID, locale, data)
-	case data == "hub:admin":
+	case data == "admin:return":
+		err = h.adminLanding(ctx, target, userID, locale, true)
+	case data == "admin:open":
 		err = h.adminHub(ctx, target, userID, locale)
-	case data == "hub:admin:groups":
-		err = h.managedChatsMenu(ctx, target, userID, locale, "hub:admin")
+	case data == "admin:open:groups":
+		err = h.managedChatsMenu(ctx, target, userID, locale, "admin:open")
 	case data == "hub:system":
 		err = h.systemToolsMenu(ctx, target, userID, locale)
 	case data == "hub:provider_status":
@@ -459,10 +464,8 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 			break
 		}
 		err = h.teamMatchQueueMenu(ctx, target, userID, locale, 0)
-	case data == "manage:chats":
-		err = h.managedChatsMenu(ctx, target, userID, locale, "d:home")
-	case strings.HasPrefix(data, "manage:open:"):
-		id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "manage:open:"), 36, 64)
+	case strings.HasPrefix(data, "admin:group:"):
+		id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "admin:group:"), 36, 64)
 		if parseErr != nil || id >= 0 {
 			err = newValidationError("invalid managed chat id")
 		} else {

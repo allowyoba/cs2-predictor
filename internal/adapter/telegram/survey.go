@@ -180,13 +180,13 @@ func questionTab(n int) int {
 
 func surveyTabRoute(tab int) string {
 	if tab == 0 {
-		return "settings:survey"
+		return "cfg:survey"
 	}
-	return "settings:survey:list:" + strconv.Itoa(tab)
+	return "cfg:survey:list:" + strconv.Itoa(tab)
 }
 
 func setupRoute(action string, mask, tab int) string {
-	data := "setup:" + action + ":" + strconv.Itoa(mask)
+	data := "ask:" + action + ":" + strconv.Itoa(mask)
 	if tab != 0 {
 		data += ":" + strconv.Itoa(tab)
 	}
@@ -209,7 +209,7 @@ func (h *UpdateHandler) surveyChoices(locale common.LocaleCode, tab int, mask *i
 	for _, n := range surveyTabs[tab].questions {
 		id := strconv.Itoa(n)
 		label := h.Texts.Get(surveyShortPrefix+id, locale)
-		data := "settings:survey:preview:" + id
+		data := "cfg:survey:preview:" + id
 		if mask != nil {
 			bit := 1 << (n - 1)
 			label = ternary(*mask&bit != 0, "✓ ", "○ ") + label
@@ -226,7 +226,7 @@ func (h *UpdateHandler) surveyMenu(ctx context.Context, target replyTarget, sett
 
 func (h *UpdateHandler) singleSurveyChoices(ctx context.Context, target replyTarget, settings chat.Settings, tab int) error {
 	rows := h.surveyChoices(settings.Locale, tab, nil)
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:polls")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "cfg:section:surveys")})
 	text := bold(h.Texts.Get("survey.title", settings.Locale)) + "\n\n" + h.Texts.Get("survey.description", settings.Locale)
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }

@@ -14,6 +14,11 @@ run unattended for months.
 
 ## At a glance
 
+- **Private dashboard.** Use Matches for the schedule and Predictions to find open polls and saved picks.
+  Profile includes personal statistics and competitions. Settings contains help and administration.
+- **Group dashboard.** Open `/menu` to see up to two matches. Rankings opens the top five.
+  Results shows the latest five settled matches from that group. Profile opens a private conversation.
+
 - **Message-editing UI.** Tapping through a menu rewrites the same message instead of spamming new ones; a Back
   button is always there. Small confirmations (toggling a setting, subscribing) answer with a popup toast, not a
   new chat line.
@@ -187,7 +192,7 @@ The bot renders cards locally and uploads them with the poll. The Mini App can p
 
 Telegram menus use ephemeral commands for `/menu` and `/help` in groups. The personal result button
 opens a private overlay; ephemeral screens and charts stay visible only to their recipient.
-Public result posts remain durable. Navigation from older public menus stays compatible.
+Public result posts remain durable. Reopen retired menus with `/menu`. Existing prediction polls keep their votes.
 Leaderboards, match/tournament results and digests use native rich tables and expandable details.
 Dates use Telegram's native time entities with readable fallback text; prompts include a Back button.
 
@@ -203,8 +208,10 @@ Choose a game or chat where applicable. Period selection belongs to Results. Bac
 an open sheet first. In embedded menus it follows the return action supplied by the server.
 A previous write or confirmation is never replayed to reconstruct the screen.
 
-Group settings are split into Games and tournaments, Polls and points, Delivery and time,
-Results and rankings, Language and appearance, and Access and activity. Unrelated saves
+In Telegram, use **Settings → Administration** or `/admin` in private. A single managed group
+opens directly for non-operators. The seven sections are Games and tournaments, Predictions,
+Appearance, Notifications, Surveys, Access and Advanced. Visibility depends on permissions.
+In the Mini App, unrelated saves
 preserve per-group drafts and expanded sections. Losing access removes that group's form
 and its drafts. Approval, if enabled, can be requested directly from the app.
 

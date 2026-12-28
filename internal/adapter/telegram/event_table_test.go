@@ -95,10 +95,10 @@ func TestEventTableRequiresManagerAndIgnoresRepeatedChoice(t *testing.T) {
 		if manager {
 			h.Authorization = chat.NewAuthorizationService(h.Chats, fakeMembership{role: chat.RoleAdministrator})
 		}
-		for _, data := range []string{"settings:event_table:2", "settings:notification_mode:1"} {
+		for _, data := range []string{"cfg:event_table:2", "cfg:notification_mode:1"} {
 			cb := &CallbackQuery{ID: "test", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: id.Value, Type: "group"}}, Data: &data}
 			for range 2 {
-				if err := h.handleCallback(ctx, cb); err != nil {
+				if err := h.handleCallback(ctx, managementTap(cb)); err != nil {
 					t.Fatal(err)
 				}
 			}

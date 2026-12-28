@@ -47,11 +47,11 @@ func TestSingleSurveyBindsPreviewAndQueuesOnce(t *testing.T) {
 	preview := func(index string) string {
 		t.Helper()
 		n := len(*calls)
-		run("settings:survey:preview:" + index)
+		run("cfg:survey:preview:" + index)
 		msgs := (*calls)[n:]
 		buttons, _ := findKeyboardButtons(msgs)
 		for _, key := range buttons {
-			if !strings.HasPrefix(key, "settings:survey:send:") {
+			if !strings.HasPrefix(key, "cfg:survey:send:") {
 				continue
 			}
 			if len(chatScope(common.ChatID{Value: -9223372036854775808}).prefix()+key) > callbackDataLimit {
@@ -66,7 +66,7 @@ func TestSingleSurveyBindsPreviewAndQueuesOnce(t *testing.T) {
 	if msg := stringValue((*calls)[0]["text"]); !strings.Contains(msg, "Demo &lt;&amp;&gt;") || !strings.Contains(msg, "#45") {
 		t.Fatal("destination missing from preview")
 	}
-	run("settings:survey:send:5")
+	run("cfg:survey:send:5")
 	run(send + "a")
 	run(strings.Replace(send, ":5:", ":6:", 1))
 	cb.From.ID = 100
@@ -150,12 +150,12 @@ func TestSingleSurveyRechecksDelegatedPermission(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw, _ := json.Marshal(view)
-		if !strings.Contains(string(raw), h.Texts.Get("error.forbidden", h.userLocale(t.Context(), actor))) || strings.Contains(string(raw), "setup:review:") {
+		if !strings.Contains(string(raw), h.Texts.Get("error.forbidden", h.userLocale(t.Context(), actor))) || strings.Contains(string(raw), "ask:review:") {
 			t.Fatal("missing permission denial")
 		}
 	}
-	denied("setup:pick:1")
-	view, err := cb("settings:survey:preview:1")
+	denied("ask:pick:1")
+	view, err := cb("cfg:survey:preview:1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestSingleSurveyRechecksDelegatedPermission(t *testing.T) {
 					continue
 				}
 				scope, key := splitCallbackScope(*b.CallbackData)
-				if strings.HasPrefix(key, "settings:survey:send:") && scope.chatID != nil && *scope.chatID == s.ChatID {
+				if strings.HasPrefix(key, "cfg:survey:send:") && scope.chatID != nil && *scope.chatID == s.ChatID {
 					send = key
 				}
 			}
@@ -187,7 +187,7 @@ func TestSingleSurveyRechecksDelegatedPermission(t *testing.T) {
 		t.Fatal("Mini App did not queue silently", err)
 	}
 	encoded, _ := json.Marshal(receipt)
-	if !strings.Contains(string(encoded), h.Texts.Get("survey.queued", s.Locale)) || strings.Contains(string(encoded), "settings:survey:send:") {
+	if !strings.Contains(string(encoded), h.Texts.Get("survey.queued", s.Locale)) || strings.Contains(string(encoded), "cfg:survey:send:") {
 		t.Fatal("expected a receipt without a second send button")
 	}
 	var q queuedSetupSurvey

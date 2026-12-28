@@ -70,7 +70,7 @@ func (h *UpdateHandler) browseTargets(ctx context.Context, target replyTarget, s
 	if err != nil {
 		return err
 	}
-	back := h.backButton(settings.Locale, "menu:targets")
+	back := h.backButton(settings.Locale, "admin:targets")
 	if len(entries) == 0 {
 		kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
 			{button(h.Texts.Get(kind.searchLabelKey, settings.Locale), kind.searchData)},

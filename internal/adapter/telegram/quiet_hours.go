@@ -108,7 +108,7 @@ var quietPresets = []struct{ from, to int }{
 	{0, 7 * 60},
 }
 
-func cbQuietPreset(index int) string { return "settings:quiet:" + strconv.Itoa(index) }
+func cbQuietPreset(index int) string { return "cfg:quiet:" + strconv.Itoa(index) }
 
 // formatQuietWindow renders a window the way the buttons show it.
 func formatQuietWindow(from, to int) string {
@@ -150,7 +150,7 @@ func (h *UpdateHandler) quietHoursView(ctx context.Context, target replyTarget, 
 	rows = append(rows,
 		[]InlineButton{button(offLabel, cbQuietPreset(-1))},
 		[]InlineButton{h.ruleButton("quiet_silent", settings.QuietSilent, settings.Locale)},
-		[]InlineButton{h.backButton(settings.Locale, "settings:notify")},
+		[]InlineButton{h.backButton(settings.Locale, "cfg:notify")},
 	)
 	text := bold(escapeHTML(h.quietHoursLabel(settings))) + "\n\n" +
 		h.Texts.Get("settings.quiet_hint", settings.Locale, code(escapeHTML(settings.Timezone)))

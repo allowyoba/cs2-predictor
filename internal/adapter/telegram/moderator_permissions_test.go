@@ -138,10 +138,10 @@ func TestModeratorsAdd_DeniedForPlainModerator(t *testing.T) {
 
 	data := "moderators:add"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Mod"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
-	body := privateCallbackAlert(t, *calls)
+	body := managementNotice(t, *calls)
 	if !strings.Contains(body, ru(t, "error.forbidden")) {
 		t.Fatalf("expected the forbidden reply for a non-admin moderator, got %q", body)
 	}
@@ -166,13 +166,13 @@ func TestModeratorPermissions_AdminEditsExistingModeratorViaPresets(t *testing.T
 	subject := permWizardSubject(permPurposeEditModerator, target)
 	data := cbPermPreset(permPurposeEditModerator, subject, "content")
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 
 	applyData := cbPermApply(permPurposeEditModerator, subject, permMask(chat.PresetContent()))
 	cb2 := &CallbackQuery{ID: "cb2", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &applyData}
-	if err := handler.handleCallback(context.Background(), cb2); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb2)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -205,7 +205,7 @@ func TestModeratorAssign_FromParticipants(t *testing.T) {
 	subject := permWizardSubject(permPurposeAssignNew, candidate)
 	applyData := cbPermApply(permPurposeAssignNew, subject, permMask(chat.PresetFullAccess()))
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &applyData}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -232,16 +232,16 @@ func TestGranularPermission_StatsOnlyModeratorCannotChangeLocale(t *testing.T) {
 	_, _ = chats.Save(context.Background(), original)
 	_ = chats.AddModerator(context.Background(), chat.Moderator{ChatID: chatID, UserID: common.UserID{Value: 1}, AppointedBy: common.UserID{Value: 999}, Permissions: chat.PresetStatsOnly()})
 
-	data := "settings:locale"
+	data := "cfg:locale"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "StatsMod"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	updated, _ := chats.Find(context.Background(), chatID)
 	if updated.Locale != common.LocaleRU {
 		t.Fatalf("locale = %s, want unchanged RU (view_stats must not grant settings access)", updated.Locale)
 	}
-	body := privateCallbackAlert(t, *calls)
+	body := managementNotice(t, *calls)
 	if !strings.Contains(body, ru(t, "error.forbidden")) {
 		t.Fatalf("expected the forbidden reply, got %q", body)
 	}
@@ -259,9 +259,9 @@ func TestGranularPermission_GroupSettingsModeratorCanChangeLocale(t *testing.T) 
 	_, _ = chats.Save(context.Background(), original)
 	_ = chats.AddModerator(context.Background(), chat.Moderator{ChatID: chatID, UserID: common.UserID{Value: 1}, AppointedBy: common.UserID{Value: 999}, Permissions: []chat.Permission{chat.PermissionManageGroupSettings}})
 
-	data := "settings:locale"
+	data := "cfg:locale"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "SettingsMod"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	updated, _ := chats.Find(context.Background(), chatID)
@@ -317,7 +317,8 @@ func buttonCallbackDatas(buttons []map[string]any) []string {
 	var out []string
 	for _, b := range buttons {
 		if cd, ok := b["callback_data"].(string); ok {
-			out = append(out, cd)
+			_, action := splitCallbackScope(cd)
+			out = append(out, action)
 		}
 	}
 	return out
@@ -340,7 +341,7 @@ func TestModeratorsCardCallback_RendersPermissionsAndEditButton(t *testing.T) {
 
 	data := cbModeratorCard(target)
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	text := lastEditedText(t, *calls)
@@ -371,7 +372,7 @@ func TestModeratorsPick_ListsParticipantsNotAlreadyModerators(t *testing.T) {
 
 	data := cbModeratorPick(0)
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	callbackDatas := buttonCallbackDatas(lastEditedButtons(t, *calls))
@@ -403,7 +404,7 @@ func TestPermWizard_ManualToggleFlow(t *testing.T) {
 	tap := func(data string) {
 		t.Helper()
 		cb := &CallbackQuery{ID: "cb", From: admin, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-		if err := handler.handleCallback(context.Background(), cb); err != nil {
+		if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -422,7 +423,7 @@ func TestPermWizard_ManualToggleFlow(t *testing.T) {
 	if !strings.Contains(text, ru(t, "moderators.toggle_title")) {
 		t.Fatalf("expected the manual toggle screen, got %q", text)
 	}
-	if strings.Contains(text, "✅") {
+	if strings.Contains(text, "✓") {
 		t.Fatalf("expected every permission to start unchecked, got %q", text)
 	}
 
@@ -437,7 +438,7 @@ func TestPermWizard_ManualToggleFlow(t *testing.T) {
 			labels = append(labels, s)
 		}
 	}
-	if !containsPrefix(labels, "✅ "+ru(t, "moderators.perm.manage_events")) {
+	if !containsPrefix(labels, "✓ "+ru(t, "moderators.perm.manage_events")) {
 		t.Fatalf("expected manage_events to now show checked, got %v", labels)
 	}
 
@@ -475,10 +476,10 @@ func TestInvitationRevoke_AskThenDoPreventsLaterAcceptance(t *testing.T) {
 
 	applyData := cbPermApply(permPurposeInvitation, "", permMask(chat.PresetStatsOnly()))
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &applyData}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
-	if len(*calls) == 0 || (*calls)[0]["ephemeral_message_parameters"] == nil {
+	if len(*calls) == 0 || (*calls)[0]["chat_id"] != float64(cb.From.ID) {
 		t.Fatal("invitation link was not private to the admin")
 	}
 	var token string
@@ -488,7 +489,7 @@ func TestInvitationRevoke_AskThenDoPreventsLaterAcceptance(t *testing.T) {
 
 	askData := cbInvitationRevokeAsk(token)
 	askCB := &CallbackQuery{ID: "cb2", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &askData}
-	if err := handler.handleCallback(context.Background(), askCB); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(askCB)); err != nil {
 		t.Fatal(err)
 	}
 	text := lastEditedText(t, *calls)
@@ -498,7 +499,7 @@ func TestInvitationRevoke_AskThenDoPreventsLaterAcceptance(t *testing.T) {
 
 	doData := cbInvitationRevokeDo(token)
 	doCB := &CallbackQuery{ID: "cb3", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &doData}
-	if err := handler.handleCallback(context.Background(), doCB); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(doCB)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -506,7 +507,7 @@ func TestInvitationRevoke_AskThenDoPreventsLaterAcceptance(t *testing.T) {
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleMember})
 	acceptData := cbInvitationAccept(token)
 	acceptCB := &CallbackQuery{ID: "cb4", From: User{ID: acceptor.Value, FirstName: "Newbie"}, Message: &Message{MessageID: 5, Chat: Chat{ID: acceptor.Value, Type: "private"}}, Data: &acceptData}
-	if err := handler.handleCallback(context.Background(), acceptCB); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(acceptCB)); err != nil {
 		t.Fatal(err)
 	}
 	isMod, err := chats.IsModerator(context.Background(), chatID, acceptor)
@@ -537,7 +538,7 @@ func TestInvitation_CreateAndAccept(t *testing.T) {
 	// Admin creates the invitation via the wizard's "i" purpose.
 	applyData := cbPermApply(permPurposeInvitation, "", permMask(chat.PresetStatsOnly()))
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &applyData}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	if len(invitations.items) != 1 {
@@ -553,7 +554,7 @@ func TestInvitation_CreateAndAccept(t *testing.T) {
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, perChatMembership{admins: map[int64][]common.UserID{-1: {{Value: 1}}}})
 	acceptData := cbInvitationAccept(token)
 	acceptCB := &CallbackQuery{ID: "cb2", From: User{ID: acceptor.Value, FirstName: "Newbie"}, Message: &Message{MessageID: 5, Chat: Chat{ID: acceptor.Value, Type: "private"}}, Data: &acceptData}
-	if err := handler.handleCallback(context.Background(), acceptCB); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(acceptCB)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -573,7 +574,7 @@ func TestInvitation_CreateAndAccept(t *testing.T) {
 
 	// A second accept attempt must not double-spend the invitation.
 	acceptCB2 := &CallbackQuery{ID: "cb3", From: User{ID: 999, FirstName: "Other"}, Message: &Message{MessageID: 6, Chat: Chat{ID: 999, Type: "private"}}, Data: &acceptData}
-	if err := handler.handleCallback(context.Background(), acceptCB2); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(acceptCB2)); err != nil {
 		t.Fatal(err)
 	}
 	isMod2, _ := chats.IsModerator(context.Background(), chatID, common.UserID{Value: 999})

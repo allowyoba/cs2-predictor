@@ -101,7 +101,7 @@ func (q queuedSetupSurvey) enqueue(ctx context.Context, store setupSurveyStore) 
 const setupAll = 1<<len(surveyOptionCounts) - 1
 
 func (h *UpdateHandler) setupSurvey(ctx context.Context, cb *CallbackQuery, target replyTarget, s chat.Settings, data string) (bool, error) {
-	action, raw, _ := strings.Cut(strings.TrimPrefix(data, "setup:"), ":")
+	action, raw, _ := strings.Cut(strings.TrimPrefix(data, "ask:"), ":")
 	value, stamp, _ := strings.Cut(raw, ":")
 	mask, err := strconv.Atoi(value)
 	if err != nil || mask < 0 || mask > setupAll || !s.Active {
@@ -175,7 +175,7 @@ func (h *UpdateHandler) pickSetup(ctx context.Context, target replyTarget, s cha
 	if _, ok := h.Outbox.(surveyHistoryReader); ok && target.chatID.Value > 0 {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.history", s.Locale), surveyPageData(mask, 0))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(s.Locale, "settings:root")})
+	rows = append(rows, []InlineButton{h.backButton(s.Locale, "cfg:section:surveys")})
 	text := bold(h.Texts.Get("setup.title", s.Locale)) + "\n" + h.Texts.Get("setup.selected", s.Locale, count, len(surveyOptionCounts)) + "\n\n" + h.Texts.Get("setup.help", s.Locale)
 	return h.respond(ctx, target, managedScreenContext(target, s, text), &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -189,7 +189,7 @@ func (h *UpdateHandler) reviewSetup(ctx context.Context, target replyTarget, s c
 	for _, q := range questions {
 		lines = append(lines, h.questionPreview(s.Locale, q))
 	}
-	rows := [][]InlineButton{{button(h.Texts.Get("setup.send", s.Locale, len(questions)), "setup:send:"+strconv.Itoa(mask)+":"+stamp)}, {h.backButton(s.Locale, setupRoute("pick", mask, tab))}}
+	rows := [][]InlineButton{{button(h.Texts.Get("setup.send", s.Locale, len(questions)), "ask:send:"+strconv.Itoa(mask)+":"+stamp)}, {h.backButton(s.Locale, setupRoute("pick", mask, tab))}}
 	return h.respond(ctx, target, strings.Join(lines, "\n\n"), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -218,5 +218,5 @@ func (h *UpdateHandler) queueSetup(ctx context.Context, cb *CallbackQuery, s cha
 	if count > 0 {
 		h.logAdminAction(ctx, s.ChatID, &cb.From, "setup_survey", strconv.Itoa(count))
 	}
-	return h.surveyReceipt(ctx, cb, s, h.Texts.Get("setup.queued", s.Locale, count, len(questions)-count), "setup:pick:0")
+	return h.surveyReceipt(ctx, cb, s, h.Texts.Get("setup.queued", s.Locale, count, len(questions)-count), "ask:pick:0")
 }

@@ -181,10 +181,10 @@ func TestUpcomingEmptyScheduleRespectsGrants(t *testing.T) {
 	}{
 		{name: "member"},
 		{name: "admin in shared menu", grant: chat.PermissionManageMatches, group: true},
-		{name: "matches", grant: chat.PermissionManageMatches, want: "menu:targets"},
+		{name: "matches", grant: chat.PermissionManageMatches, want: "admin:targets"},
 		{name: "events", grant: chat.PermissionManageEvents, want: "events:add"},
 		{name: "no games", grant: chat.PermissionManageEvents, noGames: true},
-		{name: "first setup", grant: chat.PermissionManageGroupSettings, noGames: true, want: "settings:games"},
+		{name: "first setup", grant: chat.PermissionManageGroupSettings, noGames: true, want: "cfg:games"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, locale := range []common.LocaleCode{common.LocaleEN, common.LocaleRU} {

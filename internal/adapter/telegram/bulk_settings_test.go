@@ -74,7 +74,7 @@ func TestSettingsView_OffersBulkApplyOnlyInDM(t *testing.T) {
 
 	for _, private := range []bool{false, true} {
 		*calls = nil
-		data := "menu:settings"
+		data := "cfg:section:results"
 		if _, err := handler.routeCallback(context.Background(), bulkCallback(data, private), source, data); err != nil {
 			t.Fatal(err)
 		}

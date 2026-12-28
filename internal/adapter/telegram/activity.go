@@ -89,26 +89,18 @@ func navigationSection(data string) string {
 	if strings.HasPrefix(data, "bulk:") {
 		return "settings"
 	}
-	if strings.HasPrefix(data, "setup:") || strings.HasPrefix(data, "settings:survey:") {
+	if strings.HasPrefix(data, "ask:") || strings.HasPrefix(data, "cfg:survey:") {
 		return "survey"
 	}
 	area, rest, _ := strings.Cut(data, ":")
+	if area == "cfg" {
+		return "settings"
+	}
+	if area == "admin" {
+		return "manage"
+	}
 	if area == "d" || area == "g" {
-		sub, _, _ := strings.Cut(rest, ":")
-		switch sub {
-		case "matches":
-			return "schedule"
-		case "events", "settings", "results":
-			return sub
-		case "stats", "rank", "odds":
-			return "stats"
-		case "predictions":
-			return "day"
-		case "profile":
-			return "player"
-		default:
-			return "menu"
-		}
+		return dashboardSection(rest)
 	}
 	if area == "pstats" {
 		sub, _, _ := strings.Cut(rest, ":")
@@ -124,5 +116,23 @@ func navigationSection(data string) string {
 		return area
 	default:
 		return "other"
+	}
+}
+
+func dashboardSection(rest string) string {
+	sub, _, _ := strings.Cut(rest, ":")
+	switch sub {
+	case "matches":
+		return "schedule"
+	case "events", "settings", "results":
+		return sub
+	case "stats", "rank", "odds":
+		return "stats"
+	case "predictions":
+		return "day"
+	case "profile":
+		return "player"
+	default:
+		return "menu"
 	}
 }

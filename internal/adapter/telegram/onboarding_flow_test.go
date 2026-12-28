@@ -50,7 +50,7 @@ func TestOnboarding_GreetsAGroupTheMomentItIsAdded(t *testing.T) {
 	}
 	// And the one step that unblocks everything else is a tap away.
 	markup, _ := json.Marshal((*calls)[0]["reply_markup"])
-	if !strings.Contains(string(markup), "settings:games") {
+	if !strings.Contains(string(markup), "cfg:games") {
 		t.Fatalf("expected a route to the games screen, got %s", markup)
 	}
 }

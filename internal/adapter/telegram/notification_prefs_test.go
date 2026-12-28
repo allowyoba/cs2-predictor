@@ -36,7 +36,7 @@ func TestNotifications_DefaultToOff(t *testing.T) {
 		}
 	}
 	label := allButtonLabels(*calls)["notify:toggle:"+string(common.NotifyResultRecaps)]
-	if !strings.HasPrefix(label, "❌ ") {
+	if !strings.HasPrefix(label, "○ ") {
 		t.Fatalf("recaps switch does not read as off: %q", label)
 	}
 }
@@ -132,15 +132,15 @@ func TestChatNotifications_DefaultsAndToggleIndependently(t *testing.T) {
 	}
 	cds, _ := findKeyboardButtons(*calls)
 	for _, kind := range common.ChatNotificationKinds {
-		if !slices.Contains(cds, "settings:notify:"+string(kind)) {
+		if !slices.Contains(cds, "cfg:notify:"+string(kind)) {
 			t.Fatalf("no switch for %s, so it could never be turned off: %v", kind, cds)
 		}
 	}
 	for _, kind := range common.ChatNotificationKinds {
-		label := allButtonLabels(*calls)["settings:notify:"+string(kind)]
-		prefix := "❌ "
+		label := allButtonLabels(*calls)["cfg:notify:"+string(kind)]
+		prefix := "○ "
 		if kind == common.ChatPlayerYear || kind == common.ChatPollMedia || kind == common.ChatVisualCards {
-			prefix = "✅ "
+			prefix = "✓ "
 		}
 		if !strings.HasPrefix(label, prefix) {
 			t.Fatalf("%s unexpected default: %q", kind, label)
@@ -168,14 +168,14 @@ func TestChatNotifications_DefaultsAndToggleIndependently(t *testing.T) {
 		if common.PreferenceCategory(common.ScopeChat, string(kind)) != "standings" {
 			continue
 		}
-		label := afterToggle["settings:notify:"+string(kind)]
+		label := afterToggle["cfg:notify:"+string(kind)]
 		if kind == common.ChatNotifyDigests || kind == common.ChatPlayerYear {
-			if !strings.HasPrefix(label, "✅ ") {
+			if !strings.HasPrefix(label, "✓ ") {
 				t.Fatalf("digests switch does not read as on: %q", label)
 			}
 			continue
 		}
-		if !strings.HasPrefix(label, "❌ ") {
+		if !strings.HasPrefix(label, "○ ") {
 			t.Fatalf("%s switch does not read as off: %q", kind, label)
 		}
 	}
@@ -199,9 +199,9 @@ func TestOperatorAlerts_EveryKindHasASwitchAndExpectedDefault(t *testing.T) {
 	}
 	for _, kind := range common.AdminAlertKinds {
 		label := allButtonLabels(*calls)["alerts:toggle:"+string(kind)]
-		prefix := "❌ "
+		prefix := "○ "
 		if kind == common.AdminAlertChatMembership {
-			prefix = "✅ "
+			prefix = "✓ "
 		}
 		if !strings.HasPrefix(label, prefix) {
 			t.Fatalf("wrong default for %s: %q", kind, label)
@@ -211,10 +211,10 @@ func TestOperatorAlerts_EveryKindHasASwitchAndExpectedDefault(t *testing.T) {
 
 // Through the real callback route, not the screen function: an exact route
 // is handed the whole string it matched, so a handler that treats the
-// remainder as a notification kind reads "settings:notify" as one and
+// remainder as a notification kind reads "cfg:notify" as one and
 // answers the group with "could not do that". The direct-call test above
 // could never have caught it.
-func TestChatNotifications_OpenAndToggleFromTheGroupSettingsMenu(t *testing.T) {
+func TestChatNotifications_OpenAndToggleFromPrivateGroupSettings(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server)
@@ -227,8 +227,9 @@ func TestChatNotifications_OpenAndToggleFromTheGroupSettingsMenu(t *testing.T) {
 
 	tap := func(data string) {
 		t.Helper()
+		data = chatScope(chatID).prefix() + data
 		cb := &CallbackQuery{ID: "cb", From: User{ID: 7, FirstName: "Admin"},
-			Message: &Message{MessageID: 1, Chat: Chat{ID: chatID.Value, Type: "group"}}, Data: &data}
+			Message: &Message{MessageID: 1, Chat: Chat{ID: 7, Type: "private"}}, Data: &data}
 		if err := handler.handleCallback(ctx, cb); err != nil {
 			t.Fatal(err)
 		}
@@ -237,14 +238,14 @@ func TestChatNotifications_OpenAndToggleFromTheGroupSettingsMenu(t *testing.T) {
 		}
 	}
 
-	tap("settings:notify")
-	tap("settings:notifycat:standings")
+	tap("cfg:notify")
+	tap("cfg:notifycat:standings")
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "settings:notify:"+string(common.ChatNotifyDigests)) {
+	if !slices.Contains(cds, "cfg:notify:"+string(common.ChatNotifyDigests)) {
 		t.Fatalf("the notifications screen did not render its switches: %v", cds)
 	}
 
-	tap("settings:notify:" + string(common.ChatNotifyDigests))
+	tap("cfg:notify:" + string(common.ChatNotifyDigests))
 	prefs, _ := chats.NotifySettings(ctx, common.ScopeChat, chatID.Value)
 	if !prefs[string(common.ChatNotifyDigests)] {
 		t.Fatal("tapping the switch through the route did not store anything")
@@ -333,7 +334,7 @@ func TestPlayerYearCanBeDisabledFromDefault(t *testing.T) {
 	if on, exists := prefs[string(common.ChatPlayerYear)]; !exists || on {
 		t.Fatalf("explicit off not stored: %+v", prefs)
 	}
-	if label := allButtonLabels(*calls)["settings:notify:player_of_year"]; !strings.HasPrefix(label, "❌ ") {
+	if label := allButtonLabels(*calls)["cfg:notify:player_of_year"]; !strings.HasPrefix(label, "○ ") {
 		t.Fatalf("toggle UI: %s", label)
 	}
 }

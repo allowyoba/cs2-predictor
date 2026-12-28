@@ -97,7 +97,7 @@ func (h *UpdateHandler) moderatorsView(ctx context.Context, target replyTarget, 
 	if controls.admin {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("moderators.add", settings.Locale), "moderators:add")})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:access")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "cfg:section:access")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -113,7 +113,7 @@ func (h *UpdateHandler) moderatorCardView(ctx context.Context, target replyTarge
 			break
 		}
 	}
-	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "settings:moderators")}}}
+	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "cfg:moderators")}}}
 	if mod == nil {
 		return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("moderators.empty", settings.Locale)), back)
 	}
@@ -129,7 +129,7 @@ func (h *UpdateHandler) moderatorCardView(ctx context.Context, target replyTarge
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("moderators.card_edit", settings.Locale), cbPermStart(permPurposeEditModerator, permWizardSubject(permPurposeEditModerator, userID)))},
 		{button(h.Texts.Get("moderators.card_remove", settings.Locale), cbModeratorRemove(userID))},
-		{h.backButton(settings.Locale, "settings:moderators")},
+		{h.backButton(settings.Locale, "cfg:moderators")},
 	}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), kb)
 }
@@ -139,7 +139,7 @@ func (h *UpdateHandler) assignMenuView(ctx context.Context, target replyTarget, 
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("moderators.assign_invite", settings.Locale), cbPermStart(permPurposeInvitation, ""))},
 		{button(h.Texts.Get("moderators.assign_participants", settings.Locale), cbModeratorPick(0))},
-		{h.backButton(settings.Locale, "settings:moderators")},
+		{h.backButton(settings.Locale, "cfg:moderators")},
 	}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), kb)
 }
@@ -254,7 +254,7 @@ func (h *UpdateHandler) permToggleView(ctx context.Context, target replyTarget, 
 	for i, p := range chat.AllPermissions() {
 		mark := "⬜ "
 		if mask&(1<<i) != 0 {
-			mark = "✅ "
+			mark = "✓ "
 		}
 		newMask := mask ^ (1 << i)
 		rows = append(rows, []InlineButton{button(mark+h.Texts.Get(permissionLabelKey(p), settings.Locale), cbPermToggle(purpose, subject, newMask))})
@@ -387,7 +387,7 @@ func (h *UpdateHandler) invitationCreatedView(ctx context.Context, target replyT
 	text += "\n\n" + h.Texts.Get("moderators.invite_permissions_label", settings.Locale) + "\n" + h.permissionListText(inv.Permissions, settings.Locale)
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("moderators.invite_revoke", settings.Locale), cbInvitationRevokeAsk(inv.Token))},
-		{h.backButton(settings.Locale, "settings:moderators")},
+		{h.backButton(settings.Locale, "cfg:moderators")},
 	}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), kb)
 }
@@ -395,7 +395,7 @@ func (h *UpdateHandler) invitationCreatedView(ctx context.Context, target replyT
 func (h *UpdateHandler) invitationRevokeAskView(ctx context.Context, target replyTarget, settings chat.Settings, token string) error {
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("moderators.invite_revoke", settings.Locale), cbInvitationRevokeDo(token))},
-		{h.backButton(settings.Locale, "settings:moderators")},
+		{h.backButton(settings.Locale, "cfg:moderators")},
 	}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("moderators.invite_revoke_question", settings.Locale)), kb)
 }

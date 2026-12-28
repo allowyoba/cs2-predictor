@@ -38,23 +38,23 @@ func navigationScreens() []screenUnderTest {
 		{
 			name: "chat settings", back: "g:home",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
-				return h.settingsView(context.Background(), target, s, false)
+				return h.settingsView(context.Background(), target, s)
 			},
 		},
 		{
-			name: "games", back: "settings:section:tournaments",
+			name: "games", back: "cfg:section:tournaments",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.gamesView(context.Background(), target, s)
 			},
 		},
 		{
-			name: "chat timezone", back: "settings:section:messages",
+			name: "chat timezone", back: "cfg:section:messages",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.timezoneView(context.Background(), target, s)
 			},
 		},
 		{
-			name: "quiet hours", back: "settings:notify",
+			name: "quiet hours", back: "cfg:notify",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.quietHoursView(context.Background(), target, s)
 			},
@@ -78,7 +78,7 @@ func navigationScreens() []screenUnderTest {
 			},
 		},
 		{
-			name: "add tournament", back: "menu:events",
+			name: "add tournament", back: "admin:events",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.eventAddMenu(context.Background(), target, s)
 			},

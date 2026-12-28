@@ -95,7 +95,7 @@ func sendTarget(chatID common.ChatID, topicID *int64) replyTarget {
 // query's button was attached to — always in cb.Message.Chat, the chat that
 // message lives in, which is NOT necessarily the chat the tapped
 // action logically operates on: a DM admin session dispatches group-chat
-// callback data (settings:*, subscribe:*, ...) from inside a private chat,
+// callback data (cfg:*, subscribe:*, ...) from inside a private chat,
 // so the message being edited lives in the DM even though settings.ChatID
 // is the managed group. fallbackChatID is used only in the defensive case
 // where the callback somehow carries no message at all (handleCallback
@@ -156,18 +156,6 @@ func (h *UpdateHandler) respond(ctx context.Context, target replyTarget, text st
 // drawn into a group or into someone's DM admin panel. Mutates in place:
 // every caller builds its keyboard immediately before sending it.
 func (h *UpdateHandler) scopeKeyboard(ctx context.Context, keyboard *InlineKeyboard) {
-	category, _ := ctx.Value(settingsCategoryKey{}).(string)
-	if category != "" && keyboard != nil {
-		for i, row := range keyboard.InlineKeyboard {
-			for j, item := range row {
-				if item.CallbackData != nil && *item.CallbackData == "menu:settings" {
-					data := "settings:section:" + category
-					keyboard.InlineKeyboard[i][j].CallbackData = &data
-				}
-			}
-		}
-	}
-
 	scope := callbackScopeFrom(ctx)
 	if dropped := scope.applyToKeyboard(keyboard); dropped > 0 {
 		loggerFrom(ctx, h.Log).Warn("oversized callback replaced with expiry notice", "buttons", dropped)

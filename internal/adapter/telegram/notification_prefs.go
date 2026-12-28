@@ -25,15 +25,10 @@ func (h *UpdateHandler) switchboard() (common.NotifySwitchboard, error) {
 	return switchboardOf(h.Chats)
 }
 
-// switchRow renders one switch as a button that toggles it. The on/off
-// state is a leading ✅/❌ mark — the same convention personal_bets.go and
-// screens_events.go already use for a result mark — rather than a trailing
-// word, since a long label plus an appended "enabled"/"disabled" routinely
-// ran past Telegram's per-button width and left the actual state cut off.
 func (h *UpdateHandler) switchRow(locale common.LocaleCode, labelKey, callback string, on bool) []InlineButton {
-	mark := "❌"
+	mark := "○"
 	if on {
-		mark = "✅"
+		mark = "✓"
 	}
 	return []InlineButton{button(mark+" "+h.Texts.Get(labelKey, locale), callback)}
 }
@@ -149,10 +144,10 @@ func (h *UpdateHandler) chatNotificationsMenu(ctx context.Context, target replyT
 		return err
 	}
 
-	rows := [][]InlineButton{{button(h.Texts.Get(presetLabel(common.NotificationPresetName(prefs)), locale), "settings:presets")}}
+	rows := [][]InlineButton{{button(h.Texts.Get(presetLabel(common.NotificationPresetName(prefs)), locale), "cfg:presets")}}
 	for _, category := range []string{"matches", "tournaments", "standings", "holidays"} {
 		on, total := preferenceCount(prefs, category)
-		rows = append(rows, []InlineButton{button(fmt.Sprintf("%s · %d/%d", h.Texts.Get(preferenceTitleKey(category), locale), on, total), "settings:notifycat:"+category)})
+		rows = append(rows, []InlineButton{button(fmt.Sprintf("%s · %d/%d", h.Texts.Get(preferenceTitleKey(category), locale), on, total), "cfg:notifycat:"+category)})
 	}
 	quietLabel := h.Texts.Get("notify.quiet_hours", locale)
 	settings, err := h.Chats.Find(ctx, chatID)
@@ -162,8 +157,8 @@ func (h *UpdateHandler) chatNotificationsMenu(ctx context.Context, target replyT
 	if settings != nil {
 		quietLabel = h.quietHoursLabel(*settings)
 	}
-	rows = append(rows, []InlineButton{button(quietLabel, "settings:quiet")})
-	rows = append(rows, []InlineButton{h.backButton(locale, "settings:section:messages")})
+	rows = append(rows, []InlineButton{button(quietLabel, "cfg:quiet")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "cfg:section:messages")})
 	text := bold(h.Texts.Get("notify.chat.title", locale)) + "\n\n" + h.Texts.Get("notify.chat.explainer", locale) + "\n\n" + h.Texts.Get("notify.quiet_scope_hint", locale)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -198,21 +193,21 @@ func (h *UpdateHandler) chatPreferenceCategoryMenu(ctx context.Context, target r
 			continue
 		}
 		if common.PreferenceCategory(common.ScopeChat, string(kind)) == category {
-			rows = append(rows, h.switchRow(locale, chatNotifyLabelKey(kind), "settings:notify:"+string(kind), common.ChatNotificationEnabled(prefs, kind)))
+			rows = append(rows, h.switchRow(locale, chatNotifyLabelKey(kind), "cfg:notify:"+string(kind), common.ChatNotificationEnabled(prefs, kind)))
 		}
 	}
 	if len(rows) == 0 {
 		return newValidationError("unknown preference category")
 	}
 	if category == "standings" && h.Elections != nil {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("election.open", locale), "settings:year:")})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("election.open", locale), "cfg:year:")})
 	}
-	back := "settings:notify"
+	back := "cfg:notify"
 	switch category {
 	case "polls", "ai":
-		back = "settings:section:polls"
+		back = "cfg:section:polls"
 	case "appearance", "experimental":
-		back = "settings:section:appearance"
+		back = "cfg:section:appearance"
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, back)})
 	text := bold(h.Texts.Get(preferenceTitleKey(category), locale)) + "\n\n" + h.Texts.Get(preferenceHintKey(category), locale)
@@ -382,7 +377,7 @@ func (h *UpdateHandler) pollMediaRows(ctx context.Context, id common.ChatID, loc
 				if value == mode {
 					label = "✅ " + label
 				}
-				rows = append(rows, []InlineButton{button(label, "settings:pollmedia:"+value)})
+				rows = append(rows, []InlineButton{button(label, "cfg:pollmedia:"+value)})
 			}
 		}
 	}

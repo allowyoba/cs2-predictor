@@ -51,7 +51,7 @@ func setupHistoryTest(t *testing.T) (*UpdateHandler, *fakeAdminActions, chat.Set
 func TestSettings_ChangesAreRecordedInTheHistory(t *testing.T) {
 	handler, log, settings, _ := setupHistoryTest(t)
 
-	data := "settings:top_tier"
+	data := "cfg:top_tier"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 7, Chat: Chat{ID: -100, Type: "supergroup"}}, Data: &data}
 	if _, err := handler.routeCallback(context.Background(), cb, settings, data); err != nil {
 		t.Fatal(err)
@@ -82,7 +82,7 @@ func TestHistoryView_ListsRecentChangesWithTheirAuthor(t *testing.T) {
 		CreatedAt: time.Date(2026, 9, 8, 10, 30, 0, 0, time.UTC),
 	}}
 
-	data := "settings:history"
+	data := "cfg:history"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 7, Chat: Chat{ID: -100, Type: "supergroup"}}, Data: &data}
 	if _, err := handler.routeCallback(context.Background(), cb, settings, data); err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestHistoryView_NilAdminActionsIsDistinctFromAGenuinelyEmptyLog(t *testing.
 	handler, _, settings, _ := setupHistoryTest(t)
 	handler.AdminActions = nil
 
-	data := "settings:history"
+	data := "cfg:history"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 7, Chat: Chat{ID: -100, Type: "supergroup"}}, Data: &data}
 	if _, err := handler.routeCallback(context.Background(), cb, settings, data); err == nil {
 		t.Fatal("expected an error when AdminActions is not configured, not a silently-rendered empty screen")
@@ -118,7 +118,7 @@ func TestHistoryView_NilAdminActionsIsDistinctFromAGenuinelyEmptyLog(t *testing.
 func TestHistoryView_EmptyLogSaysSoInsteadOfRenderingAnEmptyList(t *testing.T) {
 	handler, _, settings, calls := setupHistoryTest(t)
 
-	data := "settings:history"
+	data := "cfg:history"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 7, Chat: Chat{ID: -100, Type: "supergroup"}}, Data: &data}
 	if _, err := handler.routeCallback(context.Background(), cb, settings, data); err != nil {
 		t.Fatal(err)
@@ -136,7 +136,7 @@ func TestLogAdminAction_StorageFailureDoesNotFailTheChange(t *testing.T) {
 	handler, log, settings, _ := setupHistoryTest(t)
 	log.recordErr = errors.New("database is on fire")
 
-	data := "settings:top_tier"
+	data := "cfg:top_tier"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 7, Chat: Chat{ID: -100, Type: "supergroup"}}, Data: &data}
 	if _, err := handler.routeCallback(context.Background(), cb, settings, data); err != nil {
 		t.Fatalf("a failed history write must not fail the setting change: %v", err)

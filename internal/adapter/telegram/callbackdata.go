@@ -166,7 +166,7 @@ func cbModeratorRemoveDo(userID common.UserID) string {
 }
 
 func cbManageOpen(chatID common.ChatID) string {
-	return "manage:open:" + strconv.FormatInt(chatID.Value, 36)
+	return "admin:group:" + strconv.FormatInt(chatID.Value, 36)
 }
 
 // --- team-match operator appointment (see team_match.go) ---

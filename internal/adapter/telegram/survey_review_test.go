@@ -78,7 +78,7 @@ func TestSurveyReviewRequiresPrivateAdminAndCurrentAttempt(t *testing.T) {
 	run := func(key string) error { _, err := h.routeCallback(t.Context(), cb, s, key); return err }
 	page := surveyIssuePageData(setupAll, 0)
 	token := compactUUID(uuid.MustParse(store.trial.Attempt))
-	show, redo := "setup:show:8191:"+token, "setup:redo:8191:"+token
+	show, redo := "ask:show:8191:"+token, "ask:redo:8191:"+token
 	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
 	if !errors.Is(run(page), chat.ErrAccessDenied) {
 		t.Fatal("group received private delivery questions")
@@ -135,7 +135,7 @@ func TestSurveyReviewRequiresPrivateAdminAndCurrentAttempt(t *testing.T) {
 		t.Fatal("Mini App skipped role check")
 	}
 	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
-	for _, action := range []string{"setup:redo:0:" + compactUUID(uuid.New()), redo, redo} {
+	for _, action := range []string{"ask:redo:0:" + compactUUID(uuid.New()), redo, redo} {
 		if err := run(action); err != nil {
 			t.Fatal(err)
 		}

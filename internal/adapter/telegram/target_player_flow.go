@@ -24,7 +24,7 @@ func (h *UpdateHandler) requestPlayerSearch(ctx context.Context, cb *CallbackQue
 		"chat_id":      cb.Message.Chat.ID,
 		"text":         text,
 		"parse_mode":   "HTML",
-		"reply_markup": h.promptKeyboard(ctx, settings.Locale, "menu:targets"),
+		"reply_markup": h.promptKeyboard(ctx, settings.Locale, "admin:targets"),
 	}
 	if cb.Message != nil && cb.Message.MessageThreadID != nil {
 		payload["message_thread_id"] = *cb.Message.MessageThreadID

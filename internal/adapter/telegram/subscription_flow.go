@@ -254,7 +254,7 @@ func (h *UpdateHandler) enqueueConfirmationRequests(ctx context.Context, kind ch
 func (h *UpdateHandler) approvalExit(locale common.LocaleCode, kind chat.ApprovalKind) *InlineKeyboard {
 	label, action := "events.mine", "events:mine"
 	if kind == chat.ApprovalDisableGame {
-		label, action = "settings.games", "settings:games"
+		label, action = "settings.games", "cfg:games"
 	}
 	return &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button(h.Texts.Get(label, locale), action)}}}
 }

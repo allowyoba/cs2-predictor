@@ -60,7 +60,7 @@ func TestMiniAppMenuReportsPermissionRevocation(t *testing.T) {
 	menu := &recordingMenu{err: chat.ErrAccessDenied}
 	h := menuHandler(grantedDeps(), menu)
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, settingsRequest(t, http.MethodPost, "/api/miniapp/v1/me/menu", signInitData(t, `{"id":42}`, time.Now()), common.MenuAction{Callback: "menu:settings"}))
+	h.ServeHTTP(w, settingsRequest(t, http.MethodPost, "/api/miniapp/v1/me/menu", signInitData(t, `{"id":42}`, time.Now()), common.MenuAction{Callback: "cfg:root"}))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body)
 	}
@@ -95,7 +95,7 @@ func TestMiniAppAdminLandingUsesVerifiedIdentityAndHidesDeniedMenu(t *testing.T)
 			if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
 				t.Fatal(err)
 			}
-			if (len(view.Messages) > 0) != tc.visible || menu.actor.Value != 42 || menu.action.Callback != "hub:admin" {
+			if (len(view.Messages) > 0) != tc.visible || menu.actor.Value != 42 || menu.action.Callback != "admin:open" {
 				t.Fatalf("unexpected landing: actor=%v action=%+v body=%s", menu.actor, menu.action, w.Body)
 			}
 		})

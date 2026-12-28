@@ -20,11 +20,15 @@ func (h *UpdateHandler) targetsMenu(ctx context.Context, target replyTarget, set
 	// The lists come first and the typing second: picking from what is
 	// there asks less of the reader than knowing how a handle is
 	// spelled, and this menu used to offer only the latter.
+	back := "g:home"
+	if target.chatID.Value > 0 {
+		back = "cfg:section:tournaments"
+	}
 	rows := [][]InlineButton{
 		{button(h.Texts.Get("targets.follow_team", settings.Locale), "targets:browse:0")},
 		{button(h.Texts.Get("targets.follow_player", settings.Locale), "targets:pbrowse:0")},
 		{button(h.Texts.Get("targets.mine", settings.Locale), "targets:mine")},
-		{h.backButton(settings.Locale, "g:home")},
+		{h.backButton(settings.Locale, back)},
 	}
 	text := bold(escapeHTML(h.Texts.Get("targets.title", settings.Locale))) + "\n\n" + h.Texts.Get("targets.explainer", settings.Locale)
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
@@ -40,7 +44,7 @@ func (h *UpdateHandler) requestTargetSearch(ctx context.Context, cb *CallbackQue
 		"chat_id":      cb.Message.Chat.ID,
 		"text":         text,
 		"parse_mode":   "HTML",
-		"reply_markup": h.promptKeyboard(ctx, settings.Locale, "menu:targets"),
+		"reply_markup": h.promptKeyboard(ctx, settings.Locale, "admin:targets"),
 	}
 	if cb.Message != nil && cb.Message.MessageThreadID != nil {
 		payload["message_thread_id"] = *cb.Message.MessageThreadID
@@ -172,7 +176,7 @@ func (h *UpdateHandler) resolveTeamName(ctx context.Context, teamID common.TeamI
 // incomplete.
 func (h *UpdateHandler) targetsMine(ctx context.Context, target replyTarget, settings chat.Settings) error {
 	if h.Targets == nil {
-		return h.respond(ctx, target, h.Texts.Get("targets.empty", settings.Locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "menu:targets")}}})
+		return h.respond(ctx, target, h.Texts.Get("targets.empty", settings.Locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "admin:targets")}}})
 	}
 	subs, err := h.Targets.TargetSubscriptions(ctx, settings.ChatID)
 	if err != nil {
@@ -211,7 +215,7 @@ func (h *UpdateHandler) targetsMine(ctx context.Context, target replyTarget, set
 		rows = append(rows, []InlineButton{button(h.Texts.Get(section.heading, settings.Locale), "noop")})
 		rows = append(rows, body...)
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:targets")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "admin:targets")})
 	body := h.Texts.Get("targets.empty", settings.Locale)
 	if len(rows) > 1 {
 		body = bold(escapeHTML(h.Texts.Get("targets.mine", settings.Locale))) + "\n\n" + h.Texts.Get("follow.mode_explainer", settings.Locale)

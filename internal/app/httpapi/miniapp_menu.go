@@ -54,7 +54,7 @@ func menuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {
 
 // adminMenuHandler serves the administration landing without running a user action.
 func adminMenuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {
-	return menuLanding(deps, menu, "hub:admin")
+	return menuLanding(deps, menu, "admin:open")
 }
 
 // Fixed read-only entry points are safe to refresh when Telegram resumes.
@@ -65,7 +65,7 @@ func menuLanding(deps MiniAppDeps, menu common.MenuSurface, entry string) http.H
 			return
 		}
 		action := common.MenuAction{Callback: entry}
-		if entry != "hub:admin" {
+		if entry != "admin:open" {
 			selected, err := scopeFrom(r)
 			if err != nil || (selected.ChatID != nil && selected.ChatID.Value >= 0) {
 				http.Error(w, "invalid group", http.StatusBadRequest)

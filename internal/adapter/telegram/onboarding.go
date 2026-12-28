@@ -39,7 +39,7 @@ func (h *UpdateHandler) welcomeNewChat(ctx context.Context, update *ChatMemberUp
 	if err != nil {
 		return err
 	}
-	return h.sendOnboardingStep(ctx, saved, "onboarding.welcome", "settings:games", "settings.games")
+	return h.sendOnboardingStep(ctx, saved, "onboarding.welcome", "cfg:games", "settings.games")
 }
 
 // sendOnboardingStep posts one step: what just happened or what this is,

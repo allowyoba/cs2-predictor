@@ -29,3 +29,48 @@ func TestDashboardTopFiveAndPrivatePosition(t *testing.T) {
 		}
 	}
 }
+
+func managementTap(cb *CallbackQuery) *CallbackQuery {
+	if cb.Message.Chat.Type == "private" {
+		return cb
+	}
+	tap := *cb
+	message := *cb.Message
+	data := chatScope(common.ChatID{Value: message.Chat.ID}).prefix() + *cb.Data
+	message.Chat = Chat{ID: cb.From.ID, Type: "private"}
+	tap.Message = &message
+	tap.Data = &data
+	return &tap
+}
+
+func TestManagementButtonsRejectedInGroup(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
+	id := common.ChatID{Value: -1}
+	chats.settings[-1] = chat.Settings{ChatID: id, Locale: common.LocaleRU, Active: true}
+	for _, data := range []string{"cfg:locale", "cfg:root", "ask:pick:0", "moderators:add", "admin:events"} {
+		*calls = nil
+		if err := h.handleCallback(t.Context(), &CallbackQuery{ID: "test", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}); err != nil {
+			t.Fatal(err)
+		}
+		if privateCallbackAlert(t, *calls) != ru(t, "dashboard.private_admin") || chats.settings[-1].Locale != common.LocaleRU {
+			t.Fatal("management exposed in group")
+		}
+	}
+}
+
+func managementNotice(t *testing.T, calls []map[string]any) string {
+	t.Helper()
+	var body string
+	for _, c := range calls {
+		if dest, ok := c["chat_id"].(float64); ok {
+			if dest <= 0 {
+				t.Fatal("management notice sent to group")
+			}
+			body = recordedText(c)
+		}
+	}
+	return body
+}

@@ -23,7 +23,8 @@ func (h *UpdateHandler) localeName(of, in common.LocaleCode) string {
 	return h.Texts.Get(ternary(of == common.LocaleEN, "locale.english", "locale.russian"), in)
 }
 
-func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, settings chat.Settings, dmContext bool) error {
+func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, settings chat.Settings) error {
+	dmContext := target.chatID.Value > 0
 	locale := settings.Locale
 	category, _ := ctx.Value(settingsCategoryKey{}).(string)
 	controls, err := h.visibleControls(ctx, target, settings.ChatID)
@@ -31,32 +32,36 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 		return err
 	}
 	sections := h.settingsSections(settings, controls)
-	text := bold(escapeHTML(h.Texts.Get("menu.settings", locale)))
-	var rows [][]InlineButton
-	if category == "" && controls.admin {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.title", locale), "setup:pick:0")})
+	text := bold(h.Texts.Get("menu.settings", locale))
+	back := "g:home"
+	if dmContext {
+		back = "admin:return"
 	}
-	if !controls.settings && category != "access" {
-		category = ""
+	var rows [][]InlineButton
+	if category == "" && len(settings.EnabledGames) == 0 && controls.settings {
+		text += "\n" + h.Texts.Get("menu.setup_games", locale)
+		rows = append(rows, []InlineButton{button(h.Texts.Get("settings.games", locale), "cfg:games")})
 	}
 	for _, section := range sections {
-		if !controls.settings && section.category != "access" {
+		if len(section.rows) == 0 {
 			continue
 		}
 		if category == "" {
-			rows = append(rows, []InlineButton{button(h.Texts.Get(section.titleKey, locale), "settings:section:"+section.category)})
+			rows = append(rows, []InlineButton{button(h.Texts.Get(section.titleKey, locale), "cfg:section:"+section.category)})
+			continue
 		}
 		if category == section.category {
-			text += "\n" + bold(escapeHTML(h.Texts.Get(section.titleKey, locale))) + "\n" + h.Texts.Get(section.titleKey+"_hint", locale)
+			text = bold(h.Texts.Get(section.titleKey, locale)) + "\n" + h.Texts.Get(section.titleKey+"_hint", locale)
 			rows = section.rows
+			if !dmContext && category == "results" {
+				rows = rows[:len(rows)-1]
+			}
+			back = "cfg:root"
+			break
 		}
 	}
-	if dmContext && controls.settings && category == "" {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("settings.apply_all", locale), "bulk:menu")})
-	}
-	back := "g:home"
-	if category != "" {
-		back = "settings:root"
+	if len(rows) == 0 {
+		return chat.ErrAccessDenied
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, back)})
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
@@ -73,50 +78,67 @@ func (h *UpdateHandler) settingsSections(settings chat.Settings, controls panelC
 	if settings.DefaultTopTierOnly {
 		mode = h.Texts.Get("settings.tournaments_top", locale)
 	}
-	tournaments := [][]InlineButton{
-		{button(h.Texts.Get("settings.games", locale), "settings:games")},
-		{button(h.Texts.Get("settings.tournaments_label", locale, mode), "settings:top_tier")},
-		{button(h.Texts.Get("settings.auto_subscribe_label", locale, h.autoSubscribeState(settings)), "settings:auto_subscribe")},
-		h.switchRow(locale, "settings.defer_matches", "settings:defer_matches", !settings.PublishMatchesImmediately),
+	var tournaments [][]InlineButton
+	if controls.events {
+		tournaments = append(tournaments, []InlineButton{button(h.Texts.Get("menu.events", locale), "admin:events")})
+	}
+	if controls.matches {
+		tournaments = append(tournaments, []InlineButton{button(h.Texts.Get("targets.menu_entry", locale), "admin:targets")})
+	}
+	if controls.settings {
+		tournaments = append(tournaments, [][]InlineButton{
+			{button(h.Texts.Get("settings.games", locale), "cfg:games")},
+			{button(h.Texts.Get("settings.tournaments_label", locale, mode), "cfg:top_tier")},
+			{button(h.Texts.Get("settings.auto_subscribe_label", locale, h.autoSubscribeState(settings)), "cfg:auto_subscribe")},
+			h.switchRow(locale, "settings.defer_matches", "cfg:defer_matches", !settings.PublishMatchesImmediately),
+		}...)
 	}
 	polls := [][]InlineButton{
-		{button(h.Texts.Get("notify.section.polls", locale), "settings:notifycat:polls")},
-		{button(h.Texts.Get("settings.scoring", locale, h.pointsModeLabel(settings.PointsMode, locale)), "settings:scoring")},
-		{button(h.Texts.Get("notify.section.ai", locale), "settings:notifycat:ai")},
-		{button(h.Texts.Get("settings.ai_ranked", locale, h.settingState(settings.AIBenchmarkRanked, locale)), "settings:ai_ranked")},
-		{button(h.Texts.Get("survey.title", locale), "settings:survey")},
+		{button(h.Texts.Get("notify.section.polls", locale), "cfg:notifycat:polls")},
+		{button(h.Texts.Get("settings.scoring", locale, h.pointsModeLabel(settings.PointsMode, locale)), "cfg:scoring")},
+		{button(h.Texts.Get("notify.section.ai", locale), "cfg:notifycat:ai")},
+		{button(h.Texts.Get("settings.ai_ranked", locale, h.settingState(settings.AIBenchmarkRanked, locale)), "cfg:ai_ranked")},
 	}
 	if h.Odds != nil {
-		polls = append(polls, []InlineButton{button(h.Texts.Get("odds.button", locale), "settings:odds")})
+		polls = append(polls, []InlineButton{button(h.Texts.Get("odds.button", locale), "cfg:odds")})
 	}
-	appearance := [][]InlineButton{{button(h.Texts.Get("settings.language_label", locale, h.localeName(locale, locale)), "settings:locale")}}
+	appearance := [][]InlineButton{{button(h.Texts.Get("settings.language_label", locale, h.localeName(locale, locale)), "cfg:locale")}}
 	if settings.GameEnabled(competition.GameCS2) {
-		appearance = append(appearance, []InlineButton{button(h.flagSourceLabel(settings), "settings:flags")})
+		appearance = append(appearance, []InlineButton{button(h.flagSourceLabel(settings), "cfg:flags")})
 	}
-	appearance = append(appearance, []InlineButton{button(h.Texts.Get("notify.section.appearance", locale), "settings:notifycat:appearance")}, []InlineButton{button(h.Texts.Get("notify.section.experimental", locale), "settings:notifycat:experimental")})
-	access := []InlineButton{button(h.Texts.Get("settings.moderators", locale), "settings:moderators")}
+	appearance = append(appearance, []InlineButton{button(h.Texts.Get("notify.section.appearance", locale), "cfg:notifycat:appearance")}, []InlineButton{button(h.Texts.Get("notify.section.experimental", locale), "cfg:notifycat:experimental")})
+	access := []InlineButton{button(h.Texts.Get("settings.moderators", locale), "cfg:moderators")}
 	if controls.stats {
-		access = append(access, button(h.Texts.Get("settings.history", locale), "settings:history"))
+		access = append(access, button(h.Texts.Get("settings.history", locale), "cfg:history"))
 	}
-	return []settingsSection{
-		{"tournaments", "settings.section_tournaments", tournaments},
+	sections := []settingsSection{{"tournaments", "settings.section_tournaments", tournaments}}
+	accessSection := settingsSection{"access", "settings.section_access", [][]InlineButton{access}}
+	if !controls.settings {
+		return append(sections, accessSection)
+	}
+	surveys := [][]InlineButton{}
+	if controls.admin {
+		surveys = append(surveys, []InlineButton{button(h.Texts.Get("setup.title", locale), "ask:pick:0")})
+	}
+	surveys = append(surveys, []InlineButton{button(h.Texts.Get("survey.title", locale), "cfg:survey")})
+	return append(sections, []settingsSection{
 		{"polls", "settings.section_polls", polls},
-		{"messages", "settings.section_messages", [][]InlineButton{
-			{button(h.Texts.Get("settings.notifications", locale), "settings:notify")},
-			{button(h.Texts.Get("settings.match_updates", locale, h.settingState(settings.MatchUpdatesImmediate, locale)), "settings:match_updates")},
-			{button(h.Texts.Get("settings.timezone_label", locale, settings.Timezone), "settings:timezone")},
-			{button(h.Texts.Get("settings.stream_language_label", locale, h.localeName(settings.StreamLocale(), locale)), "settings:stream_language")},
-		}},
-		{"results", "settings.section_results", [][]InlineButton{
-			{button(h.Texts.Get("settings.notification_mode", locale, h.reportLabel("notification_mode", int(settings.NotificationMode), locale)), "settings:notification_mode")},
-			{button(h.Texts.Get("settings.result_format", locale, h.Texts.Get(ternary(settings.ResultPlainText, "settings.result_text", "settings.result_table"), locale)), "settings:result_format")},
-			{button(h.Texts.Get("settings.result_size", locale, h.resultSizeLabel(settings)), "settings:result_size")},
-			{button(h.Texts.Get("settings.event_table", locale, h.reportLabel("event_table", int(settings.EventTableMode), locale)), "settings:event_table")},
-			{button(h.Texts.Get("settings.result_lists", locale, h.resultListVisibilityLabel(settings.ResultListVisibility, locale)), "settings:result_lists")},
-		}},
 		{"appearance", "settings.section_appearance", appearance},
-		{"access", "settings.section_access", [][]InlineButton{access}},
-	}
+		{"messages", "settings.section_messages", [][]InlineButton{
+			{button(h.Texts.Get("settings.notifications", locale), "cfg:notify")},
+			{button(h.Texts.Get("settings.match_updates", locale, h.settingState(settings.MatchUpdatesImmediate, locale)), "cfg:match_updates")},
+			{button(h.Texts.Get("settings.timezone_label", locale, settings.Timezone), "cfg:timezone")},
+			{button(h.Texts.Get("settings.stream_language_label", locale, h.localeName(settings.StreamLocale(), locale)), "cfg:stream_language")},
+		}},
+		{"surveys", "settings.section_surveys", surveys}, accessSection,
+		{"results", "settings.section_results", [][]InlineButton{
+			{button(h.Texts.Get("settings.notification_mode", locale, h.reportLabel("notification_mode", int(settings.NotificationMode), locale)), "cfg:notification_mode")},
+			{button(h.Texts.Get("settings.result_format", locale, h.Texts.Get(ternary(settings.ResultPlainText, "settings.result_text", "settings.result_table"), locale)), "cfg:result_format")},
+			{button(h.Texts.Get("settings.result_size", locale, h.resultSizeLabel(settings)), "cfg:result_size")},
+			{button(h.Texts.Get("settings.event_table", locale, h.reportLabel("event_table", int(settings.EventTableMode), locale)), "cfg:event_table")},
+			{button(h.Texts.Get("settings.result_lists", locale, h.resultListVisibilityLabel(settings.ResultListVisibility, locale)), "cfg:result_lists")},
+			{button(h.Texts.Get("settings.apply_all", locale), "bulk:menu")},
+		}}}...)
 }
 
 // gameLabelKey maps a GameCode to its i18n key — the only place that
@@ -170,9 +192,9 @@ func (h *UpdateHandler) autoSubscribeView(ctx context.Context, target replyTarge
 		if settings.AutoSubscribesTo(code) {
 			mark = "✅ "
 		}
-		rows = append(rows, []InlineButton{button(mark+h.Texts.Get(gameLabelKey(code), settings.Locale), "settings:auto_subscribe:"+string(code))})
+		rows = append(rows, []InlineButton{button(mark+h.Texts.Get(gameLabelKey(code), settings.Locale), "cfg:auto_subscribe:"+string(code))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:tournaments")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "cfg:section:tournaments")})
 	text := bold(h.Texts.Get("settings.auto_subscribe_title", settings.Locale)) + "\n" +
 		h.Texts.Get("settings.auto_subscribe_hint", settings.Locale)
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
@@ -204,9 +226,9 @@ func (h *UpdateHandler) gamesView(ctx context.Context, target replyTarget, setti
 			mark, action = "✅ ", "review"
 		}
 		label := mark + h.Texts.Get(gameLabelKey(code), settings.Locale)
-		rows = append(rows, []InlineButton{button(label, "settings:games:"+action+":"+string(code))})
+		rows = append(rows, []InlineButton{button(label, "cfg:games:"+action+":"+string(code))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:tournaments")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "cfg:section:tournaments")})
 	text := bold(h.Texts.Get("settings.games_title", settings.Locale))
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -249,7 +271,7 @@ func historyKindKey(kind string) string { return "history.kind." + kind }
 // became unanswerable once administration moved out of the group and into
 // each manager's private chat with the bot.
 func (h *UpdateHandler) historyView(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	back := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "settings:section:access")}}}
+	back := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "cfg:section:access")}}}
 	if h.AdminActions == nil {
 		// Distinct from "no history yet" (below): this deployment has no
 		// AdminActionLog wired at all, which is a configuration gap, not a
@@ -312,9 +334,9 @@ func (h *UpdateHandler) resultSizeView(ctx context.Context, target replyTarget, 
 		if size == current {
 			label = "✅ " + label
 		}
-		choices = append(choices, button(label, "settings:result_size:"+strconv.Itoa(size)))
+		choices = append(choices, button(label, "cfg:result_size:"+strconv.Itoa(size)))
 	}
-	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("settings.result_size_help", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{choices, {h.backButton(settings.Locale, "settings:section:results")}}})
+	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("settings.result_size_help", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{choices, {h.backButton(settings.Locale, "cfg:section:results")}}})
 }
 
 func (h *UpdateHandler) setResultSize(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, raw string) (bool, error) {
@@ -340,22 +362,30 @@ type settingsCategoryKey struct{}
 
 // Callback names identify the section even for keyboards sent before the split.
 func settingsCategoryForCallback(data string) string {
+	switch {
+	case strings.HasPrefix(data, "ask:"):
+		return "surveys"
+	case strings.HasPrefix(data, "bulk:"):
+		return "results"
+	case data == "admin:events" || data == "admin:targets":
+		return "tournaments"
+	}
 	for _, category := range []struct {
 		name    string
 		actions []string
 	}{
 		{"tournaments", []string{"games", "top_tier", "auto_subscribe", "defer_matches"}},
-		{"polls", []string{"odds", "scoring", "exact_tiebreak", "ai_ranked", "survey", "notifycat:polls", "notifycat:ai"}},
+		{"polls", []string{"odds", "scoring", "exact_tiebreak", "ai_ranked", "notifycat:polls", "notifycat:ai"}},
 		{"messages", []string{"notify", "match_updates", "quiet", "quiet_silent", "timezone", "tz", "stream_language"}},
 		{"results", []string{"result_format", "result_size", "result_lists", "event_table", "notification_mode"}},
 		{"appearance", []string{"locale", "flags", "notifycat:appearance", "notifycat:experimental"}},
-		{"access", []string{"moderators", "history"}},
+		{"access", []string{"moderators", "history"}}, {"surveys", []string{"survey"}},
 	} {
-		if data == "settings:section:"+category.name {
+		if data == "cfg:section:"+category.name {
 			return category.name
 		}
 		for _, action := range category.actions {
-			prefix := "settings:" + action
+			prefix := "cfg:" + action
 			if data == prefix || strings.HasPrefix(data, prefix+":") {
 				return category.name
 			}
@@ -377,7 +407,7 @@ func (h *UpdateHandler) toggleResultFormat(ctx context.Context, cb *CallbackQuer
 		return false, err
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "result_format", ternary(saved.ResultPlainText, "TEXT", "TABLE"))
-	return false, h.settingsView(ctx, target, saved, false)
+	return false, h.settingsView(ctx, target, saved)
 }
 
 func (h *UpdateHandler) toggleMatchUpdates(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings) (bool, error) {
@@ -389,7 +419,7 @@ func (h *UpdateHandler) toggleMatchUpdates(ctx context.Context, cb *CallbackQuer
 		return false, err
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "match_updates", h.settingState(saved.MatchUpdatesImmediate, saved.Locale))
-	return false, h.settingsView(ctx, target, saved, false)
+	return false, h.settingsView(ctx, target, saved)
 }
 
 func (h *UpdateHandler) toggleAIRanked(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings) (bool, error) {
@@ -401,17 +431,17 @@ func (h *UpdateHandler) toggleAIRanked(ctx context.Context, cb *CallbackQuery, t
 		return false, err
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "ai_ranked", h.settingState(saved.AIBenchmarkRanked, saved.Locale))
-	return false, h.settingsView(ctx, target, saved, false)
+	return false, h.settingsView(ctx, target, saved)
 }
 
 func (h *UpdateHandler) ruleButton(name string, on bool, locale common.LocaleCode) InlineButton {
 	key := ternary(name == "quiet_silent", "settings.quiet_silent", "settings.exact_tiebreak")
 	label := h.Texts.Get(key, locale, h.settingState(on, locale))
-	return button(label, "settings:"+name+":"+ternary(on, "off", "on"))
+	return button(label, "cfg:"+name+":"+ternary(on, "off", "on"))
 }
 
 func (h *UpdateHandler) setDeliveryOrRankRule(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	key, state, ok := strings.Cut(strings.TrimPrefix(data, "settings:"), ":")
+	key, state, ok := strings.Cut(strings.TrimPrefix(data, "cfg:"), ":")
 	if !ok || (state != "on" && state != "off") || (key != "exact_tiebreak" && key != "quiet_silent") {
 		return false, newValidationError("invalid setting")
 	}

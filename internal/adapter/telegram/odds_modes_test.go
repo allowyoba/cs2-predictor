@@ -265,3 +265,51 @@ func TestOddsDetailsShowVirtualReturn(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDashboardOddsPreviewAndApply(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	store := &oddsModesStore{policy: prediction.DefaultOddsPolicy()}
+	h.Odds = store
+	id := common.ChatID{Value: -1000000001234}
+	chats.settings[id.Value] = chat.Settings{ChatID: id, Active: true, Locale: common.LocaleRU, Title: "Test"}
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
+	actor := common.UserID{Value: 42}
+	open := func(data string) common.MenuView {
+		t.Helper()
+		v, err := h.Menu(t.Context(), actor, common.LocaleRU, common.MenuAction{ChatID: &id.Value, Callback: data})
+		if err != nil || len(v.Messages) == 0 {
+			t.Fatalf("missing view %v", err)
+		}
+		return v
+	}
+	selectButton := func(view common.MenuView, prefix string) string {
+		t.Helper()
+		key := findMenuButton(t, view, prefix)
+		if !strings.HasPrefix(key, chatScope(id).prefix()) || len(key) > callbackDataLimit {
+			t.Fatalf("missing scoped action %s", prefix)
+		}
+		return key
+	}
+	root := open("cfg:odds")
+	enable := selectButton(root, "cfg:odds:enable:on")
+	open(enable)
+	root = open(enable)
+	if !store.policy.Enabled {
+		t.Fatal("repeat click disabled odds")
+	}
+	for _, pair := range [][2]string{{"mode", "INSTANT"}, {"ranking", "STANDARD"}} {
+		before := store.policy
+		pick := open(selectButton(root, "cfg:odds:pick:"+pair[0]))
+		review := open(selectButton(pick, "cfg:odds:review:"+pair[0]+":"+pair[1]))
+		if store.policy != before {
+			t.Fatal("preview mutated settings")
+		}
+		apply := selectButton(review, "cfg:odds:policy:"+pair[0]+":"+pair[1])
+		root = open(apply)
+	}
+	if store.policy.Mode != prediction.OddsInstant || store.policy.ShowOdds() || !store.policy.Enabled || len(*calls) != 0 {
+		t.Fatal("selectors must change independently without sending messages")
+	}
+}

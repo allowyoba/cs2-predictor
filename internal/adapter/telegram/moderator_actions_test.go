@@ -108,7 +108,7 @@ func TestApprovalRecipientsHaveActionPermission(t *testing.T) {
 		data := cbUnsubscribe(event)
 		if kind == chat.ApprovalDisableGame {
 			wantID = 4
-			data = "settings:games:toggle:" + string(competition.GameCS2)
+			data = "cfg:games:toggle:" + string(competition.GameCS2)
 			if err := chats.SetEnabledGames(ctx, group, []competition.GameCode{competition.GameCS2}); err != nil {
 				t.Fatal(err)
 			}
@@ -236,12 +236,12 @@ func TestDisableFromMiniAppIsBoundToOneGroupAndOneRequest(t *testing.T) {
 	if err := chats.SetEnabledGames(ctx, id, []competition.GameCode{competition.GameCS2, competition.GameDota2}); err != nil {
 		t.Fatal(err)
 	}
-	view, err := h.Menu(ctx, actor, common.LocaleEN, common.MenuAction{ChatID: &id.Value, Callback: "settings:games:review:DOTA2"})
+	view, err := h.Menu(ctx, actor, common.LocaleEN, common.MenuAction{ChatID: &id.Value, Callback: "cfg:games:review:DOTA2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	action := findMenuButton(t, view, "settings:games:off:")
-	if action != chatScope(id).prefix()+"settings:games:off:DOTA2" || len(pending.items) > 0 || len(*calls) > 0 {
+	action := findMenuButton(t, view, "cfg:games:off:")
+	if action != chatScope(id).prefix()+"cfg:games:off:DOTA2" || len(pending.items) > 0 || len(*calls) > 0 {
 		t.Fatal("preview was not a scoped, read-only action")
 	}
 	var requestID common.RequestID
@@ -374,11 +374,18 @@ func TestPrivateManagerMenuOnlyShowsGrantedActions(t *testing.T) {
 		}
 		manage := grant == chat.PermissionManageGroupSettings
 		events := grant == chat.PermissionManageEvents
-		check("g:home", map[string]bool{"g:stats": true, "menu:targets": grant == chat.PermissionManageMatches, "settings:games": manage})
-		check("menu:settings", map[string]bool{"settings:section:messages": manage, "setup:pick:": false, "bulk:menu": manage, "settings:section:access": true})
-		check("settings:section:access", map[string]bool{"settings:history": grant == chat.PermissionViewStats, "settings:moderators": true})
-		check("settings:moderators", map[string]bool{"moderators:add": false, "moderators:card:": false})
-		check("menu:events", map[string]bool{"events:add": events, "events:mine": true})
+		matches := grant == chat.PermissionManageMatches
+		check("g:home", map[string]bool{"cfg:section:tournaments": manage || events || matches, "cfg:games": manage, "cfg:section:surveys": manage, "cfg:section:access": true})
+		if manage || events || matches {
+			check("cfg:section:tournaments", map[string]bool{"admin:targets": matches, "admin:events": events, "cfg:games": manage})
+		}
+		if manage {
+			check("cfg:section:results", map[string]bool{"bulk:menu": true})
+			check("cfg:section:surveys", map[string]bool{"ask:pick:": false, "cfg:survey": true})
+		}
+		check("cfg:section:access", map[string]bool{"cfg:history": grant == chat.PermissionViewStats, "cfg:moderators": true})
+		check("cfg:moderators", map[string]bool{"moderators:add": false, "moderators:card:": false})
+		check("admin:events", map[string]bool{"events:add": events, "events:mine": true})
 		check(cbEventView(event), map[string]bool{"unsubscribe:": events, "event-topic:": events, "stats:": true})
 	}
 }

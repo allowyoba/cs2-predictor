@@ -60,35 +60,7 @@ func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings c
 	if !dmContext {
 		return h.groupDashboard(ctx, target, settings)
 	}
-	locale := settings.Locale
-	var rows [][]InlineButton
-	controls, err := h.visibleControls(ctx, target, settings.ChatID)
-	if err != nil {
-		return err
-	}
-	rows = [][]InlineButton{
-		h.groupNavigation(locale),
-		{button(h.Texts.Get("menu.events", locale), "menu:events")},
-	}
-	if controls.matches {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("targets.menu_entry", locale), "menu:targets")})
-	}
-	rows = append(rows,
-		[]InlineButton{button(h.Texts.Get("menu.settings", locale), "menu:settings")},
-		[]InlineButton{button(h.Texts.Get("menu.help", locale), "menu:help")},
-		[]InlineButton{h.backButton(locale, "hub:admin")})
-	text := "🎮 " + bold(escapeHTML(settings.Title)) + "\n" + h.Texts.Get("menu.manage_context", locale)
-	// A chat that has picked no game gets nothing at all — no tournaments
-	// to find, no polls, no leaderboard — and nothing on this screen would
-	// otherwise say why. The one step that unblocks everything else goes
-	// first, and only until it is done.
-	if len(settings.EnabledGames) == 0 {
-		text += "\n\n" + h.Texts.Get("menu.setup_games", locale)
-		if controls.settings {
-			rows = append([][]InlineButton{{button(h.Texts.Get("settings.games", locale), "settings:games")}}, rows...)
-		}
-	}
-	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
+	return h.settingsView(context.WithValue(ctx, settingsCategoryKey{}, ""), target, settings)
 }
 
 func (h *UpdateHandler) readOnlyGroupMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
@@ -127,7 +99,11 @@ func (h *UpdateHandler) eventMenu(ctx context.Context, target replyTarget, setti
 	if controls.events {
 		actions = append([]InlineButton{button(h.Texts.Get("events.add", settings.Locale), "events:add")}, actions...)
 	}
-	rows := [][]InlineButton{actions, {h.backButton(settings.Locale, "g:home")}}
+	back := "g:home"
+	if target.chatID.Value > 0 && controls.events {
+		back = "cfg:section:tournaments"
+	}
+	rows := [][]InlineButton{actions, {h.backButton(settings.Locale, back)}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, bold(escapeHTML(h.Texts.Get("menu.events", settings.Locale)))), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -144,7 +120,7 @@ func (h *UpdateHandler) eventGameMenu(ctx context.Context, target replyTarget, s
 			rows = append(rows, []InlineButton{button(h.Texts.Get(gameLabelKey(game), settings.Locale), appendGame(action, game))})
 		}
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:events")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "admin:events")})
 	text := h.Texts.Get("events.choose_game", settings.Locale)
 	if len(settings.EnabledGames) == 0 {
 		text = h.Texts.Get("events.empty_no_games", settings.Locale)
@@ -171,7 +147,7 @@ func (h *UpdateHandler) eventAddGameMenu(ctx context.Context, target replyTarget
 	}
 	back := "events:add"
 	if len(settings.EnabledGames) == 1 {
-		back = "menu:events"
+		back = "admin:events"
 	}
 	rows := [][]InlineButton{
 		{button(h.Texts.Get("events.browse_top", settings.Locale), appendGame("events:browse:top:0", game))},
@@ -418,7 +394,7 @@ func (h *UpdateHandler) requestEventSearch(ctx context.Context, cb *CallbackQuer
 		"chat_id":      cb.Message.Chat.ID,
 		"text":         text,
 		"parse_mode":   "HTML",
-		"reply_markup": h.promptKeyboard(ctx, settings.Locale, "menu:events"),
+		"reply_markup": h.promptKeyboard(ctx, settings.Locale, "admin:events"),
 	}
 	if cb.Message != nil && cb.Message.MessageThreadID != nil {
 		payload["message_thread_id"] = *cb.Message.MessageThreadID
@@ -468,7 +444,7 @@ func (h *UpdateHandler) subscribedEventsPage(ctx context.Context, target replyTa
 	if !hasEvents && canEdit {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("events.add", settings.Locale), "events:add")})
 	}
-	back := "menu:events"
+	back := "admin:events"
 	if !dmContext {
 		back = "g:home"
 		if target.chatID.Value > 0 {
@@ -772,7 +748,7 @@ func (h *UpdateHandler) upcomingBody(ctx context.Context, target replyTarget, s 
 	if len(s.EnabledGames) == 0 {
 		var rows [][]InlineButton
 		if controls.settings {
-			rows = append(rows, []InlineButton{button(h.Texts.Get("settings.games", s.Locale), "settings:games")})
+			rows = append(rows, []InlineButton{button(h.Texts.Get("settings.games", s.Locale), "cfg:games")})
 		}
 		return h.emptySubscriptionsText(s, controls.settings), rows, nil
 	}
@@ -781,7 +757,7 @@ func (h *UpdateHandler) upcomingBody(ctx context.Context, target replyTarget, s 
 		rows = append(rows, []InlineButton{button(h.Texts.Get("events.add", s.Locale), "events:add")})
 	}
 	if controls.matches && h.Targets != nil {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("targets.menu_entry", s.Locale), "menu:targets")})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("targets.menu_entry", s.Locale), "admin:targets")})
 	}
 	if len(rows) == 0 {
 		return h.Texts.Get("upcoming.no_subscriptions_group", s.Locale), nil, nil

@@ -109,7 +109,7 @@ func (h *UpdateHandler) retrySurveyIssue(ctx context.Context, cb *CallbackQuery,
 }
 
 func surveyIssuePageData(mask, page int) string {
-	return fmt.Sprintf("setup:issues:%d:%d", mask, page)
+	return fmt.Sprintf("ask:issues:%d:%d", mask, page)
 }
 
 func (h *UpdateHandler) surveyIssuePage(ctx context.Context, target replyTarget, store surveyReviewStore, s chat.Settings, mask, page int) error {
@@ -125,7 +125,7 @@ func (h *UpdateHandler) surveyIssuePage(ctx context.Context, target replyTarget,
 	for i, item := range issues[:min(len(issues), surveysPerPage)] {
 		text += fmt.Sprintf("\n\n%d. %s", i+1, item.label(h.Texts, s))
 		token, _ := uuid.Parse(item.Attempt)
-		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.review_issue", s.Locale, i+1), fmt.Sprintf("setup:show:%d:%s", mask, compactUUID(token)))})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("setup.review_issue", s.Locale, i+1), fmt.Sprintf("ask:show:%d:%s", mask, compactUUID(token)))})
 	}
 	nav := h.surveyNavigation(s.Locale, mask, page, len(issues), surveyIssuePageData)
 	rows = append(rows, nav, []InlineButton{h.backButton(s.Locale, surveyPageData(mask, 0))})
@@ -151,7 +151,7 @@ func (h *UpdateHandler) reviewSurveyIssue(ctx context.Context, target replyTarge
 		text += "\n\n" + h.Texts.Get("setup.retry_wait", s.Locale)
 	} else {
 		token, _ := uuid.Parse(item.Attempt)
-		retry := button(h.Texts.Get("setup.retry_absent", s.Locale), fmt.Sprintf("setup:redo:%d:%s", mask, compactUUID(token)))
+		retry := button(h.Texts.Get("setup.retry_absent", s.Locale), fmt.Sprintf("ask:redo:%d:%s", mask, compactUUID(token)))
 		retry.Style = "danger"
 		rows = append(rows, []InlineButton{retry})
 	}

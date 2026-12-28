@@ -3580,7 +3580,7 @@
     if (categories) {
       button.setAttribute('aria-pressed', String(Boolean(item.disabled)));
       button.textContent = label.replace(/^✓\s+/, '');
-    } else if (route.startsWith('setup:pick:') && /^[✓○]\s/.test(label)) {
+    } else if (route.startsWith('ask:pick:') && /^[✓○]\s/.test(label)) {
       button.setAttribute('aria-pressed', String(label.startsWith('✓')));
       button.textContent = label.slice(2);
     }
@@ -3601,7 +3601,7 @@
       if (surface === 'duels' && buttons.some((item) => item.callback_data?.startsWith('season:month:'))
           && buttons.some((item) => item.callback_data?.startsWith('season:week:'))) continue;
       const categories = buttons.length === 3 && buttons.some((item) => item.disabled) &&
-        buttons.some((item) => /^(?:setup:pick:|settings:survey(?::list:|$))/.test(menuRoute(item)));
+        buttons.some((item) => /^(?:ask:pick:|cfg:survey(?::list:|$))/.test(menuRoute(item)));
       const row = el('div', 'menu-actions');
       if (categories) {
         row.classList.add('menu-categories');
@@ -3619,8 +3619,8 @@
         if (item.callback_data) button.addEventListener('click', () => {
           if (back && atEmbeddedRoot(surface, item.callback_data)) { goBack(); return; }
           const action = { callback: item.callback_data };
-          if (item.callback_data === 'hub:admin' && surface === 'admin') loadScreenData('admin');
-          else if (item.callback_data === 'hub:admin' && surface === 'menu') showScreen('admin', { deeper: true });
+          if (item.callback_data === 'admin:open' && surface === 'admin') loadScreenData('admin');
+          else if (item.callback_data === 'admin:open' && surface === 'menu') showScreen('admin', { deeper: true });
           else if (item.callback_data === 'd:home' && surface !== 'menu') showScreen('menu', { deeper: true, menuAction: action });
           else void loadMenu(action, surface);
         });
@@ -4245,7 +4245,7 @@
     button.dataset.settingsControl = 'chat-' + chat.id + ':' + callback;
     button.addEventListener('click', () => {
       if (!button.isConnected || adminChatID !== String(chat.id) || activeScreen() !== 'admin-settings') return;
-      const menuAction = callback.startsWith('manage:open:') ? { callback } : { chat_id: Number(chat.id), callback };
+      const menuAction = callback.startsWith('admin:group:') ? { callback } : { chat_id: Number(chat.id), callback };
       showScreen('admin', { deeper: true, menuAction });
     });
     return button;
@@ -4257,7 +4257,7 @@
     card.setAttribute('aria-label', chat.title || t('ui.untitled'));
     if (chat.can_start_setup) {
       const entry = el('section', 'setup-entry');
-      entry.append(groupMenuButton(chat, 'ui.admin_setup', 'setup:pick:0'), el('p', 'field-hint', t('ui.admin_setup_hint')));
+      entry.append(groupMenuButton(chat, 'ui.admin_setup', 'ask:pick:0'), el('p', 'field-hint', t('ui.admin_setup_hint')));
       card.append(entry);
     }
     const patch = (body) => patchChat(chat.id, body);
@@ -4313,7 +4313,7 @@
       review.append(el('strong', null, label), el('span', 'setting-value', t('ui.game_disable_review')));
       review.addEventListener('click', () => {
         if (!review.isConnected || adminChatID !== String(chat.id)) return;
-        showScreen('admin', { deeper: true, menuAction: { chat_id: Number(chat.id), callback: 'settings:games:review:' + game.game } });
+        showScreen('admin', { deeper: true, menuAction: { chat_id: Number(chat.id), callback: 'cfg:games:review:' + game.game } });
       });
       gameControls.push(review, switchRow({ kind: game.game + ':auto', on: game.auto_subscribe },
         (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
@@ -4322,10 +4322,10 @@
     const categorySection = (category, extra = []) => settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'),
       [...(grouped.get(category) || []), ...extra, el('p', 'field-hint', t(PREFERENCE_HINTS[category]))], chat.id + ':' + category, false);
     const presetKeys={minimal:'ui.preset_minimal',basic:'ui.preset_basic',all:'ui.preset_all',custom:'ui.preset_custom'};
-    const presets = groupMenuButton(chat, 'ui.notification_presets', 'settings:presets');
+    const presets = groupMenuButton(chat, 'ui.notification_presets', 'cfg:presets');
     presets.textContent += ' · ' + t(presetKeys[chat.notify_preset] || presetKeys.custom);
     const yearPreview = el('div');
-    yearPreview.append(groupMenuButton(chat, 'ui.year_preview', 'settings:year:'), el('p', 'field-hint', t('ui.year_hint')));
+    yearPreview.append(groupMenuButton(chat, 'ui.year_preview', 'cfg:year:'), el('p', 'field-hint', t('ui.year_hint')));
     const appearance = [language];
     if (hasCS2(chat)) {
       appearance.push(settingSelect(card, 'team-flags-' + chat.id, 'ui.team_flags_cs2', chat.prefer_hltv_flags ? 'hltv' : 'provider',
@@ -4347,7 +4347,7 @@
         scoring, el('p', 'field-hint', t('ui.scoring_hint')), exactTiebreak, pollMediaSetting(chat, patch),
         ...(grouped.get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint')),
         categorySection('ai', [aiRanked]), section('odds', 'ui.odds_section', oddsControls),
-        groupMenuButton(chat, 'ui.admin_single_poll', 'settings:survey'),
+        groupMenuButton(chat, 'ui.admin_single_poll', 'cfg:survey'),
       ]),
       section('notify', 'ui.notification_settings', [
         presets, section('time', 'ui.admin_timing', [zone, topic, stream]),
@@ -4358,11 +4358,11 @@
       ]),
       section('results', 'ui.result_settings', [
         notificationMode, el('p', 'field-hint', t('ui.notification_mode_help')), resultFormat, leaderboard, eventTable,
-        groupMenuButton(chat, 'ui.result_lists', 'settings:result_lists'),
+        groupMenuButton(chat, 'ui.result_lists', 'cfg:result_lists'),
       ]),
       section('appearance-root', 'ui.appearance_settings', [...appearance, categorySection('appearance'), categorySection('experimental')]),
-      groupMenuButton(chat, 'ui.admin_members', 'settings:section:access'),
-      groupMenuButton(chat, 'ui.menu_group', 'manage:open:' + Number(chat.id).toString(36)),
+      groupMenuButton(chat, 'ui.admin_members', 'cfg:section:access'),
+      groupMenuButton(chat, 'ui.menu_group', 'admin:group:' + Number(chat.id).toString(36)),
     );
     return card;
   }

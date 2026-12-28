@@ -58,13 +58,13 @@ func TestSetupSurveyAdminConfirmation(t *testing.T) {
 	cb := &CallbackQuery{ID: "setup", From: User{ID: 1}, Message: &Message{MessageID: 2, Chat: Chat{ID: s.ChatID.Value, Type: "group"}}}
 	run := func(data string) error { _, err := h.routeCallback(t.Context(), cb, s, data); return err }
 	h.Authorization = chat.NewAuthorizationService(h.Chats, fakeMembership{role: chat.RoleAdministrator})
-	if err := run("setup:review:17"); err != nil {
+	if err := run("ask:review:17"); err != nil {
 		t.Fatal(err)
 	}
 	buttons, _ := findKeyboardButtons(*calls)
 	var send string
 	for _, b := range buttons {
-		if strings.HasPrefix(b, "setup:send:") {
+		if strings.HasPrefix(b, "ask:send:") {
 			send = b
 		}
 	}
@@ -151,12 +151,12 @@ func TestOwnerSetupAllQuestionsAndReplay(t *testing.T) {
 	h.Outbox = store
 	h.RunTx = func(ctx context.Context, f func(context.Context) error) error { return f(ctx) }
 	cb := &CallbackQuery{ID: "start", From: User{ID: 99}, Message: &Message{MessageID: 2, Chat: Chat{ID: s.ChatID.Value, Type: "supergroup"}}}
-	if _, err := h.routeCallback(t.Context(), cb, s, "setup:review:"+strconv.Itoa(setupAll)); err != nil {
+	if _, err := h.routeCallback(t.Context(), cb, s, "ask:review:"+strconv.Itoa(setupAll)); err != nil {
 		t.Fatal(err)
 	}
 	buttons, _ := findKeyboardButtons(*calls)
 	for _, b := range buttons {
-		if strings.HasPrefix(b, "setup:send:") {
+		if strings.HasPrefix(b, "ask:send:") {
 			if _, err := h.routeCallback(t.Context(), cb, s, b); err != nil {
 				t.Fatal(err)
 			}

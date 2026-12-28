@@ -86,7 +86,7 @@ func TestMiniAppMenuReusesPermissionsWithoutSendingScreens(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Fatalf("menu screens leaked to Telegram: %v", *calls)
 	}
-	_, err = h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{ChatID: &id.Value, Callback: "menu:settings"})
+	_, err = h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{ChatID: &id.Value, Callback: "cfg:root"})
 	if !errors.Is(err, chat.ErrAccessDenied) {
 		t.Fatalf("unprivileged app user must be denied: %v", err)
 	}

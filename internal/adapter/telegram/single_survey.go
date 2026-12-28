@@ -11,7 +11,7 @@ import (
 )
 
 func (h *UpdateHandler) surveyQuestion(ctx context.Context, cb *CallbackQuery, target replyTarget, s chat.Settings, data string) (bool, error) {
-	action, raw, _ := strings.Cut(strings.TrimPrefix(data, "settings:survey:"), ":")
+	action, raw, _ := strings.Cut(strings.TrimPrefix(data, "cfg:survey:"), ":")
 	index, stamp, _ := strings.Cut(raw, ":")
 	n, err := strconv.Atoi(index)
 	if err != nil || n < 1 || n > len(surveyOptionCounts) || !s.Active || s.ChatID.Value >= 0 || cb.From.ID <= 0 {
@@ -70,7 +70,7 @@ func (h *UpdateHandler) surveyPreview(ctx context.Context, target replyTarget, s
 	}
 	lines := []string{bold(escapeHTML(s.Title)) + " · " + topic, "", h.questionPreview(s.Locale, q.surveyResult), "", h.Texts.Get("survey.confirmation", s.Locale)}
 	index, _ := strconv.Atoi(q.QuestionKey)
-	send := "settings:survey:send:" + q.QuestionKey + ":" + issued + "." + stamp
+	send := "cfg:survey:send:" + q.QuestionKey + ":" + issued + "." + stamp
 	rows := [][]InlineButton{{button(h.Texts.Get("survey.send", s.Locale), send)}, {h.backButton(s.Locale, surveyTabRoute(questionTab(index)))}}
 	return h.respond(ctx, target, strings.Join(lines, "\n"), &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -85,8 +85,8 @@ func (h *UpdateHandler) queueSingleSurvey(ctx context.Context, cb *CallbackQuery
 		return false, err
 	}
 	if !added {
-		return h.surveyReceipt(ctx, cb, s, h.Texts.Get("survey.duplicate", s.Locale), "settings:survey")
+		return h.surveyReceipt(ctx, cb, s, h.Texts.Get("survey.duplicate", s.Locale), "cfg:survey")
 	}
 	h.logAdminAction(ctx, s.ChatID, &cb.From, "single_survey", q.QuestionKey)
-	return h.surveyReceipt(ctx, cb, s, h.Texts.Get("survey.queued", s.Locale), "settings:survey")
+	return h.surveyReceipt(ctx, cb, s, h.Texts.Get("survey.queued", s.Locale), "cfg:survey")
 }
