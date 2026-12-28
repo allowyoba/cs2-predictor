@@ -10,6 +10,7 @@ import (
 	"cs2predictor/internal/domain/aipredictor"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/enrichment"
+	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/platform/common"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -264,13 +265,32 @@ func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Matc
 	if err != nil {
 		return nil, err
 	}
+	var scores []string
+	for _, score := range m.Format.PossibleScores() {
+		scores = append(scores, score.String())
+	}
 	var supplemental json.RawMessage
 	err = executor(ctx, r.pool).QueryRow(ctx, `SELECT jsonb_build_object(
  'cached_form',COALESCE((SELECT jsonb_agg(to_jsonb(f)) FROM team_form f WHERE f.team_id IN ($1,$2) AND f.fetched_at<=$3),'[]'::jsonb),
  'cached_h2h',COALESCE((SELECT jsonb_agg(to_jsonb(h)) FROM head_to_head h WHERE h.team_a_id IN ($1,$2) AND h.team_b_id IN ($1,$2) AND h.fetched_at<=$3),'[]'::jsonb),
- 'odds_snapshots',COALESCE((SELECT jsonb_agg(o) FROM (SELECT DISTINCT s.bookmaker,s.fixture_id,p.first_team_id,p.second_team_id,s.observed_at,
- (SELECT jsonb_agg(jsonb_build_object('first',po.first_score,'second',po.second_score,'decimal_odds',r.price_cents/100.0)) FROM poll_option_odds r JOIN poll_option po USING(poll_id,option_index) WHERE r.poll_id=p.id) prices
- FROM poll_odds_snapshot s JOIN match_poll p ON p.id=s.poll_id WHERE p.match_id=$4 AND s.observed_at<=$3 ORDER BY s.observed_at DESC LIMIT 3) o),'[]'::jsonb))`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now, m.ID.Value).Scan(&supplemental)
+ 'odds_snapshots',COALESCE((SELECT jsonb_agg(o ORDER BY o.observed_at DESC,o.bookmaker,o.fixture_id) FROM (
+ SELECT DISTINCT s.bookmaker,s.fixture_id,$1::uuid first_team_id,$2::uuid second_team_id,s.observed_at,line.prices
+ FROM poll_odds_snapshot s JOIN match_poll p ON p.id=s.poll_id
+ CROSS JOIN LATERAL (
+   SELECT jsonb_agg(jsonb_build_object('first',v.a,'second',v.b,'decimal_odds',v.price_cents/100.0)
+     ORDER BY v.a DESC,v.b) prices
+   FROM (SELECT CASE WHEN p.first_team_id=$1 THEN po.first_score ELSE po.second_score END a,
+                CASE WHEN p.first_team_id=$1 THEN po.second_score ELSE po.first_score END b,r.price_cents
+         FROM poll_option_odds r JOIN poll_option po USING(poll_id,option_index) WHERE r.poll_id=p.id) v
+   HAVING count(*)=cardinality($8::text[]) AND bool_and((v.a::text||':'||v.b::text)=ANY($8))
+ ) line
+ WHERE p.match_id=$4 AND p.status='OPEN' AND p.telegram_message_id>0 AND NOT p.telegram_message_missing
+ AND p.closes_at=$5 AND p.closes_at>$3 AND s.format_kind=$6 AND s.format_size=$7
+ AND ((p.first_team_id=$1 AND p.second_team_id=$2) OR (p.first_team_id=$2 AND p.second_team_id=$1))
+ AND s.observed_at<=$3 AND CASE WHEN s.bookmaker LIKE $9 THEN s.fixture_id=p.match_id::text AND s.trained_before<=s.observed_at ELSE s.observed_at>=$10 END
+ ORDER BY s.observed_at DESC,s.bookmaker,s.fixture_id,line.prices LIMIT 3) o),'[]'::jsonb))`,
+		m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now, m.ID.Value, m.ScheduledAt, string(m.Format.Kind), m.Format.Size, scores,
+		prediction.InternalOddsSourcePrefix+"%", now.Add(-prediction.MarketMaxAge)).Scan(&supplemental)
 	if err != nil {
 		return nil, err
 	}
