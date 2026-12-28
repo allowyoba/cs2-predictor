@@ -149,11 +149,11 @@ const eventBrowsePageSize = 8
 
 func parseEventBrowseCallback(data string) (mode string, page int, err error) {
 	parts := strings.Split(data, ":")
-	if len(parts) != 4 || parts[0] != "tour" || parts[1] != "browse" || (parts[2] != "top" && parts[2] != "all") {
+	if len(parts) != 4 || parts[0] != "tour" || parts[1] != "browse" || (parts[2] != "top" && parts[2] != "all" && !strings.HasPrefix(parts[2], "q-")) {
 		return "", 0, newValidationError("invalid event browse callback")
 	}
 	page, err = strconv.Atoi(parts[3])
-	if err != nil || page < 0 {
+	if err != nil || page < 0 || page > 1000000 {
 		return "", 0, newValidationError("invalid event browse page")
 	}
 	return parts[2], page, nil
@@ -167,64 +167,49 @@ func (h *UpdateHandler) renderEventBrowse(ctx context.Context, target replyTarge
 		}
 		return h.eventGameMenu(ctx, target, settings, "tour:browse:"+mode+":0")
 	}
-	game := settings.EnabledGames[0]
-	// The catalog is the cache: browsing never calls PandaScore directly.
-	// Fetch one extra page so we know whether to render a Next button.
-	want := (page+1)*eventBrowsePageSize + 1
-	// Pull a broad cached page, then remove tournaments already subscribed in
-	// this chat before paginating. This keeps browse pages dense and prevents
-	// duplicate add buttons. Request want itself (not a fixed cap) so paging
-	// deep enough no longer silently loses the "›" Next button just because
-	// a fixed request size undershot how many rows this page needs.
-	found, err := h.availableEvents(ctx, settings, "", want, topTierOnly)
+	return h.eventPage(ctx, target, settings, eventQuery{game: settings.EnabledGames[0], top: topTierOnly}, page)
+}
+
+func (h *UpdateHandler) eventPage(ctx context.Context, target replyTarget, settings chat.Settings, q eventQuery, page int) error {
+	game := q.game
+	found, err := h.availableEvents(ctx, settings, q.text, page*eventBrowsePageSize, eventBrowsePageSize+1, q.top)
 	if err != nil {
 		return err
 	}
-	if len(found) > want {
-		found = found[:want]
+	if len(found) == 0 && page > 0 {
+		return h.eventPage(ctx, target, settings, q, 0)
 	}
-	if len(found) == 0 {
-		page = 0
-	} else {
-		maxPage := (len(found) - 1) / eventBrowsePageSize
-		if page > maxPage {
-			page = maxPage
-		}
-	}
-	start := page * eventBrowsePageSize
-	end := start + eventBrowsePageSize
-	if end > len(found) {
-		end = len(found)
-	}
-	rows := h.gameSectionRows(found[start:end], settings.Locale, func(e competition.Event) []InlineButton {
+	more := len(found) > eventBrowsePageSize
+	found = found[:min(len(found), eventBrowsePageSize)]
+	rows := h.gameSectionRows(found, settings.Locale, func(e competition.Event) []InlineButton {
 		return []InlineButton{button(eventLabel(e), cbSubscribe(e.ID))}
 	})
-	mode := "all"
-	if topTierOnly {
-		mode = "top"
+	mode := ternary(q.top, "top", "all")
+	if q.text != "" && (more || page > 0) {
+		if q.token == "" {
+			q.token = h.eventQueries.save(q, h.Clock.Now())
+		}
+		mode = q.token
 	}
-	maxPage := 0
-	if len(found) > 0 {
-		maxPage = (len(found) - 1) / eventBrowsePageSize
+	pages := page + 1
+	if more {
+		pages++
 	}
-	totalPages := maxPage + 1
-	if nav := paginationRow(page, totalPages, fmt.Sprintf("%d / %d", page+1, totalPages), func(p int) string {
+	if nav := paginationRow(page, pages, strconv.Itoa(page+1), func(p int) string {
 		return appendGame(fmt.Sprintf("tour:browse:%s:%d", mode, p), game)
 	}); nav != nil {
 		rows = append(rows, nav)
 	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, appendGame("tour:add", game))})
 
-	title := h.Texts.Get("events.browse_all", settings.Locale)
-	if topTierOnly {
-		title = h.Texts.Get("events.browse_top", settings.Locale)
+	title := h.Texts.Get(ternary(q.top, "events.browse_top", "events.browse_all"), settings.Locale)
+	header := h.Texts.Get(gameLabelKey(game), settings.Locale) + " · " + title
+	key := ternary(len(found) == 0, "events.none_active", "events.choose_active")
+	if q.text != "" {
+		header = truncate(q.text, 120)
+		key = ternary(len(found) == 0, "events.search_empty", "events.search_pick_prompt")
 	}
-	body := bold(escapeHTML(h.Texts.Get(gameLabelKey(game), settings.Locale) + " · " + title))
-	if start >= len(found) {
-		body += "\n\n" + h.Texts.Get("events.none_active", settings.Locale)
-	} else {
-		body += "\n\n" + h.Texts.Get("events.choose_active", settings.Locale)
-	}
+	body := bold(escapeHTML(header)) + "\n\n" + h.Texts.Get(key, settings.Locale)
 	return h.respond(ctx, target, managedScreenContext(target, settings, body), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -953,9 +938,9 @@ func upcomingWidgetLink(item upcomingMatch, settings chat.Settings) string {
 	return ""
 }
 
-func (h *UpdateHandler) availableEvents(ctx context.Context, settings chat.Settings, query string, limit int, top bool) ([]competition.Event, error) {
+func (h *UpdateHandler) availableEvents(ctx context.Context, settings chat.Settings, query string, offset, limit int, top bool) ([]competition.Event, error) {
 	if catalog, ok := h.Catalog.(competition.AvailableEventsCatalog); ok {
-		return catalog.SearchAvailableEvents(ctx, settings.ChatID, query, limit, top, settings.EnabledGames)
+		return catalog.AvailableEventPage(ctx, settings.ChatID, query, offset, limit, top, settings.EnabledGames)
 	}
 	found, err := h.Catalog.SearchEvents(ctx, query, 1000, top, settings.EnabledGames)
 	if err != nil {
@@ -965,6 +950,7 @@ func (h *UpdateHandler) availableEvents(ctx context.Context, settings chat.Setti
 	if err != nil {
 		return nil, err
 	}
+	found = found[min(offset, len(found)):]
 	if len(found) > limit {
 		found = found[:limit]
 	}

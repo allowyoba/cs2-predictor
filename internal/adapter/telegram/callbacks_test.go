@@ -1092,3 +1092,85 @@ func (c *dataCatalog) FindChatMatches(_ context.Context, _ common.ChatID, game c
 func (c *dataCatalog) FindPlayableMatchesForEvents(ctx context.Context, ids []common.EventID) ([]competition.Match, error) {
 	return c.FindUnstartedMatchesForEvents(ctx, ids)
 }
+
+func TestEventQueryNavigation(t *testing.T) {
+	srv, calls := newRecordingServer(t)
+	defer srv.Close()
+	h, chats := newTestHandler(t, srv)
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
+	s := statsSettings(competition.GameCS2)
+	s.ChatID = common.ChatID{Value: -1000000000883}
+	chats.settings[s.ChatID.Value] = s
+	catalog := &searchCatalog{}
+	for i := range 25 {
+		catalog.results = append(catalog.results, competition.Event{ID: common.NewEventID(), Name: fmt.Sprintf("Cup %02d", i), Game: competition.GameCS2})
+	}
+	h.Catalog = catalog
+	h.Subscriptions = &dataSubs{}
+	msg := notifyCallback("").Message
+	msg.From = &User{ID: 42}
+	if err := h.searchEvents(t.Context(), msg, s, "top privatequery"); err != nil {
+		t.Fatal(err)
+	}
+	next := func(page int) string {
+		t.Helper()
+		buttons := findMenuCallbacksForQuery(*calls)
+		for _, data := range buttons {
+			if len(data) > 64 || strings.Contains(data, "privatequery") {
+				t.Fatal("unsafe callback")
+			}
+			if strings.Contains(data, "tour:browse:q-") && strings.HasSuffix(data, fmt.Sprintf(":%d:c", page)) {
+				return data
+			}
+		}
+		t.Fatalf("missing page %d", page)
+		return ""
+	}
+	tap := func(data string, user int64) {
+		t.Helper()
+		*calls = nil
+		cb := notifyCallback(data)
+		cb.From.ID = user
+		cb.Message.Chat.ID = user
+		if err := h.handleCallback(t.Context(), cb); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := next(1)
+	tap(first, 43)
+	if len(findMenuCallbacksForQuery(*calls)) > 0 {
+		t.Fatal("cross-user query")
+	}
+	tap(first, 42)
+	tap(next(2), 42)
+	tap(next(3), 42)
+	if !catalog.gotTopTierOnly || !slices.Contains(findMenuCallbacksForQuery(*calls), chatScope(s.ChatID).prefix()+cbSubscribe(catalog.results[24].ID)) {
+		t.Fatal("last result missing")
+	}
+	tap(next(2), 42)
+	h.Clock = common.FixedClock(h.Clock.Now().Add(16 * time.Minute))
+	tap(first, 42)
+	if len(findMenuCallbacksForQuery(*calls)) > 0 {
+		t.Fatal("expired query reused")
+	}
+	for _, page := range []string{"-1", "9223372036854775807", "1000001"} {
+		if _, _, err := parseEventBrowseCallback("tour:browse:all:" + page); err == nil {
+			t.Fatal("invalid page accepted")
+		}
+	}
+}
+func findMenuCallbacksForQuery(calls []map[string]any) []string {
+	var buttons []string
+	for _, call := range calls {
+		kb, _ := call["reply_markup"].(map[string]any)
+		rows, _ := kb["inline_keyboard"].([]any)
+		for _, r := range rows {
+			for _, b := range r.([]any) {
+				if d, ok := b.(map[string]any)["callback_data"].(string); ok {
+					buttons = append(buttons, d)
+				}
+			}
+		}
+	}
+	return buttons
+}

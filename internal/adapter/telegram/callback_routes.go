@@ -363,6 +363,13 @@ func routeEventsBrowse(h *UpdateHandler, ctx context.Context, cb *CallbackQuery,
 	if err != nil {
 		return false, err
 	}
+	if strings.HasPrefix(mode, "q-") {
+		q, ok := h.eventQueries.lookup(mode, h.Clock.Now())
+		if !ok || q.user != cb.From.ID || q.group != settings.ChatID || q.game != game {
+			return true, h.expiredButton(ctx, cb.ID, settings.Locale)
+		}
+		return false, h.eventPage(ctx, target, scoped, q, page)
+	}
 	return false, h.renderEventBrowse(ctx, target, scoped, mode == "top", page)
 }
 

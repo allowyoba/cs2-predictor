@@ -73,6 +73,7 @@ type MenuCatalog interface {
 // UpdateHandler dispatches Telegram updates: commands, callback queries,
 // and poll answers.
 type UpdateHandler struct {
+	eventQueries       eventQueryCache
 	Schedules          common.TopicScheduleStore
 	PollMessages       common.PollMessageStore
 	ScheduleLock       common.ClusterLock
@@ -829,26 +830,7 @@ func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings
 		return h.renderEventBrowse(ctx, sendTarget(replyChatID, msg.MessageThreadID), settings, topTierOnly, 0)
 	}
 
-	// Fetch a wider candidate set before removing tournaments already added
-	// to this chat, so subscriptions do not make the search page look empty.
-	found, err := h.availableEvents(ctx, settings, query, 100, topTierOnly)
-	if err != nil {
-		return err
-	}
-	if len(found) > 20 {
-		found = found[:20]
-	}
-	rows := h.gameSectionRows(found, settings.Locale, func(e competition.Event) []InlineButton {
-		return []InlineButton{button(eventLabel(e), cbSubscribe(e.ID))}
-	})
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, appendGame("tour:add", settings.EnabledGames[0]))})
-
-	header := bold(escapeHTML(query))
-	body := header + "\n\n" + h.Texts.Get("events.search_pick_prompt", settings.Locale)
-	if len(found) == 0 {
-		body = header + "\n\n" + h.Texts.Get("events.search_empty", settings.Locale)
-	}
-	return h.sendTextWithKeyboard(ctx, replyChatID, body, InlineKeyboard{InlineKeyboard: rows}, msg.MessageThreadID)
+	return h.eventPage(ctx, sendTarget(replyChatID, msg.MessageThreadID), settings, eventQuery{user: msg.From.ID, group: settings.ChatID, game: settings.EnabledGames[0], text: query, top: topTierOnly}, 0)
 }
 
 func isEventSearchReply(msg *Message, locale common.LocaleCode, texts *Texts) bool {

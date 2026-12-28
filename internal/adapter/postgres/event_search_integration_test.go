@@ -37,7 +37,7 @@ func TestAvailableEventsExcludeSubscriptionsBeforePagination(t *testing.T) {
 			}
 		}
 	}
-	found, err := catalog.SearchAvailableEvents(ctx, id, "Search", 2, false, []competition.GameCode{competition.GameCS2})
+	found, err := catalog.AvailableEventPage(ctx, id, "Search", 0, 2, false, []competition.GameCode{competition.GameCS2})
 	if err != nil || len(found) != 2 {
 		t.Fatalf("available page: %+v %v", found, err)
 	}
@@ -46,7 +46,11 @@ func TestAvailableEventsExcludeSubscriptionsBeforePagination(t *testing.T) {
 			t.Fatalf("wrong available event: %+v", event)
 		}
 	}
-	dota, err := catalog.SearchAvailableEvents(ctx, id, "Search", 2, false, []competition.GameCode{competition.GameDota2})
+	second, err := catalog.AvailableEventPage(ctx, id, "Search", 1, 1, true, []competition.GameCode{competition.GameCS2})
+	if err != nil || len(second) != 1 || second[0].ID != found[1].ID {
+		t.Fatal("incorrect offset after excluding subscriptions", err)
+	}
+	dota, err := catalog.AvailableEventPage(ctx, id, "Search", 0, 2, false, []competition.GameCode{competition.GameDota2})
 	if err != nil || len(dota) != 1 || dota[0].Game != competition.GameDota2 {
 		t.Fatalf("game separation: %+v %v", dota, err)
 	}
