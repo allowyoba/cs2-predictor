@@ -455,7 +455,7 @@ can deliver the greeting.
 
 ### Series scoring
 
-Select `Chat settings → Polls and points → Scoring → Series scoring` in the group panel.
+Select `Predictions → Scoring → Series scoring` in the group panel.
 Open the group leaderboard’s rules in Telegram to check the scale for new polls.
 In the Mini App, expand the points under a match before or after voting. In your
 history, open **How points were awarded**. Published polls retain their scoring
@@ -514,14 +514,14 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | DM | `/teams` · `/teams <name>` | Personal favorites, a team’s group leaderboard and reminder filters. |
 | DM | `/records` | All-time records in one group. Request a separate card without names or a group title to forward yourself. |
 | DM | `/weekly` | Weekly goals, badges and previous weeks, starting each Monday in the group time zone. |
-| DM | `/duels` | **My matches → Duels**. Pick a group-local day, tournament or a subset of the next 12 open polls. Copy a private link and share it with one group member. The first other member who confirms before the first deadline (at most 24 hours) takes the seat. The sender can revoke an unused link. |
-| DM | `/today` | **My matches** opens the next unanswered polls first, then your pending predictions and the latest results. Switch groups or open the Mini App. After a poll closes, see who had a strict majority of outcome picks, including draws, and how many chose your score. The Mini App includes this comparison in active picks and single-group history. Rank movement compares all-time places with the start of your local day. |
+| DM | `/duels` | **Profile → Duels**. Pick a group-local day, tournament or a subset of the next 12 open polls. Copy a private link and share it with one group member. The first other member who confirms before the first deadline (at most 24 hours) takes the seat. The sender can revoke an unused link. |
+| DM | `/today` | **Predictions** opens the next unanswered polls first, then your pending predictions and the latest results. Switch groups or open the Mini App. After a poll closes, see who had a strict majority of outcome picks, including draws, and how many chose your score. The Mini App includes this comparison in active picks and single-group history. Rank movement compares all-time places with the start of your local day. |
 | DM | `/stats` | Opens your results across every group you've voted in — all-time/yearly/monthly/per-chat. Votes in different chats count separately; a tournament tracked by two of your chats counts once toward your combined numbers. |
 | DM | `Insights` | Streaks, form, accuracy and trends. The Mini App also has an Insights tab |
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |
 | Any | Unsubscribe | Needs the second confirmation described above, except the bulk "clean up finished tournaments" flow |
 
-**My teams** is available from My matches in a DM, and through the schedule, profile and settings in the Mini App. Saving a team adds it to your personal schedule, including the calendar export. A match involving two favorites appears once. Group follows are managed separately by the group’s managers. Results use scored, closed polls, including draws. Your own place is shown even outside the top five.
+**My teams** is available from Profile in a DM, and through the schedule, profile and settings in the Mini App. Saving a team adds it to your personal schedule, including the calendar export. A match involving two favorites appears once. Group follows are managed separately by the group’s managers. Results use scored, closed polls, including draws. Your own place is shown even outside the top five.
 
 Reminders remain opt-in for previously active players. Choose all matches, favorites only or off. With no favorites the favorites-only filter sends nothing. Both queueing and delivery check the current favorite list. A global reminder switch preserves the chosen filter.
 
@@ -724,7 +724,7 @@ tour; that one's the reference manual.
 
 ### Mini App API
 
-**My matches** starts with the nearest unanswered poll in a group where you have
+**Predictions** starts with the nearest unanswered poll in a group where you have
 participated and still belong. Expand the list to see more. Links lead directly to
 Telegram, including the original topic. The time shown uses the device time zone.
 The section disappears when there are no eligible polls.

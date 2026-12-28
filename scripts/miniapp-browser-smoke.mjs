@@ -52,6 +52,8 @@ try {
   let rejectGroupSaves = false;
   let personalTimezone = '';
   let adminAllowed = true;
+  let wrongGroup = true;
+  let singleAdminGroup = false;
   let setupAllowed = true;
   const setupActions = [];
   let failAdminEntry = false;
@@ -242,7 +244,7 @@ try {
       const review = action.callback.includes('ask:review:');
       const sent = action.callback.includes('ask:send:');
       const selected = action.callback.endsWith(':1');
-      const back = sent ? 'c-fg|ask:pick:0' : review ? 'c-fg|ask:pick:1' : 'c-fg|cfg:root';
+      const back = sent ? 'c-fg|ask:pick:0' : review ? 'c-fg|ask:pick:1' : 'c-fg|cfg:section:surveys';
       const text = sent ? 'Queued one poll' : review ? 'Scoring options in Other Chat' : 'Select questions';
       const buttons = [];
       if (review) buttons.push([{ text: 'Start poll', style: 'success', callback_data: 'c-fg|ask:send:1:signature' }]);
@@ -277,6 +279,7 @@ try {
     }
     if (routePath === '/api/miniapp/v1/chats/-557/settings') return route.fulfill({ status: 403 });
     if (routePath === '/api/miniapp/v1/chats/-556/settings') {
+      if (wrongGroup) return route.fulfill({ json: { id: -557, title: 'Former group' } });
       if (delayGroupSave && route.request().method() === 'PATCH') await delayGroupSave;
       if (rejectGroupSaves && route.request().method() === 'PATCH') return route.fulfill({ status: 403 });
       if (route.request().method() === 'PATCH' && route.request().postDataJSON().poll_media_mode) {
@@ -316,7 +319,7 @@ try {
       if (failSummary) return route.fulfill({ status: 503 });
       return route.fulfill({ json: {
         personal: { locale: 'EN', timezone: personalTimezone, notify: [] },
-        chats: [{ id: -556, title: 'Other Chat' }, { id: -557, title: 'Former group' }],
+        chats: [{ id: -556, title: 'Other Chat' }, { id: -557, title: 'Former group' }].slice(0, singleAdminGroup ? 1 : 2),
       } });
     }
     if (routePath.endsWith('/results')) {
@@ -1081,9 +1084,23 @@ try {
   await page.locator('#adminChat').getByRole('option', { name: 'Other Chat' }).waitFor({ state: 'attached' });
   assert.equal(await page.locator('#adminChat').inputValue(), '');
   await page.locator('#adminChat').selectOption('-556');
+  const failedGroup = page.locator('#chatSettings .load-failed button');
+  await failedGroup.waitFor();
+  assert.equal(await page.locator('#chatSettings .chat-editor').count(), 0);
+  wrongGroup = false;
+  await failedGroup.click();
   const auto = page.locator('#chatSettings').getByRole('switch', { name: 'Dota 2: auto-subscribe to top-tier tournaments', includeHidden: true });
   await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
   const setupEntry = page.getByRole('button', { name: 'Setup polls', exact: true });
+  const surveys = page.locator('[data-settings-section="-556:surveys"]');
+  await surveys.waitFor();
+  assert.deepEqual(await page.locator('.chat-editor > details, .chat-editor > button').evaluateAll(nodes => nodes.map(n => n.dataset.settingsSection || n.textContent)),
+    ['-556:games', '-556:polls', '-556:appearance-root', '-556:notify', '-556:surveys', 'Access', '-556:results']);
+  await surveys.locator('summary').click();
+  const singlePoll = surveys.getByRole('button', { name: 'Single group poll' });
+  await singlePoll.waitFor();
+  assert.equal(await page.locator('#appStatus:not(.is-error)').isVisible(), false);
+  if (process.env.MINIAPP_SURVEY_SCREENSHOT) await page.locator('.chat-editor').screenshot({ path: process.env.MINIAPP_SURVEY_SCREENSHOT });
   await setupEntry.click();
   const reviewSetup = adminSurface.getByRole('button', { name: 'Review selection' });
   const startSetup = adminSurface.getByRole('button', { name: 'Start poll' });
@@ -1110,6 +1127,7 @@ try {
   setupAllowed = false;
   await page.locator('#appBack').click();
   await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
+  await singlePoll.waitFor();
   assert.equal(await setupEntry.count(), 0, 'lost admin permission retained setup polls');
   assert.equal(setupActions.filter((action) => action.callback.includes('ask:send:')).length, 1, 'return repeated a write');
   const gameSettings = page.locator('[data-settings-section="-556:games"]');
@@ -1288,6 +1306,7 @@ try {
   await page.locator('#adminChat').selectOption('-556');
   await zone.waitFor();
   assert.equal(await zone.inputValue(), 'Europe/Moscow');
+  await page.locator('[data-settings-section="-556:results"] > summary').click();
   await page.getByRole('button', { name: 'Manage this group' }).click();
   await page.locator('#adminSurface').getByText('Managing Other Chat').waitFor();
   assert.equal(await page.locator('#menuSurface').isVisible(), false);
@@ -1305,8 +1324,10 @@ try {
   assert.equal(await page.locator('#adminChat option[value="-556"]').count(), 0);
   const writesAfterDenial = changedSettings;
   rejectGroupSaves = false;
+  singleAdminGroup = true;
   await retryGroups.click();
-  await page.locator('#adminChat').selectOption('-556');
+  await page.locator('.chat-editor-title', { hasText: 'Other Chat' }).waitFor();
+  assert.equal(await page.locator('#adminChatPicker').isVisible(), false);
   await notifications.waitFor();
   assert.equal(await notifications.evaluate((section) => section.open), false, 'revocation must clear expanded group sections');
   await notifications.locator(':scope > summary').click();

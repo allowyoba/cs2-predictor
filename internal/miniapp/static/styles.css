@@ -1146,3 +1146,5 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   box-shadow: inset 0 0 0 1px var(--accent);
   font-weight: 600;
 }
+
+.chat-editor-title { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }

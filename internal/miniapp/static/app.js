@@ -3387,7 +3387,7 @@
   function settingsSection(title, controls, key, open = true) {
     const section = el('details', 'settings-section'); section.open = open; section.dataset.settingsSection = key;
     section.append(el('summary', null, title));
-    const body = el('div', 'settings-section-body'); body.append(...controls); section.append(body);
+    const body = el('div', 'settings-section-body'); body.append(...controls.filter(Boolean)); section.append(body);
     return section;
   }
 
@@ -3977,8 +3977,8 @@
     const picker = document.querySelector('#adminChatPicker');
     const select = document.querySelector('#adminChat');
     const root = document.querySelector('#chatSettings');
-    picker.hidden = !chats.length;
     const chat = chats.find((item) => String(item.id) === adminChatID) || (adminChatID === null && chats.length === 1 ? chats[0] : null);
+    picker.hidden = !chats.length || (chats.length === 1 && !!chat);
     adminChatID = chat ? String(chat.id) : null;
     const placeholder = el('option', null, t('ui.admin_select_group'));
     placeholder.value = '';
@@ -3990,7 +3990,6 @@
     }));
     select.value = adminChatID || '';
     if (!chat) {
-      rememberSettingsUI();
       ++adminChatRevision;
       cancelRequest('admin-chat-settings');
       root.removeAttribute('aria-busy');
@@ -4032,6 +4031,7 @@
       });
       if (revision !== adminChatRevision) return;
       const remembered = rememberSettingsUI();
+      if (String(chat.id) !== chatID) throw new Error('Unexpected group');
       root.replaceChildren(chatSettingsCard(chat));
       restoreSettingsUI(remembered);
     } catch (error) {
@@ -4255,11 +4255,14 @@
     const card = el('article', 'chat-editor');
     card.dataset.owner = 'chat-' + chat.id;
     card.setAttribute('aria-label', chat.title || t('ui.untitled'));
+    if (document.querySelector('#adminChatPicker').hidden) card.append(el('h2', 'chat-editor-title', chat.title || t('ui.untitled')));
+    const surveys = [];
     if (chat.can_start_setup) {
       const entry = el('section', 'setup-entry');
       entry.append(groupMenuButton(chat, 'ui.admin_setup', 'ask:pick:0'), el('p', 'field-hint', t('ui.admin_setup_hint')));
-      card.append(entry);
+      surveys.push(entry);
     }
+    surveys.push(groupMenuButton(chat, 'ui.admin_single_poll', 'cfg:survey'));
     const patch = (body) => patchChat(chat.id, body);
     const language = settingSelect(card, 'language-' + chat.id, 'ui.language', chat.locale, languageOptions, (locale) => patch({ locale }));
     const stream = settingSelect(card, 'stream-language-' + chat.id, 'ui.stream_language', chat.stream_language || chat.locale, languageOptions,
@@ -4319,7 +4322,7 @@
         (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
     }
     const grouped = groupPreferences((chat.notify || []).filter((entry) => !['model_odds', 'market_odds', 'market_late', 'poll_media'].includes(entry.kind)), (entry, on) => patch({ notify: { kind: entry.kind, on } }));
-    const categorySection = (category, extra = []) => settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'),
+    const categorySection = (category, extra = []) => !extra.length && !grouped.get(category)?.length ? null : settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'),
       [...(grouped.get(category) || []), ...extra, el('p', 'field-hint', t(PREFERENCE_HINTS[category]))], chat.id + ':' + category, false);
     const presetKeys={minimal:'ui.preset_minimal',basic:'ui.preset_basic',all:'ui.preset_all',custom:'ui.preset_custom'};
     const presets = groupMenuButton(chat, 'ui.notification_presets', 'cfg:presets');
@@ -4347,8 +4350,8 @@
         scoring, el('p', 'field-hint', t('ui.scoring_hint')), exactTiebreak, pollMediaSetting(chat, patch),
         ...(grouped.get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint')),
         categorySection('ai', [aiRanked]), section('odds', 'ui.odds_section', oddsControls),
-        groupMenuButton(chat, 'ui.admin_single_poll', 'cfg:survey'),
       ]),
+      section('appearance-root', 'ui.appearance_settings', [...appearance, categorySection('appearance'), categorySection('experimental')]),
       section('notify', 'ui.notification_settings', [
         presets, section('time', 'ui.admin_timing', [zone, topic, stream]),
         settingsSection(t('ui.quiet_hours') + ' · ' + quietText(chat), [
@@ -4356,13 +4359,13 @@
         ], chat.id + ':notify:quiet', false),
         matchUpdates, categorySection('matches'), categorySection('tournaments'), categorySection('standings', [yearPreview]), categorySection('holidays'),
       ]),
+      section('surveys', 'ui.surveys', surveys),
+      groupMenuButton(chat, 'ui.admin_members', 'cfg:section:access'),
       section('results', 'ui.result_settings', [
         notificationMode, el('p', 'field-hint', t('ui.notification_mode_help')), resultFormat, leaderboard, eventTable,
         groupMenuButton(chat, 'ui.result_lists', 'cfg:result_lists'),
+        groupMenuButton(chat, 'ui.menu_group', 'admin:group:' + Number(chat.id).toString(36)),
       ]),
-      section('appearance-root', 'ui.appearance_settings', [...appearance, categorySection('appearance'), categorySection('experimental')]),
-      groupMenuButton(chat, 'ui.admin_members', 'cfg:section:access'),
-      groupMenuButton(chat, 'ui.menu_group', 'admin:group:' + Number(chat.id).toString(36)),
     );
     return card;
   }
@@ -4480,6 +4483,7 @@
     const current = () => epoch === screenEpoch && activeScreen() === 'admin-settings' && String(chatID) === adminChatID && !revoked && !suspended;
     loadVersions.set('settings', (loadVersions.get('settings') || 0) + 1);
     return queueSettingsWrite(async () => {
+      if (!current()) return;
       const root = document.querySelector('#chatSettings');
       try {
         const updated = await fetchJSON(`/api/miniapp/v1/chats/${chatID}/settings`, { signed: true, method: 'PATCH', body });
@@ -4488,6 +4492,11 @@
         cancelRequest('admin-chat-settings');
         root.removeAttribute('aria-busy');
         const remembered = rememberSettingsUI();
+        if (String(updated.id) !== String(chatID)) {
+          const error = new Error('Unexpected group');
+          showChatSettingsFailure(root, error);
+          throw error;
+        }
         root.replaceChildren(chatSettingsCard(updated));
         restoreSettingsUI(remembered);
       } catch (error) {
@@ -4551,6 +4560,11 @@
   function showScreen(name, { deeper = false, back = false, menuAction } = {}) {
     if (!screens.some((screen) => screen.dataset.screen === name)) name = 'dashboard';
     const current = activeScreen();
+    const success = document.querySelector('#appStatus:not(.is-error)');
+    if (current !== name && success) {
+      clearTimeout(statusTimer);
+      success.hidden = true;
+    }
     screenScroll.set(current, window.scrollY);
     if (deeper && current !== name) screenStack.push(current);
     else if (!deeper && !back) screenStack.length = 0;
