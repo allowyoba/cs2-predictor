@@ -51,9 +51,9 @@ func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, setti
 	latest := available[0]
 	latestMonthLabel := fmt.Sprintf("%s %d", shortMonthName(latest.Month, settings.Locale), latest.Year)
 	rows := [][]InlineButton{
-		{button("📅 "+latestMonthLabel, fmt.Sprintf("stats:month:%04d-%02d:menu", latest.Year, latest.Month)), button("📆 "+strconv.Itoa(latest.Year), fmt.Sprintf("stats:year:%d:menu", latest.Year))},
-		{button(h.Texts.Get("stats.all_time", settings.Locale), "stats:all"), button(h.Texts.Get("stats.event", settings.Locale), "stats:events")},
-		{button(h.Texts.Get("stats.other_period", settings.Locale), "stats:years")},
+		{button("📅 "+latestMonthLabel, leaderboardPageData(scoring.ForMonth(latest.Year, latest.Month), 0, "g:stats")), button("📆 "+strconv.Itoa(latest.Year), leaderboardPageData(scoring.ForYear(latest.Year), 0, "g:stats"))},
+		{button(h.Texts.Get("stats.all_time", settings.Locale), "rank:p:a:0"), button(h.Texts.Get("stats.event", settings.Locale), "rank:events:0")},
+		{button(h.Texts.Get("stats.other_period", settings.Locale), "rank:years")},
 		{button(h.Texts.Get("stats.teams", settings.Locale), "rank:follows")},
 	}
 	rows = append(rows, h.oddsMenuRows(ctx, settings)...)
@@ -84,8 +84,8 @@ func (h *UpdateHandler) yearMenu(ctx context.Context, target replyTarget, settin
 		seen[period.Year] = true
 		y := period.Year
 		rows = append(rows, []InlineButton{
-			button("📆 "+strconv.Itoa(y), fmt.Sprintf("stats:year:%d:years", y)),
-			button(h.Texts.Get("stats.months_button", settings.Locale), fmt.Sprintf("stats:months:%d", y)),
+			button("📆 "+strconv.Itoa(y), leaderboardPageData(scoring.ForYear(y), 0, "rank:years")),
+			button(h.Texts.Get("stats.months_button", settings.Locale), fmt.Sprintf("rank:months:%d", y)),
 		})
 	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:stats")})
@@ -115,7 +115,7 @@ func (h *UpdateHandler) monthMenu(ctx context.Context, target replyTarget, setti
 			continue
 		}
 		label := shortMonthName(period.Month, settings.Locale)
-		row = append(row, button("📅 "+label, fmt.Sprintf("stats:month:%04d-%02d:months:%d", year, period.Month, year)))
+		row = append(row, button("📅 "+label, leaderboardPageData(scoring.ForMonth(year, period.Month), 0, fmt.Sprintf("rank:months:%d", year))))
 		if len(row) == 3 {
 			rows = append(rows, row)
 			row = nil
@@ -124,7 +124,7 @@ func (h *UpdateHandler) monthMenu(ctx context.Context, target replyTarget, setti
 	if len(row) > 0 {
 		rows = append(rows, row)
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "stats:years")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "rank:years")})
 	text := bold(escapeHTML(fmt.Sprintf("%s · %d", h.Texts.Get("stats.month", settings.Locale), year)))
 	if len(rows) == 1 {
 		text += "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
@@ -132,14 +132,17 @@ func (h *UpdateHandler) monthMenu(ctx context.Context, target replyTarget, setti
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func (h *UpdateHandler) eventStatsMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
+func (h *UpdateHandler) eventStatsMenu(ctx context.Context, target replyTarget, settings chat.Settings, page int) error {
 	ids, err := h.rankingEvents(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
-	if len(ids) > 20 {
-		ids = ids[:20]
-	}
+	const perPage = 8
+	pages := max(1, (len(ids)+perPage-1)/perPage)
+	page = clampPage(page, pages)
+	start := page * perPage
+	ids = ids[start:min(start+perPage, len(ids))]
+	list := func(n int) string { return "rank:events:" + strconv.Itoa(n) }
 	events, err := h.Catalog.FindEvents(ctx, ids)
 	if err != nil {
 		return err
@@ -156,11 +159,14 @@ func (h *UpdateHandler) eventStatsMenu(ctx context.Context, target replyTarget, 
 		}
 	}
 	rows := h.gameSectionRows(ordered, settings.Locale, func(event competition.Event) []InlineButton {
-		return []InlineButton{button(event.Tier.Badge()+truncate(event.Name, 48), "stats:event:"+event.ID.Value.String())}
+		return []InlineButton{button(event.Tier.Badge()+truncate(event.Name, 48), eventBoardRoute(event.ID, 0, list(page)))}
 	})
+	if nav := paginationRow(page, pages, fmt.Sprintf("%d / %d", page+1, pages), list); nav != nil {
+		rows = append(rows, nav)
+	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:stats")})
 	body := h.Texts.Get("stats.empty", settings.Locale)
-	if len(rows) > 1 {
+	if len(ordered) > 0 {
 		body = bold(escapeHTML(h.Texts.Get("stats.event", settings.Locale)))
 	}
 	return h.respond(ctx, target, managedScreenContext(target, settings, body), &InlineKeyboard{InlineKeyboard: rows})
@@ -207,7 +213,7 @@ func (h *UpdateHandler) personalStats(ctx context.Context, target replyTarget, s
 		text = bold(h.Texts.Get("major.all", settings.Locale)) + "\n" + text
 		text = bold(h.Texts.Get("major.final", settings.Locale)) + "\n" + line + "\n\n" + text
 	}
-	back := "stats:events"
+	back := "rank:events:0"
 	if target.chatID.Value > 0 && callbackScopeFrom(ctx).chatID == nil {
 		back = "me:results"
 	}
@@ -308,9 +314,9 @@ const leaderboardPageSize = 5
 
 func statsBackCode(backData string) string {
 	switch {
-	case backData == "stats:years":
+	case backData == "rank:years":
 		return "y"
-	case strings.HasPrefix(backData, "stats:months:"):
+	case strings.HasPrefix(backData, "rank:months:"):
 		return "m"
 	default:
 		return "r"
@@ -346,18 +352,7 @@ func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scori
 	// Switching period keeps whichever game is selected: the two filters
 	// are independent, and losing one because the other was touched is the
 	// classic way a filter bar becomes untrustworthy.
-	monthData, yearData := "stats:years", "stats:years"
-	switch period.Kind {
-	case scoring.PeriodMonth:
-		monthData = appendGame(fmt.Sprintf("stats:month:%04d-%02d:menu", period.Year, period.Month), period.Game)
-		yearData = appendGame(fmt.Sprintf("stats:year:%d:menu", period.Year), period.Game)
-	case scoring.PeriodYear:
-		yearData = appendGame(fmt.Sprintf("stats:year:%d:menu", period.Year), period.Game)
-	}
-	allTimeData := appendGame("stats:all", period.Game)
-	if order != scoring.OrderPoints || minSample {
-		monthData, yearData, allTimeData = sortedPeriodShortcuts(period, backData, order, monthData, yearData, minSample)
-	}
+	monthData, yearData, allTimeData := sortedPeriodShortcuts(period, backData, order, "rank:years", "rank:years", minSample)
 
 	rows := [][]InlineButton{
 		{
@@ -365,7 +360,7 @@ func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scori
 			button(statsFilterLabel(period.Kind == scoring.PeriodYear, h.Texts.Get("stats.year_short", settings.Locale)), yearData),
 			button(statsFilterLabel(period.Kind == scoring.PeriodAllTime, h.Texts.Get("stats.all_time_short", settings.Locale)), allTimeData),
 		},
-		{button(statsFilterLabel(period.Kind == scoring.PeriodEvent, h.Texts.Get("stats.event", settings.Locale)), "stats:events")},
+		{button(statsFilterLabel(period.Kind == scoring.PeriodEvent, h.Texts.Get("stats.event", settings.Locale)), "rank:events:0")},
 	}
 	rows = append(rows, h.orderRows(settings.Locale, func(selected scoring.StandingOrder) string { return pageData(period, 0, backData, selected) }, order)...)
 	var detailActions [][]InlineButton

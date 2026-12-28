@@ -174,8 +174,7 @@ func cbSubscribe(eventID common.EventID) string   { return "subscribe:" + compac
 func cbEventView(eventID common.EventID) string   { return "tour:m:" + compactUUID(eventID.Value) }
 func cbUnsubscribe(eventID common.EventID) string { return "unsubscribe:" + compactUUID(eventID.Value) }
 func cbEventTopic(eventID common.EventID) string  { return "event-topic:" + compactUUID(eventID.Value) }
-func cbStatsEvent(eventID common.EventID) string  { return "stats:event:" + compactUUID(eventID.Value) }
-func cbStatsMine(eventID common.EventID) string   { return "stats:mine:" + compactUUID(eventID.Value) }
+func cbStatsEvent(eventID common.EventID) string  { return eventBoardRoute(eventID, 0, "rank:events:0") }
 
 func cbModeratorRemove(userID common.UserID) string {
 	return "moderators:remove:ask:" + strconv.FormatInt(userID.Value, 36)

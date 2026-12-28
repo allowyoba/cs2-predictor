@@ -28,6 +28,9 @@ func tournamentDetailsRoute(id common.EventID, managed bool, page int) string {
 
 // Compact the event UUID so both page numbers fit alongside scope and sort.
 func eventBoardRoute(id common.EventID, page int, back string) string {
+	if n := parseBrowsePage(back, "rank:events:"); strings.HasPrefix(back, "rank:events:") && n > 0 {
+		return fmt.Sprintf("rank:p:e:%s:%d:!l%s", base64.RawURLEncoding.EncodeToString(id.Value[:]), page, strconv.FormatInt(int64(n), 36))
+	}
 	for _, mode := range []string{"m", "v"} {
 		prefix := "tour:" + mode + ":" + compactUUID(id.Value)
 		if back == prefix || strings.HasPrefix(back, prefix+":") {
@@ -55,10 +58,10 @@ func parseEventBoard(parts []string) (common.EventID, int, string, error) {
 		if err != nil {
 			return common.EventID{}, 0, "", invalid
 		}
-		return common.EventID{Value: id}, page, "stats:events", nil
+		return common.EventID{Value: id}, page, "rank:events:0", nil
 	}
 	token := parts[5]
-	if !strings.HasPrefix(token, "!m") && !strings.HasPrefix(token, "!v") {
+	if !strings.HasPrefix(token, "!m") && !strings.HasPrefix(token, "!v") && !strings.HasPrefix(token, "!l") {
 		return common.EventID{}, 0, "", invalid
 	}
 	source, err := strconv.ParseUint(token[2:], 36, 31)
@@ -67,6 +70,9 @@ func parseEventBoard(parts []string) (common.EventID, int, string, error) {
 		return common.EventID{}, 0, "", invalid
 	}
 	id := common.EventID{Value: uuid.UUID(raw)}
+	if token[1] == 'l' {
+		return id, page, "rank:events:" + strconv.Itoa(int(source)), nil
+	}
 	return id, page, tournamentDetailsRoute(id, token[1] == 'm', int(source)), nil
 }
 

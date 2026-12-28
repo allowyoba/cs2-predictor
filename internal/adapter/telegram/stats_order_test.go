@@ -96,7 +96,7 @@ func TestStatsSampleFilterAndCompactControls(t *testing.T) {
 		t.Fatalf("compact filter loses sample: %v", callbacks)
 	}
 	for _, order := range []scoring.StandingOrder{scoring.OrderPoints, scoring.OrderAccuracy, scoring.OrderMedals, scoring.OrderPredictions} {
-		data := sampleCallback(leaderboardPageData(scoring.ForEvent(common.NewEventID()), 99, "stats:events", order), true)
+		data := sampleCallback(leaderboardPageData(scoring.ForEvent(common.NewEventID()), 99, "rank:events:0", order), true)
 		if len(chatScope(common.ChatID{Value: -1997852516352}).prefix()+data) > callbackDataLimit {
 			t.Fatal("sample callback exceeds Telegram limit")
 		}

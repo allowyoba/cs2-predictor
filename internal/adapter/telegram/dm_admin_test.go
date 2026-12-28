@@ -349,7 +349,7 @@ func TestPrivateCallback_ManagedStatsEditsDMAndNeverSendsToGroup(t *testing.T) {
 	userID := common.UserID{Value: 42}
 	_ = chats.SetDMSession(context.Background(), userID, groupChatID)
 
-	data := chatScope(groupChatID).prefix() + "stats:all"
+	data := chatScope(groupChatID).prefix() + "rank:p:a:0"
 	cb := &CallbackQuery{
 		ID:      "stats-dm",
 		From:    User{ID: userID.Value, FirstName: "Admin"},
@@ -388,7 +388,7 @@ func TestGroupCallback_StatsEditsInPlaceAndStaysPublic(t *testing.T) {
 	groupChatID := common.ChatID{Value: -100123}
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: groupChatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true, Title: "Public Group"})
 
-	data := "stats:all"
+	data := "rank:p:a:0"
 	cb := &CallbackQuery{
 		ID:      "stats-group",
 		From:    User{ID: 7, FirstName: "Member"},

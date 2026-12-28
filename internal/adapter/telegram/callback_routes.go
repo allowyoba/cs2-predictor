@@ -212,38 +212,19 @@ var callbackRoutes = []callbackRoute{
 	}},
 	{match: prefixed("rank:p:"), handle: routeStatsPage},
 	{match: prefixed("rank:x:"), handle: routeStatsPage},
-	{match: prefixed("stats:all"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		_, game := splitGame(data)
-		return false, h.renderLeaderboard(ctx, target, settings, scoring.AllTime().ForGame(game), "g:stats", common.UserID{Value: cb.From.ID})
-	}},
-	{match: exact("stats:years"), handle: simple((*UpdateHandler).yearMenu)},
-	{match: prefixed("stats:months:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		year, _ := strconv.Atoi(strings.TrimPrefix(data, "stats:months:"))
+	{match: exact("rank:years"), handle: simple((*UpdateHandler).yearMenu)},
+	{match: prefixed("rank:months:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		year, _ := strconv.Atoi(strings.TrimPrefix(data, "rank:months:"))
 		return false, h.monthMenu(ctx, target, settings, year)
 	}},
-	{match: prefixed("stats:year:"), handle: routeStatsYear},
-	{match: prefixed("stats:month:"), handle: routeStatsMonth},
-	{match: prefixed("stats:event:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		id, err := uuid.Parse(strings.TrimPrefix(data, "stats:event:"))
-		if err != nil {
-			return false, newValidationError("invalid event id")
-		}
-		return false, h.renderLeaderboard(ctx, target, settings, scoring.ForEvent(common.EventID{Value: id}), "stats:events", common.UserID{Value: cb.From.ID})
-	}},
-	{match: prefixed("stats:mine:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		id, err := uuid.Parse(strings.TrimPrefix(data, "stats:mine:"))
-		if err != nil {
-			return false, newValidationError("invalid event id")
-		}
-		return false, h.personalStats(ctx, target, settings, cb.From, common.EventID{Value: id})
-	}},
+	{match: digestPeriodAction, handle: routeDigestPeriod},
 	{match: prefixed("stats:notif:event:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		id, err := uuid.Parse(strings.TrimPrefix(data, "stats:notif:event:"))
 		if err != nil {
 			return false, newValidationError("invalid event id")
 		}
 		notifTarget := sendTarget(settings.ChatID, cb.Message.MessageThreadID)
-		return false, h.renderLeaderboard(ctx, notifTarget, settings, scoring.ForEvent(common.EventID{Value: id}), "stats:events", common.UserID{Value: cb.From.ID})
+		return false, h.renderLeaderboard(ctx, notifTarget, settings, scoring.ForEvent(common.EventID{Value: id}), "rank:events:0", common.UserID{Value: cb.From.ID})
 	}},
 	{match: prefixed("stats:notif:mine:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		id, err := uuid.Parse(strings.TrimPrefix(data, "stats:notif:mine:"))
@@ -253,7 +234,9 @@ var callbackRoutes = []callbackRoute{
 		notifTarget := sendTarget(settings.ChatID, cb.Message.MessageThreadID)
 		return false, h.personalStats(ctx, notifTarget, settings, cb.From, common.EventID{Value: id})
 	}},
-	{match: exact("stats:events"), handle: simple((*UpdateHandler).eventStatsMenu)},
+	{match: prefixed("rank:events:"), handle: func(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.eventStatsMenu(ctx, target, settings, parseBrowsePage(data, "rank:events:"))
+	}},
 	{match: prefixed("rank:f:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.routeFollowYear(ctx, cb, target, settings, data)
 	}},
@@ -266,7 +249,7 @@ var callbackRoutes = []callbackRoute{
 		}
 		eventID := common.EventID{Value: id}
 		viewer := common.UserID{Value: cb.From.ID}
-		return false, h.renderEventBets(ctx, target, settings, eventID, viewer, "", viewer, "stats:event:"+id.String())
+		return false, h.renderEventBets(ctx, target, settings, eventID, viewer, "", viewer, cbStatsEvent(eventID))
 	}},
 	{match: prefixed("stats:evbets:u:"), handle: routeEventBetsForUser},
 	{match: prefixed("stats:evpick:"), handle: routeEventParticipantPicker},
@@ -491,7 +474,7 @@ func routeStatsPageYear(h *UpdateHandler, ctx context.Context, target replyTarge
 	}
 	back := "g:stats"
 	if parts[5] == "y" {
-		back = "stats:years"
+		back = "rank:years"
 	}
 	return false, h.renderLeaderboard(ctx, target, settings, scoring.ForYear(year).ForGame(game), back, viewer, page)
 }
@@ -508,7 +491,7 @@ func routeStatsPageMonth(h *UpdateHandler, ctx context.Context, target replyTarg
 	}
 	back := "g:stats"
 	if parts[5] == "m" {
-		back = fmt.Sprintf("stats:months:%d", year)
+		back = fmt.Sprintf("rank:months:%d", year)
 	}
 	return false, h.renderLeaderboard(ctx, target, settings, scoring.ForMonth(year, time.Month(monthInt)).ForGame(game), back, viewer, page)
 }
@@ -568,7 +551,7 @@ func routeEventParticipantPicker(h *UpdateHandler, ctx context.Context, cb *Call
 		return false, newValidationError("invalid participant picker callback")
 	}
 	eventID := common.EventID{Value: id}
-	return false, h.renderEventParticipantPicker(ctx, target, settings, eventID, page, "stats:event:"+id.String())
+	return false, h.renderEventParticipantPicker(ctx, target, settings, eventID, page, cbStatsEvent(eventID))
 }
 
 // parseChartPeriod parses the "<kind>[:...]" tail both stats:chart: and
@@ -640,43 +623,25 @@ func routeStatsRankChart(h *UpdateHandler, ctx context.Context, cb *CallbackQuer
 	return false, h.sendRankChart(ctx, target, settings, period.ForGame(game), viewer)
 }
 
-func routeStatsYear(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	data, game := splitGame(data)
-	parts := strings.Split(data, ":")
-	if len(parts) < 3 || len(parts) > 4 {
-		return false, newValidationError("invalid stats year callback")
-	}
-	year, parseErr := strconv.Atoi(parts[2])
-	if parseErr != nil {
-		return false, newValidationError("invalid stats year")
-	}
-	back := "g:stats"
-	if len(parts) == 4 && parts[3] == "years" {
-		back = "stats:years"
-	}
-	return false, h.renderLeaderboard(ctx, target, settings, scoring.ForYear(year).ForGame(game), back, common.UserID{Value: cb.From.ID})
+// Published digests contain only a bare year or month.
+func digestPeriodAction(data string) bool {
+	return strings.Count(data, ":") == 2 && (strings.HasPrefix(data, "stats:year:") || strings.HasPrefix(data, "stats:month:"))
 }
 
-func routeStatsMonth(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	data, game := splitGame(data)
-	parts := strings.Split(data, ":")
-	if len(parts) < 3 || len(parts) > 5 {
-		return false, newValidationError("invalid stats month callback")
+func routeDigestPeriod(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	layout := "2006"
+	if strings.HasPrefix(data, "stats:month:") {
+		layout = "2006-01"
 	}
-	ym := parts[2]
-	year, month, parseErr := parseYearMonth(ym)
-	if parseErr != nil {
-		return false, newValidationError("invalid month %q", ym)
+	d, err := time.Parse(layout, strings.Split(data, ":")[2])
+	if err != nil {
+		return false, newValidationError("invalid digest period")
 	}
-	back := "g:stats"
-	if len(parts) == 5 && parts[3] == "months" {
-		backYear, backErr := strconv.Atoi(parts[4])
-		if backErr != nil {
-			return false, newValidationError("invalid stats month back year")
-		}
-		back = fmt.Sprintf("stats:months:%d", backYear)
+	period := scoring.ForYear(d.Year())
+	if layout == "2006-01" {
+		period = scoring.ForMonth(d.Year(), d.Month())
 	}
-	return false, h.renderLeaderboard(ctx, target, settings, scoring.ForMonth(year, month).ForGame(game), back, common.UserID{Value: cb.From.ID})
+	return false, h.renderLeaderboard(ctx, target, settings, period, "g:stats", common.UserID{Value: cb.From.ID})
 }
 
 func routeModeratorsPick(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {

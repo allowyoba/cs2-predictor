@@ -887,13 +887,9 @@ func TestStatsPageCallback_RejectsMalformedPayloads(t *testing.T) {
 	}
 }
 
-// TestStatsYearAndMonthCallbacks_RouteThroughRealDispatch covers
-// routeStatsYear/routeStatsMonth (the "jump to this whole year/month"
-// buttons, distinct from their paginated rank:p: siblings) via real
-// dispatch, including the "back to the years/months list" variants.
-func TestStatsYearAndMonthCallbacks_RouteThroughRealDispatch(t *testing.T) {
+func TestPublishedDigestPeriods(t *testing.T) {
 	standings := []scoring.UserStanding{{UserID: common.UserID{Value: 1}, DisplayName: "Alex", Rank: 1, Points: 10}}
-	for _, data := range []string{"stats:year:2026", "stats:year:2026:menu", "stats:month:2026-01", "stats:month:2026-01:months:2026"} {
+	for _, data := range []string{"stats:year:2026", "stats:month:2026-01"} {
 		t.Run(data, func(t *testing.T) {
 			srv, calls := newRecordingServer(t)
 			defer srv.Close()

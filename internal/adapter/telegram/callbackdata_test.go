@@ -46,7 +46,7 @@ func TestCallbackScope_NeverExceedsTelegramBudget(t *testing.T) {
 	eventID := common.NewEventID()
 	for _, payload := range []string{
 		cbSubscribe(eventID), cbUnsubscribe(eventID), cbEventTopic(eventID),
-		cbStatsEvent(eventID), cbStatsMine(eventID), cbManageOpen(chatID), cbEventView(eventID),
+		cbStatsEvent(eventID), cbManageOpen(chatID), cbEventView(eventID),
 	} {
 		kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("x", payload)}}}
 		if dropped := chatScope(chatID).applyToKeyboard(&kb); dropped != 0 {

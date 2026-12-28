@@ -137,8 +137,8 @@ func TestRankingSwitchRetainsPeriodAndGame(t *testing.T) {
 		period scoring.StatsPeriod
 		back   string
 	}{
-		{scoring.ForYear(2026).ForGame(competition.GameCS2), "stats:years"},
-		{scoring.ForMonth(2026, 1).ForGame(competition.GameDota2), "stats:months:2026"},
+		{scoring.ForYear(2026).ForGame(competition.GameCS2), "rank:years"},
+		{scoring.ForMonth(2026, 1).ForGame(competition.GameDota2), "rank:months:2026"},
 		{scoring.AllTime(), "g:stats"},
 	} {
 		points := leaderboardPageData(tc.period, 0, tc.back)
@@ -155,6 +155,55 @@ func TestRankingSwitchRetainsPeriodAndGame(t *testing.T) {
 			if !strings.HasPrefix(allButtonLabels(*calls)[data], "✓ ") {
 				t.Fatal("missing selected tab")
 			}
+		}
+	}
+}
+
+type rankingHistory struct {
+	*dataScoring
+	ids []common.EventID
+}
+
+func (r rankingHistory) AvailableEventIDs(context.Context, common.ChatID) ([]common.EventID, error) {
+	return r.ids, nil
+}
+
+func TestRankingHistoryPastTwentyEvents(t *testing.T) {
+	h, s, _, calls := setupCleanupTest(t)
+	history := rankingHistory{dataScoring: &dataScoring{}}
+	catalog := &dataCatalog{events: map[common.EventID]competition.Event{}}
+	for range 21 {
+		id := common.NewEventID()
+		catalog.events[id] = competition.Event{ID: id, Game: competition.GameCS2, Name: "Final", Status: competition.EventFinished}
+		history.ids = append(history.ids, id)
+	}
+	h.Catalog = catalog
+	h.Scoring = history
+	tap := func(data string) []string {
+		t.Helper()
+		*calls = nil
+		if _, err := h.routeCallback(t.Context(), dmCallback(data), s, data); err != nil {
+			t.Fatal(err)
+		}
+		buttons, _ := findKeyboardButtons(*calls)
+		return buttons
+	}
+	if !slices.Contains(tap("rank:events:0"), "rank:events:1") || !slices.Contains(tap("rank:events:1"), "rank:events:2") {
+		t.Fatal("unreachable event page")
+	}
+	back := "rank:events:2"
+	route := eventBoardRoute(history.ids[20], 0, back)
+	if !slices.Contains(tap(back), route) || !slices.Contains(tap(route), back) {
+		t.Fatal("missing last tournament or lost list page")
+	}
+}
+
+func TestRetiredRankingMenusExpire(t *testing.T) {
+	h, s, _, _ := setupCleanupTest(t)
+	for _, data := range []string{"stats:year:2026:menu", "stats:month:2026-01:months:2026", "stats:all", "stats:events", "stats:ob:a:-::0", "stats:p:a:0"} {
+		answered, err := h.routeCallback(t.Context(), dmCallback(data), s, data)
+		if err != nil || !answered {
+			t.Fatalf("old menu was not acknowledged: %s", data)
 		}
 	}
 }

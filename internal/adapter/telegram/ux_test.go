@@ -29,7 +29,7 @@ func TestScreens_NoDeadEnds(t *testing.T) {
 	for _, data := range []string{
 		"g:home", "g:stats", "admin:events", "cfg:root", "g:rules",
 		"g:matches", "tour:add", "tour:list", "cfg:moderators",
-		"cfg:history", "cfg:timezone", "stats:all", "stats:years", "stats:events",
+		"cfg:history", "cfg:timezone", "rank:p:a:0", "rank:years", "rank:events:0",
 	} {
 		*calls = nil
 		cb := &CallbackQuery{ID: "cb", From: User{ID: 1, FirstName: "Admin"},

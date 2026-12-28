@@ -74,10 +74,10 @@ func TestParseInvitationDeepLink(t *testing.T) {
 // back button after paging is the same one the user arrived through.
 func TestStatsBackCode(t *testing.T) {
 	cases := map[string]string{
-		"stats:years":       "y",
-		"stats:months:2026": "m",
-		"stats:root":        "r",
-		"":                  "r",
+		"rank:years":       "y",
+		"rank:months:2026": "m",
+		"stats:root":       "r",
+		"":                 "r",
 	}
 	for data, want := range cases {
 		if got := statsBackCode(data); got != want {

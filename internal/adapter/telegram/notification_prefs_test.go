@@ -275,7 +275,7 @@ func TestRules_LiveOnTheBoardThatShowsThePoints(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data := "stats:all"
+	data := "rank:p:a:0"
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 7, FirstName: "Admin"},
 		Message: &Message{MessageID: 1, Chat: Chat{ID: chatID.Value, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(ctx, cb); err != nil {
