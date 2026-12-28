@@ -2,7 +2,6 @@ package telegram
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -347,16 +346,11 @@ var callbackRoutes = []callbackRoute{
 // than inline closures purely for readability (same logic as their former
 // case bodies, unchanged) ---
 
-func routeMenuMain(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+func routeMenuMain(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
 	if cb.Message.Chat.Type == "private" {
-		if accessErr := h.requireManager(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); accessErr != nil {
-			if errors.Is(accessErr, chat.ErrAccessDenied) {
-				return false, h.readOnlyGroupMenu(ctx, target, settings)
-			}
-			return false, accessErr
-		}
+		return false, h.dashboard(withCallbackScope(ctx, callbackScope{}), target, common.UserID{Value: cb.From.ID}, settings.Locale, settings.ChatID)
 	}
-	return false, h.menu(ctx, target, settings, cb.Message.Chat.Type == "private")
+	return false, h.groupDashboard(ctx, target, settings)
 }
 
 func routeEventsBrowse(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {

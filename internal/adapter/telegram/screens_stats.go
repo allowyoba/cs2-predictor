@@ -40,7 +40,7 @@ func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, setti
 		return err
 	}
 	if len(available) == 0 {
-		rows := [][]InlineButton{{button(h.Texts.Get("stats.teams", settings.Locale), "rank:follows")}, {h.backButton(settings.Locale, "g:home")}}
+		rows := [][]InlineButton{{button(h.Texts.Get("stats.teams", settings.Locale), "rank:follows")}, {h.backButton(settings.Locale, "g:rank")}}
 		rows = append(h.oddsMenuRows(ctx, settings), rows...)
 		text := h.Texts.Get("stats.choose", settings.Locale) + "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
 		if target.chatID != settings.ChatID {
@@ -62,7 +62,7 @@ func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, setti
 			rows = append(rows, []InlineButton{urlButton(h.Texts.Get("stats.open_dm", settings.Locale), link)})
 		}
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:home")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:rank")})
 	text := h.Texts.Get("stats.choose", settings.Locale)
 	if target.chatID != settings.ChatID {
 		text = h.Texts.Get("stats.managed_choose", settings.Locale, escapeHTML(settings.Title))

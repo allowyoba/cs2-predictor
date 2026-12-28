@@ -376,7 +376,7 @@ func TestPrivateManagerMenuOnlyShowsGrantedActions(t *testing.T) {
 		manage := grant == chat.PermissionManageGroupSettings
 		events := grant == chat.PermissionManageEvents
 		matches := grant == chat.PermissionManageMatches
-		check("g:home", map[string]bool{"cfg:section:tournaments": manage || events || matches, "cfg:games": manage, "cfg:section:surveys": manage, "cfg:section:access": true})
+		check("cfg:root", map[string]bool{"cfg:section:tournaments": manage || events || matches, "cfg:games": manage, "cfg:section:surveys": manage, "cfg:section:access": true})
 		if manage || events || matches {
 			check("cfg:section:tournaments", map[string]bool{"admin:targets": matches, "admin:events": events, "cfg:games": manage})
 		}

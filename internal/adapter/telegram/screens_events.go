@@ -52,25 +52,11 @@ func (h *UpdateHandler) visibleControls(ctx context.Context, target replyTarget,
 		stats: chat.HasPermission(grants, chat.PermissionViewStats)}, nil
 }
 
-func (h *UpdateHandler) groupNavigation(locale common.LocaleCode) []InlineButton {
-	return []InlineButton{button(h.Texts.Get("menu.upcoming", locale), "g:matches"), button(h.Texts.Get("menu.stats", locale), "g:stats")}
-}
-
 func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings chat.Settings, dmContext bool) error {
 	if !dmContext {
 		return h.groupDashboard(ctx, target, settings)
 	}
 	return h.settingsView(context.WithValue(ctx, settingsCategoryKey{}, ""), target, settings)
-}
-
-func (h *UpdateHandler) readOnlyGroupMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	rows := [][]InlineButton{
-		h.groupNavigation(settings.Locale),
-		{button(h.Texts.Get("menu.help", settings.Locale), "g:help")},
-		{h.backButton(settings.Locale, "d:home")},
-	}
-	text := "🎮 " + bold(escapeHTML(settings.Title)) + "\n" + h.Texts.Get("menu.view_context", settings.Locale)
-	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 
 // emptySubscriptionsText explains why a chat is seeing nothing, in terms of
@@ -438,10 +424,7 @@ func (h *UpdateHandler) subscribedEventsPage(ctx context.Context, target replyTa
 	}
 	back := "admin:events"
 	if !dmContext {
-		back = "g:home"
-		if target.chatID.Value > 0 {
-			back = dashboardRoute("home", settings.ChatID)
-		}
+		back = dashboardHome(target, settings.ChatID)
 	}
 	rows = append(rows, []InlineButton{h.backButton(settings.Locale, back)})
 	body := h.emptySubscriptionsText(settings, canEdit)
@@ -567,7 +550,7 @@ func (h *UpdateHandler) upcoming(ctx context.Context, target replyTarget, settin
 		}
 	}
 	text := h.Texts.Get("upcoming.title", settings.Locale) + "\n\n" + h.Texts.Get("upcoming.choose_game", settings.Locale)
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{games, {h.backButton(settings.Locale, "g:home")}}}
+	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{games, {h.backButton(settings.Locale, dashboardHome(target, settings.ChatID))}}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }
 
@@ -597,7 +580,7 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 		return err
 	}
 	title := h.Texts.Get("upcoming.title", settings.Locale)
-	back := "g:home"
+	back := dashboardHome(target, settings.ChatID)
 	if game != "" {
 		title += " · " + h.Texts.Get(gameShortLabelKey(game), settings.Locale)
 		back = "g:matches"

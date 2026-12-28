@@ -14,6 +14,13 @@ type resultCatalog interface {
 	RecentChatResults(context.Context, common.ChatID) ([]competition.Match, error)
 }
 
+func dashboardHome(target replyTarget, group common.ChatID) string {
+	if target.chatID.Value > 0 {
+		return dashboardRoute("home", group)
+	}
+	return "g:home"
+}
+
 func (h *UpdateHandler) groupDashboard(ctx context.Context, target replyTarget, s chat.Settings) error {
 	l := s.Locale
 	rows := [][]InlineButton{
@@ -110,10 +117,7 @@ func (h *UpdateHandler) dashboardRanking(ctx context.Context, target replyTarget
 		}
 		rows = append(rows, []InlineButton{button(a, "g:rank"), button(b, "g:odds")})
 	}
-	back := "g:home"
-	if target.chatID.Value > 0 {
-		back = dashboardRoute("home", s.ChatID)
-	}
+	back := dashboardHome(target, s.ChatID)
 	rows = append(rows, []InlineButton{button(h.Texts.Get("stats.all", s.Locale), "g:stats")}, []InlineButton{h.backButton(s.Locale, back)})
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }

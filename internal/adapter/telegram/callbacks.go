@@ -131,7 +131,12 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	if surfaceFrom(ctx) == nil {
 		ctx = h.Authorization.WithMenuMembership(ctx, userID)
 	}
-	locale := h.userLocale(ctx, userID)
+	var locale common.LocaleCode
+	if p := surfaceFrom(ctx); p != nil && p.menu != nil && p.locale != "" {
+		locale = p.locale
+	} else {
+		locale = h.userLocale(ctx, userID)
+	}
 	target := editTargetFromCallback(cb, common.ChatID{Value: cb.Message.Chat.ID})
 
 	// A chat-scoped button names the chat it acts on, so panels for several
@@ -481,7 +486,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	case strings.HasPrefix(data, "invite:decline:"):
 		err = h.respond(ctx, target, h.Texts.Get("invite.declined", locale), nil)
 	default:
-		delegated, delegatedAnswered, delegateErr := h.tryDelegateToManagedChat(ctx, cb, userID, data)
+		delegated, delegatedAnswered, delegateErr := h.tryDelegateToManagedChat(ctx, cb, userID, data, locale)
 		switch {
 		case !delegatedAnswered && scope.chatID != nil && errors.Is(delegateErr, chat.ErrAccessDenied):
 			common.DenyNavigation(ctx)
@@ -517,10 +522,13 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 //
 // Mutating routes recheck manager rights against the managed chat using the tapping
 // user's ID. With no session, return delegated=false so normal DM handling continues.
-func (h *UpdateHandler) tryDelegateToManagedChat(ctx context.Context, cb *CallbackQuery, userID common.UserID, data string) (delegated, answered bool, err error) {
+func (h *UpdateHandler) tryDelegateToManagedChat(ctx context.Context, cb *CallbackQuery, userID common.UserID, data string, locale common.LocaleCode) (delegated, answered bool, err error) {
 	settings, ok, err := h.targetManagedChat(ctx, userID)
 	if err != nil || !ok {
 		return false, false, err
+	}
+	if strings.HasPrefix(data, "g:") || strings.HasPrefix(data, "rank:") || strings.HasPrefix(data, "tour:v:") || strings.HasPrefix(data, "tour:read") {
+		settings.Locale = locale
 	}
 	answered, err = h.routeCallback(ctx, cb, settings, data)
 	return true, answered, err

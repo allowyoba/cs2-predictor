@@ -212,6 +212,9 @@ func TestUpcomingEmptyScheduleRespectsGrants(t *testing.T) {
 				}
 				buttons, _ := findKeyboardButtons(*calls)
 				want := []string{"g:home"}
+				if !tc.group {
+					want[0] = dashboardRoute("home", s.ChatID)
+				}
 				if tc.want != "" {
 					want = append([]string{tc.want}, want...)
 				}

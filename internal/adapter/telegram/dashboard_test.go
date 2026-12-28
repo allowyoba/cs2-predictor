@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 	"encoding/json"
@@ -127,5 +128,55 @@ func TestProfileKeepsOriginAndPeriod(t *testing.T) {
 	}
 	if strings.Contains(lastText(*calls), "Scoped") {
 		t.Fatal("revoked group still visible")
+	}
+}
+
+func TestPrivateDashboardReturns(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	s := statsSettings(competition.GameCS2, competition.GameDota2)
+	s.Active = true
+	id := s.ChatID
+	roles := membershipByGroup{id: chat.RoleAdministrator}
+	h.Authorization = chat.NewAuthorizationService(chats, roles)
+	h.Scoring = &playerDayFake{}
+	prefix := chatScope(id).prefix()
+	tap := func(data, want string) {
+		t.Helper()
+		*calls = nil
+		if err := h.handleCallback(t.Context(), notifyCallback(data)); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(lastKeyboardCall(t, *calls)["reply_markup"])
+		if err != nil || !strings.Contains(string(raw), "\""+want+"\"") {
+			t.Fatalf("%s missing after %s: %s", want, data, raw)
+		}
+	}
+	for _, locale := range []common.LocaleCode{common.LocaleEN, common.LocaleRU} {
+		if err := chats.SetUserLocale(t.Context(), common.UserID{Value: 42}, locale); err != nil {
+			t.Fatal(err)
+		}
+		s.Locale = common.LocaleRU
+		if locale == common.LocaleRU {
+			s.Locale = common.LocaleEN
+		}
+		chats.settings[id.Value] = s
+		home := prefix + dashboardRoute("home", id)
+		matches := dashboardRoute("matches", id)
+		roles[id] = chat.RoleAdministrator
+		tap(matches, home)
+		tap(prefix+"g:matches:c", prefix+"g:matches")
+		if !strings.Contains(lastText(*calls), h.Texts.Get("upcoming.title", locale)) {
+			t.Fatal("lost personal language")
+		}
+		tap(prefix+"g:matches", home)
+		tap(home, matches)
+		tap(dashboardRoute("rank", id), prefix+"g:stats")
+		roles[id] = chat.RoleMember
+		tap(prefix+"g:stats", prefix+"g:rank")
+		tap(prefix+"g:rank", home)
+		tap(home, matches)
+		tap(prefix+"g:home", matches)
 	}
 }
