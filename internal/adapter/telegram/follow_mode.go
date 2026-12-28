@@ -215,7 +215,7 @@ func (h *UpdateHandler) followDetail(ctx context.Context, target replyTarget, s 
 	} else {
 		text = bold(escapeHTML(current.TargetName)) + "\n" + h.Texts.Get("follow.mode_explainer", s.Locale)
 		year := h.Clock.Now().In(chat.ZoneOrDefault(s.Timezone)).Year()
-		rows = append(rows, []InlineButton{button(h.Texts.Get("follow.stats_title", s.Locale), followYearData(f.kind, f.id.String(), year, 0))})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("follow.stats_title", s.Locale), (followBoard{followSelection: f, managed: true}).data(year, 0))})
 		if _, ok := h.Targets.(subscription.TargetModeRepository); ok {
 			only := current.Mode == subscription.MatchesOnly
 			rows = append(rows, h.switchRow(s.Locale, "follow.matches_only", f.route("m"), only), h.switchRow(s.Locale, "follow.offer_and_matches", f.route("o"), !only))
