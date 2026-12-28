@@ -41,7 +41,7 @@ func (h *UpdateHandler) groupDashboard(ctx context.Context, target replyTarget, 
 			lines = append(lines, h.Texts.Get("dashboard.retry", l))
 		} else {
 			for _, m := range matches {
-				if !m.ParticipantsKnown() || m.ScheduledAt == nil {
+				if m.ScheduledAt == nil || (m.FirstTeam == nil && m.SecondTeam == nil) {
 					continue
 				}
 				game, at := upcomingKickoff(m, now, chatZone(s))
@@ -52,7 +52,7 @@ func (h *UpdateHandler) groupDashboard(ctx context.Context, target replyTarget, 
 				if game.Status == competition.MatchPostponed {
 					when = h.Texts.Get("dashboard.postponed", l)
 				}
-				lines = append(lines, when+" · "+escapeHTML(truncate(m.FirstTeam.Name, 18)+" — "+truncate(m.SecondTeam.Name, 18)))
+				lines = append(lines, when+" · "+escapeHTML(truncate(formatTeamCompact(m.FirstTeam), 18)+" — "+truncate(formatTeamCompact(m.SecondTeam), 18)))
 				if len(lines) == 3 {
 					break
 				}
