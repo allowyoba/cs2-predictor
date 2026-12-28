@@ -394,8 +394,8 @@ func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scori
 		rows = append(rows, []InlineButton{button(h.Texts.Get("stats.show_me", settings.Locale), pageData(period, viewerPage, backData, order))})
 	}
 	rows = append(rows, []InlineButton{
-		button(h.Texts.Get("chart.points_button", settings.Locale), chartCallbackData(period)),
-		button(h.Texts.Get("chart.rank_points_button", settings.Locale), rankChartCallbackData(period)),
+		button(h.Texts.Get("chart.points_button", settings.Locale), chartRoute(filterData, false)),
+		button(h.Texts.Get("chart.rank_points_button", settings.Locale), chartRoute(filterData, true)),
 	})
 	if nav := paginationRow(page, totalPages, h.Texts.Get("stats.page", settings.Locale, page+1, totalPages), func(p int) string {
 		return pageData(period, p, backData, order)

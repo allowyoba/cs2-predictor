@@ -59,10 +59,10 @@ func TestStatsGameFilter_SurvivesPeriodChangesAndPaging(t *testing.T) {
 	if game != competition.GameDota2 || strings.HasSuffix(rest, ":d") {
 		t.Fatalf("splitGame(%q) = %q, %q", page, rest, game)
 	}
-	if got := chartCallbackData(dota); !strings.HasSuffix(got, ":d") {
+	if got := chartRoute(page, false); !strings.HasSuffix(got, ":d") {
 		t.Fatalf("the chart must open on the same slice: %q", got)
 	}
-	if got := rankChartCallbackData(dota); !strings.HasSuffix(got, ":d") {
+	if got := chartRoute(page, true); !strings.HasSuffix(got, ":d") {
 		t.Fatalf("the rank chart must open on the same slice: %q", got)
 	}
 	// All games is the widest view and carries no token at all, exactly

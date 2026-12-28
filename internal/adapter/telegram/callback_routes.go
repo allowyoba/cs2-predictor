@@ -243,8 +243,8 @@ var callbackRoutes = []callbackRoute{
 
 	{match: exact("rank:follows"), guard: guardGroupMember, handle: simple((*UpdateHandler).targetStatsMenu)},
 	{match: prefixed("rank:b"), guard: guardGroupMember, handle: routeEventDetail},
-	{match: prefixed("stats:chart:"), handle: routeStatsChart},
-	{match: prefixed("stats:rankchart:"), handle: routeStatsRankChart},
+	{match: prefixed("rank:c:"), guard: guardGroupMember, handle: routeStatsPage},
+	{match: prefixed("rank:r:"), guard: guardGroupMember, handle: routeStatsPage},
 	// guardManager (not the stricter guardTelegramAdmin the moderators:*
 	// mutation routes below use): seeing who the other moderators are is
 	// harmless for an existing moderator to know, but was previously
@@ -409,158 +409,83 @@ func routeEventsView(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, t
 	return false, h.eventDetailsPage(ctx, target, settings, common.EventID{Value: id}, managed, int(page))
 }
 
-// routeStatsPage dispatches "rank:p:<kind>:..." to the parser for that one
-// leaderboard-period kind — split out of a single function (once one long
-// nested switch) so each kind's parsing stays independently readable and
-// under the complexity budget the rest of this file holds to.
+type rankingPage struct {
+	period scoring.StatsPeriod
+	page   int
+	back   string
+}
+
+func parseRankingPage(data string) (rankingPage, error) {
+	var board rankingPage
+	invalid := newValidationError("invalid ranking page")
+	base, _ := splitOrder(data)
+	base, game := splitGame(base)
+	parts := strings.Split(base, ":")
+	if len(parts) < 4 {
+		return board, invalid
+	}
+	if parts[2] == "e" {
+		id, page, back, err := parseEventBoard(parts)
+		if err != nil {
+			return board, err
+		}
+		return rankingPage{scoring.ForEvent(id), page, back}, nil
+	}
+	board.back = "g:stats"
+	var number string
+	if parts[2] == "a" && len(parts) == 4 {
+		board.period = scoring.AllTime()
+		number = parts[3]
+	} else if len(parts) == 6 {
+		period, back, err := calendarRanking(parts[2], parts[3], parts[5])
+		if err != nil {
+			return board, err
+		}
+		board.period, board.back = period, back
+		number = parts[4]
+	} else {
+		return board, invalid
+	}
+	page, err := strconv.ParseUint(number, 10, 31)
+	if err != nil {
+		return board, invalid
+	}
+	board.page = int(page)
+	board.period = board.period.ForGame(game)
+	return board, nil
+}
+
+func calendarRanking(kind, value, source string) (scoring.StatsPeriod, string, error) {
+	invalid := newValidationError("invalid calendar ranking")
+	if kind != "m" && kind != "y" || source != "r" && source != kind {
+		return scoring.StatsPeriod{}, "", invalid
+	}
+	date, err := time.Parse(ternary(kind == "m", "200601", "2006"), value)
+	if err != nil {
+		return scoring.StatsPeriod{}, "", invalid
+	}
+	year := date.Year()
+	if kind == "y" {
+		return scoring.ForYear(year), ternary(source == "y", "rank:years", "g:stats"), nil
+	}
+	return scoring.ForMonth(year, date.Month()), ternary(source == "m", fmt.Sprintf("rank:months:%d", year), "g:stats"), nil
+}
+
 func routeStatsPage(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	board, err := parseRankingPage(data)
+	if err != nil {
+		return false, err
+	}
+	viewer := common.UserID{Value: cb.From.ID}
+	if strings.HasPrefix(data, "rank:c:") || strings.HasPrefix(data, "rank:r:") {
+		return false, h.sendRankingChart(ctx, target, settings, board.period, viewer, strings.HasPrefix(data, "rank:r:"), "rank:p:"+data[len("rank:c:"):])
+	}
 	ctx = context.WithValue(ctx, oddsBoardKey{}, strings.HasPrefix(data, "rank:k:"))
 	ctx = context.WithValue(ctx, statsSampleKey{}, hasSample(data))
 	ctx = context.WithValue(ctx, statsFiltersKey{}, strings.HasPrefix(data, "rank:x:"))
-	data, order := splitOrder(data)
+	_, order := splitOrder(data)
 	ctx = context.WithValue(ctx, statsOrderKey{}, order)
-	// The game filter rides as an optional trailing token on every stats
-	// callback, so it is taken off here once rather than threaded through
-	// each period's own fixed-length parsing.
-	data, game := splitGame(data)
-	parts := strings.Split(data, ":")
-	if len(parts) < 4 {
-		return false, newValidationError("invalid leaderboard page callback")
-	}
-	viewer := common.UserID{Value: cb.From.ID}
-	switch parts[2] {
-	case "a":
-		return routeStatsPageAllTime(h, ctx, target, settings, viewer, parts, game)
-	case "y":
-		return routeStatsPageYear(h, ctx, target, settings, viewer, parts, game)
-	case "m":
-		return routeStatsPageMonth(h, ctx, target, settings, viewer, parts, game)
-	case "e":
-		return routeStatsPageEvent(h, ctx, target, settings, viewer, parts)
-	default:
-		return false, newValidationError("unknown leaderboard period")
-	}
-}
-
-func routeStatsPageAllTime(h *UpdateHandler, ctx context.Context, target replyTarget, settings chat.Settings, viewer common.UserID, parts []string, game competition.GameCode) (bool, error) {
-	if len(parts) != 4 {
-		return false, newValidationError("invalid all-time leaderboard page callback")
-	}
-	page, parseErr := strconv.Atoi(parts[3])
-	if parseErr != nil || page < 0 {
-		return false, newValidationError("invalid leaderboard page")
-	}
-	return false, h.renderLeaderboard(ctx, target, settings, scoring.AllTime().ForGame(game), "g:stats", viewer, page)
-}
-
-func routeStatsPageYear(h *UpdateHandler, ctx context.Context, target replyTarget, settings chat.Settings, viewer common.UserID, parts []string, game competition.GameCode) (bool, error) {
-	if len(parts) != 6 {
-		return false, newValidationError("invalid yearly leaderboard page callback")
-	}
-	year, yearErr := strconv.Atoi(parts[3])
-	page, pageErr := strconv.Atoi(parts[4])
-	if yearErr != nil || pageErr != nil || page < 0 {
-		return false, newValidationError("invalid yearly leaderboard page")
-	}
-	back := "g:stats"
-	if parts[5] == "y" {
-		back = "rank:years"
-	}
-	return false, h.renderLeaderboard(ctx, target, settings, scoring.ForYear(year).ForGame(game), back, viewer, page)
-}
-
-func routeStatsPageMonth(h *UpdateHandler, ctx context.Context, target replyTarget, settings chat.Settings, viewer common.UserID, parts []string, game competition.GameCode) (bool, error) {
-	if len(parts) != 6 || len(parts[3]) != 6 {
-		return false, newValidationError("invalid monthly leaderboard page callback")
-	}
-	year, yearErr := strconv.Atoi(parts[3][:4])
-	monthInt, monthErr := strconv.Atoi(parts[3][4:])
-	page, pageErr := strconv.Atoi(parts[4])
-	if yearErr != nil || monthErr != nil || monthInt < 1 || monthInt > 12 || pageErr != nil || page < 0 {
-		return false, newValidationError("invalid monthly leaderboard page")
-	}
-	back := "g:stats"
-	if parts[5] == "m" {
-		back = fmt.Sprintf("rank:months:%d", year)
-	}
-	return false, h.renderLeaderboard(ctx, target, settings, scoring.ForMonth(year, time.Month(monthInt)).ForGame(game), back, viewer, page)
-}
-
-func routeStatsPageEvent(h *UpdateHandler, ctx context.Context, target replyTarget, settings chat.Settings, viewer common.UserID, parts []string) (bool, error) {
-	id, page, back, err := parseEventBoard(parts)
-	if err != nil {
-		return false, err
-	}
-	return false, h.renderLeaderboard(ctx, target, settings, scoring.ForEvent(id), back, viewer, page)
-}
-
-// parseChartPeriod parses the "<kind>[:...]" tail both stats:chart: and
-// stats:rankchart: share — the same period encoding leaderboardPageData
-// already uses for pagination, minus the page number neither chart has a
-// use for.
-func parseChartPeriod(parts []string) (scoring.StatsPeriod, error) {
-	if len(parts) == 0 {
-		return scoring.StatsPeriod{}, newValidationError("invalid chart callback")
-	}
-	switch parts[0] {
-	case "a":
-		return scoring.AllTime(), nil
-	case "y":
-		if len(parts) != 2 {
-			return scoring.StatsPeriod{}, newValidationError("invalid chart callback")
-		}
-		year, err := strconv.Atoi(parts[1])
-		if err != nil {
-			return scoring.StatsPeriod{}, newValidationError("invalid chart callback")
-		}
-		return scoring.ForYear(year), nil
-	case "m":
-		if len(parts) != 2 {
-			return scoring.StatsPeriod{}, newValidationError("invalid chart callback")
-		}
-		year, month, err := parseYearMonth(parts[1])
-		if err != nil {
-			return scoring.StatsPeriod{}, newValidationError("invalid chart callback")
-		}
-		return scoring.ForMonth(year, month), nil
-	case "e":
-		if len(parts) != 2 {
-			return scoring.StatsPeriod{}, newValidationError("invalid chart callback")
-		}
-		id, err := uuid.Parse(parts[1])
-		if err != nil {
-			return scoring.StatsPeriod{}, newValidationError("invalid chart callback")
-		}
-		return scoring.ForEvent(common.EventID{Value: id}), nil
-	default:
-		return scoring.StatsPeriod{}, newValidationError("invalid chart callback")
-	}
-}
-
-// routeStatsChart renders/uploads a period's rating (cumulative points)
-// chart. Whether it's drawn for everyone or just the caller follows the
-// same personal-vs-group signal sendProgressionChart itself resolves.
-func routeStatsChart(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	data, game := splitGame(data)
-	period, err := parseChartPeriod(strings.Split(strings.TrimPrefix(data, "stats:chart:"), ":"))
-	if err != nil {
-		return false, err
-	}
-	period = period.ForGame(game)
-	viewer := common.UserID{Value: cb.From.ID}
-	return false, h.sendProgressionChart(ctx, target, settings, period, viewer)
-}
-
-// routeStatsRankChart is routeStatsChart's sibling for the leaderboard
-// position (rank movement) chart.
-func routeStatsRankChart(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	data, game := splitGame(data)
-	period, err := parseChartPeriod(strings.Split(strings.TrimPrefix(data, "stats:rankchart:"), ":"))
-	if err != nil {
-		return false, err
-	}
-	viewer := common.UserID{Value: cb.From.ID}
-	return false, h.sendRankChart(ctx, target, settings, period.ForGame(game), viewer)
+	return false, h.renderLeaderboard(ctx, target, settings, board.period, board.back, viewer, board.page)
 }
 
 // Published digests contain only a bare year or month.
