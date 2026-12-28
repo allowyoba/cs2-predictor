@@ -664,3 +664,95 @@ func TestInstantPublication(t *testing.T) {
 	checkExcluded("incomplete line")
 
 }
+
+func TestDualStandingsCorrectResultWithoutChargingMissingOutcome(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	clock := &oddsTestClock{now: time.Now().UTC().Truncate(time.Microsecond)}
+	start := clock.now.Add(time.Hour)
+	m.ScheduledAt = &start
+	m.Maps = nil
+	catalog := pg.NewCompetitionRepository(pool)
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	event, err := catalog.FindEvent(ctx, m.EventID)
+	if err != nil || event == nil {
+		t.Fatal("missing event")
+	}
+	id := common.ChatID{Value: -883}
+	policy, mode, err := prediction.OddsPreset("dual")
+	if err != nil || mode == nil || policy.Rankings != "BOTH" {
+		t.Fatal("missing dual preset")
+	}
+	chats := pg.NewChatRepository(pool)
+	if _, err := chats.Save(ctx, chat.Settings{ChatID: id, PointsMode: *mode, Active: true, Locale: common.LocaleEN, Timezone: "UTC"}); err != nil {
+		t.Fatal(err)
+	}
+	odds := pg.NewOddsRepository(pool)
+	odds.Bookmaker = app.InternalOddsSource
+	if err := odds.SetOddsPolicy(ctx, id, policy); err != nil {
+		t.Fatal(err)
+	}
+	polls := pg.NewPredictionRepository(pool)
+	gateway := &oddsTestGateway{}
+	svc := prediction.NewService(polls, gateway, clock)
+	svc.Odds = &app.OddsPreparation{Settings: odds, Clock: clock, Catalog: catalog, Local: app.NewInternalOdds(&ratingFixture{OddsRepository: odds, m: m}, clock)}
+	p, _, err := svc.Ensure(ctx, m, id, nil)
+	if err != nil || p.Odds == nil || p.PointsMode != competition.PointsSeries {
+		t.Fatal("missing frozen series line", err)
+	}
+	user := common.UserID{Value: 42}
+	vote := prediction.Vote{PollID: p.ID, UserID: user, DisplayName: "Player", OptionIndex: 0, VotedAt: start.Add(-time.Minute)}
+	if err := polls.SaveVote(ctx, vote); err != nil {
+		t.Fatal(err)
+	}
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("UPDATE match_poll SET status='CLOSED' WHERE id=$1", p.ID.Value)
+	clock.now = start.Add(time.Hour)
+	scores := pg.NewScoringRepository(pool)
+	tx := func(ctx context.Context, work func(context.Context) error) error { return pg.RunInTx(ctx, pool, work) }
+	settlement := app.NewResultSettlementService(polls, scores, pg.NewSettlementRepository(pool), scoring.NewService(polls, scores, clock), pg.NewOutbox(pool), clock, tx)
+	m.Status = competition.MatchFinished
+	m.ActualStartedAt = &start
+	check := func(revision, first, second, points, profit int) {
+		t.Helper()
+		m.Score = &competition.MatchScore{First: first, Second: second}
+		if _, err := catalog.SaveMatch(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		for _, expected := range []int{1, 0} {
+			if n, err := settlement.Settle(ctx, *event, m); err != nil || n != expected {
+				t.Fatalf("revision %d handled=%d want=%d err=%v", revision, n, expected, err)
+			}
+		}
+		board, err := scores.Leaderboard(ctx, id, scoring.ForEvent(event.ID))
+		if err != nil || len(board) != 1 || board[0].Points != points || board[0].Predictions != 1 {
+			t.Fatalf("revision %d points: %+v %v", revision, board, err)
+		}
+		priced, err := odds.OddsLeaderboard(ctx, id, event.ID)
+		if err != nil || len(priced) != 1 || priced[0].Points != profit || priced[0].Predictions != 1 {
+			t.Fatalf("revision %d profit: %+v %v", revision, priced, err)
+		}
+		var rev, pending int
+		if err := pool.QueryRow(ctx, `SELECT revision,(SELECT count(*) FROM outbox_event WHERE aggregate_id=$2 AND event_type='telegram.match-result' AND discarded_at IS NULL) FROM match_settlement WHERE poll_id=$1`, p.ID.Value, p.ID.Value.String()).Scan(&rev, &pending); err != nil || rev != revision || pending != 1 || gateway.sent != 1 {
+			t.Fatalf("revision=%d pending=%d sent=%d err=%v", rev, pending, gateway.sent, err)
+		}
+	}
+	price := p.Odds.Prices["2:0"]
+	check(1, 2, 0, 3, price*10-1000)
+	check(2, 2, 1, 1, -1000)
+	check(3, 0, 2, 0, -1000)
+	check(4, 2, 0, 3, price*10-1000)
+	run("UPDATE poll_option SET first_score=5 WHERE poll_id=$1 AND option_index=1", p.ID.Value)
+	if board, err := odds.OddsLeaderboard(ctx, id, event.ID); err != nil || len(board) != 0 {
+		t.Fatal("invalid series line counted", err)
+	}
+	if board, err := scores.Leaderboard(ctx, id, scoring.ForEvent(event.ID)); err != nil || len(board) != 1 || board[0].Points != 3 {
+		t.Fatal("standard points changed", err)
+	}
+}

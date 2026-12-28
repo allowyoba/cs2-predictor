@@ -128,8 +128,15 @@ func (r *OddsRepository) OddsLeaderboardPeriod(ctx context.Context, chat common.
 	return out, rows.Err()
 }
 
-const completeSeriesOptions = `(SELECT count(*) FROM poll_option WHERE poll_id=p.id)=CASE m.series_kind
- WHEN 'BEST_OF' THEN 2*(m.series_size/2+1) WHEN 'FIXED_MAPS' THEN m.series_size+1 WHEN 'FIRST_TO' THEN 2*m.series_size END`
+// Scores are unique per poll. Validate the entire set before charging any player.
+const completeSeriesOptions = `(SELECT count(*)=CASE m.series_kind
+ WHEN 'BEST_OF' THEN 2*(m.series_size/2+1) WHEN 'FIXED_MAPS' THEN m.series_size+1 WHEN 'FIRST_TO' THEN 2*m.series_size END
+ AND bool_and(CASE m.series_kind
+ WHEN 'BEST_OF' THEN greatest(po.first_score,po.second_score)=m.series_size/2+1 AND po.first_score<>po.second_score
+ WHEN 'FIRST_TO' THEN greatest(po.first_score,po.second_score)=m.series_size AND po.first_score<>po.second_score
+ WHEN 'FIXED_MAPS' THEN po.first_score=m.series_size-po.second_score
+ ELSE false END)
+ FROM poll_option po WHERE po.poll_id=p.id)`
 
 const completePricedOptions = completeSeriesOptions + ` AND NOT EXISTS(SELECT 1 FROM poll_option po WHERE po.poll_id=p.id AND NOT EXISTS(SELECT 1 FROM poll_option_odds pr WHERE pr.poll_id=p.id AND pr.option_index=po.option_index))`
 
