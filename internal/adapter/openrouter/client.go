@@ -55,10 +55,7 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return fmt.Errorf("inference transport failed")
+		return c.transportFailure(ctx)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if err := c.observeFailure(ctx, resp); err != nil {
@@ -70,7 +67,23 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 		}
 		return fmt.Errorf("inference HTTP %d", resp.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out); err != nil {
+		return c.transportFailure(ctx)
+	}
+	return nil
+}
+
+func (c *Client) transportFailure(ctx context.Context) error {
+	// A single match deadline must not pause unrelated forecasts.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if c.Budget != nil {
+		if err := c.deferRequests(ctx, "", time.Minute); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("inference transport failed")
 }
 
 func (c *Client) observeFailure(ctx context.Context, resp *http.Response) error {
@@ -88,6 +101,10 @@ func (c *Client) observeFailure(ctx context.Context, resp *http.Response) error 
 			return nil
 		}
 	}
+	return c.deferRequests(ctx, retry, delay)
+}
+
+func (c *Client) deferRequests(ctx context.Context, retry string, delay time.Duration) error {
 	// Preserve the cooldown even if the match deadline cancels this request.
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
