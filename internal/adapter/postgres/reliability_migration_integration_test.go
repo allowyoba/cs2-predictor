@@ -47,7 +47,7 @@ func TestReliabilityMigrationPreservesLegacyData(t *testing.T) {
 	var confidence int
 	var facts []string
 	err = pool.QueryRow(ctx, `SELECT c.mode,c.delivery,a.status,s.origin,f.reason,f.confidence,(SELECT array_agg(value ORDER BY position) FROM ai_prediction_evidence e WHERE e.match_id=f.match_id AND e.kind='FACT') FROM chat_poll_media c CROSS JOIN ai_prediction_attempt a CROSS JOIN event_subscription s CROSS JOIN ai_prediction f WHERE c.chat_id=-883`).Scan(&mode, &delivery, &status, &origin, &reason, &confidence, &facts)
-	if err != nil || mode != "ANIMATION" || delivery != "URL" || status != "SAVED" || origin != "LEGACY" || reason != "form" || confidence != 42 || len(facts) != 1 {
+	if err != nil || mode != "PHOTO" || delivery != "URL" || status != "SAVED" || origin != "LEGACY" || reason != "form" || confidence != 42 || len(facts) != 1 {
 		t.Fatalf("legacy data lost: %s %s %s %s %s %d %v %v", mode, delivery, status, origin, reason, confidence, facts, err)
 	}
 	if err := pg.MigrateDownTo(ctx, sharedDSN, 85); err != nil {

@@ -344,6 +344,10 @@ func run() error {
 		Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
 	}
+	holidays := &app.HolidayScheduler{
+		Chats: chats, Store: reportStore, Outbox: outbox, Switches: chats,
+		Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
+	}
 
 	// Runs on the digest job's own cadence: both are "is anything due for
 	// this chat right now?" sweeps, and neither needs a schedule of its own.
@@ -392,6 +396,7 @@ func run() error {
 	dispatcher := &app.OutboxDispatcher{
 		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
 		Publishers: []common.OutboxPublisher{
+			telegram.WithQuietHours(&telegram.HolidayPublisher{Client: telegramClient, Chats: chats, Switches: chats, Texts: texts, Clock: clock}, chats, clock),
 			&telegram.OddsNoticePublisher{Market: market, Catalog: catalog, Client: telegramClient, Chats: chats, Polls: predictionsRepo, Store: oddsRepo, Texts: texts, Clock: clock},
 			telegram.WithQuietHours(&telegram.PollMessagePublisher{Client: telegramClient, Chats: chats, Store: pollMessages, Texts: texts, Clock: clock}, chats, clock),
 			telegram.WithQuietHours(resultPublisher, chats, clock),
@@ -521,6 +526,7 @@ func run() error {
 		runBackground("check-poll-deadlines", 5*time.Second, synchronizer.CheckPollDeadlines)
 		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
+		runBackground("holiday-greetings", cfg.DigestCheckDelay, holidays.Dispatch)
 		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)
 		if cfg.OpenRouterAPIKey != "" {
 			ai := &app.AIPredictor{
