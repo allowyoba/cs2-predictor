@@ -8,6 +8,12 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+type BetOdds struct {
+	Pick        string `json:"pick"`
+	PriceCents  int    `json:"price_cents"`
+	ProfitMilli int    `json:"profit_milli"`
+}
+
 // UserBet is one settled bet: full match context — both team names and the
 // chat it was placed in — plus what was predicted against what actually
 // happened. Unlike UserPrediction (which only tracks who-won, the raw
@@ -15,21 +21,23 @@ import (
 // both sides and the points it earned, so a single row can stand on its own
 // on a "my bets" screen.
 type UserBet struct {
-	PointsMode     competition.PointsMode
-	Format         competition.SeriesFormat
-	MatchID        common.MatchID
-	EventID        common.EventID
-	PlayedAt       time.Time
-	ChatID         common.ChatID
-	ChatTitle      string
-	FirstTeamName  string
-	SecondTeamName string
-	PredictedScore competition.MatchScore
-	ActualScore    competition.MatchScore
-	Correct        bool
-	Points         int
-	AwardKind      string
-	Recalculated   bool
+	SettlementPending bool
+	Odds              *BetOdds
+	PointsMode        competition.PointsMode
+	Format            competition.SeriesFormat
+	MatchID           common.MatchID
+	EventID           common.EventID
+	PlayedAt          time.Time
+	ChatID            common.ChatID
+	ChatTitle         string
+	FirstTeamName     string
+	SecondTeamName    string
+	PredictedScore    competition.MatchScore
+	ActualScore       competition.MatchScore
+	Correct           bool
+	Points            int
+	AwardKind         string
+	Recalculated      bool
 	// Game and EventName say what this bet was about. The bot's own bets
 	// screen is already scoped to one chat, but a cross-chat list — the
 	// Mini App's history — is unreadable without them: two rows of team

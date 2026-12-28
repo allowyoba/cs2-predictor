@@ -96,7 +96,7 @@ func sampleHistory() historyDTO {
 	return historyDTO{Count: 1, NextCursor: "fixture-cursor", Entries: []historyEntryDTO{{Consensus: &scoring.PollConsensus{Total: 3, SameScore: 2},
 		PlayedAt: time.Now(), Game: "CS2", Event: "IEM", EventID: "fixture-event", Tier: "s", Chat: "Прогнозы",
 		First: "G2", Second: "NAVI", Predicted: "2:0", Actual: "2:1",
-		Correct: true, Points: 1, Chats: 2, MixedScoring: true,
+		Correct: true, SettlementPending: true, Chats: 2, MixedScoring: true,
 	}}}
 }
 

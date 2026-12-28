@@ -156,6 +156,7 @@ const pricedVotes = `WITH votes AS (
  WHERE op.mode='SEPARATE' AND op.state='READY'
  ), priced AS (
  SELECT p.id poll_id,p.chat_id,COALESCE(m.actual_started_at,m.scheduled_at) played_at,v.user_id,COALESCE(NULLIF(u.nickname,''),u.display_name,'') display_name,r.price_cents,
+ CASE WHEN t1.team_id=p.first_team_id THEN o.first_score||':'||o.second_score ELSE o.second_score||':'||o.first_score END pick,
  CASE WHEN NOT v.separate THEN a.kind='EXACT_SCORE' ELSE o.first_score=CASE WHEN t1.team_id=p.first_team_id THEN m.first_score ELSE m.second_score END AND o.second_score=CASE WHEN t1.team_id=p.first_team_id THEN m.second_score ELSE m.first_score END END exact
  FROM match_poll p JOIN esport_match m ON m.id=p.match_id JOIN match_settlement ms ON ms.poll_id=p.id AND NOT ms.needs_vote_recount
  JOIN votes v ON v.poll_id=p.id JOIN poll_option o ON o.poll_id=v.poll_id AND o.option_index=v.option_index

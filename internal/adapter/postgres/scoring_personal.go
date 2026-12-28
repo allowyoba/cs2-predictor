@@ -291,6 +291,11 @@ func (r *ScoringRepository) UserBets(ctx context.Context, userID common.UserID, 
 const userBetFirstScore = `CASE WHEN ` + pollTeamsReversed + ` THEN po.second_score ELSE po.first_score END`
 const userBetSecondScore = `CASE WHEN ` + pollTeamsReversed + ` THEN po.first_score ELSE po.second_score END`
 
+const betSettlement = `settled.poll_id IS NULL OR settled.needs_vote_recount,
+ ( ` + pricedVotes + ` AND v.user_id=$1 AND p.id=settled.poll_id)
+ SELECT json_build_object('pick', pick, 'price_cents', price_cents,
+ 'profit_milli', CASE WHEN exact THEN price_cents::bigint*10 ELSE 0 END - 1000) FROM priced)`
+
 const userBetColumns = `SELECT m.id, COALESCE(m.actual_started_at, m.scheduled_at, m.created_at) AS played_at,
 		       c.id, c.title,
 		       COALESCE(t1.name, ''), COALESCE(t2.name, ''),
@@ -298,7 +303,7 @@ const userBetColumns = `SELECT m.id, COALESCE(m.actual_started_at, m.scheduled_a
 		       m.first_score, m.second_score,
 		       COALESCE(a.points, 0),
 		       g.code, e.id, e.name, COALESCE(e.tier, ''), COALESCE(a.kind, ''),
-		       COALESCE(ms.revision > 1, false), p.points_mode, m.series_kind, m.series_size`
+		       COALESCE(settled.revision > 1, false), p.points_mode, m.series_kind, m.series_size, ` + betSettlement
 
 const userBetBase = `
 		  FROM prediction_vote v
@@ -317,7 +322,7 @@ const userBetDetails = `
 		  LEFT JOIN team t1 ON t1.id = mt1.team_id
 		  LEFT JOIN team t2 ON t2.id = mt2.team_id
 		  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
-		  LEFT JOIN match_settlement ms ON ms.poll_id = p.id`
+		  LEFT JOIN match_settlement settled ON settled.poll_id = p.id`
 
 const userBetFilters = `
 		 WHERE v.user_id = $1
@@ -396,8 +401,8 @@ func (r *ScoringRepository) UserBetsDayPage(ctx context.Context, userID common.U
 	)
 	SELECT page.match_id, page.played_at, c.id, c.title, COALESCE(t1.name,''), COALESCE(t2.name,''),
 		page.predicted_first, page.predicted_second, page.first_score, page.second_score, COALESCE(a.points,0),
-		page.game_code, e.id, e.name, COALESCE(e.tier,''), COALESCE(a.kind,''), COALESCE(ms.revision > 1,false),
-		page.points_mode, page.series_kind, page.series_size,
+		page.game_code, e.id, e.name, COALESCE(e.tier,''), COALESCE(a.kind,''), COALESCE(settled.revision > 1,false),
+		page.points_mode, page.series_kind, page.series_size, ` + betSettlement + `,
 		EXISTS (SELECT 1 FROM page lookahead WHERE lookahead.page_rank=$3)
 	FROM page
 	JOIN telegram_chat c ON c.id=page.chat_id
@@ -405,7 +410,7 @@ func (r *ScoringRepository) UserBetsDayPage(ctx context.Context, userID common.U
 	LEFT JOIN team t1 ON t1.id=page.first_team_id
 	LEFT JOIN team t2 ON t2.id=page.second_team_id
 	LEFT JOIN score_award a ON a.poll_id=page.poll_id AND a.user_id=$1
-	LEFT JOIN match_settlement ms ON ms.poll_id=page.poll_id
+	LEFT JOIN match_settlement settled ON settled.poll_id=page.poll_id
 	WHERE page.page_rank < $3
 	ORDER BY page.page_rank, c.id`
 	rows, err := executor(ctx, r.pool).Query(ctx, query, args...)
@@ -436,7 +441,7 @@ func scanUserBet(row pgx.Row, trailing ...any) (scoring.UserBet, error) {
 	var b scoring.UserBet
 	fields := []any{&b.MatchID.Value, &b.PlayedAt, &b.ChatID.Value, &b.ChatTitle, &b.FirstTeamName, &b.SecondTeamName,
 		&b.PredictedScore.First, &b.PredictedScore.Second, &b.ActualScore.First, &b.ActualScore.Second, &b.Points,
-		&b.Game, &b.EventID.Value, &b.EventName, &b.EventTier, &b.AwardKind, &b.Recalculated, &b.PointsMode, &b.Format.Kind, &b.Format.Size}
+		&b.Game, &b.EventID.Value, &b.EventName, &b.EventTier, &b.AwardKind, &b.Recalculated, &b.PointsMode, &b.Format.Kind, &b.Format.Size, &b.SettlementPending, &b.Odds}
 	err := row.Scan(append(fields, trailing...)...)
 	b.Correct = b.PredictedScore.Outcome() == b.ActualScore.Outcome()
 	return b, err
@@ -450,45 +455,22 @@ func (r *ScoringRepository) UserBetsForEvent(ctx context.Context, userID common.
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT COALESCE(m.actual_started_at, m.scheduled_at) AS played_at,
-		       c.id, c.title,
-		       COALESCE(t1.name, ''), COALESCE(t2.name, ''),
-		       `+userBetFirstScore+`, `+userBetSecondScore+`,
-		       m.first_score, m.second_score,
-		       COALESCE(a.points, 0)
-		  FROM prediction_vote v
-		  JOIN match_poll p ON p.id = v.poll_id
-		  JOIN telegram_chat c ON c.id = p.chat_id
-		  JOIN poll_option po ON po.poll_id = v.poll_id AND po.option_index = v.option_index
-		  JOIN esport_match m ON m.id = p.match_id`+userBetParticipants+`
-		  LEFT JOIN team t1 ON t1.id = mt1.team_id
-		  LEFT JOIN team t2 ON t2.id = mt2.team_id
-		  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
-		 WHERE v.user_id = $1
-		   AND c.id = $2
-		   AND m.event_id = $3
-		   AND p.status='CLOSED' AND m.status = 'FINISHED'
-		   AND m.first_score IS NOT NULL
-		   AND m.second_score IS NOT NULL
-		 ORDER BY played_at ASC
-		 LIMIT $4`, userID.Value, chatID.Value, eventID.Value, limit)
+	rows, err := executor(ctx, r.pool).Query(ctx, userBetColumns+userBetBase+userBetDetails+`
+ WHERE v.user_id=$1 AND c.id=$2 AND m.event_id=$3
+ AND p.status='CLOSED' AND m.status='FINISHED'
+ AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
+ AND `+matchingPollSides+`
+ ORDER BY played_at ASC, p.id LIMIT $4`, userID.Value, chatID.Value, eventID.Value, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	var out []scoring.UserBet
 	for rows.Next() {
-		var b scoring.UserBet
-		var predictedFirst, predictedSecond, actualFirst, actualSecond int
-		if err := rows.Scan(&b.PlayedAt, &b.ChatID.Value, &b.ChatTitle, &b.FirstTeamName, &b.SecondTeamName,
-			&predictedFirst, &predictedSecond, &actualFirst, &actualSecond, &b.Points); err != nil {
+		b, err := scanUserBet(rows)
+		if err != nil {
 			return nil, err
 		}
-		b.PredictedScore = competition.MatchScore{First: predictedFirst, Second: predictedSecond}
-		b.ActualScore = competition.MatchScore{First: actualFirst, Second: actualSecond}
-		b.Correct = b.PredictedScore.Outcome() == b.ActualScore.Outcome()
 		out = append(out, b)
 	}
 	return out, rows.Err()

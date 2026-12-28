@@ -257,6 +257,15 @@
   function scoreDetails(entry) {
     const details = el('details', 'score-details');
     details.append(el('summary', null, t('ui.score_details')));
+    if (entry.settlement_pending) {
+      details.append(el('p', null, t('ui.settlement_pending')));
+      return details;
+    }
+    if (entry.odds && entry.chats === 1) {
+      const o = entry.odds;
+      const profit = (o.profit_milli > 0 ? '+' : '') + (o.profit_milli / 1000).toFixed(2);
+      details.append(el('p', null, t('ui.odds_result', o.pick, (o.price_cents / 100).toFixed(2), profit)));
+    }
     details.append(el('p', null, t('ui.score_explanation', entry.predicted || '—', entry.actual || '—', entry.points ?? 0)));
     const awardReason = {EXACT_SCORE:'ui.score_reason_exact',OUTCOME:'ui.score_reason_correct',DISTANCE:'ui.score_reason_distance'}[entry.award_kind];
     const reasonKey = awardReason || {exact:'ui.score_reason_exact',correct:'ui.score_reason_correct',wrong:'ui.score_reason_wrong'}[resultOf(entry)];
@@ -305,7 +314,7 @@
     const summary = el('div', 'match-actions settled-summary');
     const points = entry.points || 0;
     summary.append(el('span', null, t('ui.pick_value', entry.predicted || '—')),
-      el('strong', null, t('ui.earned_points', points > 0 ? '+' + points : points)));
+      el('strong', null, entry.settlement_pending ? t('ui.settlement_pending') : t('ui.earned_points', points > 0 ? '+' + points : points)));
     main.append(teamPair(entry), resultLine(entry, false));
     row.append(meta, main, summary);
     if (history) showConsensus(row, entry);

@@ -38,7 +38,7 @@ func TestPrivateBets_ListsEverySettledBetAcrossChats(t *testing.T) {
 			PlayedAt: now.Add(-time.Hour), ChatID: common.ChatID{Value: -1001}, ChatTitle: "Office CS2",
 			FirstTeamName: "NAVI", SecondTeamName: "G2",
 			PredictedScore: competition.MatchScore{First: 2, Second: 0}, ActualScore: competition.MatchScore{First: 2, Second: 0},
-			Correct: true, Points: 3,
+			Correct: true, Points: 3, Odds: &scoring.BetOdds{Pick: "2:0", PriceCents: 255, ProfitMilli: 1550},
 		},
 		{
 			// Read the winner, missed the scoreline: worth a point, and
@@ -46,7 +46,7 @@ func TestPrivateBets_ListsEverySettledBetAcrossChats(t *testing.T) {
 			PlayedAt: now.Add(-90 * time.Minute), ChatID: common.ChatID{Value: -1001}, ChatTitle: "Office CS2",
 			FirstTeamName: "Spirit", SecondTeamName: "MOUZ",
 			PredictedScore: competition.MatchScore{First: 2, Second: 0}, ActualScore: competition.MatchScore{First: 2, Second: 1},
-			Correct: true, Points: 1,
+			Correct: true, SettlementPending: true,
 		},
 		{
 			PlayedAt: now.Add(-2 * time.Hour), ChatID: common.ChatID{Value: -1002}, ChatTitle: "Friends",
@@ -69,6 +69,11 @@ func TestPrivateBets_ListsEverySettledBetAcrossChats(t *testing.T) {
 	for _, want := range []string{"NAVI", "G2", "Office CS2", "Vitality", "FaZe", "Friends", "2:0", "2:1", "1:2", "🎯", "✅", "❌"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("bets screen %q is missing %q", text, want)
+		}
+	}
+	for _, label := range []string{"+1.55", ru(t, "bets.pending"), ru(t, "bets.zero")} {
+		if !strings.Contains(text, label) {
+			t.Fatal("missing", label)
 		}
 	}
 	if !strings.Contains(text, ru(t, "bets.line_points", 3)) {
