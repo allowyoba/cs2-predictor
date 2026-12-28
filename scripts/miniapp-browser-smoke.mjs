@@ -494,7 +494,7 @@ try {
   const odds = page.locator('#openPollList .odds-preview');
   assert.equal(await odds.count(), 1);
   await odds.getByText('Match odds').click();
-  assert.deepEqual(await odds.locator('thead th').allTextContents(), ['Score','Model','Provider']);
+  assert.deepEqual(await odds.locator('thead th').allTextContents(), ['Score','Model','Market']);
   assert.deepEqual(await odds.locator('tbody tr').first().locator('th,td').allTextContents(), ['2:0','2.50','2.20']);
   assert.equal(await odds.getByRole('rowheader').count(), 4);
   assert.ok(await odds.getByText('Demo <b>line</b>', { exact: false }).isVisible());
@@ -1406,6 +1406,36 @@ try {
     await page.goto('https://app.test/app/');
     await page.locator('#activeList .active-row').nth(1).waitFor();
     assert.equal(await page.locator('html').getAttribute('lang'), language.toLowerCase());
+    const preview = page.locator('#openPollList .odds-preview');
+    await preview.locator('summary').click();
+    assert.deepEqual(await preview.locator('thead th').allTextContents(), language === 'RU'
+      ? ['Счёт', 'Модель', 'Рынок'] : ['Score', 'Model', 'Market']);
+    const originalViewport = page.viewportSize();
+    for (const width of [320, 390, 430]) {
+      await page.setViewportSize({ width, height: 720 });
+      for (const scale of [100, 135, 200]) {
+        const fits = await preview.locator('table').evaluate((table, size) => {
+          document.documentElement.style.fontSize = size + '%';
+          const cells = [...table.querySelectorAll('th,td')];
+          const values = [...table.querySelectorAll('tbody tr:first-child td')];
+          const original = values.map((cell) => cell.textContent);
+          const readable = () => table.getBoundingClientRect().right <= innerWidth && cells.every((cell) => {
+            const text = document.createRange();
+            text.selectNodeContents(cell);
+            return text.getClientRects().length === 1 && cell.scrollWidth <= cell.clientWidth + 1;
+          });
+          const normal = readable();
+          values.forEach((cell) => { cell.textContent = '1000.00'; });
+          const wide = readable();
+          values.forEach((cell, index) => { cell.textContent = original[index]; });
+          return normal && wide;
+        }, scale);
+        assert.ok(fits, 'odds must stay readable at ' + language + ' ' + width + 'px / ' + scale + '%');
+      }
+    }
+    await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+    await page.setViewportSize(originalViewport);
+    await preview.locator('summary').click();
     await page.locator('[data-target="results"]').click();
     await page.locator('#resultsSummary').waitFor();
     assert.equal(await page.locator('#resultsPoints').textContent(), '2');
