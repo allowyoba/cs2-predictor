@@ -431,6 +431,10 @@ It preserves the no-card setting and previously posted messages. Managers can ex
 enable animations again after the update. Polls and captions keep the original names. Cards use the bundled
 Noto Sans CJK fallback for East Asian text without external requests.
 
+When a score changes, the bot updates the original result. If cards have since
+been disabled or Telegram rejects the replacement image, the corrected score
+appears above the old image with a warning that the image is out of date.
+
 ### Holiday greetings
 
 In **Settings → Messages → Notifications → Holiday greetings**, managers can independently
@@ -442,10 +446,6 @@ default topic and quiet-hours policy. Each holiday is queued once per chat and y
 The sender rechecks the switch and chat status before delivery and discards a greeting
 after its local calendar day has ended. A failed enqueue rolls back the claim so a retry
 can deliver the greeting.
-
-When a score changes, the bot updates the original result. If cards have since
-been disabled or Telegram rejects the replacement image, the corrected score
-appears above the old image with a warning that the image is out of date.
 
 ### Series scoring
 
