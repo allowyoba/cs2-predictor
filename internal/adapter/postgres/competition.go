@@ -833,8 +833,14 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 		if err != nil {
 			return err
 		}
-		if teamsChanged && saved.RowsAffected() == 0 {
-			_, err := ex.Exec(ctx, "UPDATE esport_match SET version=version+1, updated_at=now() WHERE id=$1", m.ID.Value)
+		detailsOnly := saved.RowsAffected() == 0
+		if teamsChanged && (detailsOnly || (m.Status == competition.MatchFinished && m.Score != nil)) {
+			// A corrected pairing was not known at the original result time.
+			_, err := ex.Exec(ctx, `UPDATE esport_match
+ SET version=version+CASE WHEN $2 THEN 1 ELSE 0 END, updated_at=now(),
+ result_observed_at=CASE WHEN status='FINISHED' AND first_score IS NOT NULL THEN now() ELSE result_observed_at END
+ WHERE id=$1 AND ($2 OR result_observed_at IS DISTINCT FROM now())`,
+				m.ID.Value, detailsOnly)
 			return err
 		}
 		return nil
