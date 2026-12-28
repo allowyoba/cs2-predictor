@@ -49,14 +49,14 @@ func TestFreeOnlyStrictForecast(t *testing.T) {
 				var payload struct {
 					Model    string `json:"model"`
 					Provider struct {
-						AllowFallbacks bool           `json:"allow_fallbacks"`
-						MaxPrice       map[string]int `json:"max_price"`
+						AllowFallbacks bool              `json:"allow_fallbacks"`
+						MaxPrice       map[string]string `json:"max_price"`
 					} `json:"provider"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 					t.Error(err)
 				}
-				if payload.Model != aipredictor.Model || !strings.HasSuffix(payload.Model, ":free") || payload.Provider.AllowFallbacks || len(payload.Provider.MaxPrice) != 2 || payload.Provider.MaxPrice["prompt"] != 0 || payload.Provider.MaxPrice["completion"] != 0 {
+				if payload.Model != aipredictor.Model || !strings.HasSuffix(payload.Model, ":free") || payload.Provider.AllowFallbacks || len(payload.Provider.MaxPrice) != 3 || payload.Provider.MaxPrice["request"] != "0" || payload.Provider.MaxPrice["prompt"] != "0" || payload.Provider.MaxPrice["completion"] != "0" {
 					t.Errorf("unsafe routing %+v", payload)
 				}
 				w.WriteHeader(tc.status)
@@ -162,5 +162,24 @@ func TestNoRedirectOrCredentialReplay(t *testing.T) {
 	c := Client{BaseURL: server.URL, HTTP: server.Client(), Key: "fixture"}
 	if _, err := c.FreeRemaining(t.Context()); err == nil || calls.Load() != 1 {
 		t.Fatal("unexpected account redirect")
+	}
+}
+
+func TestFreeTextPricing(t *testing.T) {
+	for _, tc := range []struct {
+		extra string
+		want  bool
+	}{
+		{`"request":"0","input_cache_read":"0","overrides":[]`, true},
+		{`"request":"1"`, false},
+		{`"request":null`, false},
+		{`"internal_reasoning":"0.001"`, false},
+		{`"input_cache_write":"0.0001"`, false},
+		{`"overrides":[{"prompt":"1"}]`, false},
+	} {
+		raw := json.RawMessage(`{"prompt":"0","completion":"0",` + tc.extra + "}")
+		if freeTextPricing(raw) != tc.want {
+			t.Errorf("unexpected pricing decision for %s", tc.extra)
+		}
 	}
 }
