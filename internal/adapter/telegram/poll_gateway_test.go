@@ -1032,3 +1032,29 @@ func TestPollOptionIDsBindByUniqueLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestStopMissingMessage(t *testing.T) {
+	for _, tc := range []struct {
+		code        int
+		description string
+		gone        bool
+	}{
+		{400, "message with poll to stop not found", true},
+		{400, "message poll not found", false},
+		{500, "message with poll to stop not found", false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(tc.code)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": tc.code, "description": "Bad Request: " + tc.description})
+		}))
+		client := NewClient(Config{BaseURL: server.URL, Token: "fixture"}, server.Client())
+		g := &PollGateway{client: client}
+		id := int64(42)
+		err := g.Close(t.Context(), prediction.Poll{ChatID: common.ChatID{Value: -1}, TelegramMessageID: &id})
+		server.Close()
+		if err == nil || errors.Is(err, prediction.ErrPollMessageGone) != tc.gone {
+			t.Errorf("unexpected stop classification for %d %s", tc.code, tc.description)
+		}
+	}
+}

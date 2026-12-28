@@ -552,3 +552,32 @@ func TestObserveClosedTracksTelegramWithoutCallingGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCloseGoneMessageKeepsPublication(t *testing.T) {
+	now := time.Now()
+	repo := newInMemoryRepo()
+	gateway := &stubGateway{failAfter: 1, failErr: ErrPollMessageGone}
+	svc := NewService(repo, gateway, common.FixedClock(now))
+	match := testMatch(now.Add(time.Hour))
+	chat := common.ChatID{Value: -1}
+	p, err := svc.Create(t.Context(), match, chat, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		n, err := svc.CloseForRunningMatch(t.Context(), match.ID)
+		if err != nil || n != 1-i {
+			t.Fatalf("closed %d: %v", n, err)
+		}
+	}
+	saved := repo.polls[p.ID]
+	if !saved.TelegramMessageMissing || saved.Status != PollClosed || saved.TelegramMessageID == nil || saved.TelegramPollID == nil || gateway.closed != 1 {
+		t.Fatal("lost poll identity or retried stop")
+	}
+	if link, err := svc.PublishedPoll(t.Context(), match.ID, chat); err != nil || link != nil {
+		t.Fatal("missing message linked")
+	}
+	if _, created, err := svc.Ensure(t.Context(), match, chat, nil); err != nil || created {
+		t.Fatal("missing message republished")
+	}
+}

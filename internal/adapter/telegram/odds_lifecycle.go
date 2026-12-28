@@ -158,7 +158,7 @@ func (p *OddsNoticePublisher) payload(ctx context.Context, poll prediction.Poll)
 	if poll.OddsMode == prediction.OddsSeparate && poll.Odds != nil {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{button(p.Texts.Get("odds.play", locale), "odds:play:"+poll.ID.Value.String())})
 	}
-	if link := common.TelegramMessageURL(poll.ChatID.Value, poll.TelegramMessageID, poll.TopicID); link != "" {
+	if link := common.TelegramMessageURL(poll.ChatID.Value, poll.TelegramMessageID, poll.TopicID); !poll.TelegramMessageMissing && link != "" {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{{Text: p.Texts.Get("odds.open_poll", locale), URL: &link}})
 	}
 	payload := map[string]any{"chat_id": poll.ChatID.Value, "text": text, "parse_mode": "HTML", "reply_markup": kb, "link_preview_options": map[string]any{"is_disabled": true}}

@@ -453,7 +453,9 @@ func (s *Service) closeAs(ctx context.Context, poll Poll, status PollStatus) err
 	} else if err := s.applyEarlyVotes(ctx, poll); err != nil {
 		return errors.Join(ErrEarlyVoteReplay, err)
 	}
-	if err := action(ctx, poll); err != nil && !errors.Is(err, ErrPollMissingTelegramMessage) {
+	if err := action(ctx, poll); errors.Is(err, ErrPollMessageGone) {
+		poll.TelegramMessageMissing = true
+	} else if err != nil && !errors.Is(err, ErrPollMissingTelegramMessage) {
 		return err
 	}
 	poll.Status = status
@@ -590,7 +592,7 @@ func (s *Service) PublishedPoll(ctx context.Context, matchID common.MatchID, cha
 	if err != nil {
 		return nil, err
 	}
-	if poll == nil || poll.TelegramMessageID == nil || poll.Status == PollCancelled {
+	if poll == nil || poll.TelegramMessageMissing || poll.TelegramMessageID == nil || poll.Status == PollCancelled {
 		return nil, nil
 	}
 	return poll, nil
