@@ -180,3 +180,30 @@ func TestPrivateDashboardReturns(t *testing.T) {
 		tap(prefix+"g:home", matches)
 	}
 }
+
+func TestGroupDashboardShowsKnownQualifierParticipants(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	id := common.ChatID{Value: -1}
+	at := h.Clock.Now().Add(time.Hour)
+	h.Catalog = &dataCatalog{unstartedMatches: map[common.EventID][]competition.Match{
+		common.NewEventID(): {
+			{ScheduledAt: &at},
+			{ScheduledAt: &at, FirstTeam: &competition.Team{Name: "A & B"}},
+			{ScheduledAt: &at, SecondTeam: &competition.Team{Name: "<C>"}},
+			{ScheduledAt: &at, FirstTeam: &competition.Team{Name: "Third"}},
+		},
+	}}
+	for _, locale := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		*calls = nil
+		s := chat.Settings{ChatID: id, Locale: locale, EnabledGames: []competition.GameCode{competition.GameCS2}}
+		if err := h.groupDashboard(t.Context(), replyTarget{chatID: id}, s); err != nil {
+			t.Fatal(err)
+		}
+		body := lastText(*calls)
+		if !strings.Contains(body, "A &amp; B — TBD") || !strings.Contains(body, "TBD — &lt;C&gt;") || strings.Contains(body, "Third") || strings.Count(body, "\n") != 2 {
+			t.Fatalf("incorrect group preview: %q", body)
+		}
+	}
+}
