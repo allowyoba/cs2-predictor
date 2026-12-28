@@ -13,6 +13,7 @@ import (
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
@@ -173,6 +174,19 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 	if votes, err := polls.Votes(ctx, separate.ID); err != nil || len(votes) != 0 {
 		t.Fatalf("separate vote changed native poll: %v %v", votes, err)
 	}
+	later := v
+	later.OptionIndex, later.VotedAt = 1, v.VotedAt.Add(2*time.Minute)
+	for range 2 {
+		if err := odds.SaveOddsVote(ctx, separate.ChatID, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delayed := v
+	delayed.OptionIndex, delayed.VotedAt = 2, v.VotedAt.Add(time.Minute)
+	if err := odds.SaveOddsVote(ctx, separate.ChatID, delayed); !errors.Is(err, prediction.ErrOddsVoteSuperseded) {
+		t.Fatalf("delayed: %v", err)
+	}
+	m.ActualStartedAt = &delayed.VotedAt
 	// Info quotes must never create odds stakes, even with standard votes.
 	info := saved[prediction.OddsInfo]
 	v.PollID = info.ID
@@ -209,6 +223,48 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 	if rows[0].Points != want {
 		t.Fatalf("profit=%d want=%d", rows[0].Points, want)
 	}
+	stats, err := pg.NewScoringRepository(pool).UserChatStatsForPeriod(ctx, v.UserID, scoring.ForEvent(event.ID).ForChat(&separate.ChatID))
+	if err != nil || len(stats) != 1 || stats[0].Predictions != 0 || stats[0].OddsStakes != 1 || int(stats[0].OddsProfit) != want {
+		t.Fatalf("separate stats %+v %v", stats, err)
+	}
+	for _, test := range []struct {
+		at    time.Time
+		index int
+	}{{v.VotedAt, -1}, {later.VotedAt, 2}, {start, 1}} {
+		if _, err := pool.Exec(ctx, "UPDATE esport_match SET actual_started_at=$2 WHERE id=$1", m.ID.Value, test.at); err != nil {
+			t.Fatal(err)
+		}
+		if test.index >= 0 {
+			score := separate.Options[test.index].Score
+			if _, err := pool.Exec(ctx, "UPDATE esport_match SET first_score=$2,second_score=$3 WHERE id=$1", m.ID.Value, score.First, score.Second); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := odds.OddsLeaderboard(ctx, separate.ChatID, event.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if test.index < 0 {
+			if len(got) != 0 {
+				t.Fatal("late votes counted")
+			}
+			if ids, err := odds.AvailableOddsEventIDs(ctx, separate.ChatID, false); err != nil || len(ids) != 0 {
+				t.Fatal("late event", err)
+			}
+			if months, err := odds.AvailableOddsMonths(ctx, separate.ChatID, false); err != nil || len(months) != 0 {
+				t.Fatal("late month", err)
+			}
+			continue
+		}
+		var idx int
+		if err := pool.QueryRow(ctx, "SELECT option_index FROM odds_prediction_vote WHERE poll_id=$1 AND user_id=$2", separate.ID.Value, v.UserID.Value).Scan(&idx); err != nil || idx != 1 {
+			t.Fatal("latest vote overwritten", err)
+		}
+		if len(got) != 1 || got[0].Points != q.Prices[separate.Options[test.index].Score.String()]*10-1000 {
+			t.Fatalf("choice %d: %+v", test.index, got)
+		}
+	}
+	m.ActualStartedAt = nil
 	rows, err = odds.OddsLeaderboard(ctx, info.ChatID, event.ID)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("informational quote scored: %+v %v", rows, err)
@@ -515,6 +571,27 @@ func TestInstantPublication(t *testing.T) {
 	if err := pg.NewSettlementRepository(pool).MarkSettled(ctx, p.ID, scoring.SettlementResult{Hash: "2:0"}, start.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
+	if err := polls.SaveVote(ctx, prediction.Vote{PollID: p.ID, UserID: common.UserID{Value: 99002}, DisplayName: "Player", OptionIndex: 1, VotedAt: published.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	checkBalance := func(n int) {
+		t.Helper()
+		got, err := odds.OddsLeaderboard(ctx, id, event.ID)
+		if err != nil || len(got) != n || (n == 1 && got[0].Points != -1000) {
+			t.Fatalf("instant: %+v %v", got, err)
+		}
+	}
+	checkBalance(1)
+	for _, at := range []time.Time{published, start} {
+		if _, err := pool.Exec(ctx, "UPDATE esport_match SET actual_started_at=$2 WHERE id=$1", m.ID.Value, at); err != nil {
+			t.Fatal(err)
+		}
+		if at.Equal(published) {
+			checkBalance(0)
+		} else {
+			checkBalance(1)
+		}
+	}
 	report, err := odds.ShadowQuality(ctx, first, start.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -523,6 +600,16 @@ func TestInstantPublication(t *testing.T) {
 	pub, late := report[prefix+"publication"], report[prefix+"T-15"]
 	if pub == nil || pub.Paired != 1 || late == nil || late.Paired != 0 || late.Eligible != 1 {
 		t.Fatalf("invalid paired windows %+v %+v", pub, late)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM poll_option WHERE poll_id=$1 AND option_index=0", p.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	checkBalance(0)
+	if ids, err := odds.AvailableOddsEventIDs(ctx, id, false); err != nil || len(ids) != 0 {
+		t.Fatal("incomplete event", err)
+	}
+	if months, err := odds.AvailableOddsMonths(ctx, id, false); err != nil || len(months) != 0 {
+		t.Fatal("incomplete month", err)
 	}
 	if _, err := pool.Exec(ctx, "UPDATE esport_match SET scheduled_at=scheduled_at+interval '10 minutes' WHERE id=$1", m.ID.Value); err != nil {
 		t.Fatal(err)

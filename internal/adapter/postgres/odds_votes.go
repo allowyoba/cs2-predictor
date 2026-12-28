@@ -5,19 +5,23 @@ import (
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
+	"errors"
+	"github.com/jackc/pgx/v5"
+	"time"
 )
 
 func (r *ChatRepository) OddsLeaderboardPeriod(ctx context.Context, id common.ChatID, p scoring.StatsPeriod) ([]scoring.UserStanding, error) {
 	return NewOddsRepository(r.pool).OddsLeaderboardPeriod(ctx, id, p)
 }
 func (r *OddsRepository) SaveOddsVote(ctx context.Context, chat common.ChatID, v prediction.Vote) error {
-	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
+	var superseded bool
+	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
 		if _, err := ex.Exec(ctx, `SELECT id FROM match_poll WHERE id=$1 FOR UPDATE`, v.PollID.Value); err != nil {
 			return err
 		}
 		var eligible bool
-		err := ex.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM match_poll p JOIN telegram_chat c ON c.id=p.chat_id JOIN poll_odds_policy op ON op.poll_id=p.id JOIN poll_odds_snapshot os ON os.poll_id=p.id JOIN esport_match m ON m.id=p.match_id JOIN poll_option_odds o ON o.poll_id=p.id AND o.option_index=$3 WHERE p.id=$1 AND p.chat_id=$2 AND c.active AND p.status='OPEN' AND op.mode='SEPARATE' AND op.state='READY' AND p.closes_at>$4 AND m.scheduled_at=p.closes_at AND m.status='NOT_STARTED' AND COALESCE(m.actual_started_at,m.scheduled_at)>$4 AND m.series_kind=os.format_kind AND m.series_size=os.format_size AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=1 AND t.team_id=p.first_team_id) AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=2 AND t.team_id=p.second_team_id))`, v.PollID.Value, chat.Value, v.OptionIndex, v.VotedAt).Scan(&eligible)
+		err := ex.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM match_poll p JOIN telegram_chat c ON c.id=p.chat_id JOIN poll_odds_policy op ON op.poll_id=p.id JOIN poll_odds_snapshot os ON os.poll_id=p.id JOIN esport_match m ON m.id=p.match_id JOIN poll_option_odds o ON o.poll_id=p.id AND o.option_index=$3 WHERE p.id=$1 AND p.chat_id=$2 AND c.active AND p.status='OPEN' AND op.mode='SEPARATE' AND op.state='READY' AND `+completeSeriesOptions+` AND os.observed_at<=$4 AND p.closes_at>$4 AND m.scheduled_at=p.closes_at AND m.status='NOT_STARTED' AND COALESCE(m.actual_started_at,m.scheduled_at)>$4 AND m.series_kind=os.format_kind AND m.series_size=os.format_size AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=1 AND t.team_id=p.first_team_id) AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=2 AND t.team_id=p.second_team_id))`, v.PollID.Value, chat.Value, v.OptionIndex, v.VotedAt).Scan(&eligible)
 		if err != nil {
 			return err
 		}
@@ -27,9 +31,39 @@ func (r *OddsRepository) SaveOddsVote(ctx context.Context, chat common.ChatID, v
 		if _, err := ex.Exec(ctx, `INSERT INTO telegram_user(id,username,display_name,created_at,updated_at) VALUES($1,$2,$3,now(),now()) ON CONFLICT(id) DO UPDATE SET username=excluded.username,display_name=excluded.display_name,updated_at=now()`, v.UserID.Value, v.Username, v.DisplayName); err != nil {
 			return err
 		}
-		_, err = ex.Exec(ctx, `INSERT INTO odds_prediction_vote(poll_id,user_id,option_index,voted_at) VALUES($1,$2,$3,$4) ON CONFLICT(poll_id,user_id) DO UPDATE SET option_index=excluded.option_index,voted_at=excluded.voted_at`, v.PollID.Value, v.UserID.Value, v.OptionIndex, v.VotedAt)
+		// A delayed callback can still be the last valid choice after a kickoff correction.
+		var last time.Time
+		var option int
+		err = ex.QueryRow(ctx, `SELECT voted_at,option_index FROM odds_prediction_vote WHERE poll_id=$1 AND user_id=$2`, v.PollID.Value, v.UserID.Value).Scan(&last, &option)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		at := v.VotedAt.Truncate(time.Microsecond)
+		if !last.IsZero() {
+			if at.Equal(last) {
+				superseded = option != v.OptionIndex
+				return nil
+			}
+			if at.Before(last) {
+				superseded = true
+				last, option = at, v.OptionIndex
+			}
+			if _, err = ex.Exec(ctx, `INSERT INTO odds_vote_revision(poll_id,user_id,voted_at,option_index)
+ VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, v.PollID.Value, v.UserID.Value, last, option); err != nil {
+				return err
+			}
+			if superseded {
+				return nil
+			}
+		}
+		_, err = ex.Exec(ctx, `INSERT INTO odds_prediction_vote(poll_id,user_id,option_index,voted_at) VALUES($1,$2,$3,$4)
+ ON CONFLICT(poll_id,user_id) DO UPDATE SET option_index=excluded.option_index,voted_at=excluded.voted_at`, v.PollID.Value, v.UserID.Value, v.OptionIndex, at)
 		return err
 	})
+	if err == nil && superseded {
+		return prediction.ErrOddsVoteSuperseded
+	}
+	return err
 }
 func (r *OddsRepository) OddsNoticeState(ctx context.Context, id common.PollID) (string, *int64, error) {
 	var state string

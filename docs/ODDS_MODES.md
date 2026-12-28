@@ -13,6 +13,16 @@ per tournament; a publication policy is frozen separately for each new poll.
 | 4 — SEPARATE | Publish the standard poll immediately; open a separate contest when the full quote is ready. | Independent selections, changeable until start, with fixed prices. Native poll votes remain unchanged. |
 | INSTANT | Publish immediately using only a complete local model quote at send time. No external lookup or second poll. | The same vote earns ordinary points and a separate net result of K − 1 for the exact score or −1 for a miss. Without a full quote only ordinary points apply. |
 
+SEPARATE keeps changes from migration 0155 onward. After a start-time correction,
+the last selection received strictly before both the poll deadline and actual start
+counts. A delayed Telegram retry keeps its original receipt time. Earlier choices
+overwritten before migration cannot be reconstructed. Personal returns include
+separate contests even without a native vote.
+
+INSTANT requires a complete internal line observed by publication and a poll
+published before the cutoff. Neither mode charges for a missing series option.
+Periods without eligible stakes are omitted from the odds filters.
+
 Selecting INSTANT in advanced settings does not change the points scale or ranking visibility.
 The **Presets** menu in Telegram and Mini App previews changes before applying them.
 

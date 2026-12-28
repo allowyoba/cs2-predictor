@@ -109,25 +109,28 @@ func (r *ScoringRepository) UserChatStatsForPeriod(ctx context.Context, userID c
 	args := append([]any{userID.Value}, extraArgs...)
 	rows, err := executor(ctx, r.pool).Query(ctx, pricedVotes+` AND v.user_id=$1`+clause+`
  ), balances AS (
- SELECT chat_id,sum(CASE WHEN exact THEN price_cents::bigint*10 ELSE 0 END)-count(*)*1000 AS profit,count(*) AS stakes
+ SELECT chat_id,sum(CASE WHEN exact THEN price_cents::bigint*10 ELSE 0 END)-count(*)*1000 AS profit,count(*) AS stakes,max(played_at) AS latest
  FROM priced GROUP BY chat_id
- )
-
-		SELECT c.id, c.title,
+ ), native AS (
+		SELECT c.id,
 		       COALESCE(SUM(a.points), 0) AS points,
 		       COUNT(a.poll_id) FILTER (WHERE a.kind IN ('EXACT_SCORE','OUTCOME')) AS correct_count,
 		       COUNT(DISTINCT v.poll_id) AS prediction_count,
-		       COUNT(DISTINCT m.event_id) AS tournament_count, COALESCE(max(b.profit),0), COALESCE(max(b.stakes),0)
+		       COUNT(DISTINCT m.event_id) AS tournament_count, MAX(COALESCE(m.actual_started_at,m.scheduled_at)) latest
 		  FROM prediction_vote v
 		  JOIN match_poll p ON p.id = v.poll_id
 		  JOIN telegram_chat c ON c.id = p.chat_id
 		  JOIN esport_match m ON m.id = p.match_id
-		  LEFT JOIN balances b ON b.chat_id=p.chat_id
 		  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
 		 WHERE v.user_id = $1
 		   AND p.status='CLOSED' AND m.status = 'FINISHED'`+clause+`
-		 GROUP BY c.id, c.title
-		 ORDER BY MAX(COALESCE(m.actual_started_at, m.scheduled_at)) DESC NULLS LAST, c.title, c.id`, args...)
+		 GROUP BY c.id
+ )
+ SELECT c.id,c.title,COALESCE(n.points,0),COALESCE(n.correct_count,0),COALESCE(n.prediction_count,0),
+ COALESCE(n.tournament_count,0),COALESCE(b.profit,0),COALESCE(b.stakes,0)
+ FROM native n FULL JOIN balances b ON b.chat_id=n.id
+ JOIN telegram_chat c ON c.id=COALESCE(n.id,b.chat_id)
+ ORDER BY greatest(n.latest,b.latest) DESC NULLS LAST,c.title,c.id`, args...)
 	if err != nil {
 		return nil, err
 	}
