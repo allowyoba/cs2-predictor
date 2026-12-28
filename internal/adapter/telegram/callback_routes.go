@@ -272,6 +272,7 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("access:preset:"), guard: guardTelegramAdmin, handle: routeModeratorsPermPreset},
 	{match: prefixed("access:select:"), guard: guardTelegramAdmin, handle: routeModeratorsPermToggle},
 	{match: prefixed("access:review:"), guard: guardTelegramAdmin, handle: routeModeratorsPermConfirm},
+	{match: prefixed("access:i:"), guard: guardTelegramAdmin, handle: routeCreateInvitation},
 	{match: prefixed("access:apply:"), guard: guardTelegramAdmin, handle: routeModeratorsPermApply},
 	{match: prefixed("access:revoke:ask:"), guard: guardTelegramAdmin, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.invitationRevokeAskView(ctx, target, settings, strings.TrimPrefix(data, "access:revoke:ask:"))
@@ -614,7 +615,7 @@ func routeModeratorsPermApply(h *UpdateHandler, ctx context.Context, cb *Callbac
 	case permPurposeAssignNew:
 		return h.applyAssignNew(ctx, cb, target, settings, subject, perms)
 	default:
-		return h.createInvitation(ctx, cb, target, settings, perms)
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
 	}
 }
 

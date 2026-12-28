@@ -50,18 +50,30 @@ func TestParsePermWizardData(t *testing.T) {
 
 // fakeInvitations is a minimal in-memory chat.ModeratorInvitationRepository.
 type fakeInvitations struct {
-	mu    sync.Mutex
-	items map[string]chat.ModeratorInvitation
+	mu       sync.Mutex
+	items    map[string]chat.ModeratorInvitation
+	requests map[common.RequestID]string
 }
 
 func newFakeInvitations() *fakeInvitations {
 	return &fakeInvitations{items: map[string]chat.ModeratorInvitation{}}
 }
-func (f *fakeInvitations) CreateInvitation(_ context.Context, inv chat.ModeratorInvitation) error {
+func (f *fakeInvitations) CreateInvitation(_ context.Context, req common.RequestID, inv chat.ModeratorInvitation) (*chat.ModeratorInvitation, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.requests == nil {
+		f.requests = map[common.RequestID]string{}
+	}
+	if token, ok := f.requests[req]; ok {
+		existing := f.items[token]
+		if existing.CreatedBy != inv.CreatedBy || existing.ChatID != inv.ChatID {
+			return nil, false, chat.ErrAccessDenied
+		}
+		return &existing, false, nil
+	}
+	f.requests[req] = inv.Token
 	f.items[inv.Token] = inv
-	return nil
+	return &inv, true, nil
 }
 func (f *fakeInvitations) Invitation(_ context.Context, token string) (*chat.ModeratorInvitation, error) {
 	f.mu.Lock()
@@ -474,7 +486,7 @@ func TestInvitationRevoke_AskThenDoPreventsLaterAcceptance(t *testing.T) {
 	invitations := newFakeInvitations()
 	handler.Invitations = invitations
 
-	applyData := cbPermApply(permPurposeInvitation, "", permMask(chat.PresetStatsOnly()))
+	applyData := invitationApplyData(permMask(chat.PresetStatsOnly()), common.NewRequestID())
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &applyData}
 	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
@@ -536,7 +548,7 @@ func TestInvitation_CreateAndAccept(t *testing.T) {
 	handler.Invitations = invitations
 
 	// Admin creates the invitation via the wizard's "i" purpose.
-	applyData := cbPermApply(permPurposeInvitation, "", permMask(chat.PresetStatsOnly()))
+	applyData := invitationApplyData(permMask(chat.PresetStatsOnly()), common.NewRequestID())
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &applyData}
 	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
@@ -669,5 +681,55 @@ func TestModeratorReplyDoesNotRestoreFullAccess(t *testing.T) {
 	perms, err := h.Chats.ModeratorPermissions(t.Context(), s.ChatID, user)
 	if err != nil || permMask(perms) != permMask(chat.PresetStatsOnly()) || len(log.recorded) > 0 {
 		t.Fatal("command elevated an existing moderator")
+	}
+}
+
+func TestInvitationPreviewRepeatAndRevoke(t *testing.T) {
+	h, log, s, calls := setupHistoryTest(t)
+	h.BotUsername = "example_bot"
+	repo := newFakeInvitations()
+	h.Invitations = repo
+	tap := func(data string) []string {
+		t.Helper()
+		*calls = nil
+		if _, err := h.routeCallback(t.Context(), dmCallback(data), s, data); err != nil {
+			t.Fatal("invitation action failed")
+		}
+		buttons, _ := findKeyboardButtons(*calls)
+		return buttons
+	}
+	preview := func() string {
+		for _, button := range tap(cbPermPreset(permPurposeInvitation, "", "stats")) {
+			if strings.HasPrefix(button, "access:i:") {
+				return button
+			}
+		}
+		t.Fatal("missing confirmation")
+		return ""
+	}
+	data := preview()
+	if len(repo.items) != 0 || len(chatScope(common.ChatID{Value: -1 << 63}).prefix()+data) > 64 {
+		t.Fatal("invalid preview")
+	}
+	tap(data)
+	tap(data)
+	if len(log.recorded) != 1 || len(repo.items) != 1 {
+		t.Fatal("repeated confirmation created an extra link or audit record")
+	}
+	for token := range repo.items {
+		if strings.Contains(data, token) {
+			t.Fatal("link credential in preview")
+		}
+		if ok, err := repo.RevokeInvitation(t.Context(), s.ChatID, token); !ok || err != nil {
+			t.Fatal("revoke failed")
+		}
+	}
+	tap(data)
+	if len(repo.items) != 1 || len(log.recorded) != 1 {
+		t.Fatal("repeated confirmation created replacement link")
+	}
+	tap(preview())
+	if len(repo.items) != 2 || len(log.recorded) != 2 {
+		t.Fatal("new confirmation did not produce new link")
 	}
 }

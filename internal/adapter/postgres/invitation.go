@@ -22,23 +22,43 @@ func NewInvitationRepository(pool *pgxpool.Pool) *InvitationRepository {
 	return &InvitationRepository{pool: pool}
 }
 
-func (r *InvitationRepository) CreateInvitation(ctx context.Context, inv chat.ModeratorInvitation) error {
-
-	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
-		ex := executor(ctx, r.pool)
-		if err := ensureUser(ctx, ex, inv.CreatedBy); err != nil {
+func (r *InvitationRepository) CreateInvitation(ctx context.Context, request common.RequestID, inv chat.ModeratorInvitation) (*chat.ModeratorInvitation, bool, error) {
+	var saved *chat.ModeratorInvitation
+	created := false
+	err := RunInTx(ctx, r.pool, func(tx context.Context) error {
+		ex := executor(tx, r.pool)
+		if err := ensureUser(tx, ex, inv.CreatedBy); err != nil {
 			return err
 		}
-		if _, err := ex.Exec(ctx, `INSERT INTO moderator_invitation(token,chat_id,created_by,created_at,expires_at) VALUES($1,$2,$3,$4,$5)`, inv.Token, inv.ChatID.Value, inv.CreatedBy.Value, inv.CreatedAt, inv.ExpiresAt); err != nil {
+		tag, err := ex.Exec(tx, `INSERT INTO moderator_invitation(token,chat_id,created_by,created_at,expires_at,request_id)
+ VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(request_id) DO NOTHING`, inv.Token, inv.ChatID.Value, inv.CreatedBy.Value, inv.CreatedAt, inv.ExpiresAt, request.Value)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			var token string
+			err := ex.QueryRow(tx, `SELECT token FROM moderator_invitation WHERE request_id=$1 AND chat_id=$2 AND created_by=$3`, request.Value, inv.ChatID.Value, inv.CreatedBy.Value).Scan(&token)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return chat.ErrAccessDenied
+			}
+			if err != nil {
+				return err
+			}
+			saved, err = r.Invitation(tx, token)
 			return err
 		}
 		permissions := make([]string, len(inv.Permissions))
 		for i, p := range inv.Permissions {
 			permissions[i] = string(p)
 		}
-		_, err := ex.Exec(ctx, `INSERT INTO moderator_invitation_permission(token,permission) SELECT $1,unnest($2::text[]) ON CONFLICT DO NOTHING`, inv.Token, permissions)
+		_, err = ex.Exec(tx, `INSERT INTO moderator_invitation_permission(token,permission) SELECT $1,unnest($2::text[]) ON CONFLICT DO NOTHING`, inv.Token, permissions)
+		saved, created = &inv, true
 		return err
 	})
+	if err != nil {
+		return nil, false, err
+	}
+	return saved, created, nil
 }
 
 func (r *InvitationRepository) Invitation(ctx context.Context, token string) (*chat.ModeratorInvitation, error) {

@@ -290,6 +290,9 @@ func (h *UpdateHandler) permConfirmView(ctx context.Context, target replyTarget,
 		text = h.Texts.Get("moderators.confirm_title_invite", settings.Locale, list)
 	}
 	apply := cbPermApply(purpose, subject, mask)
+	if purpose == permPurposeInvitation {
+		apply = invitationApplyData(mask, common.NewRequestID())
+	}
 	if purpose == permPurposeEditModerator {
 		id, err := parseBase36UserID(subject)
 		if err != nil {
@@ -413,13 +416,18 @@ func (h *UpdateHandler) invitationDeepLink(token string) string {
 	return "https://t.me/" + h.BotUsername + "?start=" + invitationDeepLinkPrefix + token
 }
 
-// createInvitation is the wizard's "i" purpose apply step: it has no target
-// user yet, so instead of writing a moderator row it mints a one-time link
-// that will do so once accepted.
-func (h *UpdateHandler) createInvitation(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, perms []chat.Permission) (bool, error) {
-	if h.Invitations == nil {
-		return false, newValidationError("invitations are not configured")
+func invitationApplyData(mask int, request common.RequestID) string {
+	return "access:i:" + strconv.FormatInt(int64(mask), 16) + ":" + request.String()
+}
+
+func routeCreateInvitation(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	raw, key, _ := strings.Cut(strings.TrimPrefix(data, "access:i:"), ":")
+	mask, ok := parsePermMask(raw)
+	request, err := common.ParseRequestID(key)
+	if !ok || err != nil || request == (common.RequestID{}) || h.Invitations == nil || h.BotUsername == "" {
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
 	}
+	perms := permsFromMask(mask)
 	token, err := generateInvitationToken()
 	if err != nil {
 		return false, err
@@ -429,11 +437,17 @@ func (h *UpdateHandler) createInvitation(ctx context.Context, cb *CallbackQuery,
 		Token: token, ChatID: settings.ChatID, Permissions: perms,
 		CreatedBy: common.UserID{Value: cb.From.ID}, CreatedAt: now, ExpiresAt: now.Add(chat.ModeratorInvitationTTL),
 	}
-	if err := h.Invitations.CreateInvitation(ctx, inv); err != nil {
+	saved, created, err := h.Invitations.CreateInvitation(ctx, request, inv)
+	if err != nil {
 		return false, err
 	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "invitation_created", "")
-	return false, h.invitationCreatedView(promptPresentation(ctx, cb), target, settings, inv)
+	if saved == nil || saved.Status(now) != chat.InvitationPending || permMask(saved.Permissions) != mask {
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
+	}
+	if created {
+		h.logAdminAction(ctx, settings.ChatID, &cb.From, "invitation_created", "")
+	}
+	return false, h.invitationCreatedView(promptPresentation(ctx, cb), target, settings, *saved)
 }
 
 func (h *UpdateHandler) invitationCreatedView(ctx context.Context, target replyTarget, settings chat.Settings, inv chat.ModeratorInvitation) error {

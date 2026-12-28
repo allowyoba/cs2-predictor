@@ -57,7 +57,8 @@ func (inv ModeratorInvitation) Status(now time.Time) InvitationStatus {
 // invitations don't force every chat.Repository implementation — including
 // test fakes — to grow methods it never uses.
 type ModeratorInvitationRepository interface {
-	CreateInvitation(ctx context.Context, invitation ModeratorInvitation) error
+	// Repeating a confirmation returns its original invitation, including terminal states.
+	CreateInvitation(ctx context.Context, request common.RequestID, invitation ModeratorInvitation) (saved *ModeratorInvitation, created bool, err error)
 	Invitation(ctx context.Context, token string) (*ModeratorInvitation, error)
 	// UseInvitation atomically marks the invitation used by usedBy at usedAt,
 	// only if it is still pending — the one-time-use guarantee. ok is false

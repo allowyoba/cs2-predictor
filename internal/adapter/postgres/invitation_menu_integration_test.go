@@ -51,7 +51,7 @@ func TestInvitationAndModeratorCommitTogether(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	inv := chat.ModeratorInvitation{ChatID: id, Token: "example-invitation", CreatedBy: common.UserID{Value: 1}, CreatedAt: now, ExpiresAt: now.Add(time.Hour), Permissions: chat.PresetStatsOnly()}
-	if err := invitations.CreateInvitation(ctx, inv); err != nil {
+	if _, _, err := invitations.CreateInvitation(ctx, common.NewRequestID(), inv); err != nil {
 		t.Fatal(err)
 	}
 	texts, err := telegram.LoadTexts()
@@ -99,5 +99,72 @@ func TestInvitationAndModeratorCommitTogether(t *testing.T) {
 	moderators, err := chats.ListModerators(ctx, id)
 	if err != nil || len(moderators) != 1 || moderators[0].UserID != *after.UsedBy || len(moderators[0].Permissions) != 1 || moderators[0].Permissions[0] != chat.PermissionViewStats {
 		t.Fatal("claim and moderator permissions diverged")
+	}
+}
+
+func TestInvitationCreationOnceAcrossRepositories(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	group := common.ChatID{Value: -77}
+	if _, err := pg.NewChatRepository(pool).Save(ctx, chat.Settings{ChatID: group, Active: true, Locale: common.LocaleEN, Timezone: "UTC"}); err != nil {
+		t.Fatal(err)
+	}
+	request := common.NewRequestID()
+	now := time.Now().UTC().Truncate(time.Second)
+	inv := chat.ModeratorInvitation{ChatID: group, CreatedBy: common.UserID{Value: 1}, CreatedAt: now, ExpiresAt: now.Add(time.Hour), Permissions: chat.PresetStatsOnly()}
+	type result struct {
+		saved   *chat.ModeratorInvitation
+		created bool
+		err     error
+	}
+	ready := make(chan struct{})
+	results := make(chan result, 6)
+	for range 6 {
+		go func() {
+			candidate := inv
+			candidate.Token = common.NewRequestID().String()
+			<-ready
+			saved, created, err := pg.NewInvitationRepository(pool).CreateInvitation(ctx, request, candidate)
+			results <- result{saved, created, err}
+		}()
+	}
+	close(ready)
+	count := 0
+	var token string
+	for range 6 {
+		r := <-results
+		if r.err != nil || r.saved == nil {
+			t.Error("could not recover invitation")
+			continue
+		}
+		if r.created {
+			count++
+		}
+		if token == "" {
+			token = r.saved.Token
+		}
+		if r.saved.Token != token || !r.saved.ExpiresAt.Equal(inv.ExpiresAt) || len(r.saved.Permissions) != 1 || r.saved.Permissions[0] != chat.PermissionViewStats {
+			t.Error("inconsistent invitation")
+		}
+	}
+	if count != 1 {
+		t.Fatalf("created %d invitations", count)
+	}
+	repo := pg.NewInvitationRepository(pool)
+	inv.Token = common.NewRequestID().String()
+	inv.ExpiresAt = now.Add(24 * time.Hour)
+	inv.CreatedBy.Value = 2
+	if saved, _, err := repo.CreateInvitation(ctx, request, inv); !errors.Is(err, chat.ErrAccessDenied) || saved != nil {
+		t.Fatal("invitation exposed to another administrator")
+	}
+	inv.CreatedBy.Value = 1
+	if ok, err := repo.RevokeInvitation(ctx, group, token); err != nil || !ok {
+		t.Fatal("revoke failed")
+	}
+	saved, created, err := repo.CreateInvitation(ctx, request, inv)
+	if err != nil || created || saved == nil || saved.RevokedAt == nil || !saved.ExpiresAt.Equal(now.Add(time.Hour)) {
+		t.Fatal("retry revived or extended revoked invitation")
+	}
+	if _, created, err := repo.CreateInvitation(ctx, common.NewRequestID(), inv); err != nil || !created {
+		t.Fatal("fresh confirmation blocked")
 	}
 }

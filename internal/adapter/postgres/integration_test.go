@@ -732,7 +732,7 @@ func TestInvitationRepository_CreateAcceptAndRevokeLifecycle(t *testing.T) {
 		Token: "test-token-1", ChatID: chatID, Permissions: chat.PresetContent(),
 		CreatedBy: creator, CreatedAt: now, ExpiresAt: now.Add(72 * time.Hour),
 	}
-	if err := invitations.CreateInvitation(ctx, inv); err != nil {
+	if _, _, err := invitations.CreateInvitation(ctx, common.NewRequestID(), inv); err != nil {
 		t.Fatal(err)
 	}
 
@@ -791,7 +791,7 @@ func TestInvitationRepository_CreateAcceptAndRevokeLifecycle(t *testing.T) {
 		Token: "test-token-2", ChatID: chatID, Permissions: chat.PresetStatsOnly(),
 		CreatedBy: creator, CreatedAt: now, ExpiresAt: now.Add(72 * time.Hour),
 	}
-	if err := invitations.CreateInvitation(ctx, inv2); err != nil {
+	if _, _, err := invitations.CreateInvitation(ctx, common.NewRequestID(), inv2); err != nil {
 		t.Fatal(err)
 	}
 	if changed, err := invitations.RevokeInvitation(ctx, common.ChatID{Value: -781}, inv2.Token); err != nil || changed {
