@@ -124,12 +124,13 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "d:home")}}})
 	}
 	text, rows := h.playerContent(view, locale, true)
-	if row := h.competitionsRow(locale, view.group.ChatID); len(row) > 0 {
+	origin := "d" + strconv.FormatInt(int64(view.page), 36)
+	if row := h.competitionsRow(locale, origin, view.group.ChatID); len(row) > 0 {
 		rows = append(rows, row)
 	}
 	var tools []InlineButton
 	if _, ok := h.Scoring.(scoring.PlayerProgressReader); ok {
-		tools = append(tools, button(h.Texts.Get("records.title", locale), seasonRoute("records", view.group.ChatID, 0)))
+		tools = append(tools, button(h.Texts.Get("records.title", locale), seasonRoute(origin, "records", view.group.ChatID, 0)))
 	}
 	if _, ok := h.Chats.(subscription.FavoriteRepository); ok {
 		tools = append(tools, button(h.Texts.Get("favorites.title", locale), favoriteListRoute("d"+strconv.FormatInt(int64(view.page), 36), view.group.ChatID, 0)))

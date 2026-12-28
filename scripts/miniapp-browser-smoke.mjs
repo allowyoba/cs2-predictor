@@ -216,10 +216,10 @@ try {
     if (routePath.endsWith('/me/duels')) {
       assert.equal(route.request().method(), 'GET');
       return route.fulfill({ json: { messages: [{ text: 'Friendly cup', reply_markup: { inline_keyboard: [
-        [{ text: 'Create invitation', callback_data: 'duel:make:fixture' }],
+        [{ text: 'Create invitation', callback_data: 'vs:make:fixture' }],
       ] } }] } });
     }
-    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'duel:make:fixture') {
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'vs:make:fixture') {
       duelActions++;
       return route.fulfill({ json: { messages: [{ text: 'Invitation link', reply_markup: { inline_keyboard: [
         [{ text: 'Copy invitation', copy_text: { text: 'fixture' } }],

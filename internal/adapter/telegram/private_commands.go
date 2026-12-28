@@ -32,15 +32,15 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 	case text == "/start", text == "/menu":
 		return h.startLanding(ctx, sendTarget(chatID, nil), userID, locale)
 	case text == "/records":
-		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "season:records")
+		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "cup:records")
 	case text == "/teams" || strings.HasPrefix(text, "/teams "):
 		return h.favoritesScreen(ctx, sendTarget(chatID, nil), userID, locale, "fav:start", strings.TrimSpace(strings.TrimPrefix(text, "/teams")))
 	case text == "/league":
-		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "season:month")
+		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "cup:month")
 	case text == "/weekly":
-		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "season:week")
+		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "cup:week")
 	case text == "/duels":
-		return h.duelScreen(ctx, sendTarget(chatID, nil), userID, locale, "duel:home")
+		return h.duelScreen(ctx, sendTarget(chatID, nil), userID, locale, "vs:home")
 	case text == "/today":
 		return h.openPlayerDay(ctx, sendTarget(chatID, nil), userID, locale, common.ChatID{}, 0, false)
 	case text == "/stats":
@@ -132,7 +132,7 @@ func (h *UpdateHandler) startLink(ctx context.Context, target replyTarget, user 
 		defer func() { h.recordNavigation(n, "link", section, err) }()
 	}
 	if family == "duel" && token != "" {
-		return h.duelScreen(ctx, target, user, locale, "duel:view:"+token)
+		return h.duelScreen(ctx, target, user, locale, "vs:view:"+token)
 	}
 	switch family {
 	case "guide", "games", "events", "setup":

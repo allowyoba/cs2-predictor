@@ -100,3 +100,15 @@ func TestWeekBoundariesAndBadges(t *testing.T) {
 		}
 	}
 }
+
+func TestLeagueKeepsFiveLeadersAndSeparatePersonalRank(t *testing.T) {
+	month := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := LeagueSeason{Month: month, Polls: 6}
+	for i := 1; i <= 6; i++ {
+		s.Players = append(s.Players, LeaguePlayer{User: common.UserID{Value: int64(i)}, Played: 6, Available: 6, Correct: 6 - i})
+	}
+	r := LeagueHistory([]LeagueSeason{s}, s.Players[5].User, month, 0)
+	if len(r.Leaders) != 5 || r.Leaders[4].Place != 5 || r.Mine.Place != 6 {
+		t.Fatal("leader cutoff changed personal rank")
+	}
+}

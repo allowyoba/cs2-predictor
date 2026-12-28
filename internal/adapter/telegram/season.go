@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,17 +25,17 @@ func (h *UpdateHandler) firstPlayerGroup(ctx context.Context, user common.UserID
 	return h.playerGroup(ctx, user, playerCandidates(groups, common.ChatID{}, false))
 }
 
-func seasonRoute(kind string, id common.ChatID, page int) string {
-	return fmt.Sprintf("season:%s:%s:%d", kind, playerGroupKey(id), page)
+func seasonRoute(origin, kind string, id common.ChatID, page int) string {
+	return fmt.Sprintf("cup:%s:%s:%d:%s", kind, playerGroupKey(id), page, origin)
 }
 
-func (h *UpdateHandler) competitionsRow(locale common.LocaleCode, id common.ChatID) []InlineButton {
+func (h *UpdateHandler) competitionsRow(locale common.LocaleCode, origin string, id common.ChatID) []InlineButton {
 	var row []InlineButton
 	if _, ok := h.Scoring.(scoring.DuelRepository); ok {
-		row = append(row, button(h.Texts.Get("duel.title", locale), duelHome(id, 0)))
+		row = append(row, button(h.Texts.Get("duel.title", locale), duelHome(id, 0)+"!"+origin+".0"))
 	}
 	if _, ok := h.Scoring.(scoring.LeagueReader); ok {
-		row = append(row, button(h.Texts.Get("league.title", locale), seasonRoute("month", id, 0)), button(h.Texts.Get("week.title", locale), seasonRoute("week", id, 0)))
+		row = append(row, button(h.Texts.Get("league.title", locale), seasonRoute(origin, "month", id, 0)), button(h.Texts.Get("week.title", locale), seasonRoute(origin, "week", id, 0)))
 	}
 	return row
 }
@@ -44,12 +45,12 @@ func (h *UpdateHandler) seasonGroup(ctx context.Context, user common.UserID, arg
 		c, err := h.firstPlayerGroup(ctx, user)
 		return c, 0, err
 	}
-	if len(args) != 4 {
+	if len(args) != 5 {
 		return nil, 0, newValidationError("invalid season route")
 	}
 	id, err := strconv.ParseInt(args[2], 36, 64)
 	page, parseErr := strconv.Atoi(args[3])
-	if err != nil || parseErr != nil || id >= 0 || page < 0 || page > 5200 {
+	if err != nil || parseErr != nil || id >= 0 || page < 0 || page > 5200 || (args[4] != "p" && !validDayOrigin(args[4], id)) {
 		return nil, 0, newValidationError("invalid season page")
 	}
 	c, err := h.readableGroup(ctx, common.ChatID{Value: id}, user)
@@ -69,7 +70,7 @@ func (h *UpdateHandler) seasonScreen(ctx context.Context, target replyTarget, us
 	}
 	ctx = withCallbackScope(ctx, callbackScope{})
 	args := strings.Split(data, ":")
-	if len(args) < 2 || args[0] != "season" || h.Authorization == nil {
+	if len(args) < 2 || args[0] != "cup" || h.Authorization == nil {
 		return h.refuse(ctx, target, locale, "d:home")
 	}
 	group, offset, err := h.seasonGroup(ctx, user, args)
@@ -81,7 +82,7 @@ func (h *UpdateHandler) seasonScreen(ctx context.Context, target replyTarget, us
 		return err
 	}
 	if group == nil {
-		if len(args) == 4 {
+		if len(args) == 5 {
 			return h.unavailableGroup(ctx, target, locale)
 		}
 		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "d:home")}}})
@@ -101,7 +102,7 @@ func (h *UpdateHandler) showSeason(ctx context.Context, target replyTarget, user
 	if err != nil {
 		return err
 	}
-	rows := h.seasonActions(locale, group.ChatID, args[1], view)
+	rows := h.seasonActions(locale, seasonOrigin(args), group.ChatID, args[1], view)
 	if view.scene.Kind != "" && h.Cards != nil {
 		ctx = withCard(richContext(ctx, []any{richParagraph(view.text)}), h.Cards, group.ChatID, view.scene)
 	}
@@ -129,19 +130,26 @@ func (h *UpdateHandler) seasonReport(ctx context.Context, repo scoring.LeagueRea
 	return view, nil
 }
 
-func (h *UpdateHandler) seasonActions(locale common.LocaleCode, id common.ChatID, kind string, v seasonView) [][]InlineButton {
+func seasonOrigin(args []string) string {
+	if len(args) == 5 {
+		return args[4]
+	}
+	return "p"
+}
+
+func (h *UpdateHandler) seasonActions(locale common.LocaleCode, origin string, id common.ChatID, kind string, v seasonView) [][]InlineButton {
 	var nav []InlineButton
 	if v.earlier {
-		nav = append(nav, button(h.Texts.Get("season.older", locale), seasonRoute(kind, id, v.offset+1)))
+		nav = append(nav, button(h.Texts.Get("season.older", locale), seasonRoute(origin, kind, id, v.offset+1)))
 	}
 	if v.offset > 0 {
-		nav = append(nav, button(h.Texts.Get("season.newer", locale), seasonRoute(kind, id, v.offset-1)))
+		nav = append(nav, button(h.Texts.Get("season.newer", locale), seasonRoute(origin, kind, id, v.offset-1)))
 	}
 	var rows [][]InlineButton
 	if len(nav) > 0 {
 		rows = append(rows, nav)
 	}
-	return append(rows, h.competitionsRow(locale, id), []InlineButton{h.backButton(locale, playerCallback(id, 0))})
+	return append(rows, h.competitionsRow(locale, origin, id), []InlineButton{h.backButton(locale, playerParent(origin, id))})
 }
 
 func (h *UpdateHandler) leagueView(group chat.Settings, locale common.LocaleCode, r scoring.LeagueTable) seasonView {
@@ -155,10 +163,10 @@ func (h *UpdateHandler) leagueView(group chat.Settings, locale common.LocaleCode
 	lines := []string{bold(title) + " · " + escapeHTML(truncate(group.Title, 36)),
 		h.Texts.Get("league.summary", locale, r.Polls, r.Qualified, r.Participants),
 		"", bold(level(own.Level))}
-	if own.Place > 0 {
-		lines = append(lines, h.Texts.Get("league.mine", locale, own.Place, own.Correct, own.Played, own.Rating()))
-	} else {
+	if own.Place == 0 {
 		lines = append(lines, h.Texts.Get("league.qualify", locale, own.Played, own.Required(), own.Available))
+	} else if !slices.ContainsFunc(r.Leaders, func(p scoring.LeaguePlayer) bool { return p.User == own.User }) {
+		lines = append(lines, h.Texts.Get("league.mine", locale, own.Place, own.Correct, own.Played, own.Rating()))
 	}
 	if r.Complete {
 		lines = append(lines, h.Texts.Get("league.next", locale, level(own.Next)))

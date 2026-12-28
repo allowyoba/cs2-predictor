@@ -122,7 +122,7 @@ func LeagueHistory(seasons []LeagueSeason, user common.UserID, current time.Time
 				table.Mine = p
 			}
 		}
-		table.Leaders = rows[:min(3, len(rows))]
+		table.Leaders = rows[:min(5, len(rows))]
 	}
 	return table
 }

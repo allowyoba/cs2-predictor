@@ -140,11 +140,12 @@ func (h *UpdateHandler) dashboardProfile(ctx context.Context, target replyTarget
 		rows[2] = append(rows[2], entry("favorites.title", favoriteListRoute("p", id, 0)))
 	}
 	if id.Value != 0 {
-		if row := h.competitionsRow(locale, id); len(row) > 0 {
+		origin := "p"
+		if row := h.competitionsRow(locale, origin, id); len(row) > 0 {
 			rows = append(rows, row)
 		}
 		if _, ok := h.Scoring.(scoring.PlayerProgressReader); ok {
-			rows = append(rows, []InlineButton{entry("records.title", seasonRoute("records", id, 0))})
+			rows = append(rows, []InlineButton{entry("records.title", seasonRoute(origin, "records", id, 0))})
 		}
 	}
 	if h.Odds != nil {

@@ -37,8 +37,11 @@ func (v favoritesView) list(page int) string {
 }
 
 func (v favoritesView) parent() string {
-	id := v.group.ChatID
-	switch v.origin {
+	return playerParent(v.origin, v.group.ChatID)
+}
+
+func playerParent(origin string, id common.ChatID) string {
+	switch origin {
 	case "p":
 		return dashboardRoute("profile", id)
 	case "n":
@@ -46,7 +49,7 @@ func (v favoritesView) parent() string {
 	case "m":
 		return dashboardRoute("home", id)
 	default:
-		page, _ := strconv.ParseInt(v.origin[1:], 36, 32)
+		page, _ := strconv.ParseInt(origin[1:], 36, 32)
 		return playerCallback(id, int(page))
 	}
 }
@@ -55,6 +58,10 @@ func validFavoriteOrigin(origin string, id int64) bool {
 	if origin == "p" || origin == "m" || origin == "n" {
 		return true
 	}
+	return validDayOrigin(origin, id)
+}
+
+func validDayOrigin(origin string, id int64) bool {
 	if !strings.HasPrefix(origin, "d") || id >= 0 {
 		return false
 	}

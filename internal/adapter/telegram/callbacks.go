@@ -163,9 +163,9 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.playerCallback(ctx, sendTarget(target.chatID, nil), userID, locale, page)
 	case strings.HasPrefix(data, "fav:"):
 		err = h.favoritesScreen(ctx, target, userID, locale, data, "")
-	case strings.HasPrefix(data, "season:"):
+	case strings.HasPrefix(data, "cup:"):
 		err = h.seasonScreen(ctx, target, userID, locale, data)
-	case strings.HasPrefix(data, "duel:"):
+	case isDuelRoute(data):
 		err = h.duelScreen(ctx, target, userID, locale, data)
 	case strings.HasPrefix(data, "me:day:"):
 		err = h.playerCallback(ctx, target, userID, locale, data)

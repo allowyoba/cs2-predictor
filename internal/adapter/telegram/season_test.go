@@ -63,32 +63,43 @@ func TestLeaguePrivateAndMenuAccess(t *testing.T) {
 		}
 		return row.Text
 	}
-	if text := open("season:month"); !strings.Contains(text, "A &lt; B") || !strings.Contains(text, "Silver") || !strings.Contains(text, "Place 1") {
+	if text := open("cup:month"); !strings.Contains(text, "A &lt; B") || !strings.Contains(text, "Silver") || strings.Contains(text, "Place 1") {
 		t.Fatal("league summary")
 	}
-	if text := open(seasonRoute("week", id, 0)); !strings.Contains(text, "Weekly champion") || !strings.Contains(text, "5/5") {
+	if text := open(seasonRoute("p", "week", id, 0)); !strings.Contains(text, "Weekly champion") || !strings.Contains(text, "5/5") {
 		t.Fatal("weekly badge")
 	}
 	if len(*calls) != 0 {
 		t.Fatal("Mini App caused a message")
 	}
-	if err := h.seasonScreen(t.Context(), sendTarget(id, nil), user, common.LocaleEN, "season:month"); !errors.Is(err, chat.ErrAccessDenied) {
+	if err := h.seasonScreen(t.Context(), sendTarget(id, nil), user, common.LocaleEN, "cup:month"); !errors.Is(err, chat.ErrAccessDenied) {
 		t.Fatal("group exposure")
 	}
-	for _, invalid := range []string{"season:month:1:0", "season:week:-1:-5", "season:month:bad", "season:week:-1:888888"} {
+	for _, invalid := range []string{"cup:month:1:0", "cup:week:-1:-5", "cup:month:bad", "cup:week:-1:888888:p", "cup:week:-1:0:dzz", "cup:week:-1:0:n"} {
 		if text := open(invalid); strings.Contains(text, "Silver") || strings.Contains(text, "champion") {
 			t.Fatal("malformed route")
 		}
 	}
+	for origin, back := range map[string]string{"p": dashboardRoute("profile", id), "d7": playerCallback(id, 7)} {
+		v, e := h.Menu(t.Context(), user, common.LocaleEN, common.MenuAction{Callback: seasonRoute(origin, "month", id, 0)})
+		if e != nil || len(v.Messages) != 1 || !strings.Contains(string(v.Messages[0]), back) || !strings.Contains(string(v.Messages[0]), seasonRoute(origin, "month", id, 1)) {
+			t.Fatal("league navigation")
+		}
+	}
+	store.month.Mine.User = common.UserID{Value: 99}
+	store.month.Mine.Place = 6
+	if !strings.Contains(open("cup:month"), "Place 6") {
+		t.Fatal("missing personal position")
+	}
 	roles[id] = chat.RoleLeft
-	if text := open(seasonRoute("month", id, 0)); strings.Contains(text, "Silver") || store.views != 2 {
+	if text := open(seasonRoute("p", "month", id, 0)); strings.Contains(text, "Silver") || store.views != 5 {
 		t.Fatal("membership not checked")
 	}
 	view := h.weekView(group, common.LocaleRU, store.week, 1)
 	if !strings.Contains(view.text, "Мастер недели") || view.scene.Score != "5/5" {
 		t.Fatal("RU content or card")
 	}
-	for _, row := range h.seasonActions(common.LocaleRU, id, "week", view) {
+	for _, row := range h.seasonActions(common.LocaleRU, "d7", id, "week", view) {
 		for _, b := range row {
 			if b.CallbackData == nil || len(*b.CallbackData) > callbackDataLimit {
 				t.Fatal("invalid callback")
@@ -122,11 +133,11 @@ func TestRecordsHavePrivateShareAndRecheckAccess(t *testing.T) {
 	store.groups = []common.ChatID{id}
 	h.Scoring = store
 	h.Cards = &CardManager{Client: h.Client, Switches: chats, Log: slog.Default()}
-	view, err := h.Menu(t.Context(), user, common.LocaleEN, common.MenuAction{Callback: "season:records"})
+	view, err := h.Menu(t.Context(), user, common.LocaleEN, common.MenuAction{Callback: "cup:records"})
 	if err != nil || len(view.Messages) != 1 || !strings.Contains(string(view.Messages[0]), "data:image/png") || len(*calls) != 0 {
 		t.Fatalf("private preview: %v", err)
 	}
-	share := seasonRoute("share", id, 0)
+	share := seasonRoute("p", "share", id, 0)
 	if err := h.seasonScreen(t.Context(), sendTarget(id, nil), user, common.LocaleRU, share); !errors.Is(err, chat.ErrAccessDenied) {
 		t.Fatal("group share")
 	}

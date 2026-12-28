@@ -109,16 +109,28 @@ func TestDuelLandingBindsSignedIdentityAndNeverReplaysActions(t *testing.T) {
 		status                 int
 	}{
 		{"", "", "", http.StatusUnauthorized},
-		{"?callback=duel:accept:user&user_id=72", token, "duel:home", http.StatusOK},
-		{"?chat=-556", token, "duel:home:-fg:0", http.StatusOK},
+		{"?callback=duel:accept:user&user_id=72", token, "vs:home", http.StatusOK},
+		{"?chat=-556", token, "vs:home:-fg:0", http.StatusOK},
 		{"?chat=20", token, "", http.StatusBadRequest},
 		{"?chat=wrong", token, "", http.StatusBadRequest},
 	} {
 		m := &recordingMenu{}
 		w := httptest.NewRecorder()
-		menuLanding(grantedDeps(), m, "duel:home").ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/duels"+tc.query, tc.token, nil))
+		menuLanding(grantedDeps(), m, "vs:home").ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/duels"+tc.query, tc.token, nil))
 		if w.Code != tc.status || m.action.Callback != tc.callback || (m.calls != 0 && m.actor.Value != 42) {
 			t.Fatalf("invalid duel entry, status %d", w.Code)
+		}
+	}
+}
+
+func TestCompetitionLandingBindsSelectedGroup(t *testing.T) {
+	token := signInitData(t, `{"id":42}`, time.Now())
+	for _, entry := range []string{"cup:month", "cup:week", "cup:records"} {
+		m := &recordingMenu{}
+		w := httptest.NewRecorder()
+		menuLanding(grantedDeps(), m, entry).ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/league?chat=-556", token, nil))
+		if w.Code != http.StatusOK || m.action.Callback != entry+":-fg:0:p" {
+			t.Fatal("missing competition context")
 		}
 	}
 }

@@ -3598,8 +3598,8 @@
       if (play) card.append(play);
     }
     for (const buttons of message.reply_markup?.inline_keyboard || []) {
-      if (surface === 'duels' && buttons.some((item) => item.callback_data?.startsWith('season:month:'))
-          && buttons.some((item) => item.callback_data?.startsWith('season:week:'))) continue;
+      if (surface === 'duels' && buttons.some((item) => item.callback_data?.startsWith('cup:month:'))
+          && buttons.some((item) => item.callback_data?.startsWith('cup:week:'))) continue;
       const categories = buttons.length === 3 && buttons.some((item) => item.disabled) &&
         buttons.some((item) => /^(?:ask:pick:|cfg:survey(?::list:|$))/.test(menuRoute(item)));
       const row = el('div', 'menu-actions');
@@ -3799,10 +3799,10 @@
         : await fetchJSON('/api/miniapp/v1/me/menu', { signed: true, method: 'POST', body: action });
       if (generation !== menuBusy.get(surface) || revoked) return;
       if (isDuels && action.callback) {
-        if (action.callback.startsWith('duel:')) selectCompetition('duels');
-        if (action.callback.startsWith('season:records:')) selectCompetition('records');
-        if (action.callback.startsWith('season:month:')) selectCompetition('league');
-        if (action.callback.startsWith('season:week:')) selectCompetition('weekly');
+        if (/^(vs:|duel:(accept|revoke):)/.test(action.callback)) selectCompetition('duels');
+        if (action.callback.startsWith('cup:records:')) selectCompetition('records');
+        if (action.callback.startsWith('cup:month:')) selectCompetition('league');
+        if (action.callback.startsWith('cup:week:')) selectCompetition('weekly');
       }
       const cards = [], messages = [];
       for (const message of view.messages || []) {

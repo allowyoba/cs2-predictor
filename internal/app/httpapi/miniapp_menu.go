@@ -73,6 +73,9 @@ func menuLanding(deps MiniAppDeps, menu common.MenuSurface, entry string) http.H
 			}
 			if selected.ChatID != nil {
 				action.Callback += ":" + strconv.FormatInt(selected.ChatID.Value, 36) + ":0"
+				if strings.HasPrefix(entry, "cup:") {
+					action.Callback += ":p"
+				}
 			} else if entry == "fav:list:m" {
 				action.Callback += ":0:0"
 			}

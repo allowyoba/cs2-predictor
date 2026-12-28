@@ -12,7 +12,7 @@ import (
 )
 
 func (d duelPanel) setup(ctx context.Context, group chat.Settings, a []string) error {
-	back := d.backButton(d.locale, duelHome(group.ChatID, 0))
+	back := d.backButton(d.locale, duelHome(group.ChatID, d.history))
 	if d.BotUsername == "" {
 		return d.show(ctx, d.txt("link_unavailable"), [][]InlineButton{{back}})
 	}
@@ -38,8 +38,8 @@ func (d duelPanel) setup(ctx context.Context, group chat.Settings, a []string) e
 	}
 	header := bold(d.txt(a[0])) + " · " + escapeHTML(truncate(group.Title, 40)) + "\n" + d.txt("choose_"+a[0], escapeHTML(zone.String()))
 	key := playerGroupKey(group.ChatID)
-	create := fmt.Sprintf("duel:make:%s:%s:%s:", key, scope, fingerprint)
-	rows := d.choices(scope, options, zone, selected, create, "duel:picks:"+key+":"+fingerprint+":")
+	create := fmt.Sprintf("vs:make:%s:%s:%s:", key, scope, fingerprint)
+	rows := d.choices(scope, options, zone, selected, create, "vs:picks:"+key+":"+fingerprint+":")
 	if selected > 0 {
 		rows = append(rows, []InlineButton{button(d.txt("create", bits.OnesCount64(selected)), create+strconv.FormatUint(selected, 36))})
 	}

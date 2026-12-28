@@ -527,11 +527,11 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | Group | `/topic here` | Binds the current Topic as the chat's default (managers only) |
 | Group panel in DM | `Chat settings → Access → Moderators` | Telegram admins choose permissions and confirm removal in the panel. Reply with `/moderator add` to grant a new moderator full bot permissions. Repeating the command keeps any existing permissions. Use `/moderator remove` to revoke access immediately |
 | DM | `/start`, `/menu` | Opens your personal dashboard or the administration hub, depending on your role |
-| DM | `/league` | This group’s monthly league, qualification, division changes and archive. |
+| DM | `/league` | This group’s monthly league, qualification, division changes and archive. Top five plus your position if ranked below fifth. Back returns to your profile or the original predictions page. |
 | DM | `/teams` · `/teams <name>` | Personal favorites, a team’s group leaderboard and reminder filters. |
 | DM | `/records` | All-time records in one group. Request a separate card without names or a group title to forward yourself. |
 | DM | `/weekly` | Weekly goals, badges and previous weeks, starting each Monday in the group time zone. |
-| DM | `/duels` | **Profile → Duels**. Pick a group-local day, tournament or a subset of the next 12 open polls. Copy a private link and share it with one group member. The first other member who confirms before the first deadline (at most 24 hours) takes the seat. The sender can revoke an unused link. |
+| DM | `/duels` | **Profile → Duels**. Pick a group-local day, tournament or a subset of the next 12 open polls. Copy a private link and share it with one group member. The first other member who confirms before the first deadline (at most 24 hours) takes the seat. The sender can revoke an unused link. Back from a duel returns to the same history page. |
 | DM | `/today` | **Predictions** opens the next unanswered polls first, then your pending predictions and the latest results. Switch groups or open the Mini App. After a poll closes, see who had a strict majority of outcome picks, including draws, and how many chose your score. The Mini App includes this comparison in active picks and single-group history. Rank movement compares all-time places with the start of your local day. |
 | DM | `/stats` | Opens your results across every group you've voted in — all-time/yearly/monthly/per-chat. Votes in different chats count separately; a tournament tracked by two of your chats counts once toward your combined numbers. |
 | DM | `Insights` | Streaks, form, accuracy and trends. The Mini App also has an Insights tab |

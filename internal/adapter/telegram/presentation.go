@@ -39,9 +39,9 @@ func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale c
 			return view, common.ErrInvalidMenuAction
 		}
 		err = h.favoritesScreen(ctx, target, userID, locale, action.Callback, strings.TrimSpace(action.Search))
-	case strings.HasPrefix(action.Callback, "season:"):
+	case strings.HasPrefix(action.Callback, "cup:"):
 		err = h.seasonScreen(ctx, target, userID, locale, action.Callback)
-	case strings.HasPrefix(action.Callback, "duel:"):
+	case isDuelRoute(action.Callback):
 		err = h.duelScreen(ctx, target, userID, locale, action.Callback)
 	case action.Callback == "admin:open":
 		err = h.adminHub(ctx, target, userID, locale)

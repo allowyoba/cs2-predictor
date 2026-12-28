@@ -66,9 +66,9 @@ func (d duelPanel) detail(ctx context.Context, group chat.Settings, id common.Re
 			rows = append(rows, []InlineButton{*link})
 		}
 	}
-	route := "duel:view:" + id.String()
+	route := "vs:view:" + id.String()
 	rows = d.pagination(rows, page, (page+1)*size < len(duel.Matches), func(n int) string { return fmt.Sprintf("%s:%d", route, n) })
-	rows = append(rows, []InlineButton{button(d.Texts.Get("day.refresh", d.locale), fmt.Sprintf("%s:%d", route, page)), d.backButton(d.locale, duelHome(group.ChatID, 0))})
+	rows = append(rows, []InlineButton{button(d.Texts.Get("day.refresh", d.locale), fmt.Sprintf("%s:%d", route, page)), d.backButton(d.locale, duelHome(group.ChatID, d.history))})
 	text := strings.Join(lines, "\n")
 	if page == 0 && duel.Score().Played > 0 {
 		ctx = d.card(ctx, duel, text)
