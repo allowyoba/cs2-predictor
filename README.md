@@ -23,6 +23,7 @@ run unattended for months.
   Detailed rankings show five entries per page. Switching between points and odds keeps the selected period and game. In a private chat, your position appears separately if it falls outside the current page.
   From a group tournament ranking, **My matches** and the participant picker open in private chat. The bot checks membership again. Match history shows five completed matches per page, up to 200 per participant and tournament.
   Tournaments shows group subscriptions. From a tournament leaderboard, Back returns to the tournament card and then to the original list page.
+  In private group management, the CS2 Major card previews changes to final stage standings. Disabling them resets their layout. Layout changes affect future posts and leave points intact.
   Results shows the latest five settled matches from that group. Profile opens a private conversation.
 
 - **Message-editing UI.** Tapping through a menu rewrites the same message instead of spamming new ones; a Back

@@ -176,10 +176,10 @@ var callbackRoutes = []callbackRoute{
 	}, handle: routeTournamentList},
 	{match: prefixed("tour:v:"), handle: routeEventsView},
 	{match: prefixed("tour:m:"), handle: routeEventsView},
-	{match: prefixed("major:set:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeMajorFinalSetting},
-	{match: prefixed("major:full:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeMajorFinalFormat},
-	{match: prefixed("major:diag:"), guard: guardPermission(chat.PermissionViewStats), handle: routeMajorFinalDiagnostics},
-	{match: prefixed("major:board:"), handle: routeMajorFinalBoard},
+	{match: prefixed("mf:p:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeMajorChange},
+	{match: prefixed("mf:a:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeMajorChange},
+	{match: prefixed("mf:d:"), guard: guardPermission(chat.PermissionViewStats), handle: routeMajorFinalDiagnostics},
+	{match: prefixed("rank:j"), guard: guardGroupMember, handle: routeMajorFinalBoard},
 	{match: prefixed(pollSchedulePrefix), guard: guardGroupMember, handle: routePollSchedule},
 	{match: exact("schedule:refresh"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, _ replyTarget, settings chat.Settings, _ string) (bool, error) {
 		return h.refreshSchedule(ctx, cb, settings)

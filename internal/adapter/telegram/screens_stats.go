@@ -547,7 +547,7 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 			return err
 		}
 		if on {
-			kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{button(h.Texts.Get("major.final", settings.Locale), majorFinalCallback(period.EventID, 0))})
+			kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{button(h.Texts.Get("major.final", settings.Locale), majorBoardRoute(sampleCallback(leaderboardPageData(period, page, backData, order), minSample), 0))})
 		}
 	}
 	kb.InlineKeyboard = append(kb.InlineKeyboard, exit)

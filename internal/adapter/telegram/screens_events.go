@@ -516,7 +516,7 @@ func (h *UpdateHandler) eventDetailsPage(ctx context.Context, target replyTarget
 	if err != nil {
 		return err
 	}
-	majorRows, err := h.majorEventButtons(ctx, settings, event, controls)
+	majorRows, err := h.majorEventButtons(ctx, settings, event, controls, detail, page)
 	if err != nil {
 		return err
 	}
