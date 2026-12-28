@@ -688,9 +688,15 @@ Only `cmd/` and `internal/` (explicitly named in `COPY`) make it into the image 
   a separate, optional, manual job, needed on the first install and when the token, domain, secret or allowed update types change.
 - A failed deploy can DM the bot's administrators directly — set `DEPLOY_NOTIFY_CHAT_IDS` (comma-separated
   Telegram numeric IDs) as a GitHub environment variable; unset means silent. The same list doubles as the root
-  operator list for `/team_matches` (the Valve VRS team-identity review queue) — those IDs can run
+  operator list for `/team_matches` (the ranking team-identity review queue) — those IDs can run
   `/team_match_admin` to delegate reviewer access, and are the only ones allowed to run `/provider_status` (DM-only
   health screen for every configured data source: PandaScore, VRS, HLTV, GRID, Liquipedia).
+
+A successful ranking refresh also closes pending identity reviews when the feed's name already has
+one unambiguous mapping to a PandaScore team. It records that team as the resolution without changing
+the mapping or anyone's review responses. Conflicting identities, ranking-only catalogue entries,
+other feeds, rejected reviews and already confirmed decisions remain unchanged. An older ranking
+snapshot cannot resolve a review.
 
 All of this — exact GitHub secrets/variables, least-privilege sudo, image signing, backup/restore, the full
 Ansible role breakdown — is documented in depth in [ansible/README.md](ansible/README.md). This section is the

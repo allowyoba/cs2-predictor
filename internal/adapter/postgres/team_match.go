@@ -233,6 +233,22 @@ func (r *EnrichmentRepository) Resolve(ctx context.Context, requestID common.Req
 	return err
 }
 
+// A refreshed ranking can resolve a review created before its identity was known.
+func (r *EnrichmentRepository) confirmMappedRequests(ctx context.Context, teamID common.TeamID, source enrichment.Source) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `
+		UPDATE team_match_request r SET status='confirmed', resolved_team_id=$1, resolved_at=now()
+		WHERE r.status='pending' AND r.source=$2
+		  AND EXISTS (SELECT 1 FROM team t JOIN data_provider p ON p.id=t.provider_id
+		              WHERE t.id=$1 AND p.code='PANDASCORE')
+		  AND EXISTS (SELECT 1 FROM team_external_identity i
+		              WHERE i.team_id=$1 AND i.provider=r.source
+		                AND lower(btrim(i.external_name))=lower(btrim(r.external_name)))
+		  AND NOT EXISTS (SELECT 1 FROM team_external_identity i
+		                  WHERE i.team_id<>$1 AND i.provider=r.source
+		                    AND lower(btrim(i.external_name))=lower(btrim(r.external_name)))`, teamID.Value, string(source))
+	return err
+}
+
 // --- enrichment.TeamMatchHelperRepository ---
 
 func (r *EnrichmentRepository) EligibleHelpers(ctx context.Context, candidates []common.UserID) ([]common.UserID, error) {
