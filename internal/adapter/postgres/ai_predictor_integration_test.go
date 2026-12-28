@@ -259,6 +259,17 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 			return err
 		}
 		input.AttemptedAt = retryAt
+		poll.Status = prediction.PollClosed
+		if _, err := polls.SavePoll(txCtx, poll); err != nil {
+			return err
+		}
+		if err := ai.Save(txCtx, input, answer, retryAt.Add(time.Second)); !errors.Is(err, aipredictor.ErrStale) {
+			return fmt.Errorf("forecast accepted after poll closure: %v", err)
+		}
+		poll.Status = prediction.PollOpen
+		if _, err := polls.SavePoll(txCtx, poll); err != nil {
+			return err
+		}
 		if err := ai.Save(txCtx, input, answer, retryAt.Add(time.Second)); err != nil {
 			return fmt.Errorf("current attempt could not save after team reordering: %w", err)
 		}

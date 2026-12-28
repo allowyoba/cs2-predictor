@@ -32,13 +32,15 @@ const aiCandidateFrom = `FROM esport_match m JOIN match_poll p ON p.match_id=m.i
  JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2`
 
 // The first parameter is the selection or claim time.
-const aiCandidateEligible = `c.active AND m.status='NOT_STARTED' AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL
- AND (m.actual_started_at IS NULL OR m.actual_started_at>$1)
- AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '15 minutes'
+const aiOpenPoll = `c.active AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL
  AND ((p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id)
    OR (p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))
- AND p.closes_at>$1 AND NOT EXISTS (SELECT 1 FROM ai_prediction f WHERE f.match_id=m.id)
  AND ` + aiOptedIn
+
+const aiCandidateEligible = aiOpenPoll + ` AND m.status='NOT_STARTED'
+ AND (m.actual_started_at IS NULL OR m.actual_started_at>$1)
+ AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '15 minutes'
+ AND p.closes_at>$1 AND NOT EXISTS (SELECT 1 FROM ai_prediction f WHERE f.match_id=m.id)`
 
 func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) ([]aipredictor.Candidate, error) {
 	if _, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status='INTERRUPTED',finished_at=$1,error_code='interrupted' WHERE status='REQUESTED' AND attempted_at<$1::timestamptz-interval '2 minutes'`, now); err != nil {
@@ -159,7 +161,9 @@ func (r *AIPredictionRepository) save(ctx context.Context, in aipredictor.Input,
  AND ((t1.team_id=$4 AND t2.team_id=$5) OR (t1.team_id=$5 AND t2.team_id=$4))
  AND m.series_kind=$8 AND m.series_size=$9
  AND m.scheduled_at=$13 AND $12>= $11
- ON CONFLICT(match_id) DO NOTHING`, in.Match.ID.Value, in.Profile, aipredictor.Model, in.Match.FirstTeam.ID.Value, in.Match.SecondTeam.ID.Value, a.First, a.Second, string(in.Match.Format.Kind), in.Match.Format.Size, snapshot, in.ObservedAt, now, in.Match.ScheduledAt, a.Confidence, a.Reason, a.ReasonEN, answer)
+ AND ($18::boolean OR EXISTS(SELECT 1 FROM match_poll p JOIN telegram_chat c ON c.id=p.chat_id
+ WHERE p.match_id=m.id AND p.closes_at>$12 AND `+aiOpenPoll+`))
+ ON CONFLICT(match_id) DO NOTHING`, in.Match.ID.Value, in.Profile, aipredictor.Model, in.Match.FirstTeam.ID.Value, in.Match.SecondTeam.ID.Value, a.First, a.Second, string(in.Match.Format.Kind), in.Match.Format.Size, snapshot, in.ObservedAt, now, in.Match.ScheduledAt, a.Confidence, a.Reason, a.ReasonEN, answer, in.AttemptedAt.IsZero())
 	if err != nil {
 		return err
 	}
