@@ -587,9 +587,9 @@ func button(text, callbackData string) InlineButton {
 	case callbackData == "noop":
 		b.CallbackData = nil
 		b.Disabled = &struct{}{}
-	case strings.HasPrefix(callbackData, "unsubok:"), strings.HasPrefix(callbackData, "moderators:remove:"):
+	case strings.HasPrefix(callbackData, "unsubok:"), strings.HasPrefix(callbackData, "access:remove:"):
 		b.Style = "danger"
-	case strings.HasPrefix(callbackData, "subscribe:"), strings.HasPrefix(callbackData, "ask:send:"), strings.HasPrefix(callbackData, "cfg:survey:send:"), strings.HasPrefix(callbackData, "moderators:permapply:"):
+	case strings.HasPrefix(callbackData, "subscribe:"), strings.HasPrefix(callbackData, "ask:send:"), strings.HasPrefix(callbackData, "cfg:survey:send:"), strings.HasPrefix(callbackData, "access:apply:"):
 		b.Style = "success"
 	case callbackData == "g:matches", strings.HasPrefix(callbackData, "ask:review:"):
 		b.Style = "primary"

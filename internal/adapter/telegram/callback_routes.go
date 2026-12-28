@@ -265,20 +265,20 @@ var callbackRoutes = []callbackRoute{
 	// Appointing/removing a moderator or editing their permissions is
 	// Telegram-admin-only (see chat.Permission's doc comment) — a moderator
 	// must never be able to manage other moderators.
-	{match: exact("moderators:add"), guard: guardTelegramAdmin, handle: simple((*UpdateHandler).assignMenuView)},
-	{match: prefixed("moderators:pick:"), guard: guardTelegramAdmin, handle: routeModeratorsPick},
-	{match: prefixed("moderators:card:"), guard: guardTelegramAdmin, handle: routeModeratorsCard},
-	{match: prefixed("moderators:permstart:"), guard: guardTelegramAdmin, handle: routeModeratorsPermStart},
-	{match: prefixed("moderators:permpreset:"), guard: guardTelegramAdmin, handle: routeModeratorsPermPreset},
-	{match: prefixed("moderators:permtoggle:"), guard: guardTelegramAdmin, handle: routeModeratorsPermToggle},
-	{match: prefixed("moderators:permconfirm:"), guard: guardTelegramAdmin, handle: routeModeratorsPermConfirm},
-	{match: prefixed("moderators:permapply:"), guard: guardTelegramAdmin, handle: routeModeratorsPermApply},
-	{match: prefixed("moderators:invite:revoke:ask:"), guard: guardTelegramAdmin, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.invitationRevokeAskView(ctx, target, settings, strings.TrimPrefix(data, "moderators:invite:revoke:ask:"))
+	{match: exact("access:add"), guard: guardTelegramAdmin, handle: simple((*UpdateHandler).assignMenuView)},
+	{match: prefixed("access:pick:"), guard: guardTelegramAdmin, handle: routeModeratorsPick},
+	{match: prefixed("access:card:"), guard: guardTelegramAdmin, handle: routeModeratorsCard},
+	{match: prefixed("access:start:"), guard: guardTelegramAdmin, handle: routeModeratorsPermStart},
+	{match: prefixed("access:preset:"), guard: guardTelegramAdmin, handle: routeModeratorsPermPreset},
+	{match: prefixed("access:select:"), guard: guardTelegramAdmin, handle: routeModeratorsPermToggle},
+	{match: prefixed("access:review:"), guard: guardTelegramAdmin, handle: routeModeratorsPermConfirm},
+	{match: prefixed("access:apply:"), guard: guardTelegramAdmin, handle: routeModeratorsPermApply},
+	{match: prefixed("access:revoke:ask:"), guard: guardTelegramAdmin, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		return false, h.invitationRevokeAskView(ctx, target, settings, strings.TrimPrefix(data, "access:revoke:ask:"))
 	}},
-	{match: prefixed("moderators:invite:revoke:do:"), guard: guardTelegramAdmin, handle: routeModeratorsInviteRevokeDo},
-	{match: prefixed("moderators:remove:ask:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveAsk},
-	{match: prefixed("moderators:remove:do:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveDo},
+	{match: prefixed("access:revoke:do:"), guard: guardTelegramAdmin, handle: routeModeratorsInviteRevokeDo},
+	{match: prefixed("access:remove:ask:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveAsk},
+	{match: prefixed("access:remove:do:"), guard: guardTelegramAdmin, handle: routeModeratorsRemoveDo},
 
 	{match: prefixed("ask:"), guard: guardTelegramAdmin, handle: (*UpdateHandler).setupSurvey},
 	{match: exact("cfg:survey"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).surveyMenu)},
@@ -510,7 +510,7 @@ func routeDigestPeriod(h *UpdateHandler, ctx context.Context, cb *CallbackQuery,
 }
 
 func routeModeratorsPick(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	page, parseErr := strconv.Atoi(strings.TrimPrefix(data, "moderators:pick:"))
+	page, parseErr := strconv.Atoi(strings.TrimPrefix(data, "access:pick:"))
 	if parseErr != nil || page < 0 {
 		return false, newValidationError("invalid participant page")
 	}
@@ -518,7 +518,7 @@ func routeModeratorsPick(h *UpdateHandler, ctx context.Context, cb *CallbackQuer
 }
 
 func routeModeratorsCard(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "moderators:card:"), 36, 64)
+	id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "access:card:"), 36, 64)
 	if parseErr != nil {
 		return false, newValidationError("invalid moderator id")
 	}
@@ -526,7 +526,7 @@ func routeModeratorsCard(h *UpdateHandler, ctx context.Context, cb *CallbackQuer
 }
 
 func routeModeratorsPermStart(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	purpose, subject, _, parseOk := parsePermWizardData(strings.TrimPrefix(data, "moderators:permstart:"))
+	purpose, subject, _, parseOk := parsePermWizardData(strings.TrimPrefix(data, "access:start:"))
 	if !parseOk {
 		return false, newValidationError("invalid permission wizard payload")
 	}
@@ -534,7 +534,7 @@ func routeModeratorsPermStart(h *UpdateHandler, ctx context.Context, cb *Callbac
 }
 
 func routeModeratorsPermPreset(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	purpose, subject, rest, parseOk := parsePermWizardData(strings.TrimPrefix(data, "moderators:permpreset:"))
+	purpose, subject, rest, parseOk := parsePermWizardData(strings.TrimPrefix(data, "access:preset:"))
 	if !parseOk || len(rest) != 1 {
 		return false, newValidationError("invalid permission wizard payload")
 	}
@@ -547,7 +547,19 @@ func routeModeratorsPermPreset(h *UpdateHandler, ctx context.Context, cb *Callba
 	case "stats":
 		perms = chat.PresetStatsOnly()
 	case "manual":
-		return false, h.permToggleView(ctx, target, settings, purpose, subject, 0)
+		mask := 0
+		if purpose == permPurposeEditModerator {
+			id, err := parseBase36UserID(subject)
+			if err != nil {
+				return false, err
+			}
+			current, err := h.Chats.ModeratorPermissions(ctx, settings.ChatID, id)
+			if err != nil {
+				return false, err
+			}
+			mask = permMask(current)
+		}
+		return false, h.permToggleView(ctx, target, settings, purpose, subject, mask)
 	default:
 		return false, newValidationError("invalid permission preset")
 	}
@@ -555,7 +567,7 @@ func routeModeratorsPermPreset(h *UpdateHandler, ctx context.Context, cb *Callba
 }
 
 func routeModeratorsPermToggle(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	purpose, subject, rest, parseOk := parsePermWizardData(strings.TrimPrefix(data, "moderators:permtoggle:"))
+	purpose, subject, rest, parseOk := parsePermWizardData(strings.TrimPrefix(data, "access:select:"))
 	mask, maskOk := 0, false
 	if len(rest) == 1 {
 		mask, maskOk = parsePermMask(rest[0])
@@ -567,7 +579,7 @@ func routeModeratorsPermToggle(h *UpdateHandler, ctx context.Context, cb *Callba
 }
 
 func routeModeratorsPermConfirm(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	purpose, subject, rest, parseOk := parsePermWizardData(strings.TrimPrefix(data, "moderators:permconfirm:"))
+	purpose, subject, rest, parseOk := parsePermWizardData(strings.TrimPrefix(data, "access:review:"))
 	mask, maskOk := 0, false
 	if len(rest) == 1 {
 		mask, maskOk = parsePermMask(rest[0])
@@ -579,18 +591,26 @@ func routeModeratorsPermConfirm(h *UpdateHandler, ctx context.Context, cb *Callb
 }
 
 func routeModeratorsPermApply(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	purpose, subject, rest, parseOk := parsePermWizardData(strings.TrimPrefix(data, "moderators:permapply:"))
-	mask, maskOk := 0, false
-	if len(rest) == 1 {
-		mask, maskOk = parsePermMask(rest[0])
+	purpose, subject, rest, parseOk := parsePermWizardData(strings.TrimPrefix(data, "access:apply:"))
+	fields := 1
+	if purpose == permPurposeEditModerator {
+		fields = 2
 	}
-	if !parseOk || !maskOk {
+	if !parseOk || len(rest) != fields {
 		return false, newValidationError("invalid permission wizard payload")
+	}
+	mask, ok := parsePermMask(rest[0])
+	if !ok {
+		return false, newValidationError("invalid permissions")
 	}
 	perms := permsFromMask(mask)
 	switch purpose {
 	case permPurposeEditModerator:
-		return h.applyEditPermissions(ctx, cb, target, settings, subject, perms)
+		expected, ok := parsePermMask(rest[1])
+		if !ok {
+			return false, newValidationError("invalid original permissions")
+		}
+		return h.applyEditPermissions(ctx, cb, target, settings, subject, perms, expected)
 	case permPurposeAssignNew:
 		return h.applyAssignNew(ctx, cb, target, settings, subject, perms)
 	default:
@@ -602,7 +622,7 @@ func routeModeratorsInviteRevokeDo(h *UpdateHandler, ctx context.Context, cb *Ca
 	if h.Invitations == nil {
 		return false, newValidationError("invitations are not configured")
 	}
-	token := strings.TrimPrefix(data, "moderators:invite:revoke:do:")
+	token := strings.TrimPrefix(data, "access:revoke:do:")
 	changed, err := h.Invitations.RevokeInvitation(ctx, settings.ChatID, token)
 	if err != nil {
 		return false, err
@@ -618,28 +638,38 @@ func routeModeratorsInviteRevokeDo(h *UpdateHandler, ctx context.Context, cb *Ca
 }
 
 func routeModeratorsRemoveAsk(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "moderators:remove:ask:"), 36, 64)
+	id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "access:remove:ask:"), 36, 64)
 	if parseErr != nil {
 		return false, newValidationError("invalid moderator id")
 	}
 	removed := common.UserID{Value: id}
 	name := h.moderatorName(ctx, settings.ChatID, removed)
+	current, err := h.Chats.ModeratorPermissions(ctx, settings.ChatID, removed)
+	if err != nil {
+		return false, err
+	}
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("moderators.remove_confirm", settings.Locale), cbModeratorRemoveDo(removed))},
-		{h.backButton(settings.Locale, "cfg:moderators")},
+		{button(h.Texts.Get("moderators.remove_confirm", settings.Locale), cbModeratorRemoveDo(removed, permMask(current)))},
+		{h.backButton(settings.Locale, cbModeratorCard(removed))},
 	}}
 	return false, h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("moderators.remove_question", settings.Locale, bold(escapeHTML(name)))), kb)
 }
 
 func routeModeratorsRemoveDo(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "moderators:remove:do:"), 36, 64)
-	if parseErr != nil {
-		return false, newValidationError("invalid moderator id")
+	raw, original, _ := strings.Cut(strings.TrimPrefix(data, "access:remove:do:"), ":")
+	expected, ok := parsePermMask(original)
+	id, err := strconv.ParseInt(raw, 36, 64)
+	if err != nil || id <= 0 || !ok {
+		return false, newValidationError("invalid moderator removal")
 	}
 	removed := common.UserID{Value: id}
 	name := h.moderatorName(ctx, settings.ChatID, removed)
-	if err := h.Chats.RemoveModerator(ctx, settings.ChatID, removed); err != nil {
+	changed, err := h.changeModeratorIfCurrent(ctx, settings.ChatID, removed, expected, func(tx context.Context) error { return h.Chats.RemoveModerator(tx, settings.ChatID, removed) })
+	if err != nil {
 		return false, err
+	}
+	if !changed {
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "moderator_removed", name)
 	if err := h.toast(ctx, cb.ID, h.Texts.Get("moderators.updated", settings.Locale)); err != nil {

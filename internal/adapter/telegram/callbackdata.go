@@ -177,11 +177,11 @@ func cbEventTopic(eventID common.EventID) string  { return "event-topic:" + comp
 func cbStatsEvent(eventID common.EventID) string  { return eventBoardRoute(eventID, 0, "rank:events:0") }
 
 func cbModeratorRemove(userID common.UserID) string {
-	return "moderators:remove:ask:" + strconv.FormatInt(userID.Value, 36)
+	return "access:remove:ask:" + strconv.FormatInt(userID.Value, 36)
 }
 
-func cbModeratorRemoveDo(userID common.UserID) string {
-	return "moderators:remove:do:" + strconv.FormatInt(userID.Value, 36)
+func cbModeratorRemoveDo(userID common.UserID, expected int) string {
+	return "access:remove:do:" + strconv.FormatInt(userID.Value, 36) + ":" + strconv.FormatInt(int64(expected), 16)
 }
 
 func cbManageOpen(chatID common.ChatID) string {
@@ -203,7 +203,7 @@ func cbTeamMatchAdminRemove(userID common.UserID) string {
 }
 
 func cbModeratorCard(userID common.UserID) string {
-	return "moderators:card:" + strconv.FormatInt(userID.Value, 36)
+	return "access:card:" + strconv.FormatInt(userID.Value, 36)
 }
 
 // --- permission wizard payloads ---
@@ -252,23 +252,23 @@ func permWizardSubject(purpose permWizardPurpose, subject common.UserID) string 
 }
 
 func cbPermStart(purpose permWizardPurpose, subject string) string {
-	return "moderators:permstart:" + string(purpose) + ":" + subject
+	return "access:start:" + string(purpose) + ":" + subject
 }
 
 func cbPermPreset(purpose permWizardPurpose, subject, preset string) string {
-	return "moderators:permpreset:" + string(purpose) + ":" + subject + ":" + preset
+	return "access:preset:" + string(purpose) + ":" + subject + ":" + preset
 }
 
 func cbPermToggle(purpose permWizardPurpose, subject string, mask int) string {
-	return "moderators:permtoggle:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
+	return "access:select:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
 }
 
 func cbPermConfirm(purpose permWizardPurpose, subject string, mask int) string {
-	return "moderators:permconfirm:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
+	return "access:review:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
 }
 
 func cbPermApply(purpose permWizardPurpose, subject string, mask int) string {
-	return "moderators:permapply:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
+	return "access:apply:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
 }
 
 // parsePermWizardData splits a "<purpose>:<subject>:<rest...>" payload (the
@@ -283,7 +283,21 @@ func parsePermWizardData(data string) (purpose permWizardPurpose, subject string
 	if p != permPurposeEditModerator && p != permPurposeAssignNew && p != permPurposeInvitation {
 		return "", "", nil, false
 	}
-	return p, parts[1], parts[2:], true
+	subject = parts[1]
+	if p == permPurposeInvitation {
+		return p, subject, parts[2:], subject == ""
+	}
+	raw, page, hasPage := strings.Cut(subject, ".")
+	id, err := strconv.ParseInt(raw, 36, 64)
+	if err != nil || id <= 0 {
+		return "", "", nil, false
+	}
+	if hasPage {
+		if _, err := strconv.ParseUint(page, 36, 20); p != permPurposeAssignNew || err != nil {
+			return "", "", nil, false
+		}
+	}
+	return p, subject, parts[2:], true
 }
 
 func parsePermMask(raw string) (int, bool) {
@@ -295,15 +309,15 @@ func parsePermMask(raw string) (int, bool) {
 }
 
 func cbModeratorPick(page int) string {
-	return "moderators:pick:" + strconv.Itoa(page)
+	return "access:pick:" + strconv.Itoa(page)
 }
 
 func cbInvitationRevokeAsk(token string) string {
-	return "moderators:invite:revoke:ask:" + token
+	return "access:revoke:ask:" + token
 }
 
 func cbInvitationRevokeDo(token string) string {
-	return "moderators:invite:revoke:do:" + token
+	return "access:revoke:do:" + token
 }
 
 func cbInvitationAccept(token string) string {

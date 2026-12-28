@@ -980,18 +980,28 @@ func (h *UpdateHandler) changeModerator(ctx context.Context, msg *Message, setti
 	if targetUser.Username != nil {
 		username = *targetUser.Username
 	}
-	var err error
 	if add {
-		// The reply-command appointment path predates granular permissions
-		// and has no wizard to pick them from — it grants full access, same
-		// as every moderator appointed before this feature existed. The
-		// admin can narrow it afterward from the moderator's card in DM.
-		err = h.Chats.AddModerator(ctx, chat.Moderator{ChatID: settings.ChatID, UserID: target, AppointedBy: actor, Username: username, DisplayName: targetUser.DisplayName(), Permissions: chat.PresetFullAccess()})
-	} else {
-		err = h.Chats.RemoveModerator(ctx, settings.ChatID, target)
+		if err := guardGroupMember(h, ctx, settings.ChatID, target); err != nil {
+			return err
+		}
 	}
+	changed := false
+	err := h.withActiveGroup(ctx, settings.ChatID, func(tx context.Context, s chat.Settings) error {
+		exists, err := h.Chats.IsModerator(tx, s.ChatID, target)
+		if err != nil || exists == add {
+			return err
+		}
+		changed = true
+		if !add {
+			return h.Chats.RemoveModerator(tx, s.ChatID, target)
+		}
+		return h.Chats.AddModerator(tx, chat.Moderator{ChatID: s.ChatID, UserID: target, AppointedBy: actor, Username: username, DisplayName: targetUser.DisplayName(), Permissions: chat.PresetFullAccess()})
+	})
 	if err != nil {
 		return err
+	}
+	if !changed {
+		return h.sendText(ctx, settings.ChatID, h.Texts.Get("moderators.unchanged", settings.Locale), msg.MessageThreadID)
 	}
 	h.logAdminAction(ctx, settings.ChatID, msg.From, ternary(add, "moderator_added", "moderator_removed"), targetUser.DisplayName())
 	text := h.Texts.Get("moderators.updated", settings.Locale)

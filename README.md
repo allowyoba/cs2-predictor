@@ -521,7 +521,7 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | Group | `/timezone Europe/Moscow` | Sets the chat's timezone (managers only) — or `Chat settings → Delivery and time → Timezone` for 8 common zones one tap away |
 | Group | `/schedule` · `/schedule off` | Managers start or stop one shared list of up to six open polls in this topic. Members can refresh it. The bot edits only the original post and respects card preferences. Personal statistics and administration open in private after a fresh access check. |
 | Group | `/topic here` | Binds the current Topic as the chat's default (managers only) |
-| Group panel in DM | `Chat settings → Access and activity → Moderators` | Telegram admins choose permissions and confirm removal in the panel. Reply commands `/moderator add` and `/moderator remove` grant full bot permissions or remove them immediately |
+| Group panel in DM | `Chat settings → Access → Moderators` | Telegram admins choose permissions and confirm removal in the panel. Reply with `/moderator add` to grant a new moderator full bot permissions. Repeating the command keeps any existing permissions. Use `/moderator remove` to revoke access immediately |
 | DM | `/start`, `/menu` | Opens your personal dashboard or the administration hub, depending on your role |
 | DM | `/league` | This group’s monthly league, qualification, division changes and archive. |
 | DM | `/teams` · `/teams <name>` | Personal favorites, a team’s group leaderboard and reminder filters. |

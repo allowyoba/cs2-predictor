@@ -995,7 +995,7 @@ func TestModeratorRemove_RequiresConfirmationBeforeRemoving(t *testing.T) {
 		t.Fatalf("expected a confirm button, got %v", labels)
 	}
 
-	doData := cbModeratorRemoveDo(modID)
+	doData := cbModeratorRemoveDo(modID, 0)
 	cb2 := &CallbackQuery{ID: "do", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 1, Chat: Chat{ID: -1, Type: "group"}}, Data: &doData}
 	if err := handler.handleCallback(context.Background(), managementTap(cb2)); err != nil {
 		t.Fatal(err)

@@ -52,7 +52,7 @@ func TestManagementButtonsRejectedInGroup(t *testing.T) {
 	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
 	id := common.ChatID{Value: -1}
 	chats.settings[-1] = chat.Settings{ChatID: id, Locale: common.LocaleRU, Active: true}
-	for _, data := range []string{"cfg:locale:EN", "cfg:root", "ask:pick:0", "moderators:add", "admin:events"} {
+	for _, data := range []string{"cfg:locale:EN", "cfg:root", "ask:pick:0", "access:add", "admin:events"} {
 		*calls = nil
 		if err := h.handleCallback(t.Context(), &CallbackQuery{ID: "test", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}); err != nil {
 			t.Fatal(err)

@@ -136,7 +136,7 @@ func TestModeratorsAdd_DeniedForPlainModerator(t *testing.T) {
 	// is flagged as a full-access moderator but isn't a Telegram admin.
 	_ = chats.AddModerator(context.Background(), chat.Moderator{ChatID: chatID, UserID: common.UserID{Value: 1}, AppointedBy: common.UserID{Value: 999}, Permissions: chat.PresetFullAccess()})
 
-	data := "moderators:add"
+	data := "access:add"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Mod"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestModeratorPermissions_AdminEditsExistingModeratorViaPresets(t *testing.T
 		t.Fatal(err)
 	}
 
-	applyData := cbPermApply(permPurposeEditModerator, subject, permMask(chat.PresetContent()))
+	applyData := cbPermApply(permPurposeEditModerator, subject, permMask(chat.PresetContent())) + ":4"
 	cb2 := &CallbackQuery{ID: "cb2", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &applyData}
 	if err := handler.handleCallback(context.Background(), managementTap(cb2)); err != nil {
 		t.Fatal(err)
@@ -325,7 +325,7 @@ func buttonCallbackDatas(buttons []map[string]any) []string {
 }
 
 // TestModeratorsCardCallback_RendersPermissionsAndEditButton is the
-// route-table wiring test for "moderators:card:<id>": tapping a moderator
+// route-table wiring test for "access:card:<id>": tapping a moderator
 // in the list must reach moderatorCardView with their current
 // permissions, not just work when reached indirectly as a post-save
 // redirect (the only way earlier tests exercised it).
@@ -354,7 +354,7 @@ func TestModeratorsCardCallback_RendersPermissionsAndEditButton(t *testing.T) {
 }
 
 // TestModeratorsPick_ListsParticipantsNotAlreadyModerators is the
-// route-table wiring test for "moderators:pick:<page>": the actual
+// route-table wiring test for "access:pick:<page>": the actual
 // participant-list screen, previously only reached (bypassed) by earlier
 // tests that jumped straight to the wizard's apply step.
 func TestModeratorsPick_ListsParticipantsNotAlreadyModerators(t *testing.T) {
@@ -450,7 +450,7 @@ func TestPermWizard_ManualToggleFlow(t *testing.T) {
 	}
 
 	// apply: saves it.
-	tap(cbPermApply(permPurposeEditModerator, subject, newMask))
+	tap(cbPermApply(permPurposeEditModerator, subject, newMask) + ":0")
 	perms, err := chats.ModeratorPermissions(context.Background(), chatID, target)
 	if err != nil {
 		t.Fatal(err)
@@ -580,5 +580,94 @@ func TestInvitation_CreateAndAccept(t *testing.T) {
 	isMod2, _ := chats.IsModerator(context.Background(), chatID, common.UserID{Value: 999})
 	if isMod2 {
 		t.Fatal("expected the second acceptor to NOT be appointed — the invitation was already used")
+	}
+}
+
+func TestModeratorStaleActionsPreserveOtherAdminChanges(t *testing.T) {
+	h, log, s, calls := setupHistoryTest(t)
+	user := common.UserID{Value: 77}
+	h.Predictions = prediction.NewService(&inMemoryPredictions{participants: []common.UserID{user}}, nil, h.Clock)
+	tap := func(data string) []string {
+		t.Helper()
+		*calls = nil
+		if _, err := h.routeCallback(t.Context(), dmCallback(data), s, data); err != nil {
+			t.Fatal(err)
+		}
+		buttons, _ := findKeyboardButtons(*calls)
+		return buttons
+	}
+	subject := permWizardSubject(permPurposeAssignNew, user)
+	assign := cbPermApply(permPurposeAssignNew, subject, permMask(chat.PresetFullAccess()))
+	tap(assign)
+	if len(log.recorded) != 1 {
+		t.Fatal("missing appointment")
+	}
+	find := func(buttons []string, prefix string) string {
+		t.Helper()
+		for _, data := range buttons {
+			if strings.HasPrefix(data, prefix) {
+				return data
+			}
+		}
+		t.Fatal("missing confirmation")
+		return ""
+	}
+	edit := find(tap(cbPermPreset(permPurposeEditModerator, subject, "content")), "access:apply:")
+	remove := find(tap(cbModeratorRemove(user)), "access:remove:do:")
+	if err := h.Chats.SetModeratorPermissions(t.Context(), s.ChatID, user, chat.PresetStatsOnly()); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []string{assign, edit, remove} {
+		tap(data)
+		perms, err := h.Chats.ModeratorPermissions(t.Context(), s.ChatID, user)
+		if err != nil || permMask(perms) != permMask(chat.PresetStatsOnly()) || len(log.recorded) != 1 {
+			t.Fatal("stale action overwrote permissions or produced a duplicate audit event")
+		}
+	}
+}
+
+func TestModeratorAssignmentReturnsToOriginalPage(t *testing.T) {
+	h, _, s, calls := setupHistoryTest(t)
+	var ids []common.UserID
+	for i := range 9 {
+		ids = append(ids, common.UserID{Value: int64(100 + i)})
+	}
+	h.Predictions = prediction.NewService(&inMemoryPredictions{participants: ids}, nil, h.Clock)
+	data := cbModeratorPick(1)
+	if _, err := h.routeCallback(t.Context(), dmCallback(data), s, data); err != nil {
+		t.Fatal(err)
+	}
+	buttons, _ := findKeyboardButtons(*calls)
+	for _, choice := range buttons {
+		if !strings.HasPrefix(choice, "access:start:") {
+			continue
+		}
+		*calls = nil
+		if _, err := h.routeCallback(t.Context(), dmCallback(choice), s, choice); err != nil {
+			t.Fatal(err)
+		}
+		rows, _ := findKeyboardButtons(*calls)
+		if !containsPrefix(rows, data) {
+			t.Fatal("lost participant page")
+		}
+		return
+	}
+	t.Fatal("no participant on page two")
+}
+
+func TestModeratorReplyDoesNotRestoreFullAccess(t *testing.T) {
+	h, log, s, _ := setupHistoryTest(t)
+	user := common.UserID{Value: 2}
+	h.Authorization = chat.NewAuthorizationService(h.Chats, fakeMembership{role: chat.RoleAdministrator})
+	if err := h.Chats.AddModerator(t.Context(), chat.Moderator{ChatID: s.ChatID, UserID: user, Permissions: chat.PresetStatsOnly()}); err != nil {
+		t.Fatal(err)
+	}
+	msg := &Message{From: &User{ID: 1}, ReplyToMessage: &Message{From: &User{ID: user.Value}}}
+	if err := h.changeModerator(t.Context(), msg, s, true); err != nil {
+		t.Fatal(err)
+	}
+	perms, err := h.Chats.ModeratorPermissions(t.Context(), s.ChatID, user)
+	if err != nil || permMask(perms) != permMask(chat.PresetStatsOnly()) || len(log.recorded) > 0 {
+		t.Fatal("command elevated an existing moderator")
 	}
 }

@@ -48,7 +48,7 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 		h.recordNavigation(nil, "group", data, chat.ErrAccessDenied)
 		return h.alert(ctx, cb.ID, h.Texts.Get("menu.not_yours", settings.Locale))
 	}
-	if strings.HasPrefix(data, "cfg:") || strings.HasPrefix(data, "ask:") || strings.HasPrefix(data, "admin:") || strings.HasPrefix(data, "moderators:") {
+	if strings.HasPrefix(data, "cfg:") || strings.HasPrefix(data, "ask:") || strings.HasPrefix(data, "admin:") || strings.HasPrefix(data, "access:") {
 		return h.alert(ctx, cb.ID, h.Texts.Get("dashboard.private_admin", settings.Locale))
 	}
 	return h.groupCallback(withCallbackScope(ctx, scope), cb, *settings, data)
@@ -78,7 +78,7 @@ func (h *UpdateHandler) groupCallback(ctx context.Context, cb *CallbackQuery, se
 }
 
 func privateManagementAction(data string) bool {
-	return strings.HasPrefix(data, "mf:") || strings.HasPrefix(data, "fl:") || strings.HasPrefix(data, "bulk:") || strings.HasPrefix(data, "tour:cleanup")
+	return strings.HasPrefix(data, "access:") || strings.HasPrefix(data, "mf:") || strings.HasPrefix(data, "fl:") || strings.HasPrefix(data, "bulk:") || strings.HasPrefix(data, "tour:cleanup")
 }
 
 // routeCallback dispatches button data and reports whether the handler already answered

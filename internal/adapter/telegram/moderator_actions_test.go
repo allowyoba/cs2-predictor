@@ -385,7 +385,7 @@ func TestPrivateManagerMenuOnlyShowsGrantedActions(t *testing.T) {
 			check("cfg:section:surveys", map[string]bool{"ask:pick:": false, "cfg:survey": true})
 		}
 		check("cfg:section:access", map[string]bool{"cfg:history": grant == chat.PermissionViewStats, "cfg:moderators": true})
-		check("cfg:moderators", map[string]bool{"moderators:add": false, "moderators:card:": false})
+		check("cfg:moderators", map[string]bool{"access:add": false, "access:card:": false})
 		check("admin:events", map[string]bool{"tour:add": events, "tour:list": true})
 		check(cbEventView(event), map[string]bool{"unsubscribe:": events, "event-topic:": events, "rank:p:": true})
 	}
