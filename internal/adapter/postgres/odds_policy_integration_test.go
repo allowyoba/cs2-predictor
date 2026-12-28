@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"context"
 	pg "cs2predictor/internal/adapter/postgres"
+	"cs2predictor/internal/adapter/shadow"
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
@@ -498,4 +499,37 @@ func TestInstantPublication(t *testing.T) {
 	if gateway.sent != 1 || p.OddsMode != prediction.OddsInstant || p.Odds == nil || !p.Odds.IsInternal() || !p.Odds.Matches(format) || !p.Odds.ObservedAt.Equal(first) {
 		t.Fatalf("sent %d mode %s quote %+v", gateway.sent, p.OddsMode, p.Odds)
 	}
+	target := shadow.Target{ID: m.ID, A: m.FirstTeam.ID, B: m.SecondTeam.ID, Start: start, Kind: string(format.Kind), Size: format.Size}
+	published := first.Add(time.Second)
+	line := oddsmodel.WinnerLine{EventID: "fixture", Provider: "ODDSLINK", Bookmaker: "test", Market: "h2h", UpdatedAt: first, ReceivedAt: first, First: 2, Second: 2}
+	target.Lines = []oddsmodel.WinnerLine{line}
+	if err := odds.RecordShadowCatalog(ctx, "ODDSLINK", target, first, "matched"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET status='CLOSED',published_at=$2 WHERE id=$1", p.ID.Value, published); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET status='FINISHED',first_score=2,second_score=0,actual_started_at=scheduled_at WHERE id=$1", m.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.NewSettlementRepository(pool).MarkSettled(ctx, p.ID, scoring.SettlementResult{Hash: "2:0"}, start.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	report, err := odds.ShadowQuality(ctx, first, start.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := "CS2/" + oddsmodel.Version + "/"
+	pub, late := report[prefix+"publication"], report[prefix+"T-15"]
+	if pub == nil || pub.Paired != 1 || late == nil || late.Paired != 0 || late.Eligible != 1 {
+		t.Fatalf("invalid paired windows %+v %+v", pub, late)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET scheduled_at=scheduled_at+interval '10 minutes' WHERE id=$1", m.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	report, err = odds.ShadowQuality(ctx, first, start.Add(time.Hour))
+	if err != nil || len(report) != 0 {
+		t.Fatal("old schedule retained", err)
+	}
+
 }

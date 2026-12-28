@@ -109,3 +109,33 @@ expressed as a percentage. For example, a single correct pick at 1.64 yields
 +0.64 and +64% ROI. A wrong pick yields −1.00 and −100% ROI. Missing prices,
 cancellations and pending recounts contribute neither balance nor stakes.
 The Mini App omits this field when there are no qualifying stakes.
+
+## Shadow comparison
+
+Run `go run ./cmd/compare-shadow 2026-12-01 2027-01-01` with a read-only
+PostgreSQL connection configured through standard PG environment variables
+or DATABASE_URL. The date range is UTC, with an exclusive upper bound.
+The output contains aggregate losses grouped by game, model and cutoff.
+
+Both windows use the internal score distribution frozen at the first qualifying
+INSTANT publication. The publication window admits only lines available by
+that time. T-15 updates the market input at 15 minutes before the scheduled
+start, excluding late polls, rescheduled fixtures and early starts that would
+leak results. Matching requires the same teams in the same order, confirmed
+format and schedule. Each match contributes once per window across chats.
+
+For each bookmaker, normalize reciprocal decimal prices and keep its latest
+complete full-match quote, at most 30 minutes old. Conflicting quotes at the
+same timestamp exclude the book. Average across distinct books. A BO2 market
+requires a draw price. Winner probabilities only adjust the model's outcome
+weights. They preserve the conditional distribution of scores within each
+outcome. The resulting 25% and 50% blends are estimates.
+
+Eligible counts valid baselines. Paired counts the common subset with an
+eligible market. LogLoss uses exact scores and Brier uses match outcomes.
+All three losses are null when Paired is zero. No model is promoted automatically.
+
+For new OddsPapi previews and late notices, the maximum age is 30 minutes
+from receipt. This is not a guarantee of the time of the last bookmaker
+price change. Fixture discovery retains its separate two-hour cache.
+Previously published internal prices remain frozen.

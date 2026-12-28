@@ -65,6 +65,9 @@ func (r *OddsRepository) quoteForMatch(ctx context.Context, m competition.Match,
 	if err != nil {
 		return nil, err
 	}
+	if r.preview && !freshMarket(&q, time.Now()) {
+		return nil, nil
+	}
 	if !q.Matches(m.Format) || (locked && (q.ObservedAt.Before(m.ScheduledAt.Add(-time.Hour)) || !q.ObservedAt.Before(*m.ScheduledAt))) {
 		return nil, nil
 	}

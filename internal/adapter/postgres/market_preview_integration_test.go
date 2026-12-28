@@ -105,7 +105,24 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 	toggle(common.ChatMarketLate, false)
 	count(0)
 	toggle(common.ChatMarketLate, true)
+	for _, offset := range []time.Duration{-31 * time.Minute, time.Minute} {
+		quote.ObservedAt = now.Add(offset)
+		if err := previews.RecordOddsSearch(ctx, m, 2, quote, now); err != nil {
+			t.Fatal(err)
+		}
+		if q, err := previews.QuoteForMatch(ctx, m); err != nil || q != nil {
+			t.Fatal("invalid observation accepted")
+		}
+		count(0)
+	}
+	quote.ObservedAt = now
+	if err := previews.RecordOddsSearch(ctx, m, 2, quote, now); err != nil {
+		t.Fatal(err)
+	}
 	count(1)
+	if q, err := previews.PendingMarketNotice(ctx, poll.ID, now.Add(31*time.Minute)); err != nil || q != nil {
+		t.Fatal("expired notice")
+	}
 	count(1)
 	if q, err := previews.PendingMarketNotice(ctx, poll.ID, now); err != nil || q == nil {
 		t.Fatalf("late quote unavailable: %v", err)

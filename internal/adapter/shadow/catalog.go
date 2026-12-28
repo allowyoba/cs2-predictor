@@ -2,6 +2,7 @@ package shadow
 
 import (
 	"context"
+	"cs2predictor/internal/domain/oddsmodel"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 )
 
 type Fixture struct {
+	Lines                        []oddsmodel.WinnerLine `json:"lines,omitempty"`
 	Home, Away, Tournament, Game string
 	Start                        time.Time
 	BestOf                       int
@@ -41,10 +43,7 @@ func (c Catalog) load(ctx context.Context, game string, account quota.Allowance)
 			return nil, ErrInvalid
 		}
 		now := time.Now().UTC()
-		params := url.Values{"markets": {"h2h"}, "periods": {"full"}, "commenceTimeFrom": {now.Add(time.Minute).Format(time.RFC3339)}, "commenceTimeTo": {now.AddDate(0, 0, 7).Format(time.RFC3339)}}
-		if game == "dota2" {
-			params.Set("markets", "h2h_3_way")
-		}
+		params := url.Values{"markets": {"h2h,h2h_3_way"}, "oddsFormat": {"decimal"}, "periods": {"full"}, "commenceTimeFrom": {now.Add(time.Minute).Format(time.RFC3339)}, "commenceTimeTo": {now.AddDate(0, 0, 7).Format(time.RFC3339)}}
 		endpoint = "https://oddslink.app/v1/sports/" + game + "/odds?" + params.Encode()
 		parse = linkEvents
 	default:
@@ -107,6 +106,8 @@ func moviEvents(b []byte, now time.Time) ([]Fixture, error) {
 
 func linkEvents(b []byte, now time.Time) ([]Fixture, error) {
 	var events []struct {
+		ID         string
+		Bookmakers []linkBook
 		Home       string    `json:"home_team"`
 		Away       string    `json:"away_team"`
 		Start      time.Time `json:"commence_time"`
@@ -122,7 +123,9 @@ func linkEvents(b []byte, now time.Time) ([]Fixture, error) {
 	var out []Fixture
 	for _, e := range events {
 		if !e.Live && e.Status == "scheduled" && e.Start.After(now) && e.Home != "" && e.Away != "" {
-			out = append(out, Fixture{Home: e.Home, Away: e.Away, Tournament: e.Tournament.Title, Game: e.Game, Start: e.Start, BestOf: e.BestOf})
+			row := Fixture{Home: e.Home, Away: e.Away, Tournament: e.Tournament.Title, Game: e.Game, Start: e.Start, BestOf: e.BestOf}
+			row.Lines = row.winnerLines(e.ID, e.Bookmakers, now)
+			out = append(out, row)
 		}
 	}
 	return out, nil

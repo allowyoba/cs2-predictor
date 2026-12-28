@@ -40,12 +40,16 @@ func (r *OddsRepository) marketWork(ctx context.Context, now time.Time) ([]predi
  SELECT c.id,c.w,false FROM candidates c LEFT JOIN market_odds_search s ON s.match_id=c.id
  WHERE s.match_id IS NULL OR s.bookmaker<>$2 OR s.first_team_id<>c.team_a OR s.second_team_id<>c.team_b
  OR s.series_kind<>c.series_kind OR s.series_size<>c.series_size OR s.scheduled_at<>c.scheduled_at
- OR (s.search_window<c.w AND (s.quote IS NULL OR c.w=4))
- ORDER BY c.scheduled_at,c.id LIMIT 64`, now, r.Bookmaker)
+ OR (s.search_window<c.w AND (s.quote IS NULL OR c.w=4 OR (s.quote->>'observedAt')::timestamptz < $1::timestamptz - $3 * interval '1 second' ))
+ ORDER BY c.scheduled_at,c.id LIMIT 64`, now, r.Bookmaker, prediction.MarketMaxAge.Seconds())
 	if err != nil {
 		return nil, err
 	}
 	return scanOddsWork(rows)
+}
+
+func freshMarket(q *prediction.OddsSnapshot, now time.Time) bool {
+	return q != nil && !q.IsInternal() && !q.ObservedAt.After(now) && now.Sub(q.ObservedAt) <= prediction.MarketMaxAge
 }
 
 func marketQuoteValid(q *prediction.OddsSnapshot, poll prediction.Poll, bookmaker string) bool {
@@ -100,6 +104,9 @@ func (r *OddsRepository) PendingMarketNotice(ctx context.Context, id common.Poll
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
+	if err == nil && (!freshMarket(q, now) || q.Bookmaker != r.Bookmaker) {
+		return nil, nil
+	}
 	return q, err
 }
 
@@ -116,8 +123,9 @@ func (r *OddsRepository) QueueMarketPreviews(ctx context.Context, now time.Time)
  WHERE p.poll_id=i.poll_id AND p.first_team_id=i.team_a AND p.second_team_id=i.team_b AND p.scheduled_at=i.scheduled_at AND p.quote IS NULL AND p.allow_late AND i.allow_late AND i.telegram_message_id IS NOT NULL
  AND s.first_team_id=i.team_a AND s.second_team_id=i.team_b AND s.series_kind=i.series_kind AND s.series_size=i.series_size
  AND i.scheduled_at=s.scheduled_at AND s.checked_at>$1::timestamptz-interval '24 hours' AND s.quote IS NOT NULL
+ AND (s.quote->>'observedAt')::timestamptz BETWEEN $1::timestamptz - $3 * interval '1 second' AND $1
  AND (s.quote->>'observedAt')::timestamptz<i.scheduled_at AND s.quote->>'bookmaker'=$2
- RETURNING p.poll_id,i.chat_id`, now, r.Bookmaker)
+ RETURNING p.poll_id,i.chat_id`, now, r.Bookmaker, prediction.MarketMaxAge.Seconds())
 		if err != nil {
 			return err
 		}

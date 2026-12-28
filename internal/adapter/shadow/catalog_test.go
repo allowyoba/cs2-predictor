@@ -105,3 +105,21 @@ func TestCatalogMatchesRequireConfirmedFormat(t *testing.T) {
 		t.Fatal("old fixture reused")
 	}
 }
+
+func TestLinkFullMatchPricesOnly(t *testing.T) {
+	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	rows, err := linkEvents([]byte(`[{"id":"f","home_team":"B","away_team":"A","sport_key":"dota2","status":"scheduled","commence_time":"2026-01-01T12:00:00Z","bookmakers":[{"key":"book","markets":[
+ {"key":"h2h_3_way","last_update":"2026-01-01T09:59:00Z","outcomes":[{"name":"B","price":3},{"name":"Draw","price":4},{"name":"A","price":2}]},
+ {"key":"h2h_3_way","period":"map1","last_update":"2026-01-01T09:59:00Z","outcomes":[{"name":"B","price":3},{"name":"Draw","price":4},{"name":"A","price":2}]},
+ {"key":"h2h_3_way","outcomes":[{"name":"B","price":3},{"name":"Draw","price":4},{"name":"A","price":2}]},
+ {"key":"h2h","last_update":"2026-01-01T09:59:00Z","outcomes":[{"name":"B","price":3},{"name":"A","price":2}]}
+ ]}]}]`), now)
+	if err != nil || len(rows) != 1 {
+		t.Fatal(err)
+	}
+	target := Target{Game: "dota2", Start: now.Add(2 * time.Hour), Kind: "FIXED_MAPS", Size: 2, Home: "A", Away: "B"}
+	lines := target.winnerLines(rows)
+	if len(lines) != 1 || lines[0].First != 2 || lines[0].Second != 3 || lines[0].Draw != 4 || target.classify(rows) != "candidate" {
+		t.Fatal("invalid 3-way mapping")
+	}
+}

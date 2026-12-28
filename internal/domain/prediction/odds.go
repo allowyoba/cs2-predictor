@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+const MarketMaxAge = 30 * time.Minute
+
 const OddsStake = 1000
 
 const InternalOddsSourcePrefix = "internal:"
