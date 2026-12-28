@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"cs2predictor/internal/domain/aipredictor"
 	"cs2predictor/internal/domain/competition"
@@ -102,5 +104,63 @@ func TestFreeRemaining(t *testing.T) {
 		if n != tc.n || (err != nil) != tc.fail {
 			t.Fatalf("remaining %d err %v", n, err)
 		}
+	}
+}
+
+type retryBudget struct{ until time.Time }
+
+func (b *retryBudget) ProviderBackoff(_ context.Context, _ string, now time.Time) (bool, error) {
+	return b.until.After(now), nil
+}
+func (b *retryBudget) DeferProvider(ctx context.Context, _ string, until time.Time) error {
+	b.until = until
+	return ctx.Err()
+}
+
+func TestSharedFailureWindow(t *testing.T) {
+	for _, tc := range []struct {
+		code    int
+		header  string
+		minWait time.Duration
+	}{
+		{401, "", 5 * time.Minute}, {402, "", 5 * time.Minute}, {403, "", 5 * time.Minute}, {429, "180", 3 * time.Minute}, {503, "180", 3 * time.Minute}, {500, "", time.Minute}, {408, "", time.Minute},
+	} {
+		t.Run(http.StatusText(tc.code), func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Retry-After", tc.header)
+				w.WriteHeader(tc.code)
+			}))
+			defer server.Close()
+			b := &retryBudget{}
+			before := time.Now()
+			for range 2 {
+				c := Client{BaseURL: server.URL, HTTP: server.Client(), Key: "fixture", Budget: b}
+				if _, err := c.FreeRemaining(t.Context()); err == nil {
+					t.Fatal("failed account check accepted")
+				}
+			}
+			if calls.Load() != 1 || b.until.Before(before.Add(tc.minWait)) {
+				t.Fatal("backoff missing or shortened")
+			}
+		})
+	}
+}
+
+func TestNoRedirectOrCredentialReplay(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path == "/key" {
+			http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+			return
+		}
+		t.Error("followed redirect")
+	}))
+	defer server.Close()
+	c := Client{BaseURL: server.URL, HTTP: server.Client(), Key: "fixture"}
+	if _, err := c.FreeRemaining(t.Context()); err == nil || calls.Load() != 1 {
+		t.Fatal("unexpected account redirect")
 	}
 }

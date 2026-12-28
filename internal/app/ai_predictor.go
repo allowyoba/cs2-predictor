@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"golang.org/x/sync/errgroup"
 	"log/slog"
 	"time"
@@ -25,7 +26,7 @@ type AIPredictor struct {
 func (s *AIPredictor) Dispatch(ctx context.Context) {
 	_, err := s.Lock.Execute(ctx, "cs2predictor:ai-predictor", s.dispatch)
 	if err != nil {
-		s.Log.Warn("AI prediction job failed", "error", err)
+		s.Log.Warn("AI prediction job failed", "error_type", fmt.Sprintf("%T", err))
 	}
 }
 func (s *AIPredictor) dispatch(ctx context.Context) error {
@@ -63,7 +64,7 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	for _, candidate := range candidates {
 		tasks.Go(func() error {
 			if err := s.predict(ctx, candidate.MatchID, candidate.Modes...); err != nil {
-				s.Log.Warn("AI forecast unavailable", "matchId", candidate.MatchID.Value, "error", err)
+				s.Log.Warn("AI forecast unavailable", "error_type", fmt.Sprintf("%T", err))
 			}
 			return nil
 		})
@@ -167,7 +168,7 @@ func (s *AIPredictor) finish(ctx context.Context, id common.MatchID, startedAt t
 		err = store.FinishAttempt(writeCtx, id, status, code, finishedAt)
 	}
 	if err != nil {
-		s.Log.Warn("AI attempt state unavailable", "matchId", id.Value, "error", err)
+		s.Log.Warn("AI attempt state unavailable", "error_type", fmt.Sprintf("%T", err))
 	}
 }
 

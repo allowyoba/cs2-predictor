@@ -78,10 +78,11 @@ func (r *OddsRepository) ReserveRequest(ctx context.Context, provider string, at
 		}
 		day := at.UTC().Format("2006-01-02")
 		var monthCount, dayCount int
-		if err := ex.QueryRow(ctx, `SELECT COALESCE(sum(attempts),0),COALESCE(sum(attempts) FILTER(WHERE day=$2::date),0) FROM provider_request_budget WHERE provider=$1 AND day>=date_trunc('month',$2::date)::date AND day<(date_trunc('month',$2::date)+interval '1 month')::date`, provider, day).Scan(&monthCount, &dayCount); err != nil {
+		var blocked bool
+		if err := ex.QueryRow(ctx, `SELECT COALESCE(sum(attempts),0),COALESCE(sum(attempts) FILTER(WHERE day=$2::date),0), EXISTS(SELECT 1 FROM provider_retry_state WHERE provider=$1 AND retry_after>$3) FROM provider_request_budget WHERE provider=$1 AND day>=date_trunc('month',$2::date)::date AND day<(date_trunc('month',$2::date)+interval '1 month')::date`, provider, day, at).Scan(&monthCount, &dayCount, &blocked); err != nil {
 			return err
 		}
-		if monthCount >= monthly || dayCount >= daily {
+		if blocked || monthCount >= monthly || dayCount >= daily {
 			return nil
 		}
 		_, err := ex.Exec(ctx, `INSERT INTO provider_request_budget VALUES($1,$2::date,1) ON CONFLICT(provider,day) DO UPDATE SET attempts=provider_request_budget.attempts+1`, provider, day)
