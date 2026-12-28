@@ -33,7 +33,10 @@ const aiCandidateFrom = `FROM esport_match m JOIN match_poll p ON p.match_id=m.i
  JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2`
 
 // The first parameter is the selection or claim time.
-const aiOpenPoll = `c.active AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL
+const aiPollReady = `p.status='OPEN' AND p.telegram_message_id>0 AND NOT p.telegram_message_missing
+ AND (NOT p.bot_managed_deadline OR p.closes_at=m.scheduled_at)`
+
+const aiOpenPoll = `c.active AND ` + aiPollReady + `
  AND ((p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id)
    OR (p.first_team_id=t2.team_id AND p.second_team_id=t1.team_id))
  AND ` + aiOptedIn
@@ -207,7 +210,7 @@ func (r *AIPredictionRepository) enroll(ctx context.Context, now time.Time, matc
  JOIN telegram_chat c ON c.id=p.chat_id
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
  JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2
- WHERE ($2::uuid IS NULL OR m.id=$2) AND c.active AND p.status='OPEN' AND p.telegram_message_id IS NOT NULL AND m.status='NOT_STARTED'
+ WHERE ($2::uuid IS NULL OR m.id=$2) AND c.active AND `+aiPollReady+` AND m.status='NOT_STARTED'
  AND p.closes_at>$1 AND m.scheduled_at>$1 AND (m.actual_started_at IS NULL OR m.actual_started_at>$1)
  AND f.predicted_at<p.closes_at AND p.first_team_id IS NOT NULL AND p.second_team_id IS NOT NULL
  AND `+aiTeamOrder+`<>0
