@@ -183,3 +183,44 @@ func TestFreeTextPricing(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedTransportFailureWindow(t *testing.T) {
+	for _, mode := range []string{"disconnect", "truncated", "invalid"} {
+		t.Run(mode, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				switch mode {
+				case "disconnect":
+					panic(http.ErrAbortHandler)
+				case "truncated":
+					_, _ = w.Write([]byte(`{"data":`))
+				case "invalid":
+					_, _ = w.Write([]byte("invalid"))
+				}
+			}))
+			defer server.Close()
+			b := &retryBudget{}
+			before := time.Now()
+			for range 2 {
+				c := Client{BaseURL: server.URL, HTTP: server.Client(), Budget: b}
+				if _, err := c.FreeRemaining(t.Context()); err == nil {
+					t.Fatal("broken response accepted")
+				}
+			}
+			if calls.Load() != 1 || b.until.Before(before.Add(time.Minute)) {
+				t.Fatal("missing shared delay")
+			}
+		})
+	}
+}
+
+func TestMatchCancellationDoesNotPauseProvider(t *testing.T) {
+	b := &retryBudget{}
+	c := Client{Budget: b}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if !errors.Is(c.transportFailure(ctx), context.Canceled) || !b.until.IsZero() {
+		t.Fatal("local cancellation affected shared budget")
+	}
+}
