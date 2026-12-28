@@ -40,6 +40,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var checks []awardCheck
+	var weekSamples, weekP95, monthSamples, monthP95 float64
 	var urgent, published, late float64
 	var discoverySamples, discoveryP95, regularRequests, deadlineRequests float64
 	var regularToday, deadlineToday, regularYesterday, deadlineYesterday float64
@@ -88,19 +89,24 @@ func (s *StateSampler) Sample(ctx context.Context) {
  SELECT provider, attempts, (now() AT TIME ZONE 'UTC')::date-day AS age
  FROM provider_request_budget
  WHERE provider IN ('PANDASCORE_REGULAR','PANDASCORE_DEADLINE') AND day>=(now() AT TIME ZONE 'UTC')::date-1
- ), delivered AS (
- SELECT p.id, EXTRACT(EPOCH FROM min(d.created_at)-m.result_observed_at) AS seconds
+ ), receipts AS (
+ SELECT p.id,o.occurred_at,d.created_at
  FROM outbox_event o
  JOIN telegram_delivery_receipt d ON d.delivery_key=o.id::text
  JOIN match_poll p ON p.id::text=o.aggregate_id
- JOIN match_settlement s ON s.poll_id=p.id AND s.revision=1
- JOIN esport_match m ON m.id=p.match_id
  WHERE o.event_type='telegram.match-result' AND o.aggregate_type='MATCH_POLL' AND o.discarded_at IS NULL
-   AND o.occurred_at>=now()-interval '24 hours' AND d.created_at<=now()
-   AND p.status='CLOSED' AND p.chat_id::text=o.payload->>'chatId'
-   AND p.telegram_message_id::text=o.payload->>'replyToMessageId' AND m.result_observed_at<=s.settled_at
-   AND m.result_observed_at IS NOT NULL AND m.result_observed_at<=o.occurred_at
-   AND d.created_at>=o.occurred_at AND p.telegram_message_id IS NOT NULL
+   AND o.occurred_at>=now()-interval '30 days'
+   AND p.chat_id::text=o.payload->>'chatId' AND p.telegram_message_id::text=o.payload->>'replyToMessageId'
+ UNION ALL
+ SELECT result_poll_id,result_queued_at,created_at FROM telegram_delivery_receipt
+ WHERE result_poll_id IS NOT NULL AND result_queued_at>=now()-interval '30 days'
+ ), delivered AS (
+ SELECT p.id,min(d.occurred_at) queued,EXTRACT(EPOCH FROM min(d.created_at)-m.result_observed_at) AS seconds
+ FROM receipts d JOIN match_poll p ON p.id=d.id
+ JOIN match_settlement s ON s.poll_id=p.id AND s.revision=1 AND NOT s.needs_vote_recount
+ JOIN esport_match m ON m.id=p.match_id
+ WHERE p.status='CLOSED' AND m.result_observed_at<=s.settled_at AND m.result_observed_at<=d.occurred_at
+   AND d.created_at BETWEEN d.occurred_at AND now() AND p.telegram_message_id IS NOT NULL
  GROUP BY p.id,m.result_observed_at
  )
  SELECT count(*) FILTER (WHERE ready), count(*) FILTER (WHERE NOT ready),
@@ -135,6 +141,10 @@ func (s *StateSampler) Sample(ctx context.Context) {
  COALESCE((SELECT attempts FROM daily_requests WHERE provider='PANDASCORE_DEADLINE' AND age=0),0),
  COALESCE((SELECT attempts FROM daily_requests WHERE provider='PANDASCORE_REGULAR' AND age=1),0),
  COALESCE((SELECT attempts FROM daily_requests WHERE provider='PANDASCORE_DEADLINE' AND age=1),0),
+ (SELECT count(*) FROM delivered WHERE queued>=now()-interval '24 hours'),
+ (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM delivered WHERE queued>=now()-interval '24 hours'),
+ (SELECT count(*) FROM delivered WHERE queued>=now()-interval '7 days'),
+ (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM delivered WHERE queued>=now()-interval '7 days'),
  (SELECT count(*) FROM delivered),
  (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM delivered),
  (SELECT count(*) FROM settings_survey_poll WHERE completed_at IS NULL
@@ -155,7 +165,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		&published, &late, &health.Votes, &health.MissingVotes, &health.MismatchedVotes, &checks, &health.StuckVotes,
 		&discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests,
 		&regularToday, &deadlineToday, &regularYesterday, &deadlineYesterday,
-		&delivered, &deliveryP95, &surveyOverdue, &summaryOverdue, &electionOverdue)
+		&delivered, &deliveryP95, &weekSamples, &weekP95, &monthSamples, &monthP95, &surveyOverdue, &summaryOverdue, &electionOverdue)
 	if err != nil {
 		s.health.Store(nil)
 		s.up.Set(0)
@@ -185,6 +195,8 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		"pandascore_regular_peak_1h": regularRequests, "pandascore_deadline_peak_1h": deadlineRequests,
 		"pandascore_regular_reserved_today": regularToday, "pandascore_deadline_reserved_today": deadlineToday,
 		"pandascore_regular_reserved_yesterday": regularYesterday, "pandascore_deadline_reserved_yesterday": deadlineYesterday,
+		"result_delivery_samples_7d": weekSamples, "result_delivery_p95_seconds_7d": weekP95,
+		"result_delivery_samples_30d": monthSamples, "result_delivery_p95_seconds_30d": monthP95,
 		"result_delivery_samples_24h": delivered, "result_delivery_p95_seconds_24h": deliveryP95,
 		"settlement_missing_job": lost, "settlement_manual_review": review,
 		"poll_overdue_close": overdueClose, "finished_event_missing_result": missingScore,

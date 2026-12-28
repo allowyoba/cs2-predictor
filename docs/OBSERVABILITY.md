@@ -129,6 +129,16 @@ Only non-discarded result events matching the original chat and poll message qua
 The score must be observed by settlement time and the receipt must fall between
 event creation and the sample time.
 
+Use `result_delivery_samples_24h`, `result_delivery_samples_7d` and
+`result_delivery_samples_30d` with the corresponding
+`result_delivery_p95_seconds_<window>` gauges. The window uses the initial
+queue time. Each closed poll counts once, excluding revisions and pending
+recounts. A zero sample count means no measurement. Before deleting published
+events by age or row cap, retention links matching receipts to the poll and
+queue time in the same transaction. The link adds no message text or chat
+or participant identifiers. Receipt expiry stays unchanged. Previously
+deleted queue entries cannot be reconstructed from unlinked receipts.
+
 ## Result delivery
 
 The private root operator view and the database gauges use the same one-minute sample.

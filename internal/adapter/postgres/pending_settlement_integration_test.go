@@ -21,6 +21,12 @@ import (
 )
 
 func TestRecoverMissingSettlementsPreservesClaimAndPublishesOnce(t *testing.T) {
+	t.Run("age", func(t *testing.T) { checkRecoveryLatency(t, false) })
+	t.Run("row cap", func(t *testing.T) { checkRecoveryLatency(t, true) })
+}
+
+func checkRecoveryLatency(t *testing.T, bySize bool) {
+	t.Helper()
 	pool, ctx, m := normalizationFixture(t)
 	catalog := pg.NewCompetitionRepository(pool)
 	polls := pg.NewPredictionRepository(pool)
@@ -112,7 +118,7 @@ func TestRecoverMissingSettlementsPreservesClaimAndPublishesOnce(t *testing.T) {
 		t.Fatalf("awards=%d results=%d pending=%d err=%v", awards, results, pending, err)
 	}
 	sampler := pg.NewStateSampler(reg, pool)
-	checkLatency := func(wantSamples, wantSeconds float64) {
+	checkWindows := func(wantSeconds float64, counts [3]float64) {
 		t.Helper()
 		sampler.Sample(ctx)
 		families, err := reg.Gather()
@@ -128,10 +134,15 @@ func TestRecoverMissingSettlementsPreservesClaimAndPublishesOnce(t *testing.T) {
 				values[metric.Label[0].GetValue()] = metric.GetGauge().GetValue()
 			}
 		}
-		if len(values) == 0 || values["result_delivery_samples_24h"] != wantSamples || values["result_delivery_p95_seconds_24h"] != wantSeconds {
-			t.Fatal("unexpected delivery sample")
+		for i, window := range []string{"24h", "7d", "30d"} {
+			n, ok := values["result_delivery_samples_"+window]
+			p95, has := values["result_delivery_p95_seconds_"+window]
+			if !ok || !has || n != counts[i] || p95 != counts[i]*wantSeconds {
+				t.Fatalf("%s delivery samples=%v p95=%v", window, n, p95)
+			}
 		}
 	}
+	checkLatency := func(n, seconds float64) { t.Helper(); checkWindows(seconds, [3]float64{n, n, n}) }
 	checkLatency(0, 0)
 	exec(`UPDATE esport_match SET result_observed_at=now()-interval '3 minutes';
        INSERT INTO telegram_delivery_receipt(delivery_key,response,created_at)
@@ -152,6 +163,51 @@ func TestRecoverMissingSettlementsPreservesClaimAndPublishesOnce(t *testing.T) {
 	exec(`UPDATE outbox_event SET payload=jsonb_set(payload,'{chatId}',to_jsonb(p.chat_id)) FROM match_poll p
 		WHERE event_type='telegram.match-result' AND aggregate_id=p.id::text;
 		UPDATE telegram_delivery_receipt SET created_at=m.result_observed_at+interval '2 minutes' FROM esport_match m`)
+	checkLatency(1, 120)
+	exec(`UPDATE outbox_event SET published_at=now() WHERE event_type='telegram.match-result';
+ WITH copies AS (
+ INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,published_at,discarded_at)
+ SELECT gen_random_uuid(),aggregate_type,aggregate_id,event_type,
+ CASE WHEN bad THEN jsonb_set(payload,'{chatId}','0') ELSE payload END,occurred_at,
+ CASE WHEN bad THEN now() END,CASE WHEN NOT bad THEN now() END
+ FROM outbox_event CROSS JOIN (VALUES(true),(false)) t(bad) WHERE event_type='telegram.match-result'
+ RETURNING id,occurred_at)
+ INSERT INTO telegram_delivery_receipt(delivery_key,response,created_at)
+ SELECT id::text,'{}',occurred_at FROM copies`)
+	retention := pg.NewRetentionRepository(pool)
+	if bySize {
+		exec(`INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,published_at)
+ VALUES(gen_random_uuid(),'TEST','latest','test','{}',now(),now()+interval '1 minute')`)
+		if n, err := retention.DeletePublishedOutboxExceeding(ctx, 1); err != nil || n != 3 {
+			t.Fatalf("cap: %d %v", n, err)
+		}
+	} else if n, err := retention.DeletePublishedOutboxBefore(ctx, time.Now().Add(time.Hour)); err != nil || n != 3 {
+		t.Fatalf("retention: %d %v", n, err)
+	}
+	var kept int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM telegram_delivery_receipt WHERE result_poll_id IS NOT NULL").Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("linked receipts: %d %v", kept, err)
+	}
+	checkLatency(1, 120)
+	exec("UPDATE match_settlement SET needs_vote_recount=true")
+	checkLatency(0, 0)
+	exec("UPDATE match_settlement SET needs_vote_recount=false")
+	shift := func(interval string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, "UPDATE telegram_delivery_receipt SET created_at=created_at-$1::interval,result_queued_at=result_queued_at-$1::interval", interval); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "UPDATE esport_match SET result_observed_at=result_observed_at-$1::interval", interval); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shift("2 days")
+	checkWindows(120, [3]float64{0, 1, 1})
+	shift("6 days")
+	checkWindows(120, [3]float64{0, 0, 1})
+	shift("23 days")
+	checkLatency(0, 0)
+	shift("-31 days")
 	checkLatency(1, 120)
 	exec("UPDATE match_settlement SET revision=2")
 	checkLatency(0, 0)
