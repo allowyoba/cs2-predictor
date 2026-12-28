@@ -563,6 +563,11 @@ func TestInstantPublication(t *testing.T) {
 	if gateway.sent != 1 || p.OddsMode != prediction.OddsInstant || p.Odds == nil || !p.Odds.IsInternal() || !p.Odds.Matches(format) || !p.Odds.ObservedAt.Equal(first) {
 		t.Fatalf("sent %d mode %s quote %+v", gateway.sent, p.OddsMode, p.Odds)
 	}
+	var frozen bool
+	if err := pool.QueryRow(ctx, `SELECT s.recorded_at<=p.published_at FROM match_poll p
+ JOIN poll_internal_odds_snapshot s ON s.poll_id=p.id WHERE p.id=$1`, p.ID.Value).Scan(&frozen); err != nil || !frozen {
+		t.Fatal("model was not frozen by publication", err)
+	}
 	target := shadow.Target{ID: m.ID, A: m.FirstTeam.ID, B: m.SecondTeam.ID, Start: start, Kind: string(format.Kind), Size: format.Size}
 	published := first.Add(time.Second)
 	line := oddsmodel.WinnerLine{EventID: "fixture", Provider: "ODDSLINK", Bookmaker: "test", Market: "h2h", UpdatedAt: first, ReceivedAt: first, First: 2, Second: 2}
@@ -615,6 +620,37 @@ func TestInstantPublication(t *testing.T) {
 	if pub == nil || pub.Paired != 1 || late == nil || late.Paired != 0 || late.Eligible != 1 {
 		t.Fatalf("invalid paired windows %+v %+v", pub, late)
 	}
+	checkExcluded := func(reason string) {
+		t.Helper()
+		report, err := odds.ShadowQuality(ctx, first, start.Add(time.Hour))
+		if err != nil || len(report) != 0 {
+			t.Errorf("%s retained in shadow comparison: %v", reason, err)
+		}
+	}
+	setRecorded := func(at any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, "UPDATE poll_internal_odds_snapshot SET recorded_at=$2 WHERE poll_id=$1", p.ID.Value, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRecorded(published.Add(time.Microsecond))
+	checkExcluded("late model")
+	setRecorded(nil)
+	checkExcluded("undated model")
+	setRecorded(published)
+	if report, err := odds.ShadowQuality(ctx, first, start.Add(time.Hour)); err != nil || len(report) != 2 {
+		t.Fatal("model recorded at publication rejected", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET scheduled_at=scheduled_at+interval '10 minutes' WHERE id=$1", m.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	checkExcluded("old schedule")
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET scheduled_at=$2 WHERE id=$1", m.ID.Value, start); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := odds.ShadowQuality(ctx, first, start.Add(time.Hour)); err != nil || len(report) != 2 {
+		t.Fatal("restored schedule rejected", err)
+	}
 	if _, err := pool.Exec(ctx, "DELETE FROM poll_option WHERE poll_id=$1 AND option_index=0", p.ID.Value); err != nil {
 		t.Fatal(err)
 	}
@@ -625,12 +661,6 @@ func TestInstantPublication(t *testing.T) {
 	if months, err := odds.AvailableOddsMonths(ctx, id, false); err != nil || len(months) != 0 {
 		t.Fatal("incomplete month", err)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE esport_match SET scheduled_at=scheduled_at+interval '10 minutes' WHERE id=$1", m.ID.Value); err != nil {
-		t.Fatal(err)
-	}
-	report, err = odds.ShadowQuality(ctx, first, start.Add(time.Hour))
-	if err != nil || len(report) != 0 {
-		t.Fatal("old schedule retained", err)
-	}
+	checkExcluded("incomplete line")
 
 }

@@ -131,6 +131,8 @@ func (r *OddsRepository) OddsLeaderboardPeriod(ctx context.Context, chat common.
 const completeSeriesOptions = `(SELECT count(*) FROM poll_option WHERE poll_id=p.id)=CASE m.series_kind
  WHEN 'BEST_OF' THEN 2*(m.series_size/2+1) WHEN 'FIXED_MAPS' THEN m.series_size+1 WHEN 'FIRST_TO' THEN 2*m.series_size END`
 
+const completePricedOptions = completeSeriesOptions + ` AND NOT EXISTS(SELECT 1 FROM poll_option po WHERE po.poll_id=p.id AND NOT EXISTS(SELECT 1 FROM poll_option_odds pr WHERE pr.poll_id=p.id AND pr.option_index=po.option_index))`
+
 const pricedVotes = `WITH votes AS (
  SELECT v.poll_id,v.user_id,v.option_index,v.voted_at,false separate FROM prediction_vote v LEFT JOIN poll_odds_policy op ON op.poll_id=v.poll_id WHERE op.mode IS NULL OR op.mode IN ('WAIT','LATE') OR (op.mode='INSTANT' AND op.state='READY')
  UNION ALL
@@ -162,7 +164,6 @@ const pricedVotes = `WITH votes AS (
  OR (os.bookmaker LIKE 'internal:%' AND os.fixture_id=m.id::text AND os.trained_before<=os.observed_at AND os.observed_at<=p.published_at
  AND p.telegram_message_id>0 AND p.telegram_poll_id<>'' AND p.status='CLOSED'
  AND p.published_at<LEAST(p.closes_at,m.actual_started_at) AND v.voted_at<LEAST(p.closes_at,m.actual_started_at)
- AND ` + completeSeriesOptions + `
- AND NOT EXISTS(SELECT 1 FROM poll_option po WHERE po.poll_id=p.id AND NOT EXISTS(SELECT 1 FROM poll_option_odds pr WHERE pr.poll_id=p.id AND pr.option_index=po.option_index))))
+ AND ` + completePricedOptions + `))
  AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.first_team_id)
  AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.second_team_id)`
