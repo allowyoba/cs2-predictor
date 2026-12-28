@@ -71,3 +71,22 @@ func (t Target) winnerLines(rows []Fixture) []oddsmodel.WinnerLine {
 	}
 	return lines
 }
+
+// One sample can cover both normal publication at T-30 and evaluation at T-15.
+func (t Target) linkDue(now time.Time) bool {
+	lead := t.Start.Sub(now)
+	if lead <= 15*time.Minute {
+		return false
+	}
+	if lead > 38*time.Minute {
+		return t.Observed.IsZero() && lead > 55*time.Minute
+	}
+	if t.Observed.Before(t.Start.Add(-45 * time.Minute)) {
+		return true
+	}
+	if lead > 22*time.Minute || !t.Observed.Before(t.Start.Add(-22*time.Minute)) {
+		return false
+	}
+	_, n := oddsmodel.WinnerConsensus(t.Lines, t.Start.Add(-15*time.Minute), t.Kind == "FIXED_MAPS" && t.Size == 2)
+	return n == 0
+}

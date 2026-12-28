@@ -35,7 +35,7 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 	}
 	work := func(n, expectedTargets int) {
 		t.Helper()
-		targets, err := previews.ShadowTargets(ctx, now)
+		targets, err := previews.ShadowTargets(ctx, now, "PROPLINE")
 		if err != nil || len(targets) != expectedTargets || expectedTargets == 1 && (targets[0].ID != m.ID || targets[0].Game != "cs2") {
 			t.Fatalf("shadow targets %d want %d: %v", len(targets), expectedTargets, err)
 		}
@@ -62,6 +62,19 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 		t.Fatal(err)
 	}
 	work(1, 1)
+	targets, err := previews.ShadowTargets(ctx, now, "ODDSLINK")
+	if err != nil || len(targets) != 1 || !targets[0].Observed.IsZero() {
+		t.Fatal("provider isolation", err)
+	}
+	targets[0].Lines = []oddsmodel.WinnerLine{{EventID: "first"}}
+	if err := previews.RecordShadowCatalog(ctx, "ODDSLINK", targets[0], now, "candidate"); err != nil {
+		t.Fatal(err)
+	}
+	restarted := pg.NewMarketPreviews(pool, "book")
+	targets, err = restarted.ShadowTargets(ctx, now.Add(time.Minute), "ODDSLINK")
+	if err != nil || len(targets) != 1 || !targets[0].Observed.Equal(now) || len(targets[0].Lines) != 1 || targets[0].Lines[0].EventID != "first" {
+		t.Fatal("lost sampling state", err)
+	}
 	toggle(common.ChatMarketOdds, false)
 	work(0, 0)
 	toggle(common.ChatMarketOdds, true)

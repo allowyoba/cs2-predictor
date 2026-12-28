@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"cs2predictor/internal/domain/oddsmodel"
 	"cs2predictor/internal/platform/quota"
 )
 
@@ -17,7 +18,7 @@ type usageStore struct {
 	targets []Target
 }
 
-func (s *usageStore) ShadowTargets(context.Context, time.Time) ([]Target, error) {
+func (s *usageStore) ShadowTargets(context.Context, time.Time, string) ([]Target, error) {
 	return s.targets, nil
 }
 func (s *usageStore) ShadowAccount(context.Context, string) (quota.Allowance, error) { return s.a, nil }
@@ -71,5 +72,63 @@ func TestLinkRefresh(t *testing.T) {
 				t.Fatal("repeated account check")
 			}
 		})
+	}
+}
+
+func TestLinkSchedulingOverDay(t *testing.T) {
+	start := time.Now().UTC().Add(24 * time.Hour)
+	for phase := 0; phase < 5; phase++ {
+		for _, fresh := range []bool{false, true} {
+			target := Target{Game: "cs2", Kind: "BEST_OF", Size: 3, Start: start}
+			calls := 0
+			for lead := 1440 - phase; lead > 0; lead -= 5 {
+				now := start.Add(-time.Duration(lead) * time.Minute)
+				if !target.linkDue(now) {
+					continue
+				}
+				calls++
+				target.Observed = now
+				if fresh {
+					target.Lines = []oddsmodel.WinnerLine{{Provider: "ODDSLINK", Bookmaker: "test", Market: "h2h", EventID: "fixture", UpdatedAt: now, ReceivedAt: now, First: 2, Second: 2}}
+				}
+				if target.linkDue(now.Add(time.Second)) {
+					t.Fatal("duplicate after restart")
+				}
+			}
+			want := 3
+			if fresh {
+				want = 2
+				for _, lead := range []int{30, 15} {
+					if _, n := oddsmodel.WinnerConsensus(target.Lines, start.Add(-time.Duration(lead)*time.Minute), false); n != 1 {
+						t.Fatalf("missed T-%d", lead)
+					}
+				}
+			}
+			if calls != want {
+				t.Fatalf("phase %d fresh %t calls %d", phase, fresh, calls)
+			}
+		}
+	}
+}
+
+func TestNotDueSkipsUsage(t *testing.T) {
+	now := time.Now().UTC()
+	store := &usageStore{targets: []Target{{Game: "cs2", Start: now.Add(14 * time.Minute)}, {Game: "dota2", Start: now.Add(2 * time.Hour), Observed: now.Add(-time.Hour)}}}
+	o := Observer{Store: store, Catalog: Catalog{Source: "ODDSLINK", Key: "sample"}}
+	if err := o.sampleAt(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSamplingOrderAndBatch(t *testing.T) {
+	now := time.Now().UTC()
+	targets := []Target{
+		{Game: "cs2", Start: now.Add(4 * time.Hour)},
+		{Game: "dota2", Start: now.Add(37 * time.Minute)},
+		{Game: "dota2", Start: now.Add(90 * time.Minute), Observed: now.Add(-time.Hour), Lines: []oddsmodel.WinnerLine{{First: 2}}},
+	}
+	groups, games := samplingGroups(targets, now, "ODDSLINK")
+	if len(games) != 2 || games[0] != "dota2" || len(groups["dota2"]) != 2 || len(groups["dota2"][1].Lines) != 0 {
+		t.Fatal("expected a single Dota batch first with no stale lines")
 	}
 }
