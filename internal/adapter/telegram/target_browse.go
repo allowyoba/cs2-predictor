@@ -42,14 +42,14 @@ type targetBrowseKind struct {
 
 var (
 	browseTeams = targetBrowseKind{
-		kind: subscription.TargetTeam, prefix: "targets:browse:", subscribePrefix: "targets:sub:",
+		kind: subscription.TargetTeam, prefix: "fl:browse:", subscribePrefix: "fl:v:T:",
 		titleKey: "targets.browse_teams", emptyKey: "targets.browse_empty",
-		searchData: "targets:search", searchLabelKey: "targets.search_by_name",
+		searchData: "fl:search", searchLabelKey: "targets.search_by_name",
 	}
 	browsePlayers = targetBrowseKind{
-		kind: subscription.TargetPlayer, prefix: "targets:pbrowse:", subscribePrefix: "targets:psub:",
+		kind: subscription.TargetPlayer, prefix: "fl:pbrowse:", subscribePrefix: "fl:v:P:",
 		titleKey: "targets.browse_players", emptyKey: "targets.browse_players_empty",
-		searchData: "targets:psearch", searchLabelKey: "targets.search_by_nickname",
+		searchData: "fl:psearch", searchLabelKey: "targets.search_by_nickname",
 	}
 )
 
@@ -92,7 +92,7 @@ func (h *UpdateHandler) browseTargets(ctx context.Context, target replyTarget, s
 		if entry.followed {
 			label = "✅ " + label
 		}
-		rows = append(rows, []InlineButton{button(label, kind.subscribePrefix+entry.id)})
+		rows = append(rows, []InlineButton{button(label, followPage(kind.subscribePrefix+entry.id, page))})
 	}
 	if nav := paginationRow(page, totalPages, fmt.Sprintf("%d / %d", page+1, totalPages), func(p int) string {
 		return kind.prefix + strconv.Itoa(p)

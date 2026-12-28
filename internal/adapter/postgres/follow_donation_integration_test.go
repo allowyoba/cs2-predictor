@@ -228,9 +228,38 @@ func TestFollowModePersistsAcrossRepeatedAndResumedSubscriptions(t *testing.T) {
 			if err != nil || initial.Mode != subscription.OfferAndMatches {
 				t.Fatalf("new follow: %+v, %v", initial, err)
 			}
-			toggled, err := targets.ToggleTargetMode(ctx, chatID, kind, id)
+			toggled, err := targets.SetTargetMode(ctx, chatID, kind, id, subscription.MatchesOnly)
 			if err != nil || toggled == nil || toggled.Mode != subscription.MatchesOnly {
 				t.Fatalf("switch to matches-only: %+v, %v", toggled, err)
+			}
+			if again, err := targets.SetTargetMode(ctx, chatID, kind, id, subscription.MatchesOnly); err != nil || again != nil {
+				t.Fatal("duplicate setting changed a follow")
+			}
+			for _, mode := range []subscription.FollowMode{subscription.OfferAndMatches, subscription.MatchesOnly} {
+				type result struct {
+					changed bool
+					err     error
+				}
+				results := make(chan result, 6)
+				for range 6 {
+					go func() {
+						row, err := targets.SetTargetMode(ctx, chatID, kind, id, mode)
+						results <- result{changed: row != nil, err: err}
+					}()
+				}
+				changes := 0
+				for range 6 {
+					r := <-results
+					if r.err != nil {
+						t.Error(r.err)
+					}
+					if r.changed {
+						changes++
+					}
+				}
+				if changes != 1 {
+					t.Fatalf("expected one successful update for %s, got %d", mode, changes)
+				}
 			}
 			sub.SubscribedAt = now.Add(time.Hour)
 			repeated, err := targets.SubscribeTarget(ctx, sub)
@@ -240,7 +269,7 @@ func TestFollowModePersistsAcrossRepeatedAndResumedSubscriptions(t *testing.T) {
 			if err := targets.UnsubscribeTarget(ctx, chatID, kind, id); err != nil {
 				t.Fatal(err)
 			}
-			if stale, err := targets.ToggleTargetMode(ctx, chatID, kind, id); err != nil || stale != nil {
+			if stale, err := targets.SetTargetMode(ctx, chatID, kind, id, subscription.OfferAndMatches); err != nil || stale != nil {
 				t.Fatalf("stale button modified the inactive follow: %+v, %v", stale, err)
 			}
 			if followers, err := targets.SubscribersOf(ctx, kind, id); err != nil || len(followers) != 0 {

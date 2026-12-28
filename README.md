@@ -120,12 +120,12 @@ infrastructure)</summary>
 
 ## Follows, chat housekeeping and support
 
-- Follow a team or player from the managed chat's team/player menu. Search uses the stored catalogue;
+- In private chat, open **Games and tournaments** in group management and select a team or player. Confirm the follow on its card. Mode changes apply to new matches. Unfollowing stops tracking immediately and keeps past predictions. Search uses the stored catalogue;
   it cannot discover a player or team the providers have never supplied. Player matches follow their current team.
 - Each follow has two modes: **matches only**, or **matches + tournament offers**. Both send ordinary prediction
   polls without needing a tournament subscription. Offers also require the chat's team/player notification switch.
   Overlapping tournament/team/player subscriptions reuse one poll per match and chat.
-- Open a followed target to see its **calendar-year** standings. The match association preserves the player's
+- Open the standings from a follow card to see the **calendar-year** standings. The match association preserves the player's
   team at that match; a later transfer does not rewrite history. “Follow expert” requires at least 10 settled
   predictions for the year and is separate from the six general annual awards.
 - Chat settings choose **5 / 10 / 15 / all** participants for post-match standings; the default is 5.

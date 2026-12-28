@@ -35,8 +35,9 @@ func TestModeratorActionPermissions(t *testing.T) {
 			"tour:cleanup:go", "major:set:" + compactUUID(event.Value) + ":1", "major:full:" + compactUUID(event.Value) + ":1",
 		}},
 		{chat.PermissionManageMatches, []string{
-			"targets:sub:" + compactUUID(event.Value), "targets:unsub:" + compactUUID(event.Value),
-			"targets:psub:" + compactUUID(event.Value), "targets:punsub:" + compactUUID(event.Value), "tmode:T:" + compactUUID(event.Value),
+			"fl:v:T:" + compactUUID(event.Value), "fl:i:T:" + compactUUID(event.Value),
+			"fl:v:P:" + compactUUID(event.Value), "fl:i:P:" + compactUUID(event.Value), "fl:m:T:" + compactUUID(event.Value),
+			"fl:+:T:" + compactUUID(event.Value), "fl:-:T:" + compactUUID(event.Value), "fl:o:T:" + compactUUID(event.Value),
 		}},
 	} {
 		for _, permission := range chat.AllPermissions() {
@@ -436,7 +437,8 @@ func TestModeratorMatchPermissionAndTopicBinding(t *testing.T) {
 	}
 	h.Targets = &fakeTargets{}
 	team := common.NewTeamID()
-	if _, err := h.routeCallback(ctx, approvalCallback(1), chats.settings[group.Value], cbTargetSubscribe(team)); err != nil {
+	h.Catalog = &dataCatalog{teams: []competition.Team{{ID: team, Name: "Alpha"}}, events: map[common.EventID]competition.Event{event: {ID: event}}}
+	if _, err := h.routeCallback(ctx, approvalCallback(1), chats.settings[group.Value], "fl:+:T:"+compactUUID(team.Value)); err != nil {
 		t.Fatal(err)
 	}
 	if list := h.Targets.(*fakeTargets).subs; len(list) != 1 || list[0].ChatID != group || !list[0].Active {

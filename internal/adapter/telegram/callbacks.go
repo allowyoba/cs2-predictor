@@ -78,7 +78,7 @@ func (h *UpdateHandler) groupCallback(ctx context.Context, cb *CallbackQuery, se
 }
 
 func privateManagementAction(data string) bool {
-	return strings.HasPrefix(data, "bulk:") || strings.HasPrefix(data, "tour:cleanup")
+	return strings.HasPrefix(data, "fl:") || strings.HasPrefix(data, "bulk:") || strings.HasPrefix(data, "tour:cleanup")
 }
 
 // routeCallback dispatches button data and reports whether the handler already answered

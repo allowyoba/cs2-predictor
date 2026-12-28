@@ -299,7 +299,7 @@ func (h *UpdateHandler) favoriteGroupControls(ctx context.Context, v favoritesVi
 	}
 	route, label := cbTargetSubscribe(team), "favorites.group_add"
 	if subscribed {
-		route, label = "targets:mine", "favorites.group_manage"
+		route, label = (followSelection{kind: subscription.TargetTeam, id: team.Value}).route("i"), "favorites.group_manage"
 	}
 	return []InlineButton{button(h.Texts.Get(label, v.locale, truncate(v.group.Title, 22)), chatScope(id).prefix()+route)}
 }

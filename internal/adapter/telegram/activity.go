@@ -87,7 +87,7 @@ func markMenuFailure(ctx context.Context, err error) {
 
 var navigationAreas = map[string]string{
 	"bulk": "settings", "cfg": "settings", "admin": "manage", "ask": "survey",
-	"tour": "events", "fav": "team", "prefs": "notify", "ops": "hub",
+	"fl": "manage", "tour": "events", "fav": "team", "prefs": "notify", "ops": "hub",
 }
 
 func navigationSection(data string) string {

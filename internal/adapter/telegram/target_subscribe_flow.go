@@ -4,8 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
@@ -25,9 +23,9 @@ func (h *UpdateHandler) targetsMenu(ctx context.Context, target replyTarget, set
 		back = "cfg:section:tournaments"
 	}
 	rows := [][]InlineButton{
-		{button(h.Texts.Get("targets.follow_team", settings.Locale), "targets:browse:0")},
-		{button(h.Texts.Get("targets.follow_player", settings.Locale), "targets:pbrowse:0")},
-		{button(h.Texts.Get("targets.mine", settings.Locale), "targets:mine")},
+		{button(h.Texts.Get("targets.follow_team", settings.Locale), "fl:browse:0")},
+		{button(h.Texts.Get("targets.follow_player", settings.Locale), "fl:pbrowse:0")},
+		{button(h.Texts.Get("targets.mine", settings.Locale), "fl:mine")},
 		{h.backButton(settings.Locale, back)},
 	}
 	text := bold(escapeHTML(h.Texts.Get("targets.title", settings.Locale))) + "\n\n" + h.Texts.Get("targets.explainer", settings.Locale)
@@ -105,7 +103,7 @@ func (h *UpdateHandler) searchTargets(ctx context.Context, msg *Message, setting
 		}
 		rows = append(rows, []InlineButton{button(label, cbTargetSubscribe(t.ID))})
 	}
-	rows = append(rows, []InlineButton{button(h.Texts.Get("targets.search_by_name", settings.Locale), "targets:search")}, []InlineButton{h.backButton(settings.Locale, "targets:browse:0")})
+	rows = append(rows, []InlineButton{button(h.Texts.Get("targets.search_by_name", settings.Locale), "fl:search")}, []InlineButton{h.backButton(settings.Locale, "fl:browse:0")})
 
 	header := bold(escapeHTML(query))
 	body := header + "\n\n" + h.Texts.Get("targets.search_pick_prompt", settings.Locale)
@@ -118,129 +116,5 @@ func (h *UpdateHandler) searchTargets(ctx context.Context, msg *Message, setting
 }
 
 func cbTargetSubscribe(teamID common.TeamID) string {
-	return "targets:sub:" + compactUUID(teamID.Value)
-}
-
-func cbTargetUnsubscribe(teamID string) string {
-	return "targets:unsub:" + compactUUIDString(teamID)
-}
-
-// Group match follows are independent of personal favorites and tournament subscriptions.
-func (h *UpdateHandler) subscribeTarget(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, teamIDStr string) (bool, error) {
-	id, err := uuid.Parse(teamIDStr)
-	if err != nil {
-		return false, newValidationError("invalid team id")
-	}
-	if h.Targets == nil {
-		return false, newValidationError("target subscriptions unavailable")
-	}
-	teamID := common.TeamID{Value: id}
-	team, err := h.resolveTeamName(ctx, teamID)
-	if err != nil {
-		return false, err
-	}
-	sub := subscription.TargetSubscription{
-		ChatID: settings.ChatID, Kind: subscription.TargetTeam, TargetID: teamID.Value.String(),
-		TargetName: team, SubscribedAt: h.Clock.Now(), Active: true,
-	}
-	if _, err := h.Targets.SubscribeTarget(ctx, sub); err != nil {
-		return false, err
-	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "target_subscribe", team)
-
-	text := h.Texts.Get("targets.subscribed", settings.Locale, escapeHTML(team))
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("targets.follow_another", settings.Locale), "targets:browse:0")},
-		{button(h.Texts.Get("targets.mine", settings.Locale), "targets:mine")},
-	}}
-	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
-}
-
-// resolveTeamName looks a team up by id for its display name: the callback
-// only carries the id, so a fresh tap needs one lookup. Falls back to the id
-// itself if the team is gone, rather than failing the subscription over a
-// cosmetic name.
-func (h *UpdateHandler) resolveTeamName(ctx context.Context, teamID common.TeamID) (string, error) {
-	team, err := h.Catalog.FindTeam(ctx, teamID)
-	if err != nil {
-		return "", err
-	}
-	if team == nil {
-		return teamID.Value.String(), nil
-	}
-	return team.Name, nil
-}
-
-// targetsMine lists the chat's active team follows with an unsubscribe
-// button each — a follow-only screen with no way to see or undo it is
-// incomplete.
-func (h *UpdateHandler) targetsMine(ctx context.Context, target replyTarget, settings chat.Settings) error {
-	if h.Targets == nil {
-		return h.respond(ctx, target, h.Texts.Get("targets.empty", settings.Locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "admin:targets")}}})
-	}
-	subs, err := h.Targets.TargetSubscriptions(ctx, settings.ChatID)
-	if err != nil {
-		return err
-	}
-	// Teams and players under their own headings rather than one flat list:
-	// they are followed for different reasons, and a bare list of names gives
-	// no way to tell an organisation from a person.
-	var rows [][]InlineButton
-	for _, section := range []struct {
-		kind     subscription.TargetKind
-		heading  string
-		callback func(string) string
-	}{
-		{subscription.TargetTeam, "targets.section_teams", cbTargetUnsubscribe},
-		{subscription.TargetPlayer, "targets.section_players", cbPlayerUnsubscribe},
-	} {
-		var body [][]InlineButton
-		for _, s := range subs {
-			if s.Kind != section.kind || !s.Active {
-				continue
-			}
-			name := s.TargetName
-			if name == "" {
-				name = s.TargetID
-			}
-			body = append(body, []InlineButton{
-				button(truncate(name, 40), followYearData(s.Kind, s.TargetID, h.Clock.Now().In(chat.ZoneOrDefault(settings.Timezone)).Year(), 0)),
-				button(h.Texts.Get("targets.unfollow", settings.Locale), section.callback(s.TargetID)),
-			})
-			body = append(body, []InlineButton{button(h.followModeLabel(s, settings), "tmode:"+followKindToken(s.Kind)+":"+compactUUIDString(s.TargetID))})
-		}
-		if len(body) == 0 {
-			continue
-		}
-		rows = append(rows, []InlineButton{button(h.Texts.Get(section.heading, settings.Locale), "noop")})
-		rows = append(rows, body...)
-	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "admin:targets")})
-	body := h.Texts.Get("targets.empty", settings.Locale)
-	if len(rows) > 1 {
-		body = bold(escapeHTML(h.Texts.Get("targets.mine", settings.Locale))) + "\n\n" + h.Texts.Get("follow.mode_explainer", settings.Locale)
-	}
-	return h.respond(ctx, target, managedScreenContext(target, settings, body), &InlineKeyboard{InlineKeyboard: rows})
-}
-
-// unsubscribeTarget removes a chat's follow of a team. Unlike tournament
-// unsubscribe, no cross-manager confirmation dance guards this — a team
-// follow can be resumed without losing its past forecasts.
-func (h *UpdateHandler) unsubscribeTarget(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, teamID string) (bool, error) {
-	if h.Targets == nil {
-		return false, newValidationError("target subscriptions unavailable")
-	}
-	id, err := uuid.Parse(teamID)
-	if err != nil {
-		return false, newValidationError("invalid target id")
-	}
-	teamID = id.String()
-	if err := h.Targets.UnsubscribeTarget(ctx, settings.ChatID, subscription.TargetTeam, teamID); err != nil {
-		return false, err
-	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "target_unsubscribe", teamID)
-	if err := h.toast(ctx, cb.ID, "✅ "+h.Texts.Get("targets.unfollowed", settings.Locale)); err != nil {
-		return false, err
-	}
-	return true, h.targetsMine(ctx, target, settings)
+	return "fl:v:T:" + compactUUID(teamID.Value)
 }

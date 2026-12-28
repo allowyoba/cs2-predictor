@@ -4,8 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/subscription"
@@ -75,7 +73,7 @@ func (h *UpdateHandler) searchPlayers(ctx context.Context, msg *Message, setting
 		}
 		rows = append(rows, []InlineButton{button(label, cbPlayerSubscribe(p.ID))})
 	}
-	rows = append(rows, []InlineButton{button(h.Texts.Get("targets.search_by_nickname", settings.Locale), "targets:psearch")}, []InlineButton{h.backButton(settings.Locale, "targets:pbrowse:0")})
+	rows = append(rows, []InlineButton{button(h.Texts.Get("targets.search_by_nickname", settings.Locale), "fl:psearch")}, []InlineButton{h.backButton(settings.Locale, "fl:pbrowse:0")})
 
 	body := bold(escapeHTML(query)) + "\n\n" + h.Texts.Get("targets.search_player_pick_prompt", settings.Locale)
 	if len(found) == 0 {
@@ -118,67 +116,5 @@ func (h *UpdateHandler) followedTargetIDs(ctx context.Context, chatID common.Cha
 }
 
 func cbPlayerSubscribe(id common.PlayerID) string {
-	return "targets:psub:" + compactUUID(id.Value)
-}
-
-func cbPlayerUnsubscribe(id string) string {
-	return "targets:punsub:" + compactUUIDString(id)
-}
-
-// subscribePlayer creates (or reactivates) the chat's follow of one player.
-// A follow supplies polls and yearly statistics without adding a tournament.
-func (h *UpdateHandler) subscribePlayer(ctx context.Context, cb *CallbackQuery, target replyTarget,
-	settings chat.Settings, playerIDStr string) (bool, error) {
-	id, err := uuid.Parse(playerIDStr)
-	if err != nil {
-		return false, newValidationError("invalid player id")
-	}
-	if h.Targets == nil || h.Rosters == nil {
-		return false, newValidationError("player subscriptions unavailable")
-	}
-	playerID := common.PlayerID{Value: id}
-	name := playerID.Value.String()
-	if player, err := h.Rosters.FindPlayer(ctx, playerID); err != nil {
-		return false, err
-	} else if player != nil {
-		name = player.Nickname
-	}
-
-	sub := subscription.TargetSubscription{
-		ChatID: settings.ChatID, Kind: subscription.TargetPlayer, TargetID: playerID.Value.String(),
-		TargetName: name, SubscribedAt: h.Clock.Now(), Active: true,
-	}
-	if _, err := h.Targets.SubscribeTarget(ctx, sub); err != nil {
-		return false, err
-	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "player_subscribe", name)
-
-	text := h.Texts.Get("targets.player_subscribed", settings.Locale, escapeHTML(name))
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("targets.follow_another_player", settings.Locale), "targets:pbrowse:0")},
-		{button(h.Texts.Get("targets.mine", settings.Locale), "targets:mine")},
-	}}
-	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
-}
-
-// unsubscribePlayer removes a chat's follow of a player — one tap, no
-// second-manager confirmation, for the reason unsubscribeTarget gives.
-func (h *UpdateHandler) unsubscribePlayer(ctx context.Context, cb *CallbackQuery, target replyTarget,
-	settings chat.Settings, playerID string) (bool, error) {
-	if h.Targets == nil {
-		return false, newValidationError("target subscriptions unavailable")
-	}
-	id, err := uuid.Parse(playerID)
-	if err != nil {
-		return false, newValidationError("invalid target id")
-	}
-	playerID = id.String()
-	if err := h.Targets.UnsubscribeTarget(ctx, settings.ChatID, subscription.TargetPlayer, playerID); err != nil {
-		return false, err
-	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "player_unsubscribe", playerID)
-	if err := h.toast(ctx, cb.ID, "✅ "+h.Texts.Get("targets.unfollowed", settings.Locale)); err != nil {
-		return false, err
-	}
-	return true, h.targetsMine(ctx, target, settings)
+	return "fl:v:P:" + compactUUID(id.Value)
 }

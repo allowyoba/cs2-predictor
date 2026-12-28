@@ -50,7 +50,7 @@ type TargetRepository interface {
 }
 
 type TargetModeRepository interface {
-	ToggleTargetMode(context.Context, common.ChatID, TargetKind, string) (*TargetSubscription, error)
+	SetTargetMode(context.Context, common.ChatID, TargetKind, string, FollowMode) (*TargetSubscription, error)
 }
 
 // CrossSellOffer records that a chat has already been offered a one-tap

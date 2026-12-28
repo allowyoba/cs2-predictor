@@ -164,7 +164,7 @@ func TestUnavailableGroupIsRetiredButPermissionsErrorsAreRetryable(t *testing.T)
 func TestUnfollowButtonsKeepManagedChatScopeWithinTelegramLimit(t *testing.T) {
 	id := common.NewTeamID().Value.String()
 	scope := chatScope(common.ChatID{Value: -1001234567890})
-	for _, data := range []string{cbTargetUnsubscribe(id), cbPlayerUnsubscribe(id)} {
+	for _, data := range []string{"fl:-:T:" + compactUUIDString(id), "fl:-:P:" + compactUUIDString(id)} {
 		kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("Unfollow", data)}}}
 		if dropped := scope.applyToKeyboard(kb); dropped != 0 {
 			t.Fatalf("scope lost for %q", data)
