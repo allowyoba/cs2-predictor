@@ -422,7 +422,7 @@ func TestFetchRankings_SkipsItemsWithNoTeamName(t *testing.T) {
 func TestFetchRankings_HTTPErrorNeverExposesTheTokenInTheMessage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":"invalid token"}`))
+		_, _ = w.Write([]byte(r.Header.Get("Authorization")))
 	}))
 	defer server.Close()
 
