@@ -131,6 +131,23 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 		t.Fatal(err)
 	}
 
+	rollbackCooldown := errors.New("cooldown fixture")
+	if err := pg.RunInTx(ctx, pool, func(tx context.Context) error {
+		until := now.Add(3 * time.Minute)
+		if err := pg.NewOddsRepository(pool).DeferProvider(tx, "openrouter-ai", until); err != nil {
+			return err
+		}
+		if ok, err := ai.BeginAttempt(tx, matches[0].ID, now); err != nil || ok {
+			return fmt.Errorf("claim during cooldown: %v", err)
+		}
+		if ok, err := ai.BeginAttempt(tx, matches[0].ID, until); err != nil || !ok {
+			return fmt.Errorf("claim at reset: %v", err)
+		}
+		return rollbackCooldown
+	}); !errors.Is(err, rollbackCooldown) {
+		t.Fatal(err)
+	}
+
 	for _, code := range []string{"invalid_answer", "save_error", "provider_rejected"} {
 		rollback := errors.New("retry fixture")
 		err := pg.RunInTx(ctx, pool, func(tx context.Context) error {

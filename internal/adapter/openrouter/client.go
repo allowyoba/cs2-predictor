@@ -51,7 +51,9 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.HTTP.Do(req)
+	client := *c.HTTP
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -59,11 +61,8 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 		return fmt.Errorf("inference transport failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusTooManyRequests && c.Budget != nil {
-		until := quota.RetryAt(resp.Header.Get("Retry-After"), time.Now(), time.Minute)
-		if err := c.Budget.DeferProvider(ctx, account, until); err != nil {
-			return err
-		}
+	if err := c.observeFailure(ctx, resp); err != nil {
+		return err
 	}
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
@@ -72,6 +71,27 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 		return fmt.Errorf("inference HTTP %d", resp.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out)
+}
+
+func (c *Client) observeFailure(ctx context.Context, resp *http.Response) error {
+	if c.Budget == nil || resp.StatusCode == http.StatusOK {
+		return nil
+	}
+	retry := resp.Header.Get("Retry-After")
+	delay := time.Minute
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusPaymentRequired:
+		delay = 5 * time.Minute
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+	default:
+		if resp.StatusCode < 500 && retry == "" {
+			return nil
+		}
+	}
+	// Preserve the cooldown even if the match deadline cancels this request.
+	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	return c.Budget.DeferProvider(save, account, quota.RetryAt(retry, time.Now(), delay))
 }
 
 // Prepare checks the free-model catalog before inference capacity is reserved.

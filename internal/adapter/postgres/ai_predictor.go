@@ -97,7 +97,9 @@ func (r *AIPredictionRepository) beginAttempt(ctx context.Context, id common.Mat
 	quotaUnavailable := errors.New("AI quota unavailable")
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		tag, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO ai_prediction_attempt AS a(match_id,attempted_at)
- SELECT $2::uuid,$1::timestamptz WHERE EXISTS(SELECT 1 `+aiCandidateFrom+` WHERE m.id=$2 AND `+eligibility+`)
+ SELECT $2::uuid,$1::timestamptz
+ WHERE NOT EXISTS (SELECT 1 FROM provider_retry_state WHERE provider='openrouter-ai' AND retry_after>$1)
+ AND EXISTS(SELECT 1 `+aiCandidateFrom+` WHERE m.id=$2 AND `+eligibility+`)
  ON CONFLICT(match_id) DO UPDATE SET attempted_at=EXCLUDED.attempted_at, status='REQUESTED',
  finished_at=NULL,error_code=NULL,attempts=a.attempts+1
  WHERE `+aiRetryEligible+` AND a.finished_at <= EXCLUDED.attempted_at-interval '1 minute'`, args...)
