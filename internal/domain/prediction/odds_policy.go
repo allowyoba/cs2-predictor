@@ -13,6 +13,8 @@ var ErrOddsQuota = errors.New("odds request budget exhausted")
 
 var ErrOddsDeferred = errors.New("odds requests deferred")
 
+var ErrOddsVoteSuperseded = errors.New("a newer contest vote exists")
+
 var ErrOddsContestClosed = errors.New("odds contest is not open")
 
 type OddsMode string

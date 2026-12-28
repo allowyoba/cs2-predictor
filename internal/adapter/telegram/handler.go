@@ -379,7 +379,7 @@ func (h *UpdateHandler) resolveUserLocale(ctx context.Context, userID common.Use
 
 func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 	var receivedAt *time.Time
-	if update.PollAnswer != nil {
+	if cb := update.CallbackQuery; update.PollAnswer != nil || (cb != nil && cb.Data != nil && strings.Contains(*cb.Data, "odds:vote:")) {
 		at := h.Clock.Now()
 		receivedAt = &at
 	}
@@ -465,7 +465,9 @@ func (h *UpdateHandler) dispatch(ctx context.Context, update Update, receivedAt 
 		}
 	}
 	if update.CallbackQuery != nil {
-		if err := h.handleCallback(ctx, update.CallbackQuery); err != nil {
+		cb := *update.CallbackQuery
+		cb.receivedAt = receivedAt
+		if err := h.handleCallback(ctx, &cb); err != nil {
 			return err
 		}
 	}

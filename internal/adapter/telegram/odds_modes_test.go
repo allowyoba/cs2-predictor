@@ -22,6 +22,7 @@ type oddsModesStore struct {
 	votes     int
 	chosen    int
 	savedName string
+	at        time.Time
 }
 
 func (s *oddsModesStore) OddsEnabled(context.Context, common.ChatID) (bool, error) {
@@ -48,6 +49,7 @@ func (s *oddsModesStore) FindPoll(context.Context, common.PollID) (*prediction.P
 	return s.poll, nil
 }
 func (s *oddsModesStore) SaveOddsVote(_ context.Context, _ common.ChatID, v prediction.Vote) error {
+	s.at = v.VotedAt
 	s.votes++
 	s.chosen = v.OptionIndex
 	s.savedName = v.DisplayName
@@ -142,6 +144,7 @@ func TestIndependentOddsVoteChecksMembershipAndChat(t *testing.T) {
 	h.Odds = store
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 42, FirstName: "Player"}}
 	settings := chat.Settings{ChatID: common.ChatID{Value: -100}, Locale: common.LocaleRU}
+	cb.receivedAt = time.Now().Add(-time.Minute)
 	data := "odds:vote:" + id.Value.String() + ":0"
 	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleLeft})
 	if _, err := h.oddsContest(context.Background(), cb, replyTarget{}, settings, data); !errors.Is(err, chat.ErrAccessDenied) || store.votes != 0 {
@@ -153,7 +156,7 @@ func TestIndependentOddsVoteChecksMembershipAndChat(t *testing.T) {
 	if _, err := h.oddsContest(context.Background(), cb, replyTarget{}, other, data); err != nil || store.votes != 0 {
 		t.Fatalf("cross-chat vote: %v", err)
 	}
-	if _, err := h.oddsContest(context.Background(), cb, replyTarget{}, settings, data); err != nil || store.votes != 1 {
+	if _, err := h.oddsContest(context.Background(), cb, replyTarget{}, settings, data); err != nil || store.votes != 1 || !store.at.Equal(cb.receivedAt) {
 		t.Fatalf("own vote: %v count=%d", err, store.votes)
 	}
 }

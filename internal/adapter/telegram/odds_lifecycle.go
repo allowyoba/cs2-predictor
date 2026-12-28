@@ -239,9 +239,16 @@ func (h *UpdateHandler) saveOddsContestChoice(ctx context.Context, cb *CallbackQ
 	if err != nil || option < 0 || option >= len(poll.Options) {
 		return false, newValidationError("invalid choice")
 	}
+	at := cb.receivedAt
+	if at.IsZero() {
+		at = h.Clock.Now()
+	}
 	name := cb.From.DisplayName()
-	vote := prediction.Vote{PollID: poll.ID, UserID: common.UserID{Value: cb.From.ID}, OptionIndex: option, VotedAt: h.Clock.Now(), DisplayName: name, Username: cb.From.Username}
+	vote := prediction.Vote{PollID: poll.ID, UserID: common.UserID{Value: cb.From.ID}, OptionIndex: option, VotedAt: at, DisplayName: name, Username: cb.From.Username}
 	if err := store.SaveOddsVote(ctx, settings.ChatID, vote); err != nil {
+		if errors.Is(err, prediction.ErrOddsVoteSuperseded) {
+			return true, h.toast(ctx, cb.ID, h.Texts.Get("odds.vote_superseded", settings.Locale))
+		}
 		if !errors.Is(err, prediction.ErrOddsContestClosed) {
 			return false, err
 		}

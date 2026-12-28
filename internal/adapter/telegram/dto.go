@@ -1,6 +1,9 @@
 package telegram
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Update DTOs — the subset of Telegram's webhook update JSON this bot uses.
 
@@ -95,10 +98,11 @@ type PollAnswer struct {
 }
 
 type CallbackQuery struct {
-	ID      string   `json:"id"`
-	From    User     `json:"from"`
-	Message *Message `json:"message"`
-	Data    *string  `json:"data"`
+	receivedAt time.Time
+	ID         string   `json:"id"`
+	From       User     `json:"from"`
+	Message    *Message `json:"message"`
+	Data       *string  `json:"data"`
 }
 
 type PreCheckoutQuery struct {
