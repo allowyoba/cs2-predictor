@@ -18,6 +18,7 @@ var ErrOddsContestClosed = errors.New("odds contest is not open")
 type OddsMode string
 
 const (
+	OddsInstant  OddsMode = "INSTANT"
 	OddsInfo     OddsMode = "INFO"
 	OddsWait     OddsMode = "WAIT"
 	OddsLate     OddsMode = "LATE"
@@ -35,7 +36,7 @@ func DefaultOddsPolicy() OddsPolicy {
 	return OddsPolicy{Mode: OddsInfo, Rankings: "BOTH", Primary: "STANDARD"}
 }
 func (p OddsPolicy) Validate() error {
-	if p.Mode != OddsInfo && p.Mode != OddsWait && p.Mode != OddsLate && p.Mode != OddsSeparate {
+	if p.Mode != OddsInstant && p.Mode != OddsInfo && p.Mode != OddsWait && p.Mode != OddsLate && p.Mode != OddsSeparate {
 		return fmt.Errorf("invalid odds publication mode")
 	}
 	if p.Rankings != "BOTH" && p.Rankings != "SINGLE" {

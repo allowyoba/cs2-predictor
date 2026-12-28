@@ -173,10 +173,6 @@ environment; `webhook.yml` uses only the connection-related ones (including `APP
 | `DATABASE_POOL_SIZE` | Variable | Optional; application default `25` |
 | `HOST_ALERT_MEMORY`, `HOST_ALERT_DISK`, `HOST_ALERT_LOAD_PER_CPU` | Variable | Optional; application defaults `0.90`, `0.85`, `4` |
 | `VALVE_VRS_ENABLED`, `VALVE_VRS_SYNC_INTERVAL` | Variable | Optional. Written into the server `.env`; unset leaves the enrichment provider on its own default (see `.env.example`) |
-| `GRID_ENABLED`, `GRID_SYNC_INTERVAL`   | Variable | Optional. Written into the server `.env`; unset leaves the provider disabled |
-| `GRID_API_KEY`          | Secret   | Optional. Written into the server `.env`; required only once `GRID_ENABLED=true` |
-| `LIQUIPEDIA_ENABLED`, `LIQUIPEDIA_SYNC_INTERVAL` | Variable | Optional. Written into the server `.env`; unset leaves the provider disabled |
-| `LIQUIPEDIA_API_KEY`    | Secret   | Optional. Written into the server `.env`; required only once `LIQUIPEDIA_ENABLED=true` |
 | `HLTV_ENABLED`, `APIFY_RANKING_CHECK_INTERVAL`, `APIFY_MAX_TEAMS` | Variable | Optional. Written into the server `.env`; unset leaves the provider disabled |
 | `APIFY_TOKEN`           | Secret   | Optional. Written into the server `.env`; required only once `HLTV_ENABLED=true` |
 | `DB_BACKUP_ENABLED`, `DB_BACKUP_RETENTION_COUNT`, `DB_BACKUP_STORAGE`, `DB_BACKUP_S3_ENABLED` | Variable | Optional. Read directly by Ansible, not written to `.env`; unset defaults to enabled, keep 10, local filesystem. S3 requires explicit `DB_BACKUP_S3_ENABLED=true` |
@@ -235,7 +231,7 @@ against a VM where any of them is unset. It's written *after* `configuration_bac
 are always recoverable, and a failed health check rolls it back alongside the previous image (see
 `application_deploy`'s rescue block) — a bad value doesn't strand the VM on a release it can't run.
 
-Every optional enrichment variable in the table above (`VALVE_VRS_*`, `GRID_*`, `LIQUIPEDIA_*`, `HLTV_*`, `APIFY_TOKEN`)
+Every optional enrichment variable in the table above (`VALVE_VRS_*`, `HLTV_*`, `APIFY_TOKEN`)
 is written the same way, defaulting to an empty string when the GitHub `production` environment doesn't define it —
 never omitted, so a deploy never fails just because one of these was never configured. An empty value reaches the bot
 container as an empty string (see `compose.prod.yml`), and `internal/app/config.go` treats that exactly like the
@@ -253,12 +249,6 @@ CADDY_DOMAIN=bot.example.com
 DEPLOY_NOTIFY_CHAT_IDS=
 VALVE_VRS_ENABLED=
 VALVE_VRS_SYNC_INTERVAL=
-GRID_ENABLED=
-GRID_API_KEY=
-GRID_SYNC_INTERVAL=
-LIQUIPEDIA_ENABLED=
-LIQUIPEDIA_API_KEY=
-LIQUIPEDIA_SYNC_INTERVAL=
 HLTV_ENABLED=
 APIFY_TOKEN=
 APIFY_RANKING_CHECK_INTERVAL=

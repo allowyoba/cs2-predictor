@@ -9,7 +9,7 @@ import (
 // Standard activity includes every native prediction; odds-only activity requires a valid settled snapshot.
 const oddsActivity = `WITH activity AS (
  SELECT v.poll_id FROM prediction_vote v JOIN match_poll p ON p.id=v.poll_id JOIN esport_match m ON m.id=p.match_id LEFT JOIN poll_odds_policy op ON op.poll_id=p.id
- WHERE p.chat_id=$1 AND ($2 OR ((op.mode IS NULL OR op.mode IN ('WAIT','LATE')) AND EXISTS(SELECT 1 FROM poll_odds_snapshot os JOIN match_settlement ms ON ms.poll_id=os.poll_id WHERE os.poll_id=p.id AND p.status<>'CANCELLED' AND os.format_kind=m.series_kind AND os.format_size=m.series_size)))
+ WHERE p.chat_id=$1 AND ($2 OR ((op.mode IS NULL OR op.mode IN ('WAIT','LATE','INSTANT')) AND EXISTS(SELECT 1 FROM poll_odds_snapshot os JOIN match_settlement ms ON ms.poll_id=os.poll_id WHERE os.poll_id=p.id AND p.status<>'CANCELLED' AND os.format_kind=m.series_kind AND os.format_size=m.series_size)))
  UNION SELECT v.poll_id FROM odds_prediction_vote v JOIN match_poll p ON p.id=v.poll_id JOIN esport_match m ON m.id=p.match_id JOIN poll_odds_policy op ON op.poll_id=p.id JOIN poll_odds_snapshot os ON os.poll_id=p.id JOIN match_settlement ms ON ms.poll_id=p.id
  WHERE p.chat_id=$1 AND op.mode='SEPARATE' AND p.status<>'CANCELLED' AND os.format_kind=m.series_kind AND os.format_size=m.series_size
  ) `

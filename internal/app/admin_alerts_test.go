@@ -220,7 +220,7 @@ func TestObservedSyncState_StaysQuietBelowTheThreshold(t *testing.T) {
 	state := &ObservedSyncState{SyncStateRepository: newFakeSyncState(), Observer: alerter, Threshold: 3}
 
 	for i := 0; i < 2; i++ {
-		if err := state.RecordFailure(context.Background(), enrichment.SourceGRID, "flaky"); err != nil {
+		if err := state.RecordFailure(context.Background(), enrichment.Source("TEST_FORM"), "flaky"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -228,7 +228,7 @@ func TestObservedSyncState_StaysQuietBelowTheThreshold(t *testing.T) {
 		t.Fatalf("expected silence below the threshold, got %+v", outbox.messages)
 	}
 	// ...and a success there must not claim a recovery that never happened.
-	if err := state.RecordSuccess(context.Background(), enrichment.SourceGRID); err != nil {
+	if err := state.RecordSuccess(context.Background(), enrichment.Source("TEST_FORM")); err != nil {
 		t.Fatal(err)
 	}
 	if len(outbox.messages) != 0 {

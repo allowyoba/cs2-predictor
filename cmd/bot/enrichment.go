@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"cs2predictor/internal/adapter/apifyhltv"
-	"cs2predictor/internal/adapter/grid"
-	"cs2predictor/internal/adapter/liquipedia"
 	"cs2predictor/internal/adapter/opendota"
 	pg "cs2predictor/internal/adapter/postgres"
 	"cs2predictor/internal/adapter/valvevrs"
@@ -52,7 +50,7 @@ type enrichmentBuild struct {
 }
 
 // buildEnrichment wires every optional, independently-toggleable
-// enrichment provider (Valve VRS, HLTV/Apify, GRID, Liquipedia) against
+// enrichment provider (Valve VRS, HLTV/Apify) against
 // the shared EnrichmentRepository. None of this affects PandaScore's role
 // as the sole source of truth for events/matches/results — it only ever
 // adds cached, best-effort context to a poll.
@@ -160,29 +158,6 @@ func buildEnrichment(
 		// gate is asked, not how often it opens. Reporting the tick here is
 		// what showed a perfectly healthy HLTV as "overdue by 6 days".
 		b.Intervals[enrichment.SourceHLTV] = app.ApifyRankingPeriod
-	}
-
-	if cfg.GRIDEnabled {
-		gridProvider := grid.NewProvider(grid.DefaultConfig(cfg.GRIDAPIKey), httpClient)
-		sync := &app.TeamStatsSync{
-			TeamStats: gridProvider, MatchStats: gridProvider,
-			Catalog: catalog, Subscriptions: subscriptions,
-			Form: repo, H2H: repo, State: state, Lock: lock, Log: log,
-		}
-		b.Jobs = append(b.Jobs, backgroundJob{"grid", cfg.GRIDSyncInterval, sync.Dispatch})
-		b.Sources = append(b.Sources, enrichment.SourceGRID)
-		b.Intervals[enrichment.SourceGRID] = cfg.GRIDSyncInterval
-	}
-
-	if cfg.LiquipediaEnabled {
-		sync := &app.TournamentMetadataSync{
-			Provider: liquipedia.NewProvider(liquipedia.DefaultConfig(cfg.LiquipediaAPIKey), httpClient),
-			Catalog:  catalog, Subscriptions: subscriptions,
-			Metadata: repo, State: state, Lock: lock, Log: log,
-		}
-		b.Jobs = append(b.Jobs, backgroundJob{"liquipedia", cfg.LiquipediaSyncInterval, sync.Dispatch})
-		b.Sources = append(b.Sources, enrichment.SourceLiquipedia)
-		b.Intervals[enrichment.SourceLiquipedia] = cfg.LiquipediaSyncInterval
 	}
 
 	if cfg.OpenDotaEnabled {

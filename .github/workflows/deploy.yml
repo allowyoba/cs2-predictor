@@ -103,12 +103,6 @@ jobs:
           # configured" rather than failing to start.
           VALVE_VRS_ENABLED: ${{ vars.VALVE_VRS_ENABLED }}
           VALVE_VRS_SYNC_INTERVAL: ${{ vars.VALVE_VRS_SYNC_INTERVAL }}
-          GRID_ENABLED: ${{ vars.GRID_ENABLED }}
-          GRID_API_KEY: ${{ secrets.GRID_API_KEY }}
-          GRID_SYNC_INTERVAL: ${{ vars.GRID_SYNC_INTERVAL }}
-          LIQUIPEDIA_ENABLED: ${{ vars.LIQUIPEDIA_ENABLED }}
-          LIQUIPEDIA_API_KEY: ${{ secrets.LIQUIPEDIA_API_KEY }}
-          LIQUIPEDIA_SYNC_INTERVAL: ${{ vars.LIQUIPEDIA_SYNC_INTERVAL }}
           HLTV_ENABLED: ${{ vars.HLTV_ENABLED }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}

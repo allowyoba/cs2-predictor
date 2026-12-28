@@ -276,42 +276,34 @@ func TestFormatRankingCombined_NilTeamOmitsLine(t *testing.T) {
 	}
 }
 
-func TestPollHistoryUsesCachedDataPerSide(t *testing.T) {
+func TestPollHistoryUsesLocalResultsPerSide(t *testing.T) {
 	texts, err := LoadTexts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := &enrichment.RecentForm{Wins: 4, Losses: 1}
-	second := &enrichment.RecentForm{Wins: 3, Losses: 2}
-	pair := &enrichment.HeadToHead{TeamAWins: 6, TeamBWins: 4, Sample: 10}
 	local := competition.MatchFacts{
 		FirstForm:  competition.TeamBalance{Wins: 1, Draws: 2},
 		SecondForm: competition.TeamBalance{Losses: 2},
 		HeadToHead: competition.TeamBalance{Draws: 1},
 	}
-	empty := competition.MatchFacts{}
 	for _, tt := range []struct {
 		name           string
 		facts          competition.MatchFacts
-		a, b           *enrichment.RecentForm
-		pair           *enrichment.HeadToHead
 		form, meetings string
 	}{
-		{"cached", local, first, second, pair, "4–1 · 3–2", "6–4"},
-		{"missing first", empty, nil, second, nil, "— · 3–2", ""},
-		{"missing second", empty, first, nil, &enrichment.HeadToHead{}, "4–1 · —", ""},
-		{"no results", empty, nil, nil, nil, "", ""},
-		{"local", local, nil, nil, nil, "1–0 (+2 нич.) · 0–2", "0–0 (+1 нич.)"},
-		{"partial", local, first, &enrichment.RecentForm{}, &enrichment.HeadToHead{}, "4–1 · 0–2", "0–0 (+1 нич.)"},
+		{"missing first", competition.MatchFacts{SecondForm: competition.TeamBalance{Wins: 3, Losses: 2}}, "— · 3–2", ""},
+		{"missing second", competition.MatchFacts{FirstForm: competition.TeamBalance{Wins: 4, Losses: 1}}, "4–1 · —", ""},
+		{"no results", competition.MatchFacts{}, "", ""},
+		{"local", local, "1–0 (+2 нич.) · 0–2", "0–0 (+1 нич.)"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			form, meetings := pollHistory(texts, common.LocaleRU, tt.facts, tt.a, tt.b, tt.pair)
+			form, meetings := pollHistory(texts, common.LocaleRU, tt.facts)
 			if form != tt.form || meetings != tt.meetings {
 				t.Fatalf("form %q, H2H %q", form, meetings)
 			}
 		})
 	}
-	form, h2h := pollHistory(texts, common.LocaleEN, local, nil, nil, nil)
+	form, h2h := pollHistory(texts, common.LocaleEN, local)
 	if form != "1–0 (+2 D) · 0–2" || h2h != "0–0 (+1 D)" {
 		t.Fatalf("English form %q, H2H %q", form, h2h)
 	}
@@ -711,55 +703,21 @@ func TestSend_OmitsVRSLineWhenLookupFails(t *testing.T) {
 	}
 }
 
-func TestSend_IncludesFormAndH2HWhenCached(t *testing.T) {
+func TestSend_IncludesLocalFormAndH2H(t *testing.T) {
 	first := competition.Team{ID: common.NewTeamID(), Name: "Spirit"}
 	second := competition.Team{ID: common.NewTeamID(), Name: "NAVI"}
-	form := &fakeFormRepository{forms: map[common.TeamID]enrichment.RecentForm{
-		first.ID:  {Wins: 4, Losses: 1},
-		second.ID: {Wins: 3, Losses: 2},
+	catalog := &factsCatalog{dataCatalog: &dataCatalog{}, facts: competition.MatchFacts{
+		FirstForm:  competition.TeamBalance{Wins: 4, Losses: 1},
+		SecondForm: competition.TeamBalance{Wins: 3, Losses: 2},
+		HeadToHead: competition.TeamBalance{Wins: 6, Losses: 4},
 	}}
-	h2h := &fakeHeadToHeadRepository{h2h: &enrichment.HeadToHead{TeamAWins: 6, TeamBWins: 4, Sample: 10}}
-	sent := sendTestPoll(t, nil, PollEnrichmentSources{Form: form, H2H: h2h}, first, second)
+	sent := sendTestPoll(t, catalog, PollEnrichmentSources{}, first, second)
 	if !strings.Contains(sent.description, "4–1 · 3–2") {
 		t.Fatalf("expected the form line in description, got %q", sent.description)
 	}
 	if !strings.Contains(sent.description, "6–4") {
 		t.Fatalf("expected the H2H line in description, got %q", sent.description)
 	}
-}
-
-// fakeFormRepository is a minimal enrichment.FormRepository — only FindForm
-// is exercised by PollGateway.Send.
-type fakeFormRepository struct {
-	forms map[common.TeamID]enrichment.RecentForm
-	err   error
-}
-
-func (f *fakeFormRepository) SaveForm(context.Context, common.TeamID, enrichment.RecentForm) error {
-	return nil
-}
-func (f *fakeFormRepository) FindForm(_ context.Context, teamID common.TeamID, _ enrichment.Source) (*enrichment.RecentForm, error) {
-	if f.err != nil {
-		return nil, f.err
-	}
-	if form, ok := f.forms[teamID]; ok {
-		return &form, nil
-	}
-	return nil, nil
-}
-
-// fakeHeadToHeadRepository is a minimal enrichment.HeadToHeadRepository —
-// only FindHeadToHead is exercised by PollGateway.Send.
-type fakeHeadToHeadRepository struct {
-	h2h *enrichment.HeadToHead
-	err error
-}
-
-func (f *fakeHeadToHeadRepository) SaveHeadToHead(context.Context, common.TeamID, common.TeamID, enrichment.HeadToHead) error {
-	return nil
-}
-func (f *fakeHeadToHeadRepository) FindHeadToHead(context.Context, common.TeamID, common.TeamID, enrichment.Source) (*enrichment.HeadToHead, error) {
-	return f.h2h, f.err
 }
 
 // --- close_date ---

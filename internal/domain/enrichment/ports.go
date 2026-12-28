@@ -18,19 +18,19 @@ type RankingProvider interface {
 	FetchRankings(ctx context.Context) ([]RankedTeam, error)
 }
 
-// TeamStatsProvider is an optional extension (GRID) for recent-form/team
+// TeamStatsProvider is an optional extension for recent-form/team
 // statistics beyond what a ranking snapshot carries.
 type TeamStatsProvider interface {
 	GetTeamStats(ctx context.Context, team TeamIdentity) (*RecentForm, error)
 }
 
-// MatchStatsProvider is an optional extension (GRID) for match-level
+// MatchStatsProvider is an optional extension for match-level
 // statistics, including head-to-head.
 type MatchStatsProvider interface {
 	GetHeadToHead(ctx context.Context, teamA, teamB TeamIdentity) (*HeadToHead, error)
 }
 
-// TournamentMetadataProvider is an optional extension (Liquipedia) for
+// TournamentMetadataProvider is an optional extension for
 // richer tournament naming/context than PandaScore provides.
 type TournamentMetadataProvider interface {
 	EnrichTournament(ctx context.Context, externalName string) (*TournamentMetadata, error)

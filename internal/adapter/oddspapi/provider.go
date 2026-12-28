@@ -3,6 +3,7 @@ package oddspapi
 
 import (
 	"context"
+	"cs2predictor/internal/platform/quota"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,7 +146,7 @@ func snapshot(f fixture, name string, format competition.SeriesFormat, reversed 
 	result := &prediction.OddsSnapshot{FixtureID: f.ID, Bookmaker: name, FormatKind: format.Kind, FormatSize: format.Size, Prices: map[string]int{}}
 	for id, score := range mapping {
 		price, ok := market.Outcomes[id].Players["0"]
-		if !ok || !validPrice(price) {
+		if !ok || !validPrice(price) || !format.IsFinalScore(score) {
 			continue
 		}
 		if reversed {
@@ -205,7 +206,7 @@ func (p *Provider) getObserved(ctx context.Context, path string, params url.Valu
 		}
 		return err
 	}
-	if err := p.reserveRequest(ctx, now, nearStart); err != nil {
+	if err := p.authorize(ctx, now, nearStart); err != nil {
 		result = "cooldown"
 		if errors.Is(err, errOddsBudget) {
 			result = "quota_exhausted"
@@ -225,7 +226,7 @@ func (p *Provider) getObserved(ctx context.Context, path string, params url.Valu
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		p.deferRequests(ctx, now.Add(oddsBackoff(resp.StatusCode)))
+		p.deferRequests(ctx, quota.RetryAt(resp.Header.Get("Retry-After"), now, oddsBackoff(resp.StatusCode)))
 		return fmt.Errorf("oddspapi HTTP %d: %w", resp.StatusCode, prediction.ErrOddsDeferred)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
@@ -331,4 +332,51 @@ func (p *Provider) reserveRequest(ctx context.Context, now time.Time, nearStart 
 		return errors.Join(prediction.ErrOddsDeferred, errOddsBudget)
 	}
 	return nil
+}
+
+// checkAccount uses the unmetered endpoint. Keep the local reservation on failure.
+func (p *Provider) checkAccount(ctx context.Context, now time.Time) error {
+	u := strings.TrimRight(p.BaseURL, "/") + "/account?" + url.Values{"apiKey": {p.Key}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return prediction.ErrOddsDeferred
+	}
+	resp, err := p.Client.Do(req)
+	if err != nil {
+		p.deferRequests(ctx, now.Add(15*time.Minute))
+		return prediction.ErrOddsDeferred
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		p.deferRequests(ctx, quota.RetryAt(resp.Header.Get("Retry-After"), now, oddsBackoff(resp.StatusCode)))
+		return prediction.ErrOddsDeferred
+	}
+	var account struct {
+		Subscriptions []struct {
+			Active bool  `json:"is_active"`
+			Renew  *bool `json:"auto_renew"`
+			Plan   string
+			Limit  *int `json:"request_limit"`
+			Count  *int `json:"request_count"`
+		}
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&account) != nil || len(account.Subscriptions) != 1 {
+		return prediction.ErrOddsDeferred
+	}
+	s := account.Subscriptions[0]
+	if !s.Active || s.Renew == nil || *s.Renew || s.Plan != "free" || s.Limit == nil || s.Count == nil || *s.Count < 0 {
+		return prediction.ErrOddsDeferred
+	}
+	if *s.Count >= min(*s.Limit, 220) {
+		p.deferRequests(ctx, time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC))
+		return errors.Join(prediction.ErrOddsDeferred, errOddsBudget)
+	}
+	return nil
+}
+
+func (p *Provider) authorize(ctx context.Context, now time.Time, nearStart bool) error {
+	if err := p.reserveRequest(ctx, now, nearStart); err != nil {
+		return err
+	}
+	return p.checkAccount(ctx, now)
 }

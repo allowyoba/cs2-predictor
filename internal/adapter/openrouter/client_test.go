@@ -78,3 +78,29 @@ func TestFreeOnlyStrictForecast(t *testing.T) {
 		})
 	}
 }
+
+func TestFreeRemaining(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		n    int
+		fail bool
+	}{
+		{`{"data":{"is_free_tier":true,"free_model_daily_requests":{"used":49,"limit":100,"remaining":51}}}`, 1, false},
+		{`{"data":{"is_free_tier":true,"free_model_daily_requests":{"used":1,"limit":50,"remaining":0}}}`, 0, false},
+		{`{"data":{"is_free_tier":true}}`, 0, true},
+		{`{"data":{"is_free_tier":false,"free_model_daily_requests":{"used":1,"limit":50,"remaining":49}}}`, 0, true},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/key" {
+				t.Error("unexpected request")
+			}
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		c := Client{BaseURL: server.URL, HTTP: server.Client()}
+		n, err := c.FreeRemaining(t.Context())
+		server.Close()
+		if n != tc.n || (err != nil) != tc.fail {
+			t.Fatalf("remaining %d err %v", n, err)
+		}
+	}
+}

@@ -59,7 +59,7 @@ type RankingSync struct {
 	// result skips this tick's fetch entirely (no provider call, no
 	// snapshot/ranking writes, no success/failure recorded) without it
 	// being treated as an error. Nil always runs — the free/frequent
-	// sources (valvevrs, GRID, Liquipedia) leave this nil and keep their
+	// sources (valvevrs) leave this nil and keep their
 	// existing "every tick fetches" behavior; only the paid Apify-backed
 	// sources set one (see ApifyRankingGate).
 	Gate RankingSyncGate

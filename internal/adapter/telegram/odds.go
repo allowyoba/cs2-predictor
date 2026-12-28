@@ -63,7 +63,7 @@ func (h *UpdateHandler) oddsSettings(ctx context.Context, target replyTarget, se
 			return err
 		}
 		text += "\n\n" + h.Texts.Get("odds.policy.help", settings.Locale) + "\n\n" + h.Texts.Get(oddsModeLabel(policy.Mode), settings.Locale)
-		for _, mode := range []prediction.OddsMode{prediction.OddsWait, prediction.OddsInfo, prediction.OddsLate, prediction.OddsSeparate} {
+		for _, mode := range []prediction.OddsMode{prediction.OddsInstant, prediction.OddsWait, prediction.OddsInfo, prediction.OddsLate, prediction.OddsSeparate} {
 			rows = append(rows, []InlineButton{button(statsFilterLabel(policy.Mode == mode, h.Texts.Get(oddsModeLabel(mode), settings.Locale)), "settings:odds:policy:mode:"+string(mode))})
 		}
 		for _, choice := range []string{"BOTH", "STANDARD", "ODDS"} {
@@ -154,7 +154,7 @@ func applyOddsPolicyChoice(policy *prediction.OddsPolicy, field, value string) e
 }
 
 func oddsModeLabel(mode prediction.OddsMode) string {
-	return map[prediction.OddsMode]string{prediction.OddsInfo: "odds.mode.INFO", prediction.OddsWait: "odds.mode.WAIT", prediction.OddsLate: "odds.mode.LATE", prediction.OddsSeparate: "odds.mode.SEPARATE"}[mode]
+	return map[prediction.OddsMode]string{prediction.OddsInstant: "odds.mode.INSTANT", prediction.OddsInfo: "odds.mode.INFO", prediction.OddsWait: "odds.mode.WAIT", prediction.OddsLate: "odds.mode.LATE", prediction.OddsSeparate: "odds.mode.SEPARATE"}[mode]
 }
 func oddsRankingLabel(value string) string {
 	return map[string]string{"BOTH": "odds.rankings.BOTH", "STANDARD": "odds.rankings.STANDARD", "ODDS": "odds.rankings.ODDS"}[value]

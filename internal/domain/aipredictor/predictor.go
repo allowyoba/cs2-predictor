@@ -19,20 +19,22 @@ var ErrProviderRejected = errors.New("AI provider refused the request")
 var ErrInvalidAnswer = errors.New("invalid model answer")
 
 const Model = "nvidia/nemotron-3.5-super-vl:free"
-const Profile = "prematch-v3"
+const Profile = "prematch-v4"
 
-type Candidate struct{ MatchID common.MatchID }
+type Candidate struct {
+	MatchID common.MatchID
+	Modes   []competition.PointsMode
+}
 type Input struct {
-	Profile       string                   `json:"profile"`
-	ObservedAt    time.Time                `json:"observed_at"`
-	AttemptedAt   time.Time                `json:"-"`
-	Match         competition.Match        `json:"match"`
-	Event         competition.Event        `json:"event"`
-	Allowed       []competition.MatchScore `json:"allowed_scores"`
-	ExactPoints   int                      `json:"exact_points"`
-	OutcomePoints int                      `json:"outcome_points"`
-	Context       json.RawMessage          `json:"context"`
-	Missing       []string                 `json:"missing"`
+	Profile     string                   `json:"profile"`
+	ObservedAt  time.Time                `json:"observed_at"`
+	AttemptedAt time.Time                `json:"-"`
+	Match       competition.Match        `json:"match"`
+	Event       competition.Event        `json:"event"`
+	Allowed     []competition.MatchScore `json:"allowed_scores"`
+	Points      [][]int                  `json:"points_by_pick_and_result"`
+	Context     json.RawMessage          `json:"context"`
+	Missing     []string                 `json:"missing"`
 }
 type Answer struct {
 	Confidence *int     `json:"confidence"`

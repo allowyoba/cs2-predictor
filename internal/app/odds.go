@@ -14,6 +14,7 @@ type OddsPreparation struct {
 	Settings prediction.OddsSettings
 	Catalog  competition.Catalog
 	Provider prediction.OddsProvider
+	Local    *InternalOdds
 	Log      *slog.Logger
 }
 

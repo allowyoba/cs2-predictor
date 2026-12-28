@@ -130,6 +130,14 @@ func oddsTargets(matches []competition.Match, fixtures []fixture, sport int, now
 }
 func (p *Provider) applyQuotes(targets []quoteTarget, priced []fixture, sport int, now, observedAt time.Time, quotes map[common.MatchID]*prediction.OddsSnapshot, reasons map[common.MatchID]string) {
 	for _, target := range targets {
+		// A slow response must not turn a live price into a pre-match quote.
+		if !observedAt.Before(*target.match.ScheduledAt) || !observedAt.Before(target.fixture.Start) {
+			quotes[target.match.ID] = nil
+			if reasons != nil {
+				reasons[target.match.ID] = "market_unavailable"
+			}
+			continue
+		}
 		q, reason := pricedSnapshot(priced, target.fixture, target.match, sport, now, target.reversed, p.Bookmaker)
 		if q != nil {
 			q.ObservedAt = observedAt

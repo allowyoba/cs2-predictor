@@ -33,12 +33,3 @@ func recordSyncFailure(ctx context.Context, state enrichment.SyncStateRepository
 		log.Error(jobName+" sync state record-failure failed", "source", source, "error", stateErr)
 	}
 }
-
-// allAttemptsFailed reports whether a batch of best-effort lookups should
-// be treated as a sync failure: not "zero results" (a clean "provider has
-// nothing for this yet" is normal and expected for a fresh team/tournament)
-// but "every single attempt actually errored," which points at something
-// more structural (a bad key, the provider being down) worth recording.
-func allAttemptsFailed(attempted, succeeded int, lastErr error) bool {
-	return attempted > 0 && succeeded == 0 && lastErr != nil
-}

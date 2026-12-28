@@ -61,10 +61,11 @@ func (s *OddsPreparation) preparePolicy(ctx context.Context, m competition.Match
 		return prediction.OddsPlan{}, err
 	}
 	plan := prediction.OddsPlan{Mode: policy.Mode}
-	now := time.Now()
-	if s.Clock != nil {
-		now = s.Clock.Now()
+	if policy.Mode == prediction.OddsInstant {
+		plan.Final = true
+		return plan, nil
 	}
+	now := s.currentTime()
 	if !oddsQuoteRequired(policy.Mode, m, now) {
 		return plan, nil
 	}
@@ -86,6 +87,9 @@ func (s *OddsPreparation) preparePolicy(ctx context.Context, m competition.Match
 	}
 	if err != nil {
 		return plan, err
+	}
+	if !q.Matches(m.Format) {
+		q = s.localQuote(ctx, m, now)
 	}
 	if q.Matches(m.Format) {
 		plan.Snapshot = q
@@ -225,4 +229,54 @@ func oddsQuoteRequired(mode prediction.OddsMode, m competition.Match, now time.T
 		return true
 	}
 	return mode == prediction.OddsLate && m.ScheduledAt != nil && !now.Before(m.ScheduledAt.Add(-time.Hour))
+}
+
+func (s *OddsPreparation) localQuote(ctx context.Context, m competition.Match, now time.Time) *prediction.OddsSnapshot {
+	if s.Local == nil || s.Catalog == nil || m.ScheduledAt == nil || m.ScheduledAt.Sub(now) <= time.Minute || prediction.OddsWindow(*m.ScheduledAt, now) == 0 {
+		return nil
+	}
+	event, err := s.Catalog.FindEvent(ctx, m.EventID)
+	if err != nil || event == nil {
+		return nil
+	}
+	q, err := s.Local.MatchOdds(ctx, m, event.Game)
+	if err != nil {
+		return nil
+	}
+	return q
+}
+
+// Called inside the poll publication transaction. Failed sends roll back the estimate.
+func (s *OddsPreparation) PrepareInstant(ctx context.Context, p prediction.Poll) (*prediction.OddsSnapshot, error) {
+	store, ok := s.Settings.(interface {
+		FreezeInstant(context.Context, prediction.Poll) error
+	})
+	if !ok || s.Catalog == nil || s.Local == nil {
+		return nil, nil
+	}
+	m, err := s.Catalog.FindMatch(ctx, p.MatchID)
+	if err != nil {
+		return nil, err
+	}
+	now := s.Clock.Now()
+	if !prediction.OddsPollMatches(p, m, now) {
+		return nil, errors.New("instant poll fixture changed")
+	}
+	event, err := s.Catalog.FindEvent(ctx, m.EventID)
+	if err != nil || event == nil {
+		return nil, err
+	}
+	q, err := s.Local.MatchOdds(ctx, *m, event.Game)
+	if err != nil || !q.IsInternal() || !q.Matches(m.Format) {
+		return nil, nil
+	}
+	p.Odds = q
+	return q, store.FreezeInstant(ctx, p)
+}
+
+func (s *OddsPreparation) currentTime() time.Time {
+	if s.Clock != nil {
+		return s.Clock.Now()
+	}
+	return time.Now()
 }

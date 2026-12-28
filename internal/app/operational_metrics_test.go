@@ -61,7 +61,7 @@ func TestHTTPAlertCountersStartAtZero(t *testing.T) {
 	want.WriteString(`# HELP external_http_requests_total Actual HTTP attempts by bounded provider and outcome.
 # TYPE external_http_requests_total counter
 `)
-	for _, provider := range []string{"pandascore", "oddspapi", "apify", "opendota", "telegram", "hltv", "liquipedia", "other"} {
+	for _, provider := range []string{"pandascore", "oddspapi", "apify", "opendota", "telegram", "hltv", "other"} {
 		for _, result := range []string{"response", "transport_error", "client_error", "server_error", "rate_limited"} {
 			fmt.Fprintf(&want, "external_http_requests_total{provider=%q,result=%q} 0\n", provider, result)
 		}

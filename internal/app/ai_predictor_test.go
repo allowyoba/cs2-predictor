@@ -124,3 +124,25 @@ func TestAIPredictorRejectsLateAndInvalidRequests(t *testing.T) {
 		})
 	}
 }
+
+func TestForecastPointsForSeriesAndSharedPolls(t *testing.T) {
+	for _, tc := range []struct {
+		size int
+		want []int
+	}{
+		{1, []int{2, 0}}, {3, []int{3, 1, 0, 0}}, {5, []int{5, 3, 1, 0, 0, 0}},
+	} {
+		format, _ := competition.NewSeriesFormat(competition.BestOf, tc.size)
+		table := forecastPoints(format, []competition.PointsMode{competition.PointsSeries, competition.PointsSeries})
+		for j, want := range tc.want {
+			if table[0][j] != want {
+				t.Fatalf("BO%d column %d: %v", tc.size, j, table)
+			}
+		}
+	}
+	f, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+	mixed := forecastPoints(f, []competition.PointsMode{competition.PointsSeries, competition.PointsExact})
+	if mixed[0][0] != 5 || mixed[0][1] != 1 || mixed[0][2] != 0 {
+		t.Fatal(mixed)
+	}
+}

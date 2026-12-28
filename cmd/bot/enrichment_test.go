@@ -76,31 +76,6 @@ func TestBuildEnrichment_BothValveVRSAndHLTVRegisterValveVRSSourceOnlyOnce(t *te
 	}
 }
 
-func TestBuildEnrichment_GRIDAndLiquipediaRegisterIndependently(t *testing.T) {
-	cfg := app.EnrichmentConfig{
-		GRIDEnabled: true, GRIDAPIKey: "key", GRIDSyncInterval: 3,
-		LiquipediaEnabled: true, LiquipediaAPIKey: "key", LiquipediaSyncInterval: 24,
-	}
-	b := buildEnrichment(cfg, newTestEnrichmentRepo(), newTestEnrichmentRepo(), nil, nil, nil, nil, common.SystemUTCClock(), nil, slog.Default())
-	if len(b.Jobs) != 2 {
-		t.Fatalf("expected 2 jobs, got %d", len(b.Jobs))
-	}
-	wantSources := map[enrichment.Source]bool{enrichment.SourceGRID: true, enrichment.SourceLiquipedia: true}
-	if len(b.Sources) != 2 || !wantSources[b.Sources[0]] || !wantSources[b.Sources[1]] {
-		t.Fatalf("expected both GRID and LIQUIPEDIA sources, got %+v", b.Sources)
-	}
-	// Neither GRID nor Liquipedia feeds TeamMatchService — only ranking
-	// sources (VRS/HLTV) resolve team identity.
-	if len(b.TeamMatchSources) != 0 {
-		t.Fatalf("expected no team-match sources from GRID/Liquipedia, got %+v", b.TeamMatchSources)
-	}
-}
-
-// The freshness a status screen judges an Apify-gated source against is the
-// gate's cadence, never the interval its job is ticked at. ApifyRankingGate
-// lets at most one fetch per calendar week through, so reporting the check
-// interval (an hour) made a perfectly healthy HLTV read as "overdue by 6
-// days" for six days out of every seven.
 func TestBuildEnrichment_GatedSourcesReportTheWeeklyCadenceNotTheTick(t *testing.T) {
 	cfg := app.EnrichmentConfig{
 		HLTVEnabled: true, HLTVAPIToken: "tok", ApifyMaxTeams: 100,

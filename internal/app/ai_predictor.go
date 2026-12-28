@@ -9,6 +9,7 @@ import (
 
 	"cs2predictor/internal/domain/aipredictor"
 	"cs2predictor/internal/domain/competition"
+	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -43,11 +44,25 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 			return err
 		}
 	}
+	if quota, ok := s.Provider.(interface {
+		FreeRemaining(context.Context) (int, error)
+	}); ok && len(candidates) > 0 {
+		check, cancel := context.WithTimeout(ctx, 10*time.Second)
+		remaining, err := quota.FreeRemaining(check)
+		cancel()
+		if err != nil {
+			return err
+		}
+		if remaining <= 0 {
+			return nil
+		}
+		candidates = candidates[:min(len(candidates), remaining)]
+	}
 	var tasks errgroup.Group
 	tasks.SetLimit(3)
 	for _, candidate := range candidates {
 		tasks.Go(func() error {
-			if err := s.predict(ctx, candidate.MatchID); err != nil {
+			if err := s.predict(ctx, candidate.MatchID, candidate.Modes...); err != nil {
 				s.Log.Warn("AI forecast unavailable", "matchId", candidate.MatchID.Value, "error", err)
 			}
 			return nil
@@ -56,7 +71,7 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	_ = tasks.Wait()
 	return s.Store.Enroll(ctx, s.Clock.Now())
 }
-func (s *AIPredictor) predict(ctx context.Context, id common.MatchID) error {
+func (s *AIPredictor) predict(ctx context.Context, id common.MatchID, modes ...competition.PointsMode) error {
 	match, err := s.Catalog.FindMatch(ctx, id)
 	if err != nil {
 		return err
@@ -78,7 +93,7 @@ func (s *AIPredictor) predict(ctx context.Context, id common.MatchID) error {
 	}
 	in := aipredictor.Input{
 		Profile: aipredictor.Profile, ObservedAt: now, Match: *match, Event: *event,
-		Allowed: match.Format.PossibleScores(), ExactPoints: match.Format.ExactPoints(), OutcomePoints: 1,
+		Allowed: match.Format.PossibleScores(), Points: forecastPoints(match.Format, modes),
 		Context: facts, Missing: []string{"confirmed map veto", "confirmed substitutions", "LAN/online status", "player-level form", "historical opponent rankings"},
 	}
 
@@ -154,4 +169,29 @@ func (s *AIPredictor) finish(ctx context.Context, id common.MatchID, startedAt t
 	if err != nil {
 		s.Log.Warn("AI attempt state unavailable", "matchId", id.Value, "error", err)
 	}
+}
+
+// A single forecast serves all chats. Repeated subscriptions must not weight a ruleset twice.
+func forecastPoints(format competition.SeriesFormat, modes []competition.PointsMode) [][]int {
+	unique := map[competition.PointsMode]bool{}
+	for _, mode := range modes {
+		if mode.Valid() {
+			unique[mode] = true
+		}
+	}
+	if len(unique) == 0 {
+		unique[competition.PointsCurrent] = true
+	}
+	scores := format.PossibleScores()
+	table := make([][]int, len(scores))
+	for i, pick := range scores {
+		table[i] = make([]int, len(scores))
+		for j, actual := range scores {
+			for mode := range unique {
+				points, _, _ := scoring.CalculateWithMode(pick, actual, format, mode)
+				table[i][j] += points
+			}
+		}
+	}
+	return table
 }

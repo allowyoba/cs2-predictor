@@ -4157,12 +4157,12 @@
       return [label, select];
     }
     const [modeLabel, mode] = choice('odds-mode', 'ui.odds_publication', {
-      WAIT: 'ui.odds_mode_WAIT', INFO: 'ui.odds_mode_INFO', LATE: 'ui.odds_mode_LATE', SEPARATE: 'ui.odds_mode_SEPARATE',
+      INSTANT: 'ui.odds_mode_INSTANT', WAIT: 'ui.odds_mode_WAIT', INFO: 'ui.odds_mode_INFO', LATE: 'ui.odds_mode_LATE', SEPARATE: 'ui.odds_mode_SEPARATE',
     }, current.mode);
     const [rankingLabel, ranking] = choice('odds-ranking', 'ui.odds_rankings', {
       BOTH: 'ui.odds_rank_BOTH', STANDARD: 'ui.odds_rank_STANDARD', ODDS: 'ui.odds_rank_ODDS',
     }, current.rankings === 'BOTH' ? 'BOTH' : current.primary);
-    const modeHelp = { WAIT: 'ui.odds_help_WAIT', INFO: 'ui.odds_help_INFO', LATE: 'ui.odds_help_LATE', SEPARATE: 'ui.odds_help_SEPARATE' };
+    const modeHelp = { INSTANT: 'ui.odds_help_INSTANT', WAIT: 'ui.odds_help_WAIT', INFO: 'ui.odds_help_INFO', LATE: 'ui.odds_help_LATE', SEPARATE: 'ui.odds_help_SEPARATE' };
     const apply = el('button', 'wide-link', t('ui.odds_save'));
     const controls = [enabled, mode, ranking];
     const render = () => {

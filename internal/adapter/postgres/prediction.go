@@ -412,7 +412,7 @@ func (r *PredictionRepository) savePoll(ctx context.Context, p *prediction.Poll)
 	if p.OddsMode != "" {
 		lockAt := p.ClosesAt.Add(-time.Hour)
 		state := "WAITING"
-		if p.OddsMode == prediction.OddsWait || p.OddsFinal {
+		if p.OddsMode == prediction.OddsInstant || p.OddsMode == prediction.OddsWait || p.OddsFinal {
 			state = "FALLBACK"
 			if p.Odds != nil {
 				state = "READY"
@@ -426,6 +426,9 @@ func (r *PredictionRepository) savePoll(ctx context.Context, p *prediction.Poll)
 }
 
 func insertPollOptions(ctx context.Context, ex dbtx, poll prediction.Poll) error {
+	if poll.OddsMode == prediction.OddsInstant && poll.Odds != nil {
+		return errors.New("instant quote requires publication lock")
+	}
 	indexes, first, second := make([]int, len(poll.Options)), make([]int, len(poll.Options)), make([]int, len(poll.Options))
 	ids := make([]string, len(poll.Options))
 	for i, o := range poll.Options {

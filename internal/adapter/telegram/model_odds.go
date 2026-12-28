@@ -58,7 +58,7 @@ func pollDescription(description string) string {
 }
 
 func (g *PollGateway) internalOddsLine(ctx context.Context, poll prediction.Poll, match competition.Match, game competition.GameCode, locale common.LocaleCode) string {
-	if g.InternalOdds == nil || game != competition.GameCS2 || poll.Odds.IsInternal() {
+	if poll.OddsMode == prediction.OddsInstant || g.InternalOdds == nil || game != competition.GameCS2 || poll.Odds.IsInternal() {
 		return ""
 	}
 	snapshot, err := g.InternalOdds.EstimateForPoll(ctx, poll.ID, match)

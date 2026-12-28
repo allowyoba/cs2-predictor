@@ -24,7 +24,7 @@ func TestRanksGame_CoversCounterStrikeOnly(t *testing.T) {
 // A source that produces no rankings must not inherit a permissive
 // default: silence is the safe answer for a question it can't answer.
 func TestRanksGame_RefusesSourcesThatDoNotRankTeams(t *testing.T) {
-	for _, source := range []Source{SourceGRID, SourceLiquipedia, Source("SOMETHING_NEW")} {
+	for _, source := range []Source{Source("SOMETHING_NEW")} {
 		for _, game := range competition.Games {
 			if RanksGame(source, game) {
 				t.Fatalf("%s does not publish a team ranking for %s", source, game)
@@ -38,7 +38,7 @@ func TestRankedGames_IsTheFilterASyncApplies(t *testing.T) {
 	if len(games) != 1 || games[0] != competition.GameCS2 {
 		t.Fatalf("RankedGames(VRS) = %v, want [CS2]", games)
 	}
-	if got := RankedGames(SourceGRID); len(got) != 0 {
-		t.Fatalf("RankedGames(GRID) = %v, want none", got)
+	if got := RankedGames(Source("TEST")); len(got) != 0 {
+		t.Fatalf("RankedGames(TEST) = %v, want none", got)
 	}
 }
