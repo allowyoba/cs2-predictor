@@ -32,7 +32,7 @@ func TestModeratorActionPermissions(t *testing.T) {
 	}{
 		{chat.PermissionManageEvents, []string{
 			cbSubscribe(event), cbUnsubscribe(event), cbEventTopic(event), crossSellDismissPrefix + compactUUID(event.Value),
-			"tour:cleanup:go", (majorAction{event, 0, "on"}).route("p"), (majorAction{event, 0, "1"}).route("a"),
+			"tour:cleanup:0:ok123456789abc", (majorAction{event, 0, "on"}).route("p"), (majorAction{event, 0, "1"}).route("a"),
 		}},
 		{chat.PermissionManageMatches, []string{
 			"fl:v:T:" + compactUUID(event.Value), "fl:i:T:" + compactUUID(event.Value),

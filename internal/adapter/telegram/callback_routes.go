@@ -163,14 +163,7 @@ var callbackRoutes = []callbackRoute{
 		return false, h.requestEventSearch(ctx, cb, scoped)
 	}},
 	{match: prefixed("tour:browse:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeEventsBrowse},
-	{match: func(data string) bool {
-		return data == "tour:cleanup" || strings.HasPrefix(data, "tour:cleanup:page:")
-	}, guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.cleanupMenu(ctx, target, settings, parseBrowsePage(data, "tour:cleanup:page:"))
-	}},
-	{match: exact("tour:cleanup:go"), guard: guardPermission(chat.PermissionManageEvents), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return h.cleanupFinished(ctx, cb, target, settings)
-	}},
+	{match: prefixed("tour:cleanup:"), guard: guardPermission(chat.PermissionManageEvents), handle: routeCleanup},
 	{match: func(data string) bool {
 		return data == "tour:list" || strings.HasPrefix(data, "tour:list:") || data == "tour:read" || strings.HasPrefix(data, "tour:read:")
 	}, handle: routeTournamentList},

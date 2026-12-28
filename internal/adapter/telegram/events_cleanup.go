@@ -33,10 +33,34 @@ func splitByLiveness(subs []subscription.EventSubscription, byID map[common.Even
 	return live, finished
 }
 
-// finishedSubscriptions re-derives the finished set at action time rather
-// than trusting a count encoded in a button: the list may have been
-// rendered days ago, and a tournament that has finished since must be
-// included rather than silently left behind.
+func cleanupPrefix(source int) string { return "tour:cleanup:" + strconv.Itoa(source) + ":" }
+
+func routeCleanup(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	raw, action, ok := strings.Cut(strings.TrimPrefix(data, "tour:cleanup:"), ":")
+	source, err := strconv.ParseUint(raw, 10, 31)
+	if !ok || err != nil {
+		return false, newValidationError("invalid cleanup source")
+	}
+	if stamp, apply := strings.CutPrefix(action, "ok"); apply && len(stamp) == 12 {
+		return h.cleanupFinished(ctx, cb, target, settings, int(source), stamp)
+	}
+	page, err := strconv.ParseUint(action, 10, 31)
+	if err != nil {
+		return false, newValidationError("invalid cleanup page")
+	}
+	return false, h.cleanupMenu(ctx, target, settings, int(source), int(page))
+}
+
+// Compare subscriptions by identity and creation time, independent of display order.
+func cleanupStamp(id common.ChatID, subs []subscription.EventSubscription, byID map[common.EventID]competition.Event) (string, error) {
+	versions := make(map[string]any, len(subs))
+	for _, sub := range subs {
+		event := byID[sub.EventID]
+		versions[sub.EventID.Value.String()] = []any{sub.SubscribedAt.UTC(), sub.Origin, event.Name, event.Game}
+	}
+	return confirmationStamp([]any{id.Value, versions})
+}
+
 func (h *UpdateHandler) finishedSubscriptions(ctx context.Context, chatID common.ChatID) ([]subscription.EventSubscription, map[common.EventID]competition.Event, error) {
 	subs, err := h.Subscriptions.ManagedSubscriptions(ctx, chatID)
 	if err != nil {
@@ -66,19 +90,19 @@ func pageOfSubscriptions(subs []subscription.EventSubscription, page int, prefix
 }
 
 // A finished tournament no longer needs a second manager to stop its polls.
-func (h *UpdateHandler) cleanupMenu(ctx context.Context, target replyTarget, settings chat.Settings, page int) error {
+func (h *UpdateHandler) cleanupMenu(ctx context.Context, target replyTarget, settings chat.Settings, source, page int) error {
 	finished, byID, err := h.finishedSubscriptions(ctx, settings.ChatID)
 	if err != nil {
 		return err
 	}
-	back := []InlineButton{h.backButton(settings.Locale, "tour:list")}
+	back := []InlineButton{h.backButton(settings.Locale, "tour:list:"+strconv.Itoa(source))}
 	if len(finished) == 0 {
 		return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("events.cleanup_none", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
 	}
 
 	// Grouped by game for the same reason the lists are: a confirmation is
 	// only useful if you can see at a glance what you are about to remove.
-	visible := pageOfSubscriptions(finished, page, "tour:cleanup:page:")
+	visible := pageOfSubscriptions(finished, page, cleanupPrefix(source))
 	events := make([]competition.Event, 0, len(visible.items))
 	for _, s := range visible.items {
 		event, ok := byID[s.EventID]
@@ -95,19 +119,34 @@ func (h *UpdateHandler) cleanupMenu(ctx context.Context, target replyTarget, set
 	if len(visible.nav) > 0 {
 		rows = append(rows, visible.nav)
 	}
-	rows = append(rows, []InlineButton{button(h.Texts.Get("events.cleanup_apply", settings.Locale, len(finished)), "tour:cleanup:go")}, back)
+	stamp, err := cleanupStamp(settings.ChatID, finished, byID)
+	if err != nil {
+		return err
+	}
+	apply := button(h.Texts.Get("events.cleanup_apply", settings.Locale, len(finished)), cleanupPrefix(source)+"ok"+stamp)
+	apply.Style = "danger"
+	rows = append(rows, []InlineButton{apply}, back)
 	kb := InlineKeyboard{InlineKeyboard: rows}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }
 
-func (h *UpdateHandler) cleanupFinished(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings) (bool, error) {
+func (h *UpdateHandler) cleanupFinished(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, source int, stamp string) (bool, error) {
+	stale := false
 	var removed []common.EventID
 	var names map[common.EventID]competition.Event
 	err := h.withActiveGroup(ctx, settings.ChatID, func(txCtx context.Context, current chat.Settings) error {
 		settings = current
 		finished, byID, err := h.finishedSubscriptions(txCtx, settings.ChatID)
-		if err != nil || len(finished) == 0 {
+		if err != nil {
 			return err
+		}
+		currentStamp, err := cleanupStamp(settings.ChatID, finished, byID)
+		if err != nil {
+			return err
+		}
+		if currentStamp != stamp || len(finished) == 0 {
+			stale = true
+			return nil
 		}
 		names = byID
 		removed, err = h.Subscriptions.ArchiveFinished(txCtx, settings.ChatID, finished)
@@ -115,6 +154,12 @@ func (h *UpdateHandler) cleanupFinished(ctx context.Context, cb *CallbackQuery, 
 	})
 	if err != nil {
 		return false, err
+	}
+	if stale {
+		if err := h.toast(ctx, cb.ID, h.Texts.Get("events.cleanup_changed", settings.Locale)); err != nil {
+			return false, err
+		}
+		return true, h.cleanupMenu(ctx, target, settings, source, 0)
 	}
 	for _, id := range removed {
 		h.logAdminAction(ctx, settings.ChatID, &cb.From, "unsubscribe", names[id].Name)
@@ -125,5 +170,5 @@ func (h *UpdateHandler) cleanupFinished(ctx context.Context, cb *CallbackQuery, 
 	if err := h.toast(ctx, cb.ID, h.Texts.Get("events.cleanup_done", settings.Locale, len(removed))); err != nil {
 		return false, err
 	}
-	return true, h.subscribedEvents(ctx, target, settings, true)
+	return true, h.subscribedEventsPage(ctx, target, settings, true, source)
 }

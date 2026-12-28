@@ -38,8 +38,9 @@ run unattended for months.
 - **Group standings in private messages.** Open a leaderboard in DM from the group statistics screen.
   The bot checks your membership before showing it.
 
-- **Paginated leaderboards** (10 rows/page) with quick filters for month / year / all-time / by tournament, your
-  own row always visible even off-page, plus a ↑/↓ trend versus the previous period.
+- **Telegram leaderboards** show five entries per page. Filter by month, year, all time or tournament.
+  In private, your position appears separately when you are outside the visible page.
+  Arrows show changes since the previous period.
 - **The Mini App** opens from the persistent **Mini App** button in a private chat. Matches shows unanswered polls, saved picks and
   the schedule. Results includes your history, comparisons and competitions. Insights covers
   form, games and teams. Menu leads to tools and help. Open Profile from the header.
@@ -92,7 +93,8 @@ infrastructure)</summary>
 - **Your own display name** for leaderboards, independent of your real Telegram name — `Settings → ✏️ My name in results`, one-tap reset back to your Telegram name.
 - **My tournaments** lists active subscriptions first, ten per page. Returning from a tournament
   restores the page. Managers with tournament permission can review finished events in private
-  and confirm cleanup across all pages. The bot rechecks match and settlement status before removal.
+  and confirm cleanup across all pages. If the selection changes or a subscription is renewed,
+  the bot asks you to review the updated list. It rechecks match and settlement status before removal.
   Prediction history and points stay intact. Search includes tier badges (🌟 S, ⭐ A, 🔹 other). `/events top` restricts
   to S/A, `/events all` searches everything. New S/A tournaments are offered to unsubscribed chats that enabled new-tournament notifications.
 - **Message cards and optional animations** — transparent team emblems, native result media, annual finalist cards and the gold Player of the Year statuette; settings in the bot and Mini App. Static images are on by default for upcoming matches, results, the first points page, visible tournament standings, monthly and yearly digests, annual ballot outcomes and milestone notices. Managers can enable three-second animations or private interactive widgets. See [message cards](docs/message-cards.md).

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -111,8 +112,10 @@ func TestTournamentCleanupFromPrivateMenu(t *testing.T) {
 	if !strings.Contains(list, "tour:cleanup") || !strings.Contains(list, "Complete") || !strings.Contains(list, "Live") {
 		t.Fatal("completed subscription missing from private management")
 	}
-	preview := render("tour:cleanup")
-	if !strings.Contains(preview, "tour:cleanup:go") || !strings.Contains(preview, "Complete") || !strings.Contains(preview, "Reopened") {
+	preview := render("tour:cleanup:0:0")
+	button := regexp.MustCompile("tour:cleanup:0:ok[0-9a-f]{12}")
+	original := button.FindString(preview)
+	if original == "" || !strings.Contains(preview, "Complete") || !strings.Contains(preview, "Reopened") {
 		t.Fatal("missing eligible tournament in preview")
 	}
 	for name := range fixtures {
@@ -130,10 +133,18 @@ func TestTournamentCleanupFromPrivateMenu(t *testing.T) {
 	if removed, err := subs.ArchiveFinished(ctx, id, stale); err != nil || len(removed) != 0 {
 		t.Fatal("stale or foreign batch updated a subscription")
 	}
+	updated := render(original)
+	apply := button.FindString(updated)
+	if apply == "" || apply == original || !strings.Contains(updated, "Complete") {
+		t.Fatal("missing revised preview")
+	}
+	if entries, err := actions.Recent(ctx, id, 10); err != nil || len(entries) != 0 {
+		t.Fatal("outdated review changed subscriptions")
+	}
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			if _, err := menu("tour:cleanup:go"); err != nil {
+			if _, err := menu(apply); err != nil {
 				t.Error(err)
 			}
 		})

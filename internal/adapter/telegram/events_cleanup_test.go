@@ -58,7 +58,7 @@ func TestSubscribedEvents_OffersCleanupAndSortsFinishedLast(t *testing.T) {
 	}
 
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "tour:cleanup") {
+	if !slices.Contains(cds, "tour:cleanup:0:0") {
 		t.Fatalf("expected a cleanup button with two finished subscriptions, got %v", cds)
 	}
 	// The live tournament must come first even though a finished one was
@@ -81,7 +81,7 @@ func TestSubscribedEvents_NoCleanupButtonInGroup(t *testing.T) {
 	}
 
 	cds, _ := findKeyboardButtons(*calls)
-	if slices.Contains(cds, "tour:cleanup") {
+	if slices.Contains(cds, "tour:cleanup:0:0") {
 		t.Fatalf("cleanup must be DM-only, but the group menu offered it: %v", cds)
 	}
 }
@@ -89,7 +89,7 @@ func TestSubscribedEvents_NoCleanupButtonInGroup(t *testing.T) {
 func TestCleanupMenu_NamesEveryFinishedTournamentBeforeRemoving(t *testing.T) {
 	handler, settings, _, calls := setupCleanupTest(t)
 
-	data := "tour:cleanup"
+	data := "tour:cleanup:0:0"
 	if _, err := handler.routeCallback(context.Background(), dmCallback(data), settings, data); err != nil {
 		t.Fatal(err)
 	}
@@ -109,10 +109,10 @@ func TestCleanupMenu_NamesEveryFinishedTournamentBeforeRemoving(t *testing.T) {
 }
 
 func TestCleanupFinished_RemovesOnlyFinishedSubscriptions(t *testing.T) {
-	handler, settings, ids, _ := setupCleanupTest(t)
+	handler, settings, ids, calls := setupCleanupTest(t)
 	live, overA, overB := ids[0], ids[1], ids[2]
 
-	data := "tour:cleanup:go"
+	data := reviewCleanup(t, handler, settings, calls)
 	if _, err := handler.routeCallback(context.Background(), dmCallback(data), settings, data); err != nil {
 		t.Fatal(err)
 	}
@@ -130,24 +130,62 @@ func TestCleanupFinished_RemovesOnlyFinishedSubscriptions(t *testing.T) {
 	}
 }
 
-// A tournament that has ended since the list was rendered must be swept
-// too: the action re-derives what is finished rather than trusting the
-// count baked into the button it was tapped from.
-func TestCleanupFinished_UsesCurrentStateNotTheRenderedCount(t *testing.T) {
-	handler, settings, ids, _ := setupCleanupTest(t)
-	live := ids[0]
-	catalog := handler.Catalog.(*dataCatalog)
-	ended := catalog.events[live]
-	ended.Status = competition.EventFinished
-	catalog.events[live] = ended
-
-	data := "tour:cleanup:go"
-	if _, err := handler.routeCallback(context.Background(), dmCallback(data), settings, data); err != nil {
+func reviewCleanup(t *testing.T, h *UpdateHandler, s chat.Settings, calls *[]map[string]any) string {
+	t.Helper()
+	*calls = nil
+	data := "tour:cleanup:0:0"
+	if _, err := h.routeCallback(t.Context(), dmCallback(data), s, data); err != nil {
 		t.Fatal(err)
 	}
+	keys, _ := findKeyboardButtons(*calls)
+	for _, key := range keys {
+		if strings.HasPrefix(key, "tour:cleanup:0:ok") {
+			return key
+		}
+	}
+	t.Fatal("missing confirmation")
+	return ""
+}
 
-	if subs := handler.Subscriptions.(*dataSubs); len(subs.unsubscribed) != 3 {
-		t.Fatalf("unsubscribed %d, want all 3 — the third finished after the menu was drawn", len(subs.unsubscribed))
+func TestCleanupRequiresFreshReview(t *testing.T) {
+	for _, renewed := range []bool{false, true} {
+		h, s, ids, calls := setupCleanupTest(t)
+		data := reviewCleanup(t, h, s, calls)
+		subs := h.Subscriptions.(*dataSubs)
+		if renewed {
+			for i, sub := range subs.subs {
+				if sub.EventID == ids[1] {
+					subs.subs[i].SubscribedAt = sub.SubscribedAt.Add(time.Minute)
+				}
+			}
+		} else {
+			catalog := h.Catalog.(*dataCatalog)
+			event := catalog.events[ids[0]]
+			event.Status = competition.EventFinished
+			catalog.events[event.ID] = event
+		}
+		if _, err := h.routeCallback(t.Context(), dmCallback(data), s, data); err != nil {
+			t.Fatal(err)
+		}
+		if len(subs.unsubscribed) != 0 || len(h.AdminActions.(*fakeAdminActions).recorded) != 0 {
+			t.Fatal("stale action removed a subscription")
+		}
+		fresh := reviewCleanup(t, h, s, calls)
+		if fresh == data {
+			t.Fatal("unchanged review")
+		}
+		for range 2 {
+			if _, err := h.routeCallback(t.Context(), dmCallback(fresh), s, fresh); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := 3
+		if renewed {
+			want = 2
+		}
+		if len(subs.unsubscribed) != want || len(h.AdminActions.(*fakeAdminActions).recorded) != want {
+			t.Fatal("incorrect cleanup count")
+		}
 	}
 }
 
@@ -155,7 +193,7 @@ func TestCleanupMenu_NothingFinishedSaysSo(t *testing.T) {
 	handler, settings, ids, calls := setupCleanupTest(t)
 	handler.Subscriptions = &dataSubs{subs: []subscription.EventSubscription{{ChatID: settings.ChatID, EventID: ids[0]}}}
 
-	data := "tour:cleanup"
+	data := "tour:cleanup:0:0"
 	if _, err := handler.routeCallback(context.Background(), dmCallback(data), settings, data); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +221,7 @@ func TestSplitByLiveness_TreatsUnknownEventsAsFinished(t *testing.T) {
 
 func TestCleanupRejectsGroupCallbacksEvenForAdmin(t *testing.T) {
 	h, settings, _, _ := setupCleanupTest(t)
-	for _, data := range []string{"tour:cleanup", "tour:cleanup:page:2", "tour:cleanup:go"} {
+	for _, data := range []string{"tour:cleanup:0:0", "tour:cleanup:0:2", "tour:cleanup:0:ok123456789abc"} {
 		cb := dmCallback(data)
 		cb.Message.Chat = Chat{ID: settings.ChatID.Value, Type: "supergroup"}
 		if _, err := h.routeCallback(t.Context(), cb, settings, data); !errors.Is(err, chat.ErrAccessDenied) {
@@ -238,11 +276,11 @@ func TestLongSubscriptionListsHaveReachablePages(t *testing.T) {
 	if !slices.Contains(render(cbEventView(last)+":2"), "tour:list:2") {
 		t.Fatal("back lost the subscription page")
 	}
-	if !slices.Contains(render("tour:cleanup"), "tour:cleanup:page:1") {
+	if !slices.Contains(render("tour:cleanup:2:0"), "tour:cleanup:2:1") {
 		t.Fatal("long removal preview has no next page")
 	}
-	lastPreview := render("tour:cleanup:page:999")
-	if !slices.Contains(lastPreview, "tour:cleanup:go") || !strings.Contains(lastText(*calls), "Finished 22") {
+	lastPreview := render("tour:cleanup:2:999")
+	if !containsPrefix(lastPreview, "tour:cleanup:2:ok") || !slices.Contains(lastPreview, "tour:list:2") || !strings.Contains(lastText(*calls), "Finished 22") {
 		t.Fatal("missing last tournament or confirmation")
 	}
 	if len(subs.unsubscribed) > 0 {

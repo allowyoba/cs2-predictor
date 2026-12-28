@@ -427,7 +427,7 @@ func (h *UpdateHandler) subscribedEventsPage(ctx context.Context, target replyTa
 		rows = append(rows, visible.nav)
 	}
 	if canEdit && len(finished) > 0 {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("events.cleanup", settings.Locale, len(finished)), "tour:cleanup")})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("events.cleanup", settings.Locale, len(finished)), cleanupPrefix(visible.index)+"0")})
 	}
 	// An empty list is a dead end unless it says what to do next: in the
 	// DM panel that is the tournament picker one row down, and in a group
