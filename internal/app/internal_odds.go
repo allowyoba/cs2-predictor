@@ -92,13 +92,13 @@ func (m trainedOdds) estimate(match competition.Match, now time.Time) map[compet
 	return m.rating.Estimate(match.FirstTeam.ID, match.SecondTeam.ID, match.Format, oddsmodel.MinTeamMaps)
 }
 
-func (s *InternalOdds) EstimateForPoll(ctx context.Context, poll common.PollID, match competition.Match) (*oddsmodel.Snapshot, error) {
+func (s *InternalOdds) EstimateForPoll(ctx context.Context, poll common.PollID, match competition.Match, game competition.GameCode) (*oddsmodel.Snapshot, error) {
 	snapshot, err := s.history.InternalOddsSnapshot(ctx, poll)
 	if err != nil || snapshot != nil {
 		return snapshot, err
 	}
 	now := s.clock.Now()
-	model, err := s.ratings(ctx, competition.GameCS2, now)
+	model, err := s.ratings(ctx, game, now)
 	if err != nil {
 		return nil, err
 	}

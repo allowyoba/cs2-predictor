@@ -297,7 +297,7 @@ try {
         const entry = holidayNotify.find((entry) => entry.kind === savedNotify.kind);
         assert.ok(entry, 'unknown holiday preference'); entry.on = savedNotify.on;
       }
-      return route.fulfill({ json: { id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: holidayNotify, can_start_setup: setupAllowed, ...quiet,
+      return route.fulfill({ json: { id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [...holidayNotify, { kind: "model_odds", category: "polls", on: false }], can_start_setup: setupAllowed, ...quiet,
         preview_match_id: 'card-fixture', poll_media_mode: pollMediaMode, odds_policy: oddsPolicy,
         games: [{ game: 'DOTA2', enabled: true, auto_subscribe: autoSubscribe }] } });
     }
@@ -1195,7 +1195,8 @@ try {
   const oddsSection = pollsSection.locator('[data-settings-section="-556:odds"]');
   await oddsSection.locator(':scope > summary').click();
   const oddsMode = oddsSection.locator('select[id^="odds-mode-"]');
-  const enableOdds = oddsSection.getByRole('checkbox');
+  await oddsSection.getByText('Internal odds (experimental)', { exact: false }).waitFor();
+  const enableOdds = oddsSection.getByRole('checkbox', { name: 'Internal odds for new tournaments' });
   const saveOdds = oddsSection.locator('button.wide-link');
   assert.equal(await saveOdds.isDisabled(), true);
   await oddsMode.selectOption('LATE');

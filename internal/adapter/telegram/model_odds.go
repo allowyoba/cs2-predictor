@@ -11,7 +11,7 @@ import (
 )
 
 type internalOddsEstimator interface {
-	EstimateForPoll(context.Context, common.PollID, competition.Match) (*oddsmodel.Snapshot, error)
+	EstimateForPoll(context.Context, common.PollID, competition.Match, competition.GameCode) (*oddsmodel.Snapshot, error)
 }
 
 type marketPreviewStore interface {
@@ -58,10 +58,10 @@ func pollDescription(description string) string {
 }
 
 func (g *PollGateway) internalOddsLine(ctx context.Context, poll prediction.Poll, match competition.Match, game competition.GameCode, locale common.LocaleCode) string {
-	if poll.OddsMode == prediction.OddsInstant || g.InternalOdds == nil || game != competition.GameCS2 || poll.Odds.IsInternal() {
+	if poll.OddsMode == prediction.OddsInstant || g.InternalOdds == nil || (game != competition.GameCS2 && game != competition.GameDota2) || poll.Odds.IsInternal() {
 		return ""
 	}
-	snapshot, err := g.InternalOdds.EstimateForPoll(ctx, poll.ID, match)
+	snapshot, err := g.InternalOdds.EstimateForPoll(ctx, poll.ID, match, game)
 	if err != nil {
 		loggerFrom(ctx, g.log).Warn("internal odds unavailable", "match", match.ID.Value, "error", err)
 		return ""

@@ -81,6 +81,24 @@ func TestRepairPublicationRechecksAudienceAndFreezesSuccessfulAttempt(t *testing
 		}
 	}
 	checkDestination(dst.TopicID, true)
+	scope := func(match common.MatchID, until time.Time, allowed bool) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, "UPDATE event_subscription SET poll_match_ids=ARRAY[$1::uuid],poll_until=$2 WHERE chat_id=$3 AND event_id=$4", match.Value, until, id.Value, m.EventID.Value); err != nil {
+			t.Fatal(err)
+		}
+		checkDestination(dst.TopicID, allowed)
+		if allowed {
+			due(1)
+		} else {
+			due(0)
+		}
+	}
+	scope(common.NewMatchID(), start, false)
+	scope(m.ID, now.Add(-time.Minute), false)
+	scope(m.ID, start, true)
+	scope(common.NewMatchID(), start, false)
+	subscribe()
+	checkDestination(dst.TopicID, true)
 	if err := subs.Unsubscribe(ctx, id, m.EventID); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +122,13 @@ func TestRepairPublicationRechecksAudienceAndFreezesSuccessfulAttempt(t *testing
 	publication := app.MatchPublication{Eve: &app.EventEveScheduler{Clock: clock, Lock: lock, Log: slog.Default(), Catalog: catalog,
 		ChatSettings: chats, Store: pg.NewScheduledReportRepository(pool)}, Predictions: service}
 	service.PublicationAllowed = publication.Allowed
+	if _, err := pool.Exec(ctx, "UPDATE event_subscription SET poll_match_ids=ARRAY[gen_random_uuid()],poll_until=$1", start); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := service.Ensure(ctx, m, id, nil); err != nil || created || len(gateway.drafts) != 0 {
+		t.Fatal("unscoped fan-out bypassed match limit", err)
+	}
+	subscribe()
 	publication.Reconcile(ctx)
 	if len(gateway.drafts) != 1 || gateway.drafts[0].TopicID == nil || *gateway.drafts[0].TopicID != 6 {
 		t.Fatal("first attempt missing or topic not applied")

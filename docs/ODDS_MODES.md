@@ -46,7 +46,7 @@ They use virtual units only: 1000 per prediction, exact-score payout of
 
 ## Displaying prices alongside a poll
 
-The chat manager can show the CS2 model, the market, both or neither. Both
+The chat manager can show the game-specific CS2 or Dota 2 model, the market, both or neither. Both
 preview switches default to off and survive changes to notification presets.
 The poll description labels the sources separately. In the Mini App, expand
 **Match odds** on an unanswered poll or an active prediction to see frozen
@@ -139,3 +139,13 @@ For new OddsPapi previews and late notices, the maximum age is 30 minutes
 from receipt. This is not a guarantee of the time of the last bookmaker
 price change. Fixture discovery retains its separate two-hour cache.
 Previously published internal prices remain frozen.
+
+## Limited event pilots
+
+For an operator-managed trial, set both `event_subscription.poll_match_ids`
+and `poll_until` in the same transaction as the temporary subscription.
+The list restricts automatic polls, including retries, overlapping team follows
+for that event and quote collection. The deadline blocks further publications.
+It does not close an existing poll or restore chat settings. Restore the original
+subscription and settings separately. Ordinary subscriptions have both fields
+unset. Explicitly subscribing again clears the limit.

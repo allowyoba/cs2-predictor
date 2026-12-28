@@ -188,7 +188,7 @@ func oddsRankingLabel(value string) string {
 func (h *UpdateHandler) previewRows(settings chat.Settings, values map[string]bool) [][]InlineButton {
 	var rows [][]InlineButton
 	for _, entry := range previewSwitches {
-		if entry.kind == common.ChatModelOdds && !settings.GameEnabled(competition.GameCS2) {
+		if entry.kind == common.ChatModelOdds && !settings.GameEnabled(competition.GameCS2) && !settings.GameEnabled(competition.GameDota2) {
 			continue
 		}
 		if entry.kind == common.ChatMarketLate && !values[string(common.ChatMarketOdds)] {
