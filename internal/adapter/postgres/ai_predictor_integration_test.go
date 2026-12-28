@@ -779,3 +779,86 @@ func TestAIContextUsesCompleteCurrentOddsInMatchOrder(t *testing.T) {
 	run("UPDATE poll_odds_snapshot SET bookmaker='internal:test',fixture_id=$1,observed_at=$2,trained_before=$3", m.ID.Value.String(), now.Add(-time.Hour), now.Add(-2*time.Hour))
 	check(1)
 }
+
+func TestAIRegistrationIsSpecificToEachPoll(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	start := now.Add(10 * time.Minute)
+	m.ScheduledAt = &start
+	catalog := pg.NewCompetitionRepository(pool)
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	event, err := catalog.FindEvent(ctx, m.EventID)
+	if err != nil || event == nil {
+		t.Fatal("missing event")
+	}
+	ai := pg.NewAIPredictionRepository(pool)
+	chats := pg.NewChatRepository(pool)
+	polls := pg.NewPredictionRepository(pool)
+	stats := pg.NewScoringRepository(pool)
+	user := common.UserID{Value: 201}
+	ids := []common.PollID{common.NewPollID(), common.NewPollID()}
+	for i, id := range ids {
+		cid := common.ChatID{Value: -901 - int64(i)}
+		if _, err := chats.Save(ctx, chat.Settings{ChatID: cid, Active: true, Timezone: "UTC", Locale: common.LocaleEN, Title: "registration"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, cid.Value, string(common.ChatAIParticipant), true); err != nil {
+			t.Fatal(err)
+		}
+		msg := int64(10 + i)
+		p := prediction.Poll{ID: id, ChatID: cid, MatchID: m.ID, FirstTeamID: m.FirstTeam.ID, SecondTeamID: m.SecondTeam.ID, Status: prediction.PollOpen, ClosesAt: start.Add(time.Hour), BotManagedDeadline: true, TelegramMessageID: &msg}
+		for j, score := range m.Format.PossibleScores() {
+			p.Options = append(p.Options, prediction.Option{Index: j, Score: score})
+		}
+		if _, err := polls.SavePoll(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		if err := polls.SaveVote(ctx, prediction.Vote{PollID: id, UserID: user, DisplayName: "Player", OptionIndex: 0, VotedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(first, second string) {
+		t.Helper()
+		states, err := stats.AIStates(ctx, user, ids)
+		if err != nil || states[ids[0]].Status != first || states[ids[1]].Status != second {
+			t.Fatalf("states=%s/%s want %s/%s err=%v", states[ids[0]].Status, states[ids[1]].Status, first, second, err)
+		}
+	}
+	check("UNAVAILABLE", "UNAVAILABLE")
+	if ok, err := ai.BeginAttemptForMatch(ctx, m, now); err != nil || ok {
+		t.Fatal("spent quota before deadline reconciliation", err)
+	}
+	run("UPDATE match_poll SET closes_at=$2 WHERE id=$1", ids[0].Value, start)
+	if ok, err := ai.BeginAttemptForMatch(ctx, m, now); err != nil || !ok {
+		t.Fatal("eligible poll unavailable", err)
+	}
+	input := aipredictor.Input{Profile: aipredictor.Profile, ObservedAt: now, AttemptedAt: now, Match: m, Event: *event, Allowed: m.Format.PossibleScores(), Context: []byte(`{}`)}
+	answer := aipredictor.Answer{First: 2, Second: 1, Reason: "fixture", Facts: []string{}, Missing: []string{}}
+	if err := ai.Save(ctx, input, answer, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	check("SAVED", "UNAVAILABLE")
+	run("UPDATE match_poll SET closes_at=$2 WHERE id=$1", ids[1].Value, start)
+	check("SAVED", "PENDING")
+	run("UPDATE match_poll SET status='CLOSED' WHERE id=$1", ids[1].Value)
+	check("SAVED", "UNAVAILABLE")
+	run("UPDATE match_poll SET status='OPEN' WHERE id=$1", ids[1].Value)
+	for range 2 {
+		if err := ai.Enroll(ctx, now.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("SAVED", "SAVED")
+	var attempts, entries int
+	if err := pool.QueryRow(ctx, "SELECT (SELECT attempts FROM ai_prediction_attempt WHERE match_id=$1),count(*) FROM ai_poll_entry WHERE match_id=$1", m.ID.Value).Scan(&attempts, &entries); err != nil || attempts != 1 || entries != 2 {
+		t.Fatalf("attempts=%d entries=%d err=%v", attempts, entries, err)
+	}
+}
