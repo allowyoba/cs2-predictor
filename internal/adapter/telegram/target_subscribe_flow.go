@@ -24,7 +24,7 @@ func (h *UpdateHandler) targetsMenu(ctx context.Context, target replyTarget, set
 		{button(h.Texts.Get("targets.follow_team", settings.Locale), "targets:browse:0")},
 		{button(h.Texts.Get("targets.follow_player", settings.Locale), "targets:pbrowse:0")},
 		{button(h.Texts.Get("targets.mine", settings.Locale), "targets:mine")},
-		{h.backButton(settings.Locale, "menu:main")},
+		{h.backButton(settings.Locale, "g:home")},
 	}
 	text := bold(escapeHTML(h.Texts.Get("targets.title", settings.Locale))) + "\n\n" + h.Texts.Get("targets.explainer", settings.Locale)
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})

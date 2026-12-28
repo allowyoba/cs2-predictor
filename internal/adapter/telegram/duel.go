@@ -27,7 +27,7 @@ func (h *UpdateHandler) duelScreen(ctx context.Context, target replyTarget, user
 	ctx = withCallbackScope(ctx, callbackScope{})
 	repo, ok := h.Scoring.(scoring.DuelRepository)
 	if !ok || h.Authorization == nil {
-		return h.refuse(ctx, target, locale, "pstats:menu")
+		return h.refuse(ctx, target, locale, "d:home")
 	}
 	d := duelPanel{h, repo, target, user, locale}
 	err := d.route(ctx, strings.Split(strings.TrimPrefix(data, "duel:"), ":"))
@@ -37,7 +37,7 @@ func (h *UpdateHandler) duelScreen(ctx context.Context, target replyTarget, user
 		} else {
 			common.InvalidateNavigation(ctx)
 		}
-		return d.show(ctx, d.txt("unavailable"), [][]InlineButton{{button(d.txt("title"), "duel:home"), h.backButton(locale, "pstats:menu")}})
+		return d.show(ctx, d.txt("unavailable"), [][]InlineButton{{button(d.txt("title"), "duel:home"), h.backButton(locale, "d:home")}})
 	}
 	return err
 }
@@ -160,7 +160,7 @@ func (d duelPanel) list(ctx context.Context, group chat.Settings, page int) erro
 		rows = append(rows, []InlineButton{button(label, "duel:view:"+item.ID.String())})
 	}
 	rows = d.pagination(rows, page, len(items) > scoring.DuelHistoryPage, func(n int) string { return duelHome(group.ChatID, n) })
-	rows = append(rows, []InlineButton{button(d.Texts.Get("day.title", d.locale), playerCallback(group.ChatID, 0)), d.backButton(d.locale, "pstats:menu")})
+	rows = append(rows, []InlineButton{button(d.Texts.Get("day.title", d.locale), playerCallback(group.ChatID, 0)), d.backButton(d.locale, "d:home")})
 	return d.show(ctx, title, rows)
 }
 
@@ -184,7 +184,7 @@ func (d duelPanel) home(ctx context.Context) error {
 		return err
 	}
 	if group == nil {
-		return d.show(ctx, d.Texts.Get("day.unavailable", d.locale), [][]InlineButton{{d.backButton(d.locale, "pstats:menu")}})
+		return d.show(ctx, d.Texts.Get("day.unavailable", d.locale), [][]InlineButton{{d.backButton(d.locale, "d:home")}})
 	}
 	return d.list(ctx, *group, 0)
 }

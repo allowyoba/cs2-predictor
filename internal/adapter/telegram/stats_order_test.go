@@ -14,7 +14,7 @@ func TestSortedLeaderboardCallbacksKeepPageGameAndScope(t *testing.T) {
 	periods := []scoring.StatsPeriod{scoring.AllTime().ForGame(competition.GameDota2), scoring.ForMonth(2026, 11).ForGame(competition.GameCS2), scoring.ForEvent(common.NewEventID())}
 	for _, period := range periods {
 		for _, order := range []scoring.StandingOrder{scoring.OrderPoints, scoring.OrderAccuracy, scoring.OrderMedals, scoring.OrderPredictions} {
-			data := leaderboardPageData(period, 99, "menu:stats", order)
+			data := leaderboardPageData(period, 99, "g:stats", order)
 			unscoped := data
 			scoped := chatScope(common.ChatID{Value: -1997852516352}).prefix() + data
 			if len(scoped) > callbackDataLimit {

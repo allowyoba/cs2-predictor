@@ -93,15 +93,15 @@ func TestPrivateStatsMenu_OffersNotifications(t *testing.T) {
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
 
-	if err := handler.handlePrivateCallback(context.Background(), notifyCallback("pstats:menu")); err != nil {
+	if err := handler.handlePrivateCallback(context.Background(), notifyCallback("d:home")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "pstats:settings") {
+	if !slices.Contains(cds, "d:settings") {
 		t.Fatalf("expected a settings button in the DM menu, got %v", cds)
 	}
 
-	if err := handler.handlePrivateCallback(context.Background(), notifyCallback("pstats:settings")); err != nil {
+	if err := handler.handlePrivateCallback(context.Background(), notifyCallback("d:settings")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ = findKeyboardButtons(*calls)

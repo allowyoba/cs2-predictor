@@ -32,7 +32,7 @@ func TestMenuNavigation_EditsInPlaceAndOffersABackButton(t *testing.T) {
 	}
 	menuMessageID := int64(1) // the recording server always answers with message_id:1
 
-	data := "menu:stats"
+	data := "g:stats"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "A"}, Message: &Message{MessageID: menuMessageID, Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestMenuNavigation_EditsInPlaceAndOffersABackButton(t *testing.T) {
 	}
 	statsCall := (*calls)[1]
 	if statsCall["__method"] != "editMessageText" {
-		t.Fatalf("expected menu:stats to edit the existing message in place, got method %v", statsCall["__method"])
+		t.Fatalf("expected g:stats to edit the existing message in place, got method %v", statsCall["__method"])
 	}
 	if statsCall["message_id"] != float64(menuMessageID) {
 		t.Fatalf("expected the edit to target message_id %d, got %v", menuMessageID, statsCall["message_id"])
@@ -53,7 +53,7 @@ func TestMenuNavigation_EditsInPlaceAndOffersABackButton(t *testing.T) {
 	}
 
 	// Now tap the back button.
-	backData := "menu:main"
+	backData := "g:home"
 	backCB := &CallbackQuery{ID: "cb2", From: User{ID: 1, FirstName: "A"}, Message: &Message{MessageID: menuMessageID, Chat: Chat{ID: -1, Type: "group"}}, Data: &backData}
 	if err := handler.handleCallback(context.Background(), backCB); err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestMenuNavigation_EditsInPlaceAndOffersABackButton(t *testing.T) {
 	}
 	backCall := (*calls)[3]
 	if backCall["__method"] != "editMessageText" {
-		t.Fatalf("expected menu:main to edit the existing message in place, got method %v", backCall["__method"])
+		t.Fatalf("expected g:home to edit the existing message in place, got method %v", backCall["__method"])
 	}
 }
 

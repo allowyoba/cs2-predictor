@@ -31,7 +31,7 @@ func TestCallbackScope_RoundTrips(t *testing.T) {
 // Buttons sent before scoping existed carry no prefix and must keep working
 // exactly as they did — chat history outlives a deploy.
 func TestCallbackScope_UnscopedDataPassesThroughUnchanged(t *testing.T) {
-	for _, data := range []string{"menu:main", "stats:month:2026-01", "unsubok:abc", ""} {
+	for _, data := range []string{"g:home", "stats:month:2026-01", "unsubok:abc", ""} {
 		scope, payload := splitCallbackScope(data)
 		if !scope.empty() || payload != data {
 			t.Fatalf("splitCallbackScope(%q) = %+v, %q — want untouched", data, scope, payload)
@@ -155,7 +155,7 @@ func TestGroupMenu_OnlyItsOwnerCanUseIt(t *testing.T) {
 		}
 		for _, row := range kb["inline_keyboard"].([]any) {
 			for _, btn := range row.([]any) {
-				if cd, ok := btn.(map[string]any)["callback_data"].(string); ok && strings.HasSuffix(cd, "menu:stats") {
+				if cd, ok := btn.(map[string]any)["callback_data"].(string); ok && strings.HasSuffix(cd, "g:rank") {
 					scoped = cd
 				}
 			}

@@ -126,8 +126,14 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("stats:odds:"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.oddsBoard(ctx, target, settings, data)
 	}},
-	{match: exact("menu:main"), handle: routeMenuMain},
-	{match: exact("menu:stats"), handle: simple((*UpdateHandler).statsMenu)},
+	{match: exact("g:rank"), handle: routeDashboardRanking},
+	{match: exact("g:odds"), handle: routeDashboardRanking},
+	{match: exact("g:results"), handle: simple((*UpdateHandler).groupResults)},
+	{match: exact("g:events"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, s chat.Settings, _ string) (bool, error) {
+		return false, h.subscribedEvents(ctx, target, s, false)
+	}},
+	{match: exact("g:home"), handle: routeMenuMain},
+	{match: exact("g:stats"), handle: simple((*UpdateHandler).statsMenu)},
 	{match: exact("menu:events"), handle: simple((*UpdateHandler).eventMenu)},
 	{match: exact("menu:targets"), guard: guardPermission(chat.PermissionManageMatches), handle: simple((*UpdateHandler).targetsMenu)},
 	{match: exact("targets:search"), guard: guardPermission(chat.PermissionManageMatches), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
@@ -196,9 +202,9 @@ var callbackRoutes = []callbackRoute{
 	{match: exact("schedule:refresh"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, _ replyTarget, settings chat.Settings, _ string) (bool, error) {
 		return h.refreshSchedule(ctx, cb, settings)
 	}},
-	{match: exact("menu:upcoming"), handle: simple((*UpdateHandler).upcoming)},
-	{match: prefixed("menu:upcoming:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		game := parseGameToken(strings.TrimPrefix(data, "menu:upcoming:"))
+	{match: exact("g:matches"), handle: simple((*UpdateHandler).upcoming)},
+	{match: prefixed("g:matches:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+		game := parseGameToken(strings.TrimPrefix(data, "g:matches:"))
 		if game == "" || !settings.GameEnabled(game) {
 			return false, h.upcoming(ctx, target, settings)
 		}
@@ -207,26 +213,26 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("sr:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.rulesView(ctx, target, settings, "stats:p:"+strings.TrimPrefix(data, "sr:"))
 	}},
-	{match: prefixed("menu:rules"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: prefixed("g:rules"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		// The rules are reachable from more than one place now (the menu,
 		// and the help screen in either surface), so the screen carries
 		// where it came from rather than always returning to the group
 		// menu — which, from a private chat, is a menu the reader was
 		// never on.
-		back := strings.TrimPrefix(strings.TrimPrefix(data, "menu:rules"), ":")
+		back := strings.TrimPrefix(strings.TrimPrefix(data, "g:rules"), ":")
 		if back == "" {
-			back = "menu:main"
+			back = "g:home"
 		}
 		return false, h.rulesView(ctx, target, settings, back)
 	}},
 	{match: exact("menu:help"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.helpView(ctx, target, settings.Locale, "menu:main", cb.Message.Chat.Type == "private")
+		return false, h.helpView(ctx, target, settings.Locale, "g:home", cb.Message.Chat.Type == "private")
 	}},
 	{match: prefixed("stats:p:"), handle: routeStatsPage},
 	{match: prefixed("stats:f:"), handle: routeStatsPage},
 	{match: prefixed("stats:all"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		_, game := splitGame(data)
-		return false, h.renderLeaderboard(ctx, target, settings, scoring.AllTime().ForGame(game), "menu:stats", common.UserID{Value: cb.From.ID})
+		return false, h.renderLeaderboard(ctx, target, settings, scoring.AllTime().ForGame(game), "g:stats", common.UserID{Value: cb.From.ID})
 	}},
 	{match: exact("stats:years"), handle: simple((*UpdateHandler).yearMenu)},
 	{match: prefixed("stats:months:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
@@ -493,7 +499,7 @@ func routeStatsPageAllTime(h *UpdateHandler, ctx context.Context, target replyTa
 	if parseErr != nil || page < 0 {
 		return false, newValidationError("invalid leaderboard page")
 	}
-	return false, h.renderLeaderboard(ctx, target, settings, scoring.AllTime().ForGame(game), "menu:stats", viewer, page)
+	return false, h.renderLeaderboard(ctx, target, settings, scoring.AllTime().ForGame(game), "g:stats", viewer, page)
 }
 
 func routeStatsPageYear(h *UpdateHandler, ctx context.Context, target replyTarget, settings chat.Settings, viewer common.UserID, parts []string, game competition.GameCode) (bool, error) {
@@ -505,7 +511,7 @@ func routeStatsPageYear(h *UpdateHandler, ctx context.Context, target replyTarge
 	if yearErr != nil || pageErr != nil || page < 0 {
 		return false, newValidationError("invalid yearly leaderboard page")
 	}
-	back := "menu:stats"
+	back := "g:stats"
 	if parts[5] == "y" {
 		back = "stats:years"
 	}
@@ -522,7 +528,7 @@ func routeStatsPageMonth(h *UpdateHandler, ctx context.Context, target replyTarg
 	if yearErr != nil || monthErr != nil || monthInt < 1 || monthInt > 12 || pageErr != nil || page < 0 {
 		return false, newValidationError("invalid monthly leaderboard page")
 	}
-	back := "menu:stats"
+	back := "g:stats"
 	if parts[5] == "m" {
 		back = fmt.Sprintf("stats:months:%d", year)
 	}
@@ -670,7 +676,7 @@ func routeStatsYear(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, ta
 	if parseErr != nil {
 		return false, newValidationError("invalid stats year")
 	}
-	back := "menu:stats"
+	back := "g:stats"
 	if len(parts) == 4 && parts[3] == "years" {
 		back = "stats:years"
 	}
@@ -688,7 +694,7 @@ func routeStatsMonth(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, t
 	if parseErr != nil {
 		return false, newValidationError("invalid month %q", ym)
 	}
-	back := "menu:stats"
+	back := "g:stats"
 	if len(parts) == 5 && parts[3] == "months" {
 		backYear, backErr := strconv.Atoi(parts[4])
 		if backErr != nil {
@@ -1051,4 +1057,8 @@ func routeSettingsDeferMatches(h *UpdateHandler, ctx context.Context, cb *Callba
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "defer_matches", h.Texts.Get(ternary(settings.PublishMatchesImmediately, "settings.auto_subscribe_off", "settings.auto_subscribe_on"), settings.Locale))
 	return false, h.settingsView(ctx, target, settings, cb.Message.Chat.Type == "private")
+}
+
+func routeDashboardRanking(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, s chat.Settings, data string) (bool, error) {
+	return false, h.dashboardRanking(ctx, target, s, common.UserID{Value: cb.From.ID}, data == "g:odds")
 }

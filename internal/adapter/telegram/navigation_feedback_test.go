@@ -59,7 +59,7 @@ func TestStalePanelKeepsOtherSessionAndExplainsAccess(t *testing.T) {
 			if tc.role == chat.RoleMember && tc.active {
 				notice = "error.forbidden"
 			}
-			if tc.err == nil && (!strings.Contains(string(raw), ru(t, notice)) || !strings.Contains(string(raw), "pstats:menu")) {
+			if tc.err == nil && (!strings.Contains(string(raw), ru(t, notice)) || !strings.Contains(string(raw), "d:home")) {
 				t.Error("missing access notice or unscoped way back")
 			}
 			if testutil.ToFloat64(m.Navigation.WithLabelValues("private", "settings", tc.result)) != 1 || testutil.ToFloat64(m.Navigation.WithLabelValues("private", "settings", "ok")) != 0 {
@@ -357,7 +357,7 @@ func TestPersonalLandingSurvivesRevocationAndTemporaryRoleFailure(t *testing.T) 
 			t.Fatal(err)
 		}
 		keys, _ := findKeyboardButtons(*calls)
-		if containsPrefix(keys, "hub:admin") || !containsPrefix(keys, "pstats:settings") || !containsPrefix(keys, "pstats:help") {
+		if containsPrefix(keys, "hub:admin") || !containsPrefix(keys, "d:settings") || !containsPrefix(keys, "d:profile") {
 			t.Fatal("unavailable group blocked personal actions or left stale administration")
 		}
 	}
@@ -391,7 +391,7 @@ func TestLandingSharesMembershipOnceAndRechecksNextTap(t *testing.T) {
 			t.Fatal(err)
 		}
 		keys, _ := findKeyboardButtons(*calls)
-		if containsPrefix(keys, "hub:admin") != (i == 0) || reader.reads != min(i+1, 2) {
+		if containsPrefix(keys, "hub:admin") || reader.reads != min(i+1, 2) {
 			t.Fatal("stale role or day visible")
 		}
 		if n := roles.calls.Load(); n != int64(i+1) {
@@ -399,7 +399,7 @@ func TestLandingSharesMembershipOnceAndRechecksNextTap(t *testing.T) {
 		}
 	}
 	roles.role = chat.RoleAdministrator
-	if err := h.handleCallback(t.Context(), teamMatchPrivateCB(1, "hub:personal")); err != nil {
+	if err := h.handleCallback(t.Context(), teamMatchPrivateCB(1, "d:home")); err != nil {
 		t.Fatal(err)
 	}
 	if roles.calls.Load() != 4 || reader.reads != 3 {

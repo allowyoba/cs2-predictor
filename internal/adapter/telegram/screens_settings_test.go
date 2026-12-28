@@ -59,7 +59,7 @@ func TestSettings_OffersEverySettingExactlyOnce(t *testing.T) {
 			t.Fatalf("%s appears %d times on the settings screen, want exactly 1: %v", route, got, cds)
 		}
 	}
-	if !slices.Contains(cds, "menu:main") {
+	if !slices.Contains(cds, "g:home") {
 		t.Fatalf("the settings screen has no way back: %v", cds)
 	}
 }

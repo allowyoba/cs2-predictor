@@ -76,7 +76,7 @@ func TestNavigationThroughMiniAppRouter(t *testing.T) {
 			m := app.NewMetrics(reg)
 			handler := NewRouter(RouterDeps{Webhook: http.NotFoundHandler(), Registry: reg, Metrics: m, Log: slog.Default(), MiniApp: grantedDeps(), Menu: navigationMenu{tc.menu}})
 			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, settingsRequest(t, tc.method, "/api/miniapp/v1/me/"+tc.path, tc.token, common.MenuAction{Callback: "pstats:menu"}))
+			handler.ServeHTTP(w, settingsRequest(t, tc.method, "/api/miniapp/v1/me/"+tc.path, tc.token, common.MenuAction{Callback: "d:home"}))
 			if w.Code != tc.status {
 				t.Fatalf("status %d, want %d", w.Code, tc.status)
 			}

@@ -107,7 +107,7 @@ func (h *UpdateHandler) insightsKeyboard(ctx context.Context, locale common.Loca
 		}
 		rows = append(rows, row)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:menu")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "d:home")})
 	return &InlineKeyboard{InlineKeyboard: rows}
 }
 

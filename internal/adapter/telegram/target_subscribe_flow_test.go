@@ -105,26 +105,27 @@ func targetCallback(chatID int64, data string) *CallbackQuery {
 }
 
 // Team/player follows are independent of tournament subscriptions.
-func TestTargets_MenuIsReachableFromGroupHome(t *testing.T) {
+func TestTargets_MenuIsReachableFromPrivateManagement(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server)
 	settings := targetTestChat(t, handler, chats, common.ChatID{Value: -100})
 
-	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "menu:main")); err != nil {
+	handler.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
+	if err := handler.openManagedChat(t.Context(), sendTarget(common.ChatID{Value: 1}, nil), common.UserID{Value: 1}, common.LocaleRU, settings.ChatID); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
 	if !slices.Contains(cds, "menu:targets") {
-		t.Fatalf("no follow-a-team entry on the group home: %v", cds)
+		t.Fatalf("missing private team management %v", cds)
 	}
-
-	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "menu:targets")); err != nil {
+	*calls = nil
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, chatScope(settings.ChatID).prefix()+"menu:targets")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ = findKeyboardButtons(*calls)
 	if !slices.Contains(cds, "targets:browse:0") || !slices.Contains(cds, "targets:mine") {
-		t.Fatalf("targets menu missing follow/mine buttons: %v", cds)
+		t.Fatalf("no targets %v", cds)
 	}
 }
 

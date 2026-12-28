@@ -248,7 +248,7 @@ func (h *UpdateHandler) backButton(locale common.LocaleCode, data string) Inline
 func (h *UpdateHandler) refuse(ctx context.Context, target replyTarget, locale common.LocaleCode, backData string) error {
 	common.DenyNavigation(ctx)
 	if backData == "" {
-		backData = "hub:root"
+		backData = "d:home"
 	}
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, backData)}}}
 	return h.respond(ctx, target, h.Texts.Get("error.forbidden", locale), kb)
@@ -288,6 +288,6 @@ func (h *UpdateHandler) unavailableGroup(ctx context.Context, target replyTarget
 
 func (h *UpdateHandler) personalMenuNotice(ctx context.Context, target replyTarget, locale common.LocaleCode, text string) error {
 	ctx = withCallbackScope(ctx, callbackScope{})
-	back := button(h.Texts.Get("callback.personal_menu", locale), "pstats:menu")
+	back := button(h.Texts.Get("callback.personal_menu", locale), "d:home")
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: [][]InlineButton{{back}}})
 }

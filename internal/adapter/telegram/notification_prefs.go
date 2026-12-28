@@ -79,7 +79,7 @@ func (h *UpdateHandler) notificationsMenu(ctx context.Context, target replyTarge
 		key := "favorites." + string(mode)
 		rows = append(rows, []InlineButton{button(h.Texts.Get("favorites.title", locale)+" · "+h.Texts.Get(key, locale), "team:home")})
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:settings")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "d:settings")})
 
 	text := bold(h.Texts.Get("notify.title", locale)) + "\n\n" + h.Texts.Get("notify.explainer", locale)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})

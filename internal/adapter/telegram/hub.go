@@ -9,12 +9,11 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// startLanding adds the administration entry for users with management access.
 func (h *UpdateHandler) startLanding(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	return h.privateStatsMenu(withCallbackScope(ctx, callbackScope{}), target, userID, locale)
 }
 
-// Group checks are optional on the personal landing. Keep the cabinet usable during an outage.
+// Keep personal settings usable during a group permission outage.
 func (h *UpdateHandler) hasHubAccess(ctx context.Context, user common.UserID) bool {
 	if h.isTeamMatchOperator(ctx, user) {
 		return true
@@ -42,10 +41,10 @@ func (h *UpdateHandler) adminHub(ctx context.Context, target replyTarget, userID
 		if p := surfaceFrom(ctx); p != nil && p.menu != nil {
 			return chat.ErrAccessDenied
 		}
-		return h.refuse(ctx, target, locale, "hub:root")
+		return h.refuse(ctx, target, locale, "d:home")
 	}
 	if p := surfaceFrom(ctx); p == nil || p.menu == nil {
-		rows = append(rows, []InlineButton{h.backButton(locale, "hub:root")})
+		rows = append(rows, []InlineButton{h.backButton(locale, "d:settings")})
 	}
 	return h.respond(ctx, target, bold(h.Texts.Get("hub.admin", locale)), &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -104,7 +103,7 @@ func (h *UpdateHandler) toggleCrestSource(ctx context.Context, target replyTarge
 // same way every other operator-only screen in this package does.
 func (h *UpdateHandler) systemToolsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	if !h.isTeamMatchOperator(ctx, userID) {
-		return h.refuse(ctx, target, locale, "hub:root")
+		return h.refuse(ctx, target, locale, "d:home")
 	}
 	rows := [][]InlineButton{
 		{button(h.Texts.Get("hub.team_matches", locale), "team_matches:list:0")},

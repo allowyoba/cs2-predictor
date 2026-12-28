@@ -581,6 +581,12 @@ func TestInstantPublication(t *testing.T) {
 			t.Fatalf("instant: %+v %v", got, err)
 		}
 	}
+	if games, err := catalog.RecentChatResults(ctx, id); err != nil || len(games) != 1 || games[0].ID != m.ID {
+		t.Fatalf("settled results %d %v", len(games), err)
+	}
+	if games, err := catalog.RecentChatResults(ctx, common.ChatID{Value: -99122}); err != nil || len(games) != 0 {
+		t.Fatal("cross-group results", err)
+	}
 	checkBalance(1)
 	for _, at := range []time.Time{published, start} {
 		if _, err := pool.Exec(ctx, "UPDATE esport_match SET actual_started_at=$2 WHERE id=$1", m.ID.Value, at); err != nil {

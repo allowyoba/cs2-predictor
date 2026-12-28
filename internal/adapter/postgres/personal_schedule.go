@@ -207,3 +207,15 @@ func scanPendingPolls(rows pgx.Rows) ([]scoring.PendingPoll, error) {
 	}
 	return result, rows.Err()
 }
+
+// RecentChatResults excludes other groups' polls and pending corrections.
+func (r *CompetitionRepository) RecentChatResults(ctx context.Context, id common.ChatID) ([]competition.Match, error) {
+	return r.findMatches(ctx, `
+ WHERE m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
+ AND EXISTS (SELECT 1 FROM match_poll p JOIN match_settlement s ON s.poll_id=p.id
+ JOIN telegram_chat c ON c.id=p.chat_id AND c.active
+ WHERE p.match_id=m.id AND p.chat_id=$1 AND p.status='CLOSED' AND NOT s.needs_vote_recount
+ AND ((p.first_team_id=mt1.team_id AND p.second_team_id=mt2.team_id)
+ OR (p.first_team_id=mt2.team_id AND p.second_team_id=mt1.team_id)))
+ ORDER BY COALESCE(m.actual_started_at,m.scheduled_at) DESC NULLS LAST,m.id LIMIT 5`, id.Value)
+}

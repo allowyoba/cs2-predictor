@@ -121,7 +121,7 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 		if id.Value != 0 && !cycle {
 			common.DenyNavigation(ctx)
 		}
-		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "pstats:menu")}}})
+		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "d:home")}}})
 	}
 	text, rows := h.playerContent(view, locale, true)
 	if row := h.competitionsRow(locale, view.group.ChatID); len(row) > 0 {
@@ -140,7 +140,7 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 	if row := h.miniAppRow(ctx, user, locale); row != nil {
 		rows = append(rows, row)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:menu")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "d:home")})
 	ctx = h.playerCard(ctx, view, locale, text)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -224,7 +224,7 @@ func (h *UpdateHandler) playerSummary(view *playerView, locale common.LocaleCode
 		}
 	}
 	lines = append(lines, h.dayResults(view, locale, false)...)
-	rows = append(rows, []InlineButton{button(h.Texts.Get("day.matches", locale), playerCallback(id, 0))})
+
 	return strings.Join(lines, "\n"), rows
 }
 

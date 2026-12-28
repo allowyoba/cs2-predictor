@@ -54,7 +54,7 @@ func (h *UpdateHandler) settingsView(ctx context.Context, target replyTarget, se
 	if dmContext && controls.settings && category == "" {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("settings.apply_all", locale), "bulk:menu")})
 	}
-	back := "menu:main"
+	back := "g:home"
 	if category != "" {
 		back = "settings:root"
 	}

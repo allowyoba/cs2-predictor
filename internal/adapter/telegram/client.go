@@ -591,7 +591,7 @@ func button(text, callbackData string) InlineButton {
 		b.Style = "danger"
 	case strings.HasPrefix(callbackData, "subscribe:"), strings.HasPrefix(callbackData, "setup:send:"), strings.HasPrefix(callbackData, "settings:survey:send:"), strings.HasPrefix(callbackData, "moderators:permapply:"):
 		b.Style = "success"
-	case callbackData == "menu:upcoming", strings.HasPrefix(callbackData, "setup:review:"):
+	case callbackData == "g:matches", strings.HasPrefix(callbackData, "setup:review:"):
 		b.Style = "primary"
 	}
 	return b

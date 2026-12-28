@@ -79,12 +79,12 @@ func TestMenuHelpCallback_RendersAndBacksToMainMenu(t *testing.T) {
 	}
 	row, _ := rows[len(rows)-1].([]any)
 	btn, _ := row[0].(map[string]any)
-	if btn["callback_data"] != "menu:main" {
-		t.Fatalf("expected the back button to point at menu:main, got %+v", btn)
+	if btn["callback_data"] != "g:home" {
+		t.Fatalf("expected the back button to point at g:home, got %+v", btn)
 	}
 }
 
-func TestPstatsHelpCallback_RendersAndBacksToPersonalMenu(t *testing.T) {
+func TestPstatsHelpCallback_RendersAndBacksToSettings(t *testing.T) {
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
 	handler, _ := newTestHandler(t, srv)
@@ -109,16 +109,12 @@ func TestPstatsHelpCallback_RendersAndBacksToPersonalMenu(t *testing.T) {
 	rows, _ := kb["inline_keyboard"].([]any)
 	lastRow, _ := rows[len(rows)-1].([]any)
 	btn, _ := lastRow[0].(map[string]any)
-	if btn["callback_data"] != "pstats:menu" {
-		t.Fatalf("expected the back button to point at pstats:menu, got %+v", btn)
+	if btn["callback_data"] != "d:settings" {
+		t.Fatalf("expected the back button to point at settings, got %+v", btn)
 	}
 }
 
-// TestPstatsHelpCallback_WithHubAccessBacksToHub covers the same route for
-// someone who manages a chat: modeHub offers Help itself in that case (see
-// hub.go), not privateStatsMenu, so the way out has to be the hub too — this
-// used to be hardcoded to pstats:menu regardless, the same bug Settings had.
-func TestPstatsHelpCallback_WithHubAccessBacksToHub(t *testing.T) {
+func TestPstatsHelpCallback_ManagerBacksToSettings(t *testing.T) {
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
 	handler, chats := newTestHandler(t, srv)
@@ -148,7 +144,7 @@ func TestPstatsHelpCallback_WithHubAccessBacksToHub(t *testing.T) {
 	rows, _ := kb["inline_keyboard"].([]any)
 	lastRow, _ := rows[len(rows)-1].([]any)
 	btn, _ := lastRow[0].(map[string]any)
-	if btn["callback_data"] != "hub:root" {
-		t.Fatalf("expected the back button to point at hub:root, got %+v", btn)
+	if btn["callback_data"] != "d:settings" {
+		t.Fatalf("expected the back button to point at settings, got %+v", btn)
 	}
 }

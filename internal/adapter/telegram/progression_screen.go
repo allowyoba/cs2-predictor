@@ -53,7 +53,7 @@ func (h *UpdateHandler) sendProgressionChart(ctx context.Context, target replyTa
 	if err != nil {
 		// Back to the board this chart was opened from: a screen that says
 		// "nothing to draw" and offers nothing to do is a dead end.
-		back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "menu:stats")}}}
+		back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "g:stats")}}}
 		return h.respond(ctx, target, h.Texts.Get("chart.empty", settings.Locale), back)
 	}
 	return h.publishChart(ctx, target, img)
@@ -108,7 +108,7 @@ func (h *UpdateHandler) sendRankChart(ctx context.Context, target replyTarget, s
 	if err != nil {
 		// Back to the board this chart was opened from: a screen that says
 		// "nothing to draw" and offers nothing to do is a dead end.
-		back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "menu:stats")}}}
+		back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "g:stats")}}}
 		return h.respond(ctx, target, h.Texts.Get("chart.empty", settings.Locale), back)
 	}
 	return h.publishChart(ctx, target, img)

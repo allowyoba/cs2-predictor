@@ -63,7 +63,7 @@ func TestUpcoming_ChatWithSeveralGamesChoosesOneFirst(t *testing.T) {
 	// Stored order must not decide the button order.
 	settings := statsSettings(competition.GameDota2, competition.GameCS2)
 
-	tapUpcoming(t, h, settings, "menu:upcoming")
+	tapUpcoming(t, h, settings, "g:matches")
 
 	body := lastText(*calls)
 	if !strings.Contains(body, ru(t, "upcoming.choose_game")) {
@@ -73,7 +73,7 @@ func TestUpcoming_ChatWithSeveralGamesChoosesOneFirst(t *testing.T) {
 		t.Fatalf("the picker must not list matches yet: %q", body)
 	}
 	buttons, _ := findKeyboardButtons(*calls)
-	if want := []string{"menu:upcoming:c", "menu:upcoming:d", "menu:main"}; !slices.Equal(buttons, want) {
+	if want := []string{"g:matches:c", "g:matches:d", "g:home"}; !slices.Equal(buttons, want) {
 		t.Fatalf("buttons = %v, want %v", buttons, want)
 	}
 }
@@ -84,8 +84,8 @@ func TestUpcoming_GameButtonListsOnlyThatGame(t *testing.T) {
 		wanted, foreign      string
 		wantMatches          int
 	}{
-		{name: "dota", data: "menu:upcoming:d", labelKey: "game.dota2_short", wanted: "Dota Team", foreign: "CS Team", wantMatches: 1},
-		{name: "cs2", data: "menu:upcoming:c", labelKey: "game.cs2_short", wanted: "CS Team 00", foreign: "Dota Team", wantMatches: upcomingMatchLimit},
+		{name: "dota", data: "g:matches:d", labelKey: "game.dota2_short", wanted: "Dota Team", foreign: "CS Team", wantMatches: 1},
+		{name: "cs2", data: "g:matches:c", labelKey: "game.cs2_short", wanted: "CS Team 00", foreign: "Dota Team", wantMatches: upcomingMatchLimit},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -113,7 +113,7 @@ func TestUpcoming_GameButtonListsOnlyThatGame(t *testing.T) {
 				t.Fatalf("tournament headings must not repeat the game:\n%s", body)
 			}
 			buttons, _ := findKeyboardButtons(*calls)
-			if !slices.Equal(buttons, []string{"menu:upcoming"}) {
+			if !slices.Equal(buttons, []string{"g:matches"}) {
 				t.Fatalf("expected back to lead to the picker, got %v", buttons)
 			}
 		})
@@ -131,7 +131,7 @@ func TestUpcoming_GameWithoutMatchesIsAnEmptySchedule(t *testing.T) {
 	h.Catalog = &dataCatalog{events: map[common.EventID]competition.Event{cs: {ID: cs, Name: "CS Major", Game: competition.GameCS2}}}
 	settings := statsSettings(competition.GameCS2, competition.GameDota2)
 
-	tapUpcoming(t, h, settings, "menu:upcoming:d")
+	tapUpcoming(t, h, settings, "g:matches:d")
 
 	want := ru(t, "upcoming.title") + " · " + ru(t, "game.dota2_short") + "\n\n" + ru(t, "upcoming.empty")
 	if got := lastText(*calls); got != want {
@@ -146,14 +146,14 @@ func TestUpcoming_SingleGameChatSkipsThePicker(t *testing.T) {
 	upcomingGamesFixture(h, time.Date(2026, 9, 8, 10, 0, 0, 0, time.UTC))
 	settings := statsSettings(competition.GameCS2)
 
-	tapUpcoming(t, h, settings, "menu:upcoming")
+	tapUpcoming(t, h, settings, "g:matches")
 
 	body := lastText(*calls)
 	if strings.Contains(body, ru(t, "upcoming.choose_game")) || !strings.Contains(body, "<code>") {
 		t.Fatalf("expected the schedule straight away, got:\n%s", body)
 	}
 	buttons, _ := findKeyboardButtons(*calls)
-	if !slices.Equal(buttons, []string{"menu:main"}) {
+	if !slices.Equal(buttons, []string{"g:home"}) {
 		t.Fatalf("expected back to lead to the menu, got %v", buttons)
 	}
 }
@@ -164,10 +164,10 @@ func TestUpcomingDisabledGameReturnsToCurrentSchedule(t *testing.T) {
 	h, _ := newTestHandler(t, server)
 	upcomingGamesFixture(h, time.Date(2026, 9, 8, 10, 0, 0, 0, time.UTC))
 	settings := statsSettings(competition.GameCS2)
-	tapUpcoming(t, h, settings, "menu:upcoming:d")
+	tapUpcoming(t, h, settings, "g:matches:d")
 	buttons, _ := findKeyboardButtons(*calls)
 	body := lastText(*calls)
-	if strings.Contains(body, "Dota Team") || !strings.Contains(body, "CS Team") || !slices.Equal(buttons, []string{"menu:main"}) {
+	if strings.Contains(body, "Dota Team") || !strings.Contains(body, "CS Team") || !slices.Equal(buttons, []string{"g:home"}) {
 		t.Error("a stale game button did not return to the single enabled schedule")
 	}
 }
@@ -211,7 +211,7 @@ func TestUpcomingEmptyScheduleRespectsGrants(t *testing.T) {
 					t.Fatal(err)
 				}
 				buttons, _ := findKeyboardButtons(*calls)
-				want := []string{"menu:main"}
+				want := []string{"g:home"}
 				if tc.want != "" {
 					want = append([]string{tc.want}, want...)
 				}
@@ -235,7 +235,7 @@ func TestUpcoming_UnknownGameTokenOpensThePicker(t *testing.T) {
 	upcomingGamesFixture(h, time.Date(2026, 9, 8, 10, 0, 0, 0, time.UTC))
 	settings := statsSettings(competition.GameCS2, competition.GameDota2)
 
-	tapUpcoming(t, h, settings, "menu:upcoming:x")
+	tapUpcoming(t, h, settings, "g:matches:x")
 
 	if body := lastText(*calls); !strings.Contains(body, ru(t, "upcoming.choose_game")) {
 		t.Fatalf("expected the picker, got %q", body)

@@ -28,7 +28,7 @@ func TestStatsGameFilter_AppearsOnlyForAChatFollowingSeveralGames(t *testing.T) 
 	server, _ := newRecordingServer(t)
 	defer server.Close()
 	h, _ := newTestHandler(t, server)
-	callback := func(p scoring.StatsPeriod) string { return leaderboardPageData(p, 0, "menu:stats") }
+	callback := func(p scoring.StatsPeriod) string { return leaderboardPageData(p, 0, "g:stats") }
 
 	if row := h.statsGameFilterRow(statsSettings(competition.GameCS2), scoring.AllTime(), callback); row != nil {
 		t.Fatalf("one game means nothing to choose between, got %+v", row)
@@ -51,7 +51,7 @@ func TestStatsGameFilter_AppearsOnlyForAChatFollowingSeveralGames(t *testing.T) 
 func TestStatsGameFilter_SurvivesPeriodChangesAndPaging(t *testing.T) {
 	dota := scoring.AllTime().ForGame(competition.GameDota2)
 
-	page := leaderboardPageData(dota, 2, "menu:stats")
+	page := leaderboardPageData(dota, 2, "g:stats")
 	if !strings.HasSuffix(page, ":d") {
 		t.Fatalf("paging lost the game: %q", page)
 	}
@@ -67,7 +67,7 @@ func TestStatsGameFilter_SurvivesPeriodChangesAndPaging(t *testing.T) {
 	}
 	// All games is the widest view and carries no token at all, exactly
 	// like every callback did before the filter existed.
-	if got := leaderboardPageData(scoring.AllTime(), 0, "menu:stats"); strings.HasSuffix(got, ":d") || strings.HasSuffix(got, ":c") {
+	if got := leaderboardPageData(scoring.AllTime(), 0, "g:stats"); strings.HasSuffix(got, ":d") || strings.HasSuffix(got, ":c") {
 		t.Fatalf("the unfiltered view carries no game token: %q", got)
 	}
 }
@@ -94,7 +94,7 @@ func TestStatsPage_RendersTheChosenGameAndKeepsIt(t *testing.T) {
 	if err := chats.SetEnabledGames(context.Background(), settings.ChatID, settings.EnabledGames); err != nil {
 		t.Fatal(err)
 	}
-	data := leaderboardPageData(scoring.AllTime().ForGame(competition.GameDota2), 0, "menu:stats")
+	data := leaderboardPageData(scoring.AllTime().ForGame(competition.GameDota2), 0, "g:stats")
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 
 	if err := h.handleCallback(context.Background(), cb); err != nil {

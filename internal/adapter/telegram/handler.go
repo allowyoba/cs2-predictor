@@ -620,7 +620,7 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 		case text == "/moderator remove":
 			cmdErr = h.changeModerator(ctx, msg, settings, false)
 		case text == "/help":
-			cmdErr = h.helpView(ctx, sendTarget(chatID, msg.MessageThreadID), settings.Locale, "menu:main", false)
+			cmdErr = h.helpView(ctx, sendTarget(chatID, msg.MessageThreadID), settings.Locale, "g:home", false)
 		}
 	}
 	return h.handleCommandError(ctx, settings, msg.MessageThreadID, cmdErr)

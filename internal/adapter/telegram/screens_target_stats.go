@@ -51,7 +51,7 @@ func (h *UpdateHandler) targetStatsMenu(ctx context.Context, target replyTarget,
 	if len(rows) == 0 {
 		body += "\n\n" + h.Texts.Get("targets.empty", settings.Locale)
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:stats")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:stats")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, body), &InlineKeyboard{InlineKeyboard: rows})
 }
 

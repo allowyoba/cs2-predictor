@@ -93,6 +93,23 @@ func navigationSection(data string) string {
 		return "survey"
 	}
 	area, rest, _ := strings.Cut(data, ":")
+	if area == "d" || area == "g" {
+		sub, _, _ := strings.Cut(rest, ":")
+		switch sub {
+		case "matches":
+			return "schedule"
+		case "events", "settings", "results":
+			return sub
+		case "stats", "rank", "odds":
+			return "stats"
+		case "predictions":
+			return "day"
+		case "profile":
+			return "player"
+		default:
+			return "menu"
+		}
+	}
 	if area == "pstats" {
 		sub, _, _ := strings.Cut(rest, ":")
 		switch sub {

@@ -166,20 +166,12 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.duelScreen(ctx, target, userID, locale, data)
 	case strings.HasPrefix(data, "pstats:day:"):
 		err = h.playerCallback(ctx, target, userID, locale, data)
-	case data == "pstats:menu":
-		err = h.privateStatsMenu(withCallbackScope(ctx, callbackScope{}), target, userID, locale)
-	case data == "pstats:settings":
-		err = h.privateSettingsMenu(ctx, target, userID, locale)
-	case data == "hub:root":
-		err = h.startLanding(ctx, target, userID, locale)
-	case data == "hub:personal":
-		err = h.legacyPersonalMenu(withCallbackScope(ctx, callbackScope{}), target, userID, locale)
+	case strings.HasPrefix(data, "d:"):
+		err = h.dashboardAction(withCallbackScope(ctx, callbackScope{}), target, userID, locale, data)
 	case data == "hub:admin":
 		err = h.adminHub(ctx, target, userID, locale)
 	case data == "hub:admin:groups":
 		err = h.managedChatsMenu(ctx, target, userID, locale, "hub:admin")
-	case data == "hub:manage":
-		err = h.managedChatsMenu(ctx, target, userID, locale, "hub:root")
 	case data == "hub:system":
 		err = h.systemToolsMenu(ctx, target, userID, locale)
 	case data == "hub:provider_status":
@@ -376,10 +368,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 			err = h.renderPersonalInsights(ctx, target, userID, locale, game, chatID)
 		}
 	case data == "pstats:help":
-		var back string
-		if back, err = h.personalRootBack(ctx, userID); err == nil {
-			err = h.helpView(ctx, target, locale, back, true)
-		}
+		err = h.helpView(ctx, target, locale, "d:settings", true)
 	case data == "pstats:rename":
 		err = h.renameMenu(ctx, target, userID, locale)
 	case data == "pstats:timezone":
@@ -471,7 +460,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		}
 		err = h.teamMatchQueueMenu(ctx, target, userID, locale, 0)
 	case data == "manage:chats":
-		err = h.managedChatsMenu(ctx, target, userID, locale, "pstats:menu")
+		err = h.managedChatsMenu(ctx, target, userID, locale, "d:home")
 	case strings.HasPrefix(data, "manage:open:"):
 		id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "manage:open:"), 36, 64)
 		if parseErr != nil || id >= 0 {
@@ -503,7 +492,8 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 			err = h.unavailableGroup(ctx, target, locale)
 		default:
 			common.InvalidateNavigation(ctx)
-			err = h.privateStatsMenu(ctx, target, userID, locale)
+			answered = true
+			err = h.toast(ctx, cb.ID, h.Texts.Get("dashboard.expired", locale))
 		}
 	}
 

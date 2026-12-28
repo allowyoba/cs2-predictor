@@ -137,7 +137,7 @@ func betsCallback(chatID *common.ChatID, listPage, page int) string {
 // otherwise.
 func betsBackTarget(chatID *common.ChatID, listPage int) string {
 	if chatID == nil {
-		return "pstats:menu"
+		return "d:home"
 	}
 	return fmt.Sprintf("pstats:chat:%d:%d", chatID.Value, listPage)
 }
@@ -266,7 +266,7 @@ func (h *UpdateHandler) betsFilterKeyboard(ctx context.Context, locale common.Lo
 	}); nav != nil {
 		rows = append(rows, nav)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:menu")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "d:home")})
 	return &InlineKeyboard{InlineKeyboard: rows}
 }
 

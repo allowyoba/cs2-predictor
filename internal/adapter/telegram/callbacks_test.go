@@ -509,7 +509,7 @@ func TestRenderLeaderboard_KeepsRowsFocusedOnRankNameAndPoints(t *testing.T) {
 	periods := []scoring.StatsPeriod{scoring.AllTime(), scoring.ForYear(2026), scoring.ForMonth(2026, time.September)}
 	for _, period := range periods {
 		*calls = nil
-		if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, period, "menu:stats", common.UserID{}); err != nil {
+		if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, period, "g:stats", common.UserID{}); err != nil {
 			t.Fatal(err)
 		}
 		body := recordedText((*calls)[0])
@@ -537,7 +537,7 @@ func TestRenderLeaderboard_FormatsPositionsAndAppliesPeriodName(t *testing.T) {
 	}}
 	handler.Scoring = sc
 
-	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "menu:stats", common.UserID{}); err != nil {
+	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "g:stats", common.UserID{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*calls) != 1 {
@@ -771,7 +771,7 @@ func TestRenderLeaderboard_PaginatesAndKeepsViewerVisible(t *testing.T) {
 	handler.Scoring = &dataScoring{leaderboard: standings}
 	viewer := common.UserID{Value: 12}
 
-	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "menu:stats", viewer); err != nil {
+	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "g:stats", viewer); err != nil {
 		t.Fatal(err)
 	}
 	text := lastText(*calls)
@@ -784,7 +784,7 @@ func TestRenderLeaderboard_PaginatesAndKeepsViewerVisible(t *testing.T) {
 	}
 
 	*calls = nil
-	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "menu:stats", viewer, 1); err != nil {
+	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "g:stats", viewer, 1); err != nil {
 		t.Fatal(err)
 	}
 	text = lastText(*calls)

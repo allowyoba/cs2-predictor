@@ -28,9 +28,9 @@ func (h *UpdateHandler) helpView(ctx context.Context, target replyTarget, locale
 // come from.
 func rulesTarget(backData string) string {
 	if backData == "" {
-		return "menu:rules"
+		return "g:rules"
 	}
-	return "menu:rules:" + backData
+	return "g:rules:" + backData
 }
 
 func (h *UpdateHandler) rulesView(ctx context.Context, target replyTarget, settings chat.Settings, back string) error {

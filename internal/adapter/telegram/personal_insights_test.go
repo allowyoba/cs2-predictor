@@ -159,7 +159,7 @@ func TestPrivateStatsMenu_OffersInsights(t *testing.T) {
 	handler, personal, calls := setupInsightsTest(t, nil)
 	personal.months = []scoring.StatsMonth{{Year: 2026, Month: time.September}}
 
-	data := "pstats:menu"
+	data := "d:profile"
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 42, FirstName: "Alex"},
 		Message: &Message{MessageID: 3, Chat: Chat{ID: 42, Type: "private"}}, Data: &data}
 	if err := handler.handlePrivateCallback(context.Background(), cb); err != nil {
@@ -204,7 +204,7 @@ func TestMiniAppAnalyticsLivesInPersonalCabinet(t *testing.T) {
 			}
 		}
 	}
-	for _, destination := range []string{"pstats:results", "pstats:insights", "pstats:bets:0", "pstats:achievements"} {
+	for _, destination := range []string{"d:matches", "d:predictions", "d:rank", "d:events"} {
 		if appRow < 0 || !slices.Contains(beforeApp, destination) {
 			t.Fatalf("missing personal destination before the Mini App: %s", destination)
 		}

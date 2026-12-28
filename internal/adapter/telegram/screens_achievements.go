@@ -20,7 +20,7 @@ import (
 
 // achievementsView renders the shelf.
 func (h *UpdateHandler) achievementsView(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	back := "pstats:menu"
+	back := "d:home"
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, back)}}}
 	if h.Milestones == nil {
 		return h.respond(ctx, target, h.Texts.Get("achievements.empty", locale), kb)

@@ -220,7 +220,7 @@ func (h *UpdateHandler) oddsContest(ctx context.Context, cb *CallbackQuery, targ
 	for _, o := range poll.Options {
 		rows = append(rows, []InlineButton{button(poll.Odds.Label(o.Score), fmt.Sprintf("odds:vote:%s:%d", id.String(), o.Index))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:stats")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:stats")})
 	text, err := h.oddsContestText(ctx, *poll, settings)
 	if errors.Is(err, prediction.ErrOddsContestClosed) {
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("odds.contest_closed", settings.Locale))
@@ -290,7 +290,7 @@ func (h *UpdateHandler) oddsContests(ctx context.Context, cb *CallbackQuery, tar
 		}
 		rows = append(rows, []InlineButton{button(truncate(m.FirstTeam.Name+" — "+m.SecondTeam.Name, 45), "odds:play:"+p.ID.Value.String())})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:stats")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:stats")})
 	text := h.Texts.Get("odds.contests", settings.Locale)
 	if len(polls) == 0 {
 		text += "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
@@ -353,7 +353,7 @@ func (h *UpdateHandler) personalOddsContests(ctx context.Context, target replyTa
 	if len(rows) == 0 {
 		text += "\n\n" + h.Texts.Get("stats.empty", locale)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:menu")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "d:home")})
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 func (h *UpdateHandler) oddsMemberChats(ctx context.Context, polls []prediction.Poll, user common.UserID) (map[common.ChatID]string, error) {

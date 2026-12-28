@@ -53,57 +53,38 @@ func (h *UpdateHandler) visibleControls(ctx context.Context, target replyTarget,
 }
 
 func (h *UpdateHandler) groupNavigation(locale common.LocaleCode) []InlineButton {
-	return []InlineButton{button(h.Texts.Get("menu.upcoming", locale), "menu:upcoming"), button(h.Texts.Get("menu.stats", locale), "menu:stats")}
+	return []InlineButton{button(h.Texts.Get("menu.upcoming", locale), "g:matches"), button(h.Texts.Get("menu.stats", locale), "g:stats")}
 }
 
 func (h *UpdateHandler) menu(ctx context.Context, target replyTarget, settings chat.Settings, dmContext bool) error {
+	if !dmContext {
+		return h.groupDashboard(ctx, target, settings)
+	}
 	locale := settings.Locale
 	var rows [][]InlineButton
 	controls, err := h.visibleControls(ctx, target, settings.ChatID)
 	if err != nil {
 		return err
 	}
-	switch {
-	case dmContext:
-		rows = [][]InlineButton{
-			h.groupNavigation(locale),
-			{button(h.Texts.Get("menu.events", locale), "menu:events")},
-		}
-		if controls.matches {
-			rows = append(rows, []InlineButton{button(h.Texts.Get("targets.menu_entry", locale), "menu:targets")})
-		}
-		rows = append(rows,
-			[]InlineButton{button(h.Texts.Get("menu.settings", locale), "menu:settings")},
-			[]InlineButton{button(h.Texts.Get("menu.help", locale), "menu:help")},
-			[]InlineButton{h.backButton(locale, "hub:admin:groups")})
-	default:
-		rows = [][]InlineButton{
-			h.groupNavigation(locale),
-			{button(h.Texts.Get("menu.rules", locale), "menu:rules"), button(h.Texts.Get("menu.help", locale), "menu:help")},
-		}
-		if links := h.privateGroupLinks(settings); len(links) > 0 {
-			rows = append(rows, links)
-		} else {
-			// BotUsername hasn't been resolved (shouldn't happen outside
-			// tests/a getMe outage) — fall back to the direct in-group
-			// entry points rather than hide admin actions entirely.
-			rows = append(rows, []InlineButton{button(h.Texts.Get("menu.events", locale), "menu:events"), button(h.Texts.Get("menu.settings", locale), "menu:settings")}, []InlineButton{button(h.Texts.Get("targets.menu_entry", locale), "menu:targets")})
-		}
+	rows = [][]InlineButton{
+		h.groupNavigation(locale),
+		{button(h.Texts.Get("menu.events", locale), "menu:events")},
 	}
-	text := h.Texts.Get("menu.title", locale)
-	if !dmContext && h.BotUsername != "" {
-		text += "\n" + h.Texts.Get("menu.private_hint", locale)
+	if controls.matches {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("targets.menu_entry", locale), "menu:targets")})
 	}
-	if dmContext {
-		text = "🎮 " + bold(escapeHTML(settings.Title)) + "\n" + h.Texts.Get("menu.manage_context", locale)
-	}
+	rows = append(rows,
+		[]InlineButton{button(h.Texts.Get("menu.settings", locale), "menu:settings")},
+		[]InlineButton{button(h.Texts.Get("menu.help", locale), "menu:help")},
+		[]InlineButton{h.backButton(locale, "hub:admin")})
+	text := "🎮 " + bold(escapeHTML(settings.Title)) + "\n" + h.Texts.Get("menu.manage_context", locale)
 	// A chat that has picked no game gets nothing at all — no tournaments
 	// to find, no polls, no leaderboard — and nothing on this screen would
 	// otherwise say why. The one step that unblocks everything else goes
 	// first, and only until it is done.
 	if len(settings.EnabledGames) == 0 {
 		text += "\n\n" + h.Texts.Get("menu.setup_games", locale)
-		if dmContext && controls.settings {
+		if controls.settings {
 			rows = append([][]InlineButton{{button(h.Texts.Get("settings.games", locale), "settings:games")}}, rows...)
 		}
 	}
@@ -114,7 +95,7 @@ func (h *UpdateHandler) readOnlyGroupMenu(ctx context.Context, target replyTarge
 	rows := [][]InlineButton{
 		h.groupNavigation(settings.Locale),
 		{button(h.Texts.Get("menu.help", settings.Locale), "menu:help")},
-		{h.backButton(settings.Locale, "pstats:menu")},
+		{h.backButton(settings.Locale, "d:home")},
 	}
 	text := "🎮 " + bold(escapeHTML(settings.Title)) + "\n" + h.Texts.Get("menu.view_context", settings.Locale)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
@@ -146,7 +127,7 @@ func (h *UpdateHandler) eventMenu(ctx context.Context, target replyTarget, setti
 	if controls.events {
 		actions = append([]InlineButton{button(h.Texts.Get("events.add", settings.Locale), "events:add")}, actions...)
 	}
-	rows := [][]InlineButton{actions, {h.backButton(settings.Locale, "menu:main")}}
+	rows := [][]InlineButton{actions, {h.backButton(settings.Locale, "g:home")}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, bold(escapeHTML(h.Texts.Get("menu.events", settings.Locale)))), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -487,7 +468,14 @@ func (h *UpdateHandler) subscribedEventsPage(ctx context.Context, target replyTa
 	if !hasEvents && canEdit {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("events.add", settings.Locale), "events:add")})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:events")})
+	back := "menu:events"
+	if !dmContext {
+		back = "g:home"
+		if target.chatID.Value > 0 {
+			back = dashboardRoute("home", settings.ChatID)
+		}
+	}
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, back)})
 	body := h.emptySubscriptionsText(settings, canEdit)
 	if hasEvents {
 		body = bold(escapeHTML(h.Texts.Get("events.mine", settings.Locale))) + "\n" +
@@ -609,11 +597,11 @@ func (h *UpdateHandler) upcoming(ctx context.Context, target replyTarget, settin
 	var games []InlineButton
 	for _, game := range competition.Games {
 		if settings.GameEnabled(game) {
-			games = append(games, button(h.Texts.Get(gameShortLabelKey(game), settings.Locale), "menu:upcoming:"+gameToken(game)))
+			games = append(games, button(h.Texts.Get(gameShortLabelKey(game), settings.Locale), "g:matches:"+gameToken(game)))
 		}
 	}
 	text := h.Texts.Get("upcoming.title", settings.Locale) + "\n\n" + h.Texts.Get("upcoming.choose_game", settings.Locale)
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{games, {h.backButton(settings.Locale, "menu:main")}}}
+	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{games, {h.backButton(settings.Locale, "g:home")}}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }
 
@@ -643,10 +631,10 @@ func (h *UpdateHandler) upcomingMatches(ctx context.Context, target replyTarget,
 		return err
 	}
 	title := h.Texts.Get("upcoming.title", settings.Locale)
-	back := "menu:main"
+	back := "g:home"
 	if game != "" {
 		title += " · " + h.Texts.Get(gameShortLabelKey(game), settings.Locale)
-		back = "menu:upcoming"
+		back = "g:matches"
 	}
 	text := title + "\n\n" + body
 	rows = append(rows, h.upcomingVoteRows(upcoming, settings.Locale)...)

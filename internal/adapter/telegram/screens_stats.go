@@ -40,7 +40,7 @@ func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, setti
 		return err
 	}
 	if len(available) == 0 {
-		rows := [][]InlineButton{{button(h.Texts.Get("stats.teams", settings.Locale), "stats:teams")}, {h.backButton(settings.Locale, "menu:main")}}
+		rows := [][]InlineButton{{button(h.Texts.Get("stats.teams", settings.Locale), "stats:teams")}, {h.backButton(settings.Locale, "g:home")}}
 		rows = append(h.oddsMenuRows(ctx, settings), rows...)
 		text := h.Texts.Get("stats.choose", settings.Locale) + "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
 		if target.chatID != settings.ChatID {
@@ -62,7 +62,7 @@ func (h *UpdateHandler) statsMenu(ctx context.Context, target replyTarget, setti
 			rows = append(rows, []InlineButton{urlButton(h.Texts.Get("stats.open_dm", settings.Locale), link)})
 		}
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:main")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:home")})
 	text := h.Texts.Get("stats.choose", settings.Locale)
 	if target.chatID != settings.ChatID {
 		text = h.Texts.Get("stats.managed_choose", settings.Locale, escapeHTML(settings.Title))
@@ -88,7 +88,7 @@ func (h *UpdateHandler) yearMenu(ctx context.Context, target replyTarget, settin
 			button(h.Texts.Get("stats.months_button", settings.Locale), fmt.Sprintf("stats:months:%d", y)),
 		})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:stats")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:stats")})
 	text := bold(escapeHTML(h.Texts.Get("stats.year", settings.Locale)))
 	if len(seen) == 0 {
 		text += "\n\n" + h.Texts.Get("stats.empty", settings.Locale)
@@ -158,7 +158,7 @@ func (h *UpdateHandler) eventStatsMenu(ctx context.Context, target replyTarget, 
 	rows := h.gameSectionRows(ordered, settings.Locale, func(event competition.Event) []InlineButton {
 		return []InlineButton{button(event.Tier.Badge()+truncate(event.Name, 48), "stats:event:"+event.ID.Value.String())}
 	})
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:stats")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:stats")})
 	body := h.Texts.Get("stats.empty", settings.Locale)
 	if len(rows) > 1 {
 		body = bold(escapeHTML(h.Texts.Get("stats.event", settings.Locale)))
@@ -584,9 +584,9 @@ func sortedPeriodShortcuts(period scoring.StatsPeriod, back string, order scorin
 		month = sampleCallback(leaderboardPageData(period, 0, back, order), sample)
 	}
 	if period.Kind == scoring.PeriodMonth || period.Kind == scoring.PeriodYear {
-		year = sampleCallback(leaderboardPageData(scoring.ForYear(period.Year).ForGame(period.Game), 0, "menu:stats", order), sample)
+		year = sampleCallback(leaderboardPageData(scoring.ForYear(period.Year).ForGame(period.Game), 0, "g:stats", order), sample)
 	}
-	return month, year, sampleCallback(leaderboardPageData(scoring.AllTime().ForGame(period.Game), 0, "menu:stats", order), sample)
+	return month, year, sampleCallback(leaderboardPageData(scoring.AllTime().ForGame(period.Game), 0, "g:stats", order), sample)
 }
 
 func aiLeaderboardHint(texts *Texts, locale common.LocaleCode, rows []scoring.UserStanding) []any {

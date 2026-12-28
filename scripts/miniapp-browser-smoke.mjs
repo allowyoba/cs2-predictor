@@ -229,11 +229,11 @@ try {
       if (!adminAllowed) return route.fulfill({ json: { messages: [] } });
       return route.fulfill({ json: { messages: [{ text: 'Administration', reply_markup: { inline_keyboard: [
         [{ text: 'Manage groups', callback_data: 'hub:admin:groups' }],
-        [{ text: 'Personal menu', callback_data: 'pstats:menu' }],
+        [{ text: 'Personal menu', callback_data: 'd:home' }],
       ] } }] } });
     }
-    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'pstats:menu') {
-      assert.deepEqual(route.request().postDataJSON(), { callback: 'pstats:menu' });
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'd:home') {
+      assert.deepEqual(route.request().postDataJSON(), { callback: 'd:home' });
       return route.fulfill({ json: { messages: [{ text: 'Personal dashboard' }] } });
     }
     if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.includes('setup:')) {

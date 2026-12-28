@@ -27,8 +27,8 @@ func TestScreens_NoDeadEnds(t *testing.T) {
 	_, _ = chats.Save(context.Background(), settings)
 
 	for _, data := range []string{
-		"menu:main", "menu:stats", "menu:events", "menu:settings", "menu:rules",
-		"menu:upcoming", "events:add", "events:mine", "settings:moderators",
+		"g:home", "g:stats", "menu:events", "menu:settings", "g:rules",
+		"g:matches", "events:add", "events:mine", "settings:moderators",
 		"settings:history", "settings:timezone", "stats:all", "stats:years", "stats:events",
 	} {
 		*calls = nil
@@ -173,11 +173,11 @@ func TestLeaderboard_OffersAWayBackToTheStatsMenu(t *testing.T) {
 	settings := chat.Settings{ChatID: common.ChatID{Value: -1}, Title: "Test Chat", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}
 	_, _ = chats.Save(context.Background(), settings)
 
-	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "menu:stats", common.UserID{}); err != nil {
+	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "g:stats", common.UserID{}); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "menu:stats") {
+	if !slices.Contains(cds, "g:stats") {
 		t.Fatalf("leaderboard is a dead end, got %v", cds)
 	}
 }

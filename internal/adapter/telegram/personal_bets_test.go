@@ -21,7 +21,7 @@ func TestPrivateStatsMenu_OffersBets(t *testing.T) {
 	handler, personal, calls := setupInsightsTest(t, nil)
 	personal.months = []scoring.StatsMonth{{Year: 2026, Month: time.September}}
 
-	if err := handler.handlePrivateCallback(context.Background(), betsCB("pstats:menu")); err != nil {
+	if err := handler.handlePrivateCallback(context.Background(), betsCB("d:profile")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)

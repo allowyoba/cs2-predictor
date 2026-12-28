@@ -91,7 +91,7 @@ func TestMenu_ShowsDMHandoffButtonInGroupWhenBotUsernameSet(t *testing.T) {
 	}
 
 	cds, urls := findKeyboardButtons(*calls)
-	if !containsPrefix(urls, "https://t.me/cs2predictor_bot?start=admin_") {
+	if !containsPrefix(urls, "https://t.me/cs2predictor_bot?start=profile_") {
 		t.Fatalf("expected a DM deep-link URL button in the group /menu keyboard, got urls %v", urls)
 	}
 	for _, cd := range cds {
@@ -101,7 +101,7 @@ func TestMenu_ShowsDMHandoffButtonInGroupWhenBotUsernameSet(t *testing.T) {
 	}
 }
 
-func TestMenu_FallsBackToDirectButtonsWhenBotUsernameEmpty(t *testing.T) {
+func TestMenu_KeepsAdministrationPrivateWithoutBotUsername(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server) // BotUsername left empty
@@ -114,8 +114,8 @@ func TestMenu_FallsBackToDirectButtonsWhenBotUsernameEmpty(t *testing.T) {
 	}
 
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "menu:events") {
-		t.Fatalf("expected the direct events button when BotUsername is unresolved, got %v", cds)
+	if !slices.Contains(cds, "g:events") || slices.Contains(cds, "menu:settings") {
+		t.Fatalf("expected read-only events when BotUsername is unresolved, got %v", cds)
 	}
 }
 
@@ -225,7 +225,7 @@ func TestManagedChatsMenu_ListsChatsFromTheIndex(t *testing.T) {
 	_, _ = chats.Save(context.Background(), chatB)
 	_ = chats.RecordManaged(context.Background(), chatA.ChatID, userID)
 
-	err := handler.managedChatsMenu(context.Background(), sendTarget(common.ChatID{Value: 42}, nil), userID, common.LocaleRU, "pstats:menu")
+	err := handler.managedChatsMenu(context.Background(), sendTarget(common.ChatID{Value: 42}, nil), userID, common.LocaleRU, "d:home")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestPrivateCallback_DelegatesSettingsToggleToTheManagedChat(t *testing.T) {
 	}
 }
 
-func TestPrivateCallback_NoDMSessionFallsBackToPersonalStats(t *testing.T) {
+func TestPrivateCallback_NoDMSessionRejectsUnknownButton(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
@@ -333,17 +333,8 @@ func TestPrivateCallback_NoDMSessionFallsBackToPersonalStats(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// With no DM session, tryDelegateToManagedChat must decline and fall
-	// through to the ordinary personal-stats screen rather than erroring or
-	// silently doing nothing.
-	found := false
-	for _, c := range *calls {
-		if text, ok := c["text"].(string); ok && strings.Contains(text, ru(t, "private.cabinet_choose")) {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("expected the fallback personal-cabinet screen to render")
+	if len(*calls) != 1 || (*calls)[0]["text"] != ru(t, "dashboard.expired") {
+		t.Fatal("expected expired button notice")
 	}
 }
 

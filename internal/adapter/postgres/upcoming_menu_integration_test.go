@@ -76,7 +76,7 @@ func TestFollowedScheduleMatchesTelegramMenu(t *testing.T) {
 		if err != nil || len(list) != count {
 			t.Fatalf("%s: calendar count=%d, want %d, error=%v", stage, len(list), count, err)
 		}
-		view, err := h.Menu(ctx, common.UserID{Value: 1}, common.LocaleEN, common.MenuAction{ChatID: &id.Value, Callback: "menu:upcoming:c"})
+		view, err := h.Menu(ctx, common.UserID{Value: 1}, common.LocaleEN, common.MenuAction{ChatID: &id.Value, Callback: "g:matches:c"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +178,7 @@ func checkFollowedScheduleCard(t *testing.T, ctx context.Context, h *telegram.Up
 	defer func() { h.Client, h.Cards = client, cards }()
 	h.Client = telegram.NewClient(telegram.Config{BaseURL: srv.URL, Token: "test"}, srv.Client())
 	h.Cards = &telegram.CardManager{Client: h.Client, Switches: h.Chats.(common.NotifySwitchboard), Log: h.Log}
-	action, topic := "menu:upcoming", int64(9)
+	action, topic := "g:matches", int64(9)
 	update := telegram.Update{UpdateID: 83, CallbackQuery: &telegram.CallbackQuery{
 		ID: "fixture", From: telegram.User{ID: 5}, Data: &action, Message: &telegram.Message{
 			MessageID: 27, MessageThreadID: &topic, Chat: telegram.Chat{ID: id.Value, Type: "supergroup"},

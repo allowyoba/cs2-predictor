@@ -99,7 +99,7 @@ func (h *UpdateHandler) renderOddsPeriod(ctx context.Context, target replyTarget
 		return err
 	}
 	if !policy.ShowOdds() {
-		return h.respond(ctx, target, h.Texts.Get("odds.hidden", settings.Locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "menu:stats")}}})
+		return h.respond(ctx, target, h.Texts.Get("odds.hidden", settings.Locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "g:stats")}}})
 	}
 	reader, ok := h.Odds.(oddsPeriodReader)
 	if !ok {
@@ -127,9 +127,9 @@ func (h *UpdateHandler) renderOddsPeriod(ctx context.Context, target replyTarget
 		kb = append(kb, nav)
 	}
 	if policy.ShowStandard() {
-		kb = append(kb, []InlineButton{button(h.Texts.Get("odds.standard", settings.Locale), leaderboardPageData(period, 0, "menu:stats", scoring.OrderPoints))})
+		kb = append(kb, []InlineButton{button(h.Texts.Get("odds.standard", settings.Locale), leaderboardPageData(period, 0, "g:stats", scoring.OrderPoints))})
 	}
-	kb = append(kb, []InlineButton{h.backButton(settings.Locale, "menu:stats")})
+	kb = append(kb, []InlineButton{h.backButton(settings.Locale, "g:stats")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: kb})
 }
 

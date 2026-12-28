@@ -3621,7 +3621,7 @@
           const action = { callback: item.callback_data };
           if (item.callback_data === 'hub:admin' && surface === 'admin') loadScreenData('admin');
           else if (item.callback_data === 'hub:admin' && surface === 'menu') showScreen('admin', { deeper: true });
-          else if (item.callback_data === 'pstats:menu' && surface !== 'menu') showScreen('menu', { deeper: true, menuAction: action });
+          else if (item.callback_data === 'd:home' && surface !== 'menu') showScreen('menu', { deeper: true, menuAction: action });
           else void loadMenu(action, surface);
         });
         else if (item.copy_text?.text) button.addEventListener('click', async () => {

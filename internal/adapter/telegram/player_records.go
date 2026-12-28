@@ -16,7 +16,7 @@ func (h *UpdateHandler) recordsScreen(ctx context.Context, target replyTarget, u
 	reader, ok := h.Scoring.(scoring.PlayerProgressReader)
 	share := args[1] == "share"
 	if !ok || (len(args) == 4 && args[3] != "0") || (share && len(args) != 4) {
-		return h.refuse(ctx, target, locale, "pstats:menu")
+		return h.refuse(ctx, target, locale, "d:home")
 	}
 	report, err := reader.PlayerProgress(ctx, &group.ChatID, user, "", h.Clock.Now())
 	if err != nil {

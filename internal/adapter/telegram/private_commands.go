@@ -65,11 +65,7 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 	case strings.HasPrefix(text, "/provider_status"):
 		return h.providerStatusView(ctx, sendTarget(chatID, nil), userID, locale)
 	case text == "/help":
-		back, err := h.personalRootBack(ctx, userID)
-		if err != nil {
-			return err
-		}
-		return h.helpView(ctx, sendTarget(chatID, nil), locale, back, true)
+		return h.helpView(ctx, sendTarget(chatID, nil), locale, "d:home", true)
 	case !strings.HasPrefix(text, "/") && h.isSuggestion(msg, locale):
 		// Same reasoning as the rename reply below: user-scoped, so it
 		// must work in every DM rather than only with a managed-chat
@@ -141,6 +137,9 @@ func (h *UpdateHandler) startLink(ctx context.Context, target replyTarget, user 
 	if id, valid := parseAdminDeepLink(text); valid {
 		return h.openManagedChat(ctx, target, user, locale, id)
 	}
+	if id, valid := parseGroupLink(text, "profile_"); valid {
+		return h.dashboardProfile(ctx, target, user, locale, id)
+	}
 	if id, valid := parseGroupLink(text, playerDeepLinkPrefix); valid {
 		return h.openPlayerDay(ctx, target, user, locale, id, 0, false)
 	}
@@ -158,6 +157,6 @@ func (h *UpdateHandler) startLink(ctx context.Context, target replyTarget, user 
 }
 
 var linkSections = map[string]string{
-	"duel": "duel", "admin": "manage", "player": "pstats:day",
+	"profile": "pstats", "duel": "duel", "admin": "manage", "player": "pstats:day",
 	"stats": "stats", "pstats": "pstats:results", "invite": "invite",
 }

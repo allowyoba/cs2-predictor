@@ -37,7 +37,7 @@ func (h *UpdateHandler) favoritesScreen(ctx context.Context, target replyTarget,
 	ctx = withCallbackScope(ctx, callbackScope{})
 	store, ok := h.Chats.(subscription.FavoriteRepository)
 	if !ok {
-		return h.refuse(ctx, target, locale, "pstats:menu")
+		return h.refuse(ctx, target, locale, "d:home")
 	}
 	v := favoritesView{target: target, user: user, locale: locale, store: store}
 	args := strings.Split(data, ":")
@@ -137,7 +137,7 @@ func (h *UpdateHandler) favoriteList(ctx context.Context, v favoritesView, page 
 	}
 	lines = append(lines, "", h.Texts.Get("favorites.reminders", v.locale))
 	rows = append(rows, h.reminderChoices(v, mode)...)
-	back := "pstats:menu"
+	back := "d:home"
 	if v.group.ChatID.Value < 0 {
 		back = playerCallback(v.group.ChatID, 0)
 	}

@@ -70,7 +70,7 @@ func (h *UpdateHandler) seasonScreen(ctx context.Context, target replyTarget, us
 	ctx = withCallbackScope(ctx, callbackScope{})
 	args := strings.Split(data, ":")
 	if len(args) < 2 || args[0] != "season" || h.Authorization == nil {
-		return h.refuse(ctx, target, locale, "pstats:menu")
+		return h.refuse(ctx, target, locale, "d:home")
 	}
 	group, offset, err := h.seasonGroup(ctx, user, args)
 	if err != nil {
@@ -84,7 +84,7 @@ func (h *UpdateHandler) seasonScreen(ctx context.Context, target replyTarget, us
 		if len(args) == 4 {
 			return h.unavailableGroup(ctx, target, locale)
 		}
-		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "pstats:menu")}}})
+		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "d:home")}}})
 	}
 	return h.showSeason(ctx, target, user, locale, group, args, offset)
 }
@@ -95,7 +95,7 @@ func (h *UpdateHandler) showSeason(ctx context.Context, target replyTarget, user
 	}
 	repo, ok := h.Scoring.(scoring.LeagueReader)
 	if !ok {
-		return h.refuse(ctx, target, locale, "pstats:menu")
+		return h.refuse(ctx, target, locale, "d:home")
 	}
 	view, err := h.seasonReport(ctx, repo, group, user, locale, args[1], offset)
 	if err != nil {

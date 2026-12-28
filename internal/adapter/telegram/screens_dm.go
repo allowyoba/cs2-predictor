@@ -8,7 +8,6 @@ import (
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -34,6 +33,9 @@ func (h *UpdateHandler) managedChatsMenu(ctx context.Context, target replyTarget
 	back := []InlineButton{h.backButton(locale, backData)}
 	if len(chats) == 0 {
 		return h.respond(ctx, target, h.Texts.Get("dm.no_managed_chats", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
+	}
+	if len(chats) == 1 {
+		return h.openManagedChat(ctx, target, userID, locale, chats[0].ChatID)
 	}
 	rows := make([][]InlineButton, 0, len(chats)+1)
 	for _, c := range chats {
@@ -101,35 +103,7 @@ func (h *UpdateHandler) managedGroup(ctx context.Context, id common.ChatID, user
 const privateChatsPageSize = 8
 
 func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	ctx = h.Authorization.WithMenuMembership(ctx, userID)
-	return h.personalHome(ctx, target, userID, locale, h.hasHubAccess(ctx, userID), false)
-}
-
-// The old mode picker can still be open in a Telegram conversation.
-func (h *UpdateHandler) legacyPersonalMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	ctx = h.Authorization.WithMenuMembership(ctx, userID)
-	return h.personalHome(ctx, target, userID, locale, false, h.hasHubAccess(ctx, userID))
-}
-
-func (h *UpdateHandler) personalHome(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, manage, legacyBack bool) error {
-	rows := [][]InlineButton{
-		{button(h.Texts.Get("private.results", locale), "pstats:results"), button(h.Texts.Get("insights.title", locale), "pstats:insights")},
-		{button(h.Texts.Get("private.bets", locale), "pstats:bets:0"), button(h.Texts.Get("private.achievements", locale), "pstats:achievements")},
-	}
-	if h.Odds != nil {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.contests", locale), "odds:mine")})
-	}
-	if row := h.miniAppRow(ctx, userID, locale); row != nil {
-		rows = append(rows, row)
-	}
-	rows = append(rows, []InlineButton{button(h.Texts.Get("private.settings", locale), "pstats:settings"), button(h.Texts.Get("menu.help", locale), "pstats:help")})
-	if manage {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.admin", locale), "hub:admin")})
-	}
-	if legacyBack {
-		rows = append(rows, []InlineButton{h.backButton(locale, "hub:root")})
-	}
-	return h.personalLanding(ctx, target, userID, locale, h.Texts.Get("private.cabinet_choose", locale), rows)
+	return h.dashboard(ctx, target, userID, locale, common.ChatID{})
 }
 
 // privateResultsMenu renders the periods a person has data for: the latest
@@ -146,7 +120,7 @@ func (h *UpdateHandler) privateResultsMenu(ctx context.Context, target replyTarg
 	if err != nil {
 		return err
 	}
-	back := h.backButton(locale, "pstats:menu")
+	back := h.backButton(locale, "d:home")
 	if len(available) == 0 {
 		rows := [][]InlineButton{{back}}
 		return h.respond(ctx, target, h.Texts.Get("private.stats_empty", locale), &InlineKeyboard{InlineKeyboard: rows})
@@ -163,31 +137,17 @@ func (h *UpdateHandler) privateResultsMenu(ctx context.Context, target replyTarg
 	return h.respond(ctx, target, h.Texts.Get("private.stats_choose", locale), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-// A back target is only a hint. Opening the hub rechecks actual rights.
-func (h *UpdateHandler) personalRootBack(ctx context.Context, userID common.UserID) (string, error) {
-	indexed, err := h.Chats.HasManagedChat(ctx, userID)
-	if err != nil {
-		return "", err
-	}
-	if indexed || h.isTeamMatchOperator(ctx, userID) {
-		return "hub:root", nil
-	}
-	return "pstats:menu", nil
-}
-
 func (h *UpdateHandler) privateSettingsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	back, err := h.personalRootBack(ctx, userID)
-	if err != nil {
-		return err
-	}
+	back := "d:home"
 	rows := [][]InlineButton{
 		{button(h.Texts.Get("notify.menu_entry", locale), "notify:menu"), button(h.Texts.Get("dm.language", locale), "pstats:locale")},
 		{button(h.Texts.Get("dm.timezone", locale), "pstats:timezone")},
 		{button(h.Texts.Get("dm.rename", locale), "pstats:rename")},
 	}
-	if _, ok := h.Chats.(subscription.FavoriteRepository); ok {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("favorites.title", locale), "team:home")})
+	if h.hasHubAccess(ctx, userID) {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.admin", locale), "hub:admin")})
 	}
+	rows = append(rows, []InlineButton{button(h.Texts.Get("menu.help", locale), "pstats:help")})
 	rows = append(rows,
 		[]InlineButton{button(h.Texts.Get("idea.title", locale), "idea:menu")},
 		[]InlineButton{h.backButton(locale, back)},

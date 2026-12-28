@@ -374,7 +374,7 @@ func TestPrivateManagerMenuOnlyShowsGrantedActions(t *testing.T) {
 		}
 		manage := grant == chat.PermissionManageGroupSettings
 		events := grant == chat.PermissionManageEvents
-		check("menu:main", map[string]bool{"menu:stats": true, "menu:targets": grant == chat.PermissionManageMatches, "settings:games": manage})
+		check("g:home", map[string]bool{"g:stats": true, "menu:targets": grant == chat.PermissionManageMatches, "settings:games": manage})
 		check("menu:settings", map[string]bool{"settings:section:messages": manage, "setup:pick:": false, "bulk:menu": manage, "settings:section:access": true})
 		check("settings:section:access", map[string]bool{"settings:history": grant == chat.PermissionViewStats, "settings:moderators": true})
 		check("settings:moderators", map[string]bool{"moderators:add": false, "moderators:card:": false})
