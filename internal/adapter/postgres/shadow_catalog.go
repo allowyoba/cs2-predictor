@@ -34,7 +34,7 @@ func (r *OddsRepository) ShadowTargets(ctx context.Context, now time.Time) ([]sh
 func (r *OddsRepository) ShadowAccount(ctx context.Context, provider string) (quota.Allowance, error) {
 	var a quota.Allowance
 	err := r.pool.QueryRow(ctx, `SELECT observed_at,reset_at,remaining,bytes_remaining FROM shadow_account
- WHERE provider=$1 AND reset_at>now() AND observed_at BETWEEN now()-interval '24 hours' AND now()`, provider).Scan(&a.ObservedAt, &a.ResetAt, &a.Remaining, &a.BytesRemaining)
+ WHERE provider=$1 AND reset_at>now() AND observed_at<=now() AND (observed_at>=now()-interval '24 hours' OR remaining=0)`, provider).Scan(&a.ObservedAt, &a.ResetAt, &a.Remaining, &a.BytesRemaining)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return quota.Allowance{}, nil
 	}
@@ -42,12 +42,20 @@ func (r *OddsRepository) ShadowAccount(ctx context.Context, provider string) (qu
 }
 
 func (r *OddsRepository) RecordShadowCatalog(ctx context.Context, provider string, t shadow.Target, observed time.Time, outcome string) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO shadow_catalog_observation(provider,match_id,team_a,team_b,scheduled_at,series_kind,series_size,observed_at,outcome)
- SELECT $1,m.id,$3,$4,m.scheduled_at,m.series_kind::text,m.series_size,$8,$9
+	_, err := r.pool.Exec(ctx, `INSERT INTO shadow_catalog_observation(provider,match_id,team_a,team_b,scheduled_at,series_kind,series_size,observed_at,outcome,winner_lines)
+ SELECT $1,m.id,$3,$4,m.scheduled_at,m.series_kind::text,m.series_size,$8,$9,$10::jsonb
  FROM esport_match m JOIN match_team a ON a.match_id=m.id AND a.position=1
  JOIN match_team b ON b.match_id=m.id AND b.position=2
  WHERE m.id=$2 AND a.team_id=$3 AND b.team_id=$4 AND m.scheduled_at=$5 AND m.series_kind::text=$6
  AND m.series_size=$7 AND m.status='NOT_STARTED' AND m.scheduled_at>clock_timestamp() AND m.scheduled_at>$8
- ON CONFLICT DO NOTHING`, provider, t.ID.Value, t.A.Value, t.B.Value, t.Start, t.Kind, t.Size, observed, outcome)
+ ON CONFLICT DO NOTHING`, provider, t.ID.Value, t.A.Value, t.B.Value, t.Start, t.Kind, t.Size, observed, outcome, t.Lines)
+	return err
+}
+
+func (r *OddsRepository) SaveLinkAllowance(ctx context.Context, a quota.Allowance) error {
+	_, err := r.pool.Exec(ctx, `INSERT INTO shadow_account(provider,observed_at,reset_at,remaining)
+ VALUES('ODDSLINK',$1,$2,$3)
+ ON CONFLICT(provider) DO UPDATE SET observed_at=excluded.observed_at,reset_at=excluded.reset_at,remaining=excluded.remaining
+ WHERE shadow_account.observed_at<excluded.observed_at`, a.ObservedAt, a.ResetAt, a.Remaining)
 	return err
 }

@@ -30,14 +30,18 @@ type Allowance struct {
 }
 
 type Request struct {
-	Provider string
-	Units    int
-	MaxBytes int64
-	Objects  int
-	Account  Allowance
+	AccountCheck bool
+	Provider     string
+	Units        int
+	MaxBytes     int64
+	Objects      int
+	Account      Allowance
 }
 
 func (r Request) Allowed(l Limits, now time.Time) bool {
+	if r.AccountCheck {
+		return r.validAccountCheck()
+	}
 	a := r.Account
 	if r.Units < 1 || r.MaxBytes < 1 || r.MaxBytes > 50_000_000 || a.Remaining < r.Units || !now.Before(a.ResetAt) || a.ObservedAt.After(now) || now.Sub(a.ObservedAt) > 24*time.Hour {
 		return false
@@ -46,4 +50,8 @@ func (r Request) Allowed(l Limits, now time.Time) bool {
 		return false
 	}
 	return l.BytesPerDay == 0 || a.BytesRemaining >= r.MaxBytes
+}
+
+func (r Request) validAccountCheck() bool {
+	return r.Provider == "ODDSLINK" && r.Units == 1 && r.MaxBytes > 0 && r.MaxBytes <= 65536
 }

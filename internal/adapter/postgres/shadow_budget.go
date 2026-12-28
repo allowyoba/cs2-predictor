@@ -35,7 +35,7 @@ func (r *OddsRepository) ReserveShadow(ctx context.Context, req quota.Request) (
 	var allowed bool
 	err = tx.QueryRow(ctx, `WITH recent AS (
  SELECT COALESCE(sum(units) FILTER(WHERE requested_at>$2::timestamptz-interval '60 seconds'),0) minute_used,
- COALESCE(sum(units) FILTER(WHERE requested_at>=$3),0) account_used,
+ COALESCE(sum(units) FILTER(WHERE requested_at>=$3 AND NOT account_check),0) account_used,
  COALESCE(sum(compressed_bytes) FILTER(WHERE requested_at>=$3),0) account_bytes,
  COALESCE(sum(compressed_bytes) FILTER(WHERE requested_at>=$4),0) daily_bytes
  FROM shadow_request WHERE provider=$1 AND requested_at>=$2::timestamptz-interval '25 hours'
@@ -44,10 +44,10 @@ func (r *OddsRepository) ReserveShadow(ctx context.Context, req quota.Request) (
  FROM provider_request_budget WHERE provider=$1 AND day>=$6
  )
  SELECT minute_used+$7<=$8 AND daily+$7<=$9 AND ($10::int=0 OR monthly+$7<=$10)
- AND account_used+$7<=$11
+ AND ($15::bool OR account_used+$7<=$11)
  AND ($12::bigint=0 OR (daily_bytes+$13<=$12 AND account_bytes+$13<=$14))
  AND NOT EXISTS(SELECT 1 FROM provider_retry_state WHERE provider=$1 AND retry_after>$2)
- FROM recent,totals`, req.Provider, now, req.Account.ObservedAt, day, day.Format("2006-01-02"), month.Format("2006-01-02"), req.Units, l.PerMinute, l.PerDay, l.PerMonth, req.Account.Remaining, l.BytesPerDay, req.MaxBytes, req.Account.BytesRemaining).Scan(&allowed)
+ FROM recent,totals`, req.Provider, now, req.Account.ObservedAt, day, day.Format("2006-01-02"), month.Format("2006-01-02"), req.Units, l.PerMinute, l.PerDay, l.PerMonth, req.Account.Remaining, l.BytesPerDay, req.MaxBytes, req.Account.BytesRemaining, req.AccountCheck).Scan(&allowed)
 	if err != nil || !allowed {
 		return 0, err
 	}
@@ -56,7 +56,7 @@ func (r *OddsRepository) ReserveShadow(ctx context.Context, req quota.Request) (
  INSERT INTO provider_request_budget(provider,day,attempts) VALUES($1,$2,$3)
  ON CONFLICT(provider,day) DO UPDATE SET attempts=provider_request_budget.attempts+excluded.attempts
  RETURNING provider)
- INSERT INTO shadow_request(provider,requested_at,units,compressed_bytes) SELECT provider,$4,$3,$5 FROM counted RETURNING id`, req.Provider, day.Format("2006-01-02"), req.Units, now, req.MaxBytes).Scan(&id)
+ INSERT INTO shadow_request(provider,requested_at,units,compressed_bytes,account_check) SELECT provider,$4,$3,$5,$6 FROM counted RETURNING id`, req.Provider, day.Format("2006-01-02"), req.Units, now, req.MaxBytes, req.AccountCheck).Scan(&id)
 	if err != nil {
 		return 0, err
 	}

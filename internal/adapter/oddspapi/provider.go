@@ -166,7 +166,11 @@ func (p *Provider) cachedResponse(ctx context.Context, key string, now time.Time
 	}); ok {
 		body, expires, err := cache.CachedResponseWithExpiry(ctx, key, now)
 		if !expires.IsZero() {
-			expires = expires.Add(-oddsCacheTTL)
+			ttl := oddsCacheTTL
+			if strings.HasPrefix(key, "ODDSPAPI:fixtures?") {
+				ttl = fixtureCacheTTL
+			}
+			expires = expires.Add(-ttl)
 		}
 		return body, expires, err
 	}
@@ -176,7 +180,7 @@ func (p *Provider) cachedResponse(ctx context.Context, key string, now time.Time
 
 func (p *Provider) cachedResponseSince(ctx context.Context, key string, now, cutoff time.Time) ([]byte, time.Time, error) {
 	body, observedAt, err := p.cachedResponse(ctx, key, now)
-	if observedAt.Before(cutoff) {
+	if observedAt.After(now) || observedAt.Before(cutoff) || (!strings.HasPrefix(key, "ODDSPAPI:fixtures?") && !observedAt.IsZero() && now.Sub(observedAt) > prediction.MarketMaxAge) {
 		return nil, time.Time{}, err
 	}
 	return body, observedAt, err

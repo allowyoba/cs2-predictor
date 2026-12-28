@@ -31,7 +31,7 @@ var (
 
 // fetch accepts only requests built by the individual adapters. Do not follow redirects with credentials.
 func (c Client) fetch(ctx context.Context, req *http.Request, cost quota.Request) ([]byte, error) {
-	if !trustedEndpoint(req, cost.Provider) {
+	if !trustedEndpoint(req, cost.Provider) || cost.AccountCheck && !usageEndpoint(req) {
 		return nil, ErrInvalid
 	}
 	if c.Budget == nil {
@@ -58,6 +58,10 @@ func (c Client) fetch(ctx context.Context, req *http.Request, cost quota.Request
 		}
 		return nil, c.deferSource(ctx, cost.Provider, quota.RetryAt(res.Header.Get("Retry-After"), time.Now(), fallback))
 	}
+	return c.readResponse(ctx, res, id, cost)
+}
+
+func (c Client) readResponse(ctx context.Context, res *http.Response, id int64, cost quota.Request) ([]byte, error) {
 	if res.ContentLength > cost.MaxBytes || res.Uncompressed {
 		return nil, ErrInvalid
 	}
@@ -67,6 +71,9 @@ func (c Client) fetch(ctx context.Context, req *http.Request, cost quota.Request
 	}
 	if err = c.Budget.FinishShadow(ctx, cost.Provider, id, int64(len(b))); err != nil {
 		return nil, err
+	}
+	if cost.AccountCheck && res.Header.Get("X-Requests-Last") != "0" {
+		return nil, c.deferSource(ctx, cost.Provider, time.Now().Add(24*time.Hour))
 	}
 	return decode(b, res.Header.Get("Content-Encoding"))
 }

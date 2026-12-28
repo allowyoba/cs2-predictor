@@ -284,3 +284,28 @@ func TestAccountGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheAgeByResponseType(t *testing.T) {
+	now := time.Now().UTC()
+	store := &cache{data: map[string][]byte{}}
+	p := Provider{Cache: store}
+	for _, tc := range []struct {
+		key      string
+		ttl, age time.Duration
+		hit      bool
+	}{
+		{"ODDSPAPI:fixtures?sport=1", fixtureCacheTTL, 90 * time.Minute, true},
+		{"ODDSPAPI:TOURNAMENT:1", oddsCacheTTL, 30 * time.Minute, true},
+		{"ODDSPAPI:TOURNAMENT:1", oddsCacheTTL, 31 * time.Minute, false},
+		{"ODDSPAPI:odds?", oddsCacheTTL, -time.Minute, false},
+	} {
+		at := now.Add(-tc.age)
+		if err := store.CacheResponse(context.Background(), tc.key, []byte("[]"), at.Add(tc.ttl)); err != nil {
+			t.Fatal(err)
+		}
+		raw, seen, err := p.cachedResponseSince(context.Background(), tc.key, now, time.Time{})
+		if err != nil || (len(raw) > 0) != tc.hit || (tc.hit && !seen.Equal(at)) {
+			t.Fatalf("cache age: %+v %v %v", tc, seen, err)
+		}
+	}
+}

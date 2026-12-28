@@ -112,3 +112,30 @@ func TestSharedShadowCatalog(t *testing.T) {
 		t.Fatalf("attempts=%d %v", attempts, err)
 	}
 }
+
+func TestFreeAccountProbeUsesOnlyLocalQuota(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	repo := pg.NewOddsRepository(pool)
+	now := time.Now().UTC()
+	req := quota.Request{Provider: "ODDSLINK", Units: 1, MaxBytes: 65536, AccountCheck: true}
+	if id, err := repo.ReserveShadow(ctx, req); err != nil || id == 0 {
+		t.Fatalf("probe %d %v", id, err)
+	}
+	a := quota.Allowance{ObservedAt: now.Add(-time.Minute), ResetAt: now.Add(time.Hour), Remaining: 1}
+	if err := repo.SaveLinkAllowance(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := pg.NewOddsRepository(pool).ShadowAccount(ctx, "ODDSLINK")
+	if err != nil || loaded.Remaining != 1 {
+		t.Fatal("allowance lost")
+	}
+	req.AccountCheck = false
+	req.Account = loaded
+	if id, err := repo.ReserveShadow(ctx, req); err != nil || id == 0 {
+		t.Fatalf("free probe consumed the final metered unit: %d %v", id, err)
+	}
+	req.AccountCheck = true
+	if id, err := repo.ReserveShadow(ctx, req); err != nil || id != 0 {
+		t.Fatalf("probe bypassed minute cap: %d %v", id, err)
+	}
+}

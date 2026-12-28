@@ -2,6 +2,7 @@ package shadow
 
 import (
 	"context"
+	"cs2predictor/internal/domain/oddsmodel"
 	"log/slog"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 )
 
 type Target struct {
+	Lines                  []oddsmodel.WinnerLine
 	ID                     common.MatchID
 	A, B                   common.TeamID
 	Home, Away, Game, Kind string
@@ -19,6 +21,7 @@ type Target struct {
 }
 
 type Store interface {
+	SaveLinkAllowance(context.Context, quota.Allowance) error
 	ShadowTargets(context.Context, time.Time) ([]Target, error)
 	ShadowAccount(context.Context, string) (quota.Allowance, error)
 	RecordShadowCatalog(context.Context, string, Target, time.Time, string) error
@@ -41,12 +44,12 @@ func (o Observer) Dispatch(ctx context.Context) {
 }
 
 func (o Observer) sample(ctx context.Context) error {
-	account, err := o.Store.ShadowAccount(ctx, o.Catalog.Source)
-	if err != nil || account.Remaining <= 0 {
+	targets, err := o.Store.ShadowTargets(ctx, time.Now().UTC())
+	if err != nil || len(targets) == 0 {
 		return err
 	}
-	targets, err := o.Store.ShadowTargets(ctx, time.Now().UTC())
-	if err != nil {
+	account, err := o.allowance(ctx)
+	if err != nil || account.Remaining <= 0 {
 		return err
 	}
 	groups := map[string][]Target{}
@@ -74,7 +77,11 @@ func (o Observer) sampleGroup(ctx context.Context, game string, targets []Target
 		if !observed.Before(t.Start) {
 			continue
 		}
-		if err := o.Store.RecordShadowCatalog(ctx, o.Catalog.Source, t, observed, t.classify(result.Rows)); err != nil {
+		outcome := t.classify(result.Rows)
+		if outcome == "matched" || outcome == "candidate" {
+			t.Lines = t.winnerLines(result.Rows)
+		}
+		if err := o.Store.RecordShadowCatalog(ctx, o.Catalog.Source, t, observed, outcome); err != nil {
 			return err
 		}
 	}
