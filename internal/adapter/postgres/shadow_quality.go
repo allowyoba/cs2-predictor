@@ -25,6 +25,7 @@ const pairedWinnerObservations = `WITH frozen AS (
  AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
  AND p.telegram_poll_id<>'' AND p.telegram_message_id>0
  AND (s.snapshot->>'trained_before')::timestamptz=os.trained_before AND os.trained_before<=os.observed_at AND os.observed_at<=p.published_at
+ AND s.recorded_at<=p.published_at AND ` + completePricedOptions + `
  AND p.published_at>=p.created_at AND p.published_at<LEAST(m.scheduled_at,m.actual_started_at)
  AND os.bookmaker='internal:'||(s.snapshot->>'version') AND os.fixture_id=m.id::text
  ORDER BY m.id,p.published_at,p.id
