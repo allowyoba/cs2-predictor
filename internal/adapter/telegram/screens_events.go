@@ -270,16 +270,7 @@ func distinctGames(events []competition.Event) map[competition.GameCode]struct{}
 	return out
 }
 
-// gameSectionRows lays a list of tournaments out under one header row per
-// game, in competition.Games' own order, and returns the rows ready for a
-// keyboard.
-//
-// A chat that follows only one game gets exactly what it always got: the
-// headers appear only when there is something to separate. Mixing two
-// games into one flat list is fine until a chat enables both and every
-// screen becomes a scavenger hunt — an inline keyboard has no grouping of
-// its own, so the header is a disabled ("noop") button, the same device
-// the pagination counter already uses.
+// Show game headings only for mixed lists.
 func (h *UpdateHandler) gameSectionRows(events []competition.Event, locale common.LocaleCode,
 	row func(competition.Event) []InlineButton) [][]InlineButton {
 	byGame := map[competition.GameCode][]competition.Event{}
@@ -299,7 +290,7 @@ func (h *UpdateHandler) gameSectionRows(events []competition.Event, locale commo
 		if len(section) == 0 {
 			return
 		}
-		out = append(out, []InlineButton{button("— "+h.Texts.Get(gameLabelKey(code), locale)+" —", "noop")})
+		out = append(out, []InlineButton{disabledButton(h.Texts.Get(gameLabelKey(code), locale))})
 		for _, e := range section {
 			out = append(out, row(e))
 		}

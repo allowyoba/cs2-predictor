@@ -107,7 +107,7 @@ func TestMiniAppMenuReusesPermissionsWithoutSendingScreens(t *testing.T) {
 }
 
 func TestDisabledButtonHasExactlyOneAction(t *testing.T) {
-	b := button("Current page", "noop")
+	b := disabledButton("Current page")
 	if b.Disabled == nil || b.CallbackData != nil || b.URL != nil || b.WebApp != nil {
 		t.Fatalf("invalid disabled button: %+v", b)
 	}

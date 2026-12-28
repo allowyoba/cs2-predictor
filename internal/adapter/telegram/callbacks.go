@@ -95,9 +95,6 @@ func privateManagementAction(data string) bool {
 func (h *UpdateHandler) routeCallback(ctx context.Context, cb *CallbackQuery, settings chat.Settings, data string) (answered bool, err error) {
 	ctx = context.WithValue(ctx, settingsCategoryKey{}, settingsCategoryForCallback(data))
 	target := editTargetFromCallback(cb, settings.ChatID)
-	if data == "noop" {
-		return false, nil
-	}
 	if privateManagementAction(data) && (cb.Message == nil || cb.Message.Chat.Type != "private" || cb.Message.Chat.ID != cb.From.ID) {
 		return false, chat.ErrAccessDenied
 	}
@@ -158,8 +155,6 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	var answered bool
 	switch {
 
-	case data == "noop":
-		err = nil
 	case strings.HasPrefix(data, "lines:"):
 		err = h.personalOddsContests(ctx, target, userID, locale, strings.TrimPrefix(data, "lines:"))
 	case strings.HasPrefix(data, "pstats:reminder:"):

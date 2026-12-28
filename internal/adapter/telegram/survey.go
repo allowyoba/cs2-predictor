@@ -200,10 +200,12 @@ func (h *UpdateHandler) surveyChoices(locale common.LocaleCode, tab int, mask *i
 		if mask != nil {
 			data = setupRoute("pick", *mask, i)
 		}
+		label := statsFilterLabel(i == tab, h.Texts.Get(item.key, locale))
 		if i == tab {
-			data = "noop"
+			tabs = append(tabs, disabledButton(label))
+		} else {
+			tabs = append(tabs, button(label, data))
 		}
-		tabs = append(tabs, button(statsFilterLabel(i == tab, h.Texts.Get(item.key, locale)), data))
 	}
 	rows := [][]InlineButton{tabs}
 	for _, n := range surveyTabs[tab].questions {

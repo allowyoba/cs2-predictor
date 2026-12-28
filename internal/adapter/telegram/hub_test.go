@@ -168,7 +168,7 @@ func TestDashboardHasFixedRowsAndRejectsRetiredButtons(t *testing.T) {
 	if !slices.Equal(keys, []string{"d:matches", "d:predictions", "d:rank", "d:events", "d:profile", "d:settings"}) {
 		t.Fatalf("dashboard: %v", keys)
 	}
-	for _, old := range []string{"hub:outbox:replay", "hub:provider_status", "duel:home", "season:month", "hub:personal", "hub:manage", "pstats:menu", "hub:root"} {
+	for _, old := range []string{"noop", "hub:outbox:replay", "hub:provider_status", "duel:home", "season:month", "hub:personal", "hub:manage", "pstats:menu", "hub:root"} {
 		*calls = nil
 		if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, old)); err != nil {
 			t.Fatal(err)

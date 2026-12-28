@@ -57,7 +57,7 @@ func paginationRow(page, totalPages int, counter string, dataFor func(page int) 
 	if page > 0 {
 		nav = append(nav, button("‹", dataFor(page-1)))
 	}
-	nav = append(nav, button(counter, "noop"))
+	nav = append(nav, disabledButton(counter))
 	if page+1 < totalPages {
 		nav = append(nav, button("›", dataFor(page+1)))
 	}

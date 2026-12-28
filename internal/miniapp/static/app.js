@@ -3815,7 +3815,7 @@
         if (card.childNodes.length) cards.push(card);
       }
       if (entry || landing) menuEntryBack.delete(surface);
-      if (cards.length && entry) {
+      if (cards.length && (entry || (landing && (isTeams || isDuels)))) {
         const initialReturn = view.messages?.find((item) => item.back_callback)?.back_callback;
         if (initialReturn) menuEntryBack.set(surface, initialReturn);
       }

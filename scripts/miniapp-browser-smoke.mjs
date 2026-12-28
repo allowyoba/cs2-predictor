@@ -180,7 +180,9 @@ try {
     if (routePath.endsWith('/me/favorites')) {
       assert.equal(route.request().method(), 'GET');
       const personal = !url.searchParams.has('chat');
-      return route.fulfill({ json: { messages: [{ text: personal ? 'Personal list' : 'Visible teams' }] } });
+      const back = personal ? 'd:home' : 'd:home:-fg';
+      return route.fulfill({ json: { messages: [{ text: personal ? 'Personal list' : 'Visible teams',
+        back_callback: back, reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: back }]] } }] } });
     }
     if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.startsWith('fav:')) {
       const action = route.request().postDataJSON();
@@ -211,7 +213,12 @@ try {
     if (routePath.endsWith('/me/league') || routePath.endsWith('/me/weekly')) {
       assert.equal(route.request().method(), 'GET');
       const text = routePath.endsWith('/league') ? 'Bronze · 3/5' : 'Weekly champion · 5/5';
-      return route.fulfill({ json: { messages: [{ text }] } });
+      const back = 'd:profile:-fg';
+      return route.fulfill({ json: { messages: [{ text, back_callback: back,
+        reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: back }]] } }] } });
+    }
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'vs:home:-fg:0!p.0') {
+      return route.fulfill({ json: { messages: [{ text: 'Duel history' }] } });
     }
     if (routePath.endsWith('/me/duels')) {
       assert.equal(route.request().method(), 'GET');
@@ -221,7 +228,8 @@ try {
     }
     if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'vs:make:fixture') {
       duelActions++;
-      return route.fulfill({ json: { messages: [{ text: 'Invitation link', reply_markup: { inline_keyboard: [
+      return route.fulfill({ json: { messages: [{ text: 'Invitation link', back_callback: 'vs:home:-fg:0!p.0', reply_markup: { inline_keyboard: [
+        [{ text: 'Back', callback_data: 'vs:home:-fg:0!p.0' }],
         [{ text: 'Copy invitation', copy_text: { text: 'fixture' } }],
       ] } }] } });
     }
@@ -806,6 +814,9 @@ try {
   await page.evaluate(() => { window.rejectCopy = true; });
   await duels.getByText('Link copied').click();
   await duels.getByText('Select and copy', { exact: false }).waitFor();
+  await page.locator('#appBack').click();
+  await duels.getByText('Duel history').waitFor();
+  assert.equal(duelActions, 1);
   await simulateResume();
   await duels.getByText('Create invitation').waitFor();
   await page.locator('[data-competition="records"]').click();
@@ -828,7 +839,7 @@ try {
   await comparison.getByRole('button', { name: 'Other Chat' }).waitFor();
   await page.locator('#appBack').click();
   await duels.getByText('Weekly champion · 5/5').waitFor();
-  await page.locator('#appBack').click();
+  await duels.locator('.menu-back').click();
   await page.locator('section[data-screen="results"] [data-go="playoffs"]').click();
   const bracket = page.locator('#playoffRounds');
   await bracket.locator('.bracket-heading').getByText('Semifinal').waitFor();

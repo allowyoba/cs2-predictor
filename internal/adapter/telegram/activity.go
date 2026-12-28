@@ -56,7 +56,7 @@ func (h *UpdateHandler) activityText(stats scoring.Activity, locale common.Local
 
 func (h *UpdateHandler) recordNavigation(observation *common.Navigation, surface, data string, err error) {
 	recorder, ok := h.Metrics.(interface{ RecordNavigation(string, string, string) })
-	if !ok || data == "noop" {
+	if !ok {
 		return
 	}
 	recorder.RecordNavigation(surface, navigationSection(data), navigationResult(observation, err))
