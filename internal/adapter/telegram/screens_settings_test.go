@@ -15,14 +15,14 @@ import (
 // regrouping the keyboard can't quietly drop one: a setting that stops being
 // rendered is unreachable, and nothing else in the bot links to it.
 var settingsRoutes = []string{
-	"cfg:games", "cfg:top_tier", "cfg:auto_subscribe",
+	"cfg:games", "cfg:top_tier:on", "cfg:auto_subscribe:CS2:on",
 	"cfg:notify", "cfg:timezone", "cfg:stream_language",
 	"cfg:notifycat:polls", "cfg:notifycat:ai",
 	"cfg:notifycat:appearance", "cfg:notifycat:experimental",
-	"cfg:locale", "cfg:flags", "cfg:defer_matches",
-	"cfg:result_size", "cfg:result_format", "cfg:result_lists",
-	"cfg:event_table", "cfg:notification_mode", "cfg:ai_ranked",
-	"cfg:match_updates", "cfg:scoring", "cfg:survey",
+	"cfg:locale", "cfg:flags:on", "cfg:defer_matches:off",
+	"cfg:result_size", "cfg:result_format:on", "cfg:result_lists",
+	"cfg:event_table", "cfg:notification_mode", "cfg:ai_ranked:on",
+	"cfg:match_updates:on", "cfg:scoring", "cfg:survey",
 	"cfg:moderators", "cfg:history",
 }
 
@@ -127,13 +127,16 @@ func TestSettings_HidesTheFlagSourceWithoutCounterStrike(t *testing.T) {
 		}
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if slices.Contains(cds, "cfg:flags") {
+	if slices.Contains(cds, "cfg:flags:on") {
 		t.Fatalf("a Dota-only chat must not be offered the HLTV flag source: %v", cds)
 	}
 	// Everything else is still there.
 	for _, route := range settingsRoutes {
-		if route == "cfg:flags" {
+		if route == "cfg:flags:on" {
 			continue
+		}
+		if route == "cfg:auto_subscribe:CS2:on" {
+			route = "cfg:auto_subscribe:DOTA2:on"
 		}
 		if !slices.Contains(cds, route) {
 			t.Fatalf("%s disappeared along with the flag source: %v", route, cds)

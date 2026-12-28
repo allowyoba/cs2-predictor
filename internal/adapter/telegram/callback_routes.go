@@ -340,17 +340,11 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("cfg:scoring:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.setPointsMode(ctx, cb, target, settings, competition.PointsMode(strings.TrimPrefix(data, "cfg:scoring:")))
 	}},
-	{match: prefixed("cfg:exact_tiebreak:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setDeliveryOrRankRule},
-	{match: prefixed("cfg:quiet_silent:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setDeliveryOrRankRule},
-	{match: exact("cfg:match_updates"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
-		return h.toggleMatchUpdates(ctx, cb, target, settings)
-	}},
-	{match: exact("cfg:ai_ranked"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
-		return h.toggleAIRanked(ctx, cb, target, settings)
-	}},
-	{match: exact("cfg:result_format"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
-		return h.toggleResultFormat(ctx, cb, target, settings)
-	}},
+	{match: prefixed("cfg:exact_tiebreak:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setGroupRule},
+	{match: prefixed("cfg:quiet_silent:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setGroupRule},
+	{match: prefixed("cfg:match_updates:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setGroupRule},
+	{match: prefixed("cfg:ai_ranked:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setGroupRule},
+	{match: prefixed("cfg:result_format:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setGroupRule},
 	{match: exact("cfg:event_table"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: reportOptionRoute},
 	{match: prefixed("cfg:event_table:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: reportOptionRoute},
 	{match: exact("cfg:notification_mode"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: reportOptionRoute},
@@ -364,15 +358,15 @@ var callbackRoutes = []callbackRoute{
 		return h.setResultSize(ctx, cb, target, settings, strings.TrimPrefix(data, "cfg:result_size:"))
 	}},
 	{match: exact("cfg:locale"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsLocale},
-	{match: exact("cfg:defer_matches"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsDeferMatches},
-	{match: exact("cfg:top_tier"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsTopTier},
+	{match: prefixed("cfg:defer_matches:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setGroupRule},
+	{match: prefixed("cfg:top_tier:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setGroupRule},
 	{match: exact("cfg:auto_subscribe"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsAutoSubscribe},
 	{match: prefixed("cfg:auto_subscribe:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsAutoSubscribeGame},
 	{match: exact("cfg:quiet"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).quietHoursView)},
 	{match: prefixed("cfg:quiet:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.setQuietHours(ctx, cb, target, settings, strings.TrimPrefix(data, "cfg:quiet:"))
 	}},
-	{match: exact("cfg:flags"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routeSettingsFlags},
+	{match: prefixed("cfg:flags:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).setGroupRule},
 	{match: prefixed("cfg:year:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.electionView(ctx, target, settings, strings.TrimPrefix(data, "cfg:year:"))
 	}},
@@ -870,62 +864,21 @@ func routeSettingsLocale(h *UpdateHandler, ctx context.Context, cb *CallbackQuer
 	return true, h.settingsView(ctx, target, settings)
 }
 
-func routeSettingsTopTier(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
-		next.DefaultTopTierOnly = !next.DefaultTopTierOnly
-		return true
-	})
-	if err != nil {
-		return false, err
-	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "top_tier", tournamentMode(settings.DefaultTopTierOnly, settings.Locale))
-	toastText := topTierToastText(h.Texts, settings)
-	if err := h.toast(ctx, cb.ID, toastText); err != nil {
-		return false, err
-	}
-	return true, h.settingsView(ctx, target, settings)
-}
-
-// routeSettingsAutoSubscribe is the menu row. With several games followed
-// it opens the per-game screen; with one (or none) there is nothing to
-// choose between, so it toggles that game in place and stays on the menu —
-// the same behaviour this row had before the setting was split.
-func routeSettingsAutoSubscribe(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	if len(settings.EnabledGames) > 1 {
-		return false, h.autoSubscribeView(ctx, target, settings)
-	}
+func routeSettingsAutoSubscribe(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
 	if len(settings.EnabledGames) == 0 {
-		// Nothing to subscribe to until a game is followed; say so rather
-		// than silently doing nothing to a toggle that was just tapped.
-		return false, h.toast(ctx, cb.ID, h.Texts.Get("settings.auto_subscribe_needs_game", settings.Locale))
+		return true, h.toast(ctx, cb.ID, h.Texts.Get("settings.auto_subscribe_needs_game", settings.Locale))
 	}
-	updated, err := h.toggleAutoSubscribe(ctx, cb, settings, settings.EnabledGames[0])
-	if err != nil {
-		return false, err
-	}
-	return true, h.settingsView(ctx, target, updated)
+	return false, h.autoSubscribeView(ctx, target, settings)
 }
 
-// routeSettingsAutoSubscribeGame toggles one game from the per-game screen.
 func routeSettingsAutoSubscribeGame(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	code := competition.GameCode(strings.TrimPrefix(data, "cfg:auto_subscribe:"))
-	if !settings.GameEnabled(code) {
-		return false, newValidationError("game %q is not enabled for this chat", code)
+	game, state, ok := strings.Cut(strings.TrimPrefix(data, "cfg:auto_subscribe:"), ":")
+	if !ok || (state != "on" && state != "off") {
+		return false, newValidationError("invalid subscription")
 	}
-	updated, err := h.toggleAutoSubscribe(ctx, cb, settings, code)
-	if err != nil {
-		return false, err
-	}
-	return true, h.autoSubscribeView(ctx, target, updated)
-}
-
-// toggleAutoSubscribe flips one game's auto-subscription, records it in the
-// chat's history, and confirms it with a toast naming the game — the same
-// tap means something different per game now, so the confirmation has to
-// say which one it applied to.
-func (h *UpdateHandler) toggleAutoSubscribe(ctx context.Context, cb *CallbackQuery, settings chat.Settings,
-	code competition.GameCode) (chat.Settings, error) {
-	var on bool
+	code := competition.GameCode(game)
+	on := state == "on"
+	var changed bool
 	err := chat.WithSettingsTransaction(ctx, h.Chats, settings.ChatID, func(txCtx context.Context) error {
 		current, err := h.Chats.Find(txCtx, settings.ChatID)
 		if err != nil {
@@ -937,7 +890,10 @@ func (h *UpdateHandler) toggleAutoSubscribe(ctx context.Context, cb *CallbackQue
 		if !settings.GameEnabled(code) {
 			return newValidationError("game %q is not enabled for this chat", code)
 		}
-		on = !settings.AutoSubscribesTo(code)
+		changed = settings.AutoSubscribesTo(code) != on
+		if !changed {
+			return nil
+		}
 		if err := h.Chats.SetAutoSubscribeGame(txCtx, settings.ChatID, code, on); err != nil {
 			return err
 		}
@@ -945,37 +901,24 @@ func (h *UpdateHandler) toggleAutoSubscribe(ctx context.Context, cb *CallbackQue
 		return nil
 	})
 	if err != nil {
-		return settings, err
-	}
-
-	state, toastKey := "off", "settings.auto_subscribe_off"
-	if on {
-		state, toastKey = "on", "settings.auto_subscribe_on"
-	}
-	name := h.Texts.Get(gameShortLabelKey(code), settings.Locale)
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "auto_subscribe", name+":"+state)
-	return settings, h.toast(ctx, cb.ID, "✅ "+name+" — "+h.Texts.Get(toastKey, settings.Locale))
-}
-
-// routeSettingsFlags switches the country flag beside a Counter-Strike
-// team between the match provider's answer and HLTV's.
-func routeSettingsFlags(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
-		next.PreferHLTVFlags = !next.PreferHLTVFlags
-		return true
-	})
-	if err != nil {
 		return false, err
 	}
-	state, toastKey := "provider", "settings.logos_provider"
-	if settings.PreferHLTVFlags {
-		state, toastKey = "hltv", "settings.logos_hltv"
+
+	if changed {
+		state, toastKey := "off", "settings.auto_subscribe_off"
+		if on {
+			state, toastKey = "on", "settings.auto_subscribe_on"
+		}
+		name := h.Texts.Get(gameShortLabelKey(code), settings.Locale)
+		h.logAdminAction(ctx, settings.ChatID, &cb.From, "auto_subscribe", name+":"+state)
+		if err := h.toast(ctx, cb.ID, "✅ "+name+" — "+h.Texts.Get(toastKey, settings.Locale)); err != nil {
+			return false, err
+		}
 	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "flag_source", state)
-	if err := h.toast(ctx, cb.ID, "✅ "+h.Texts.Get(toastKey, settings.Locale)); err != nil {
-		return false, err
+	if len(settings.EnabledGames) == 1 {
+		return changed, h.settingsView(ctx, target, settings)
 	}
-	return true, h.settingsView(ctx, target, settings)
+	return changed, h.autoSubscribeView(ctx, target, settings)
 }
 
 // routeSettingsNotify opens the chat's notification switchboard. The
@@ -1047,18 +990,6 @@ func routeSettingsGamesToggle(h *UpdateHandler, ctx context.Context, cb *Callbac
 	default:
 		return false, newValidationError("invalid game action")
 	}
-}
-
-func routeSettingsDeferMatches(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, _ string) (bool, error) {
-	settings, err := chat.ChangeSettings(ctx, h.Chats, settings, func(next *chat.Settings) bool {
-		next.PublishMatchesImmediately = !next.PublishMatchesImmediately
-		return true
-	})
-	if err != nil {
-		return false, err
-	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "defer_matches", h.Texts.Get(ternary(settings.PublishMatchesImmediately, "settings.auto_subscribe_off", "settings.auto_subscribe_on"), settings.Locale))
-	return false, h.settingsView(ctx, target, settings)
 }
 
 func routeDashboardRanking(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, s chat.Settings, data string) (bool, error) {

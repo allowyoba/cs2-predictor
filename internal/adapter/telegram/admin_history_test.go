@@ -51,7 +51,7 @@ func setupHistoryTest(t *testing.T) (*UpdateHandler, *fakeAdminActions, chat.Set
 func TestSettings_ChangesAreRecordedInTheHistory(t *testing.T) {
 	handler, log, settings, _ := setupHistoryTest(t)
 
-	data := "cfg:top_tier"
+	data := "cfg:top_tier:on"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 7, Chat: Chat{ID: -100, Type: "supergroup"}}, Data: &data}
 	if _, err := handler.routeCallback(context.Background(), cb, settings, data); err != nil {
 		t.Fatal(err)
@@ -136,7 +136,7 @@ func TestLogAdminAction_StorageFailureDoesNotFailTheChange(t *testing.T) {
 	handler, log, settings, _ := setupHistoryTest(t)
 	log.recordErr = errors.New("database is on fire")
 
-	data := "cfg:top_tier"
+	data := "cfg:top_tier:on"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 7, Chat: Chat{ID: -100, Type: "supergroup"}}, Data: &data}
 	if _, err := handler.routeCallback(context.Background(), cb, settings, data); err != nil {
 		t.Fatalf("a failed history write must not fail the setting change: %v", err)
@@ -151,4 +151,40 @@ func lastText(calls []map[string]any) string {
 		}
 	}
 	return ""
+}
+
+func TestGroupRulesRepeatWithoutDuplicateHistory(t *testing.T) {
+	for _, tc := range []struct {
+		key  string
+		read func(*chat.Settings) bool
+	}{
+		{"flags", func(s *chat.Settings) bool { return s.PreferHLTVFlags }},
+		{"top_tier", func(s *chat.Settings) bool { return s.DefaultTopTierOnly }},
+		{"defer_matches", func(s *chat.Settings) bool { return !s.PublishMatchesImmediately }},
+		{"match_updates", func(s *chat.Settings) bool { return s.MatchUpdatesImmediate }},
+		{"ai_ranked", func(s *chat.Settings) bool { return s.AIBenchmarkRanked }},
+		{"result_format", func(s *chat.Settings) bool { return s.ResultPlainText }},
+		{"quiet_silent", func(s *chat.Settings) bool { return s.QuietSilent }},
+		{"exact_tiebreak", func(s *chat.Settings) bool { return s.ExactTiebreak }},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			h, log, initial, _ := setupHistoryTest(t)
+			ctx := context.Background()
+			cb := &CallbackQuery{ID: "tap", From: User{ID: 1}, Message: &Message{MessageID: 7, Chat: Chat{ID: initial.ChatID.Value, Type: "supergroup"}}}
+			first := tc.read(&initial)
+			for i, want := range []bool{!first, first} {
+				data := settingAction(tc.key, !want)
+				cb.Data = &data
+				for range 2 {
+					if _, err := h.routeCallback(ctx, cb, initial, data); err != nil {
+						t.Fatal(err)
+					}
+					saved, err := h.Chats.Find(ctx, initial.ChatID)
+					if err != nil || saved == nil || tc.read(saved) != want || len(log.recorded) != i+1 {
+						t.Fatalf("want state %t, history entries %d, got %d, error %v", want, i+1, len(log.recorded), err)
+					}
+				}
+			}
+		})
+	}
 }
