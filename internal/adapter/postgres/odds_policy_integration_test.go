@@ -738,6 +738,23 @@ func TestDualStandingsCorrectResultWithoutChargingMissingOutcome(t *testing.T) {
 		if err != nil || len(priced) != 1 || priced[0].Points != profit || priced[0].Predictions != 1 {
 			t.Fatalf("revision %d profit: %+v %v", revision, priced, err)
 		}
+		all, err := scores.UserBets(ctx, user, &id, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, _, err := scores.UserBetsPage(ctx, user, &id, "", "", 10, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byEvent, err := scores.UserBetsForEvent(ctx, user, id, event.ID, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, bets := range [][]scoring.UserBet{all, page, byEvent} {
+			if len(bets) != 1 || bets[0].SettlementPending || bets[0].Points != points || bets[0].Recalculated != (revision > 1) || bets[0].Odds == nil || bets[0].Odds.Pick != "2:0" || bets[0].Odds.ProfitMilli != profit {
+				t.Fatalf("history mismatch at revision %d", revision)
+			}
+		}
 		var rev, pending int
 		if err := pool.QueryRow(ctx, `SELECT revision,(SELECT count(*) FROM outbox_event WHERE aggregate_id=$2 AND event_type='telegram.match-result' AND discarded_at IS NULL) FROM match_settlement WHERE poll_id=$1`, p.ID.Value, p.ID.Value.String()).Scan(&rev, &pending); err != nil || rev != revision || pending != 1 || gateway.sent != 1 {
 			t.Fatalf("revision=%d pending=%d sent=%d err=%v", rev, pending, gateway.sent, err)
@@ -751,6 +768,9 @@ func TestDualStandingsCorrectResultWithoutChargingMissingOutcome(t *testing.T) {
 	run("UPDATE poll_option SET first_score=5 WHERE poll_id=$1 AND option_index=1", p.ID.Value)
 	if board, err := odds.OddsLeaderboard(ctx, id, event.ID); err != nil || len(board) != 0 {
 		t.Fatal("invalid series line counted", err)
+	}
+	if bets, err := scores.UserBets(ctx, user, &id, 10); err != nil || len(bets) != 1 || bets[0].Odds != nil {
+		t.Fatal("invalid line in history", err)
 	}
 	if board, err := scores.Leaderboard(ctx, id, scoring.ForEvent(event.ID)); err != nil || len(board) != 1 || board[0].Points != 3 {
 		t.Fatal("standard points changed", err)

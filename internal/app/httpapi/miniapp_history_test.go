@@ -267,3 +267,15 @@ func TestHistoryConsensusRequiresOneCurrentGroup(t *testing.T) {
 		t.Fatal("identity leak or comparison missing")
 	}
 }
+
+func TestHistoryKeepsOddsScopedToOneChat(t *testing.T) {
+	bets := []scoring.UserBet{{MatchID: common.NewMatchID(), ChatID: common.ChatID{Value: 1}, Odds: &scoring.BetOdds{ProfitMilli: -1000}}}
+	filter := historyFilter{limit: 2}
+	if entries := buildHistory(bets, filter).Entries; len(entries) != 1 || entries[0].Odds == nil || entries[0].Odds.ProfitMilli != -1000 {
+		t.Fatal("missing loss")
+	}
+	bets = append(bets, scoring.UserBet{MatchID: bets[0].MatchID, ChatID: common.ChatID{Value: 2}, SettlementPending: true})
+	if entries := buildHistory(bets, filter).Entries; len(entries) != 1 || entries[0].Odds != nil || !entries[0].SettlementPending {
+		t.Fatal("mixed settlement")
+	}
+}

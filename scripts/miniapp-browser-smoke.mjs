@@ -366,6 +366,7 @@ try {
       return route.fulfill({ json: {
         entries: [{ game: 'CS2', first_team: 'Alpha', second_team: 'Beta',
           scoring: older ? undefined : { mode: 'distance', series: 'BO3', awards: [2] },
+          odds: { pick: "2:1", price_cents: 325, profit_milli: -1000 },
           mixed_scoring: older, chats: older ? 2 : 1, event: older ? 'Older Cup' : 'Recent Cup', played_at: '2026-12-03T20:00:00Z',
           actual: '2:0', predicted: '2:0', correct: true, points: 2 }],
         next_cursor: older ? undefined : 'older-fixture',
@@ -908,6 +909,7 @@ try {
   await page.locator('#historyFeed .score-details summary').last().click();
   await page.locator('#historyFeed').getByText('These groups used different rules.', { exact: false }).waitFor();
   assert.equal(await page.locator('#historyFeed .scoring-scale').count(), 1);
+  assert.equal(await page.locator('#historyFeed').getByText('Odds · 2:1 × 3.25 → -1.00').count(), 1);
   const scopedChat = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return url.pathname.endsWith('/dashboard') && url.searchParams.get('chat') === '-556';

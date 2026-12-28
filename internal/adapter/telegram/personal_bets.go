@@ -108,8 +108,21 @@ func (h *UpdateHandler) betLine(bet scoring.UserBet, locale common.LocaleCode, h
 	if !hideChatName {
 		meta = escapeHTML(truncate(bet.ChatTitle, 30)) + " · " + meta
 	}
-	if bet.Points > 0 {
+	switch {
+	case bet.SettlementPending:
+		meta += " · " + h.Texts.Get("bets.pending", locale)
+	case bet.Points == 0:
+		meta += " · " + h.Texts.Get("bets.zero", locale)
+	default:
 		meta += " · " + h.Texts.Get("bets.line_points", locale, bet.Points)
+	}
+	if !bet.SettlementPending {
+		if bet.Recalculated {
+			meta += " · " + h.Texts.Get("bets.revised", locale)
+		}
+		if o := bet.Odds; o != nil {
+			line += "\n" + h.Texts.Get("bets.odds_result", locale, o.Pick, fmt.Sprintf("%.2f", float64(o.PriceCents)/100), fmt.Sprintf("%+.2f", float64(o.ProfitMilli)/1000))
+		}
 	}
 	line += "\n" + italic(meta)
 	return line
