@@ -98,7 +98,7 @@ func TestPlayerDayInitialAccessAndWrongScopes(t *testing.T) {
 	defer server.Close()
 	h, _ := newTestHandler(t, server)
 	actor := common.UserID{Value: 2}
-	for _, data := range []string{"pstats:day:invalid", "pstats:day:4:0", "pstats:day:-1:-4", "pstats:day:-1:32000"} {
+	for _, data := range []string{"me:day:invalid", "me:day:4:0", "me:day:-1:-4", "me:day:-1:32000"} {
 		if err := h.playerCallback(t.Context(), sendTarget(common.ChatID(actor), nil), actor, common.LocaleEN, data); err == nil {
 			t.Fatal("invalid player callback")
 		}

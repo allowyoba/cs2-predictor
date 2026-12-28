@@ -209,7 +209,7 @@ func (h *UpdateHandler) personalStats(ctx context.Context, target replyTarget, s
 	}
 	back := "stats:events"
 	if target.chatID.Value > 0 && callbackScopeFrom(ctx).chatID == nil {
-		back = "pstats:results"
+		back = "me:results"
 	}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), h.statsExit(settings.Locale, back))
 }

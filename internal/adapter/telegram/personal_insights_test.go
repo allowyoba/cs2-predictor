@@ -23,7 +23,7 @@ func setupInsightsTest(t *testing.T, predictions []scoring.UserPrediction) (*Upd
 }
 
 func insightsCallback() *CallbackQuery {
-	data := "pstats:insights"
+	data := "me:insights"
 	return &CallbackQuery{ID: "cb", From: User{ID: 42, FirstName: "Alex"},
 		Message: &Message{MessageID: 3, Chat: Chat{ID: 42, Type: "private"}}, Data: &data}
 }
@@ -167,7 +167,7 @@ func TestPrivateStatsMenu_OffersInsights(t *testing.T) {
 	}
 
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "pstats:insights") {
+	if !slices.Contains(cds, "me:insights") {
 		t.Fatalf("expected an insights button on the personal stats menu, got %v", cds)
 	}
 }

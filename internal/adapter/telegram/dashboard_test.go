@@ -4,8 +4,10 @@ import (
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDashboardTopFiveAndPrivatePosition(t *testing.T) {
@@ -73,4 +75,57 @@ func managementNotice(t *testing.T, calls []map[string]any) string {
 		}
 	}
 	return body
+}
+
+func TestProfileKeepsOriginAndPeriod(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	id := common.ChatID{Value: -1000000000883}
+	roles := membershipByGroup{id: chat.RoleMember}
+	chats.settings[id.Value] = chat.Settings{ChatID: id, Active: true, Title: "Scoped"}
+	h.Authorization = chat.NewAuthorizationService(chats, roles)
+	h.Scoring = &personalDataScoring{dataScoring: &dataScoring{}, months: []scoring.StatsMonth{{Year: 2026, Month: time.March}}, chats: []scoring.UserChatStanding{
+		{ChatID: common.ChatID{Value: -22}, ChatTitle: "Unrelated", Points: 1799, Predictions: 9},
+		{ChatID: id, ChatTitle: "Scoped", Points: 8, Predictions: 4},
+	}}
+	prefix := callbackScope{origin: id.Value}.prefix()
+	tap := func(data string, want ...string) {
+		t.Helper()
+		*calls = nil
+		if err := h.handleCallback(t.Context(), notifyCallback(data)); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(lastKeyboardCall(t, *calls)["reply_markup"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range want {
+			if !strings.Contains(string(raw), "\""+key+"\"") {
+				t.Fatalf("missing %s after %s: %s", key, data, raw)
+			}
+		}
+	}
+	tap(dashboardRoute("profile", id), prefix+"me:here", prefix+betsFilterCallback("", &id, "", 0), prefix+insightsFilterCallback("", &id))
+	tap(prefix+"me:here", dashboardRoute("profile", id), prefix+"me:results")
+	if text := lastText(*calls); !strings.Contains(text, "Scoped") || strings.Contains(text, "Unrelated") || strings.Contains(text, "1799") {
+		t.Fatal("group totals mixed")
+	}
+	tap(prefix+"me:results", prefix+"me:here", prefix+"me:recentmonth:2026-03")
+	tap(prefix+"me:recentmonth:2026-03", prefix+"me:results")
+	tap(prefix+"me:month:2026-03", prefix+"me:months:2026")
+	tap(prefix+"me:year:2026", prefix+"me:years")
+	tap(dashboardRoute("settings", id), prefix+"me:locale:en", dashboardRoute("home", id))
+	for range 2 {
+		tap(prefix+"me:locale:en", prefix+"me:locale:ru", dashboardRoute("home", id))
+	}
+	tap(prefix+"prefs:home", dashboardRoute("settings", id))
+	delete(roles, id)
+	*calls = nil
+	if err := h.handleCallback(t.Context(), notifyCallback(prefix+"me:here")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(lastText(*calls), "Scoped") {
+		t.Fatal("revoked group still visible")
+	}
 }

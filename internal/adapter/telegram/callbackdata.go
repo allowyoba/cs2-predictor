@@ -48,8 +48,9 @@ const (
 	scopeUserPrefix = "u"
 )
 
-// callbackScope is the decoded prefix: at most one of the two is set.
+// A profile origin remembers navigation only. It never authorizes chat actions.
 type callbackScope struct {
+	origin int64
 	chatID *common.ChatID
 	userID *common.UserID
 }
@@ -57,12 +58,14 @@ type callbackScope struct {
 func chatScope(chatID common.ChatID) callbackScope { return callbackScope{chatID: &chatID} }
 func userScope(userID common.UserID) callbackScope { return callbackScope{userID: &userID} }
 
-func (s callbackScope) empty() bool { return s.chatID == nil && s.userID == nil }
+func (s callbackScope) empty() bool { return s.chatID == nil && s.userID == nil && s.origin == 0 }
 
 // prefix renders the scope's wire form, including the separator ("" when
 // the scope is empty).
 func (s callbackScope) prefix() string {
 	switch {
+	case s.origin < 0:
+		return "p" + strconv.FormatInt(s.origin, 36) + scopeSeparator
 	case s.chatID != nil:
 		return scopeChatPrefix + strconv.FormatInt(s.chatID.Value, 36) + scopeSeparator
 	case s.userID != nil:
@@ -87,6 +90,11 @@ func splitCallbackScope(data string) (callbackScope, string) {
 		return callbackScope{}, data
 	}
 	switch kind {
+	case "p":
+		if id < 0 {
+			return callbackScope{origin: id}, payload
+		}
+		return callbackScope{}, data
 	case scopeChatPrefix:
 		return chatScope(common.ChatID{Value: id}), payload
 	case scopeUserPrefix:
@@ -110,6 +118,18 @@ func (s callbackScope) applyToKeyboard(kb *InlineKeyboard) (dropped int) {
 			}
 			if _, _, alreadyScoped := strings.Cut(*btn.CallbackData, scopeSeparator); alreadyScoped {
 				continue
+			}
+			if s.origin != 0 {
+				data := *btn.CallbackData
+				switch data {
+				case "d:home", "d:settings", "d:profile":
+					route := dashboardRoute(strings.TrimPrefix(data, "d:"), common.ChatID{Value: s.origin})
+					btn.CallbackData = &route
+					continue
+				}
+				if !strings.HasPrefix(data, "me:") && !strings.HasPrefix(data, "prefs:") && !strings.HasPrefix(data, "idea:") {
+					continue
+				}
 			}
 			scoped := prefix + *btn.CallbackData
 			if len(scoped) > callbackDataLimit {

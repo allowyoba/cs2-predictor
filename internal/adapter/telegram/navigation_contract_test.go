@@ -84,14 +84,14 @@ func navigationScreens() []screenUnderTest {
 			},
 		},
 		{
-			name: "personal form", back: "d:home", private: true,
+			name: "personal form", back: "d:profile", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				h.Scoring = stubScoringWithInsights{}
 				return h.renderPersonalInsights(context.Background(), target, common.UserID{Value: 7}, s.Locale, "", nil)
 			},
 		},
 		{
-			name: "personal results", back: "d:home", private: true,
+			name: "personal results", back: "d:profile", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.privateResultsMenu(context.Background(), target, common.UserID{Value: 7}, s.Locale)
 			},
@@ -108,7 +108,7 @@ func navigationScreens() []screenUnderTest {
 			},
 		},
 		{
-			name: "achievements, hub access", back: "d:home", private: true,
+			name: "achievements, hub access", back: "d:profile", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				userID := common.UserID{Value: 7}
 				if err := h.Chats.RecordManaged(context.Background(), s.ChatID, userID); err != nil {

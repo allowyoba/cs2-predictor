@@ -156,7 +156,7 @@ func TestCommandsRespectBotMentionsAndArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(keys, "d:settings") || slices.Contains(keys, "pstats:results") {
+	if !slices.Contains(keys, "d:settings") || slices.Contains(keys, "me:results") {
 		t.Fatal("feedback command did not reach feedback")
 	}
 }

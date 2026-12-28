@@ -102,7 +102,13 @@ func navigationSection(data string) string {
 	if area == "d" || area == "g" {
 		return dashboardSection(rest)
 	}
-	if area == "pstats" {
+	if area == "prefs" {
+		return "notify"
+	}
+	if area == "ops" {
+		return "hub"
+	}
+	if area == "me" || area == "pstats" {
 		sub, _, _ := strings.Cut(rest, ":")
 		switch sub {
 		case "reminder", "day", "insights", "achievements", "settings", "results", "bets":

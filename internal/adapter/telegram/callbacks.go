@@ -44,7 +44,7 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 	// a private alert instead, and the menu they were looking at is left
 	// exactly as its owner left it.
 	actor := common.UserID{Value: cb.From.ID}
-	if scope.chatID != nil || (scope.userID != nil && *scope.userID != actor) {
+	if scope.origin != 0 || scope.chatID != nil || (scope.userID != nil && *scope.userID != actor) {
 		h.recordNavigation(nil, "group", data, chat.ErrAccessDenied)
 		return h.alert(ctx, cb.ID, h.Texts.Get("menu.not_yours", settings.Locale))
 	}
@@ -159,7 +159,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 	case data == "odds:mine":
 		err = h.personalOddsContests(ctx, target, userID, locale)
 	case strings.HasPrefix(data, "pstats:reminder:"):
-		page := "pstats:day:" + strings.TrimPrefix(data, "pstats:reminder:") + ":0"
+		page := "me:day:" + strings.TrimPrefix(data, "pstats:reminder:") + ":0"
 		err = h.playerCallback(ctx, sendTarget(target.chatID, nil), userID, locale, page)
 	case strings.HasPrefix(data, "team:"):
 		err = h.favoritesScreen(ctx, target, userID, locale, data, "")
@@ -167,7 +167,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.seasonScreen(ctx, target, userID, locale, data)
 	case strings.HasPrefix(data, "duel:"):
 		err = h.duelScreen(ctx, target, userID, locale, data)
-	case strings.HasPrefix(data, "pstats:day:"):
+	case strings.HasPrefix(data, "me:day:"):
 		err = h.playerCallback(ctx, target, userID, locale, data)
 	case strings.HasPrefix(data, "d:"):
 		err = h.dashboardAction(withCallbackScope(ctx, callbackScope{}), target, userID, locale, data)
@@ -240,42 +240,44 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		} else {
 			err = h.removeTeamMatchOperator(ctx, target, userID, locale, common.UserID{Value: id})
 		}
-	case data == "pstats:results":
+	case data == "me:here" && scope.origin < 0:
+		err = h.profileGroupResults(ctx, target, userID, locale, common.ChatID{Value: scope.origin})
+	case data == "me:results":
 		err = h.privateResultsMenu(ctx, target, userID, locale)
-	case data == "pstats:all":
-		err = h.renderPrivateStats(ctx, target, userID, locale, scoring.AllTime())
-	case data == "pstats:years":
+	case data == "me:all":
+		err = h.renderPrivateStats(ctx, target, userID, locale, scoring.AllTime(), "me:results")
+	case data == "me:years":
 		err = h.privateYearMenu(ctx, target, userID, locale)
-	case strings.HasPrefix(data, "pstats:months:"):
-		year, parseErr := strconv.Atoi(strings.TrimPrefix(data, "pstats:months:"))
+	case strings.HasPrefix(data, "me:months:"):
+		year, parseErr := strconv.Atoi(strings.TrimPrefix(data, "me:months:"))
 		if parseErr != nil {
 			err = newValidationError("invalid personal stats year")
 		} else {
 			err = h.privateMonthMenu(ctx, target, userID, locale, year)
 		}
-	case strings.HasPrefix(data, "pstats:year:"):
-		year, parseErr := strconv.Atoi(strings.TrimPrefix(data, "pstats:year:"))
+	case strings.HasPrefix(data, "me:year:") || strings.HasPrefix(data, "me:recentyear:"):
+		year, parseErr := strconv.Atoi(strings.SplitN(data, ":", 3)[2])
 		if parseErr != nil {
 			err = newValidationError("invalid personal stats year")
 		} else {
-			err = h.renderPrivateStats(ctx, target, userID, locale, scoring.ForYear(year))
+			err = h.renderPrivateStats(ctx, target, userID, locale, scoring.ForYear(year), ternary(strings.HasPrefix(data, "me:recentyear:"), "me:results", "me:years"))
 		}
-	case strings.HasPrefix(data, "pstats:month:"):
-		ym := strings.TrimPrefix(data, "pstats:month:")
+	case strings.HasPrefix(data, "me:month:") || strings.HasPrefix(data, "me:recentmonth:"):
+		ym := strings.SplitN(data, ":", 3)[2]
 		year, month, parseErr := parseYearMonth(ym)
 		if parseErr != nil {
 			err = newValidationError("invalid personal stats month")
 		} else {
-			err = h.renderPrivateStats(ctx, target, userID, locale, scoring.ForMonth(year, month))
+			err = h.renderPrivateStats(ctx, target, userID, locale, scoring.ForMonth(year, month), ternary(strings.HasPrefix(data, "me:recentmonth:"), "me:results", "me:months:"+strconv.Itoa(year)))
 		}
-	case strings.HasPrefix(data, "pstats:chats:"):
-		page, parseErr := strconv.Atoi(strings.TrimPrefix(data, "pstats:chats:"))
+	case strings.HasPrefix(data, "me:chats:"):
+		page, parseErr := strconv.Atoi(strings.TrimPrefix(data, "me:chats:"))
 		if parseErr != nil || page < 0 {
 			err = newValidationError("invalid personal chats page")
 		} else {
 			err = h.privateChatsMenu(ctx, target, userID, locale, page)
 		}
-	case strings.HasPrefix(data, "pstats:chat:"):
+	case strings.HasPrefix(data, "me:chat:"):
 		parts := strings.Split(data, ":")
 		if len(parts) != 4 {
 			err = newValidationError("invalid personal chat callback")
@@ -292,9 +294,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 			break
 		}
 		err = h.renderPrivateChatStats(ctx, target, userID, common.ChatID{Value: chatID}, locale, page)
-	// The "c:" (chat-scoped) form must be checked before the bare
-	// "pstats:bets:" prefix below, since it also matches that prefix.
-	case strings.HasPrefix(data, "pstats:bets:c:"):
+	case strings.HasPrefix(data, "me:bets:c:"):
 		parts := strings.Split(data, ":")
 		if len(parts) != 6 {
 			err = newValidationError("invalid personal bets callback")
@@ -316,27 +316,22 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 			break
 		}
 		cid := common.ChatID{Value: chatID}
-		err = h.privateBetsMenu(ctx, target, userID, locale, &cid, page, listPage)
-	// The "f:" (filtered) form must also be checked before the bare
-	// "pstats:bets:" prefix below, since it also matches that prefix.
-	case strings.HasPrefix(data, "pstats:bets:f:"):
-		game, chatID, kind, page, parseErr := parseBetsFilterCallback(strings.TrimPrefix(data, "pstats:bets:f:"))
+		err = h.privateBetsMenu(ctx, target, userID, locale, cid, page, listPage)
+	case strings.HasPrefix(data, "me:bets:f:"):
+		game, chatID, kind, page, parseErr := parseBetsFilterCallback(strings.TrimPrefix(data, "me:bets:f:"))
 		if parseErr != nil {
 			err = newValidationError("invalid personal bets filter")
 		} else {
 			err = h.renderPersonalBets(ctx, target, userID, locale, game, chatID, kind, page)
 		}
-	case strings.HasPrefix(data, "pstats:bets:"):
-		page, parseErr := strconv.Atoi(strings.TrimPrefix(data, "pstats:bets:"))
-		if parseErr != nil || page < 0 {
-			err = newValidationError("invalid personal bets page")
-		} else {
-			err = h.renderPersonalBets(ctx, target, userID, locale, "", nil, "", page)
+	case data == "me:locale:ru" || data == "me:locale:en":
+		next := common.LocaleRU
+		if data == "me:locale:en" {
+			next = common.LocaleEN
 		}
-	case data == "pstats:locale":
-		next := common.LocaleEN
-		if locale == common.LocaleEN {
-			next = common.LocaleRU
+		if next == locale {
+			err = h.privateSettingsMenu(ctx, target, userID, locale)
+			break
 		}
 		if setErr := h.Chats.SetUserLocale(ctx, userID, next); setErr != nil {
 			err = setErr
@@ -359,25 +354,25 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.notificationsMenu(ctx, target, userID, locale)
 	case strings.HasPrefix(data, "prefs:set:"):
 		err = h.setNotification(ctx, target, userID, locale, strings.TrimPrefix(data, "prefs:set:"))
-	case data == "pstats:achievements":
+	case data == "me:achievements":
 		err = h.achievementsView(ctx, target, userID, locale)
-	case data == "pstats:insights":
+	case data == "me:insights":
 		err = h.renderPersonalInsights(ctx, target, userID, locale, "", nil)
-	case strings.HasPrefix(data, "pstats:insights:"):
-		game, chatID, parseErr := parseInsightsCallback(strings.TrimPrefix(data, "pstats:insights:"))
+	case strings.HasPrefix(data, "me:insights:"):
+		game, chatID, parseErr := parseInsightsCallback(strings.TrimPrefix(data, "me:insights:"))
 		if parseErr != nil {
 			err = newValidationError("invalid insights filter")
 		} else {
 			err = h.renderPersonalInsights(ctx, target, userID, locale, game, chatID)
 		}
-	case data == "pstats:help":
+	case data == "me:help":
 		err = h.helpView(ctx, target, locale, "d:settings", true)
-	case data == "pstats:rename":
+	case data == "me:rename":
 		err = h.renameMenu(ctx, target, userID, locale)
-	case data == "pstats:timezone":
+	case data == "me:timezone":
 		err = h.userTimezoneView(ctx, target, userID, locale)
-	case strings.HasPrefix(data, "pstats:tz:"):
-		err = h.setUserTimezone(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "pstats:tz:"))
+	case strings.HasPrefix(data, "me:tz:"):
+		err = h.setUserTimezone(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "me:tz:"))
 	case data == "miniapp:request":
 		err = h.requestMiniAppAccess(ctx, cb, target, userID, locale)
 	case data == "miniapp:pending":

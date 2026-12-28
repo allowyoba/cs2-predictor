@@ -24,8 +24,8 @@ import (
 // standings).
 const nicknameMaxRunes = 40
 
-func cbRenameAsk() string   { return "pstats:rename:ask" }
-func cbRenameReset() string { return "pstats:rename:reset" }
+func cbRenameAsk() string   { return "me:rename:ask" }
+func cbRenameReset() string { return "me:rename:reset" }
 
 // renameMenu shows the current choice (or the fact that none has been
 // made yet) and offers to change or clear it.

@@ -25,7 +25,7 @@ func TestPrivateStatsMenu_OffersBets(t *testing.T) {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "pstats:bets:0") {
+	if !slices.Contains(cds, "me:bets:f::::0") {
 		t.Fatalf("expected a bets button on the personal stats menu, got %v", cds)
 	}
 }
@@ -56,7 +56,7 @@ func TestPrivateBets_ListsEverySettledBetAcrossChats(t *testing.T) {
 		},
 	}
 
-	if err := handler.handlePrivateCallback(context.Background(), betsCB("pstats:bets:0")); err != nil {
+	if err := handler.handlePrivateCallback(context.Background(), betsCB("me:bets:f::::0")); err != nil {
 		t.Fatal(err)
 	}
 	if personal.betsChatID != nil {
@@ -79,7 +79,7 @@ func TestPrivateBets_ListsEverySettledBetAcrossChats(t *testing.T) {
 func TestPrivateBets_NoSettledBetsSaysSo(t *testing.T) {
 	handler, _, calls := setupInsightsTest(t, nil)
 
-	if err := handler.handlePrivateCallback(context.Background(), betsCB("pstats:bets:0")); err != nil {
+	if err := handler.handlePrivateCallback(context.Background(), betsCB("me:bets:f::::0")); err != nil {
 		t.Fatal(err)
 	}
 	if text := lastText(*calls); !strings.Contains(text, ru(t, "bets.empty")) {
@@ -108,7 +108,7 @@ func TestPrivateBets_ChatScopedListOmitsTheChatNameAndFiltersOutOtherChats(t *te
 		},
 	}
 
-	data := "pstats:bets:c:-1001:0:0"
+	data := "me:bets:c:-1001:0:0"
 	if err := handler.handlePrivateCallback(context.Background(), betsCB(data)); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestPrivateBets_ChatScopedListOmitsTheChatNameAndFiltersOutOtherChats(t *te
 	}
 
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "pstats:chat:-1001:0") {
+	if !slices.Contains(cds, "me:chat:-1001:0") {
 		t.Fatalf("expected the back button to return to the chat-detail screen, got %v", cds)
 	}
 }
@@ -145,7 +145,7 @@ func TestPrivateBets_PaginatesOverflow(t *testing.T) {
 	}
 	personal.bets = bets
 
-	if err := handler.handlePrivateCallback(context.Background(), betsCB("pstats:bets:0")); err != nil {
+	if err := handler.handlePrivateCallback(context.Background(), betsCB("me:bets:f::::0")); err != nil {
 		t.Fatal(err)
 	}
 	text := lastText(*calls)
@@ -153,7 +153,7 @@ func TestPrivateBets_PaginatesOverflow(t *testing.T) {
 		t.Fatalf("expected only the first page's bets to render, got %q", text)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "pstats:bets:f::::1") {
+	if !slices.Contains(cds, "me:bets:f::::1") {
 		t.Fatalf("expected a next-page button, got %v", cds)
 	}
 }
@@ -206,25 +206,25 @@ func TestPrivateBets_FiltersCombine(t *testing.T) {
 	}{
 		{
 			name:    "game only",
-			data:    "pstats:bets:f:dota2:::0",
+			data:    "me:bets:f:dota2:::0",
 			wantIn:  []string{"Team Liquid", "OG"},
 			wantOut: []string{"NAVI", "Vitality"},
 		},
 		{
 			name:    "chat only",
-			data:    "pstats:bets:f::-1001::0",
+			data:    "me:bets:f::-1001::0",
 			wantIn:  []string{"NAVI", "Spirit"},
 			wantOut: []string{"Vitality", "Team Liquid"},
 		},
 		{
 			name:    "result kind only",
-			data:    "pstats:bets:f:::miss:0",
+			data:    "me:bets:f:::miss:0",
 			wantIn:  []string{"Vitality", "FaZe"},
 			wantOut: []string{"NAVI", "Team Liquid"},
 		},
 		{
 			name:    "game and chat and kind combined",
-			data:    "pstats:bets:f:cs2:-1001:winner:0",
+			data:    "me:bets:f:cs2:-1001:winner:0",
 			wantIn:  []string{"Spirit", "MOUZ"},
 			wantOut: []string{"NAVI", "Vitality", "Team Liquid"},
 		},
@@ -259,7 +259,7 @@ func TestPrivateBets_EmptyFilterCombinationShowsClearMessage(t *testing.T) {
 	personal.bets = mixedBetsFixture(now)
 
 	// dota2 + miss: no such row in the fixture.
-	if err := handler.handlePrivateCallback(context.Background(), betsCB("pstats:bets:f:dota2::miss:0")); err != nil {
+	if err := handler.handlePrivateCallback(context.Background(), betsCB("me:bets:f:dota2::miss:0")); err != nil {
 		t.Fatal(err)
 	}
 	text := lastText(*calls)
@@ -275,7 +275,7 @@ func TestPrivateBets_EmptyFilterCombinationShowsClearMessage(t *testing.T) {
 // filtered-empty one — there's no filter in play to blame.
 func TestPrivateBets_NoBetsAtAllUsesPlainEmptyMessage(t *testing.T) {
 	handler, _, calls := setupInsightsTest(t, nil)
-	if err := handler.handlePrivateCallback(context.Background(), betsCB("pstats:bets:f::::0")); err != nil {
+	if err := handler.handlePrivateCallback(context.Background(), betsCB("me:bets:f::::0")); err != nil {
 		t.Fatal(err)
 	}
 	text := lastText(*calls)
@@ -304,7 +304,7 @@ func TestBetsFilterCallback_RoundTrips(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			data := betsFilterCallback(tc.game, tc.chatID, tc.kind, tc.page)
-			gotGame, gotChat, gotKind, gotPage, err := parseBetsFilterCallback(strings.TrimPrefix(data, "pstats:bets:f:"))
+			gotGame, gotChat, gotKind, gotPage, err := parseBetsFilterCallback(strings.TrimPrefix(data, "me:bets:f:"))
 			if err != nil {
 				t.Fatalf("unexpected parse error for %q: %v", data, err)
 			}
@@ -325,37 +325,34 @@ func TestBetsFilterCallback_RoundTrips(t *testing.T) {
 	}
 }
 
-// The old bare "pstats:bets:<page>" and chat-scoped "pstats:bets:c:..."
-// callback formats sent on already-delivered messages must keep routing
-// after this change, unfiltered, exactly as before.
-func TestPrivateBets_LegacyCallbacksStillRoute(t *testing.T) {
+func TestPrivateBets_CombinedAndGroupHistoryAreSeparate(t *testing.T) {
 	handler, personal, calls := setupInsightsTest(t, nil)
 	now := time.Now()
 	personal.bets = mixedBetsFixture(now)
 
-	if err := handler.handlePrivateCallback(context.Background(), betsCB("pstats:bets:0")); err != nil {
+	if err := handler.handlePrivateCallback(context.Background(), betsCB("me:bets:f::::0")); err != nil {
 		t.Fatal(err)
 	}
 	if personal.betsChatID != nil {
-		t.Fatalf("expected the legacy bare callback to still mean all chats, got %v", personal.betsChatID)
+		t.Fatalf("expected the combined history to still mean all chats, got %v", personal.betsChatID)
 	}
 	text := lastText(*calls)
 	for _, want := range []string{"NAVI", "Vitality", "Team Liquid"} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("expected the legacy all-chats callback to still show every bet, got %q", text)
+			t.Fatalf("expected the combined history to still show every bet, got %q", text)
 		}
 	}
 
 	*calls = nil
-	if err := handler.handlePrivateCallback(context.Background(), betsCB("pstats:bets:c:-1001:0:0")); err != nil {
+	if err := handler.handlePrivateCallback(context.Background(), betsCB("me:bets:c:-1001:0:0")); err != nil {
 		t.Fatal(err)
 	}
 	if personal.betsChatID == nil || personal.betsChatID.Value != -1001 {
-		t.Fatalf("expected the legacy chat-scoped callback to still scope the repository lookup, got %v", personal.betsChatID)
+		t.Fatalf("expected the group history to still scope the repository lookup, got %v", personal.betsChatID)
 	}
 	text = lastText(*calls)
 	if strings.Contains(text, "Vitality") {
-		t.Fatalf("expected the legacy chat-scoped callback to still filter out other chats, got %q", text)
+		t.Fatalf("expected the group history to still filter out other chats, got %q", text)
 	}
 }
 
@@ -365,12 +362,20 @@ func TestRenderPrivateChatStats_OffersBetsForThatChat(t *testing.T) {
 		{ChatID: common.ChatID{Value: -1001}, ChatTitle: "Office CS2", Points: 10, CorrectPredictions: 3, Predictions: 5, Tournaments: 2},
 	}
 
-	data := "pstats:chat:-1001:0"
+	data := "me:chat:-1001:0"
 	if err := handler.handlePrivateCallback(context.Background(), betsCB(data)); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "pstats:bets:c:-1001:0:0") {
+	if !slices.Contains(cds, "me:bets:c:-1001:0:0") {
 		t.Fatalf("expected a bets button scoped to this chat, got %v", cds)
+	}
+}
+
+func TestMissingGroupBetFilterNeverShowsOtherGroups(t *testing.T) {
+	id := common.ChatID{Value: -2002}
+	_, selected, _, rows := applyBetsFilter([]scoring.UserBet{{ChatID: common.ChatID{Value: -2001}}}, "", &id, "")
+	if selected == nil || *selected != id || len(rows) != 0 {
+		t.Fatal("missing history silently broadened to all groups")
 	}
 }

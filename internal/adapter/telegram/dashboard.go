@@ -77,7 +77,7 @@ func (h *UpdateHandler) dashboardAction(ctx context.Context, target replyTarget,
 	case "profile":
 		return h.dashboardProfile(ctx, target, user, locale, id)
 	case "settings":
-		return h.privateSettingsMenu(ctx, target, user, locale)
+		return h.privateSettingsMenu(withCallbackScope(ctx, callbackScope{origin: id.Value}), target, user, locale)
 	case "predictions":
 		return h.openPlayerDay(ctx, target, user, locale, id, 0, false)
 	case "matches", "rank", "events":
@@ -115,6 +115,8 @@ func (h *UpdateHandler) dashboardGroup(ctx context.Context, target replyTarget, 
 }
 
 func (h *UpdateHandler) dashboardProfile(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, id common.ChatID) error {
+	title := bold(h.Texts.Get("dashboard.profile", locale))
+	bets, form := betsFilterCallback("", nil, "", 0), "me:insights"
 	if id.Value != 0 {
 		group, err := h.readableGroup(ctx, id, user)
 		if err != nil {
@@ -123,12 +125,16 @@ func (h *UpdateHandler) dashboardProfile(ctx context.Context, target replyTarget
 		if group == nil {
 			return h.unavailableGroup(ctx, target, locale)
 		}
+		ctx = withCallbackScope(ctx, callbackScope{origin: id.Value})
+		title += "\n" + escapeHTML(truncate(group.Title, 50))
+		bets = betsFilterCallback("", &id, "", 0)
+		form = insightsFilterCallback("", &id)
 	}
 	entry := func(key, data string) InlineButton { return button(h.Texts.Get(key, locale), data) }
 	rows := [][]InlineButton{
-		{entry("private.results", "pstats:results"), entry("private.chats", "pstats:chats:0")},
-		{entry("private.bets", "pstats:bets:0"), entry("private.achievements", "pstats:achievements")},
-		{entry("insights.title", "pstats:insights")},
+		{entry("private.results", ternary(id.Value != 0, "me:here", "me:results")), entry("private.chats", "me:chats:0")},
+		{entry("private.bets", bets), entry("private.achievements", "me:achievements")},
+		{entry("insights.title", form)},
 	}
 	if _, ok := h.Chats.(subscription.FavoriteRepository); ok {
 		rows[2] = append(rows[2], entry("favorites.title", "team:home"))
@@ -145,5 +151,5 @@ func (h *UpdateHandler) dashboardProfile(ctx context.Context, target replyTarget
 		rows = append(rows, []InlineButton{entry("odds.contests", "odds:mine")})
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, dashboardRoute("home", id))})
-	return h.respond(ctx, target, bold(h.Texts.Get("dashboard.profile", locale)), &InlineKeyboard{InlineKeyboard: rows})
+	return h.respond(ctx, target, title, &InlineKeyboard{InlineKeyboard: rows})
 }

@@ -113,7 +113,7 @@ func TestReminderKeepsDirectLinkAndOpensPrivateDay(t *testing.T) {
 		t.Fatal("lost access counted as another successful open")
 	}
 	h.recordNavigation(nil, "group", "not_a_route:private", newValidationError("invalid"))
-	h.recordNavigation(nil, "private", "pstats:day:secret", chat.ErrAccessDenied)
+	h.recordNavigation(nil, "private", "me:day:secret", chat.ErrAccessDenied)
 	metrics.RecordNavigation("private", "anything", "sensitive")
 	for _, labels := range [][]string{{"group", "other", "invalid"}, {"private", "day", "denied"}, {"private", "other", "error"}} {
 		if testutil.ToFloat64(metrics.Navigation.WithLabelValues(labels...)) != 1 {

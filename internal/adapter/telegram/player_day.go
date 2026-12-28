@@ -96,11 +96,11 @@ func playerCandidates(groups []common.ChatID, id common.ChatID, cycle bool) []co
 }
 
 func playerCallback(id common.ChatID, page int) string {
-	return "pstats:day:" + strconv.FormatInt(id.Value, 36) + ":" + strconv.Itoa(page)
+	return "me:day:" + strconv.FormatInt(id.Value, 36) + ":" + strconv.Itoa(page)
 }
 
 func (h *UpdateHandler) playerCallback(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, data string) error {
-	token, raw, ok := strings.Cut(strings.TrimPrefix(data, "pstats:day:"), ":")
+	token, raw, ok := strings.Cut(strings.TrimPrefix(data, "me:day:"), ":")
 	id, err := strconv.ParseInt(token, 36, 64)
 	page, parseErr := strconv.Atoi(raw)
 	if !ok || err != nil || parseErr != nil || id >= 0 || page < -1 || page > 1000 {
@@ -140,7 +140,7 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 	if row := h.miniAppRow(ctx, user, locale); row != nil {
 		rows = append(rows, row)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "d:home")})
+	rows = append(rows, []InlineButton{h.backButton(locale, dashboardRoute("home", view.group.ChatID))})
 	ctx = h.playerCard(ctx, view, locale, text)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }

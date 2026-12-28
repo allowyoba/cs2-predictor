@@ -353,7 +353,7 @@ func (h *UpdateHandler) personalOddsContests(ctx context.Context, target replyTa
 	if len(rows) == 0 {
 		text += "\n\n" + h.Texts.Get("stats.empty", locale)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "d:home")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "d:profile")})
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 func (h *UpdateHandler) oddsMemberChats(ctx context.Context, polls []prediction.Poll, user common.UserID) (map[common.ChatID]string, error) {

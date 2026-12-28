@@ -53,7 +53,7 @@ func TestPrivateStatsMenu_OffersRename(t *testing.T) {
 		t.Fatal(err)
 	}
 	cds, _ = findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "pstats:rename") {
+	if !slices.Contains(cds, "me:rename") {
 		t.Fatalf("expected a rename button on the settings menu, got %v", cds)
 	}
 }
@@ -63,7 +63,7 @@ func TestRenameMenu_ShowsUnsetUntilOneIsChosen(t *testing.T) {
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
 
-	data := "pstats:rename"
+	data := "me:rename"
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 42, FirstName: "Alex"},
 		Message: &Message{MessageID: 3, Chat: Chat{ID: 42, Type: "private"}}, Data: &data}
 	if err := handler.handlePrivateCallback(context.Background(), cb); err != nil {

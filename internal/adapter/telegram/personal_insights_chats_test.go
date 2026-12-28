@@ -53,13 +53,13 @@ func TestPersonalInsights_SplitsByChatOnlyWhenThereIsMoreThanOne(t *testing.T) {
 	oneChat := chatInsightPredictions(common.ChatID{Value: 1}, 12, 9, now)
 
 	_, markup := renderInsightsWithChat(t, oneChat, nil)
-	if strings.Contains(markup, "pstats:insights::") {
+	if strings.Contains(markup, "me:insights::") {
 		t.Fatalf("one chat is one record — no chat picker belongs here: %s", markup)
 	}
 
 	twoChats := append(oneChat, chatInsightPredictions(common.ChatID{Value: 2}, 8, 2, now)...)
 	_, markup = renderInsightsWithChat(t, twoChats, nil)
-	if !strings.Contains(markup, "pstats:insights::1") || !strings.Contains(markup, "pstats:insights::2") {
+	if !strings.Contains(markup, "me:insights::1") || !strings.Contains(markup, "me:insights::2") {
 		t.Fatalf("expected a button per chat, got %s", markup)
 	}
 }
@@ -76,13 +76,11 @@ func TestPersonalInsights_ChatFilterNarrowsTheCard(t *testing.T) {
 	}
 }
 
-// A button naming a chat the person has no history in any more must open
-// the combined view, not an empty card — same fallback as a stale game.
-func TestPersonalInsights_StaleChatFallsBackToTheCombinedView(t *testing.T) {
+func TestPersonalInsights_MissingChatStaysEmpty(t *testing.T) {
 	stale := common.ChatID{Value: 999}
 	text, _ := renderInsightsWithChat(t, chatInsightPredictions(common.ChatID{Value: 1}, 6, 3, time.Now()), &stale)
 
-	if strings.Contains(text, ru(t, "insights.empty")) {
-		t.Fatalf("expected the combined view rather than an empty card: %q", text)
+	if !strings.Contains(text, ru(t, "insights.empty")) {
+		t.Fatalf("unrelated group shown: %q", text)
 	}
 }

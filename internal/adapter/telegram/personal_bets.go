@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,26 +30,19 @@ func (h *UpdateHandler) personalBets() (scoring.PersonalBetsRepository, error) {
 	return repo, nil
 }
 
-// privateBetsMenu renders one page of a person's own settled bets, either
-// across every chat (chatID == nil, reached from the root personal-stats
-// menu) or narrowed to one (chatID != nil, reached from
-// renderPrivateChatStats's "my bets here" button) — newest first, each row
-// showing what was predicted against what happened. listPage is
-// only meaningful when chatID != nil: it's the chats-picker page the caller
-// came from, carried through so the back button returns to the same
-// chat-detail screen rather than always its first page.
-func (h *UpdateHandler) privateBetsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, chatID *common.ChatID, page, listPage int) error {
+// Keep the group picker page while browsing this group’s history.
+func (h *UpdateHandler) privateBetsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, chatID common.ChatID, page, listPage int) error {
 	repo, err := h.personalBets()
 	if err != nil {
 		return err
 	}
-	bets, err := repo.UserBets(ctx, userID, chatID, scoring.UserBetsMaxRows)
+	bets, err := repo.UserBets(ctx, userID, &chatID, scoring.UserBetsMaxRows)
 	if err != nil {
 		return err
 	}
 	zone := h.userZone(ctx, userID)
 
-	back := h.backButton(locale, betsBackTarget(chatID, listPage))
+	back := h.backButton(locale, fmt.Sprintf("me:chat:%d:%d", chatID.Value, listPage))
 	if len(bets) == 0 {
 		kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{back}}}
 		return h.respond(ctx, target, bold(h.Texts.Get("bets.title", locale))+"\n\n"+h.Texts.Get("bets.empty", locale), &kb)
@@ -67,7 +61,7 @@ func (h *UpdateHandler) privateBetsMenu(ctx context.Context, target replyTarget,
 	var b strings.Builder
 	b.WriteString(bold(h.Texts.Get("bets.title", locale)))
 	for _, bet := range bets[start:end] {
-		b.WriteString("\n\n" + h.betLine(bet, locale, chatID != nil, zone))
+		b.WriteString("\n\n" + h.betLine(bet, locale, true, zone))
 	}
 
 	var rows [][]InlineButton
@@ -121,25 +115,8 @@ func (h *UpdateHandler) betLine(bet scoring.UserBet, locale common.LocaleCode, h
 	return line
 }
 
-// betsCallback builds the callback data for one page of the bets screen,
-// either scoped to one chat (carrying the chats-picker page it was opened
-// from, so the back button can return there) or across all chats.
-func betsCallback(chatID *common.ChatID, listPage, page int) string {
-	if chatID == nil {
-		return fmt.Sprintf("pstats:bets:%d", page)
-	}
-	return fmt.Sprintf("pstats:bets:c:%d:%d:%d", chatID.Value, listPage, page)
-}
-
-// betsBackTarget is where the bets screen's back button returns to: the
-// chat-detail screen it was opened from (at the chats-picker page that led
-// to it) when scoped to one chat, or the root personal-stats menu
-// otherwise.
-func betsBackTarget(chatID *common.ChatID, listPage int) string {
-	if chatID == nil {
-		return "d:home"
-	}
-	return fmt.Sprintf("pstats:chat:%d:%d", chatID.Value, listPage)
+func betsCallback(chatID common.ChatID, listPage, page int) string {
+	return fmt.Sprintf("me:bets:c:%d:%d:%d", chatID.Value, listPage, page)
 }
 
 // renderPersonalBets draws the root "мои ставки" screen — every settled bet
@@ -196,18 +173,10 @@ func (h *UpdateHandler) renderPersonalBets(ctx context.Context, target replyTarg
 	return h.respond(ctx, target, b.String(), kb)
 }
 
-// applyBetsFilter resets any stale filter value (one naming a game/chat/kind
-// that no longer appears in bets, e.g. a button from a screen rendered
-// before new history arrived) to "all" rather than rendering an empty
-// screen the picker itself disagrees with, then returns the filtered rows
-// alongside the (possibly reset) filter values so the caller can build a
-// keyboard consistent with what was applied.
+// Keep the requested group even when its history has aged out.
 func applyBetsFilter(bets []scoring.UserBet, game competition.GameCode, chatID *common.ChatID, kind scoring.BetResultKind) (competition.GameCode, *common.ChatID, scoring.BetResultKind, []scoring.UserBet) {
 	if game != "" && !hasBetGame(bets, game) {
 		game = ""
-	}
-	if chatID != nil && !hasBetChat(bets, *chatID) {
-		chatID = nil
 	}
 	if kind != "" && !hasBetResultKind(bets, kind) {
 		kind = ""
@@ -241,16 +210,20 @@ func (h *UpdateHandler) betsFilterKeyboard(ctx context.Context, locale common.Lo
 			row = append(row, button(
 				statsFilterLabel(game == g, h.Texts.Get(gameShortLabelKey(g), locale)), betsFilterCallback(g, chatID, kind, 0)))
 		}
-		rows = append(rows, row)
+		for pair := range slices.Chunk(row, 2) {
+			rows = append(rows, pair)
+		}
 	}
-	if chats := distinctBetChats(bets); len(chats) > 1 {
+	if chats := distinctBetChats(bets); len(chats) > 1 || chatID != nil && !hasBetChat(bets, *chatID) {
 		row := []InlineButton{button(
 			statsFilterLabel(chatID == nil, h.Texts.Get("bets.all_chats", locale)), betsFilterCallback(game, nil, kind, 0))}
 		for _, c := range chats {
 			row = append(row, button(
 				statsFilterLabel(chatID != nil && *chatID == c, h.chatShortLabel(ctx, c)), betsFilterCallback(game, &c, kind, 0)))
 		}
-		rows = append(rows, row)
+		for pair := range slices.Chunk(row, 2) {
+			rows = append(rows, pair)
+		}
 	}
 	if kinds := distinctBetResultKinds(bets); len(kinds) > 1 {
 		row := []InlineButton{button(
@@ -259,14 +232,16 @@ func (h *UpdateHandler) betsFilterKeyboard(ctx context.Context, locale common.Lo
 			row = append(row, button(
 				statsFilterLabel(kind == k, h.Texts.Get(betResultKindLabelKey(k), locale)), betsFilterCallback(game, chatID, k, 0)))
 		}
-		rows = append(rows, row)
+		for pair := range slices.Chunk(row, 2) {
+			rows = append(rows, pair)
+		}
 	}
 	if nav := paginationRow(page, totalPages, fmt.Sprintf("%d / %d", page+1, totalPages), func(p int) string {
 		return betsFilterCallback(game, chatID, kind, p)
 	}); nav != nil {
 		rows = append(rows, nav)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "d:home")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "d:profile")})
 	return &InlineKeyboard{InlineKeyboard: rows}
 }
 
@@ -394,10 +369,10 @@ func betsFilterCallback(game competition.GameCode, chatID *common.ChatID, kind s
 	if chatID != nil {
 		chatPart = strconv.FormatInt(chatID.Value, 10)
 	}
-	return fmt.Sprintf("pstats:bets:f:%s:%s:%s:%d", game, chatPart, kind, page)
+	return fmt.Sprintf("me:bets:f:%s:%s:%s:%d", game, chatPart, kind, page)
 }
 
-// parseBetsFilterCallback splits the remainder of a "pstats:bets:f:" callback
+// parseBetsFilterCallback splits the remainder of a "me:bets:f:" callback
 // back into its game, chat, result-kind and page segments.
 func parseBetsFilterCallback(remainder string) (competition.GameCode, *common.ChatID, scoring.BetResultKind, int, error) {
 	parts := strings.Split(remainder, ":")

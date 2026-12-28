@@ -351,7 +351,7 @@ func TestPrivateStatsNavigation_AggregatesUserAndKeepsYearView(t *testing.T) {
 	}
 
 	*calls = nil
-	yearsData := "pstats:years"
+	yearsData := "me:years"
 	cb := &CallbackQuery{ID: "years", From: User{ID: 42, FirstName: "Alex"}, Message: &Message{MessageID: 10, Chat: Chat{ID: 42, Type: "private"}}, Data: &yearsData}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -372,7 +372,7 @@ func TestPrivateStatsNavigation_AggregatesUserAndKeepsYearView(t *testing.T) {
 	}
 
 	*calls = nil
-	yearData := "pstats:year:2026"
+	yearData := "me:year:2026"
 	cb.Data = &yearData
 	cb.ID = "year"
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
@@ -417,7 +417,7 @@ func TestPrivateStatsChats_ShowsEveryParticipatingChat(t *testing.T) {
 		},
 	}
 
-	data := "pstats:chats:0"
+	data := "me:chats:0"
 	cb := &CallbackQuery{ID: "chats", From: User{ID: 42, FirstName: "Alex"}, Message: &Message{MessageID: 10, Chat: Chat{ID: 42, Type: "private"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)

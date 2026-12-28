@@ -95,7 +95,7 @@ func (h *UpdateHandler) setTimezone(ctx context.Context, cb *CallbackQuery, targ
 // belongs to the reader alone: the dates in their bet history, and the
 // times in the reminders and recaps the bot sends them.
 
-func cbUserTimezone(index int) string { return "pstats:tz:" + strconv.Itoa(index) }
+func cbUserTimezone(index int) string { return "me:tz:" + strconv.Itoa(index) }
 
 func (h *UpdateHandler) userTimezoneView(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	current := h.userZone(ctx, userID).String()

@@ -157,6 +157,6 @@ func (h *UpdateHandler) startLink(ctx context.Context, target replyTarget, user 
 }
 
 var linkSections = map[string]string{
-	"profile": "pstats", "duel": "duel", "admin": "manage", "player": "pstats:day",
-	"stats": "stats", "pstats": "pstats:results", "invite": "invite",
+	"profile": "pstats", "duel": "duel", "admin": "manage", "player": "me:day",
+	"stats": "stats", "pstats": "me:results", "invite": "invite",
 }
