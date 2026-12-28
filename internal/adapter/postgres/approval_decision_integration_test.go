@@ -120,7 +120,7 @@ func exerciseApproval(t *testing.T, kind chat.ApprovalKind, competing, renew boo
 		Authorization: chat.NewAuthorizationService(writes, invitationRoles{}), Clock: common.SystemUTCClock(), Texts: texts,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Client: telegram.NewClient(telegram.Config{BaseURL: server.URL, Token: "test"}, server.Client()),
 	}
-	action := "settings:games:off:CS2"
+	action := "cfg:games:off:CS2"
 	if kind == chat.ApprovalUnsubscribe {
 		action = "unsubscribe:" + event.ID.Value.String()
 	}

@@ -67,8 +67,8 @@ func (h *UpdateHandler) renderElection(ctx context.Context, target replyTarget, 
 	lines = append(lines, h.electionCandidateLines(settings, b.Candidates, &b)...)
 	prev, current := strconv.Itoa(now.Year()-1), strconv.Itoa(now.Year())
 	rows := [][]InlineButton{
-		{button(prev, "settings:year:"+prev), button(current, "settings:year:"+current)},
-		{h.backButton(locale, "settings:notifycat:standings")},
+		{button(prev, "cfg:year:"+prev), button(current, "cfg:year:"+current)},
+		{h.backButton(locale, "cfg:notifycat:standings")},
 	}
 	if link := common.TelegramMessageURL(b.ChatID, &b.MessageID, b.TopicID); b.PollID != "" && link != "" {
 		rows = append([][]InlineButton{{urlButton(h.Texts.Get("upcoming.poll", locale), link)}}, rows...)

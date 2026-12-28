@@ -8,7 +8,6 @@ import (
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/domain/subscription"
 	"cs2predictor/internal/platform/common"
 )
 
@@ -35,6 +34,13 @@ func (h *UpdateHandler) managedChatsMenu(ctx context.Context, target replyTarget
 	if len(chats) == 0 {
 		return h.respond(ctx, target, h.Texts.Get("dm.no_managed_chats", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
 	}
+	if len(chats) == 1 {
+		return h.openManagedChat(ctx, target, userID, locale, chats[0].ChatID)
+	}
+	return h.groupPicker(ctx, target, locale, chats, backData)
+}
+func (h *UpdateHandler) groupPicker(ctx context.Context, target replyTarget, locale common.LocaleCode, chats []chat.ManagedChatSummary, backData string) error {
+	back := []InlineButton{h.backButton(locale, backData)}
 	rows := make([][]InlineButton, 0, len(chats)+1)
 	for _, c := range chats {
 		rows = append(rows, []InlineButton{button("👥 "+truncate(c.Title, 40), cbManageOpen(c.ChatID))})
@@ -52,7 +58,7 @@ func (h *UpdateHandler) openManagedChat(ctx context.Context, target replyTarget,
 	settings, err := h.managedGroup(ctx, targetChatID, userID)
 	if errors.Is(err, chat.ErrAccessDenied) {
 		common.DenyNavigation(ctx)
-		kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "hub:admin:groups")}}}
+		kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "admin:open:groups")}}}
 		return h.respond(withCallbackScope(ctx, callbackScope{}), target, h.Texts.Get("dm.admin_denied", locale), &kb)
 	}
 	if err != nil {
@@ -101,35 +107,7 @@ func (h *UpdateHandler) managedGroup(ctx context.Context, id common.ChatID, user
 const privateChatsPageSize = 8
 
 func (h *UpdateHandler) privateStatsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	ctx = h.Authorization.WithMenuMembership(ctx, userID)
-	return h.personalHome(ctx, target, userID, locale, h.hasHubAccess(ctx, userID), false)
-}
-
-// The old mode picker can still be open in a Telegram conversation.
-func (h *UpdateHandler) legacyPersonalMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	ctx = h.Authorization.WithMenuMembership(ctx, userID)
-	return h.personalHome(ctx, target, userID, locale, false, h.hasHubAccess(ctx, userID))
-}
-
-func (h *UpdateHandler) personalHome(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, manage, legacyBack bool) error {
-	rows := [][]InlineButton{
-		{button(h.Texts.Get("private.results", locale), "pstats:results"), button(h.Texts.Get("insights.title", locale), "pstats:insights")},
-		{button(h.Texts.Get("private.bets", locale), "pstats:bets:0"), button(h.Texts.Get("private.achievements", locale), "pstats:achievements")},
-	}
-	if h.Odds != nil {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.contests", locale), "odds:mine")})
-	}
-	if row := h.miniAppRow(ctx, userID, locale); row != nil {
-		rows = append(rows, row)
-	}
-	rows = append(rows, []InlineButton{button(h.Texts.Get("private.settings", locale), "pstats:settings"), button(h.Texts.Get("menu.help", locale), "pstats:help")})
-	if manage {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.admin", locale), "hub:admin")})
-	}
-	if legacyBack {
-		rows = append(rows, []InlineButton{h.backButton(locale, "hub:root")})
-	}
-	return h.personalLanding(ctx, target, userID, locale, h.Texts.Get("private.cabinet_choose", locale), rows)
+	return h.dashboard(ctx, target, userID, locale, common.ChatID{})
 }
 
 // privateResultsMenu renders the periods a person has data for: the latest
@@ -146,7 +124,7 @@ func (h *UpdateHandler) privateResultsMenu(ctx context.Context, target replyTarg
 	if err != nil {
 		return err
 	}
-	back := h.backButton(locale, "pstats:menu")
+	back := h.backButton(locale, ternary(callbackScopeFrom(ctx).origin < 0, "me:here", "d:profile"))
 	if len(available) == 0 {
 		rows := [][]InlineButton{{back}}
 		return h.respond(ctx, target, h.Texts.Get("private.stats_empty", locale), &InlineKeyboard{InlineKeyboard: rows})
@@ -155,41 +133,27 @@ func (h *UpdateHandler) privateResultsMenu(ctx context.Context, target replyTarg
 	latest := available[0]
 	latestMonthLabel := fmt.Sprintf("%s %d", shortMonthName(latest.Month, locale), latest.Year)
 	rows := [][]InlineButton{
-		{button("📅 "+latestMonthLabel, fmt.Sprintf("pstats:month:%04d-%02d", latest.Year, latest.Month)), button("📆 "+strconv.Itoa(latest.Year), fmt.Sprintf("pstats:year:%d", latest.Year))},
-		{button(h.Texts.Get("stats.all_time", locale), "pstats:all"), button(h.Texts.Get("stats.other_period", locale), "pstats:years")},
-		{button(h.Texts.Get("private.chats", locale), "pstats:chats:0")},
+		{button("📅 "+latestMonthLabel, fmt.Sprintf("me:recentmonth:%04d-%02d", latest.Year, latest.Month)), button("📆 "+strconv.Itoa(latest.Year), fmt.Sprintf("me:recentyear:%d", latest.Year))},
+		{button(h.Texts.Get("stats.all_time", locale), "me:all"), button(h.Texts.Get("stats.other_period", locale), "me:years")},
+		{button(h.Texts.Get("private.chats", locale), "me:chats:0")},
 		{back},
 	}
 	return h.respond(ctx, target, h.Texts.Get("private.stats_choose", locale), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-// A back target is only a hint. Opening the hub rechecks actual rights.
-func (h *UpdateHandler) personalRootBack(ctx context.Context, userID common.UserID) (string, error) {
-	indexed, err := h.Chats.HasManagedChat(ctx, userID)
-	if err != nil {
-		return "", err
-	}
-	if indexed || h.isTeamMatchOperator(ctx, userID) {
-		return "hub:root", nil
-	}
-	return "pstats:menu", nil
-}
-
 func (h *UpdateHandler) privateSettingsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	back, err := h.personalRootBack(ctx, userID)
-	if err != nil {
-		return err
-	}
+	back := "d:home"
 	rows := [][]InlineButton{
-		{button(h.Texts.Get("notify.menu_entry", locale), "notify:menu"), button(h.Texts.Get("dm.language", locale), "pstats:locale")},
-		{button(h.Texts.Get("dm.timezone", locale), "pstats:timezone")},
-		{button(h.Texts.Get("dm.rename", locale), "pstats:rename")},
+		{button(h.Texts.Get("notify.menu_entry", locale), "prefs:home"), button(h.Texts.Get("settings.language_label", locale, h.localeName(locale, locale)), "me:locale:"+ternary(locale == common.LocaleEN, "ru", "en"))},
+		{button(h.Texts.Get("dm.timezone", locale), "me:timezone")},
+		{button(h.Texts.Get("dm.rename", locale), "me:rename")},
 	}
-	if _, ok := h.Chats.(subscription.FavoriteRepository); ok {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("favorites.title", locale), "team:home")})
+	if h.hasHubAccess(ctx, userID) {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.admin", locale), "admin:open")})
 	}
+	rows = append(rows, []InlineButton{button(h.Texts.Get("menu.help", locale), "me:help")})
 	rows = append(rows,
-		[]InlineButton{button(h.Texts.Get("idea.title", locale), "idea:menu")},
+		[]InlineButton{button(h.Texts.Get("idea.title", locale), "me:feedback")},
 		[]InlineButton{h.backButton(locale, back)},
 	)
 	return h.respond(ctx, target, h.Texts.Get("private.settings_title", locale), &InlineKeyboard{InlineKeyboard: rows})
@@ -212,11 +176,11 @@ func (h *UpdateHandler) privateYearMenu(ctx context.Context, target replyTarget,
 		}
 		seen[period.Year] = true
 		rows = append(rows, []InlineButton{
-			button("📆 "+strconv.Itoa(period.Year), fmt.Sprintf("pstats:year:%d", period.Year)),
-			button(h.Texts.Get("stats.months_button", locale), fmt.Sprintf("pstats:months:%d", period.Year)),
+			button("📆 "+strconv.Itoa(period.Year), fmt.Sprintf("me:year:%d", period.Year)),
+			button(h.Texts.Get("stats.months_button", locale), fmt.Sprintf("me:months:%d", period.Year)),
 		})
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:results")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "me:results")})
 	text := bold(escapeHTML(h.Texts.Get("stats.year", locale)))
 	if len(seen) == 0 {
 		text += "\n\n" + h.Texts.Get("stats.empty", locale)
@@ -239,7 +203,7 @@ func (h *UpdateHandler) privateMonthMenu(ctx context.Context, target replyTarget
 		if period.Year != year {
 			continue
 		}
-		row = append(row, button(shortMonthName(period.Month, locale), fmt.Sprintf("pstats:month:%04d-%02d", year, period.Month)))
+		row = append(row, button(shortMonthName(period.Month, locale), fmt.Sprintf("me:month:%04d-%02d", year, period.Month)))
 		if len(row) == 3 {
 			rows = append(rows, row)
 			row = nil
@@ -248,7 +212,7 @@ func (h *UpdateHandler) privateMonthMenu(ctx context.Context, target replyTarget
 	if len(row) > 0 {
 		rows = append(rows, row)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:years")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "me:years")})
 	text := bold(escapeHTML(fmt.Sprintf("%s · %d", h.Texts.Get("stats.month", locale), year)))
 	if len(rows) == 1 {
 		text += "\n\n" + h.Texts.Get("stats.empty", locale)
@@ -267,7 +231,7 @@ func privatePeriodName(texts *Texts, locale common.LocaleCode, period scoring.St
 	}
 }
 
-func (h *UpdateHandler) renderPrivateStats(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, period scoring.StatsPeriod) error {
+func (h *UpdateHandler) renderPrivateStats(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, period scoring.StatsPeriod, back string) error {
 	personal, err := h.personalScoring()
 	if err != nil {
 		return err
@@ -277,7 +241,7 @@ func (h *UpdateHandler) renderPrivateStats(ctx context.Context, target replyTarg
 		return err
 	}
 	periodName := privatePeriodName(h.Texts, locale, period)
-	text := h.Texts.Get("private.stats_title", locale, escapeHTML(periodName))
+	text := h.Texts.Get("private.stats_title", locale, escapeHTML(periodName)) + " · " + h.Texts.Get("insights.all_chats", locale)
 	if stats == nil || stats.Predictions == 0 {
 		text += "\n\n" + h.Texts.Get("stats.empty", locale)
 	} else {
@@ -294,7 +258,7 @@ func (h *UpdateHandler) renderPrivateStats(ctx context.Context, target replyTarg
 			text += "\n\n" + h.Texts.Get("achievements.medals", locale) + "\n" + medals
 		}
 	}
-	rows := [][]InlineButton{{h.backButton(locale, "pstats:results")}}
+	rows := [][]InlineButton{{h.backButton(locale, back)}}
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -308,7 +272,7 @@ func (h *UpdateHandler) privateChatsMenu(ctx context.Context, target replyTarget
 		return err
 	}
 	if len(chats) == 0 {
-		rows := [][]InlineButton{{h.backButton(locale, "pstats:results")}}
+		rows := [][]InlineButton{{h.backButton(locale, "d:profile")}}
 		return h.respond(ctx, target, h.Texts.Get("private.chats_title", locale)+"\n\n"+h.Texts.Get("stats.empty", locale), &InlineKeyboard{InlineKeyboard: rows})
 	}
 
@@ -325,15 +289,15 @@ func (h *UpdateHandler) privateChatsMenu(ctx context.Context, target replyTarget
 	var rows [][]InlineButton
 	for _, chatStats := range chats[start:end] {
 		label := truncate(chatStats.ChatTitle, 40)
-		rows = append(rows, []InlineButton{button("👥 "+label, fmt.Sprintf("pstats:chat:%d:%d", chatStats.ChatID.Value, page))})
+		rows = append(rows, []InlineButton{button("👥 "+label, fmt.Sprintf("me:chat:%d:%d", chatStats.ChatID.Value, page))})
 	}
 	totalPages := maxPage + 1
 	if nav := paginationRow(page, totalPages, fmt.Sprintf("%d / %d", page+1, totalPages), func(p int) string {
-		return fmt.Sprintf("pstats:chats:%d", p)
+		return fmt.Sprintf("me:chats:%d", p)
 	}); nav != nil {
 		rows = append(rows, nav)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:results")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "d:profile")})
 	return h.respond(ctx, target, h.Texts.Get("private.chats_title", locale), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -357,13 +321,10 @@ func (h *UpdateHandler) renderPrivateChatStats(ctx context.Context, target reply
 		return h.privateChatsMenu(ctx, target, userID, locale, page)
 	}
 
-	text := h.Texts.Get("private.chat_title", locale, escapeHTML(selected.ChatTitle), escapeHTML(h.Texts.Get("stats.period_all", locale)))
-	text += "\n\n" + h.Texts.Get("private.points", locale, selected.Points)
-	text += "\n" + h.Texts.Get("private.activity", locale, selected.Predictions, selected.Tournaments)
-	text += "\n" + h.Texts.Get("private.accuracy", locale, selected.AccuracyPercent())
+	text := h.personalChatSummary(selected, locale)
 	rows := [][]InlineButton{
-		{button(h.Texts.Get("private.chat_bets", locale), betsCallback(&chatID, page, 0))},
-		{h.backButton(locale, fmt.Sprintf("pstats:chats:%d", page))},
+		{button(h.Texts.Get("private.chat_bets", locale), betsCallback(chatID, page, 0))},
+		{h.backButton(locale, fmt.Sprintf("me:chats:%d", page))},
 	}
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -416,4 +377,41 @@ func personalAILine(texts *Texts, locale common.LocaleCode, c *common.AIComparis
 		return ""
 	}
 	return "\n\n" + texts.Get("ai.column", locale) + " · " + aiDifference(c) + "\n" + texts.Get("ai.hint", locale)
+}
+
+func (h *UpdateHandler) personalChatSummary(selected *scoring.UserChatStanding, locale common.LocaleCode) string {
+	text := h.Texts.Get("private.chat_title", locale, escapeHTML(selected.ChatTitle), escapeHTML(h.Texts.Get("stats.period_all", locale)))
+	text += "\n\n" + h.Texts.Get("private.points", locale, selected.Points)
+	text += "\n" + h.Texts.Get("private.activity", locale, selected.Predictions, selected.Tournaments)
+	text += "\n" + h.Texts.Get("private.accuracy", locale, selected.AccuracyPercent())
+	return text
+}
+
+func (h *UpdateHandler) profileGroupResults(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, id common.ChatID) error {
+	group, err := h.readableGroup(ctx, id, user)
+	if err != nil {
+		return err
+	}
+	if group == nil {
+		return h.unavailableGroup(ctx, target, locale)
+	}
+	repo, err := h.personalScoring()
+	if err != nil {
+		return err
+	}
+	chats, err := repo.UserChatStats(ctx, user)
+	if err != nil {
+		return err
+	}
+	text := bold(escapeHTML(truncate(group.Title, 50))) + "\n" + h.Texts.Get("stats.empty", locale)
+	for i := range chats {
+		if chats[i].ChatID == id {
+			text = h.personalChatSummary(&chats[i], locale)
+			break
+		}
+	}
+	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: [][]InlineButton{
+		{button(h.Texts.Get("insights.all_chats", locale), "me:results")},
+		{h.backButton(locale, "d:profile")},
+	}})
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -95,9 +96,9 @@ func (h *UpdateHandler) moderatorsView(ctx context.Context, target replyTarget, 
 		text += "\n\n" + strings.Join(lines, "\n")
 	}
 	if controls.admin {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("moderators.add", settings.Locale), "moderators:add")})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("moderators.add", settings.Locale), "access:add")})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:access")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "cfg:section:access")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -113,7 +114,7 @@ func (h *UpdateHandler) moderatorCardView(ctx context.Context, target replyTarge
 			break
 		}
 	}
-	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "settings:moderators")}}}
+	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "cfg:moderators")}}}
 	if mod == nil {
 		return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("moderators.empty", settings.Locale)), back)
 	}
@@ -129,7 +130,7 @@ func (h *UpdateHandler) moderatorCardView(ctx context.Context, target replyTarge
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("moderators.card_edit", settings.Locale), cbPermStart(permPurposeEditModerator, permWizardSubject(permPurposeEditModerator, userID)))},
 		{button(h.Texts.Get("moderators.card_remove", settings.Locale), cbModeratorRemove(userID))},
-		{h.backButton(settings.Locale, "settings:moderators")},
+		{h.backButton(settings.Locale, "cfg:moderators")},
 	}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), kb)
 }
@@ -139,7 +140,7 @@ func (h *UpdateHandler) assignMenuView(ctx context.Context, target replyTarget, 
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("moderators.assign_invite", settings.Locale), cbPermStart(permPurposeInvitation, ""))},
 		{button(h.Texts.Get("moderators.assign_participants", settings.Locale), cbModeratorPick(0))},
-		{h.backButton(settings.Locale, "settings:moderators")},
+		{h.backButton(settings.Locale, "cfg:moderators")},
 	}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), kb)
 }
@@ -166,11 +167,11 @@ func (h *UpdateHandler) participantPickView(ctx context.Context, target replyTar
 	}
 	var filtered []common.UserID
 	for _, id := range candidates {
-		if !existing[id] {
+		if id.Value > 0 && !existing[id] {
 			filtered = append(filtered, id)
 		}
 	}
-	back := []InlineButton{h.backButton(settings.Locale, "moderators:add")}
+	back := []InlineButton{h.backButton(settings.Locale, "access:add")}
 	text := h.Texts.Get("moderators.pick_title", settings.Locale)
 	if len(filtered) == 0 {
 		text += "\n\n" + h.Texts.Get("moderators.pick_empty", settings.Locale)
@@ -191,7 +192,11 @@ func (h *UpdateHandler) participantPickView(ctx context.Context, target replyTar
 	var rows [][]InlineButton
 	for _, id := range filtered[start:end] {
 		label := h.userLabel(ctx, id)
-		rows = append(rows, []InlineButton{button("👤 "+truncate(label, 30), cbPermStart(permPurposeAssignNew, permWizardSubject(permPurposeAssignNew, id)))})
+		subject := permWizardSubject(permPurposeAssignNew, id)
+		if page > 0 {
+			subject += "." + strconv.FormatInt(int64(page), 36)
+		}
+		rows = append(rows, []InlineButton{button("👤 "+truncate(label, 30), cbPermStart(permPurposeAssignNew, subject))})
 	}
 	counter := fmt.Sprintf("%d / %d", page+1, totalPages)
 	if nav := paginationRow(page, totalPages, counter, func(p int) string { return cbModeratorPick(p) }); nav != nil {
@@ -219,9 +224,14 @@ func (h *UpdateHandler) permSubjectLabel(ctx context.Context, purpose permWizard
 // the moderator's own card when editing, otherwise the assignment menu.
 func permWizardBackTarget(purpose permWizardPurpose, subject string) string {
 	if purpose == permPurposeEditModerator {
-		return "moderators:card:" + subject
+		return "access:card:" + subject
 	}
-	return "moderators:add"
+	if purpose == permPurposeAssignNew {
+		_, page, _ := strings.Cut(subject, ".")
+		n, _ := strconv.ParseUint(page, 36, 20)
+		return cbModeratorPick(int(n))
+	}
+	return "access:add"
 }
 
 func (h *UpdateHandler) permPresetView(ctx context.Context, target replyTarget, settings chat.Settings, purpose permWizardPurpose, subject string) error {
@@ -254,7 +264,7 @@ func (h *UpdateHandler) permToggleView(ctx context.Context, target replyTarget, 
 	for i, p := range chat.AllPermissions() {
 		mark := "⬜ "
 		if mask&(1<<i) != 0 {
-			mark = "✅ "
+			mark = "✓ "
 		}
 		newMask := mask ^ (1 << i)
 		rows = append(rows, []InlineButton{button(mark+h.Texts.Get(permissionLabelKey(p), settings.Locale), cbPermToggle(purpose, subject, newMask))})
@@ -279,14 +289,30 @@ func (h *UpdateHandler) permConfirmView(ctx context.Context, target replyTarget,
 	default:
 		text = h.Texts.Get("moderators.confirm_title_invite", settings.Locale, list)
 	}
+	apply := cbPermApply(purpose, subject, mask)
+	if purpose == permPurposeInvitation {
+		apply = invitationApplyData(mask, common.NewRequestID())
+	}
+	if purpose == permPurposeEditModerator {
+		id, err := parseBase36UserID(subject)
+		if err != nil {
+			return err
+		}
+		current, err := h.Chats.ModeratorPermissions(ctx, settings.ChatID, id)
+		if err != nil {
+			return err
+		}
+		apply += ":" + strconv.FormatInt(int64(permMask(current)), 16)
+	}
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("moderators.confirm_save", settings.Locale), cbPermApply(purpose, subject, mask))},
-		{h.backButton(settings.Locale, cbPermStart(purpose, subject))},
+		{button(h.Texts.Get("moderators.confirm_save", settings.Locale), apply)},
+		{h.backButton(settings.Locale, cbPermToggle(purpose, subject, mask))},
 	}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), kb)
 }
 
 func parseBase36UserID(s string) (common.UserID, error) {
+	s, _, _ = strings.Cut(s, ".")
 	id, err := strconv.ParseInt(s, 36, 64)
 	if err != nil {
 		return common.UserID{}, err
@@ -296,19 +322,28 @@ func parseBase36UserID(s string) (common.UserID, error) {
 
 // applyEditPermissions saves a new permission set for an already-appointed
 // moderator.
-func (h *UpdateHandler) applyEditPermissions(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, subject string, perms []chat.Permission) (bool, error) {
-	userID, err := parseBase36UserID(subject)
+func (h *UpdateHandler) applyEditPermissions(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, subject string, perms []chat.Permission, expected int) (bool, error) {
+	id, err := parseBase36UserID(subject)
 	if err != nil {
-		return false, newValidationError("invalid moderator id")
-	}
-	if err := h.Chats.SetModeratorPermissions(ctx, settings.ChatID, userID, perms); err != nil {
 		return false, err
 	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "moderator_permissions_changed", h.userLabel(ctx, userID))
+	if expected == permMask(perms) {
+		return false, h.moderatorCardView(ctx, target, settings, id)
+	}
+	changed, err := h.changeModeratorIfCurrent(ctx, settings.ChatID, id, expected, func(tx context.Context) error {
+		return h.Chats.SetModeratorPermissions(tx, settings.ChatID, id, perms)
+	})
+	if err != nil {
+		return false, err
+	}
+	if !changed {
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
+	}
+	h.logAdminAction(ctx, settings.ChatID, &cb.From, "moderator_permissions_changed", h.userLabel(ctx, id))
 	if err := h.toast(ctx, cb.ID, h.Texts.Get("moderators.permissions_saved", settings.Locale)); err != nil {
 		return false, err
 	}
-	return true, h.moderatorCardView(ctx, target, settings, userID)
+	return true, h.moderatorCardView(ctx, target, settings, id)
 }
 
 // applyAssignNew appoints a brand-new moderator picked from the participant
@@ -317,6 +352,19 @@ func (h *UpdateHandler) applyAssignNew(ctx context.Context, cb *CallbackQuery, t
 	userID, err := parseBase36UserID(subject)
 	if err != nil {
 		return false, newValidationError("invalid user id")
+	}
+	if h.Predictions == nil {
+		return false, chat.ErrAccessDenied
+	}
+	candidates, err := h.Predictions.ChatParticipants(ctx, settings.ChatID, h.Clock.Now().Add(-participantWindow))
+	if err != nil {
+		return false, err
+	}
+	if !slices.Contains(candidates, userID) {
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
+	}
+	if err := guardGroupMember(h, ctx, settings.ChatID, userID); err != nil {
+		return false, err
 	}
 	displayName := userID.String()
 	username := ""
@@ -328,8 +376,20 @@ func (h *UpdateHandler) applyAssignNew(ctx context.Context, cb *CallbackQuery, t
 	}
 	actor := common.UserID{Value: cb.From.ID}
 	m := chat.Moderator{ChatID: settings.ChatID, UserID: userID, AppointedBy: actor, Username: username, DisplayName: displayName, Permissions: perms}
-	if err := h.Chats.AddModerator(ctx, m); err != nil {
+	added := false
+	err = h.withActiveGroup(ctx, settings.ChatID, func(tx context.Context, s chat.Settings) error {
+		exists, err := h.Chats.IsModerator(tx, s.ChatID, userID)
+		if err != nil || exists {
+			return err
+		}
+		added = true
+		return h.Chats.AddModerator(tx, m)
+	})
+	if err != nil {
 		return false, err
+	}
+	if !added {
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
 	}
 	h.logAdminAction(ctx, settings.ChatID, &cb.From, "moderator_added", displayName)
 	if err := h.toast(ctx, cb.ID, h.Texts.Get("moderators.assigned", settings.Locale, displayName)); err != nil {
@@ -356,13 +416,18 @@ func (h *UpdateHandler) invitationDeepLink(token string) string {
 	return "https://t.me/" + h.BotUsername + "?start=" + invitationDeepLinkPrefix + token
 }
 
-// createInvitation is the wizard's "i" purpose apply step: it has no target
-// user yet, so instead of writing a moderator row it mints a one-time link
-// that will do so once accepted.
-func (h *UpdateHandler) createInvitation(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, perms []chat.Permission) (bool, error) {
-	if h.Invitations == nil {
-		return false, newValidationError("invitations are not configured")
+func invitationApplyData(mask int, request common.RequestID) string {
+	return "access:i:" + strconv.FormatInt(int64(mask), 16) + ":" + request.String()
+}
+
+func routeCreateInvitation(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	raw, key, _ := strings.Cut(strings.TrimPrefix(data, "access:i:"), ":")
+	mask, ok := parsePermMask(raw)
+	request, err := common.ParseRequestID(key)
+	if !ok || err != nil || request == (common.RequestID{}) || h.Invitations == nil || h.BotUsername == "" {
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
 	}
+	perms := permsFromMask(mask)
 	token, err := generateInvitationToken()
 	if err != nil {
 		return false, err
@@ -372,11 +437,17 @@ func (h *UpdateHandler) createInvitation(ctx context.Context, cb *CallbackQuery,
 		Token: token, ChatID: settings.ChatID, Permissions: perms,
 		CreatedBy: common.UserID{Value: cb.From.ID}, CreatedAt: now, ExpiresAt: now.Add(chat.ModeratorInvitationTTL),
 	}
-	if err := h.Invitations.CreateInvitation(ctx, inv); err != nil {
+	saved, created, err := h.Invitations.CreateInvitation(ctx, request, inv)
+	if err != nil {
 		return false, err
 	}
-	h.logAdminAction(ctx, settings.ChatID, &cb.From, "invitation_created", "")
-	return false, h.invitationCreatedView(promptPresentation(ctx, cb), target, settings, inv)
+	if saved == nil || saved.Status(now) != chat.InvitationPending || permMask(saved.Permissions) != mask {
+		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
+	}
+	if created {
+		h.logAdminAction(ctx, settings.ChatID, &cb.From, "invitation_created", "")
+	}
+	return false, h.invitationCreatedView(promptPresentation(ctx, cb), target, settings, *saved)
 }
 
 func (h *UpdateHandler) invitationCreatedView(ctx context.Context, target replyTarget, settings chat.Settings, inv chat.ModeratorInvitation) error {
@@ -387,7 +458,7 @@ func (h *UpdateHandler) invitationCreatedView(ctx context.Context, target replyT
 	text += "\n\n" + h.Texts.Get("moderators.invite_permissions_label", settings.Locale) + "\n" + h.permissionListText(inv.Permissions, settings.Locale)
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("moderators.invite_revoke", settings.Locale), cbInvitationRevokeAsk(inv.Token))},
-		{h.backButton(settings.Locale, "settings:moderators")},
+		{h.backButton(settings.Locale, "cfg:moderators")},
 	}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), kb)
 }
@@ -395,7 +466,7 @@ func (h *UpdateHandler) invitationCreatedView(ctx context.Context, target replyT
 func (h *UpdateHandler) invitationRevokeAskView(ctx context.Context, target replyTarget, settings chat.Settings, token string) error {
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{button(h.Texts.Get("moderators.invite_revoke", settings.Locale), cbInvitationRevokeDo(token))},
-		{h.backButton(settings.Locale, "settings:moderators")},
+		{h.backButton(settings.Locale, "cfg:moderators")},
 	}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("moderators.invite_revoke_question", settings.Locale)), kb)
 }
@@ -506,6 +577,10 @@ func (h *UpdateHandler) acceptInvitation(ctx context.Context, cb *CallbackQuery,
 		if group == nil || !group.Active {
 			return chat.ErrAccessDenied
 		}
+		exists, err := h.Chats.IsModerator(tx, inv.ChatID, userID)
+		if err != nil || exists {
+			return err
+		}
 		applied, err = h.Invitations.UseInvitation(tx, token, userID, h.Clock.Now())
 		if err != nil || !applied {
 			return err
@@ -522,4 +597,21 @@ func (h *UpdateHandler) acceptInvitation(ctx context.Context, cb *CallbackQuery,
 	h.logAdminAction(ctx, inv.ChatID, &cb.From, "invitation_accepted", moderator.DisplayName)
 	h.logAdminAction(ctx, inv.ChatID, &cb.From, "moderator_added", moderator.DisplayName)
 	return h.respond(ctx, target, h.Texts.Get("invite.accepted", locale, escapeHTML(title)), nil)
+}
+
+func (h *UpdateHandler) changeModeratorIfCurrent(ctx context.Context, group common.ChatID, user common.UserID, expected int, apply func(context.Context) error) (bool, error) {
+	changed := false
+	err := h.withActiveGroup(ctx, group, func(tx context.Context, s chat.Settings) error {
+		exists, err := h.Chats.IsModerator(tx, s.ChatID, user)
+		if err != nil || !exists {
+			return err
+		}
+		current, err := h.Chats.ModeratorPermissions(tx, s.ChatID, user)
+		if err != nil || permMask(current) != expected {
+			return err
+		}
+		changed = true
+		return apply(tx)
+	})
+	return changed, err
 }

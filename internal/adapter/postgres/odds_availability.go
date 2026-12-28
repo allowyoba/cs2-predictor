@@ -26,7 +26,7 @@ func (r *OddsRepository) AvailableOddsMonths(ctx context.Context, id common.Chat
 	return scanStatsMonths(rows)
 }
 func (r *OddsRepository) AvailableOddsEventIDs(ctx context.Context, id common.ChatID, includeStandard bool) ([]common.EventID, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, oddsActivity+`SELECT m.event_id FROM activity a JOIN match_poll p ON p.id=a.poll_id JOIN esport_match m ON m.id=p.match_id WHERE m.status='FINISHED' GROUP BY m.event_id ORDER BY max(COALESCE(m.actual_started_at,m.scheduled_at)) DESC NULLS LAST`, id.Value, includeStandard)
+	rows, err := executor(ctx, r.pool).Query(ctx, oddsActivity+`SELECT m.event_id FROM activity a JOIN match_poll p ON p.id=a.poll_id JOIN esport_match m ON m.id=p.match_id WHERE m.status='FINISHED' GROUP BY m.event_id ORDER BY max(COALESCE(m.actual_started_at,m.scheduled_at)) DESC NULLS LAST, m.event_id`, id.Value, includeStandard)
 	if err != nil {
 		return nil, err
 	}

@@ -15,18 +15,12 @@ import (
 // without pulling a whole career's history like UserBetsMaxRows does.
 const eventBetsMaxRows = 200
 
-// renderEventBets shows one participant's match-by-match results within one
-// tournament — the same matchup/predicted/actual/points line personal_bets.go
-// already renders, just scoped to an event and (unlike that DM-only screen)
-// rendered directly in the group it's asked from. subjectName is shown in
-// the title only when subjectID != viewer, so asking for your own results
-// reads as "your results", not "<your own name>'s results".
-func (h *UpdateHandler) renderEventBets(ctx context.Context, target replyTarget, settings chat.Settings, eventID common.EventID, subjectID common.UserID, subjectName string, viewer common.UserID, backData string) error {
+func (h *UpdateHandler) renderEventBets(ctx context.Context, target replyTarget, settings chat.Settings, d eventDetail, subjectID common.UserID, subjectName string, viewer common.UserID, backData string) error {
 	repo, err := h.personalBets()
 	if err != nil {
 		return err
 	}
-	bets, err := repo.UserBetsForEvent(ctx, subjectID, settings.ChatID, eventID, eventBetsMaxRows)
+	bets, err := repo.UserBetsForEvent(ctx, subjectID, settings.ChatID, d.event, eventBetsMaxRows)
 	if err != nil {
 		return err
 	}
@@ -44,23 +38,25 @@ func (h *UpdateHandler) renderEventBets(ctx context.Context, target replyTarget,
 
 	var b strings.Builder
 	b.WriteString(bold(title))
-	for _, bet := range bets {
+	const perPage = 5
+	pages := (len(bets) + perPage - 1) / perPage
+	page := clampPage(d.page, pages)
+	start := page * perPage
+	for _, bet := range bets[start:min(start+perPage, len(bets))] {
 		b.WriteString("\n\n" + h.betLine(bet, settings.Locale, true, chatZone(settings)))
 	}
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{back}}}
+	var rows [][]InlineButton
+	if nav := paginationRow(page, pages, fmt.Sprintf("%d / %d", page+1, pages), d.route); nav != nil {
+		rows = append(rows, nav)
+	}
+	kb := InlineKeyboard{InlineKeyboard: append(rows, []InlineButton{back})}
 	return h.respond(ctx, target, managedScreenContext(target, settings, b.String()), &kb)
 }
 
-// eventParticipantPickerPageSize keeps the picker on one screen for all but
-// the largest chats — a name-only button list, so more fit per page than
-// the full leaderboard rows do.
-const eventParticipantPickerPageSize = 20
+const eventParticipantPickerPageSize = 8
 
-// renderEventParticipantPicker lists everyone with a settled prediction in
-// eventID as a button, so any of them (not just the viewer) can be picked to
-// see their match-by-match results — the "table for a chosen participant"
-// half of the feature, as opposed to renderEventBets's "my own" half.
-func (h *UpdateHandler) renderEventParticipantPicker(ctx context.Context, target replyTarget, settings chat.Settings, eventID common.EventID, page int, backData string) error {
+func (h *UpdateHandler) renderEventParticipantPicker(ctx context.Context, target replyTarget, settings chat.Settings, d eventDetail) error {
+	eventID, page, backData := d.event, d.page, d.back()
 	standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForEvent(eventID))
 	if err != nil {
 		return err
@@ -83,11 +79,14 @@ func (h *UpdateHandler) renderEventParticipantPicker(ctx context.Context, target
 	var rows [][]InlineButton
 	for _, s := range standings[start:end] {
 		label := truncate(s.DisplayName, 28)
-		rows = append(rows, []InlineButton{button(label, eventParticipantCallback(eventID, s.UserID))})
+		detail := d
+		detail.picker = false
+		detail.subject = s.UserID
+		rows = append(rows, []InlineButton{button(label, detail.route(0))})
 	}
 	totalPages := maxPage + 1
 	if nav := paginationRow(page, totalPages, fmt.Sprintf("%d / %d", page+1, totalPages), func(p int) string {
-		return eventParticipantPickerCallback(eventID, p)
+		return d.route(p)
 	}); nav != nil {
 		rows = append(rows, nav)
 	}
@@ -95,16 +94,4 @@ func (h *UpdateHandler) renderEventParticipantPicker(ctx context.Context, target
 
 	text := bold(h.Texts.Get("evbets.pick_title", settings.Locale))
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
-}
-
-func eventBetsMineCallback(eventID common.EventID) string {
-	return "stats:evbets:me:" + eventID.Value.String()
-}
-
-func eventParticipantPickerCallback(eventID common.EventID, page int) string {
-	return fmt.Sprintf("stats:evpick:%s:%d", eventID.Value.String(), page)
-}
-
-func eventParticipantCallback(eventID common.EventID, userID common.UserID) string {
-	return fmt.Sprintf("stats:evbets:u:%s:%d", eventID.Value.String(), userID.Value)
 }

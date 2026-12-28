@@ -151,9 +151,9 @@ func (s *stubAccess) MiniAppAccess(_ context.Context, userID common.UserID) (*ch
 	}
 	return &chat.MiniAppAccess{UserID: userID, Status: status}, nil
 }
-func (s *stubAccess) RequestMiniAppAccess(_ context.Context, userID common.UserID, _ time.Time) error {
+func (s *stubAccess) RequestMiniAppAccess(_ context.Context, userID common.UserID, _ time.Time) (bool, error) {
 	s.requested = append(s.requested, userID.Value)
-	return nil
+	return true, nil
 }
 
 func miniAppTestDeps(access *stubAccess, stats *stubMiniAppStats, operators ...int64) MiniAppDeps {

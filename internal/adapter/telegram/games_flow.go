@@ -34,7 +34,7 @@ func (h *UpdateHandler) enableGame(ctx context.Context, settings chat.Settings, 
 	}
 	h.announceGameChange(ctx, settings, code, true, actor)
 	if h.onboardingNeedsTournament(ctx, settings) {
-		return settings, h.sendOnboardingStep(ctx, settings, "onboarding.pick_tournament", "events:add", "events.add")
+		return settings, h.sendOnboardingStep(ctx, settings, "onboarding.pick_tournament", "events_", "events.add")
 	}
 	return settings, nil
 }
@@ -64,8 +64,8 @@ func (h *UpdateHandler) reviewGameDisable(ctx context.Context, target replyTarge
 	name := h.Texts.Get(gameLabelKey(code), settings.Locale)
 	text := h.Texts.Get("games.disable_review", settings.Locale, bold(escapeHTML(name)))
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("games.disable_request", settings.Locale), "settings:games:off:"+string(code))},
-		{h.backButton(settings.Locale, "settings:games")},
+		{button(h.Texts.Get("games.disable_request", settings.Locale), "cfg:games:off:"+string(code))},
+		{h.backButton(settings.Locale, "cfg:games")},
 	}}
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
 }

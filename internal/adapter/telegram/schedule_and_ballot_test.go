@@ -61,7 +61,7 @@ func TestUpcomingAndAnnualResultsRespectCards(t *testing.T) {
 					} else if r.FormValue("message_thread_id") != "7" || !strings.Contains(r.FormValue("caption"), "Alpha") {
 						t.Error("missing topic or caption")
 					}
-					if !tc.election && !strings.Contains(r.FormValue("reply_markup"), "menu:main") {
+					if !tc.election && !strings.Contains(r.FormValue("reply_markup"), "g:home") {
 						t.Error("lost navigation")
 					}
 					f, _, err := r.FormFile(field)

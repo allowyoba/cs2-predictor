@@ -40,59 +40,11 @@ func (h *UpdateHandler) majorFinalEnabled(ctx context.Context, chatID common.Cha
 	return store.MajorFinalEnabled(ctx, chatID, eventID)
 }
 
-func routeMajorFinalSetting(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	rawID, value, ok := strings.Cut(strings.TrimPrefix(data, "major:set:"), ":")
-	id, err := uuid.Parse(rawID)
-	if err != nil || !ok || (value != "0" && value != "1") {
-		return false, newValidationError("invalid major setting")
-	}
-	eventID := common.EventID{Value: id}
-	event, err := h.subscribedEvent(ctx, settings.ChatID, eventID)
+func routeMajorFinalBoard(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	eventID, page, back, err := parseMajorBoard(data)
 	if err != nil {
 		return false, err
 	}
-	store, supported := h.Chats.(scoring.MajorFinalStore)
-	if !supported || !majorFinalEligible(event) || !event.IsSubscribable(h.Clock.Now()) {
-		return false, newValidationError("major setting unavailable")
-	}
-	if err := store.SetMajorFinalEnabled(ctx, settings.ChatID, eventID, value == "1"); err != nil {
-		return false, err
-	}
-	return false, h.eventDetails(ctx, target, settings, eventID, cb.Message.Chat.Type == "private")
-}
-
-func routeMajorFinalFormat(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	rawID, value, ok := strings.Cut(strings.TrimPrefix(data, "major:full:"), ":")
-	id, err := uuid.Parse(rawID)
-	if err != nil || !ok || (value != "0" && value != "1" && value != "2") {
-		return false, newValidationError("invalid major format setting")
-	}
-	store, ok := h.Chats.(scoring.MajorFinalFormatStore)
-	if !ok {
-		return false, newValidationError("major format setting unavailable")
-	}
-	eventID := common.EventID{Value: id}
-	layout, _ := strconv.Atoi(value)
-	if updated, err := store.SetMajorFinalLayout(ctx, settings.ChatID, eventID, scoring.MajorFinalLayout(layout)); err != nil {
-		return false, err
-	} else if !updated {
-		return true, h.expiredButton(ctx, cb.ID, settings.Locale)
-	}
-	return false, h.eventDetails(ctx, target, settings, eventID, cb.Message.Chat.Type == "private")
-}
-
-func majorFinalCallback(id common.EventID, page int) string {
-	return fmt.Sprintf("major:board:%s:%d", compactUUID(id.Value), page)
-}
-
-func routeMajorFinalBoard(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	rawID, rawPage, _ := strings.Cut(strings.TrimPrefix(data, "major:board:"), ":")
-	id, idErr := uuid.Parse(rawID)
-	page, pageErr := strconv.Atoi(rawPage)
-	if idErr != nil || pageErr != nil || page < 0 {
-		return false, newValidationError("invalid major board")
-	}
-	eventID := common.EventID{Value: id}
 	on, err := h.majorFinalEnabled(ctx, settings.ChatID, eventID)
 	if err != nil {
 		return false, err
@@ -110,16 +62,26 @@ func routeMajorFinalBoard(h *UpdateHandler, ctx context.Context, cb *CallbackQue
 	title := h.Texts.Get("major.final", settings.Locale)
 	body := h.Texts.Get("stats.empty", settings.Locale)
 	if len(visible) > 0 {
-		body = leaderboardRows(visible, common.UserID{Value: cb.From.ID}, false)
+		viewer := common.UserID{}
+		if target.chatID.Value > 0 {
+			viewer.Value = cb.From.ID
+		}
+		body = leaderboardRows(visible, viewer, true)
+		if viewer.Value > 0 {
+			for i, row := range rows {
+				if row.UserID == viewer && (i < start || i >= start+len(visible)) {
+					body += "\n\n" + leaderboardRows(rows[i:i+1], viewer, true)
+					break
+				}
+			}
+		}
 	}
 	keyboard := [][]InlineButton{}
-	if page > 0 {
-		keyboard = append(keyboard, []InlineButton{button("‹", majorFinalCallback(eventID, page-1))})
+	pages := max(1, (len(rows)+leaderboardPageSize-1)/leaderboardPageSize)
+	if nav := paginationRow(page, pages, fmt.Sprintf("%d / %d", page+1, pages), func(n int) string { return majorBoardRoute(back, n) }); nav != nil {
+		keyboard = append(keyboard, nav)
 	}
-	if start+len(visible) < len(rows) {
-		keyboard = append(keyboard, []InlineButton{button("›", majorFinalCallback(eventID, page+1))})
-	}
-	keyboard = append(keyboard, []InlineButton{h.backButton(settings.Locale, cbStatsEvent(eventID))})
+	keyboard = append(keyboard, []InlineButton{h.backButton(settings.Locale, back)})
 	text := managedScreenContext(target, settings, bold(title)+"\n\n"+body)
 	return false, h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: keyboard})
 }
@@ -132,7 +94,7 @@ func personalEventStatsURL(username string, chatID int64, eventID string) string
 	return fmt.Sprintf("https://t.me/%s?start=%s%s_%s", username, personalStatsDeepLinkPrefix, strconv.FormatInt(chatID, 36), compactUUID(id))
 }
 
-func (h *UpdateHandler) majorEventButtons(ctx context.Context, settings chat.Settings, event *competition.Event, controls panelControls) ([][]InlineButton, error) {
+func (h *UpdateHandler) majorEventButtons(ctx context.Context, settings chat.Settings, event *competition.Event, controls panelControls, detail string, page int) ([][]InlineButton, error) {
 	if !majorFinalEligible(event) {
 		return nil, nil
 	}
@@ -142,35 +104,30 @@ func (h *UpdateHandler) majorEventButtons(ctx context.Context, settings chat.Set
 	}
 	var rows [][]InlineButton
 	if on {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("major.final", settings.Locale), majorFinalCallback(event.ID, 0))})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("major.final", settings.Locale), majorBoardRoute(detail, 0))})
 		if controls.stats {
-			rows = append(rows, []InlineButton{button(h.Texts.Get("major.diagnostics", settings.Locale), "major:diag:"+compactUUID(event.ID.Value))})
-		}
-		if store, ok := h.Chats.(scoring.MajorFinalFormatStore); ok && controls.events {
-			layout, err := store.MajorFinalLayout(ctx, settings.ChatID, event.ID)
-			if err != nil {
-				return nil, err
-			}
-			rows = append(rows, h.majorLayoutButton(settings.Locale, event.ID, layout, scoring.MajorFinalFull, "major.full_lists"))
-			rows = append(rows, h.majorLayoutButton(settings.Locale, event.ID, layout, scoring.MajorFinalFocus, "major.final_focus"))
+			rows = append(rows, []InlineButton{button(h.Texts.Get("major.diagnostics", settings.Locale), (majorAction{event.ID, page, "d"}).route("d"))})
 		}
 	}
-	if _, supported := h.Chats.(scoring.MajorFinalStore); supported && controls.events && event.IsSubscribable(h.Clock.Now()) {
-		value := "1"
-		if on {
-			value = "0"
+	if !controls.events || !event.IsSubscribable(h.Clock.Now()) {
+		return rows, nil
+	}
+	if _, supported := h.Chats.(scoring.MajorFinalStore); !supported {
+		return rows, nil
+	}
+	change := majorAction{event.ID, page, ternary(on, "off", "on")}
+	rows = append(rows, h.switchRow(settings.Locale, "major.setting", change.route("p"), on))
+	if store, ok := h.Chats.(scoring.MajorFinalFormatStore); ok && on {
+		layout, err := store.MajorFinalLayout(ctx, settings.ChatID, event.ID)
+		if err != nil {
+			return nil, err
 		}
-		rows = append(rows, h.switchRow(settings.Locale, "major.setting", "major:set:"+compactUUID(event.ID.Value)+":"+value, on))
+		for _, choice := range []string{"0", "1", "2"} {
+			action := majorAction{event.ID, page, choice}
+			rows = append(rows, h.switchRow(settings.Locale, majorChoices[choice], action.route("p"), strconv.Itoa(int(layout)) == choice))
+		}
 	}
 	return rows, nil
-}
-
-func (h *UpdateHandler) majorLayoutButton(locale common.LocaleCode, id common.EventID, current, choice scoring.MajorFinalLayout, key string) []InlineButton {
-	on := current == choice
-	if on {
-		choice = scoring.MajorFinalCompact
-	}
-	return h.switchRow(locale, key, fmt.Sprintf("major:full:%s:%d", compactUUID(id.Value), choice), on)
 }
 
 func (h *UpdateHandler) personalMajorFinalLine(ctx context.Context, settings chat.Settings, eventID common.EventID, userID int64) (string, error) {
@@ -203,7 +160,7 @@ func (h *UpdateHandler) finalMVPAchievementLines(ctx context.Context, userID com
 }
 
 func routeMajorFinalDiagnostics(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	id, err := uuid.Parse(strings.TrimPrefix(data, "major:diag:"))
+	action, err := parseMajorAction(data)
 	if err != nil {
 		return false, newValidationError("invalid event id")
 	}
@@ -211,7 +168,7 @@ func routeMajorFinalDiagnostics(h *UpdateHandler, ctx context.Context, _ *Callba
 	if !ok {
 		return false, chat.ErrAccessDenied
 	}
-	eventID := common.EventID{Value: id}
+	eventID := action.event
 	on, err := store.MajorFinalEnabled(ctx, settings.ChatID, eventID)
 	if err != nil {
 		return false, err
@@ -235,7 +192,7 @@ func routeMajorFinalDiagnostics(h *UpdateHandler, ctx context.Context, _ *Callba
 		}
 		text += "\n\n" + h.Texts.Get(key, settings.Locale)
 	}
-	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), h.statsExit(settings.Locale, cbEventView(eventID)))
+	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), h.statsExit(settings.Locale, tournamentDetailsRoute(eventID, true, action.page)))
 }
 
 func (h *UpdateHandler) majorDiagnosticsText(settings chat.Settings, blockers []scoring.MajorFinalBlocker) string {

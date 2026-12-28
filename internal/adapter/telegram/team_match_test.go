@@ -137,24 +137,6 @@ func (f *fakeTeamMatchOperatorRepo) ListOperators(context.Context) ([]common.Use
 	return out, nil
 }
 
-type fakeIdentityRepoForTelegram struct {
-	saved []enrichment.MatchConfidence
-}
-
-func (f *fakeIdentityRepoForTelegram) FindTeamByExternalID(context.Context, enrichment.Source, string) (*common.TeamID, error) {
-	return nil, nil
-}
-func (f *fakeIdentityRepoForTelegram) SaveIdentity(_ context.Context, _ common.TeamID, _ enrichment.Source, _, _ string, confidence enrichment.MatchConfidence) error {
-	f.saved = append(f.saved, confidence)
-	return nil
-}
-func (f *fakeIdentityRepoForTelegram) Aliases(context.Context, common.TeamID) ([]string, error) {
-	return nil, nil
-}
-func (f *fakeIdentityRepoForTelegram) AllAliases(context.Context) (map[common.TeamID][]string, error) {
-	return nil, nil
-}
-
 func teamMatchTestHandler(t *testing.T) (*UpdateHandler, *[]map[string]any, *fakeTeamMatchRepo, *fakeTeamMatchOperatorRepo) {
 	t.Helper()
 	server, calls := newRecordingServer(t)
@@ -165,7 +147,7 @@ func teamMatchTestHandler(t *testing.T) (*UpdateHandler, *[]map[string]any, *fak
 	handler.TeamMatches = requests
 	handler.TeamMatchHelpers = newFakeTeamMatchHelperRepo()
 	handler.TeamMatchOperators = operators
-	handler.TeamIdentity = &fakeIdentityRepoForTelegram{}
+
 	handler.TeamMatchOperatorChatIDs = []int64{1}
 	return handler, calls, requests, operators
 }
@@ -203,7 +185,7 @@ func TestTeamMatches_DeniedForNonOperator(t *testing.T) {
 	handler, calls, requests, _ := teamMatchTestHandler(t)
 	requests.seed(enrichment.TeamMatchRequest{ID: common.NewRequestID(), ExternalName: "Vitality", Status: enrichment.TeamMatchPending, BestScore: 70}, nil)
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "team_matches:list:0")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "review:list:0")); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(lastText(*calls), ru(t, "error.forbidden")) {
@@ -215,11 +197,11 @@ func TestTeamMatches_RootOperatorSeesPendingQueue(t *testing.T) {
 	handler, calls, requests, _ := teamMatchTestHandler(t)
 	requests.seed(enrichment.TeamMatchRequest{ID: common.NewRequestID(), ExternalName: "Vitality", Status: enrichment.TeamMatchPending, BestScore: 70}, nil)
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "team_matches:list:0")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "review:list:0")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.ContainsFunc(cds, func(d string) bool { return strings.HasPrefix(d, "team_matches:open:") }) {
+	if !slices.ContainsFunc(cds, func(d string) bool { return strings.HasPrefix(d, "review:open:") }) {
 		t.Fatalf("expected the pending request listed as a button, got %v", cds)
 	}
 }
@@ -229,7 +211,7 @@ func TestTeamMatches_AppointedOperatorGetsAccessAfterAdd(t *testing.T) {
 	requests.seed(enrichment.TeamMatchRequest{ID: common.NewRequestID(), ExternalName: "Vitality", Status: enrichment.TeamMatchPending, BestScore: 70}, nil)
 
 	// User 2 is neither root nor appointed yet.
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "team_matches:list:0")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "review:list:0")); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(lastText(*calls), ru(t, "error.forbidden")) {
@@ -238,11 +220,11 @@ func TestTeamMatches_AppointedOperatorGetsAccessAfterAdd(t *testing.T) {
 
 	operators.appointed[2] = true
 	*calls = nil
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "team_matches:list:0")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "review:list:0")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.ContainsFunc(cds, func(d string) bool { return strings.HasPrefix(d, "team_matches:open:") }) {
+	if !slices.ContainsFunc(cds, func(d string) bool { return strings.HasPrefix(d, "review:open:") }) {
 		t.Fatalf("expected the appointed operator to see the queue, got %v", cds)
 	}
 }
@@ -278,12 +260,12 @@ func TestTeamMatchAdmin_OnlyRootMayAppoint(t *testing.T) {
 
 // TestTeamMatchAdmin_ListDeniedForNonRoot covers the roster screen itself,
 // not just the menu button that links to it: callback data isn't otherwise
-// authenticated, so a non-root user constructing "hub:team_match_operators"
+// authenticated, so a non-root user constructing "ops:team_match_operators"
 // directly must still be denied.
 func TestTeamMatchAdmin_ListDeniedForNonRoot(t *testing.T) {
 	handler, calls, _, _ := teamMatchTestHandler(t)
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "hub:team_match_operators")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "ops:team_match_operators")); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(lastText(*calls), ru(t, "error.forbidden")) {
@@ -295,11 +277,11 @@ func TestTeamMatchAdmin_ListOffersAddAndRemoveButtons(t *testing.T) {
 	handler, calls, _, operators := teamMatchTestHandler(t)
 	operators.appointed[2] = true
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "hub:team_match_operators")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "ops:team_match_operators")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "tmatch_admin:add") {
+	if !slices.Contains(cds, "ops:reviewers:add") {
 		t.Fatalf("expected an add-operator button, got %v", cds)
 	}
 	if !slices.Contains(cds, cbTeamMatchAdminRemove(common.UserID{Value: 2})) {
@@ -326,19 +308,13 @@ func TestTeamMatchAdmin_AddMenuListsManagedChatsThenParticipants(t *testing.T) {
 	predictions.participants = []common.UserID{{Value: 7}}
 	handler.Predictions = prediction.NewService(predictions, nil, handler.Clock)
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "tmatch_admin:add")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "ops:reviewers:add")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, cbTeamMatchAdminPickChat(chatID)) {
-		t.Fatalf("expected the managed chat listed, got %v", cds)
+	if !slices.Contains(cds, "ops:team_match_operators") {
+		t.Fatal("single group should return to roster")
 	}
-
-	*calls = nil
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, cbTeamMatchAdminPickChat(chatID))); err != nil {
-		t.Fatal(err)
-	}
-	cds, _ = findKeyboardButtons(*calls)
 	appointCB := cbTeamMatchAdminAppoint(chatID, common.UserID{Value: 7})
 	if !slices.Contains(cds, appointCB) {
 		t.Fatalf("expected the recent participant listed as a candidate, got %v", cds)
@@ -349,6 +325,12 @@ func TestTeamMatchAdmin_AddMenuListsManagedChatsThenParticipants(t *testing.T) {
 
 	*calls = nil
 	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, appointCB)); err != nil {
+		t.Fatal(err)
+	}
+	if operators.appointed[7] {
+		t.Fatal("granted before confirmation")
+	}
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, appointCB+":ok")); err != nil {
 		t.Fatal(err)
 	}
 	if !operators.appointed[7] {
@@ -363,6 +345,12 @@ func TestTeamMatchAdmin_RemoveButtonRevokesOperator(t *testing.T) {
 	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, cbTeamMatchAdminRemove(common.UserID{Value: 2}))); err != nil {
 		t.Fatal(err)
 	}
+	if !operators.appointed[2] {
+		t.Fatal("revoked before confirmation")
+	}
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, cbTeamMatchAdminRemove(common.UserID{Value: 2})+":ok")); err != nil {
+		t.Fatal(err)
+	}
 	if operators.appointed[2] {
 		t.Fatal("expected the remove button to revoke operator access")
 	}
@@ -371,7 +359,7 @@ func TestTeamMatchAdmin_RemoveButtonRevokesOperator(t *testing.T) {
 func TestTeamMatchAdmin_AddMenuEmptyWhenNoManagedChats(t *testing.T) {
 	handler, calls, _, _ := teamMatchTestHandler(t)
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "tmatch_admin:add")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "ops:reviewers:add")); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(lastText(*calls), ru(t, "teammatch.admin_pick_chat_empty")) {
@@ -387,12 +375,12 @@ func TestTeamMatchCard_PickConfirmsIdentityAndResolves(t *testing.T) {
 	req := enrichment.TeamMatchRequest{ID: common.NewRequestID(), ExternalName: "Vitality", Source: enrichment.SourceValveVRS, Status: enrichment.TeamMatchPending, BestScore: 70}
 	requests.seed(req, []enrichment.TeamMatchCandidate{{TeamID: teamID, TeamName: "Team Vitality", Score: 70, Kind: enrichment.CandidateKindFuzzy}})
 
-	data := "team_matches:open:" + req.ID.String()
+	data := reviewData("open", req.ID, common.TeamID{}, 2)
 	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, data)); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	pickData := "team_matches:pick:" + req.ID.String() + ":0"
+	pickData := reviewData("show", req.ID, teamID, 2)
 	if !slices.Contains(cds, pickData) {
 		t.Fatalf("expected a pick button for candidate 0, got %v", cds)
 	}
@@ -401,9 +389,15 @@ func TestTeamMatchCard_PickConfirmsIdentityAndResolves(t *testing.T) {
 	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, pickData)); err != nil {
 		t.Fatal(err)
 	}
-	identity := handler.TeamIdentity.(*fakeIdentityRepoForTelegram)
-	if len(identity.saved) != 1 || identity.saved[0] != enrichment.ConfidenceManual {
-		t.Fatalf("expected one manual-confidence identity save, got %+v", identity.saved)
+	cds, _ = findKeyboardButtons(*calls)
+	apply := reviewData("apply", req.ID, teamID, 2)
+	if !slices.Contains(cds, apply) || !slices.Contains(cds, data) || len(apply) > 64 || requests.byID[req.ID.String()].Status != enrichment.TeamMatchPending {
+		t.Fatal("preview changed request or lost context")
+	}
+	old := requests.candidates[req.ID.String()]
+	requests.candidates[req.ID.String()] = append([]enrichment.TeamMatchCandidate{{TeamID: common.NewTeamID(), TeamName: "New leader", Score: 95}}, old...)
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, apply)); err != nil {
+		t.Fatal(err)
 	}
 	updated, _, _ := requests.FindRequest(context.Background(), req.ID)
 	if updated.Status != enrichment.TeamMatchConfirmed || updated.BestTeamID == nil || *updated.BestTeamID != teamID {
@@ -428,7 +422,7 @@ func TestTeamMatchCard_PickOnAlreadyResolvedRequestShowsAlertAndDoesNotOverwrite
 		{TeamID: teamB, TeamName: "Vitality Academy", Score: 65},
 	})
 
-	pickData := "team_matches:pick:" + req.ID.String() + ":1"
+	pickData := reviewData("apply", req.ID, teamB, 0)
 	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, pickData)); err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +454,7 @@ func TestTeamMatchCard_RejectOnAlreadyResolvedRequestDoesNotOverwrite(t *testing
 	}
 	requests.seed(req, []enrichment.TeamMatchCandidate{{TeamID: teamID, TeamName: "Team Vitality", Score: 70}})
 
-	data := "team_matches:reject:" + req.ID.String()
+	data := reviewData("apply", req.ID, common.TeamID{}, 0)
 	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, data)); err != nil {
 		t.Fatal(err)
 	}
@@ -475,7 +469,7 @@ func TestTeamMatchCard_RejectResolvesWithNoTeam(t *testing.T) {
 	req := enrichment.TeamMatchRequest{ID: common.NewRequestID(), ExternalName: "Vitality", Status: enrichment.TeamMatchPending, BestScore: 70}
 	requests.seed(req, []enrichment.TeamMatchCandidate{{TeamID: common.NewTeamID(), TeamName: "Team Vitality", Score: 70}})
 
-	data := "team_matches:reject:" + req.ID.String()
+	data := reviewData("apply", req.ID, common.TeamID{}, 0)
 	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, data)); err != nil {
 		t.Fatal(err)
 	}
@@ -527,5 +521,40 @@ func TestTeamMatchAsk_ConsentYesStaysOptedIn(t *testing.T) {
 	helpers := handler.TeamMatchHelpers.(*fakeTeamMatchHelperRepo)
 	if helpers.optedOut[42] {
 		t.Fatal("expected user 42 to remain opted in after answering 'yes'")
+	}
+}
+
+func TestReviewRechecksRoleAndCandidate(t *testing.T) {
+	h, calls, repo, operators := teamMatchTestHandler(t)
+	user := common.UserID{Value: 2}
+	if err := operators.AddOperator(t.Context(), user, common.UserID{Value: 1}); err != nil {
+		t.Fatal(err)
+	}
+	id, team := common.NewRequestID(), common.NewTeamID()
+	repo.seed(enrichment.TeamMatchRequest{ID: id, Status: enrichment.TeamMatchPending}, []enrichment.TeamMatchCandidate{{TeamID: team, TeamName: "North"}})
+	tap := func(data string) {
+		t.Helper()
+		*calls = nil
+		if err := h.handleCallback(t.Context(), teamMatchPrivateCB(2, data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tap(reviewData("open", id, common.TeamID{}, 3))
+	cds, _ := findKeyboardButtons(*calls)
+	if !slices.Contains(cds, "review:list:3") {
+		t.Fatal("lost queue page")
+	}
+	tap(reviewData("show", id, team, 3))
+	if err := operators.RemoveOperator(t.Context(), user); err != nil {
+		t.Fatal(err)
+	}
+	tap(reviewData("apply", id, team, 3))
+	if err := operators.AddOperator(t.Context(), user, common.UserID{Value: 1}); err != nil {
+		t.Fatal(err)
+	}
+	repo.candidates[id.String()] = nil
+	tap(reviewData("apply", id, team, 3))
+	if repo.byID[id.String()].Status != enrichment.TeamMatchPending {
+		t.Fatal("stale confirmation applied")
 	}
 }

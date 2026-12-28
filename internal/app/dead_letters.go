@@ -15,7 +15,9 @@ import (
 // invitation. Fifteen of them sat undelivered in production before anybody
 // noticed, which is what this exists to prevent.
 type DeadLetterWatch struct {
-	Store   common.DeadLetterStore
+	Store interface {
+		DeadLetters(context.Context) ([]common.DeadLetterGroup, error)
+	}
 	Alerter *AdminAlerter
 	Metrics *Metrics
 	Log     *slog.Logger

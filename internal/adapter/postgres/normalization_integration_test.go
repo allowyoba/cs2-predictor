@@ -428,3 +428,63 @@ func TestUserPredictionChatsIncludesGroupsBeforeFirstSettledVote(t *testing.T) {
 		t.Fatalf("active vote must not change settled chat statistics: %+v: %v", settled, err)
 	}
 }
+
+func TestManualReviewSerializesIdentityAndResolution(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	repo := pg.NewEnrichmentRepository(pool)
+	req := enrichment.TeamMatchRequest{ID: common.NewRequestID(), ExternalName: "Review fixture", Source: enrichment.SourceValveVRS, Status: enrichment.TeamMatchPending, CreatedAt: time.Now()}
+	teams := []common.TeamID{m.FirstTeam.ID, m.SecondTeam.ID}
+	var candidates []enrichment.TeamMatchCandidate
+	for _, team := range teams {
+		candidates = append(candidates, enrichment.TeamMatchCandidate{TeamID: team, Score: 70, Kind: enrichment.CandidateKindFuzzy})
+	}
+	if err := repo.CreateRequest(ctx, req, candidates); err != nil {
+		t.Fatal(err)
+	}
+	foreign := common.NewTeamID()
+	if err := repo.Resolve(ctx, req.ID, enrichment.TeamMatchConfirmed, &foreign, time.Now()); !errors.Is(err, enrichment.ErrTeamMatchClosed) {
+		t.Fatal("foreign candidate accepted")
+	}
+	key := enrichment.NormalizeTeamName(req.ExternalName)
+	rollback := errors.New("rollback")
+	err := pg.RunInTx(ctx, pool, func(tx context.Context) error {
+		if err := repo.Resolve(tx, req.ID, enrichment.TeamMatchConfirmed, &teams[0], time.Now()); err != nil {
+			return err
+		}
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+	if mapped, err := repo.FindTeamByExternalID(ctx, req.Source, key); err != nil || mapped != nil {
+		t.Fatal("identity survived rollback", err)
+	}
+	results := make(chan error, 8)
+	for i := range 8 {
+		go func() {
+			results <- pg.NewEnrichmentRepository(pool).Resolve(ctx, req.ID, enrichment.TeamMatchConfirmed, &teams[i%2], time.Now())
+		}()
+	}
+	wins := 0
+	for range 8 {
+		if err := <-results; err == nil {
+			wins++
+		} else if !errors.Is(err, enrichment.ErrTeamMatchClosed) {
+			t.Fatal(err)
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("committed %d decisions", wins)
+	}
+	if err := repo.Resolve(ctx, req.ID, enrichment.TeamMatchRejected, nil, time.Now()); !errors.Is(err, enrichment.ErrTeamMatchClosed) {
+		t.Fatal("late rejection accepted")
+	}
+	got, _, err := repo.FindRequest(ctx, req.ID)
+	if err != nil || got.Status != enrichment.TeamMatchConfirmed || got.BestTeamID == nil {
+		t.Fatal("decision missing", err)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM team_external_identity WHERE team_id=$1 AND provider=$2 AND external_id=$3 AND confidence='manual'`, got.BestTeamID.Value, string(req.Source), key).Scan(&count); err != nil || count != 1 {
+		t.Fatal("winning identity missing", err)
+	}
+}

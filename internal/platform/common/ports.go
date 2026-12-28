@@ -110,9 +110,8 @@ type DeadLetterStore interface {
 	// DeadLetters counts undelivered messages that have exhausted their
 	// retry budget, grouped by event type, worst first.
 	DeadLetters(ctx context.Context) ([]DeadLetterGroup, error)
-	// ReplayDeadLetters releases retryable messages. Unconfirmed survey sends
-	// require review in the original group.
-	ReplayDeadLetters(ctx context.Context) (int, error)
+	ReplayPreview(ctx context.Context) (count int, revision string, err error)
+	ReplayReviewed(ctx context.Context, revision string) (int, error)
 }
 
 // DeadLetterGroup is one event type's dead letters: how many, when the

@@ -268,6 +268,8 @@ func chartDataBounds(order []common.UserID, byUser map[common.UserID]*chartSerie
 	return minY, maxY, maxX
 }
 
+var errEmptyChart = errors.New("no settled predictions to chart")
+
 // buildProgressionChart turns a time-ordered flat list of scoring events
 // into a cumulative-points-per-participant line chart, PNG-encoded. Each
 // participant's own points are summed in the order their matches were
@@ -279,7 +281,7 @@ func chartDataBounds(order []common.UserID, byUser map[common.UserID]*chartSerie
 func buildProgressionChart(points []scoring.ProgressionPoint, title, xLabel, yLabel string, singleUser *common.UserID) ([]byte, error) {
 	order, byUser := buildChartSeries(points, singleUser)
 	if len(order) == 0 {
-		return nil, errors.New("no settled predictions to chart")
+		return nil, errEmptyChart
 	}
 	p := newChartPlot(title, xLabel, yLabel)
 	if err := drawChartSeries(p, order, byUser, singleUser); err != nil {
@@ -300,7 +302,7 @@ func buildProgressionChart(points []scoring.ProgressionPoint, title, xLabel, yLa
 func buildRankChart(points []scoring.ProgressionPoint, title, xLabel, yLabel string, singleUser *common.UserID) ([]byte, error) {
 	order, byUser := buildRankSeries(points, singleUser)
 	if len(order) == 0 {
-		return nil, errors.New("no settled predictions to chart")
+		return nil, errEmptyChart
 	}
 	p := newChartPlot(title, xLabel, yLabel)
 	p.Y.Tick.Marker = plot.TickerFunc(func(min, max float64) []plot.Tick {

@@ -91,7 +91,7 @@ func TestPrivateBets_RenderDatesInTheReadersOwnZone(t *testing.T) {
 		t.Fatalf("expected the reader's own zone on the screen, got %q", text)
 	}
 	markup, _ := json.Marshal((*calls)[len(*calls)-1]["reply_markup"])
-	if !strings.Contains(string(markup), "pstats:tz:") {
+	if !strings.Contains(string(markup), "me:tz:") {
 		t.Fatalf("expected the picker's own callbacks, got %s", markup)
 	}
 }

@@ -19,6 +19,7 @@ try {
   let releaseDashboard;
   const firstDashboard = new Promise((resolve) => { releaseDashboard = resolve; });
   let firstLoad = true;
+  let holdFirstResults = true;
   let showOpenPolls = true;
   const pollDeadline = Date.now() + 1800000;
   let activeDeadline = pollDeadline;
@@ -52,6 +53,8 @@ try {
   let rejectGroupSaves = false;
   let personalTimezone = '';
   let adminAllowed = true;
+  let wrongGroup = true;
+  let singleAdminGroup = false;
   let setupAllowed = true;
   const setupActions = [];
   let failAdminEntry = false;
@@ -178,16 +181,18 @@ try {
     if (routePath.endsWith('/me/favorites')) {
       assert.equal(route.request().method(), 'GET');
       const personal = !url.searchParams.has('chat');
-      return route.fulfill({ json: { messages: [{ text: personal ? 'Personal list' : 'Visible teams' }] } });
+      const back = personal ? 'd:home' : 'd:home:-fg';
+      return route.fulfill({ json: { messages: [{ text: personal ? 'Personal list' : 'Visible teams',
+        back_callback: back, reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: back }]] } }] } });
     }
-    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.startsWith('team:')) {
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.startsWith('fav:')) {
       const action = route.request().postDataJSON();
       favoriteActions++;
       if (action.search) {
         assert.equal(action.search, 'Alpha');
-        assert.equal(action.callback, 'team:home:-fg:0');
+        assert.equal(action.callback, 'fav:list:m:-fg:0');
         return route.fulfill({ json: { messages: [{ text: 'Search results', reply_markup: { inline_keyboard: [
-          [{ text: 'Open team', callback_data: 'team:info:-fg:fixture' }],
+          [{ text: 'Open team', callback_data: 'fav:open:m:-fg:0:fixture' }],
         ] } }] } });
       }
       return route.fulfill({ json: { messages: [{ text: 'Group rank 3' }] } });
@@ -209,17 +214,23 @@ try {
     if (routePath.endsWith('/me/league') || routePath.endsWith('/me/weekly')) {
       assert.equal(route.request().method(), 'GET');
       const text = routePath.endsWith('/league') ? 'Bronze · 3/5' : 'Weekly champion · 5/5';
-      return route.fulfill({ json: { messages: [{ text }] } });
+      const back = 'd:profile:-fg';
+      return route.fulfill({ json: { messages: [{ text, back_callback: back,
+        reply_markup: { inline_keyboard: [[{ text: 'Back', callback_data: back }]] } }] } });
+    }
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'vs:home:-fg:0!p.0') {
+      return route.fulfill({ json: { messages: [{ text: 'Duel history' }] } });
     }
     if (routePath.endsWith('/me/duels')) {
       assert.equal(route.request().method(), 'GET');
       return route.fulfill({ json: { messages: [{ text: 'Friendly cup', reply_markup: { inline_keyboard: [
-        [{ text: 'Create invitation', callback_data: 'duel:make:fixture' }],
+        [{ text: 'Create invitation', callback_data: 'vs:make:fixture' }],
       ] } }] } });
     }
-    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'duel:make:fixture') {
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'vs:make:fixture') {
       duelActions++;
-      return route.fulfill({ json: { messages: [{ text: 'Invitation link', reply_markup: { inline_keyboard: [
+      return route.fulfill({ json: { messages: [{ text: 'Invitation link', back_callback: 'vs:home:-fg:0!p.0', reply_markup: { inline_keyboard: [
+        [{ text: 'Back', callback_data: 'vs:home:-fg:0!p.0' }],
         [{ text: 'Copy invitation', copy_text: { text: 'fixture' } }],
       ] } }] } });
     }
@@ -228,55 +239,56 @@ try {
       if (failAdminEntry && url.searchParams.get('view') === 'entry') return route.fulfill({ status: 503 });
       if (!adminAllowed) return route.fulfill({ json: { messages: [] } });
       return route.fulfill({ json: { messages: [{ text: 'Administration', reply_markup: { inline_keyboard: [
-        [{ text: 'Manage groups', callback_data: 'hub:admin:groups' }],
-        [{ text: 'Personal menu', callback_data: 'pstats:menu' }],
+        [{ text: 'Manage groups', callback_data: 'admin:open:groups' }],
+        [{ text: 'Personal menu', callback_data: 'd:home' }],
       ] } }] } });
     }
-    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'pstats:menu') {
-      assert.deepEqual(route.request().postDataJSON(), { callback: 'pstats:menu' });
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'd:home') {
+      assert.deepEqual(route.request().postDataJSON(), { callback: 'd:home' });
       return route.fulfill({ json: { messages: [{ text: 'Personal dashboard' }] } });
     }
-    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.includes('setup:')) {
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.includes('ask:')) {
       const action = route.request().postDataJSON();
       setupActions.push(action);
-      const review = action.callback.includes('setup:review:');
-      const sent = action.callback.includes('setup:send:');
+      const review = action.callback.includes('ask:review:');
+      const sent = action.callback.includes('ask:send:');
       const selected = action.callback.endsWith(':1');
-      const back = sent ? 'c-fg|setup:pick:0' : review ? 'c-fg|setup:pick:1' : 'c-fg|settings:root';
+      const back = sent ? 'c-fg|ask:pick:0' : review ? 'c-fg|ask:pick:1' : 'c-fg|cfg:section:surveys';
       const text = sent ? 'Queued one poll' : review ? 'Scoring options in Other Chat' : 'Select questions';
       const buttons = [];
-      if (review) buttons.push([{ text: 'Start poll', style: 'success', callback_data: 'c-fg|setup:send:1:signature' }]);
+      if (review) buttons.push([{ text: 'Start poll', style: 'success', callback_data: 'c-fg|ask:send:1:signature' }]);
       else if (!sent) {
-        buttons.push([{ text: '✓ Rules', disabled: {} }, { text: 'Details', callback_data: 'c-fg|setup:pick:1:1' }, { text: 'Delivery', callback_data: 'c-fg|setup:pick:1:2' }]);
-        buttons.push([{ text: selected ? '✓ Scoring' : '○ Scoring', callback_data: selected ? 'c-fg|setup:pick:0' : 'c-fg|setup:pick:1' }]);
-        if (selected) buttons.push([{ text: 'Review selection', callback_data: 'c-fg|setup:review:1', style: 'primary' }]);
+        buttons.push([{ text: '✓ Rules', disabled: {} }, { text: 'Details', callback_data: 'c-fg|ask:pick:1:1' }, { text: 'Delivery', callback_data: 'c-fg|ask:pick:1:2' }]);
+        buttons.push([{ text: selected ? '✓ Scoring' : '○ Scoring', callback_data: selected ? 'c-fg|ask:pick:0' : 'c-fg|ask:pick:1' }]);
+        if (selected) buttons.push([{ text: 'Review selection', callback_data: 'c-fg|ask:review:1', style: 'primary' }]);
       }
       buttons.push([{ text: '← Back', callback_data: back }]);
       return route.fulfill({ json: { messages: [{ text, back_callback: back, reply_markup: { inline_keyboard: buttons } }] } });
     }
-    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'hub:admin:groups') {
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'admin:open:groups') {
       return route.fulfill({ json: { messages: [{ text: 'Managed groups', reply_markup: { inline_keyboard: [
-        [{ text: 'Other Chat', callback_data: 'manage:open:-fg' }],
+        [{ text: 'Other Chat', callback_data: 'admin:group:-fg' }],
       ] } }] } });
     }
-    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'manage:open:-fg') {
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback === 'admin:group:-fg') {
       ++adminActionCount;
       if (denyAdminAction) return route.fulfill({ status: denyAdminAction });
       if (delayAdminAction) await delayAdminAction;
       return route.fulfill({ json: { messages: [{ text: 'Managing Other Chat' }] } });
     }
-    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.includes('settings:games:')) {
+    if (routePath.endsWith('/me/menu') && route.request().postDataJSON().callback?.includes('cfg:games:')) {
       const action = route.request().postDataJSON();
       gameActions.push(action);
-      if (action.callback === 'settings:games:review:DOTA2') {
+      if (action.callback === 'cfg:games:review:DOTA2') {
         return route.fulfill({ json: { messages: [{ text: 'Turn off Dota 2 in Other Chat?', reply_markup: {
-          inline_keyboard: [[{ text: 'Request deactivation', callback_data: 'c-fg|settings:games:off:DOTA2' }]],
+          inline_keyboard: [[{ text: 'Request deactivation', callback_data: 'c-fg|cfg:games:off:DOTA2' }]],
         } }] } });
       }
       return route.fulfill({ json: { messages: [{ text: 'Waiting for a second manager' }] } });
     }
     if (routePath === '/api/miniapp/v1/chats/-557/settings') return route.fulfill({ status: 403 });
     if (routePath === '/api/miniapp/v1/chats/-556/settings') {
+      if (wrongGroup) return route.fulfill({ json: { id: -557, title: 'Former group' } });
       if (delayGroupSave && route.request().method() === 'PATCH') await delayGroupSave;
       if (rejectGroupSaves && route.request().method() === 'PATCH') return route.fulfill({ status: 403 });
       if (route.request().method() === 'PATCH' && route.request().postDataJSON().poll_media_mode) {
@@ -316,15 +328,15 @@ try {
       if (failSummary) return route.fulfill({ status: 503 });
       return route.fulfill({ json: {
         personal: { locale: 'EN', timezone: personalTimezone, notify: [] },
-        chats: [{ id: -556, title: 'Other Chat' }, { id: -557, title: 'Former group' }],
+        chats: [{ id: -556, title: 'Other Chat' }, { id: -557, title: 'Former group' }].slice(0, singleAdminGroup ? 1 : 2),
       } });
     }
     if (routePath.endsWith('/results')) {
       const game = url.searchParams.get('game');
-      if (!game) return;
+      if (!game && holdFirstResults) { holdFirstResults = false; return; }
       return route.fulfill({ json: {
-        summary: { predictions: 1, accuracy: 100 },
-        ai_quality: { groups: [{ game, format: 'BO3', predictions: 1, exact: 1, correct: 1, scored_polls: 2, points: 5 }] },
+        summary: { predictions: 1, accuracy: 100, correct: 1, exact: 1, points: 2, tournaments: 1 },
+        ai_quality: { groups: [{ game: game || 'CS2', format: 'BO3', predictions: 1, exact: 1, correct: 1, scored_polls: 2, points: 5 }] },
         available_months: game === 'DOTA2' ? [{ key: 'month:2026-03', label: 'March 2026' }] : [],
         available_years: [],
       } });
@@ -803,6 +815,9 @@ try {
   await page.evaluate(() => { window.rejectCopy = true; });
   await duels.getByText('Link copied').click();
   await duels.getByText('Select and copy', { exact: false }).waitFor();
+  await page.locator('#appBack').click();
+  await duels.getByText('Duel history').waitFor();
+  assert.equal(duelActions, 1);
   await simulateResume();
   await duels.getByText('Create invitation').waitFor();
   await page.locator('[data-competition="records"]').click();
@@ -825,7 +840,7 @@ try {
   await comparison.getByRole('button', { name: 'Other Chat' }).waitFor();
   await page.locator('#appBack').click();
   await duels.getByText('Weekly champion · 5/5').waitFor();
-  await page.locator('#appBack').click();
+  await duels.locator('.menu-back').click();
   await page.locator('section[data-screen="results"] [data-go="playoffs"]').click();
   const bracket = page.locator('#playoffRounds');
   await bracket.locator('.bracket-heading').getByText('Semifinal').waitFor();
@@ -1060,7 +1075,7 @@ try {
   await page.getByRole('button', { name: 'Manage groups' }).click();
   let releaseAdminAction;
   delayAdminAction = new Promise((resolve) => { releaseAdminAction = resolve; });
-  const slowRequest = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/me/menu') && request.postDataJSON().callback === 'manage:open:-fg');
+  const slowRequest = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/me/menu') && request.postDataJSON().callback === 'admin:group:-fg');
   await adminSurface.getByRole('button', { name: 'Other Chat' }).click();
   await slowRequest;
   await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
@@ -1081,9 +1096,23 @@ try {
   await page.locator('#adminChat').getByRole('option', { name: 'Other Chat' }).waitFor({ state: 'attached' });
   assert.equal(await page.locator('#adminChat').inputValue(), '');
   await page.locator('#adminChat').selectOption('-556');
+  const failedGroup = page.locator('#chatSettings .load-failed button');
+  await failedGroup.waitFor();
+  assert.equal(await page.locator('#chatSettings .chat-editor').count(), 0);
+  wrongGroup = false;
+  await failedGroup.click();
   const auto = page.locator('#chatSettings').getByRole('switch', { name: 'Dota 2: auto-subscribe to top-tier tournaments', includeHidden: true });
   await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
   const setupEntry = page.getByRole('button', { name: 'Setup polls', exact: true });
+  const surveys = page.locator('[data-settings-section="-556:surveys"]');
+  await surveys.waitFor();
+  assert.deepEqual(await page.locator('.chat-editor > details, .chat-editor > button').evaluateAll(nodes => nodes.map(n => n.dataset.settingsSection || n.textContent)),
+    ['-556:games', '-556:polls', '-556:appearance-root', '-556:notify', '-556:surveys', 'Access', '-556:results']);
+  await surveys.locator('summary').click();
+  const singlePoll = surveys.getByRole('button', { name: 'Single group poll' });
+  await singlePoll.waitFor();
+  assert.equal(await page.locator('#appStatus:not(.is-error)').isVisible(), false);
+  if (process.env.MINIAPP_SURVEY_SCREENSHOT) await page.locator('.chat-editor').screenshot({ path: process.env.MINIAPP_SURVEY_SCREENSHOT });
   await setupEntry.click();
   const reviewSetup = adminSurface.getByRole('button', { name: 'Review selection' });
   const startSetup = adminSurface.getByRole('button', { name: 'Start poll' });
@@ -1098,8 +1127,8 @@ try {
   await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
   await adminSurface.getByRole('button', { name: 'Scoring', pressed: true }).waitFor();
   assert.deepEqual(setupActions, [
-    { chat_id: -556, callback: 'setup:pick:0' },
-    { callback: 'c-fg|setup:pick:1' }, { callback: 'c-fg|setup:review:1' }, { callback: 'c-fg|setup:pick:1' },
+    { chat_id: -556, callback: 'ask:pick:0' },
+    { callback: 'c-fg|ask:pick:1' }, { callback: 'c-fg|ask:review:1' }, { callback: 'c-fg|ask:pick:1' },
   ], 'system Back must only follow the scoped return action');
   await reviewSetup.click();
   await startSetup.click();
@@ -1110,15 +1139,16 @@ try {
   setupAllowed = false;
   await page.locator('#appBack').click();
   await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
+  await singlePoll.waitFor();
   assert.equal(await setupEntry.count(), 0, 'lost admin permission retained setup polls');
-  assert.equal(setupActions.filter((action) => action.callback.includes('setup:send:')).length, 1, 'return repeated a write');
+  assert.equal(setupActions.filter((action) => action.callback.includes('ask:send:')).length, 1, 'return repeated a write');
   const gameSettings = page.locator('[data-settings-section="-556:games"]');
   await gameSettings.locator('summary').click();
   const review = gameSettings.getByRole('button', { name: /Dota 2.*Turn off/ });
   const beforeReview = changedSettings;
   await review.click();
   await adminSurface.getByText('Turn off Dota 2 in Other Chat?').waitFor();
-  assert.deepEqual(gameActions, [{ chat_id: -556, callback: 'settings:games:review:DOTA2' }]);
+  assert.deepEqual(gameActions, [{ chat_id: -556, callback: 'cfg:games:review:DOTA2' }]);
   await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
   await review.waitFor();
   assert.equal(gameActions.length, 1, 'back must not request or repeat a disable');
@@ -1128,7 +1158,7 @@ try {
   await page.locator('#appBack').click();
   await auto.and(page.locator('[aria-checked="true"]')).waitFor({ state: 'attached' });
   assert.equal(gameActions.length, 3);
-  assert.deepEqual(gameActions[2], { callback: 'c-fg|settings:games:off:DOTA2' });
+  assert.deepEqual(gameActions[2], { callback: 'c-fg|cfg:games:off:DOTA2' });
   assert.equal(changedSettings, beforeReview, 'no PATCH while waiting for approval');
   const pollsSection = page.locator('[data-settings-section="-556:polls"]');
   if (!await pollsSection.evaluate((section) => section.open)) await pollsSection.locator('summary').first().click();
@@ -1288,6 +1318,7 @@ try {
   await page.locator('#adminChat').selectOption('-556');
   await zone.waitFor();
   assert.equal(await zone.inputValue(), 'Europe/Moscow');
+  await page.locator('[data-settings-section="-556:results"] > summary').click();
   await page.getByRole('button', { name: 'Manage this group' }).click();
   await page.locator('#adminSurface').getByText('Managing Other Chat').waitFor();
   assert.equal(await page.locator('#menuSurface').isVisible(), false);
@@ -1305,8 +1336,10 @@ try {
   assert.equal(await page.locator('#adminChat option[value="-556"]').count(), 0);
   const writesAfterDenial = changedSettings;
   rejectGroupSaves = false;
+  singleAdminGroup = true;
   await retryGroups.click();
-  await page.locator('#adminChat').selectOption('-556');
+  await page.locator('.chat-editor-title', { hasText: 'Other Chat' }).waitFor();
+  assert.equal(await page.locator('#adminChatPicker').isVisible(), false);
   await notifications.waitFor();
   assert.equal(await notifications.evaluate((section) => section.open), false, 'revocation must clear expanded group sections');
   await notifications.locator(':scope > summary').click();
@@ -1373,6 +1406,16 @@ try {
     await page.goto('https://app.test/app/');
     await page.locator('#activeList .active-row').nth(1).waitFor();
     assert.equal(await page.locator('html').getAttribute('lang'), language.toLowerCase());
+    await page.locator('[data-target="results"]').click();
+    await page.locator('#resultsSummary').waitFor();
+    assert.equal(await page.locator('#resultsPoints').textContent(), '2');
+    await page.locator('[data-target="profile"]').click();
+    assert.equal(await page.locator('#profileSubtitle').textContent(), language === 'RU' ? '1 прогноз · 1 турнир' : '1 prediction · 1 tournament');
+    assert.equal(await page.locator('#profileKpis article:last-child span').textContent(), language === 'RU' ? 'верный исход' : 'correct outcome');
+    assert.equal(await page.locator('#profileFormScore').textContent(), language === 'RU' ? 'Верно 1 из 1' : '1 of 1 correct');
+    assert.equal(await page.locator('#profileFormStrip').textContent(), '✓');
+    assert.ok(await page.locator('#profileFormStrip .form-mark').evaluate((mark) => mark.clientWidth <= 32));
+    await page.locator('[data-target="dashboard"]').click();
     await page.setViewportSize({ width: 320, height: 720 });
     await page.evaluate(() => {
       const root = document.documentElement;

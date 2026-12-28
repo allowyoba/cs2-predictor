@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/subscription"
@@ -25,15 +26,10 @@ func (h *UpdateHandler) switchboard() (common.NotifySwitchboard, error) {
 	return switchboardOf(h.Chats)
 }
 
-// switchRow renders one switch as a button that toggles it. The on/off
-// state is a leading ✅/❌ mark — the same convention personal_bets.go and
-// screens_events.go already use for a result mark — rather than a trailing
-// word, since a long label plus an appended "enabled"/"disabled" routinely
-// ran past Telegram's per-button width and left the actual state cut off.
 func (h *UpdateHandler) switchRow(locale common.LocaleCode, labelKey, callback string, on bool) []InlineButton {
-	mark := "❌"
+	mark := "○"
 	if on {
-		mark = "✅"
+		mark = "✓"
 	}
 	return []InlineButton{button(mark+" "+h.Texts.Get(labelKey, locale), callback)}
 }
@@ -64,10 +60,10 @@ func (h *UpdateHandler) notificationsMenu(ctx context.Context, target replyTarge
 
 	rows := make([][]InlineButton, 0, len(common.PersonalNotificationKinds)+1)
 	for _, category := range common.PersonalPreferenceCategories {
-		rows = append(rows, []InlineButton{button(h.Texts.Get(preferenceTitleKey(category), locale), "noop")})
 		for _, kind := range common.PersonalNotificationKinds {
 			if common.PreferenceCategory(common.ScopeUser, string(kind)) == category {
-				rows = append(rows, h.switchRow(locale, personalLabelKey(kind), "notify:toggle:"+string(kind), prefs[string(kind)]))
+				on := prefs[string(kind)]
+				rows = append(rows, h.switchRow(locale, personalLabelKey(kind), preferenceAction("prefs:set:", string(kind), on), on))
 			}
 		}
 	}
@@ -77,15 +73,31 @@ func (h *UpdateHandler) notificationsMenu(ctx context.Context, target replyTarge
 			return err
 		}
 		key := "favorites." + string(mode)
-		rows = append(rows, []InlineButton{button(h.Texts.Get("favorites.title", locale)+" · "+h.Texts.Get(key, locale), "team:home")})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("favorites.title", locale)+" · "+h.Texts.Get(key, locale), favoriteListRoute("n", common.ChatID{Value: callbackScopeFrom(ctx).origin}, 0))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:settings")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "d:settings")})
 
 	text := bold(h.Texts.Get("notify.title", locale)) + "\n\n" + h.Texts.Get("notify.explainer", locale)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func (h *UpdateHandler) toggleNotification(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, raw string) error {
+func preferenceAction(prefix, kind string, current bool) string {
+	return prefix + ternary(current, "off:", "on:") + kind
+}
+
+func parsePreference(data string) (string, bool, error) {
+	state, kind, ok := strings.Cut(data, ":")
+	if !ok || (state != "on" && state != "off") || kind == "" {
+		return "", false, newValidationError("invalid preference")
+	}
+	return kind, state == "on", nil
+}
+
+func (h *UpdateHandler) setNotification(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, raw string) error {
+	raw, on, err := parsePreference(raw)
+	if err != nil {
+		return err
+	}
 	kind := common.NotificationKind(raw)
 	if !common.KnownNotificationKind(kind) {
 		return newValidationError("unknown notification kind %q", raw)
@@ -94,11 +106,7 @@ func (h *UpdateHandler) toggleNotification(ctx context.Context, target replyTarg
 	if err != nil {
 		return err
 	}
-	on, err := repo.NotifyEnabled(ctx, common.ScopeUser, userID.Value, raw)
-	if err != nil {
-		return err
-	}
-	if err := repo.SetNotifyEnabled(ctx, common.ScopeUser, userID.Value, raw, !on); err != nil {
+	if err := repo.SetNotifyEnabled(ctx, common.ScopeUser, userID.Value, raw, on); err != nil {
 		return err
 	}
 	return h.notificationsMenu(ctx, target, userID, locale)
@@ -149,10 +157,10 @@ func (h *UpdateHandler) chatNotificationsMenu(ctx context.Context, target replyT
 		return err
 	}
 
-	rows := [][]InlineButton{{button(h.Texts.Get(presetLabel(common.NotificationPresetName(prefs)), locale), "settings:presets")}}
+	rows := [][]InlineButton{{button(h.Texts.Get(presetLabel(common.NotificationPresetName(prefs)), locale), "cfg:presets")}}
 	for _, category := range []string{"matches", "tournaments", "standings", "holidays"} {
 		on, total := preferenceCount(prefs, category)
-		rows = append(rows, []InlineButton{button(fmt.Sprintf("%s · %d/%d", h.Texts.Get(preferenceTitleKey(category), locale), on, total), "settings:notifycat:"+category)})
+		rows = append(rows, []InlineButton{button(fmt.Sprintf("%s · %d/%d", h.Texts.Get(preferenceTitleKey(category), locale), on, total), "cfg:notifycat:"+category)})
 	}
 	quietLabel := h.Texts.Get("notify.quiet_hours", locale)
 	settings, err := h.Chats.Find(ctx, chatID)
@@ -162,8 +170,8 @@ func (h *UpdateHandler) chatNotificationsMenu(ctx context.Context, target replyT
 	if settings != nil {
 		quietLabel = h.quietHoursLabel(*settings)
 	}
-	rows = append(rows, []InlineButton{button(quietLabel, "settings:quiet")})
-	rows = append(rows, []InlineButton{h.backButton(locale, "settings:section:messages")})
+	rows = append(rows, []InlineButton{button(quietLabel, "cfg:quiet")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "cfg:section:messages")})
 	text := bold(h.Texts.Get("notify.chat.title", locale)) + "\n\n" + h.Texts.Get("notify.chat.explainer", locale) + "\n\n" + h.Texts.Get("notify.quiet_scope_hint", locale)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -194,55 +202,59 @@ func (h *UpdateHandler) chatPreferenceCategoryMenu(ctx context.Context, target r
 	}
 	rows = append(rows, mediaRows...)
 	for _, kind := range common.ChatNotificationKinds {
+		if h.Odds != nil && isPreviewPreference(kind) {
+			continue
+		}
 		if kind == common.ChatPollMedia && len(mediaRows) > 0 {
 			continue
 		}
 		if common.PreferenceCategory(common.ScopeChat, string(kind)) == category {
-			rows = append(rows, h.switchRow(locale, chatNotifyLabelKey(kind), "settings:notify:"+string(kind), common.ChatNotificationEnabled(prefs, kind)))
+			on := common.ChatNotificationEnabled(prefs, kind)
+			rows = append(rows, h.switchRow(locale, chatNotifyLabelKey(kind), preferenceAction("cfg:pref:", string(kind), on), on))
 		}
 	}
 	if len(rows) == 0 {
 		return newValidationError("unknown preference category")
 	}
 	if category == "standings" && h.Elections != nil {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("election.open", locale), "settings:year:")})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("election.open", locale), "cfg:year:")})
 	}
-	back := "settings:notify"
+	back := "cfg:notify"
 	switch category {
 	case "polls", "ai":
-		back = "settings:section:polls"
+		back = "cfg:section:polls"
 	case "appearance", "experimental":
-		back = "settings:section:appearance"
+		back = "cfg:section:appearance"
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, back)})
 	text := bold(h.Texts.Get(preferenceTitleKey(category), locale)) + "\n\n" + h.Texts.Get(preferenceHintKey(category), locale)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func (h *UpdateHandler) toggleChatNotification(ctx context.Context, target replyTarget, chatID common.ChatID, locale common.LocaleCode, raw string) error {
-	kind := common.ChatNotificationKind(raw)
+func (h *UpdateHandler) setChatNotification(ctx context.Context, cb *CallbackQuery, chatID common.ChatID, kind common.ChatNotificationKind, on bool) error {
 	if !common.KnownChatNotification(kind) {
-		return newValidationError("unknown chat notification kind %q", raw)
+		return newValidationError("unknown chat notification")
 	}
-	if err := h.flipChatNotification(ctx, chatID, kind); err != nil {
-		return err
-	}
-	return h.chatPreferenceCategoryMenu(ctx, target, chatID, locale, common.PreferenceCategory(common.ScopeChat, raw))
-}
-
-func (h *UpdateHandler) flipChatNotification(ctx context.Context, chatID common.ChatID, kind common.ChatNotificationKind) error {
 	repo, err := h.switchboard()
 	if err != nil {
 		return err
 	}
-	return chat.WithSettingsTransaction(ctx, h.Chats, chatID, func(txCtx context.Context) error {
+	var changed bool
+	err = chat.WithSettingsTransaction(ctx, h.Chats, chatID, func(txCtx context.Context) error {
 		prefs, err := repo.NotifySettings(txCtx, common.ScopeChat, chatID.Value)
 		if err != nil {
 			return err
 		}
-		on := common.ChatNotificationEnabled(prefs, kind)
-		return repo.SetNotifyEnabled(txCtx, common.ScopeChat, chatID.Value, string(kind), !on)
+		changed = common.ChatNotificationEnabled(prefs, kind) != on
+		if !changed {
+			return nil
+		}
+		return repo.SetNotifyEnabled(txCtx, common.ScopeChat, chatID.Value, string(kind), on)
 	})
+	if err == nil && changed {
+		h.logAdminAction(ctx, chatID, &cb.From, "notify", string(kind))
+	}
+	return err
 }
 
 // --- the bot's own operators ------------------------------------------
@@ -276,20 +288,24 @@ func (h *UpdateHandler) alertsMenu(ctx context.Context, target replyTarget, chat
 
 	rows := make([][]InlineButton, 0, len(common.AdminAlertKinds)+1)
 	for _, category := range common.OperatorPreferenceCategories {
-		rows = append(rows, []InlineButton{button(h.Texts.Get(preferenceTitleKey(category), locale), "noop")})
 		for _, kind := range common.AdminAlertKinds {
 			if common.PreferenceCategory(common.ScopeOperator, string(kind)) == category {
-				rows = append(rows, h.switchRow(locale, alertLabelKey(kind), "alerts:toggle:"+string(kind), common.OperatorAlertEnabled(prefs, kind)))
+				on := common.OperatorAlertEnabled(prefs, kind)
+				rows = append(rows, h.switchRow(locale, alertLabelKey(kind), preferenceAction("ops:alert:", string(kind), on), on))
 			}
 		}
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "hub:system")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "ops:home")})
 
 	text := bold(h.Texts.Get("notify.alert.title", locale)) + "\n\n" + h.Texts.Get("notify.alert.explainer", locale)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func (h *UpdateHandler) toggleAlert(ctx context.Context, target replyTarget, chatID common.ChatID, locale common.LocaleCode, raw string) error {
+func (h *UpdateHandler) setAlert(ctx context.Context, target replyTarget, chatID common.ChatID, locale common.LocaleCode, raw string) error {
+	raw, on, err := parsePreference(raw)
+	if err != nil {
+		return err
+	}
 	kind := common.AdminAlertKind(raw)
 	if !common.KnownAdminAlert(kind) {
 		return newValidationError("unknown alert kind %q", raw)
@@ -298,12 +314,7 @@ func (h *UpdateHandler) toggleAlert(ctx context.Context, target replyTarget, cha
 	if err != nil {
 		return err
 	}
-	prefs, err := repo.NotifySettings(ctx, common.ScopeOperator, chatID.Value)
-	on := common.OperatorAlertEnabled(prefs, kind)
-	if err != nil {
-		return err
-	}
-	if err := repo.SetNotifyEnabled(ctx, common.ScopeOperator, chatID.Value, raw, !on); err != nil {
+	if err := repo.SetNotifyEnabled(ctx, common.ScopeOperator, chatID.Value, raw, on); err != nil {
 		return err
 	}
 	return h.alertsMenu(ctx, target, chatID, locale)
@@ -382,7 +393,7 @@ func (h *UpdateHandler) pollMediaRows(ctx context.Context, id common.ChatID, loc
 				if value == mode {
 					label = "✅ " + label
 				}
-				rows = append(rows, []InlineButton{button(label, "settings:pollmedia:"+value)})
+				rows = append(rows, []InlineButton{button(label, "cfg:pollmedia:"+value)})
 			}
 		}
 	}

@@ -3,18 +3,18 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/platform/common"
 )
 
-// startLanding adds the administration entry for users with management access.
 func (h *UpdateHandler) startLanding(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	return h.privateStatsMenu(withCallbackScope(ctx, callbackScope{}), target, userID, locale)
 }
 
-// Group checks are optional on the personal landing. Keep the cabinet usable during an outage.
+// Keep personal settings usable during a group permission outage.
 func (h *UpdateHandler) hasHubAccess(ctx context.Context, user common.UserID) bool {
 	if h.isTeamMatchOperator(ctx, user) {
 		return true
@@ -26,77 +26,38 @@ func (h *UpdateHandler) hasHubAccess(ctx context.Context, user common.UserID) bo
 }
 
 func (h *UpdateHandler) adminHub(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
+	return h.adminLanding(ctx, target, userID, locale, false)
+}
+
+func (h *UpdateHandler) adminLanding(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, returning bool) error {
 	ctx = withCallbackScope(ctx, callbackScope{})
 	groups, err := h.managedGroups(ctx, userID)
 	if err != nil {
 		return err
 	}
-	var rows [][]InlineButton
-	if len(groups) > 0 {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.manage", locale), "hub:admin:groups")})
-	}
-	if h.isTeamMatchOperator(ctx, userID) {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.system", locale), "hub:system")})
-	}
-	if len(rows) == 0 {
+	if !h.isTeamMatchOperator(ctx, userID) {
+		switch {
+		case len(groups) > 1:
+			return h.groupPicker(ctx, target, locale, groups, "d:settings")
+		case returning:
+			return h.privateSettingsMenu(ctx, target, userID, locale)
+		case len(groups) == 1:
+			return h.openManagedChat(ctx, target, userID, locale, groups[0].ChatID)
+		}
 		if p := surfaceFrom(ctx); p != nil && p.menu != nil {
 			return chat.ErrAccessDenied
 		}
-		return h.refuse(ctx, target, locale, "hub:root")
+		return h.refuse(ctx, target, locale, "d:home")
 	}
+	var rows [][]InlineButton
+	if len(groups) > 0 {
+		rows = append(rows, []InlineButton{button(h.Texts.Get("hub.manage", locale), "admin:open:groups")})
+	}
+	rows = append(rows, []InlineButton{button(h.Texts.Get("hub.system", locale), "ops:home")})
 	if p := surfaceFrom(ctx); p == nil || p.menu == nil {
-		rows = append(rows, []InlineButton{h.backButton(locale, "hub:root")})
+		rows = append(rows, []InlineButton{h.backButton(locale, "d:settings")})
 	}
 	return h.respond(ctx, target, bold(h.Texts.Get("hub.admin", locale)), &InlineKeyboard{InlineKeyboard: rows})
-}
-
-// crestSourceLabel is the operator row for which team crests this
-// deployment shows.
-//
-// A deployment-wide answer rather than a personal or a per-chat one: which
-// pictures the bot uses is a decision about the product, and the same team
-// has to look the same to everybody who sees it.
-func (h *UpdateHandler) crestSourceLabel(ctx context.Context, locale common.LocaleCode) string {
-	state := h.Texts.Get("settings.logos_provider", locale)
-	if h.crestSourceIsHLTV(ctx) {
-		state = h.Texts.Get("settings.logos_hltv", locale)
-	}
-	return h.Texts.Get("settings.logos_label", locale, state)
-}
-
-// crestSourceIsHLTV reads the stored choice; anything unreadable is the
-// default, because a settings row that errors is worse than one that shows
-// what the app is rendering.
-func (h *UpdateHandler) crestSourceIsHLTV(ctx context.Context) bool {
-	store, ok := h.Chats.(common.BotSettings)
-	if !ok {
-		return false
-	}
-	value, err := store.BotSetting(ctx, common.CrestSourceKey)
-	if err != nil {
-		h.Log.Warn("crest source lookup failed", "error", err)
-		return false
-	}
-	return value == common.CrestSourceHLTV
-}
-
-// toggleCrestSource flips it for the whole deployment.
-func (h *UpdateHandler) toggleCrestSource(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	if !h.isRootTeamMatchOperator(userID) {
-		return h.refuse(ctx, target, locale, "hub:system")
-	}
-	store, ok := h.Chats.(common.BotSettings)
-	if !ok {
-		return fmt.Errorf("chat repository does not support deployment settings")
-	}
-	next := common.CrestSourceHLTV
-	if h.crestSourceIsHLTV(ctx) {
-		next = "provider"
-	}
-	if err := store.SetBotSetting(ctx, common.CrestSourceKey, next, userID); err != nil {
-		return err
-	}
-	return h.systemToolsMenu(ctx, target, userID, locale)
 }
 
 // systemToolsMenu is the root/delegated-operator panel: a discoverable
@@ -104,60 +65,98 @@ func (h *UpdateHandler) toggleCrestSource(ctx context.Context, target replyTarge
 // same way every other operator-only screen in this package does.
 func (h *UpdateHandler) systemToolsMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	if !h.isTeamMatchOperator(ctx, userID) {
-		return h.refuse(ctx, target, locale, "hub:root")
+		return h.refuse(ctx, target, locale, "d:home")
 	}
 	rows := [][]InlineButton{
-		{button(h.Texts.Get("hub.team_matches", locale), "team_matches:list:0")},
+		{button(h.Texts.Get("hub.team_matches", locale), "review:list:0")},
 	}
 	if h.isRootTeamMatchOperator(userID) {
 		rows = append(rows,
-			[]InlineButton{button(h.Texts.Get("hub.provider_status", locale), "hub:provider_status")},
-			[]InlineButton{button(h.Texts.Get("hub.host_status", locale), "hub:host_status")},
-			[]InlineButton{button(h.Texts.Get("activity.title", locale), "hub:activity")},
-			[]InlineButton{button(h.Texts.Get("delivery.title", locale), "hub:delivery")},
-			[]InlineButton{button(h.Texts.Get("hub.outbox", locale), "hub:outbox")},
-			[]InlineButton{button(h.Texts.Get("notify.alert.title", locale), "hub:alerts")},
-			[]InlineButton{button(h.crestSourceLabel(ctx, locale), "hub:crest_source")},
-			[]InlineButton{button(h.Texts.Get("admin.access_queue", locale), "hub:access")},
-			[]InlineButton{button(h.miniAppApprovalLabel(ctx, locale), "hub:miniapp_approval")},
-			[]InlineButton{button(h.Texts.Get("hub.team_match_operators", locale), "hub:team_match_operators")},
+			[]InlineButton{button(h.Texts.Get("hub.provider_status", locale), "ops:provider_status")},
+			[]InlineButton{button(h.Texts.Get("hub.host_status", locale), "ops:host_status")},
+			[]InlineButton{button(h.Texts.Get("activity.title", locale), "ops:activity")},
+			[]InlineButton{button(h.Texts.Get("delivery.title", locale), "ops:delivery")},
+			[]InlineButton{button(h.Texts.Get("hub.outbox", locale), "ops:outbox")},
+			[]InlineButton{button(h.Texts.Get("notify.alert.title", locale), "ops:alerts")},
+			[]InlineButton{h.systemSettingButton(ctx, locale, "logos")},
+			[]InlineButton{button(h.Texts.Get("admin.access_queue", locale), "ops:access")},
+			[]InlineButton{h.systemSettingButton(ctx, locale, "approval")},
+			[]InlineButton{button(h.Texts.Get("hub.team_match_operators", locale), "ops:team_match_operators")},
 		)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "hub:admin")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "admin:open")})
 	return h.respond(ctx, target, bold(h.Texts.Get("hub.system_title", locale)), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func (h *UpdateHandler) miniAppApprovalLabel(ctx context.Context, locale common.LocaleCode) string {
-	store, _ := h.Chats.(common.BotSettings)
-	required, err := common.MiniAppApprovalRequired(ctx, store)
-	state := h.Texts.Get("settings.miniapp_approval.off", locale)
-	if err != nil {
-		state = h.Texts.Get("settings.miniapp_approval.unknown", locale)
-	} else if required {
-		state = h.Texts.Get("settings.miniapp_approval.on", locale)
-	}
-	return h.Texts.Get("settings.miniapp_approval.label", locale, state)
+type systemSetting struct {
+	key               common.BotSettingKey
+	enabled, disabled string
+	label, on, off    string
 }
-func (h *UpdateHandler) toggleMiniAppApproval(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
+
+var systemSettings = map[string]systemSetting{
+	"approval": {common.MiniAppApprovalRequiredKey, "true", "false", "settings.miniapp_approval.label", "settings.miniapp_approval.on", "settings.miniapp_approval.off"},
+	"logos":    {common.CrestSourceKey, common.CrestSourceHLTV, "provider", "settings.logos_label", "settings.logos_hltv", "settings.logos_provider"},
+}
+
+func (h *UpdateHandler) systemSettingButton(ctx context.Context, locale common.LocaleCode, name string) InlineButton {
+	spec := systemSettings[name]
+	state := "settings.miniapp_approval.unknown"
+	route := "ops:home"
+	if store, ok := h.Chats.(common.BotSettings); ok {
+		if value, err := store.BotSetting(ctx, spec.key); err == nil {
+			on := value == spec.enabled
+			state = ternary(on, spec.on, spec.off)
+			route = "ops:review:" + name + ternary(on, ":off", ":on")
+		}
+	}
+	return button(h.Texts.Get(spec.label, locale, h.Texts.Get(state, locale)), route)
+}
+
+func validSystemAction(parts []string) bool {
+	return len(parts) == 4 && parts[0] == "ops" && (parts[1] == "review" || parts[1] == "apply") && (parts[3] == "on" || parts[3] == "off")
+}
+
+func (h *UpdateHandler) systemSettingAction(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, data string) error {
 	if !h.isRootTeamMatchOperator(userID) {
-		return h.refuse(ctx, target, locale, "hub:system")
+		return h.refuse(ctx, target, locale, "ops:home")
+	}
+	parts := strings.Split(data, ":")
+	if !validSystemAction(parts) {
+		return newValidationError("invalid system action")
+	}
+	name := parts[2]
+	spec, ok := systemSettings[name]
+	if !ok {
+		return newValidationError("invalid system setting")
 	}
 	store, ok := h.Chats.(common.BotSettings)
 	if !ok {
 		return fmt.Errorf("chat repository does not support deployment settings")
 	}
-	required, err := common.MiniAppApprovalRequired(ctx, store)
+	value, err := store.BotSetting(ctx, spec.key)
 	if err != nil {
 		return err
 	}
-	next := "true"
-	if required {
-		next = "false"
+	on := parts[3] == "on"
+	if (value == spec.enabled) == on {
+		return h.systemToolsMenu(ctx, target, userID, locale)
 	}
-	if err := store.SetBotSetting(ctx, common.MiniAppApprovalRequiredKey, next, userID); err != nil {
+	if parts[1] == "review" {
+		key := ternary(on, "ops.approval.on", "ops.approval.off")
+		if name == "logos" {
+			key = ternary(on, "ops.logos.on", "ops.logos.off")
+		}
+		text := h.Texts.Get(key, locale)
+		return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: [][]InlineButton{
+			{button(h.Texts.Get("bulk.apply", locale), "ops:apply:"+name+":"+parts[3])},
+			{h.backButton(locale, "ops:home")},
+		}})
+	}
+	if err := store.SetBotSetting(ctx, spec.key, ternary(on, spec.enabled, spec.disabled), userID); err != nil {
 		return err
 	}
-	if h.Metrics != nil {
+	if name == "approval" && h.Metrics != nil {
 		h.Metrics.RecordAdminAction("miniapp_approval_toggle", "success")
 	}
 	return h.systemToolsMenu(ctx, target, userID, locale)

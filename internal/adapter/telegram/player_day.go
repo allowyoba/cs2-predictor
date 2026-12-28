@@ -96,11 +96,11 @@ func playerCandidates(groups []common.ChatID, id common.ChatID, cycle bool) []co
 }
 
 func playerCallback(id common.ChatID, page int) string {
-	return "pstats:day:" + strconv.FormatInt(id.Value, 36) + ":" + strconv.Itoa(page)
+	return "me:day:" + strconv.FormatInt(id.Value, 36) + ":" + strconv.Itoa(page)
 }
 
 func (h *UpdateHandler) playerCallback(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, data string) error {
-	token, raw, ok := strings.Cut(strings.TrimPrefix(data, "pstats:day:"), ":")
+	token, raw, ok := strings.Cut(strings.TrimPrefix(data, "me:day:"), ":")
 	id, err := strconv.ParseInt(token, 36, 64)
 	page, parseErr := strconv.Atoi(raw)
 	if !ok || err != nil || parseErr != nil || id >= 0 || page < -1 || page > 1000 {
@@ -121,26 +121,27 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 		if id.Value != 0 && !cycle {
 			common.DenyNavigation(ctx)
 		}
-		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "pstats:menu")}}})
+		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "d:home")}}})
 	}
 	text, rows := h.playerContent(view, locale, true)
-	if row := h.competitionsRow(locale, view.group.ChatID); len(row) > 0 {
+	origin := "d" + strconv.FormatInt(int64(view.page), 36)
+	if row := h.competitionsRow(locale, origin, view.group.ChatID); len(row) > 0 {
 		rows = append(rows, row)
 	}
 	var tools []InlineButton
 	if _, ok := h.Scoring.(scoring.PlayerProgressReader); ok {
-		tools = append(tools, button(h.Texts.Get("records.title", locale), seasonRoute("records", view.group.ChatID, 0)))
+		tools = append(tools, button(h.Texts.Get("records.title", locale), seasonRoute(origin, "records", view.group.ChatID, 0)))
 	}
 	if _, ok := h.Chats.(subscription.FavoriteRepository); ok {
-		tools = append(tools, button(h.Texts.Get("favorites.title", locale), favoriteRoute("home", view.group.ChatID, "0")))
+		tools = append(tools, button(h.Texts.Get("favorites.title", locale), favoriteListRoute("d"+strconv.FormatInt(int64(view.page), 36), view.group.ChatID, 0)))
 	}
 	if len(tools) > 0 {
 		rows = append(rows, tools)
 	}
-	if row := h.miniAppRow(ctx, user, locale); row != nil {
+	if row := h.miniAppRow(ctx, user, locale, view.group.ChatID); row != nil {
 		rows = append(rows, row)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:menu")})
+	rows = append(rows, []InlineButton{h.backButton(locale, dashboardRoute("home", view.group.ChatID))})
 	ctx = h.playerCard(ctx, view, locale, text)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -224,7 +225,7 @@ func (h *UpdateHandler) playerSummary(view *playerView, locale common.LocaleCode
 		}
 	}
 	lines = append(lines, h.dayResults(view, locale, false)...)
-	rows = append(rows, []InlineButton{button(h.Texts.Get("day.matches", locale), playerCallback(id, 0))})
+
 	return strings.Join(lines, "\n"), rows
 }
 

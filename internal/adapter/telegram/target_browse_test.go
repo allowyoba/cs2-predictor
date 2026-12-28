@@ -27,20 +27,27 @@ func TestBrowse_TeamListOpensFromTheMenuAndSubscribes(t *testing.T) {
 	targets := &fakeTargets{}
 	handler.Targets = targets
 
-	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "targets:browse:0")); err != nil {
+	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "fl:browse:0")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	want := "targets:sub:" + compactUUIDString(spirit.Value.String())
+	want := "fl:v:T:" + compactUUIDString(spirit.Value.String())
 	if !slices.Contains(cds, want) {
 		t.Fatalf("the team list has no subscribe button for Spirit: %v", cds)
 	}
 	// Typing stays available, one tap away rather than being the only way.
-	if !slices.Contains(cds, "targets:search") {
+	if !slices.Contains(cds, "fl:search") {
 		t.Fatalf("the list must still offer search: %v", cds)
 	}
 
 	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, want)); err != nil {
+		t.Fatal(err)
+	}
+	confirm := strings.Replace(want, "fl:v:", "fl:+:", 1)
+	if _, ok := allButtonLabels(*calls)[confirm]; !ok {
+		t.Fatal("missing confirmation")
+	}
+	if err := handler.handleCallback(t.Context(), targetCallback(settings.ChatID.Value, confirm)); err != nil {
 		t.Fatal(err)
 	}
 	subs, err := targets.TargetSubscriptions(context.Background(), settings.ChatID)
@@ -65,11 +72,11 @@ func TestBrowse_PlayerListOpensFromTheMenuAndSubscribes(t *testing.T) {
 	targets := &fakeTargets{}
 	handler.Targets = targets
 
-	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "targets:pbrowse:0")); err != nil {
+	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "fl:pbrowse:0")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	want := "targets:psub:" + compactUUIDString(ropz.Value.String())
+	want := "fl:v:P:" + compactUUIDString(ropz.Value.String())
 	if !slices.Contains(cds, want) {
 		t.Fatalf("the player list has no subscribe button for r0pz: %v", cds)
 	}
@@ -78,6 +85,13 @@ func TestBrowse_PlayerListOpensFromTheMenuAndSubscribes(t *testing.T) {
 	}
 
 	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, want)); err != nil {
+		t.Fatal(err)
+	}
+	confirm := strings.Replace(want, "fl:v:", "fl:+:", 1)
+	if _, ok := allButtonLabels(*calls)[confirm]; !ok {
+		t.Fatal("missing confirmation")
+	}
+	if err := handler.handleCallback(t.Context(), targetCallback(settings.ChatID.Value, confirm)); err != nil {
 		t.Fatal(err)
 	}
 	subs, err := targets.TargetSubscriptions(context.Background(), settings.ChatID)
@@ -104,10 +118,10 @@ func TestBrowse_MarksWhatIsAlreadyFollowed(t *testing.T) {
 		TargetID: spirit.Value.String(), TargetName: "Team Spirit", Active: true,
 	}}}
 
-	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "targets:browse:0")); err != nil {
+	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "fl:browse:0")); err != nil {
 		t.Fatal(err)
 	}
-	label := allButtonLabels(*calls)["targets:sub:"+compactUUIDString(spirit.Value.String())]
+	label := allButtonLabels(*calls)["fl:v:T:"+compactUUIDString(spirit.Value.String())]
 	if !strings.HasPrefix(label, "✅") {
 		t.Fatalf("an already-followed team must be ticked, got %q", label)
 	}
@@ -123,11 +137,11 @@ func TestBrowse_EmptyListExplainsItselfAndStillOffersSearch(t *testing.T) {
 	handler.Rosters = &fakeRosters{}
 	handler.Targets = &fakeTargets{}
 
-	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "targets:pbrowse:0")); err != nil {
+	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "fl:pbrowse:0")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "targets:psearch") {
+	if !slices.Contains(cds, "fl:psearch") {
 		t.Fatalf("an empty list must still offer search: %v", cds)
 	}
 	var body string

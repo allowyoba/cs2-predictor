@@ -16,6 +16,8 @@ import (
 )
 
 type oddsModesStore struct {
+	contests  []prediction.Poll
+	selected  common.ChatID
 	policy    prediction.OddsPolicy
 	poll      *prediction.Poll
 	notice    *int64
@@ -201,6 +203,11 @@ func TestMatchResultHonorsRankingSelection(t *testing.T) {
 	}
 }
 
+func (s *oddsModesStore) ActiveOddsContests(_ context.Context, id common.ChatID) ([]prediction.Poll, error) {
+	s.selected = id
+	return s.contests, nil
+}
+
 func (s *oddsModesStore) ActiveOddsContestsAll(context.Context) ([]prediction.Poll, error) {
 	if s.poll == nil {
 		return nil, nil
@@ -224,7 +231,7 @@ func TestMiniAppMemberCanChooseIndependentPredictionWithoutNativeVote(t *testing
 	p := prediction.Poll{ID: common.NewPollID(), ChatID: group, MatchID: m.ID, FirstTeamID: m.FirstTeam.ID, SecondTeamID: m.SecondTeam.ID, OddsMode: prediction.OddsSeparate, Odds: &prediction.OddsSnapshot{FixtureID: "f", Bookmaker: "b", FormatKind: format.Kind, FormatSize: 1, Prices: map[string]int{"1:0": 200, "0:1": 300}}, Status: prediction.PollOpen, ClosesAt: start, Options: []prediction.Option{{Index: 0, Score: competition.MatchScore{First: 1}}, {Index: 1, Score: competition.MatchScore{Second: 1}}}}
 	store := &oddsModesStore{poll: &p}
 	h.Odds = store
-	view, err := h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{Callback: "odds:mine", ActorName: "Verified Member"})
+	view, err := h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{Callback: "lines:0:0", ActorName: "Verified Member"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,6 +240,37 @@ func TestMiniAppMemberCanChooseIndependentPredictionWithoutNativeVote(t *testing
 		t.Fatalf("member contest missing: %s", raw)
 	}
 	scoped := chatScope(group).prefix()
+	other := p
+	other.ChatID = common.ChatID{Value: -200}
+	other.ID = common.NewPollID()
+	store.contests = []prediction.Poll{other}
+	for range 32 {
+		copyPoll := p
+		copyPoll.ID = common.NewPollID()
+		store.contests = append(store.contests, copyPoll)
+	}
+	store.contests = append(store.contests, p)
+	check := func(action string) string {
+		t.Helper()
+		v, e := h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{Callback: action})
+		if e != nil {
+			t.Fatal(e)
+		}
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	first := check(contestRoute(group, 0))
+	if store.selected != group || !strings.Contains(first, dashboardRoute("profile", group)) || strings.Count(first, "odds:play:") != 8 || strings.Contains(first, chatScope(other.ChatID).prefix()) {
+		t.Fatal("mixed contest groups")
+	}
+	last := check(contestRoute(group, 4))
+	open := scoped + "odds:play:" + strings.ReplaceAll(p.ID.Value.String(), "-", "") + ":p4"
+	if !strings.Contains(last, open) || strings.Count(last, "odds:play:") != 1 || !strings.Contains(last, contestRoute(group, 3)) {
+		t.Fatal("missing last page")
+	}
+	if !strings.Contains(check(open), contestRoute(group, 4)) {
+		t.Fatal("contest detail lost page")
+	}
 	view, err = h.Menu(ctx, actor, common.LocaleRU, common.MenuAction{Callback: scoped + "odds:play:" + p.ID.Value.String(), ActorName: "Verified Member"})
 	if err != nil {
 		t.Fatal(err)
@@ -263,5 +301,53 @@ func TestOddsDetailsShowVirtualReturn(t *testing.T) {
 	got := oddsDetails(rows, common.LocaleRU)
 	if got != "1. A&lt;B · 1/1\n<b>+3,20</b> · ROI +320,0%" {
 		t.Fatal(got)
+	}
+}
+
+func TestDashboardOddsPreviewAndApply(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	store := &oddsModesStore{policy: prediction.DefaultOddsPolicy()}
+	h.Odds = store
+	id := common.ChatID{Value: -1000000001234}
+	chats.settings[id.Value] = chat.Settings{ChatID: id, Active: true, Locale: common.LocaleRU, Title: "Test"}
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
+	actor := common.UserID{Value: 42}
+	open := func(data string) common.MenuView {
+		t.Helper()
+		v, err := h.Menu(t.Context(), actor, common.LocaleRU, common.MenuAction{ChatID: &id.Value, Callback: data})
+		if err != nil || len(v.Messages) == 0 {
+			t.Fatalf("missing view %v", err)
+		}
+		return v
+	}
+	selectButton := func(view common.MenuView, prefix string) string {
+		t.Helper()
+		key := findMenuButton(t, view, prefix)
+		if !strings.HasPrefix(key, chatScope(id).prefix()) || len(key) > callbackDataLimit {
+			t.Fatalf("missing scoped action %s", prefix)
+		}
+		return key
+	}
+	root := open("cfg:odds")
+	enable := selectButton(root, "cfg:odds:enable:on")
+	open(enable)
+	root = open(enable)
+	if !store.policy.Enabled {
+		t.Fatal("repeat click disabled odds")
+	}
+	for _, pair := range [][2]string{{"mode", "INSTANT"}, {"ranking", "STANDARD"}} {
+		before := store.policy
+		pick := open(selectButton(root, "cfg:odds:pick:"+pair[0]))
+		review := open(selectButton(pick, "cfg:odds:review:"+pair[0]+":"+pair[1]))
+		if store.policy != before {
+			t.Fatal("preview mutated settings")
+		}
+		apply := selectButton(review, "cfg:odds:policy:"+pair[0]+":"+pair[1])
+		root = open(apply)
+	}
+	if store.policy.Mode != prediction.OddsInstant || store.policy.ShowOdds() || !store.policy.Enabled || len(*calls) != 0 {
+		t.Fatal("selectors must change independently without sending messages")
 	}
 }

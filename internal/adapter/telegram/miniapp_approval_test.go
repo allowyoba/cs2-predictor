@@ -30,9 +30,13 @@ func (s *approvalChats) SetBotSetting(_ context.Context, _ common.BotSettingKey,
 func (s *approvalChats) MiniAppAccess(_ context.Context, id common.UserID) (*chat.MiniAppAccess, error) {
 	return &chat.MiniAppAccess{UserID: id, Status: s.status}, nil
 }
-func (s *approvalChats) RequestMiniAppAccess(context.Context, common.UserID, time.Time) error {
+func (s *approvalChats) RequestMiniAppAccess(context.Context, common.UserID, time.Time) (bool, error) {
+	if s.status != "" {
+		return false, nil
+	}
+	s.status = chat.MiniAppPending
 	s.requests++
-	return nil
+	return true, nil
 }
 func (s *approvalChats) DecideMiniAppAccess(context.Context, common.UserID, chat.MiniAppStatus, common.UserID, time.Time) error {
 	return nil
@@ -44,7 +48,7 @@ func (s *approvalChats) PendingMiniAppRequests(context.Context, *chat.MiniAppReq
 	return nil, nil
 }
 
-func TestMiniAppApprovalToggleRootOnly(t *testing.T) {
+func TestMiniAppApprovalReviewAndApplyRootOnly(t *testing.T) {
 	server, _ := newRecordingServer(t)
 	defer server.Close()
 	h, chats := newTestHandler(t, server)
@@ -53,31 +57,43 @@ func TestMiniAppApprovalToggleRootOnly(t *testing.T) {
 	h.TeamMatchOperatorChatIDs = []int64{1}
 	ctx := context.Background()
 	user := common.UserID{Value: 42}
-	status, _ := h.miniAppStatusFor(ctx, user)
+	status := h.miniAppStatusFor(ctx, user)
 	if status != chat.MiniAppGranted {
 		t.Fatal("default approval must be off")
 	}
 	target := replyTarget{chatID: common.ChatID{Value: 1}}
-	if err := h.toggleMiniAppApproval(ctx, target, user, common.LocaleRU); err != nil {
+	if err := h.systemSettingAction(ctx, target, user, common.LocaleRU, "ops:apply:approval:on"); err != nil {
 		t.Fatal(err)
 	}
 	if store.writes != 0 {
 		t.Fatal("non-root changed global access policy")
 	}
-	if err := h.toggleMiniAppApproval(ctx, target, common.UserID{Value: 1}, common.LocaleRU); err != nil {
+	root := common.UserID{Value: 1}
+	if err := h.systemSettingAction(ctx, target, root, common.LocaleRU, "ops:review:approval:on"); err != nil {
 		t.Fatal(err)
+	}
+	if store.writes != 0 {
+		t.Fatal("preview changed access")
+	}
+	for range 2 {
+		if err := h.systemSettingAction(ctx, target, root, common.LocaleRU, "ops:apply:approval:on"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.writes != 1 {
+		t.Fatal("duplicate policy write")
 	}
 	if store.policy != "true" {
 		t.Fatal("approval not enabled")
 	}
-	status, _ = h.miniAppStatusFor(ctx, user)
+	status = h.miniAppStatusFor(ctx, user)
 	if status != chat.MiniAppDenied {
 		t.Fatal("stored decisions must apply when enabled")
 	}
-	if err := h.toggleMiniAppApproval(ctx, target, common.UserID{Value: 1}, common.LocaleRU); err != nil {
+	if err := h.systemSettingAction(ctx, target, root, common.LocaleRU, "ops:apply:approval:off"); err != nil {
 		t.Fatal(err)
 	}
-	status, _ = h.miniAppStatusFor(ctx, user)
+	status = h.miniAppStatusFor(ctx, user)
 	if status != chat.MiniAppGranted || store.policy != "false" {
 		t.Fatal("approval not disabled")
 	}
@@ -136,8 +152,8 @@ func TestMiniAppAccessQueueReturnsToOriginalPageAfterReview(t *testing.T) {
 	}
 	const cursor = "g8:9"
 	page := adminAccessPagePrefix + cursor
-	review := "hub:access:view:42:" + cursor
-	grant := "hub:access:grant:42:" + cursor
+	review := "ops:access:view:42:" + cursor
+	grant := "ops:access:grant:42:" + cursor
 	if got := open(page); !slices.Contains(got, review) {
 		t.Fatalf("page actions = %v, missing %s", got, review)
 	}
@@ -147,5 +163,82 @@ func TestMiniAppAccessQueueReturnsToOriginalPageAfterReview(t *testing.T) {
 	open(grant)
 	if store.decided.Value != 42 || store.after == nil || store.after.UserID.Value != 9 || store.after.RequestedAt.UnixMicro() != 584 {
 		t.Fatalf("decided user = %v, resumed cursor = %+v", store.decided, store.after)
+	}
+}
+
+func TestSystemSettingsReviewAndRecheckRights(t *testing.T) {
+	for _, locale := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		for _, name := range []string{"approval", "logos"} {
+			server, calls := newRecordingServer(t)
+			t.Cleanup(server.Close)
+			h, chats := newTestHandler(t, server)
+			store := &approvalChats{fakeChats: chats}
+			h.Chats = store
+			root := common.UserID{Value: 1}
+			h.TeamMatchOperatorChatIDs = []int64{1}
+			target := sendTarget(common.ChatID{Value: 1}, nil)
+			for _, state := range []string{"on", "off"} {
+				*calls = nil
+				review := "ops:review:" + name + ":" + state
+				apply := "ops:apply:" + name + ":" + state
+				before := store.writes
+				if err := h.systemSettingAction(t.Context(), target, root, locale, review); err != nil {
+					t.Fatal(err)
+				}
+				cds, _ := findKeyboardButtons(*calls)
+				if !slices.Contains(cds, apply) || !slices.Contains(cds, "ops:home") || store.writes != before || lastText(*calls) != h.Texts.Get("ops."+name+"."+state, locale) {
+					t.Fatal("invalid review")
+				}
+				h.TeamMatchOperatorChatIDs = nil
+				if err := h.systemSettingAction(t.Context(), target, root, locale, apply); err != nil || store.writes != before {
+					t.Fatal("lost rights")
+				}
+				h.TeamMatchOperatorChatIDs = []int64{1}
+				for range 2 {
+					if err := h.systemSettingAction(t.Context(), target, root, locale, apply); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if store.writes != before+1 {
+					t.Fatal("duplicate setting write")
+				}
+			}
+		}
+	}
+}
+
+func TestMiniAppRequestKeepsGroupAndAnswersOnce(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	store := &approvalChats{fakeChats: chats, policy: "true"}
+	h.Chats = store
+	h.MiniAppURL = "https://example.org"
+	h.TeamMatchOperatorChatIDs = []int64{1}
+	out := &countingOutbox{}
+	h.Outbox = out
+	id := common.ChatID{Value: -1000000000883}
+	chats.settings[id.Value] = chat.Settings{ChatID: id, Active: true, Title: "Scoped"}
+	h.Authorization = chat.NewAuthorizationService(chats, membershipByGroup{id: chat.RoleMember})
+	h.Scoring = &playerDayFake{}
+	action := callbackScope{origin: id.Value}.prefix() + "me:app"
+	for range 2 {
+		*calls = nil
+		if err := h.handleCallback(t.Context(), notifyCallback(action)); err != nil {
+			t.Fatal(err)
+		}
+		answers := 0
+		for _, c := range *calls {
+			if c["__method"] == "answerCallbackQuery" {
+				answers++
+			}
+		}
+		buttons, _ := findKeyboardButtons(*calls)
+		if answers != 1 || !slices.Contains(buttons, dashboardRoute("matches", id)) || slices.Contains(buttons, "me:app") {
+			t.Fatalf("answers=%d or invalid pending dashboard", answers)
+		}
+	}
+	if store.requests != 1 || out.count != 1 {
+		t.Fatal("duplicate request or operator notification")
 	}
 }

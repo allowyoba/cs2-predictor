@@ -77,7 +77,7 @@ func TestSurveyHistoryOnlyForCurrentAdminInPrivate(t *testing.T) {
 		t.Fatal("live or off-page counts leaked")
 	}
 	keys, links := findKeyboardButtons(*calls)
-	for _, item := range []string{"setup:history:17:1", "setup:pick:17"} {
+	for _, item := range []string{"ask:history:17:1", "ask:pick:17"} {
 		if !strings.Contains(strings.Join(keys, " "), item) {
 			t.Fatal("missing navigation", item)
 		}

@@ -580,18 +580,17 @@ func webAppButton(text, url string) InlineButton {
 	return InlineButton{Text: text, WebApp: &WebAppInfo{URL: url}}
 }
 
+func disabledButton(text string) InlineButton { return InlineButton{Text: text, Disabled: &struct{}{}} }
+
 func button(text, callbackData string) InlineButton {
 	cd := callbackData
 	b := InlineButton{Text: text, CallbackData: &cd}
 	switch {
-	case callbackData == "noop":
-		b.CallbackData = nil
-		b.Disabled = &struct{}{}
-	case strings.HasPrefix(callbackData, "unsubok:"), strings.HasPrefix(callbackData, "moderators:remove:"):
+	case strings.HasPrefix(callbackData, "unsubok:"), strings.HasPrefix(callbackData, "access:remove:"):
 		b.Style = "danger"
-	case strings.HasPrefix(callbackData, "subscribe:"), strings.HasPrefix(callbackData, "setup:send:"), strings.HasPrefix(callbackData, "settings:survey:send:"), strings.HasPrefix(callbackData, "moderators:permapply:"):
+	case strings.HasPrefix(callbackData, "subscribe:"), strings.HasPrefix(callbackData, "ask:send:"), strings.HasPrefix(callbackData, "cfg:survey:send:"), strings.HasPrefix(callbackData, "access:apply:"), strings.HasPrefix(callbackData, "access:i:"):
 		b.Style = "success"
-	case callbackData == "menu:upcoming", strings.HasPrefix(callbackData, "setup:review:"):
+	case callbackData == "g:matches", strings.HasPrefix(callbackData, "ask:review:"):
 		b.Style = "primary"
 	}
 	return b

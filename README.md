@@ -14,6 +14,19 @@ run unattended for months.
 
 ## At a glance
 
+- **Private dashboard.** Use Matches for the schedule and Predictions to find open polls and saved picks.
+  Profile includes personal statistics and competitions. Settings contains help and administration.
+  When the profile shows a group name, Results, History and Insights open for that group.
+  A group without records shows an empty view. To combine records, open **Profile → Results → All chats**
+  and select a period. Back returns to the month list or the shortcut that opened the report.
+- **Group dashboard.** Open `/menu` to see up to two matches. Rankings opens the top five.
+  Detailed rankings show five entries per page. Switching between points and odds keeps the selected period and game. In a private chat, your position appears separately if it falls outside the current page.
+  From a group tournament ranking, **My matches** and the participant picker open in private chat. The bot checks membership again. Match history shows five completed matches per page, up to 200 per participant and tournament.
+  Tournaments shows group subscriptions. From a tournament leaderboard, Back returns to the tournament card and then to the original list page.
+  Confirming a moderator invitation twice returns the same link with its original expiry. A used, revoked or expired invitation requires a fresh confirmation.
+  In private group management, the CS2 Major card previews changes to final stage standings. Disabling them resets their layout. Layout changes affect future posts and leave points intact.
+  Results shows the latest five settled matches from that group. Profile opens a private conversation.
+
 - **Message-editing UI.** Tapping through a menu rewrites the same message instead of spamming new ones; a Back
   button is always there. Small confirmations (toggling a setting, subscribing) answer with a popup toast, not a
   new chat line.
@@ -25,8 +38,9 @@ run unattended for months.
 - **Group standings in private messages.** Open a leaderboard in DM from the group statistics screen.
   The bot checks your membership before showing it.
 
-- **Paginated leaderboards** (10 rows/page) with quick filters for month / year / all-time / by tournament, your
-  own row always visible even off-page, plus a ↑/↓ trend versus the previous period.
+- **Telegram leaderboards** show five entries per page. Filter by month, year, all time or tournament.
+  In private, your position appears separately when you are outside the visible page.
+  Arrows show changes since the previous period.
 - **The Mini App** opens from the persistent **Mini App** button in a private chat. Matches shows unanswered polls, saved picks and
   the schedule. Results includes your history, comparisons and competitions. Insights covers
   form, games and teams. Menu leads to tools and help. Open Profile from the header.
@@ -77,9 +91,12 @@ infrastructure)</summary>
   Returning to a screen refreshes the data without replaying previous actions.
 
 - **Your own display name** for leaderboards, independent of your real Telegram name — `Settings → ✏️ My name in results`, one-tap reset back to your Telegram name.
+- Private search prompts for tournaments, teams and players name the selected group. Replies use the group from the original message and check permissions again. Reopen search if Telegram no longer includes the original keyboard.
+
 - **My tournaments** lists active subscriptions first, ten per page. Returning from a tournament
   restores the page. Managers with tournament permission can review finished events in private
-  and confirm cleanup across all pages. The bot rechecks match and settlement status before removal.
+  and confirm cleanup across all pages. If the selection changes or a subscription is renewed,
+  the bot asks you to review the updated list. It rechecks match and settlement status before removal.
   Prediction history and points stay intact. Search includes tier badges (🌟 S, ⭐ A, 🔹 other). `/events top` restricts
   to S/A, `/events all` searches everything. New S/A tournaments are offered to unsubscribed chats that enabled new-tournament notifications.
 - **Message cards and optional animations** — transparent team emblems, native result media, annual finalist cards and the gold Player of the Year statuette; settings in the bot and Mini App. Static images are on by default for upcoming matches, results, the first points page, visible tournament standings, monthly and yearly digests, annual ballot outcomes and milestone notices. Managers can enable three-second animations or private interactive widgets. See [message cards](docs/message-cards.md).
@@ -111,12 +128,12 @@ infrastructure)</summary>
 
 ## Follows, chat housekeeping and support
 
-- Follow a team or player from the managed chat's team/player menu. Search uses the stored catalogue;
+- In private chat, open **Games and tournaments** in group management and select a team or player. Confirm the follow on its card. Mode changes apply to new matches. Unfollowing stops tracking immediately and keeps past predictions. Search uses the stored catalogue;
   it cannot discover a player or team the providers have never supplied. Player matches follow their current team.
 - Each follow has two modes: **matches only**, or **matches + tournament offers**. Both send ordinary prediction
   polls without needing a tournament subscription. Offers also require the chat's team/player notification switch.
   Overlapping tournament/team/player subscriptions reuse one poll per match and chat.
-- Open a followed target to see its **calendar-year** standings. The match association preserves the player's
+- Open the standings from a follow card to see the **calendar-year** standings. The match association preserves the player's
   team at that match; a later transfer does not rewrite history. “Follow expert” requires at least 10 settled
   predictions for the year and is separate from the six general annual awards.
 - Chat settings choose **5 / 10 / 15 / all** participants for post-match standings; the default is 5.
@@ -187,7 +204,7 @@ The bot renders cards locally and uploads them with the poll. The Mini App can p
 
 Telegram menus use ephemeral commands for `/menu` and `/help` in groups. The personal result button
 opens a private overlay; ephemeral screens and charts stay visible only to their recipient.
-Public result posts remain durable. Navigation from older public menus stays compatible.
+Public result posts remain durable. Reopen retired menus with `/menu`. Existing prediction polls keep their votes.
 Leaderboards, match/tournament results and digests use native rich tables and expandable details.
 Dates use Telegram's native time entities with readable fallback text; prompts include a Back button.
 
@@ -203,8 +220,13 @@ Choose a game or chat where applicable. Period selection belongs to Results. Bac
 an open sheet first. In embedded menus it follows the return action supplied by the server.
 A previous write or confirmation is never replayed to reconstruct the screen.
 
-Group settings are split into Games and tournaments, Polls and points, Delivery and time,
-Results and rankings, Language and appearance, and Access and activity. Unrelated saves
+
+Group welcome links open game selection, tournament setup, help or the setup poll draft in private. Opening a draft never publishes a poll.
+
+In Telegram, use **Settings → Administration** or `/admin` in private. A single managed group
+opens directly for non-operators. The seven sections are Games and tournaments, Predictions,
+Appearance, Notifications, Surveys, Access and Advanced. Visibility depends on permissions.
+In the Mini App, unrelated saves
 preserve per-group drafts and expanded sections. Losing access removes that group's form
 and its drafts. Approval, if enabled, can be requested directly from the app.
 
@@ -332,6 +354,8 @@ invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-acti
 
 ## Finding an open prediction
 
+For independent predictions, open **Profile → Odds contests**. The selected group limits the list in Telegram and the Mini App. Each page shows up to eight matches with their start times. Back from a match restores the list page.
+
 - In a **group**, open `/menu → Matches` and choose a game if prompted. The menu and
   Mini App calendar include tournament, team and player follows for the selected group.
   A player follows their current roster. A match appears once even when several follows
@@ -359,11 +383,19 @@ invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-acti
   group still follows the tournament or a match participant. A postponement without a date
   keeps an unsent reminder eligible for scheduling when the new time is known.
 
+## System settings
+
+In the operator panel, review the number of messages eligible for retry before confirming. The confirmation only applies to that batch. If its contents change, reopen the queue. Unconfirmed surveys and summaries stay on hold for manual review.
+
+Under **Administration → System tools**, root operators can review and confirm changes to Mini App
+approval and the team logo source. These settings affect everyone. Disabling approval preserves
+previous decisions but stops enforcing denials at the next access check.
+
 ## Setting up a group by vote
 
-1. In a DM, open `/start → Administration → Choose a group → Chat settings → Setup polls`.
-   In the Mini App, open **Profile → Administration → Chat settings**, choose your group,
-   then select **Setup polls**. A current Telegram group administrator is required.
+1. In a DM, open `/admin`. If prompted, select a group, then open **Surveys → Setup polls**.
+   In the Mini App, open **Profile → Administration → Chat settings**, select the group if prompted,
+   then open **Polls → Setup polls**. A current Telegram group administrator is required.
 2. Select any of the 13 questions across the three sections. Choices are kept across
    sections. Tap **Review selection** and check the
    group, default topic and options. Refresh the preview if the topic or questions change.
@@ -436,7 +468,7 @@ appears above the old image with a warning that the image is out of date.
 
 ### Holiday greetings
 
-In **Settings → Messages → Notifications → Holiday greetings**, managers can independently
+In **Notifications → Alerts and quiet hours → Holiday greetings**, managers can independently
 enable New Year (1 January), Christmas (7 January), and Victory Day (9 May).
 The same switches are available in the Mini App's chat notification settings.
 All three are off by default; notification presets leave these opt-ins unchanged.
@@ -448,7 +480,7 @@ can deliver the greeting.
 
 ### Series scoring
 
-Select `Chat settings → Polls and points → Scoring → Series scoring` in the group panel.
+Select `Predictions → Scoring → Series scoring` in the group panel.
 Open the group leaderboard’s rules in Telegram to check the scale for new polls.
 In the Mini App, expand the points under a match before or after voting. In your
 history, open **How points were awarded**. Published polls retain their scoring
@@ -496,25 +528,25 @@ belongs to one poll, chat and topic and contains no player names, votes or messa
 | Where | Command / action | What happens |
 |---|---|---|
 | Group | `/menu` | Opens the main menu |
-| Group | `/events Cologne` (`top`/`all` variants) | Search + subscribe; `Tournaments → Add → Search by name` does the same via ForceReply. Already-subscribed events are filtered out. |
+| Group | `/events Cologne` (`top`/`all` variants) | Search and subscribe. In a DM, open `/admin`, select the group and open **Games and tournaments → Tournaments → Add tournament**. Choose a game if prompted, then **Search by name**. The search excludes existing subscriptions. |
 | Group | `/stats` | Latest month/year with data, all-time, per-tournament, a period picker for older data |
 | Group | `/timezone Europe/Moscow` | Sets the chat's timezone (managers only) — or `Chat settings → Delivery and time → Timezone` for 8 common zones one tap away |
 | Group | `/schedule` · `/schedule off` | Managers start or stop one shared list of up to six open polls in this topic. Members can refresh it. The bot edits only the original post and respects card preferences. Personal statistics and administration open in private after a fresh access check. |
 | Group | `/topic here` | Binds the current Topic as the chat's default (managers only) |
-| Group panel in DM | `Chat settings → Access and activity → Moderators` | Telegram admins choose permissions and confirm removal in the panel. Reply commands `/moderator add` and `/moderator remove` grant full bot permissions or remove them immediately |
+| Group panel in DM | `Chat settings → Access → Moderators` | Telegram admins choose permissions and confirm removal in the panel. Reply with `/moderator add` to grant a new moderator full bot permissions. Repeating the command keeps any existing permissions. Use `/moderator remove` to revoke access immediately |
 | DM | `/start`, `/menu` | Opens your personal dashboard or the administration hub, depending on your role |
-| DM | `/league` | This group’s monthly league, qualification, division changes and archive. |
+| DM | `/league` | This group’s monthly league, qualification, division changes and archive. Top five plus your position if ranked below fifth. Back returns to your profile or the original predictions page. |
 | DM | `/teams` · `/teams <name>` | Personal favorites, a team’s group leaderboard and reminder filters. |
 | DM | `/records` | All-time records in one group. Request a separate card without names or a group title to forward yourself. |
 | DM | `/weekly` | Weekly goals, badges and previous weeks, starting each Monday in the group time zone. |
-| DM | `/duels` | **My matches → Duels**. Pick a group-local day, tournament or a subset of the next 12 open polls. Copy a private link and share it with one group member. The first other member who confirms before the first deadline (at most 24 hours) takes the seat. The sender can revoke an unused link. |
-| DM | `/today` | **My matches** opens the next unanswered polls first, then your pending predictions and the latest results. Switch groups or open the Mini App. After a poll closes, see who had a strict majority of outcome picks, including draws, and how many chose your score. The Mini App includes this comparison in active picks and single-group history. Rank movement compares all-time places with the start of your local day. |
+| DM | `/duels` | **Profile → Duels**. Pick a group-local day, tournament or a subset of the next 12 open polls. Copy a private link and share it with one group member. The first other member who confirms before the first deadline (at most 24 hours) takes the seat. The sender can revoke an unused link. Back from a duel returns to the same history page. |
+| DM | `/today` | **Predictions** opens the next unanswered polls first, then your pending predictions and the latest results. Switch groups or open the Mini App. After a poll closes, see who had a strict majority of outcome picks, including draws, and how many chose your score. The Mini App includes this comparison in active picks and single-group history. Rank movement compares all-time places with the start of your local day. |
 | DM | `/stats` | Opens your results across every group you've voted in — all-time/yearly/monthly/per-chat. Votes in different chats count separately; a tournament tracked by two of your chats counts once toward your combined numbers. |
 | DM | `Insights` | Streaks, form, accuracy and trends. The Mini App also has an Insights tab |
 | DM | Notifications toggle | Personal reminders and result recaps, off by default |
 | Any | Unsubscribe | Needs the second confirmation described above, except the bulk "clean up finished tournaments" flow |
 
-**My teams** is available from My matches in a DM, and through the schedule, profile and settings in the Mini App. Saving a team adds it to your personal schedule, including the calendar export. A match involving two favorites appears once. Group follows are managed separately by the group’s managers. Results use scored, closed polls, including draws. Your own place is shown even outside the top five.
+**My teams** is available from Profile, Predictions and Notifications in a DM, and through the schedule, profile and settings in the Mini App. Returning from a team card in Telegram keeps your list page. Saving a team adds it to your personal schedule, including the calendar export. A match involving two favorites appears once. Group follows are managed separately by the group’s managers. Results use scored, closed polls, including draws. Your own place is shown even outside the top five.
 
 Reminders remain opt-in for previously active players. Choose all matches, favorites only or off. With no favorites the favorites-only filter sends nothing. Both queueing and delivery check the current favorite list. A global reminder switch preserves the chosen filter.
 
@@ -717,7 +749,7 @@ tour; that one's the reference manual.
 
 ### Mini App API
 
-**My matches** starts with the nearest unanswered poll in a group where you have
+**Predictions** starts with the nearest unanswered poll in a group where you have
 participated and still belong. Expand the list to see more. Links lead directly to
 Telegram, including the original topic. The time shown uses the device time zone.
 The section disappears when there are no eligible polls.

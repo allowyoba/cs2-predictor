@@ -48,8 +48,9 @@ const (
 	scopeUserPrefix = "u"
 )
 
-// callbackScope is the decoded prefix: at most one of the two is set.
+// A profile origin remembers navigation only. It never authorizes chat actions.
 type callbackScope struct {
+	origin int64
 	chatID *common.ChatID
 	userID *common.UserID
 }
@@ -57,12 +58,14 @@ type callbackScope struct {
 func chatScope(chatID common.ChatID) callbackScope { return callbackScope{chatID: &chatID} }
 func userScope(userID common.UserID) callbackScope { return callbackScope{userID: &userID} }
 
-func (s callbackScope) empty() bool { return s.chatID == nil && s.userID == nil }
+func (s callbackScope) empty() bool { return s.chatID == nil && s.userID == nil && s.origin == 0 }
 
 // prefix renders the scope's wire form, including the separator ("" when
 // the scope is empty).
 func (s callbackScope) prefix() string {
 	switch {
+	case s.origin < 0:
+		return "p" + strconv.FormatInt(s.origin, 36) + scopeSeparator
 	case s.chatID != nil:
 		return scopeChatPrefix + strconv.FormatInt(s.chatID.Value, 36) + scopeSeparator
 	case s.userID != nil:
@@ -87,6 +90,11 @@ func splitCallbackScope(data string) (callbackScope, string) {
 		return callbackScope{}, data
 	}
 	switch kind {
+	case "p":
+		if id < 0 {
+			return callbackScope{origin: id}, payload
+		}
+		return callbackScope{}, data
 	case scopeChatPrefix:
 		return chatScope(common.ChatID{Value: id}), payload
 	case scopeUserPrefix:
@@ -110,6 +118,18 @@ func (s callbackScope) applyToKeyboard(kb *InlineKeyboard) (dropped int) {
 			}
 			if _, _, alreadyScoped := strings.Cut(*btn.CallbackData, scopeSeparator); alreadyScoped {
 				continue
+			}
+			if s.origin != 0 {
+				data := *btn.CallbackData
+				switch data {
+				case "d:home", "d:settings", "d:profile":
+					route := dashboardRoute(strings.TrimPrefix(data, "d:"), common.ChatID{Value: s.origin})
+					btn.CallbackData = &route
+					continue
+				}
+				if !strings.HasPrefix(data, "me:") && !strings.HasPrefix(data, "prefs:") {
+					continue
+				}
 			}
 			scoped := prefix + *btn.CallbackData
 			if len(scoped) > callbackDataLimit {
@@ -151,40 +171,39 @@ func compactUUID(id uuid.UUID) string {
 }
 
 func cbSubscribe(eventID common.EventID) string   { return "subscribe:" + compactUUID(eventID.Value) }
-func cbEventView(eventID common.EventID) string   { return "events:view:" + compactUUID(eventID.Value) }
+func cbEventView(eventID common.EventID) string   { return "tour:m:" + compactUUID(eventID.Value) }
 func cbUnsubscribe(eventID common.EventID) string { return "unsubscribe:" + compactUUID(eventID.Value) }
 func cbEventTopic(eventID common.EventID) string  { return "event-topic:" + compactUUID(eventID.Value) }
-func cbStatsEvent(eventID common.EventID) string  { return "stats:event:" + compactUUID(eventID.Value) }
-func cbStatsMine(eventID common.EventID) string   { return "stats:mine:" + compactUUID(eventID.Value) }
+func cbStatsEvent(eventID common.EventID) string  { return eventBoardRoute(eventID, 0, "rank:events:0") }
 
 func cbModeratorRemove(userID common.UserID) string {
-	return "moderators:remove:ask:" + strconv.FormatInt(userID.Value, 36)
+	return "access:remove:ask:" + strconv.FormatInt(userID.Value, 36)
 }
 
-func cbModeratorRemoveDo(userID common.UserID) string {
-	return "moderators:remove:do:" + strconv.FormatInt(userID.Value, 36)
+func cbModeratorRemoveDo(userID common.UserID, expected int) string {
+	return "access:remove:do:" + strconv.FormatInt(userID.Value, 36) + ":" + strconv.FormatInt(int64(expected), 16)
 }
 
 func cbManageOpen(chatID common.ChatID) string {
-	return "manage:open:" + strconv.FormatInt(chatID.Value, 36)
+	return "admin:group:" + strconv.FormatInt(chatID.Value, 36)
 }
 
 // --- team-match operator appointment (see team_match.go) ---
 
 func cbTeamMatchAdminPickChat(chatID common.ChatID) string {
-	return "tmatch_admin:chat:" + strconv.FormatInt(chatID.Value, 36)
+	return "ops:reviewers:chat:" + strconv.FormatInt(chatID.Value, 36)
 }
 
 func cbTeamMatchAdminAppoint(chatID common.ChatID, userID common.UserID) string {
-	return "tmatch_admin:appoint:" + strconv.FormatInt(chatID.Value, 36) + ":" + strconv.FormatInt(userID.Value, 36)
+	return "ops:reviewers:appoint:" + strconv.FormatInt(chatID.Value, 36) + ":" + strconv.FormatInt(userID.Value, 36)
 }
 
 func cbTeamMatchAdminRemove(userID common.UserID) string {
-	return "tmatch_admin:remove:" + strconv.FormatInt(userID.Value, 36)
+	return "ops:reviewers:remove:" + strconv.FormatInt(userID.Value, 36)
 }
 
 func cbModeratorCard(userID common.UserID) string {
-	return "moderators:card:" + strconv.FormatInt(userID.Value, 36)
+	return "access:card:" + strconv.FormatInt(userID.Value, 36)
 }
 
 // --- permission wizard payloads ---
@@ -233,23 +252,23 @@ func permWizardSubject(purpose permWizardPurpose, subject common.UserID) string 
 }
 
 func cbPermStart(purpose permWizardPurpose, subject string) string {
-	return "moderators:permstart:" + string(purpose) + ":" + subject
+	return "access:start:" + string(purpose) + ":" + subject
 }
 
 func cbPermPreset(purpose permWizardPurpose, subject, preset string) string {
-	return "moderators:permpreset:" + string(purpose) + ":" + subject + ":" + preset
+	return "access:preset:" + string(purpose) + ":" + subject + ":" + preset
 }
 
 func cbPermToggle(purpose permWizardPurpose, subject string, mask int) string {
-	return "moderators:permtoggle:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
+	return "access:select:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
 }
 
 func cbPermConfirm(purpose permWizardPurpose, subject string, mask int) string {
-	return "moderators:permconfirm:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
+	return "access:review:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
 }
 
 func cbPermApply(purpose permWizardPurpose, subject string, mask int) string {
-	return "moderators:permapply:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
+	return "access:apply:" + string(purpose) + ":" + subject + ":" + strconv.FormatInt(int64(mask), 16)
 }
 
 // parsePermWizardData splits a "<purpose>:<subject>:<rest...>" payload (the
@@ -264,7 +283,21 @@ func parsePermWizardData(data string) (purpose permWizardPurpose, subject string
 	if p != permPurposeEditModerator && p != permPurposeAssignNew && p != permPurposeInvitation {
 		return "", "", nil, false
 	}
-	return p, parts[1], parts[2:], true
+	subject = parts[1]
+	if p == permPurposeInvitation {
+		return p, subject, parts[2:], subject == ""
+	}
+	raw, page, hasPage := strings.Cut(subject, ".")
+	id, err := strconv.ParseInt(raw, 36, 64)
+	if err != nil || id <= 0 {
+		return "", "", nil, false
+	}
+	if hasPage {
+		if _, err := strconv.ParseUint(page, 36, 20); p != permPurposeAssignNew || err != nil {
+			return "", "", nil, false
+		}
+	}
+	return p, subject, parts[2:], true
 }
 
 func parsePermMask(raw string) (int, bool) {
@@ -276,15 +309,15 @@ func parsePermMask(raw string) (int, bool) {
 }
 
 func cbModeratorPick(page int) string {
-	return "moderators:pick:" + strconv.Itoa(page)
+	return "access:pick:" + strconv.Itoa(page)
 }
 
 func cbInvitationRevokeAsk(token string) string {
-	return "moderators:invite:revoke:ask:" + token
+	return "access:revoke:ask:" + token
 }
 
 func cbInvitationRevokeDo(token string) string {
-	return "moderators:invite:revoke:do:" + token
+	return "access:revoke:do:" + token
 }
 
 func cbInvitationAccept(token string) string {

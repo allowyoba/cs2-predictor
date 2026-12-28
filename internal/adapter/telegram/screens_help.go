@@ -17,20 +17,17 @@ func (h *UpdateHandler) helpView(ctx context.Context, target replyTarget, locale
 		key = "help.private"
 	}
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("menu.rules", locale), rulesTarget(backData))},
+		{button(h.Texts.Get("menu.rules", locale), rulesTarget(backData, private))},
 		{h.backButton(locale, backData)},
 	}}
 	return h.respond(ctx, target, h.Texts.Get(key, locale), kb)
 }
 
-// rulesTarget encodes where the rules screen should return to, so opening
-// the rules from help doesn't drop somebody back at a menu they did not
-// come from.
-func rulesTarget(backData string) string {
-	if backData == "" {
-		return "menu:rules"
+func rulesTarget(back string, private bool) string {
+	if !private {
+		return "g:guide"
 	}
-	return "menu:rules:" + backData
+	return ternary(back == "d:settings", "me:rules:settings", "me:rules:home")
 }
 
 func (h *UpdateHandler) rulesView(ctx context.Context, target replyTarget, settings chat.Settings, back string) error {

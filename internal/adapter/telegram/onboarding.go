@@ -39,22 +39,67 @@ func (h *UpdateHandler) welcomeNewChat(ctx context.Context, update *ChatMemberUp
 	if err != nil {
 		return err
 	}
-	return h.sendOnboardingStep(ctx, saved, "onboarding.welcome", "settings:games", "settings.games")
+	return h.sendOnboardingStep(ctx, saved, "onboarding.welcome", "games_", "settings.games")
 }
 
-// sendOnboardingStep posts one step: what just happened or what this is,
-// and the one button that continues. Best effort — a greeting that fails
-// to send must not fail the membership update that triggered it, or the
-// chat would be left unrecorded and the bot would never work there.
-func (h *UpdateHandler) sendOnboardingStep(ctx context.Context, settings chat.Settings, textKey, callback, buttonKey string) error {
-	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get(buttonKey, settings.Locale), callback)},
-		{button(h.Texts.Get("menu.help", settings.Locale), "menu:help")},
-	}}
-	if err := h.respond(ctx, sendTarget(settings.ChatID, settings.DefaultTopicID), h.Texts.Get(textKey, settings.Locale), kb); err != nil {
-		loggerFrom(ctx, h.Log).Warn("onboarding message failed", "chatId", settings.ChatID.Value, "step", textKey, "error", err)
+func (h *UpdateHandler) sendOnboardingStep(ctx context.Context, s chat.Settings, textKey, prefix, buttonKey string) error {
+	text := h.Texts.Get(textKey, s.Locale)
+	var kb *InlineKeyboard
+	if link, ok := h.groupStartLink(s.ChatID, prefix); ok {
+		rows := [][]InlineButton{{urlButton(h.Texts.Get(buttonKey, s.Locale)+" ↗", link)}}
+		if prefix == "games_" {
+			setup, _ := h.groupStartLink(s.ChatID, "setup_")
+			rows = append(rows, []InlineButton{urlButton(h.Texts.Get("setup.title", s.Locale)+" ↗", setup)})
+		}
+		guide, _ := h.groupStartLink(s.ChatID, "guide_")
+		rows = append(rows, []InlineButton{urlButton(h.Texts.Get("menu.help", s.Locale)+" ↗", guide)})
+		kb = &InlineKeyboard{InlineKeyboard: rows}
+	} else {
+		text += "\n\n" + h.Texts.Get("onboarding.private", s.Locale)
+	}
+	if err := h.respond(ctx, sendTarget(s.ChatID, s.DefaultTopicID), text, kb); err != nil {
+		loggerFrom(ctx, h.Log).Warn("onboarding message failed", "step", textKey)
 	}
 	return nil
+}
+
+func (h *UpdateHandler) openGroupStep(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, id common.ChatID, step string) error {
+	ctx = h.Authorization.WithMenuMembership(ctx, user)
+	s, err := h.readableGroup(ctx, id, user)
+	if err != nil {
+		return err
+	}
+	if s == nil {
+		return h.unavailableGroup(ctx, target, locale)
+	}
+	ctx = withCallbackScope(ctx, chatScope(id))
+	if step == "guide" {
+		return h.helpView(ctx, target, locale, "g:home", false)
+	}
+	switch step {
+	case "games":
+		err = h.requirePermission(ctx, id, user, chat.PermissionManageGroupSettings)
+	case "events":
+		err = h.requirePermission(ctx, id, user, chat.PermissionManageEvents)
+	case "setup":
+		err = h.requireTelegramAdmin(ctx, id, user)
+	default:
+		return chat.ErrAccessDenied
+	}
+	if chat.IsAccessDenied(err) {
+		return h.personalMenuNotice(ctx, target, locale, h.Texts.Get("dm.admin_denied", locale))
+	}
+	if err != nil {
+		return err
+	}
+	switch step {
+	case "games":
+		return h.gamesView(ctx, target, *s)
+	case "events":
+		return h.eventAddMenu(ctx, target, *s)
+	default:
+		return h.pickSetup(ctx, target, *s, 0, 0)
+	}
 }
 
 // onboardingNeedsTournament reports whether this chat has just finished
@@ -67,8 +112,7 @@ func (h *UpdateHandler) onboardingNeedsTournament(ctx context.Context, settings 
 	}
 	subs, err := h.Subscriptions.Subscriptions(ctx, settings.ChatID)
 	if err != nil {
-		loggerFrom(ctx, h.Log).Warn("subscription lookup failed, skipping the onboarding nudge",
-			"chatId", settings.ChatID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("onboarding subscription lookup failed")
 		return false
 	}
 	return len(subs) == 0

@@ -732,7 +732,7 @@ func TestInvitationRepository_CreateAcceptAndRevokeLifecycle(t *testing.T) {
 		Token: "test-token-1", ChatID: chatID, Permissions: chat.PresetContent(),
 		CreatedBy: creator, CreatedAt: now, ExpiresAt: now.Add(72 * time.Hour),
 	}
-	if err := invitations.CreateInvitation(ctx, inv); err != nil {
+	if _, _, err := invitations.CreateInvitation(ctx, common.NewRequestID(), inv); err != nil {
 		t.Fatal(err)
 	}
 
@@ -791,7 +791,7 @@ func TestInvitationRepository_CreateAcceptAndRevokeLifecycle(t *testing.T) {
 		Token: "test-token-2", ChatID: chatID, Permissions: chat.PresetStatsOnly(),
 		CreatedBy: creator, CreatedAt: now, ExpiresAt: now.Add(72 * time.Hour),
 	}
-	if err := invitations.CreateInvitation(ctx, inv2); err != nil {
+	if _, _, err := invitations.CreateInvitation(ctx, common.NewRequestID(), inv2); err != nil {
 		t.Fatal(err)
 	}
 	if changed, err := invitations.RevokeInvitation(ctx, common.ChatID{Value: -781}, inv2.Token); err != nil || changed {
@@ -3908,13 +3908,58 @@ func TestOutbox_DeadLettersAreVisibleAndReplayable(t *testing.T) {
 		t.Fatal("the operator needs the error that killed it, not just a count")
 	}
 
-	replayed, err := outbox.ReplayDeadLetters(ctx)
+	count, review, err := outbox.ReplayPreview(ctx)
+	if err != nil || count < 1 || len(review) != 32 {
+		t.Fatal("missing preview", err)
+	}
+	if err := outbox.Failed(ctx, id, occurredAt, "retry"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := outbox.ReplayReviewed(ctx, review); err != nil || n != 0 {
+		t.Fatal("stale review", err)
+	}
+	_, second, err := outbox.ReplayPreview(ctx)
+	if err != nil || second == review {
+		t.Fatal("missing changed row revision", err)
+	}
+	extra, err := outbox.Enqueue(ctx, "TELEGRAM_CHAT", "-1:other", "telegram.result-recap", `{"chatId":-1}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replayed < 1 {
-		t.Fatalf("expected at least the one message to be released, got %d", replayed)
+	if _, err = pool.Exec(ctx, "UPDATE outbox_event SET attempts=$1 WHERE id=$2", common.OutboxMaxAttempts, extra); err != nil {
+		t.Fatal(err)
 	}
+	if n, e := outbox.ReplayReviewed(ctx, second); e != nil || n != 0 {
+		t.Fatal("new arrival replayed", e)
+	}
+	count++
+	_, fresh, err := outbox.ReplayPreview(ctx)
+	if err != nil || fresh == review {
+		t.Fatal("missing new revision", err)
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	results := make(chan result, 6)
+	for range 6 {
+		go func() { n, e := pg.NewOutbox(pool).ReplayReviewed(ctx, fresh); results <- result{n, e} }()
+	}
+	replayed := 0
+	for range 6 {
+		res := <-results
+		if res.err != nil {
+			t.Fatal(res.err)
+		}
+		replayed += res.n
+	}
+	if replayed != count {
+		t.Fatal("concurrent release count", replayed, count)
+	}
+	if n, e := outbox.ReplayReviewed(ctx, fresh); e != nil || n != 0 {
+		t.Fatal("repeated confirmation", e)
+	}
+
 	after, err := outbox.Pending(ctx, 10)
 	if err != nil {
 		t.Fatal(err)
@@ -4590,12 +4635,32 @@ func TestChatRepository_MiniAppAccessLifecycle(t *testing.T) {
 		t.Fatalf("nobody has access until they are given it, got %+v", access)
 	}
 
-	if err := chats.RequestMiniAppAccess(ctx, person, now); err != nil {
-		t.Fatal(err)
+	type result struct {
+		created bool
+		err     error
 	}
-	// Asking again must not reset the queue position or reopen anything.
-	if err := chats.RequestMiniAppAccess(ctx, person, now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
+	attempts := make(chan result, 8)
+	for range 8 {
+		go func() {
+			created, err := pg.NewChatRepository(pool).RequestMiniAppAccess(ctx, person, now)
+			attempts <- result{created, err}
+		}()
+	}
+	created := 0
+	for range 8 {
+		r := <-attempts
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if r.created {
+			created++
+		}
+	}
+	if created != 1 {
+		t.Fatalf("created %d access requests", created)
+	}
+	if ok, err := chats.RequestMiniAppAccess(ctx, person, now.Add(time.Hour)); err != nil || ok {
+		t.Fatal("request reopened", err)
 	}
 	access, err = chats.MiniAppAccess(ctx, person)
 	if err != nil {
@@ -4628,7 +4693,7 @@ func TestChatRepository_MiniAppAccessLifecycle(t *testing.T) {
 
 	nextPerson := common.UserID{Value: 9004}
 	cursor := &chat.MiniAppRequestCursor{RequestedAt: access.RequestedAt, UserID: person}
-	if err := chats.RequestMiniAppAccess(ctx, nextPerson, cursor.RequestedAt); err != nil {
+	if _, err := chats.RequestMiniAppAccess(ctx, nextPerson, cursor.RequestedAt); err != nil {
 		t.Fatal(err)
 	}
 
@@ -4666,7 +4731,7 @@ func TestChatRepository_MiniAppAccessLifecycle(t *testing.T) {
 
 	// Asking again after a decision changes nothing: the decision stands
 	// until an operator changes it.
-	if err := chats.RequestMiniAppAccess(ctx, person, now.Add(3*time.Hour)); err != nil {
+	if _, err := chats.RequestMiniAppAccess(ctx, person, now.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	access, err = chats.MiniAppAccess(ctx, person)
@@ -5565,7 +5630,7 @@ func TestChatImprovementsPersistAndRetireOnlyGroupDelivery(t *testing.T) {
 	if len(groups) != 0 {
 		t.Fatalf("inactive chat still alerted: %+v", groups)
 	}
-	replayed, err := outbox.ReplayDeadLetters(ctx)
+	replayed, err := replayCurrent(ctx, outbox)
 	if err != nil || replayed != 0 {
 		t.Fatalf("replay %d, %v", replayed, err)
 	}
@@ -6123,4 +6188,12 @@ func TestNamedTeamLookupReturnsOneRecordPerName(t *testing.T) {
 	if err != nil || len(found) != 2 || found[0].ID != match.FirstTeam.ID || found[1].ID != match.SecondTeam.ID {
 		t.Fatalf("named team lookup = %+v (error: %v)", found, err)
 	}
+}
+
+func replayCurrent(ctx context.Context, o *pg.Outbox) (int, error) {
+	_, revision, err := o.ReplayPreview(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return o.ReplayReviewed(ctx, revision)
 }

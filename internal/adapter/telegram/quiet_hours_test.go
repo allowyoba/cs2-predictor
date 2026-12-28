@@ -141,7 +141,7 @@ func TestQuietHoursView_ShowsThePresetsAndTheWayOut(t *testing.T) {
 		t.Fatalf("expected the chat's zone to be named, got %q", text)
 	}
 	markup, _ := json.Marshal((*calls)[0]["reply_markup"])
-	for _, want := range []string{"23:00–08:00", "00:00–07:00", "settings:quiet:4", "settings:quiet:-1", "settings:quiet_silent:on"} {
+	for _, want := range []string{"23:00–08:00", "00:00–07:00", "cfg:quiet:4", "cfg:quiet:-1", "cfg:quiet_silent:on"} {
 		if !strings.Contains(string(markup), want) {
 			t.Fatalf("expected %q among the choices, got %s", want, markup)
 		}
@@ -201,10 +201,10 @@ func TestChatRulesCallbacksRequireManagerAndAreIdempotent(t *testing.T) {
 			handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 		}
 		for _, setting := range []string{"exact_tiebreak", "quiet_silent"} {
-			data := "settings:" + setting + ":on"
+			data := "cfg:" + setting + ":on"
 			cb := &CallbackQuery{ID: "test", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: id.Value, Type: "group"}}, Data: &data}
 			for range 2 {
-				if err := handler.handleCallback(ctx, cb); err != nil {
+				if err := handler.handleCallback(ctx, managementTap(cb)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -240,10 +240,10 @@ func TestQuietHoursShowCustomValuesAndSaveMidnight(t *testing.T) {
 	h.Authorization = chat.NewAuthorizationService(h.Chats, fakeMembership{role: chat.RoleAdministrator})
 	log := &fakeAdminActions{}
 	h.AdminActions = log
-	data := "settings:quiet:4"
+	data := "cfg:quiet:4"
 	cb := &CallbackQuery{ID: "test", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: id.Value, Type: "group"}}, Data: &data}
 	for range 2 {
-		if err := h.handleCallback(ctx, cb); err != nil {
+		if err := h.handleCallback(ctx, managementTap(cb)); err != nil {
 			t.Fatal(err)
 		}
 	}

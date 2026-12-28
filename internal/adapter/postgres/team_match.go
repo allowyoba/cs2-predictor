@@ -130,7 +130,7 @@ func (r *EnrichmentRepository) AddCandidate(ctx context.Context, requestID commo
 
 func (r *EnrichmentRepository) ListPending(ctx context.Context, limit int) ([]enrichment.TeamMatchRequest, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, teamMatchRequestSelect+` WHERE r.status = 'pending'
-		 ORDER BY best_score DESC, created_at ASC LIMIT $1`, limit)
+		 ORDER BY best_score DESC, created_at ASC,r.id LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +166,7 @@ func (r *EnrichmentRepository) FindRequest(ctx context.Context, id common.Reques
 		  LEFT JOIN team_match_response r ON r.request_id = c.request_id AND r.candidate_team_id = c.team_id
 		 WHERE c.request_id = $1
 		 GROUP BY c.team_id, t.name, c.score, c.score_kind
-		 ORDER BY c.score DESC`, id.Value)
+		 ORDER BY c.score DESC,c.team_id`, id.Value)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -223,14 +223,32 @@ func (r *EnrichmentRepository) IncrementCrowdAsksSent(ctx context.Context, reque
 }
 
 func (r *EnrichmentRepository) Resolve(ctx context.Context, requestID common.RequestID, status enrichment.TeamMatchStatus, teamID *common.TeamID, at time.Time) error {
-	var bestTeamID *uuid.UUID
-	if teamID != nil {
-		bestTeamID = &teamID.Value
+	if (status != enrichment.TeamMatchConfirmed || teamID == nil) && (status != enrichment.TeamMatchRejected || teamID != nil) {
+		return enrichment.ErrTeamMatchClosed
 	}
-	_, err := executor(ctx, r.pool).Exec(ctx,
-		`UPDATE team_match_request SET status = $2, resolved_team_id = COALESCE($3, resolved_team_id), resolved_at = $4 WHERE id = $1`,
-		requestID.Value, string(status), bestTeamID, at)
-	return err
+	var chosen *uuid.UUID
+	if teamID != nil {
+		chosen = &teamID.Value
+	}
+	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		var name, source string
+		err := executor(ctx, r.pool).QueryRow(ctx, `
+ UPDATE team_match_request SET status=$2,resolved_team_id=$3,resolved_at=$4
+ WHERE id=$1 AND status='pending'
+ AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM team_match_candidate WHERE request_id=$1 AND team_id=$3))
+ RETURNING external_name,source`, requestID.Value, string(status), chosen, at).Scan(&name, &source)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return enrichment.ErrTeamMatchClosed
+		}
+		if err != nil || teamID == nil {
+			return err
+		}
+		key := enrichment.NormalizeTeamName(name)
+		if key == "" {
+			return enrichment.ErrTeamMatchClosed
+		}
+		return r.SaveIdentity(ctx, *teamID, enrichment.Source(source), key, name, enrichment.ConfidenceManual)
+	})
 }
 
 // A refreshed ranking can resolve a review created before its identity was known.

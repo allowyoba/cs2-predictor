@@ -91,17 +91,17 @@ func TestMenu_ShowsDMHandoffButtonInGroupWhenBotUsernameSet(t *testing.T) {
 	}
 
 	cds, urls := findKeyboardButtons(*calls)
-	if !containsPrefix(urls, "https://t.me/cs2predictor_bot?start=admin_") {
+	if !containsPrefix(urls, "https://t.me/cs2predictor_bot?start=profile_") {
 		t.Fatalf("expected a DM deep-link URL button in the group /menu keyboard, got urls %v", urls)
 	}
 	for _, cd := range cds {
-		if cd == "menu:events" || cd == "menu:settings" {
+		if cd == "admin:events" || cd == "cfg:root" {
 			t.Fatalf("expected the direct events/settings buttons to be replaced by the DM handoff button, found %q", cd)
 		}
 	}
 }
 
-func TestMenu_FallsBackToDirectButtonsWhenBotUsernameEmpty(t *testing.T) {
+func TestMenu_KeepsAdministrationPrivateWithoutBotUsername(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server) // BotUsername left empty
@@ -114,8 +114,8 @@ func TestMenu_FallsBackToDirectButtonsWhenBotUsernameEmpty(t *testing.T) {
 	}
 
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "menu:events") {
-		t.Fatalf("expected the direct events button when BotUsername is unresolved, got %v", cds)
+	if !slices.Contains(cds, "g:events") || slices.Contains(cds, "cfg:root") {
+		t.Fatalf("expected read-only events when BotUsername is unresolved, got %v", cds)
 	}
 }
 
@@ -225,7 +225,7 @@ func TestManagedChatsMenu_ListsChatsFromTheIndex(t *testing.T) {
 	_, _ = chats.Save(context.Background(), chatB)
 	_ = chats.RecordManaged(context.Background(), chatA.ChatID, userID)
 
-	err := handler.managedChatsMenu(context.Background(), sendTarget(common.ChatID{Value: 42}, nil), userID, common.LocaleRU, "pstats:menu")
+	err := handler.managedChatsMenu(context.Background(), sendTarget(common.ChatID{Value: 42}, nil), userID, common.LocaleRU, "d:home")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestPrivateCallback_DelegatesSettingsToggleToTheManagedChat(t *testing.T) {
 	userID := common.UserID{Value: 42}
 	_ = chats.SetDMSession(context.Background(), userID, groupChatID)
 
-	data := "settings:locale"
+	data := "cfg:locale:EN"
 	privateMessageID := int64(999)
 	cb := &CallbackQuery{
 		ID:      "cb1",
@@ -291,7 +291,7 @@ func TestPrivateCallback_DelegatesSettingsToggleToTheManagedChat(t *testing.T) {
 		t.Fatalf("group chat locale = %v, want EN (the toggle should have applied to the managed chat)", saved.Locale)
 	}
 
-	// Exactly one answerCallbackQuery call — the settings:locale handler
+	// Exactly one answerCallbackQuery call — the cfg:locale handler
 	// already toasts (answered=true); handlePrivateCallback must not also
 	// call it, or Telegram would reject the second attempt.
 	answerCalls := 0
@@ -317,12 +317,12 @@ func TestPrivateCallback_DelegatesSettingsToggleToTheManagedChat(t *testing.T) {
 	}
 }
 
-func TestPrivateCallback_NoDMSessionFallsBackToPersonalStats(t *testing.T) {
+func TestPrivateCallback_NoDMSessionRejectsUnknownButton(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
 
-	data := "settings:locale" // group-style callback data, but no DM session set
+	data := "cfg:locale:EN" // group-style callback data, but no DM session set
 	cb := &CallbackQuery{
 		ID:      "cb1",
 		From:    User{ID: 42, FirstName: "Admin"},
@@ -333,17 +333,8 @@ func TestPrivateCallback_NoDMSessionFallsBackToPersonalStats(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// With no DM session, tryDelegateToManagedChat must decline and fall
-	// through to the ordinary personal-stats screen rather than erroring or
-	// silently doing nothing.
-	found := false
-	for _, c := range *calls {
-		if text, ok := c["text"].(string); ok && strings.Contains(text, ru(t, "private.cabinet_choose")) {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("expected the fallback personal-cabinet screen to render")
+	if len(*calls) != 1 || (*calls)[0]["text"] != ru(t, "dashboard.expired") {
+		t.Fatal("expected expired button notice")
 	}
 }
 
@@ -358,7 +349,7 @@ func TestPrivateCallback_ManagedStatsEditsDMAndNeverSendsToGroup(t *testing.T) {
 	userID := common.UserID{Value: 42}
 	_ = chats.SetDMSession(context.Background(), userID, groupChatID)
 
-	data := chatScope(groupChatID).prefix() + "stats:all"
+	data := chatScope(groupChatID).prefix() + "rank:p:a:0"
 	cb := &CallbackQuery{
 		ID:      "stats-dm",
 		From:    User{ID: userID.Value, FirstName: "Admin"},
@@ -397,7 +388,7 @@ func TestGroupCallback_StatsEditsInPlaceAndStaysPublic(t *testing.T) {
 	groupChatID := common.ChatID{Value: -100123}
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: groupChatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true, Title: "Public Group"})
 
-	data := "stats:all"
+	data := "rank:p:a:0"
 	cb := &CallbackQuery{
 		ID:      "stats-group",
 		From:    User{ID: 7, FirstName: "Member"},

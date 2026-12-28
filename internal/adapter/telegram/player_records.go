@@ -15,15 +15,15 @@ import (
 func (h *UpdateHandler) recordsScreen(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, group *chat.Settings, args []string) error {
 	reader, ok := h.Scoring.(scoring.PlayerProgressReader)
 	share := args[1] == "share"
-	if !ok || (len(args) == 4 && args[3] != "0") || (share && len(args) != 4) {
-		return h.refuse(ctx, target, locale, "pstats:menu")
+	if !ok || (len(args) == 5 && args[3] != "0") || (share && len(args) != 5) {
+		return h.refuse(ctx, target, locale, "d:home")
 	}
 	report, err := reader.PlayerProgress(ctx, &group.ChatID, user, "", h.Clock.Now())
 	if err != nil {
 		return err
 	}
 	title := bold(h.Texts.Get("records.title", locale)) + " · " + escapeHTML(truncate(group.Title, 36))
-	back := []InlineButton{h.backButton(locale, playerCallback(group.ChatID, 0))}
+	back := []InlineButton{h.backButton(locale, playerParent(seasonOrigin(args), group.ChatID))}
 	if report.Records.Predictions == 0 {
 		return h.respond(ctx, target, title+"\n\n"+h.Texts.Get("records.no_data", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
 	}
@@ -36,7 +36,7 @@ func (h *UpdateHandler) recordsScreen(ctx context.Context, target replyTarget, u
 	rows := [][]InlineButton{}
 	text := title + "\n" + escapeHTML(report.Timezone) + "\n\n" + caption
 	if s := surfaceFrom(ctx); s == nil || s.menu == nil {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("records.share", locale), seasonRoute("share", group.ChatID, 0))})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("records.share", locale), seasonRoute(seasonOrigin(args), "share", group.ChatID, 0))})
 		text += "\n\n" + h.Texts.Get("records.note", locale)
 	}
 	rows = append(rows, back)

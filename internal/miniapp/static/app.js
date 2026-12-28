@@ -396,7 +396,8 @@
     const recent = data.form?.recent || [];
     document.querySelector('#dayForm').hidden = !recent.length;
     const wins = recent.filter(Boolean).length;
-    setText('#formScore', t('ui.score_form', wins, recent.length));
+    setText('#formScore', t('ui.across_picks', wins, recent.length));
+    setText('#profileFormScore', t('ui.across_picks', wins, recent.length));
     setText('#streakValue', t('ui.series_now', data.form?.current_streak ?? 0));
     renderFormStrip(recent);
     renderAnalytics(data);
@@ -1950,6 +1951,7 @@
       : t('ui.your_profile_appears_after_your_first_predictions'));
 
     const form = data.form || {};
+    const best = form.best_streak ?? 0;
     const kpis = document.querySelector('#profileKpis');
     if (kpis) {
       kpis.hidden = !summary.predictions;
@@ -1958,7 +1960,8 @@
         kpiTile(t('ui.predictions_5'), String(summary.predictions || 0), t('ui.all_time_2')),
         kpiTile(t('ui.accuracy'), summary.predictions ? percentText(summary.accuracy) : '—', t('ui.all_time_2')),
         kpiTile(t('ui.points'), String(summary.points || 0), t('ui.all_time_2')),
-        kpiTile(t('ui.best_streak'), String(form.best_streak || 0), t('ui.correct_in_a_row')),
+        kpiTile(t('ui.best_streak'), String(best),
+          plural(best, t('ui.streak_outcomes_one'), t('ui.streak_outcomes_few'), t('ui.streak_outcomes_many'))),
       );
     }
 
@@ -2527,7 +2530,7 @@
     if (!strip) return;
     strip.setAttribute('aria-label', t('ui.recent_results') + ' · ' + recent.map((won) => t(won ? 'ui.correct_2' : 'ui.error')).join(', '));
     strip.replaceChildren(...recent.map((won) => {
-      const mark = el('i', won ? 'form-mark won' : 'form-mark lost');
+      const mark = el('i', won ? 'form-mark won' : 'form-mark lost', won ? '✓' : '×');
       mark.setAttribute('aria-hidden', 'true');
       return mark;
     }));
@@ -3387,7 +3390,7 @@
   function settingsSection(title, controls, key, open = true) {
     const section = el('details', 'settings-section'); section.open = open; section.dataset.settingsSection = key;
     section.append(el('summary', null, title));
-    const body = el('div', 'settings-section-body'); body.append(...controls); section.append(body);
+    const body = el('div', 'settings-section-body'); body.append(...controls.filter(Boolean)); section.append(body);
     return section;
   }
 
@@ -3580,7 +3583,7 @@
     if (categories) {
       button.setAttribute('aria-pressed', String(Boolean(item.disabled)));
       button.textContent = label.replace(/^✓\s+/, '');
-    } else if (route.startsWith('setup:pick:') && /^[✓○]\s/.test(label)) {
+    } else if (route.startsWith('ask:pick:') && /^[✓○]\s/.test(label)) {
       button.setAttribute('aria-pressed', String(label.startsWith('✓')));
       button.textContent = label.slice(2);
     }
@@ -3598,10 +3601,10 @@
       if (play) card.append(play);
     }
     for (const buttons of message.reply_markup?.inline_keyboard || []) {
-      if (surface === 'duels' && buttons.some((item) => item.callback_data?.startsWith('season:month:'))
-          && buttons.some((item) => item.callback_data?.startsWith('season:week:'))) continue;
+      if (surface === 'duels' && buttons.some((item) => item.callback_data?.startsWith('cup:month:'))
+          && buttons.some((item) => item.callback_data?.startsWith('cup:week:'))) continue;
       const categories = buttons.length === 3 && buttons.some((item) => item.disabled) &&
-        buttons.some((item) => /^(?:setup:pick:|settings:survey(?::list:|$))/.test(menuRoute(item)));
+        buttons.some((item) => /^(?:ask:pick:|cfg:survey(?::list:|$))/.test(menuRoute(item)));
       const row = el('div', 'menu-actions');
       if (categories) {
         row.classList.add('menu-categories');
@@ -3619,9 +3622,9 @@
         if (item.callback_data) button.addEventListener('click', () => {
           if (back && atEmbeddedRoot(surface, item.callback_data)) { goBack(); return; }
           const action = { callback: item.callback_data };
-          if (item.callback_data === 'hub:admin' && surface === 'admin') loadScreenData('admin');
-          else if (item.callback_data === 'hub:admin' && surface === 'menu') showScreen('admin', { deeper: true });
-          else if (item.callback_data === 'pstats:menu' && surface !== 'menu') showScreen('menu', { deeper: true, menuAction: action });
+          if (item.callback_data === 'admin:open' && surface === 'admin') loadScreenData('admin');
+          else if (item.callback_data === 'admin:open' && surface === 'menu') showScreen('admin', { deeper: true });
+          else if (item.callback_data === 'd:home' && surface !== 'menu') showScreen('menu', { deeper: true, menuAction: action });
           else void loadMenu(action, surface);
         });
         else if (item.copy_text?.text) button.addEventListener('click', async () => {
@@ -3799,10 +3802,10 @@
         : await fetchJSON('/api/miniapp/v1/me/menu', { signed: true, method: 'POST', body: action });
       if (generation !== menuBusy.get(surface) || revoked) return;
       if (isDuels && action.callback) {
-        if (action.callback.startsWith('duel:')) selectCompetition('duels');
-        if (action.callback.startsWith('season:records:')) selectCompetition('records');
-        if (action.callback.startsWith('season:month:')) selectCompetition('league');
-        if (action.callback.startsWith('season:week:')) selectCompetition('weekly');
+        if (/^(vs:|duel:(accept|revoke):)/.test(action.callback)) selectCompetition('duels');
+        if (action.callback.startsWith('cup:records:')) selectCompetition('records');
+        if (action.callback.startsWith('cup:month:')) selectCompetition('league');
+        if (action.callback.startsWith('cup:week:')) selectCompetition('weekly');
       }
       const cards = [], messages = [];
       for (const message of view.messages || []) {
@@ -3815,7 +3818,7 @@
         if (card.childNodes.length) cards.push(card);
       }
       if (entry || landing) menuEntryBack.delete(surface);
-      if (cards.length && entry) {
+      if (cards.length && (entry || (landing && (isTeams || isDuels)))) {
         const initialReturn = view.messages?.find((item) => item.back_callback)?.back_callback;
         if (initialReturn) menuEntryBack.set(surface, initialReturn);
       }
@@ -3977,8 +3980,8 @@
     const picker = document.querySelector('#adminChatPicker');
     const select = document.querySelector('#adminChat');
     const root = document.querySelector('#chatSettings');
-    picker.hidden = !chats.length;
     const chat = chats.find((item) => String(item.id) === adminChatID) || (adminChatID === null && chats.length === 1 ? chats[0] : null);
+    picker.hidden = !chats.length || (chats.length === 1 && !!chat);
     adminChatID = chat ? String(chat.id) : null;
     const placeholder = el('option', null, t('ui.admin_select_group'));
     placeholder.value = '';
@@ -3990,7 +3993,6 @@
     }));
     select.value = adminChatID || '';
     if (!chat) {
-      rememberSettingsUI();
       ++adminChatRevision;
       cancelRequest('admin-chat-settings');
       root.removeAttribute('aria-busy');
@@ -4032,6 +4034,7 @@
       });
       if (revision !== adminChatRevision) return;
       const remembered = rememberSettingsUI();
+      if (String(chat.id) !== chatID) throw new Error('Unexpected group');
       root.replaceChildren(chatSettingsCard(chat));
       restoreSettingsUI(remembered);
     } catch (error) {
@@ -4245,7 +4248,7 @@
     button.dataset.settingsControl = 'chat-' + chat.id + ':' + callback;
     button.addEventListener('click', () => {
       if (!button.isConnected || adminChatID !== String(chat.id) || activeScreen() !== 'admin-settings') return;
-      const menuAction = callback.startsWith('manage:open:') ? { callback } : { chat_id: Number(chat.id), callback };
+      const menuAction = callback.startsWith('admin:group:') ? { callback } : { chat_id: Number(chat.id), callback };
       showScreen('admin', { deeper: true, menuAction });
     });
     return button;
@@ -4255,11 +4258,14 @@
     const card = el('article', 'chat-editor');
     card.dataset.owner = 'chat-' + chat.id;
     card.setAttribute('aria-label', chat.title || t('ui.untitled'));
+    if (document.querySelector('#adminChatPicker').hidden) card.append(el('h2', 'chat-editor-title', chat.title || t('ui.untitled')));
+    const surveys = [];
     if (chat.can_start_setup) {
       const entry = el('section', 'setup-entry');
-      entry.append(groupMenuButton(chat, 'ui.admin_setup', 'setup:pick:0'), el('p', 'field-hint', t('ui.admin_setup_hint')));
-      card.append(entry);
+      entry.append(groupMenuButton(chat, 'ui.admin_setup', 'ask:pick:0'), el('p', 'field-hint', t('ui.admin_setup_hint')));
+      surveys.push(entry);
     }
+    surveys.push(groupMenuButton(chat, 'ui.admin_single_poll', 'cfg:survey'));
     const patch = (body) => patchChat(chat.id, body);
     const language = settingSelect(card, 'language-' + chat.id, 'ui.language', chat.locale, languageOptions, (locale) => patch({ locale }));
     const stream = settingSelect(card, 'stream-language-' + chat.id, 'ui.stream_language', chat.stream_language || chat.locale, languageOptions,
@@ -4313,19 +4319,19 @@
       review.append(el('strong', null, label), el('span', 'setting-value', t('ui.game_disable_review')));
       review.addEventListener('click', () => {
         if (!review.isConnected || adminChatID !== String(chat.id)) return;
-        showScreen('admin', { deeper: true, menuAction: { chat_id: Number(chat.id), callback: 'settings:games:review:' + game.game } });
+        showScreen('admin', { deeper: true, menuAction: { chat_id: Number(chat.id), callback: 'cfg:games:review:' + game.game } });
       });
       gameControls.push(review, switchRow({ kind: game.game + ':auto', on: game.auto_subscribe },
         (on) => patch({ game: { game: game.game, auto_subscribe: on } }), label + t('ui.auto_subscribe_to_top_tier_tournaments')));
     }
     const grouped = groupPreferences((chat.notify || []).filter((entry) => !['model_odds', 'market_odds', 'market_late', 'poll_media'].includes(entry.kind)), (entry, on) => patch({ notify: { kind: entry.kind, on } }));
-    const categorySection = (category, extra = []) => settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'),
+    const categorySection = (category, extra = []) => !extra.length && !grouped.get(category)?.length ? null : settingsSection(t(PREFERENCE_LABELS[category] || 'ui.notification_settings'),
       [...(grouped.get(category) || []), ...extra, el('p', 'field-hint', t(PREFERENCE_HINTS[category]))], chat.id + ':' + category, false);
     const presetKeys={minimal:'ui.preset_minimal',basic:'ui.preset_basic',all:'ui.preset_all',custom:'ui.preset_custom'};
-    const presets = groupMenuButton(chat, 'ui.notification_presets', 'settings:presets');
+    const presets = groupMenuButton(chat, 'ui.notification_presets', 'cfg:presets');
     presets.textContent += ' · ' + t(presetKeys[chat.notify_preset] || presetKeys.custom);
     const yearPreview = el('div');
-    yearPreview.append(groupMenuButton(chat, 'ui.year_preview', 'settings:year:'), el('p', 'field-hint', t('ui.year_hint')));
+    yearPreview.append(groupMenuButton(chat, 'ui.year_preview', 'cfg:year:'), el('p', 'field-hint', t('ui.year_hint')));
     const appearance = [language];
     if (hasCS2(chat)) {
       appearance.push(settingSelect(card, 'team-flags-' + chat.id, 'ui.team_flags_cs2', chat.prefer_hltv_flags ? 'hltv' : 'provider',
@@ -4337,7 +4343,7 @@
     for (const kind of ['model_odds', 'market_odds', 'market_late']) {
       const entry = previewOptions.get(kind);
       if (!entry || (kind === 'model_odds' && !(chat.games || []).some((g) => g.enabled && ['CS2', 'DOTA2'].includes(g.game))) || (kind === 'market_late' && !previewOptions.get('market_odds')?.on)) continue;
-      oddsControls.push(switchRow(entry, (on) => patch({ notify: { kind, on } }), t('ui.' + kind)));
+      oddsControls.push(switchRow(entry, (on) => patch({ notify: { kind, on } })));
     }
     oddsControls.push(el('p', 'field-hint', t('ui.odds_preview_help')));
     const section = (key, title, controls) => settingsSection(t(title), controls, chat.id + ':' + key, false);
@@ -4347,8 +4353,8 @@
         scoring, el('p', 'field-hint', t('ui.scoring_hint')), exactTiebreak, pollMediaSetting(chat, patch),
         ...(grouped.get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint')),
         categorySection('ai', [aiRanked]), section('odds', 'ui.odds_section', oddsControls),
-        groupMenuButton(chat, 'ui.admin_single_poll', 'settings:survey'),
       ]),
+      section('appearance-root', 'ui.appearance_settings', [...appearance, categorySection('appearance'), categorySection('experimental')]),
       section('notify', 'ui.notification_settings', [
         presets, section('time', 'ui.admin_timing', [zone, topic, stream]),
         settingsSection(t('ui.quiet_hours') + ' · ' + quietText(chat), [
@@ -4356,13 +4362,13 @@
         ], chat.id + ':notify:quiet', false),
         matchUpdates, categorySection('matches'), categorySection('tournaments'), categorySection('standings', [yearPreview]), categorySection('holidays'),
       ]),
+      section('surveys', 'ui.surveys', surveys),
+      groupMenuButton(chat, 'ui.admin_members', 'cfg:section:access'),
       section('results', 'ui.result_settings', [
         notificationMode, el('p', 'field-hint', t('ui.notification_mode_help')), resultFormat, leaderboard, eventTable,
-        groupMenuButton(chat, 'ui.result_lists', 'settings:result_lists'),
+        groupMenuButton(chat, 'ui.result_lists', 'cfg:result_lists'),
+        groupMenuButton(chat, 'ui.menu_group', 'admin:group:' + Number(chat.id).toString(36)),
       ]),
-      section('appearance-root', 'ui.appearance_settings', [...appearance, categorySection('appearance'), categorySection('experimental')]),
-      groupMenuButton(chat, 'ui.admin_members', 'settings:section:access'),
-      groupMenuButton(chat, 'ui.menu_group', 'manage:open:' + Number(chat.id).toString(36)),
     );
     return card;
   }
@@ -4480,6 +4486,7 @@
     const current = () => epoch === screenEpoch && activeScreen() === 'admin-settings' && String(chatID) === adminChatID && !revoked && !suspended;
     loadVersions.set('settings', (loadVersions.get('settings') || 0) + 1);
     return queueSettingsWrite(async () => {
+      if (!current()) return;
       const root = document.querySelector('#chatSettings');
       try {
         const updated = await fetchJSON(`/api/miniapp/v1/chats/${chatID}/settings`, { signed: true, method: 'PATCH', body });
@@ -4488,6 +4495,11 @@
         cancelRequest('admin-chat-settings');
         root.removeAttribute('aria-busy');
         const remembered = rememberSettingsUI();
+        if (String(updated.id) !== String(chatID)) {
+          const error = new Error('Unexpected group');
+          showChatSettingsFailure(root, error);
+          throw error;
+        }
         root.replaceChildren(chatSettingsCard(updated));
         restoreSettingsUI(remembered);
       } catch (error) {
@@ -4551,6 +4563,11 @@
   function showScreen(name, { deeper = false, back = false, menuAction } = {}) {
     if (!screens.some((screen) => screen.dataset.screen === name)) name = 'dashboard';
     const current = activeScreen();
+    const success = document.querySelector('#appStatus:not(.is-error)');
+    if (current !== name && success) {
+      clearTimeout(statusTimer);
+      success.hidden = true;
+    }
     screenScroll.set(current, window.scrollY);
     if (deeper && current !== name) screenStack.push(current);
     else if (!deeper && !back) screenStack.length = 0;
@@ -4752,8 +4769,8 @@
       }).observe(nav, { box: 'border-box' });
     }
     document.querySelector('#appBack').addEventListener('click', goBack);
-    document.querySelector('#feedbackOpen').addEventListener('click', () => { showScreen('menu', { deeper: true, menuAction: { callback: 'idea:menu' } }); });
-    document.querySelector('#oddsContestsOpen').addEventListener('click', () => openBotMenu({ callback: 'odds:mine' }));
+    document.querySelector('#feedbackOpen').addEventListener('click', () => { showScreen('menu', { deeper: true, menuAction: { callback: 'me:feedback' } }); });
+    document.querySelector('#oddsContestsOpen').addEventListener('click', () => openBotMenu({ callback: 'lines:' + (Number(scope.chat) < 0 ? Number(scope.chat).toString(36) : '0') + ':0' }));
     document.querySelector('#botOpen').addEventListener('click', () => openBotMenu({}));
     document.querySelector('#adminChat').addEventListener('change', (event) => {
       adminChatID = event.target.value || null;
@@ -4774,7 +4791,7 @@
       const search = document.querySelector('#favoriteName').value.trim();
       if (!search) return;
       const group = Number(scope.chat) < 0 ? Number(scope.chat).toString(36) : '0';
-      void loadMenu({ callback: 'team:home:' + group + ':0', search }, 'favorites');
+      void loadMenu({ callback: 'fav:list:m:' + group + ':0', search }, 'favorites');
     });
     document.querySelector('#duelsHome').addEventListener('click', () => { void loadMenu({}, 'duels'); });
     document.querySelector('#adminHome').addEventListener('click', () => loadScreenData('admin'));

@@ -28,9 +28,9 @@ func (h *UpdateHandler) resultListVisibilityView(ctx context.Context, target rep
 		if mode == settings.ResultListVisibility {
 			label = "✅ " + label
 		}
-		rows = append(rows, []InlineButton{button(label, "settings:result_lists:"+strconv.Itoa(int(mode)))})
+		rows = append(rows, []InlineButton{button(label, "cfg:result_lists:"+strconv.Itoa(int(mode)))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "settings:section:results")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "cfg:section:results")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("settings.result_lists_help", locale)), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -61,7 +61,7 @@ func (h *UpdateHandler) reportLabel(key string, mode int, locale common.LocaleCo
 func reportKey(key string) string { return "settings." + key }
 
 func reportOptionRoute(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	key, raw, change := strings.Cut(strings.TrimPrefix(data, "settings:"), ":")
+	key, raw, change := strings.Cut(strings.TrimPrefix(data, "cfg:"), ":")
 	switch key {
 	case "notification_mode":
 		return reportOption(h, ctx, cb, target, settings, key, raw, change, chat.NotifyMinimal, func(row *chat.Settings) *chat.NotificationMode { return &row.NotificationMode })
@@ -102,8 +102,8 @@ func reportOption[T ~int16](h *UpdateHandler, ctx context.Context, cb *CallbackQ
 		if mode == *field(&settings) {
 			label = "✅ " + label
 		}
-		rows = append(rows, []InlineButton{button(label, "settings:"+key+":"+strconv.Itoa(int(mode)))})
+		rows = append(rows, []InlineButton{button(label, "cfg:"+key+":"+strconv.Itoa(int(mode)))})
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:results")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "cfg:section:results")})
 	return change, h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get(reportKey(key)+"_help", settings.Locale)), &InlineKeyboard{InlineKeyboard: rows})
 }

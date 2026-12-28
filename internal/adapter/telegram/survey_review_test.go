@@ -78,7 +78,7 @@ func TestSurveyReviewRequiresPrivateAdminAndCurrentAttempt(t *testing.T) {
 	run := func(key string) error { _, err := h.routeCallback(t.Context(), cb, s, key); return err }
 	page := surveyIssuePageData(setupAll, 0)
 	token := compactUUID(uuid.MustParse(store.trial.Attempt))
-	show, redo := "setup:show:8191:"+token, "setup:redo:8191:"+token
+	show, redo := "ask:show:8191:"+token, "ask:redo:8191:"+token
 	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
 	if !errors.Is(run(page), chat.ErrAccessDenied) {
 		t.Fatal("group received private delivery questions")
@@ -135,7 +135,7 @@ func TestSurveyReviewRequiresPrivateAdminAndCurrentAttempt(t *testing.T) {
 		t.Fatal("Mini App skipped role check")
 	}
 	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
-	for _, action := range []string{"setup:redo:0:" + compactUUID(uuid.New()), redo, redo} {
+	for _, action := range []string{"ask:redo:0:" + compactUUID(uuid.New()), redo, redo} {
 		if err := run(action); err != nil {
 			t.Fatal(err)
 		}
@@ -237,7 +237,7 @@ func TestSurveyReviewExcludedFromBulkRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			keys, _ := findKeyboardButtons((*calls)[before:])
-			if strings.Contains(strings.Join(keys, " "), "hub:outbox:confirm") != (total > 1) || !strings.Contains(stringValue((*calls)[before]["text"]), h.Texts.Get("outbox.survey_review", locale, 1)) {
+			if strings.Contains(strings.Join(keys, " "), "ops:outbox:confirm") != (total > 1) || !strings.Contains(stringValue((*calls)[before]["text"]), h.Texts.Get("outbox.survey_review", locale, 1)) {
 				t.Fatal("wrong review count or replay button")
 			}
 		}
@@ -246,5 +246,56 @@ func TestSurveyReviewExcludedFromBulkRetry(t *testing.T) {
 				t.Fatal("missing history label")
 			}
 		}
+	}
+}
+
+type reviewedQueue struct {
+	surveyDeadLetters
+	applied int
+}
+
+func (q *reviewedQueue) ReplayPreview(context.Context) (int, string, error) {
+	return 1, strings.Repeat("a", 32), nil
+}
+func (q *reviewedQueue) ReplayReviewed(_ context.Context, rev string) (int, error) {
+	if rev != strings.Repeat("a", 32) || q.applied != 0 {
+		return 0, nil
+	}
+	q.applied++
+	return 1, nil
+}
+
+func TestOutboxAlertAndScopedReplay(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	q := &reviewedQueue{surveyDeadLetters: surveyDeadLetters{total: 2}}
+	h.DeadLetters = q
+	h.TeamMatchOperatorChatIDs = []int64{1}
+	open := func(data string) string {
+		*calls = nil
+		if err := h.handleCallback(t.Context(), teamMatchPrivateCB(1, data)); err != nil {
+			t.Fatal(err)
+		}
+		keys, _ := findKeyboardButtons(*calls)
+		return strings.Join(keys, " ")
+	}
+	if !strings.Contains(open("hub:outbox"), "ops:outbox:confirm") {
+		t.Fatal("published alert")
+	}
+	apply := "ops:retry:" + strings.Repeat("a", 32)
+	if !strings.Contains(open("ops:outbox:confirm"), apply) || len(apply) > callbackDataLimit {
+		t.Fatal("missing review")
+	}
+	h.TeamMatchOperatorChatIDs = nil
+	open(apply)
+	if q.applied != 0 {
+		t.Fatal("removed operator")
+	}
+	h.TeamMatchOperatorChatIDs = []int64{1}
+	open(apply)
+	open(apply)
+	if q.applied != 1 {
+		t.Fatal("duplicate replay")
 	}
 }

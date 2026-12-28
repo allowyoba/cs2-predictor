@@ -71,7 +71,7 @@ func TestEventLabel_UsesADistinctBadgePerTier(t *testing.T) {
 
 // TestSettingsTopTierCallback_TogglesAndRequiresManager mirrors
 // TestSettingsLocaleCallback_TogglesAndRequiresManager for the new
-// "settings:top_tier" toggle: a manager can flip chat.Settings.DefaultTopTierOnly,
+// "cfg:top_tier:on" toggle: a manager can flip chat.Settings.DefaultTopTierOnly,
 // a plain member can't.
 func TestSettingsTopTierCallback_TogglesAndRequiresManager(t *testing.T) {
 	srv, calls := newRecordingServer(t)
@@ -81,9 +81,9 @@ func TestSettingsTopTierCallback_TogglesAndRequiresManager(t *testing.T) {
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: chatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
-	data := "settings:top_tier"
+	data := "cfg:top_tier:on"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,8 +99,9 @@ func TestSettingsTopTierCallback_TogglesAndRequiresManager(t *testing.T) {
 	}
 
 	// A plain member must not be able to toggle it back.
+	data = "cfg:top_tier:off"
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleMember})
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	stillOn, err := chats.Find(context.Background(), chatID)
@@ -112,7 +113,7 @@ func TestSettingsTopTierCallback_TogglesAndRequiresManager(t *testing.T) {
 	}
 }
 
-// Same shape as the top_tier toggle above, for "settings:auto_subscribe".
+// Same shape as the top_tier toggle above, for "cfg:auto_subscribe".
 // With a single game followed the row toggles that game in place — there is
 // nothing to choose between, so it behaves exactly as the old chat-wide
 // switch did.
@@ -127,12 +128,16 @@ func TestSettingsAutoSubscribeCallback_TogglesTheOnlyGameAndRequiresManager(t *t
 	}
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
-	data := "settings:auto_subscribe"
+	data := "cfg:auto_subscribe:CS2:on"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 
+	cb.ID = "repeat"
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
+		t.Fatal(err)
+	}
 	updated, err := chats.Find(context.Background(), chatID)
 	if err != nil {
 		t.Fatal(err)
@@ -144,8 +149,9 @@ func TestSettingsAutoSubscribeCallback_TogglesTheOnlyGameAndRequiresManager(t *t
 		t.Fatal("expected the settings view to be re-rendered after toggling")
 	}
 
+	data = "cfg:auto_subscribe:CS2:off"
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleMember})
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	stillOn, err := chats.Find(context.Background(), chatID)
@@ -172,8 +178,8 @@ func TestSettingsAutoSubscribe_IsChosenPerGameWhenTheChatFollowsSeveral(t *testi
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
 	// The menu row itself changes nothing — it only opens the picker.
-	menu := "settings:auto_subscribe"
-	if err := handler.handleCallback(context.Background(), &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &menu}); err != nil {
+	menu := "cfg:auto_subscribe"
+	if err := handler.handleCallback(context.Background(), managementTap(&CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &menu})); err != nil {
 		t.Fatal(err)
 	}
 	opened, err := chats.Find(context.Background(), chatID)
@@ -184,8 +190,8 @@ func TestSettingsAutoSubscribe_IsChosenPerGameWhenTheChatFollowsSeveral(t *testi
 		t.Fatalf("opening the picker must not subscribe anything, got %v", opened.AutoSubscribeGames)
 	}
 
-	pick := "settings:auto_subscribe:" + string(competition.GameCS2)
-	if err := handler.handleCallback(context.Background(), &CallbackQuery{ID: "cb2", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &pick}); err != nil {
+	pick := "cfg:auto_subscribe:CS2:on"
+	if err := handler.handleCallback(context.Background(), managementTap(&CallbackQuery{ID: "cb2", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &pick})); err != nil {
 		t.Fatal(err)
 	}
 	after, err := chats.Find(context.Background(), chatID)
@@ -361,7 +367,7 @@ func TestSubscribedEvents_OffersTopicButtonOnlyInsideAnActualTopic(t *testing.T)
 	subDataSubs := &dataSubs{subs: []subscription.EventSubscription{{ChatID: chatID, EventID: eventID, Active: true}}}
 	handler.Subscriptions = subDataSubs
 
-	data := "events:mine"
+	data := "tour:list"
 
 	// Inside a topic, select the tournament before offering the bind action.
 	threadID := int64(99)
@@ -371,10 +377,10 @@ func TestSubscribedEvents_OffersTopicButtonOnlyInsideAnActualTopic(t *testing.T)
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !containsAll(cds, cbEventView(eventID)) || containsPrefix(cds, "event-topic:") {
+	if !containsAll(cds, tournamentDetailsRoute(eventID, false, 0)) || containsPrefix(cds, "event-topic:") {
 		t.Fatalf("expected a tournament picker before the topic action, got %v", cds)
 	}
-	data = cbEventView(eventID)
+	data = tournamentDetailsRoute(eventID, false, 0)
 	if err := handler.handleCallback(context.Background(), cbInTopic); err != nil {
 		t.Fatal(err)
 	}
@@ -397,11 +403,7 @@ func TestSubscribedEvents_OffersTopicButtonOnlyInsideAnActualTopic(t *testing.T)
 	}
 }
 
-// TestSettingsGamesToggleCallback_TogglesAndRequiresManager mirrors
-// TestSettingsTopTierCallback_TogglesAndRequiresManager for
-// "settings:games:toggle:<code>": a manager can turn a game on and back
-// off, a plain member can't change it at all.
-func TestSettingsGamesToggleCallback_TogglesAndRequiresManager(t *testing.T) {
+func TestGameSelectionRequiresManagerAndDisableApproval(t *testing.T) {
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
 	handler, chats := newTestHandler(t, srv)
@@ -409,9 +411,9 @@ func TestSettingsGamesToggleCallback_TogglesAndRequiresManager(t *testing.T) {
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: chatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
-	data := "settings:games:toggle:" + string(competition.GameDota2)
+	data := "cfg:games:on:" + string(competition.GameDota2)
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -426,9 +428,9 @@ func TestSettingsGamesToggleCallback_TogglesAndRequiresManager(t *testing.T) {
 		t.Fatal("expected the games view to be re-rendered after toggling")
 	}
 
-	// A plain member must not be able to toggle it back off.
+	data = "cfg:games:off:" + string(competition.GameDota2)
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleMember})
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	stillOn, err := chats.Find(context.Background(), chatID)
@@ -443,7 +445,7 @@ func TestSettingsGamesToggleCallback_TogglesAndRequiresManager(t *testing.T) {
 	// silences every tournament of that game at once, so it waits for a
 	// second manager (see games_flow.go) instead of applying on the tap.
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	stillEnabled, err := chats.Find(context.Background(), chatID)

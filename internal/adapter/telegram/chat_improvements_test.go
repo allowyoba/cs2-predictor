@@ -67,7 +67,7 @@ func TestMenuTrackingIncludesPrivateMenusAndExcludesMessagesWithoutMenus(t *test
 	settings := targetTestChat(t, h, chats, common.ChatID{Value: -100})
 	store := &menuTestStore{}
 	h.MenuMessages = store
-	keyboard := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("Menu", "menu:events")}}}
+	keyboard := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("Menu", "admin:events")}}}
 	if err := h.send(context.Background(), settings.ChatID, "Menu", keyboard, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestUnavailableGroupIsRetiredButPermissionsErrorsAreRetryable(t *testing.T)
 func TestUnfollowButtonsKeepManagedChatScopeWithinTelegramLimit(t *testing.T) {
 	id := common.NewTeamID().Value.String()
 	scope := chatScope(common.ChatID{Value: -1001234567890})
-	for _, data := range []string{cbTargetUnsubscribe(id), cbPlayerUnsubscribe(id)} {
+	for _, data := range []string{"fl:-:T:" + compactUUIDString(id), "fl:-:P:" + compactUUIDString(id)} {
 		kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{button("Unfollow", data)}}}
 		if dropped := scope.applyToKeyboard(kb); dropped != 0 {
 			t.Fatalf("scope lost for %q", data)

@@ -31,7 +31,7 @@ var commonTimezones = []string{
 	"America/New_York",
 }
 
-func cbTimezone(index int) string { return "settings:tz:" + strconv.Itoa(index) }
+func cbTimezone(index int) string { return "cfg:tz:" + strconv.Itoa(index) }
 
 func (h *UpdateHandler) timezoneView(ctx context.Context, target replyTarget, settings chat.Settings) error {
 	rows := make([][]InlineButton, 0, len(commonTimezones)/2+2)
@@ -42,7 +42,7 @@ func (h *UpdateHandler) timezoneView(ctx context.Context, target replyTarget, se
 		}
 		rows = append(rows, row)
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "settings:section:messages")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "cfg:section:messages")})
 
 	text := bold(h.Texts.Get("settings.timezone", settings.Locale)) + "\n\n" +
 		h.Texts.Get("settings.timezone_current", settings.Locale, code(escapeHTML(settings.Timezone))) + "\n\n" +
@@ -95,7 +95,7 @@ func (h *UpdateHandler) setTimezone(ctx context.Context, cb *CallbackQuery, targ
 // belongs to the reader alone: the dates in their bet history, and the
 // times in the reminders and recaps the bot sends them.
 
-func cbUserTimezone(index int) string { return "pstats:tz:" + strconv.Itoa(index) }
+func cbUserTimezone(index int) string { return "me:tz:" + strconv.Itoa(index) }
 
 func (h *UpdateHandler) userTimezoneView(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	current := h.userZone(ctx, userID).String()
@@ -107,7 +107,7 @@ func (h *UpdateHandler) userTimezoneView(ctx context.Context, target replyTarget
 		}
 		rows = append(rows, row)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:settings")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "d:settings")})
 
 	text := bold(h.Texts.Get("dm.timezone", locale)) + "\n\n" +
 		h.Texts.Get("settings.timezone_current", locale, code(escapeHTML(current))) + "\n\n" +

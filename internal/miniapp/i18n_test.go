@@ -45,16 +45,24 @@ func TestEveryMiniAppMessageHasBothLanguages(t *testing.T) {
 			t.Errorf("placeholder mismatch: %s", key)
 		}
 	}
+	used := map[string]bool{}
 	script := readStatic(t, "static/app.js")
-	for _, match := range regexp.MustCompile(`["']((?:ui|support)\.[a-z0-9_.]+)["']`).FindAllStringSubmatch(script, -1) {
+	for _, match := range regexp.MustCompile(`["']((?:ui|support)\.[A-Za-z0-9_.]+)["']`).FindAllStringSubmatch(script, -1) {
+		used[match[1]] = true
 		if _, found := catalog["RU"][match[1]]; !found {
 			t.Errorf("unknown app message: %s", match[1])
 		}
 	}
 	page := readStatic(t, "static/index.html")
 	for _, match := range regexp.MustCompile(`data-i18n(?:-[a-z-]+)?="([^"]+)"`).FindAllStringSubmatch(page, -1) {
+		used[match[1]] = true
 		if _, found := catalog["RU"][match[1]]; !found {
 			t.Errorf("unknown page message: %s", match[1])
+		}
+	}
+	for key := range catalog["RU"] {
+		if !used[key] {
+			t.Errorf("unused Mini App message: %s", key)
 		}
 	}
 }
@@ -97,11 +105,16 @@ vm.createContext(context);
 vm.runInContext(` + stringJSON(messages) + `,context);vm.runInContext(` + stringJSON(implementation) + `,context);
 const i18n=context.window.PredictorI18n;
 i18n.setLocale('en-GB');assert.equal(i18n.locale,'EN');assert.equal(i18n.tag,'en-US');
-assert.equal(i18n.t('support.note'),"for the bot's VPS and API");
+assert.equal(i18n.t('support.title'),"Support the bot");
 assert.equal(i18n.t('ui.predictions',1),'1 prediction');assert.equal(i18n.t('ui.predictions',21),'21 predictions');
-i18n.setLocale('RU');assert.equal(i18n.tag,'ru-RU');assert.equal(i18n.t('support.note'),'боту на vps и api');
+assert.equal(i18n.t('ui.predictions_across_tournaments',1,1),'1 prediction · 1 tournament');
+assert.equal(i18n.t('ui.predictions_across_tournaments',11,2),'11 predictions · 2 tournaments');
+i18n.setLocale('RU');assert.equal(i18n.tag,'ru-RU');assert.equal(i18n.t('support.title'),'Поддержать бота');
 assert.equal(i18n.t('ui.predictions',1),'1 прогноз');assert.equal(i18n.t('ui.predictions',2),'2 прогноза');
 assert.equal(i18n.t('ui.predictions',11),'11 прогнозов');assert.equal(i18n.t('ui.predictions',21),'21 прогноз');
+assert.equal(i18n.t('ui.predictions_across_tournaments',1,1),'1 прогноз · 1 турнир');
+assert.equal(i18n.t('ui.predictions_across_tournaments',21,2),'21 прогноз · 2 турнира');
+assert.equal(i18n.t('ui.predictions_across_tournaments',114,11),'114 прогнозов · 11 турниров');
 i18n.setLocale('de');assert.equal(i18n.locale,'RU');`
 	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("locale runtime: %v\n%s", err, output)

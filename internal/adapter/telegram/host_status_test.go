@@ -34,7 +34,7 @@ func TestHostStatus_DeniedForNonRootOperator(t *testing.T) {
 		return app.HostUsage{MemoryUsed: 0.5}, nil
 	}
 
-	cb := teamMatchPrivateCB(2, "hub:host_status")
+	cb := teamMatchPrivateCB(2, "ops:host_status")
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestHostStatus_RootOperatorSeesFormattedReadingAgainstLimits(t *testing.T) 
 		return app.HostUsage{MemoryUsed: 0.95, DiskUsed: 0.40, LoadPerCPU: 1.5}, nil
 	}
 
-	cb := teamMatchPrivateCB(1, "hub:host_status")
+	cb := teamMatchPrivateCB(1, "ops:host_status")
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestHostStatus_UnavailableReadIsHandledGracefully(t *testing.T) {
 		return app.HostUsage{}, errors.New("statfs: permission denied")
 	}
 
-	cb := teamMatchPrivateCB(1, "hub:host_status")
+	cb := teamMatchPrivateCB(1, "ops:host_status")
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestHostStatus_DefaultReaderIsAppReadHostUsage(t *testing.T) {
 	// No HostUsageReader set: falls back to app.ReadHostUsage against the
 	// real machine, which either succeeds (CI runs on Linux) or reports the
 	// unavailable state — both are handled, neither panics.
-	cb := teamMatchPrivateCB(1, "hub:host_status")
+	cb := teamMatchPrivateCB(1, "ops:host_status")
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
 	}

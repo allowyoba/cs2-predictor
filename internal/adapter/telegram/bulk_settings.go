@@ -92,7 +92,7 @@ func (h *UpdateHandler) bulkMenu(ctx context.Context, cb *CallbackQuery, target 
 	if err != nil {
 		return err
 	}
-	back := []InlineButton{h.backButton(settings.Locale, "menu:settings")}
+	back := []InlineButton{h.backButton(settings.Locale, "cfg:section:results")}
 	if len(targets) == 0 {
 		return h.respond(ctx, target, managedScreenContext(target, settings, h.Texts.Get("bulk.no_targets", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
 	}
@@ -100,7 +100,7 @@ func (h *UpdateHandler) bulkMenu(ctx context.Context, cb *CallbackQuery, target 
 	rows := make([][]InlineButton, 0, len(bulkSettings())+1)
 	for _, setting := range bulkSettings() {
 		label := h.Texts.Get(bulkSettingKey(setting.kind), settings.Locale) + ": " + setting.value(settings)
-		rows = append(rows, []InlineButton{button(label, "bulk:ask:"+setting.kind)})
+		rows = append(rows, []InlineButton{button(label, "copy:ask:"+setting.kind)})
 	}
 	rows = append(rows, back)
 	text := h.Texts.Get("bulk.title", settings.Locale, bold(escapeHTML(settings.Title)), len(targets))
@@ -108,7 +108,7 @@ func (h *UpdateHandler) bulkMenu(ctx context.Context, cb *CallbackQuery, target 
 }
 
 func (h *UpdateHandler) bulkConfirm(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	action, payload, _ := strings.Cut(strings.TrimPrefix(data, "bulk:"), ":")
+	action, payload, _ := strings.Cut(strings.TrimPrefix(data, "copy:"), ":")
 	kind, reviewed, _ := strings.Cut(payload, ":")
 	setting, ok := findBulkSetting(kind)
 	if !ok || !settings.Active {
@@ -135,7 +135,7 @@ func (h *UpdateHandler) bulkConfirm(ctx context.Context, cb *CallbackQuery, targ
 		common.InvalidateNavigation(ctx)
 		notice = h.Texts.Get("bulk.changed", settings.Locale) + "\n\n"
 	}
-	back := []InlineButton{h.backButton(settings.Locale, "bulk:menu")}
+	back := []InlineButton{h.backButton(settings.Locale, "copy:menu")}
 	if len(targets) == 0 {
 		return false, h.respond(ctx, target, managedScreenContext(target, settings, notice+h.Texts.Get("bulk.no_targets", settings.Locale)), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
 	}
@@ -149,7 +149,7 @@ func (h *UpdateHandler) bulkConfirm(ctx context.Context, cb *CallbackQuery, targ
 		bold(escapeHTML(setting.value(settings))),
 		len(targets)) + "\n\n" + strings.Join(names, "\n")
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("bulk.apply", settings.Locale), "bulk:do:"+kind+":"+stamp)},
+		{button(h.Texts.Get("bulk.apply", settings.Locale), "copy:do:"+kind+":"+stamp)},
 		back,
 	}}
 	return false, h.respond(ctx, target, managedScreenContext(target, settings, text), &kb)
@@ -194,6 +194,6 @@ func (h *UpdateHandler) bulkApply(ctx context.Context, cb *CallbackQuery, screen
 	if skipped > 0 {
 		text += "\n" + h.Texts.Get("bulk.skipped", settings.Locale, skipped)
 	}
-	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "menu:settings")}}}
+	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "cfg:section:results")}}}
 	return h.respond(ctx, screen, managedScreenContext(screen, settings, text), &kb)
 }

@@ -2,8 +2,10 @@ package telegram
 
 import (
 	"context"
+	"cs2predictor/internal/domain/competition"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -32,12 +34,14 @@ func newPhotoAcceptingServer(t *testing.T) *httptest.Server {
 // PersonalBetsRepository.
 type progressionScoring struct {
 	*dataScoring
-	points        []scoring.ProgressionPoint
-	requestedChat common.ChatID
+	points          []scoring.ProgressionPoint
+	requestedChat   common.ChatID
+	requestedPeriod scoring.StatsPeriod
 }
 
-func (s *progressionScoring) PointsProgression(_ context.Context, chatID common.ChatID, _ scoring.StatsPeriod) ([]scoring.ProgressionPoint, error) {
+func (s *progressionScoring) PointsProgression(_ context.Context, chatID common.ChatID, period scoring.StatsPeriod) ([]scoring.ProgressionPoint, error) {
 	s.requestedChat = chatID
+	s.requestedPeriod = period
 	return s.points, nil
 }
 
@@ -67,7 +71,7 @@ func TestSendProgressionChart_DrawsEveryoneWhenAskedFromTheGroupItself(t *testin
 	handler.Client = NewClient(Config{BaseURL: srv.URL, Token: "test-token"}, srv.Client())
 
 	target := sendTarget(settings.ChatID, nil) // same chat as settings.ChatID => group context
-	if err := handler.sendProgressionChart(context.Background(), target, settings, scoring.AllTime(), common.UserID{Value: 1}); err != nil {
+	if err := handler.sendRankingChart(context.Background(), target, settings, scoring.AllTime(), common.UserID{Value: 1}, false, "rank:p:a:0"); err != nil {
 		t.Fatal(err)
 	}
 	if prog.requestedChat != settings.ChatID {
@@ -90,7 +94,7 @@ func TestSendProgressionChart_DrawsOnlyViewerWhenAskedFromADM(t *testing.T) {
 	handler.Client = NewClient(Config{BaseURL: srv.URL, Token: "test-token"}, srv.Client())
 
 	dmTarget := sendTarget(common.ChatID{Value: 999}, nil) // an admin's own DM, not the managed chat
-	if err := handler.sendProgressionChart(context.Background(), dmTarget, settings, scoring.AllTime(), common.UserID{Value: 1}); err != nil {
+	if err := handler.sendRankingChart(context.Background(), dmTarget, settings, scoring.AllTime(), common.UserID{Value: 1}, false, "rank:p:a:0"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -104,44 +108,12 @@ func TestSendProgressionChart_RepliesWithEmptyTextWhenNoData(t *testing.T) {
 	handler.Client = NewClient(Config{BaseURL: srv.URL, Token: "test-token"}, srv.Client())
 
 	target := sendTarget(settings.ChatID, nil)
-	if err := handler.sendProgressionChart(context.Background(), target, settings, scoring.AllTime(), common.UserID{Value: 1}); err != nil {
+	if err := handler.sendRankingChart(context.Background(), target, settings, scoring.AllTime(), common.UserID{Value: 1}, false, "rank:p:a:0"); err != nil {
 		t.Fatal(err)
 	}
 	text := recordedText((*calls)[0])
 	if text != ru(t, "chart.empty") {
 		t.Fatalf("expected the empty-chart message, got %q", text)
-	}
-}
-
-func TestChartCallbackData_RoundTripsEveryPeriodKind(t *testing.T) {
-	eventID := common.NewEventID()
-	cases := []scoring.StatsPeriod{
-		scoring.AllTime(),
-		scoring.ForYear(2026),
-		scoring.ForMonth(2026, time.September),
-		scoring.ForEvent(eventID),
-	}
-	for _, period := range cases {
-		data := chartCallbackData(period)
-		if data == "" {
-			t.Fatalf("empty callback data for period %+v", period)
-		}
-	}
-}
-
-func TestRankChartCallbackData_RoundTripsEveryPeriodKind(t *testing.T) {
-	eventID := common.NewEventID()
-	cases := []scoring.StatsPeriod{
-		scoring.AllTime(),
-		scoring.ForYear(2026),
-		scoring.ForMonth(2026, time.September),
-		scoring.ForEvent(eventID),
-	}
-	for _, period := range cases {
-		data := rankChartCallbackData(period)
-		if data == "" {
-			t.Fatalf("empty callback data for period %+v", period)
-		}
 	}
 }
 
@@ -160,7 +132,7 @@ func TestSendRankChart_DrawsEveryoneWhenAskedFromTheGroupItself(t *testing.T) {
 	handler.Client = NewClient(Config{BaseURL: srv.URL, Token: "test-token"}, srv.Client())
 
 	target := sendTarget(settings.ChatID, nil)
-	if err := handler.sendRankChart(context.Background(), target, settings, scoring.AllTime(), common.UserID{Value: 1}); err != nil {
+	if err := handler.sendRankingChart(context.Background(), target, settings, scoring.AllTime(), common.UserID{Value: 1}, true, "rank:p:a:0"); err != nil {
 		t.Fatal(err)
 	}
 	if prog.requestedChat != settings.ChatID {
@@ -177,7 +149,7 @@ func TestSendRankChart_RepliesWithEmptyTextWhenNoData(t *testing.T) {
 	handler.Client = NewClient(Config{BaseURL: srv.URL, Token: "test-token"}, srv.Client())
 
 	target := sendTarget(settings.ChatID, nil)
-	if err := handler.sendRankChart(context.Background(), target, settings, scoring.AllTime(), common.UserID{Value: 1}); err != nil {
+	if err := handler.sendRankingChart(context.Background(), target, settings, scoring.AllTime(), common.UserID{Value: 1}, true, "rank:p:a:0"); err != nil {
 		t.Fatal(err)
 	}
 	text := recordedText((*calls)[0])
@@ -210,5 +182,37 @@ func TestPublishGroupChartDoesNotReplyToEphemeralMenu(t *testing.T) {
 	})
 	if err := handler.publishChart(ctx, sendTarget(settings.ChatID, &topicID), []byte("PNG")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEmptyChartsReturnToFilteredBoard(t *testing.T) {
+	h, s, ids, calls := setupCleanupTest(t)
+	repo := &progressionScoring{dataScoring: &dataScoring{}}
+	h.Scoring = repo
+	for _, tc := range []struct {
+		period scoring.StatsPeriod
+		back   string
+	}{
+		{scoring.AllTime(), "g:stats"},
+		{scoring.ForYear(2026).ForGame(competition.GameCS2), "rank:years"},
+		{scoring.ForMonth(2026, time.September).ForGame(competition.GameDota2), "rank:months:2026"},
+		{scoring.ForEvent(ids[0]), tournamentDetailsRoute(ids[0], false, 7)},
+		{scoring.ForEvent(ids[0]), "rank:events:3"},
+	} {
+		board := sampleCallback(leaderboardPageData(tc.period, 2, tc.back, scoring.OrderAccuracy), true)
+		for _, rank := range []bool{false, true} {
+			*calls = nil
+			data := chartRoute(board, rank)
+			if len(chatScope(common.ChatID{Value: -1 << 63}).prefix()+data) > 64 {
+				t.Fatal("oversized chart button")
+			}
+			if _, err := h.routeCallback(t.Context(), dmCallback(data), s, data); err != nil {
+				t.Fatal(err)
+			}
+			buttons, _ := findKeyboardButtons(*calls)
+			if len(buttons) != 1 || buttons[0] != board || !reflect.DeepEqual(repo.requestedPeriod, tc.period) || repo.requestedChat != s.ChatID {
+				t.Fatalf("chart lost context: %v", buttons)
+			}
+		}
 	}
 }

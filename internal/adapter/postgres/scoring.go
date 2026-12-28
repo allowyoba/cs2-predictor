@@ -101,7 +101,7 @@ func (r *ScoringRepository) AvailableEventIDs(ctx context.Context, chatID common
 		 WHERE p.chat_id = $1
 		   AND m.status = 'FINISHED'
 		 GROUP BY m.event_id
-		 ORDER BY MAX(COALESCE(m.actual_started_at, m.scheduled_at)) DESC NULLS LAST`, chatID.Value)
+		 ORDER BY MAX(COALESCE(m.actual_started_at, m.scheduled_at)) DESC NULLS LAST, m.event_id`, chatID.Value)
 	if err != nil {
 		return nil, err
 	}

@@ -1,7 +1,10 @@
 # Odds publication and ranking modes
 
-Managers configure **Odds and rankings** in Mini App settings or the bot's odds
-settings. Enabling remains opt-in per chat; publication defaults to **2 (INFO)**.
+Open **Settings → Administration → Predictions → Odds** in a private chat or
+**Odds and rankings** in Mini App settings. Publication and ranking display have
+separate selectors. Review the consequences before applying a choice. Ranking
+visibility changes immediately. Informational sources have their own screen.
+The scoring scale is under **Predictions → Scoring**. Enabling remains opt-in per chat; publication defaults to **2 (INFO)**.
 Existing polls retain their original scoring rules. The enabled flag is frozen
 per tournament; a publication policy is frozen separately for each new poll.
 

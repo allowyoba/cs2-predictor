@@ -24,74 +24,74 @@ type screenUnderTest struct {
 func navigationScreens() []screenUnderTest {
 	return []screenUnderTest{
 		{
-			name: "group help", back: "menu:main",
+			name: "group help", back: "g:home",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
-				return h.helpView(context.Background(), target, s.Locale, "menu:main", false)
+				return h.helpView(context.Background(), target, s.Locale, "g:home", false)
 			},
 		},
 		{
-			name: "private help", back: "pstats:menu", private: true,
+			name: "private help", back: "d:home", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
-				return h.helpView(context.Background(), target, s.Locale, "pstats:menu", true)
+				return h.helpView(context.Background(), target, s.Locale, "d:home", true)
 			},
 		},
 		{
-			name: "chat settings", back: "menu:main",
+			name: "chat settings", back: "g:home",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
-				return h.settingsView(context.Background(), target, s, false)
+				return h.settingsView(context.Background(), target, s)
 			},
 		},
 		{
-			name: "games", back: "settings:section:tournaments",
+			name: "games", back: "cfg:section:tournaments",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.gamesView(context.Background(), target, s)
 			},
 		},
 		{
-			name: "chat timezone", back: "settings:section:messages",
+			name: "chat timezone", back: "cfg:section:messages",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.timezoneView(context.Background(), target, s)
 			},
 		},
 		{
-			name: "quiet hours", back: "settings:notify",
+			name: "quiet hours", back: "cfg:notify",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.quietHoursView(context.Background(), target, s)
 			},
 		},
 		{
-			name: "personal timezone", back: "pstats:settings", private: true,
+			name: "personal timezone", back: "d:settings", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.userTimezoneView(context.Background(), target, common.UserID{Value: 7}, s.Locale)
 			},
 		},
 		{
-			name: "tournaments", back: "menu:main",
+			name: "tournaments", back: "g:home",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.eventMenu(context.Background(), target, s)
 			},
 		},
 		{
-			name: "team and player follows", back: "menu:main",
+			name: "team and player follows", back: "g:home",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.targetsMenu(context.Background(), target, s)
 			},
 		},
 		{
-			name: "add tournament", back: "menu:events",
+			name: "add tournament", back: "admin:events",
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.eventAddMenu(context.Background(), target, s)
 			},
 		},
 		{
-			name: "personal form", back: "pstats:menu", private: true,
+			name: "personal form", back: "d:profile", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				h.Scoring = stubScoringWithInsights{}
 				return h.renderPersonalInsights(context.Background(), target, common.UserID{Value: 7}, s.Locale, "", nil)
 			},
 		},
 		{
-			name: "personal results", back: "pstats:menu", private: true,
+			name: "personal results", back: "d:profile", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.privateResultsMenu(context.Background(), target, common.UserID{Value: 7}, s.Locale)
 			},
@@ -100,7 +100,7 @@ func navigationScreens() []screenUnderTest {
 			// Opened from the system panel, so it returns there — this one
 			// used to drop the reader into the personal dashboard, a
 			// section they were never in.
-			name: "team match review", back: "hub:system", private: true,
+			name: "team match review", back: "ops:home", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				h.TeamMatchOperatorChatIDs = []int64{7}
 				h.TeamMatches = emptyTeamMatches{}
@@ -108,7 +108,7 @@ func navigationScreens() []screenUnderTest {
 			},
 		},
 		{
-			name: "achievements, hub access", back: "pstats:menu", private: true,
+			name: "achievements, hub access", back: "d:profile", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				userID := common.UserID{Value: 7}
 				if err := h.Chats.RecordManaged(context.Background(), s.ChatID, userID); err != nil {
@@ -119,7 +119,7 @@ func navigationScreens() []screenUnderTest {
 			},
 		},
 		{
-			name: "ideas", back: "pstats:settings", private: true,
+			name: "ideas", back: "d:settings", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.suggestionMenu(context.Background(), target, s.Locale)
 			},
@@ -127,7 +127,7 @@ func navigationScreens() []screenUnderTest {
 		{
 			// No managed chat and no operator role: privateStatsMenu is this
 			// person's actual root, so Settings returns there.
-			name: "personal settings, no hub", back: "pstats:menu", private: true,
+			name: "personal settings, no hub", back: "d:home", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				return h.privateSettingsMenu(context.Background(), target, common.UserID{Value: 7}, s.Locale)
 			},
@@ -136,7 +136,7 @@ func navigationScreens() []screenUnderTest {
 			// Manages a chat, so modeHub sits above privateStatsMenu and offers
 			// Settings itself — this used to send the reader back to the
 			// personal cabinet regardless, a screen they were never on.
-			name: "personal settings, hub access", back: "hub:root", private: true,
+			name: "personal settings, hub access", back: "d:home", private: true,
 			render: func(t *testing.T, h *UpdateHandler, s chat.Settings, target replyTarget) error {
 				userID := common.UserID{Value: 7}
 				if err := h.Chats.RecordManaged(context.Background(), s.ChatID, userID); err != nil {

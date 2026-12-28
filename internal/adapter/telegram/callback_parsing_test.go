@@ -1,57 +1,16 @@
 package telegram
 
 import (
-	"reflect"
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
 
-// Callback data is the one input a user can forge by hand — an old button
-// from a year-old message, or a crafted string. Every parser here has to
-// answer "no" rather than panic or silently pick a wrong period.
-
-func TestParseChartPeriod_ReadsEveryPeriodEncoding(t *testing.T) {
-	eventID := common.NewEventID()
-	cases := []struct {
-		name  string
-		parts []string
-		want  scoring.StatsPeriod
-	}{
-		{"all time", []string{"a"}, scoring.AllTime()},
-		{"year", []string{"y", "2026"}, scoring.ForYear(2026)},
-		{"month", []string{"m", "2026-03"}, scoring.ForMonth(2026, time.March)},
-		{"event", []string{"e", eventID.Value.String()}, scoring.ForEvent(eventID)},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got, err := parseChartPeriod(c.parts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(got, c.want) {
-				t.Fatalf("parseChartPeriod(%v) = %+v, want %+v", c.parts, got, c.want)
-			}
-		})
-	}
-}
-
-func TestParseChartPeriod_RejectsAnythingItCannotRead(t *testing.T) {
-	for _, parts := range [][]string{
-		nil,
-		{},
-		{"z"},
-		{"y"},                     // a year kind with no year
-		{"y", "not-a-year"},       //
-		{"m"},                     // likewise for months...
-		{"m", "2026-13"},          // ...including an impossible one
-		{"e", "not-a-uuid"},       //
-		{"a", "trailing", "junk"}, // all-time takes no arguments
-	} {
-		if _, err := parseChartPeriod(parts); err == nil && len(parts) != 3 {
-			t.Fatalf("expected %v to be rejected", parts)
+func TestRankingPageRejectsMalformedPeriods(t *testing.T) {
+	for _, tail := range []string{"", "z:1", "y:2026", "y:bad:0:r", "m:202613:0:m", "m:202601:-1:r", "e:bad:0", "a:1:junk", "m:202601:1:y"} {
+		if _, err := parseRankingPage("rank:c:" + tail); err == nil {
+			t.Fatalf("accepted %q", tail)
 		}
 	}
 }
@@ -74,10 +33,10 @@ func TestParseInvitationDeepLink(t *testing.T) {
 // back button after paging is the same one the user arrived through.
 func TestStatsBackCode(t *testing.T) {
 	cases := map[string]string{
-		"stats:years":       "y",
-		"stats:months:2026": "m",
-		"stats:root":        "r",
-		"":                  "r",
+		"rank:years":       "y",
+		"rank:months:2026": "m",
+		"stats:root":       "r",
+		"":                 "r",
 	}
 	for data, want := range cases {
 		if got := statsBackCode(data); got != want {

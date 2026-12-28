@@ -10,11 +10,8 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// dota2ToggleCallback is the tap on Dota 2's toggle, made by manager 1 —
-// every test here is about what the toggle does, not about who tapped it
-// or which game it was.
-func dota2ToggleCallback() *CallbackQuery {
-	data := "settings:games:toggle:" + string(competition.GameDota2)
+func dota2SettingCallback(action string) *CallbackQuery {
+	data := "cfg:games:" + action + ":" + string(competition.GameDota2)
 	return &CallbackQuery{
 		ID: "cb-games", From: User{ID: 1, FirstName: "Manager"},
 		Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data,
@@ -34,7 +31,7 @@ func TestGames_EnablingAnnouncesItInTheChat(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := handler.handleCallback(context.Background(), dota2ToggleCallback()); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(dota2SettingCallback("on"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -84,7 +81,7 @@ func TestGames_DisablingWaitsForASecondManager(t *testing.T) {
 	approvals := newFakePendingApprovals()
 	handler.PendingApprovals = approvals
 
-	if err := handler.handleCallback(context.Background(), dota2ToggleCallback()); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(dota2SettingCallback("off"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -112,7 +109,7 @@ func TestGames_DisablingWaitsForASecondManager(t *testing.T) {
 	// The requester's own confirmation is refused...
 	confirm := "unsubok:" + pending.ID.String()
 	selfCB := &CallbackQuery{ID: "cb-self", From: User{ID: 1, FirstName: "Manager"}, Message: &Message{Chat: Chat{ID: 1, Type: "private"}}, Data: &confirm}
-	if err := handler.handleCallback(context.Background(), selfCB); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(selfCB)); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := chats.Find(context.Background(), chatID); !after.GameEnabled(competition.GameDota2) {
@@ -122,7 +119,7 @@ func TestGames_DisablingWaitsForASecondManager(t *testing.T) {
 	// ...and the other manager's is honoured.
 	*calls = nil
 	otherCB := &CallbackQuery{ID: "cb-other", From: User{ID: 2, FirstName: "Second"}, Message: &Message{Chat: Chat{ID: 2, Type: "private"}}, Data: &confirm}
-	if err := handler.handleCallback(context.Background(), otherCB); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(otherCB)); err != nil {
 		t.Fatal(err)
 	}
 	after, err := chats.Find(context.Background(), chatID)
@@ -164,7 +161,7 @@ func TestGames_DisablingIsSelfConfirmableWithNoOtherManager(t *testing.T) {
 	approvals := newFakePendingApprovals()
 	handler.PendingApprovals = approvals
 
-	if err := handler.handleCallback(context.Background(), dota2ToggleCallback()); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(dota2SettingCallback("off"))); err != nil {
 		t.Fatal(err)
 	}
 	var pending chat.PendingApproval
@@ -177,7 +174,7 @@ func TestGames_DisablingIsSelfConfirmableWithNoOtherManager(t *testing.T) {
 
 	confirm := "unsubok:" + pending.ID.String()
 	cb := &CallbackQuery{ID: "cb-self", From: User{ID: 1, FirstName: "Manager"}, Message: &Message{Chat: Chat{ID: 1, Type: "private"}}, Data: &confirm}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	after, err := chats.Find(context.Background(), chatID)
@@ -214,7 +211,7 @@ func TestGames_RejectingADisableRequestUsesGameWording(t *testing.T) {
 	approvals := newFakePendingApprovals()
 	handler.PendingApprovals = approvals
 
-	if err := handler.handleCallback(context.Background(), dota2ToggleCallback()); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(dota2SettingCallback("off"))); err != nil {
 		t.Fatal(err)
 	}
 	var pending chat.PendingApproval
@@ -225,7 +222,7 @@ func TestGames_RejectingADisableRequestUsesGameWording(t *testing.T) {
 	*calls = nil
 	reject := "unsubreject:" + pending.ID.String()
 	cb := &CallbackQuery{ID: "cb-reject", From: User{ID: 2, FirstName: "Second"}, Message: &Message{Chat: Chat{ID: 2, Type: "private"}}, Data: &reject}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 

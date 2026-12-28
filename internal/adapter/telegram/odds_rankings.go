@@ -3,16 +3,12 @@ package telegram
 import (
 	"context"
 	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 	"cs2predictor/internal/platform/widget"
 	"fmt"
-	"github.com/google/uuid"
-	"strconv"
 	"strings"
-	"time"
 )
 
 type oddsPeriodReader interface {
@@ -32,78 +28,31 @@ func oddsRows(rows []scoring.UserStanding) string {
 	}
 	return strings.Join(lines, "\n")
 }
-func oddsPeriodCallback(p scoring.StatsPeriod, page int) string {
-	kind, value := "a", "-"
-	switch p.Kind {
-	case scoring.PeriodEvent:
-		kind = "e"
-		value = strings.ReplaceAll(p.EventID.Value.String(), "-", "")
-	case scoring.PeriodMonth:
-		kind = "m"
-		value = fmt.Sprintf("%04d%02d", p.Year, p.Month)
-	case scoring.PeriodYear:
-		kind = "y"
-		value = strconv.Itoa(p.Year)
-	case scoring.PeriodDay:
-		kind = "d"
-		value = p.Day.Format("20060102")
-	}
-	return fmt.Sprintf("stats:ob:%s:%s:%s:%d", kind, value, p.Game, page)
+
+type oddsBoardKey struct{}
+
+func oddsBoardRoute(period scoring.StatsPeriod, page int, back string) string {
+	return strings.Replace(leaderboardPageData(period, page, back), "rank:p:", "rank:k:", 1)
 }
-func (h *UpdateHandler) oddsPeriodRoute(ctx context.Context, target replyTarget, settings chat.Settings, data string) error {
-	parts := strings.Split(strings.TrimPrefix(data, "stats:ob:"), ":")
-	if len(parts) != 4 {
-		return newValidationError("invalid ranking")
+
+func (h *UpdateHandler) rankingTabs(settings chat.Settings, period scoring.StatsPeriod, page int, back string, odds bool) []InlineButton {
+	points := h.Texts.Get("dashboard.points", settings.Locale)
+	coeff := h.Texts.Get("dashboard.odds", settings.Locale)
+	if odds {
+		coeff = "✓ " + coeff
+	} else {
+		points = "✓ " + points
 	}
-	period := scoring.AllTime()
-	switch parts[0] {
-	case "a":
-	case "e":
-		id, err := uuid.Parse(parts[1])
-		if err != nil {
-			return newValidationError("invalid event")
-		}
-		period = scoring.ForEvent(common.EventID{Value: id})
-	case "y":
-		y, err := strconv.Atoi(parts[1])
-		if err != nil || !validOddsYear(y) {
-			return newValidationError("invalid year")
-		}
-		period = scoring.ForYear(y)
-	case "m":
-		d, err := time.Parse("200601", parts[1])
-		if err != nil {
-			return newValidationError("invalid month")
-		}
-		period = scoring.ForMonth(d.Year(), d.Month())
-	case "d":
-		d, err := time.Parse("20060102", parts[1])
-		if err != nil {
-			return newValidationError("invalid day")
-		}
-		period.Kind = scoring.PeriodDay
-		period.Day = d
-	default:
-		return newValidationError("invalid period")
-	}
-	if parts[2] != "" && parts[2] != "CS2" && parts[2] != "DOTA2" {
-		return newValidationError("invalid game")
-	}
-	period.Game = competition.GameCode(parts[2])
-	page, _ := strconv.Atoi(parts[3])
-	return h.renderOddsPeriod(ctx, target, settings, period, page)
+	return []InlineButton{button(points, leaderboardPageData(period, page, back)), button(coeff, oddsBoardRoute(period, page, back))}
 }
-func (h *UpdateHandler) renderOddsPeriod(ctx context.Context, target replyTarget, settings chat.Settings, period scoring.StatsPeriod, page int) error {
-	policy, err := h.oddsRankingPolicy(ctx, settings.ChatID)
-	if err != nil {
-		return err
-	}
+
+func (h *UpdateHandler) renderOddsPeriod(ctx context.Context, target replyTarget, settings chat.Settings, period scoring.StatsPeriod, page int, back string, viewer common.UserID, policy prediction.OddsPolicy) error {
 	if !policy.ShowOdds() {
-		return h.respond(ctx, target, h.Texts.Get("odds.hidden", settings.Locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, "menu:stats")}}})
+		return h.respond(ctx, target, h.Texts.Get("odds.hidden", settings.Locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(settings.Locale, back)}}})
 	}
 	reader, ok := h.Odds.(oddsPeriodReader)
 	if !ok {
-		return nil
+		return h.refuse(ctx, target, settings.Locale, back)
 	}
 	rows, err := reader.OddsLeaderboardPeriod(ctx, settings.ChatID, period)
 	if err != nil {
@@ -114,6 +63,14 @@ func (h *UpdateHandler) renderOddsPeriod(ctx context.Context, target replyTarget
 	start := page * leaderboardPageSize
 	visible := rows[start:min(start+leaderboardPageSize, len(rows))]
 	body := oddsDetails(visible, settings.Locale)
+	if target.chatID != settings.ChatID {
+		for i, row := range rows {
+			if row.UserID == viewer && (i < start || i >= start+len(visible)) {
+				body += "\n\n" + oddsDetails(rows[i:i+1], settings.Locale)
+				break
+			}
+		}
+	}
 	if body == "" {
 		body = h.Texts.Get("stats.empty", settings.Locale)
 	}
@@ -121,28 +78,26 @@ func (h *UpdateHandler) renderOddsPeriod(ctx context.Context, target replyTarget
 	if err != nil {
 		return err
 	}
-	text := h.Texts.Get("odds.title", settings.Locale) + " · " + escapeHTML(title) + "\n\n" + body + "\n\n" + h.Texts.Get("odds.rules", settings.Locale)
+	text := h.Texts.Get("odds.title", settings.Locale) + " · " + escapeHTML(title+h.statsGameSuffix(settings, period)) + "\n\n" + body + "\n\n" + h.Texts.Get("odds.rules", settings.Locale)
 	kb := [][]InlineButton{}
-	if nav := paginationRow(page, pages, h.Texts.Get("stats.page", settings.Locale, page+1, pages), func(n int) string { return oddsPeriodCallback(period, n) }); nav != nil {
+	if nav := paginationRow(page, pages, h.Texts.Get("stats.page", settings.Locale, page+1, pages), func(n int) string { return oddsBoardRoute(period, n, back) }); nav != nil {
 		kb = append(kb, nav)
 	}
 	if policy.ShowStandard() {
-		kb = append(kb, []InlineButton{button(h.Texts.Get("odds.standard", settings.Locale), leaderboardPageData(period, 0, "menu:stats", scoring.OrderPoints))})
+		kb = append(kb, h.rankingTabs(settings, period, page, back, true))
 	}
-	kb = append(kb, []InlineButton{h.backButton(settings.Locale, "menu:stats")})
+	kb = append(kb, []InlineButton{h.backButton(settings.Locale, back)})
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: kb})
 }
-
-func validOddsYear(year int) bool { return year >= 2000 && year <= 2100 }
 
 func (h *UpdateHandler) oddsMenuRows(ctx context.Context, settings chat.Settings) [][]InlineButton {
 	if _, ok := h.Odds.(oddsPeriodReader); !ok {
 		return nil
 	}
-	rows := [][]InlineButton{{button(h.Texts.Get("odds.contests", settings.Locale), "odds:contests")}}
+	rows := [][]InlineButton{{button(h.Texts.Get("odds.contests", settings.Locale), "rank:open:0")}}
 	policy, err := h.oddsRankingPolicy(ctx, settings.ChatID)
 	if err == nil && policy.ShowOdds() {
-		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.full", settings.Locale), oddsPeriodCallback(scoring.AllTime(), 0))})
+		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.full", settings.Locale), oddsBoardRoute(scoring.AllTime(), 0, "g:stats"))})
 	}
 	return rows
 }

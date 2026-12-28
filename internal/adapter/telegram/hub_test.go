@@ -28,8 +28,8 @@ func TestStartLanding_NoRolesGoesStraightToPersonalDashboard(t *testing.T) {
 	if err := handler.handlePrivateMessage(context.Background(), startMsg()); err != nil {
 		t.Fatal(err)
 	}
-	if chats.managedChatChecks != 1 {
-		t.Fatalf("managed group checks = %d, want 1", chats.managedChatChecks)
+	if chats.managedChatChecks != 0 {
+		t.Fatalf("managed group checks = %d, want 0", chats.managedChatChecks)
 	}
 	body := findSendMessageText(t, *calls)
 	if !strings.Contains(body, ru(t, "private.cabinet_choose")) || slicesContainLabel(buttonLabels(t, lastKeyboardCall(t, *calls)), ru(t, "hub.admin")) {
@@ -37,7 +37,7 @@ func TestStartLanding_NoRolesGoesStraightToPersonalDashboard(t *testing.T) {
 	}
 }
 
-func TestStartLanding_ManagerSeesPredictionsAndManagementTogether(t *testing.T) {
+func TestDashboardManagerOpensSettings(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server)
@@ -59,15 +59,21 @@ func TestStartLanding_ManagerSeesPredictionsAndManagementTogether(t *testing.T) 
 		t.Fatalf("expected the shared personal screen, got %q", body)
 	}
 	labels := buttonLabels(t, lastKeyboardCall(t, *calls))
-	if !slicesContainLabel(labels, ru(t, "private.results")) || !slicesContainLabel(labels, ru(t, "hub.admin")) {
-		t.Fatalf("expected personal + manage buttons, got %v", labels)
+	if !slicesContainLabel(labels, ru(t, "dashboard.predictions")) || slicesContainLabel(labels, ru(t, "hub.admin")) {
+		t.Fatal("management on home")
 	}
-	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "hub:admin")); err != nil {
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "d:settings")); err != nil {
+		t.Fatal(err)
+	}
+	if !slicesContainLabel(buttonLabels(t, lastKeyboardCall(t, *calls)), ru(t, "hub.admin")) {
+		t.Fatal("missing management")
+	}
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "admin:open")); err != nil {
 		t.Fatal(err)
 	}
 	labels = buttonLabels(t, lastKeyboardCall(t, *calls))
-	if !slicesContainLabel(labels, ru(t, "hub.manage")) {
-		t.Fatalf("group management missing: %v", labels)
+	if !slicesContainLabel(labels, ru(t, "settings.section_tournaments")) || slicesContainLabel(labels, ru(t, "hub.manage")) {
+		t.Fatal("one group should open directly")
 	}
 	if slicesContainLabel(labels, ru(t, "hub.system")) {
 		t.Fatalf("expected no system-tools button for a non-operator, got %v", labels)
@@ -84,12 +90,18 @@ func TestStartLanding_RootOperatorReachesSystemToolsThroughManagement(t *testing
 		t.Fatal(err)
 	}
 	labels := buttonLabels(t, lastKeyboardCall(t, *calls))
-	for _, want := range []string{ru(t, "private.results"), ru(t, "hub.admin")} {
+	for _, want := range []string{ru(t, "dashboard.profile"), ru(t, "private.settings")} {
 		if !slicesContainLabel(labels, want) {
 			t.Fatalf("expected button %q, got %v", want, labels)
 		}
 	}
-	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "hub:admin")); err != nil {
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "d:settings")); err != nil {
+		t.Fatal(err)
+	}
+	if !slicesContainLabel(buttonLabels(t, lastKeyboardCall(t, *calls)), ru(t, "hub.admin")) {
+		t.Fatal("missing operator tools")
+	}
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, "admin:open")); err != nil {
 		t.Fatal(err)
 	}
 	if labels := buttonLabels(t, lastKeyboardCall(t, *calls)); !slicesContainLabel(labels, ru(t, "hub.system")) {
@@ -102,7 +114,7 @@ func TestSystemToolsMenu_DeniedForNonOperator(t *testing.T) {
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "hub:system")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "ops:home")); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(lastText(*calls), ru(t, "error.forbidden")) {
@@ -118,7 +130,7 @@ func TestSystemToolsMenu_RootSeesProviderStatusAndOperatorsButDelegateDoesNot(t 
 	handler.TeamMatchOperators = newFakeTeamMatchOperatorRepo()
 	handler.TeamMatchOperators.(*fakeTeamMatchOperatorRepo).appointed[2] = true
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "hub:system")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "ops:home")); err != nil {
 		t.Fatal(err)
 	}
 	rootLabels := buttonLabels(t, lastKeyboardCall(t, *calls))
@@ -130,7 +142,7 @@ func TestSystemToolsMenu_RootSeesProviderStatusAndOperatorsButDelegateDoesNot(t 
 	}
 
 	*calls = nil
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "hub:system")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "ops:home")); err != nil {
 		t.Fatal(err)
 	}
 	delegateLabels := buttonLabels(t, lastKeyboardCall(t, *calls))
@@ -145,77 +157,25 @@ func TestSystemToolsMenu_RootSeesProviderStatusAndOperatorsButDelegateDoesNot(t 
 	}
 }
 
-// TestPrivateStatsMenu_OffersBackToHubForSomeoneWhoHasOne is a regression
-// test for a real navigation dead end: an operator (or manager) who opened
-// their personal dashboard via hub:personal had no way back to the hub —
-// privateStatsMenu rendered no back button at all.
-func TestPrivateStatsMenu_OffersBackToHubForSomeoneWhoHasOne(t *testing.T) {
+func TestDashboardHasFixedRowsAndRejectsRetiredButtons(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
-	handler.TeamMatchOperatorChatIDs = []int64{1}
-
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "hub:personal")); err != nil {
+	if err := handler.handlePrivateMessage(t.Context(), startMsg()); err != nil {
 		t.Fatal(err)
 	}
-	cds, _ := findKeyboardButtons([]map[string]any{lastKeyboardCall(t, *calls)})
-	if !containsPrefix(cds, "hub:root") {
-		t.Fatalf("expected a back-to-hub button, got callback data %v", cds)
+	keys, _ := findKeyboardButtons(*calls)
+	if !slices.Equal(keys, []string{"d:matches", "d:predictions", "d:rank", "d:events", "d:profile", "d:settings"}) {
+		t.Fatalf("dashboard: %v", keys)
 	}
-}
-
-// TestPrivateStatsMenu_NoHubButtonForAPlainVoter is the flip side: someone
-// with no managed chat and no operator role never saw the hub in the first
-// place (see TestStartLanding_NoRolesGoesStraightToPersonalDashboard), so a
-// back-to-hub button here would point nowhere useful.
-func TestPrivateStatsMenu_NoHubButtonForAPlainVoter(t *testing.T) {
-	server, calls := newRecordingServer(t)
-	defer server.Close()
-	handler, _ := newTestHandler(t, server)
-
-	if err := handler.handlePrivateMessage(context.Background(), startMsg()); err != nil {
-		t.Fatal(err)
-	}
-	cds, _ := findKeyboardButtons([]map[string]any{lastKeyboardCall(t, *calls)})
-	if containsPrefix(cds, "hub:root") {
-		t.Fatalf("a plain voter with no hub access must not see a back-to-hub button, got %v", cds)
-	}
-}
-
-// TestManagedChatsMenu_BackTargetMatchesHowItWasReached is a regression test
-// for the same class of bug: managedChatsMenu always sent its back button
-// to "pstats:menu" regardless of entry point, stranding an operator who
-// opened it via hub:manage — they'd be bounced sideways into the unrelated
-// personal-stats screen instead of back to the hub.
-func TestManagedChatsMenu_BackTargetMatchesHowItWasReached(t *testing.T) {
-	server, calls := newRecordingServer(t)
-	defer server.Close()
-	handler, chats := newTestHandler(t, server)
-	handler.TeamMatchOperatorChatIDs = []int64{1}
-	userID := common.UserID{Value: 1}
-	chatID := common.ChatID{Value: -1}
-	if _, err := chats.Save(context.Background(), chat.Settings{ChatID: chatID, Title: "Test Chat", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := chats.RecordManaged(context.Background(), chatID, userID); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "hub:manage")); err != nil {
-		t.Fatal(err)
-	}
-	cds, _ := findKeyboardButtons([]map[string]any{lastKeyboardCall(t, *calls)})
-	if !containsPrefix(cds, "hub:root") {
-		t.Fatalf("expected the back button to return to the hub when reached via hub:manage, got %v", cds)
-	}
-
-	*calls = nil
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "manage:chats")); err != nil {
-		t.Fatal(err)
-	}
-	cds, _ = findKeyboardButtons([]map[string]any{lastKeyboardCall(t, *calls)})
-	if !containsPrefix(cds, "pstats:menu") {
-		t.Fatalf("expected the back button to return to personal stats when reached via manage:chats, got %v", cds)
+	for _, old := range []string{"noop", "hub:outbox:replay", "hub:provider_status", "duel:home", "season:month", "hub:personal", "hub:manage", "pstats:menu", "hub:root"} {
+		*calls = nil
+		if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, old)); err != nil {
+			t.Fatal(err)
+		}
+		if len(*calls) != 1 || (*calls)[0]["__method"] != "answerCallbackQuery" || (*calls)[0]["text"] != ru(t, "dashboard.expired") {
+			t.Fatal("retired button changed the message")
+		}
 	}
 }
 
@@ -229,11 +189,11 @@ func TestProviderStatusView_OffersBackToSystemTools(t *testing.T) {
 	handler, _ := newTestHandler(t, server)
 	handler.TeamMatchOperatorChatIDs = []int64{1}
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "hub:provider_status")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "ops:provider_status")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons([]map[string]any{lastKeyboardCall(t, *calls)})
-	if !containsPrefix(cds, "hub:system") {
+	if !containsPrefix(cds, "ops:home") {
 		t.Fatalf("expected a back-to-system-tools button, got %v", cds)
 	}
 }
@@ -247,11 +207,11 @@ func TestListTeamMatchOperators_OffersBackToSystemTools(t *testing.T) {
 	handler.TeamMatchOperatorChatIDs = []int64{1}
 	handler.TeamMatchOperators = newFakeTeamMatchOperatorRepo()
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "hub:team_match_operators")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "ops:team_match_operators")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons([]map[string]any{lastKeyboardCall(t, *calls)})
-	if !containsPrefix(cds, "hub:system") {
+	if !containsPrefix(cds, "ops:home") {
 		t.Fatalf("expected a back-to-system-tools button, got %v", cds)
 	}
 }
@@ -279,34 +239,41 @@ func lastKeyboardCall(t *testing.T, calls []map[string]any) map[string]any {
 	return nil
 }
 
-// Group management belongs to exactly one place: the hub. It used to be
-// offered twice — once there, and again as a row inside the personal
-// dashboard — and the second copy was shown to everyone, including the
-// majority who manage nothing and could only ever reach an empty list.
-func TestPrivateStatsMenu_DoesNotDuplicateGroupManagement(t *testing.T) {
+func TestManagerBackReturnsToPickerOrSettings(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
-	handler, chats := newTestHandler(t, server)
-	handler.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
-	userID := common.UserID{Value: 1}
-	chatID := common.ChatID{Value: -1}
-	if _, err := chats.Save(context.Background(), chat.Settings{ChatID: chatID, Title: "Test Chat", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}); err != nil {
-		t.Fatal(err)
+	h, chats := newTestHandler(t, server)
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
+	user := common.UserID{Value: 1}
+	tap := func(data string) []string {
+		t.Helper()
+		*calls = nil
+		if err := h.handleCallback(t.Context(), teamMatchPrivateCB(1, data)); err != nil {
+			t.Fatal(err)
+		}
+		keys, _ := findKeyboardButtons(*calls)
+		return keys
 	}
-	if err := chats.RecordManaged(context.Background(), chatID, userID); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "hub:personal")); err != nil {
-		t.Fatal(err)
-	}
-	buttons, _ := findKeyboardButtons([]map[string]any{lastKeyboardCall(t, *calls)})
-	if slices.Contains(buttons, "manage:chats") {
-		t.Fatalf("the personal dashboard must not offer group management; buttons: %v", buttons)
-	}
-	// Still one tap away: the back row leads to the hub, which carries the
-	// single remaining entry.
-	if !slices.Contains(buttons, "hub:root") {
-		t.Fatalf("expected a back row to the hub, got %v", buttons)
+	for _, n := range []int64{-1, -2} {
+		id := common.ChatID{Value: n}
+		chats.settings[n] = chat.Settings{ChatID: id, Active: true, Title: "Group", Locale: common.LocaleRU}
+		chats.managed[[2]int64{n, user.Value}] = true
+		keys := tap("admin:open")
+		if n == -2 {
+			if !slices.Contains(keys, cbManageOpen(id)) {
+				t.Fatal("missing picker")
+			}
+			keys = tap(cbManageOpen(id))
+		}
+		if !slices.Contains(keys, "admin:return") {
+			t.Fatal("missing group exit")
+		}
+		keys = tap(chatScope(id).prefix() + "admin:return")
+		if n == -1 && !slices.Contains(keys, "d:home") {
+			t.Fatal("single group loops back to itself")
+		}
+		if n == -2 && !slices.Contains(keys, cbManageOpen(id)) {
+			t.Fatal("lost group picker")
+		}
 	}
 }

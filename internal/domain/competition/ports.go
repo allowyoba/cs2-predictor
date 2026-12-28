@@ -119,5 +119,5 @@ func (e *PartialMatchFetchError) Unwrap() error { return e.Cause }
 
 // AvailableEventsCatalog excludes active subscriptions before pagination.
 type AvailableEventsCatalog interface {
-	SearchAvailableEvents(context.Context, common.ChatID, string, int, bool, []GameCode) ([]Event, error)
+	AvailableEventPage(context.Context, common.ChatID, string, int, int, bool, []GameCode) ([]Event, error)
 }

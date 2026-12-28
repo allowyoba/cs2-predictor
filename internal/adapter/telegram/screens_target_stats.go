@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"strconv"
 	"strings"
@@ -20,8 +21,25 @@ func followKindToken(kind subscription.TargetKind) string {
 	}
 	return "T"
 }
-func followYearData(kind subscription.TargetKind, id string, year, page int) string {
-	return fmt.Sprintf("fy:%s:%s:%d:%d", followKindToken(kind), compactUUIDString(id), year, page)
+
+type followBoard struct {
+	followSelection
+	managed bool
+}
+
+func (b followBoard) data(year, page int) string {
+	source := "g"
+	if b.managed {
+		source = ternary(b.browse, "v", "i") + strconv.FormatInt(int64(b.page), 36)
+	}
+	return fmt.Sprintf("rank:f:%s:%s:%d:%s:%s", followKindToken(b.kind), base64.RawURLEncoding.EncodeToString(b.id[:]), year, strconv.FormatInt(int64(page), 36), source)
+}
+
+func (b followBoard) back() string {
+	if b.managed {
+		return b.route(ternary(b.browse, "v", "i"))
+	}
+	return "rank:follows"
 }
 
 func (h *UpdateHandler) targetStatsMenu(ctx context.Context, target replyTarget, settings chat.Settings) error {
@@ -38,38 +56,35 @@ func (h *UpdateHandler) targetStatsMenu(ctx context.Context, target replyTarget,
 			}
 			name := sub.TargetName
 			if name == "" {
-				name = sub.TargetID
+				continue
 			}
+			id, err := uuid.Parse(sub.TargetID)
+			if err != nil || id == uuid.Nil {
+				continue
+			}
+			board := followBoard{followSelection: followSelection{kind: sub.Kind, id: id}}
 			prefix := "👥 "
 			if sub.Kind == subscription.TargetPlayer {
 				prefix = "👤 "
 			}
-			rows = append(rows, []InlineButton{button(prefix+truncate(name, 40), followYearData(sub.Kind, sub.TargetID, year, 0))})
+			rows = append(rows, []InlineButton{button(prefix+truncate(name, 40), board.data(year, 0))})
 		}
 	}
 	body := h.Texts.Get("follow.stats_title", settings.Locale)
 	if len(rows) == 0 {
 		body += "\n\n" + h.Texts.Get("targets.empty", settings.Locale)
 	}
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "menu:stats")})
+	rows = append(rows, []InlineButton{h.backButton(settings.Locale, "g:stats")})
 	return h.respond(ctx, target, managedScreenContext(target, settings, body), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-func (h *UpdateHandler) targetTeamStats(ctx context.Context, target replyTarget, settings chat.Settings, id string, viewer common.UserID) error {
-	return h.followYearStats(ctx, target, settings, subscription.TargetTeam, id, h.Clock.Now().In(chat.ZoneOrDefault(settings.Timezone)).Year(), 0, viewer)
-}
-
-func (h *UpdateHandler) followYearStats(ctx context.Context, target replyTarget, settings chat.Settings, kind subscription.TargetKind, id string, year, page int, viewer common.UserID) error {
-	parsed, err := uuid.Parse(id)
-	if err != nil {
-		return newValidationError("invalid target id")
-	}
-	id = parsed.String()
+func (h *UpdateHandler) followYearStats(ctx context.Context, target replyTarget, settings chat.Settings, board followBoard, year, page int, viewer common.UserID) error {
+	kind, id := board.kind, board.id.String()
 	currentYear := h.Clock.Now().In(chat.ZoneOrDefault(settings.Timezone)).Year()
 	if year < 2000 || year > currentYear {
 		return newValidationError("invalid year")
 	}
-	name := id
+	name := ""
 	if h.Targets != nil {
 		subs, err := h.Targets.TargetSubscriptions(ctx, settings.ChatID)
 		if err != nil {
@@ -81,6 +96,9 @@ func (h *UpdateHandler) followYearStats(ctx context.Context, target replyTarget,
 				break
 			}
 		}
+	}
+	if name == "" {
+		return h.refuse(ctx, target, settings.Locale, board.back())
 	}
 	standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForYear(year).ForFollow(string(kind), id))
 	if err != nil {
@@ -102,14 +120,17 @@ func (h *UpdateHandler) followYearStats(ctx context.Context, target replyTarget,
 		text += "\n\n" + h.Texts.Get("follow.expert_minimum", settings.Locale)
 	}
 	rows := [][]InlineButton{}
-	if nav := paginationRow(page, pages, fmt.Sprintf("%d / %d", page+1, pages), func(p int) string { return followYearData(kind, id, year, p) }); nav != nil {
+	if nav := paginationRow(page, pages, fmt.Sprintf("%d / %d", page+1, pages), func(p int) string { return board.data(year, p) }); nav != nil {
 		rows = append(rows, nav)
 	}
-	years := []InlineButton{button("‹ "+strconv.Itoa(year-1), followYearData(kind, id, year-1, 0))}
-	if year < currentYear {
-		years = append(years, button(strconv.Itoa(year+1)+" ›", followYearData(kind, id, year+1, 0)))
+	var years []InlineButton
+	if year > 2000 {
+		years = append(years, button("‹ "+strconv.Itoa(year-1), board.data(year-1, 0)))
 	}
-	rows = append(rows, years, []InlineButton{h.backButton(settings.Locale, "stats:teams")})
+	if year < currentYear {
+		years = append(years, button(strconv.Itoa(year+1)+" ›", board.data(year+1, 0)))
+	}
+	rows = append(rows, years, []InlineButton{h.backButton(settings.Locale, board.back())})
 	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }
 
@@ -127,24 +148,73 @@ func followExpert(standings []scoring.UserStanding) *scoring.UserStanding {
 	return best
 }
 
+func (board *followBoard) parseOrigin(source string) error {
+	invalid := newValidationError("invalid ranking origin")
+	if source != "g" {
+		if len(source) < 2 || (source[0] != 'v' && source[0] != 'i') {
+			return invalid
+		}
+		origin, err := strconv.ParseUint(source[1:], 36, 20)
+		if err != nil {
+			return invalid
+		}
+		board.managed = true
+		board.browse = source[0] == 'v'
+		board.page = int(origin)
+	}
+	return nil
+}
+func parseFollowBoard(data string) (followBoard, int, int, error) {
+	var board followBoard
+	invalid := newValidationError("invalid follow statistics")
+	parts := strings.Split(data, ":")
+	if len(parts) != 7 || parts[0] != "rank" || parts[1] != "f" {
+		return board, 0, 0, invalid
+	}
+	switch parts[2] {
+	case "T":
+		board.kind = subscription.TargetTeam
+	case "P":
+		board.kind = subscription.TargetPlayer
+	default:
+		return board, 0, 0, invalid
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(parts[3])
+	if err != nil || len(raw) != 16 {
+		return board, 0, 0, invalid
+	}
+	board.id = uuid.UUID(raw)
+	year, err := strconv.Atoi(parts[4])
+	if board.id == uuid.Nil || err != nil || len(parts[4]) != 4 {
+		return board, 0, 0, invalid
+	}
+	page, err := strconv.ParseUint(parts[5], 36, 20)
+	if err != nil {
+		return board, 0, 0, invalid
+	}
+	if err := board.parseOrigin(parts[6]); err != nil {
+		return board, 0, 0, err
+	}
+	return board, year, int(page), nil
+}
+
 func (h *UpdateHandler) routeFollowYear(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	parts := strings.Split(strings.TrimPrefix(data, "fy:"), ":")
-	if len(parts) != 4 {
-		return false, newValidationError("invalid follow statistics")
-	}
-	kind := subscription.TargetTeam
-	if parts[0] == "P" {
-		kind = subscription.TargetPlayer
-	} else if parts[0] != "T" {
-		return false, newValidationError("invalid target kind")
-	}
-	year, err := strconv.Atoi(parts[2])
+	board, year, page, err := parseFollowBoard(data)
 	if err != nil {
-		return false, newValidationError("invalid year")
+		return false, err
 	}
-	page, err := strconv.Atoi(parts[3])
-	if err != nil {
-		return false, newValidationError("invalid page")
+	if board.managed {
+		if h.Authorization == nil {
+			return false, chat.ErrAccessDenied
+		}
+		if cb.Message == nil || cb.Message.Chat.Type != "private" || cb.Message.Chat.ID != cb.From.ID {
+			return false, newValidationError("private menu required")
+		}
+		if err := h.requirePermission(ctx, settings.ChatID, common.UserID{Value: cb.From.ID}, chat.PermissionManageMatches); err != nil {
+			return false, err
+		}
+	} else if err := guardGroupMember(h, ctx, settings.ChatID, common.UserID{Value: cb.From.ID}); err != nil {
+		return false, err
 	}
-	return false, h.followYearStats(ctx, target, settings, kind, parts[1], year, page, common.UserID{Value: cb.From.ID})
+	return false, h.followYearStats(ctx, target, settings, board, year, page, common.UserID{Value: cb.From.ID})
 }

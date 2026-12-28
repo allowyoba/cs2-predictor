@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -51,14 +52,8 @@ func (h *UpdateHandler) renderPersonalInsights(ctx context.Context, target reply
 	}
 	perGame := scoring.SplitByGame(predictions, h.Clock.Now())
 	perChat := scoring.SplitByChat(predictions, h.Clock.Now())
-	// A game or chat with nothing in it can't be selected from the
-	// picker, so a stale button falls back to the overall view rather than
-	// an empty one.
 	if game != "" && !hasGame(perGame, game) {
 		game = ""
-	}
-	if chatID != nil && !hasChat(perChat, *chatID) {
-		chatID = nil
 	}
 
 	selected := predictions
@@ -90,13 +85,15 @@ func (h *UpdateHandler) insightsKeyboard(ctx context.Context, locale common.Loca
 				statsFilterLabel(selectedGame == entry.Game, h.Texts.Get(gameShortLabelKey(entry.Game), locale)),
 				insightsFilterCallback(entry.Game, selectedChat)))
 		}
-		rows = append(rows, row)
+		for pair := range slices.Chunk(row, 2) {
+			rows = append(rows, pair)
+		}
 	}
 	// A chat filter is only worth offering when there is more than one room
 	// to tell apart — same reasoning as the game picker above, one axis
 	// over: somebody who plays in a single chat already sees that chat's
 	// whole record on the default screen.
-	if len(perChat) > 1 {
+	if len(perChat) > 1 || selectedChat != nil && !hasChat(perChat, *selectedChat) {
 		row := []InlineButton{button(
 			statsFilterLabel(selectedChat == nil, h.Texts.Get("insights.all_chats", locale)), insightsFilterCallback(selectedGame, nil))}
 		for _, entry := range perChat {
@@ -105,9 +102,11 @@ func (h *UpdateHandler) insightsKeyboard(ctx context.Context, locale common.Loca
 				statsFilterLabel(selectedChat != nil && *selectedChat == chatID, h.chatShortLabel(ctx, chatID)),
 				insightsFilterCallback(selectedGame, &chatID)))
 		}
-		rows = append(rows, row)
+		for pair := range slices.Chunk(row, 2) {
+			rows = append(rows, pair)
+		}
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "pstats:menu")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "d:profile")})
 	return &InlineKeyboard{InlineKeyboard: rows}
 }
 
@@ -130,14 +129,14 @@ func (h *UpdateHandler) chatShortLabel(ctx context.Context, chatID common.ChatID
 func insightsFilterCallback(game competition.GameCode, chatID *common.ChatID) string {
 	if chatID == nil {
 		if game == "" {
-			return "pstats:insights"
+			return "me:insights"
 		}
-		return "pstats:insights:" + string(game)
+		return "me:insights:" + string(game)
 	}
-	return fmt.Sprintf("pstats:insights:%s:%d", game, chatID.Value)
+	return fmt.Sprintf("me:insights:%s:%d", game, chatID.Value)
 }
 
-// parseInsightsCallback splits the remainder of a "pstats:insights:" callback
+// parseInsightsCallback splits the remainder of a "me:insights:" callback
 // into its game and chat segments. The chat segment is optional (plain
 // "cs2" still means "this game, every chat"), which keeps every callback
 // data string the screen has ever emitted still routable.

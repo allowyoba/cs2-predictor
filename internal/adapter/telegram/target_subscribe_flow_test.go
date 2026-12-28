@@ -100,31 +100,35 @@ func allButtonLabels(calls []map[string]any) map[string]string {
 }
 
 func targetCallback(chatID int64, data string) *CallbackQuery {
-	return &CallbackQuery{ID: "cb", From: User{ID: 7, FirstName: "Admin"},
-		Message: &Message{MessageID: 1, Chat: Chat{ID: chatID, Type: "group"}}, Data: &data}
+	return managementTap(&CallbackQuery{ID: "cb", From: User{ID: 7, FirstName: "Admin"},
+		Message: &Message{MessageID: 1, Chat: Chat{ID: chatID, Type: "group"}}, Data: &data})
 }
 
 // Team/player follows are independent of tournament subscriptions.
-func TestTargets_MenuIsReachableFromGroupHome(t *testing.T) {
+func TestTargets_MenuIsReachableFromPrivateManagement(t *testing.T) {
 	server, calls := newRecordingServer(t)
 	defer server.Close()
 	handler, chats := newTestHandler(t, server)
 	settings := targetTestChat(t, handler, chats, common.ChatID{Value: -100})
 
-	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "menu:main")); err != nil {
+	handler.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
+	if err := handler.openManagedChat(t.Context(), sendTarget(common.ChatID{Value: 1}, nil), common.UserID{Value: 1}, common.LocaleRU, settings.ChatID); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, chatScope(settings.ChatID).prefix()+"cfg:section:tournaments")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "menu:targets") {
-		t.Fatalf("no follow-a-team entry on the group home: %v", cds)
+	if !slices.Contains(cds, "admin:targets") {
+		t.Fatalf("missing private team management %v", cds)
 	}
-
-	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "menu:targets")); err != nil {
+	*calls = nil
+	if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, chatScope(settings.ChatID).prefix()+"admin:targets")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ = findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "targets:browse:0") || !slices.Contains(cds, "targets:mine") {
-		t.Fatalf("targets menu missing follow/mine buttons: %v", cds)
+	if !slices.Contains(cds, "fl:browse:0") || !slices.Contains(cds, "fl:mine") {
+		t.Fatalf("no targets %v", cds)
 	}
 }
 
@@ -155,7 +159,7 @@ func TestTargets_SearchPickAndSubscribe(t *testing.T) {
 	cds, _ := findKeyboardButtons(*calls)
 	var subscribeCD string
 	for _, cd := range cds {
-		if strings.HasPrefix(cd, "targets:sub:") {
+		if strings.HasPrefix(cd, "fl:v:T:") {
 			subscribeCD = cd
 		}
 	}
@@ -168,6 +172,13 @@ func TestTargets_SearchPickAndSubscribe(t *testing.T) {
 	}
 
 	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, subscribeCD)); err != nil {
+		t.Fatal(err)
+	}
+	confirm := strings.Replace(subscribeCD, "fl:v:", "fl:+:", 1)
+	if _, ok := allButtonLabels(*calls)[confirm]; !ok {
+		t.Fatal("missing confirmation")
+	}
+	if err := handler.handleCallback(t.Context(), targetCallback(settings.ChatID.Value, confirm)); err != nil {
 		t.Fatal(err)
 	}
 	subs, err := targets.TargetSubscriptions(context.Background(), settings.ChatID)
@@ -197,13 +208,13 @@ func TestTargets_ListAndUnsubscribe(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "targets:mine")); err != nil {
+	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, "fl:mine")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
 	var unsubCD string
 	for _, cd := range cds {
-		if strings.HasPrefix(cd, "targets:unsub:") {
+		if strings.HasPrefix(cd, "fl:i:T:") {
 			unsubCD = cd
 		}
 	}
@@ -211,8 +222,15 @@ func TestTargets_ListAndUnsubscribe(t *testing.T) {
 		t.Fatalf("no unfollow button for the existing subscription: %v", cds)
 	}
 
-	before := len(*calls)
 	if err := handler.handleCallback(context.Background(), targetCallback(settings.ChatID.Value, unsubCD)); err != nil {
+		t.Fatal(err)
+	}
+	before := len(*calls)
+	confirm := strings.Replace(unsubCD, "fl:i:", "fl:-:", 1)
+	if _, ok := allButtonLabels(*calls)[confirm]; !ok {
+		t.Fatal("missing confirmation")
+	}
+	if err := handler.handleCallback(t.Context(), targetCallback(settings.ChatID.Value, confirm)); err != nil {
 		t.Fatal(err)
 	}
 	answers := 0
@@ -230,5 +248,54 @@ func TestTargets_ListAndUnsubscribe(t *testing.T) {
 	}
 	if len(subs) != 1 || subs[0].Active {
 		t.Fatalf("unsubscribe did not take effect: %+v", subs)
+	}
+}
+
+func (f *fakeTargets) SetTargetMode(_ context.Context, id common.ChatID, kind subscription.TargetKind, key string, mode subscription.FollowMode) (*subscription.TargetSubscription, error) {
+	for i := range f.subs {
+		s := &f.subs[i]
+		if s.Active && s.ChatID == id && s.Kind == kind && s.TargetID == key && s.Mode != mode {
+			s.Mode = mode
+			return s, nil
+		}
+	}
+	return nil, nil
+}
+
+func TestFollowCatalogReturnAfterRepeatedActions(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	s := targetTestChat(t, h, chats, common.ChatID{Value: -1001234567890})
+	team := common.NewTeamID()
+	h.Catalog = &dataCatalog{teams: []competition.Team{{ID: team, Name: "Astralis"}}}
+	repo := &fakeTargets{}
+	h.Targets = repo
+	data := "fl:v:T:" + compactUUID(team.Value) + ":b"
+	for _, action := range []string{"", "+", "mb", "ob", "-b"} {
+		if action != "" {
+			data = "fl:" + action + ":T:" + compactUUID(team.Value) + ":b"
+			if _, ok := allButtonLabels(*calls)[data]; !ok {
+				t.Fatalf("missing action %s", action)
+			}
+		}
+		for range 2 {
+			*calls = nil
+			if err := h.handleCallback(t.Context(), targetCallback(s.ChatID.Value, data)); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := allButtonLabels(*calls)["fl:browse:11"]; !ok {
+				t.Fatalf("catalog context lost after %s", action)
+			}
+		}
+		if action == "" && len(repo.subs) != 0 {
+			t.Fatal("preview mutated subscriptions")
+		}
+		if action == "mb" && repo.subs[0].Mode != subscription.MatchesOnly {
+			t.Fatal("wrong mode")
+		}
+	}
+	if len(repo.subs) != 1 || repo.subs[0].Active || repo.subs[0].Mode != subscription.OfferAndMatches {
+		t.Fatal("unexpected subscription after repeated actions")
 	}
 }

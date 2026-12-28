@@ -67,7 +67,7 @@ func TestPersonalInsights_SplitsByGameOnlyWhenThereIsMoreThanOne(t *testing.T) {
 	oneGame := insightPredictions(competition.GameCS2, 12, 9, now)
 
 	text, markup := renderInsights(t, oneGame, "")
-	if strings.Contains(markup, "pstats:insights:") {
+	if strings.Contains(markup, "me:insights:") {
 		t.Fatalf("one game is one record — no picker belongs here: %s", markup)
 	}
 	if strings.Contains(text, ru(t, "insights.by_game_heading")) {
@@ -76,8 +76,8 @@ func TestPersonalInsights_SplitsByGameOnlyWhenThereIsMoreThanOne(t *testing.T) {
 
 	twoGames := append(oneGame, insightPredictions(competition.GameDota2, 8, 2, now)...)
 	text, markup = renderInsights(t, twoGames, "")
-	if !strings.Contains(markup, "pstats:insights:"+string(competition.GameCS2)) ||
-		!strings.Contains(markup, "pstats:insights:"+string(competition.GameDota2)) {
+	if !strings.Contains(markup, "me:insights:"+string(competition.GameCS2)) ||
+		!strings.Contains(markup, "me:insights:"+string(competition.GameDota2)) {
 		t.Fatalf("expected a button per game, got %s", markup)
 	}
 	if !strings.Contains(text, ru(t, "insights.by_game_heading")) {
@@ -118,7 +118,7 @@ func TestPersonalInsights_StaleGameFallsBackToTheCombinedView(t *testing.T) {
 	if strings.Contains(text, ru(t, "insights.empty")) {
 		t.Fatalf("expected the combined view rather than an empty card: %q", text)
 	}
-	if strings.Contains(markup, "pstats:insights:") {
+	if strings.Contains(markup, "me:insights:") {
 		t.Fatalf("with one game played there is still nothing to pick: %s", markup)
 	}
 }

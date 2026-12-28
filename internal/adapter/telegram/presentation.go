@@ -11,6 +11,7 @@ import (
 
 type presentationKey struct{}
 type presentation struct {
+	locale       common.LocaleCode
 	chatID       int64
 	userID       int64
 	callbackID   string
@@ -23,7 +24,7 @@ type presentation struct {
 // Each request owns its surface; concurrent Telegram updates keep the live client.
 func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale common.LocaleCode, action common.MenuAction) (common.MenuView, error) {
 	view := common.MenuView{Messages: []json.RawMessage{}}
-	ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: userID.Value, userID: userID.Value, menu: &view})
+	ctx = context.WithValue(ctx, presentationKey{}, &presentation{chatID: userID.Value, userID: userID.Value, menu: &view, locale: locale})
 	user := menuActor(userID, locale, action)
 	ctx = h.Authorization.WithMenuMembership(ctx, userID)
 	ctx, err := h.menuGroupContext(ctx, userID, action)
@@ -34,16 +35,16 @@ func (h *UpdateHandler) Menu(ctx context.Context, userID common.UserID, locale c
 	switch {
 	case action.TopicID != nil:
 		err = h.menuTopic(ctx, userID, action)
-	case strings.HasPrefix(action.Callback, "team:"):
-		if action.Search != "" && action.Callback != "team:home" && !strings.HasPrefix(action.Callback, "team:home:") {
+	case strings.HasPrefix(action.Callback, "fav:"):
+		if action.Search != "" && !strings.HasPrefix(action.Callback, "fav:list:m:") {
 			return view, common.ErrInvalidMenuAction
 		}
 		err = h.favoritesScreen(ctx, target, userID, locale, action.Callback, strings.TrimSpace(action.Search))
-	case strings.HasPrefix(action.Callback, "season:"):
+	case strings.HasPrefix(action.Callback, "cup:"):
 		err = h.seasonScreen(ctx, target, userID, locale, action.Callback)
-	case strings.HasPrefix(action.Callback, "duel:"):
+	case isDuelRoute(action.Callback):
 		err = h.duelScreen(ctx, target, userID, locale, action.Callback)
-	case action.Callback == "hub:admin":
+	case action.Callback == "admin:open":
 		err = h.adminHub(ctx, target, userID, locale)
 	case action.Callback != "":
 		cb := CallbackQuery{ID: "miniapp", From: user, Message: &Message{MessageID: -1, Chat: Chat{ID: userID.Value, Type: "private"}}, Data: &action.Callback}

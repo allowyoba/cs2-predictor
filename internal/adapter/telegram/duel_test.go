@@ -57,9 +57,21 @@ func TestDuelPrivateLinkAndMembership(t *testing.T) {
 	}}
 	store.groups = []common.ChatID{group}
 	h.Scoring = store
+	for _, tc := range []struct{ route, want string }{
+		{duelHome(group, 3) + "!d7.0", playerCallback(group, 7)},
+		{duelHome(group, 3) + "!p.0", dashboardRoute("profile", group)},
+		{duelHome(group, 3) + "!d7.0", "vs:view:" + token.String() + "!d7.3"},
+		{"vs:view:" + token.String() + "!d7.3", duelHome(group, 3) + "!d7.3"},
+	} {
+		v, e := h.Menu(t.Context(), host, common.LocaleEN, common.MenuAction{Callback: tc.route})
+		if e != nil || len(v.Messages) != 1 || !strings.Contains(string(v.Messages[0]), tc.want) {
+			t.Fatal("duel navigation", tc.route[:7])
+		}
+	}
+	store.reads = 0
 	open := func(user common.UserID, action string) string {
 		t.Helper()
-		err := h.duelScreen(t.Context(), sendTarget(common.ChatID(user), nil), user, common.LocaleEN, "duel:"+action+":"+token.String())
+		err := h.duelScreen(t.Context(), sendTarget(common.ChatID(user), nil), user, common.LocaleEN, ternary(action == "view", "vs:", "duel:")+action+":"+token.String())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +108,7 @@ func TestDuelPrivateLinkAndMembership(t *testing.T) {
 	if body := open(guest, "view"); !strings.Contains(body, "2:1") {
 		t.Fatal("closed comparison missing")
 	}
-	if err := h.duelScreen(t.Context(), sendTarget(group, nil), guest, common.LocaleRU, "duel:home"); !errors.Is(err, chat.ErrAccessDenied) {
+	if err := h.duelScreen(t.Context(), sendTarget(group, nil), guest, common.LocaleRU, "vs:home"); !errors.Is(err, chat.ErrAccessDenied) {
 		t.Fatal("duel in group")
 	}
 }
@@ -113,12 +125,12 @@ func TestDuelButtonsFitAndToggle(t *testing.T) {
 	}
 	fp := scoring.DuelFingerprint(options, time.UTC)
 	for _, scope := range []scoring.DuelScope{scoring.DuelDay, scoring.DuelEvent, scoring.DuelPicks} {
-		rows := d.choices(scope, options, time.UTC, 1, "duel:make:"+key+":"+string(scope)+":"+fp+":", "duel:picks:"+key+":"+fp+":")
+		rows := d.choices(scope, options, time.UTC, 1, "vs:make:"+key+":"+string(scope)+":"+fp+":", "vs:picks:"+key+":"+fp+":")
 		if len(rows) == 0 {
 			t.Fatal("empty list")
 		}
 		for _, row := range rows {
-			if len(*row[0].CallbackData) > callbackDataLimit {
+			if len(*row[0].CallbackData+"!drs.7ps") > callbackDataLimit {
 				t.Fatal("button too long")
 			}
 		}

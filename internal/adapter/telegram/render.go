@@ -57,7 +57,7 @@ func paginationRow(page, totalPages int, counter string, dataFor func(page int) 
 	if page > 0 {
 		nav = append(nav, button("‹", dataFor(page-1)))
 	}
-	nav = append(nav, button(counter, "noop"))
+	nav = append(nav, disabledButton(counter))
 	if page+1 < totalPages {
 		nav = append(nav, button("›", dataFor(page+1)))
 	}
@@ -95,7 +95,7 @@ func sendTarget(chatID common.ChatID, topicID *int64) replyTarget {
 // query's button was attached to — always in cb.Message.Chat, the chat that
 // message lives in, which is NOT necessarily the chat the tapped
 // action logically operates on: a DM admin session dispatches group-chat
-// callback data (settings:*, subscribe:*, ...) from inside a private chat,
+// callback data (cfg:*, subscribe:*, ...) from inside a private chat,
 // so the message being edited lives in the DM even though settings.ChatID
 // is the managed group. fallbackChatID is used only in the defensive case
 // where the callback somehow carries no message at all (handleCallback
@@ -156,18 +156,6 @@ func (h *UpdateHandler) respond(ctx context.Context, target replyTarget, text st
 // drawn into a group or into someone's DM admin panel. Mutates in place:
 // every caller builds its keyboard immediately before sending it.
 func (h *UpdateHandler) scopeKeyboard(ctx context.Context, keyboard *InlineKeyboard) {
-	category, _ := ctx.Value(settingsCategoryKey{}).(string)
-	if category != "" && keyboard != nil {
-		for i, row := range keyboard.InlineKeyboard {
-			for j, item := range row {
-				if item.CallbackData != nil && *item.CallbackData == "menu:settings" {
-					data := "settings:section:" + category
-					keyboard.InlineKeyboard[i][j].CallbackData = &data
-				}
-			}
-		}
-	}
-
 	scope := callbackScopeFrom(ctx)
 	if dropped := scope.applyToKeyboard(keyboard); dropped > 0 {
 		loggerFrom(ctx, h.Log).Warn("oversized callback replaced with expiry notice", "buttons", dropped)
@@ -221,14 +209,9 @@ func (h *UpdateHandler) alert(ctx context.Context, callbackID, text string) erro
 	return err
 }
 
-// backButton is the "go back up one level" button appended to every
-// submenu; data is the parent menu's own routeCallback data string. The
-// label comes from the bundle like every other button label, so it stays
-// in one place and tests can assert on the key rather than the rendered
-// text.
-func (h *UpdateHandler) promptKeyboard(ctx context.Context, locale common.LocaleCode, back string) *InlineKeyboard {
-	keyboard := &InlineKeyboard{ForceReply: true, InlineKeyboard: [][]InlineButton{{h.backButton(locale, back)}}}
-	h.scopeKeyboard(ctx, keyboard)
+func (h *UpdateHandler) promptKeyboard(ctx context.Context, locale common.LocaleCode, back string) InlineKeyboard {
+	keyboard := InlineKeyboard{ForceReply: true, InlineKeyboard: [][]InlineButton{{h.backButton(locale, back)}}}
+	h.scopeKeyboard(ctx, &keyboard)
 	return keyboard
 }
 
@@ -248,7 +231,7 @@ func (h *UpdateHandler) backButton(locale common.LocaleCode, data string) Inline
 func (h *UpdateHandler) refuse(ctx context.Context, target replyTarget, locale common.LocaleCode, backData string) error {
 	common.DenyNavigation(ctx)
 	if backData == "" {
-		backData = "hub:root"
+		backData = "d:home"
 	}
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, backData)}}}
 	return h.respond(ctx, target, h.Texts.Get("error.forbidden", locale), kb)
@@ -288,6 +271,6 @@ func (h *UpdateHandler) unavailableGroup(ctx context.Context, target replyTarget
 
 func (h *UpdateHandler) personalMenuNotice(ctx context.Context, target replyTarget, locale common.LocaleCode, text string) error {
 	ctx = withCallbackScope(ctx, callbackScope{})
-	back := button(h.Texts.Get("callback.personal_menu", locale), "pstats:menu")
+	back := button(h.Texts.Get("callback.personal_menu", locale), "d:home")
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: [][]InlineButton{{back}}})
 }

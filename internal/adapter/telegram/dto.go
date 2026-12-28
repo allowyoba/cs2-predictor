@@ -33,6 +33,7 @@ type ChatMember struct {
 }
 
 type Message struct {
+	ReplyMarkup        *InlineKeyboard    `json:"reply_markup,omitempty"`
 	ForwardOrigin      *struct{}          `json:"forward_origin"`
 	Poll               *ElectionPoll      `json:"poll"`
 	Date               int64              `json:"date"`

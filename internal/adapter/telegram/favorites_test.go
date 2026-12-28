@@ -17,9 +17,10 @@ import (
 
 type favoriteTestStore struct {
 	*fakeChats
-	choice subscription.Favorite
-	mode   subscription.ReminderMode
-	actor  common.UserID
+	choice       subscription.Favorite
+	mode         subscription.ReminderMode
+	actor        common.UserID
+	saves, modes int
 }
 
 func (s *favoriteTestStore) TeamList(context.Context, common.UserID, common.ChatID, int) ([]subscription.Favorite, bool, error) {
@@ -34,6 +35,7 @@ func (s *favoriteTestStore) TeamChoice(_ context.Context, _ common.UserID, _ com
 }
 func (s *favoriteTestStore) SaveFavorite(_ context.Context, user common.UserID, _ common.TeamID, on bool) error {
 	s.actor = user
+	s.saves++
 	s.choice.Saved = on
 	return nil
 }
@@ -42,6 +44,7 @@ func (s *favoriteTestStore) ReminderMode(context.Context, common.UserID) (subscr
 }
 func (s *favoriteTestStore) SetReminderMode(_ context.Context, user common.UserID, m subscription.ReminderMode) error {
 	s.actor = user
+	s.modes++
 	s.mode = m
 	return nil
 }
@@ -76,7 +79,10 @@ func TestFavoriteControlsArePrivateAndSeparateFromFollows(t *testing.T) {
 	h.Catalog = &dataCatalog{teams: []competition.Team{{ID: team, Name: "Alpha"}}}
 	open := func(action, arg, query string) map[string]any {
 		t.Helper()
-		route := favoriteRoute(action, id, arg)
+		route := (favoritesView{origin: "m", group: fake.settings[id.Value]}).route(action, arg)
+		if action == "list" {
+			route = favoriteListRoute("m", id, 0)
+		}
 		view, err := h.Menu(t.Context(), user, common.LocaleEN, common.MenuAction{Callback: route, Search: query})
 		if err != nil || len(view.Messages) != 1 {
 			t.Fatalf("missing view: %v", err)
@@ -88,11 +94,15 @@ func TestFavoriteControlsArePrivateAndSeparateFromFollows(t *testing.T) {
 		return row
 	}
 	key := compactUUID(team.Value)
-	lookup := open("home", "0", "Alpha")
-	if !strings.Contains(allButtonLabels([]map[string]any{lookup})[favoriteRoute("info", id, key)], "Alpha") {
+	lookup := open("list", "0", "Alpha")
+	if !strings.Contains(allButtonLabels([]map[string]any{lookup})[(favoritesView{origin: "m", group: fake.settings[id.Value]}).route("open", key)], "Alpha") {
 		t.Fatal("search")
 	}
-	added := open("add", key, "")
+	added := open("save", key, "")
+	open("save", key, "")
+	if store.saves != 1 {
+		t.Fatal("duplicate favorite write")
+	}
 	if store.actor != user || !store.choice.Saved || store.mode != subscription.RemindersOff || len(targets.subs) > 0 {
 		t.Fatal("unexpected preference change")
 	}
@@ -103,12 +113,16 @@ func TestFavoriteControlsArePrivateAndSeparateFromFollows(t *testing.T) {
 	if _, ok := allButtonLabels([]map[string]any{added})[cbTargetSubscribe(team)]; ok {
 		t.Fatal("member sees group controls")
 	}
-	open("remind", "favorites", "")
+	open("mode", "favorites", "")
+	open("mode", "favorites", "")
+	if store.modes != 1 {
+		t.Fatal("duplicate reminder write")
+	}
 	if store.mode != subscription.RemindersFavorites || store.actor != user {
 		t.Fatal("opt in")
 	}
 	roles[id] = chat.RoleAdministrator
-	manager := open("info", key, "")
+	manager := open("open", key, "")
 	labels := allButtonLabels([]map[string]any{manager})
 	if !strings.Contains(labels[cbTargetSubscribe(team)], "Group") {
 		t.Fatal("group missing from admin action")
@@ -124,15 +138,89 @@ func TestFavoriteControlsArePrivateAndSeparateFromFollows(t *testing.T) {
 	}
 	reads := stats.reads
 	roles[id] = chat.RoleLeft
-	open("remove", key, "")
-	open("remind", "all", "")
+	open("drop", key, "")
+	open("mode", "all", "")
 	if !store.choice.Saved || stats.reads != reads || store.mode != subscription.RemindersFavorites {
 		t.Fatal("stale group or preference change")
 	}
-	if err := h.favoritesScreen(t.Context(), sendTarget(id, nil), user, common.LocaleEN, "team:home", ""); !errors.Is(err, chat.ErrAccessDenied) {
+	if err := h.favoritesScreen(t.Context(), sendTarget(id, nil), user, common.LocaleEN, "fav:start", ""); !errors.Is(err, chat.ErrAccessDenied) {
 		t.Fatal("group disclosure")
 	}
 	if len(*calls) > 0 {
 		t.Fatal("menu sent telegram messages")
+	}
+}
+
+func TestFavoritesRetainGroupAndBothPages(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, fake := newTestHandler(t, server)
+	id := common.ChatID{Value: -1000000000883}
+	team := common.NewTeamID()
+	fake.settings[id.Value] = chat.Settings{ChatID: id, Title: "Scoped", Active: true}
+	store := &favoriteTestStore{fakeChats: fake, choice: subscription.Favorite{Team: team, Name: "Alpha", Game: "CS2"}, mode: subscription.RemindersAll}
+	h.Chats = store
+	h.Authorization = chat.NewAuthorizationService(store, membershipByGroup{id: chat.RoleMember})
+	for _, tc := range []struct{ origin, back string }{
+		{"p", dashboardRoute("profile", id)}, {"n", callbackScope{origin: id.Value}.prefix() + "prefs:home"}, {"d7", playerCallback(id, 7)}, {"m", dashboardRoute("home", id)},
+	} {
+		v := favoritesView{origin: tc.origin, page: 4, group: fake.settings[id.Value]}
+		tap := func(data string, want ...string) {
+			t.Helper()
+			*calls = nil
+			if err := h.handleCallback(t.Context(), notifyCallback(data)); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(lastKeyboardCall(t, *calls)["reply_markup"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range want {
+				if !strings.Contains(string(raw), "\""+key+"\"") {
+					t.Fatalf("missing %s after %s", key, data)
+				}
+			}
+		}
+		detail := v.route("open", compactUUID(team.Value))
+		tap(v.list(4), tc.back, detail, v.list(3))
+		tap(detail, v.list(4))
+		tap(v.route("mode", "all"), tc.back, detail)
+	}
+}
+
+func TestFavoritesCallbackBudget(t *testing.T) {
+	v := favoritesView{origin: "drs", page: 10000, group: chat.Settings{ChatID: common.ChatID{Value: -1 << 63}}}
+	for _, action := range []string{"save", "drop", "open"} {
+		data := v.route(action, compactUUID(common.NewTeamID().Value))
+		var decoded favoritesView
+		_, id, err := decoded.parseRoute(data)
+		if len(data) > callbackDataLimit || err != nil || decoded.origin != v.origin || decoded.page != v.page || id != v.group.ChatID.Value {
+			t.Fatalf("invalid %s callback length %d: %v", action, len(data), err)
+		}
+	}
+}
+
+func TestTeamFormShowsMyRankOnce(t *testing.T) {
+	texts, err := LoadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := UpdateHandler{Texts: texts}
+	me := scoring.UserStanding{Rank: 2, UserID: common.UserID{Value: 42}, DisplayName: "Player", Points: 5, Predictions: 4, CorrectPredictions: 3}
+	for _, locale := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		form := scoring.TeamForm{Mine: me, Leaders: []scoring.UserStanding{me}}
+		text := h.teamFormText(locale, form)
+		if strings.Count(text, "75%") != 1 || strings.Contains(text, texts.Get("favorites.no_picks", locale)) {
+			t.Fatal("listed player duplicated or marked absent")
+		}
+		form.Leaders = nil
+		form.Mine.Rank = 7
+		if !strings.Contains(h.teamFormText(locale, form), texts.Get("favorites.mine", locale, 7, 5, 75, 3, 4)) {
+			t.Fatal("unlisted player missing")
+		}
+		form.Mine = scoring.UserStanding{}
+		if !strings.Contains(h.teamFormText(locale, form), texts.Get("favorites.no_picks", locale)) {
+			t.Fatal("missing empty state")
+		}
 	}
 }

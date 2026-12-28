@@ -20,7 +20,7 @@ import (
 // loop would just burn the budget again.
 
 func (h *UpdateHandler) outboxStatusView(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "hub:system")}}}
+	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "ops:home")}}}
 	if !h.isRootTeamMatchOperator(userID) {
 		common.DenyNavigation(ctx)
 		return h.respond(ctx, target, h.Texts.Get("error.forbidden", locale), back)
@@ -57,38 +57,52 @@ func (h *UpdateHandler) outboxStatusView(ctx context.Context, target replyTarget
 		return h.respond(ctx, target, text, back)
 	}
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("outbox.replay", locale), "hub:outbox:confirm")},
-		{h.backButton(locale, "hub:system")},
+		{button(h.Texts.Get("outbox.replay", locale), "ops:outbox:confirm")},
+		{h.backButton(locale, "ops:home")},
 	}}
 	return h.respond(ctx, target, text, kb)
 }
 
 func (h *UpdateHandler) confirmOutboxReplay(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	if !h.isRootTeamMatchOperator(userID) {
-		return h.refuse(ctx, target, locale, "hub:system")
-	}
-	replay := button(h.Texts.Get("outbox.replay", locale), "hub:outbox:replay")
-	replay.Style = "danger"
-	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{replay},
-		{h.backButton(locale, "hub:outbox")},
-	}}
-	return h.respond(ctx, target, h.Texts.Get("outbox.confirm", locale), kb)
-}
-
-func (h *UpdateHandler) replayDeadLetters(ctx context.Context, cb *CallbackQuery, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
-	if !h.isRootTeamMatchOperator(userID) {
-		return h.refuse(ctx, target, locale, "hub:system")
+		return h.refuse(ctx, target, locale, "ops:home")
 	}
 	if h.DeadLetters == nil {
-		back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "hub:system")}}}
-		return h.respond(ctx, target, h.Texts.Get("outbox.unavailable", locale), back)
+		return h.outboxStatusView(ctx, target, userID, locale)
 	}
-	released, err := h.DeadLetters.ReplayDeadLetters(ctx)
+	count, revision, err := h.DeadLetters.ReplayPreview(ctx)
 	if err != nil {
 		return err
 	}
-	if err := h.toast(ctx, cb.ID, "✅ "+h.Texts.Get("outbox.replayed", locale, released)); err != nil {
+	if count == 0 {
+		return h.outboxStatusView(ctx, target, userID, locale)
+	}
+	replay := button(h.Texts.Get("outbox.replay", locale), "ops:retry:"+revision)
+	replay.Style = "danger"
+	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
+		{replay},
+		{h.backButton(locale, "ops:outbox")},
+	}}
+	return h.respond(ctx, target, h.Texts.Get("outbox.confirm", locale, count), kb)
+}
+
+func (h *UpdateHandler) replayDeadLetters(ctx context.Context, cb *CallbackQuery, target replyTarget, userID common.UserID, locale common.LocaleCode, revision string) error {
+	if !h.isRootTeamMatchOperator(userID) {
+		return h.refuse(ctx, target, locale, "ops:home")
+	}
+	if h.DeadLetters == nil {
+		back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "ops:home")}}}
+		return h.respond(ctx, target, h.Texts.Get("outbox.unavailable", locale), back)
+	}
+	released, err := h.DeadLetters.ReplayReviewed(ctx, revision)
+	if err != nil {
+		return err
+	}
+	notice := h.Texts.Get("outbox.changed", locale)
+	if released > 0 {
+		notice = "✅ " + h.Texts.Get("outbox.replayed", locale, released)
+	}
+	if err := h.toast(ctx, cb.ID, notice); err != nil {
 		return err
 	}
 	return h.outboxStatusView(ctx, target, userID, locale)

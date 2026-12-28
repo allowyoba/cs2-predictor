@@ -54,7 +54,7 @@ func menuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {
 
 // adminMenuHandler serves the administration landing without running a user action.
 func adminMenuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {
-	return menuLanding(deps, menu, "hub:admin")
+	return menuLanding(deps, menu, "admin:open")
 }
 
 // Fixed read-only entry points are safe to refresh when Telegram resumes.
@@ -65,7 +65,7 @@ func menuLanding(deps MiniAppDeps, menu common.MenuSurface, entry string) http.H
 			return
 		}
 		action := common.MenuAction{Callback: entry}
-		if entry != "hub:admin" {
+		if entry != "admin:open" {
 			selected, err := scopeFrom(r)
 			if err != nil || (selected.ChatID != nil && selected.ChatID.Value >= 0) {
 				http.Error(w, "invalid group", http.StatusBadRequest)
@@ -73,7 +73,10 @@ func menuLanding(deps MiniAppDeps, menu common.MenuSurface, entry string) http.H
 			}
 			if selected.ChatID != nil {
 				action.Callback += ":" + strconv.FormatInt(selected.ChatID.Value, 36) + ":0"
-			} else if entry == "team:home" {
+				if strings.HasPrefix(entry, "cup:") {
+					action.Callback += ":p"
+				}
+			} else if entry == "fav:list:m" {
 				action.Callback += ":0:0"
 			}
 		}
@@ -99,7 +102,7 @@ func validMenuSearch(action common.MenuAction) bool {
 	if action.Search == "" {
 		return true
 	}
-	return utf8.RuneCountInString(action.Search) <= 64 && (action.Callback == "team:home" || strings.HasPrefix(action.Callback, "team:home:"))
+	return utf8.RuneCountInString(action.Search) <= 64 && strings.HasPrefix(action.Callback, "fav:list:m:")
 }
 
 func validMenuAction(action common.MenuAction) bool {

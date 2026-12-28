@@ -73,6 +73,7 @@ type MenuCatalog interface {
 // UpdateHandler dispatches Telegram updates: commands, callback queries,
 // and poll answers.
 type UpdateHandler struct {
+	eventQueries       eventQueryCache
 	Schedules          common.TopicScheduleStore
 	PollMessages       common.PollMessageStore
 	ScheduleLock       common.ClusterLock
@@ -161,7 +162,6 @@ type UpdateHandler struct {
 	TeamMatchHelpers   enrichment.TeamMatchHelperRepository
 	TeamMatchOperators enrichment.TeamMatchOperatorRepository
 	TeamRankings       enrichment.RankingRepository
-	TeamIdentity       enrichment.IdentityRepository
 	TeamSnapshots      enrichment.SnapshotRepository
 	TournamentMetadata enrichment.TournamentMetadataRepository
 	// TeamMatchOperatorChatIDs are the root /team_matches operators
@@ -190,7 +190,7 @@ type UpdateHandler struct {
 	DeadLetters  common.DeadLetterStore
 	MenuMessages chat.MenuMessageStore
 
-	// --- host metrics (see /hub:host_status, host_status.go) ---
+	// --- host metrics (see /ops:host_status, host_status.go) ---
 
 	// HostRoot is the filesystem whose free space hostStatusView reports —
 	// the same value HostMonitor.Root is set to. Empty defaults to "/",
@@ -344,7 +344,7 @@ func (h *UpdateHandler) userLocale(ctx context.Context, userID common.UserID) co
 func (h *UpdateHandler) userZone(ctx context.Context, userID common.UserID) *time.Location {
 	zone, err := h.Chats.UserTimezone(ctx, userID)
 	if err != nil {
-		loggerFrom(ctx, h.Log).Warn("user timezone lookup failed, falling back to default", "userId", userID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("user timezone lookup failed, falling back to default")
 		return chat.ZoneOrDefault(chat.DefaultTimezone)
 	}
 	if zone == nil {
@@ -372,7 +372,7 @@ func (h *UpdateHandler) resolveUserLocale(ctx context.Context, userID common.Use
 		locale = common.LocaleEN
 	}
 	if err := h.Chats.SetUserLocale(ctx, userID, locale); err != nil {
-		loggerFrom(ctx, h.Log).Warn("user locale seed failed", "userId", userID.Value, "error", err)
+		loggerFrom(ctx, h.Log).Warn("user locale seed failed")
 	}
 	return locale
 }
@@ -420,7 +420,7 @@ func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update, 
 	log := loggerFrom(ctx, h.Log)
 
 	if actor, ok := updateActor(update); ok && update.PreCheckoutQuery == nil && (update.Message == nil || update.Message.SuccessfulPayment == nil) && !h.InboundLimiter.Allow(actor) {
-		log.Debug("inbound rate limit exceeded, dropping update", "userId", actor)
+		log.Debug("inbound rate limit exceeded, dropping update")
 		h.recordAdminAction("inbound_rate_limit", "dropped")
 		if update.CallbackQuery != nil {
 			// Otherwise the tapped button's own loading spinner sits there
@@ -564,7 +564,7 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 		return nil
 	}
 
-	// isEventSearchReply's flow can only be entered via the events:search
+	// isEventSearchReply's flow can only be entered via the tour:search
 	// button, which (since the group /menu hands Events off to a DM — see
 	// the /events case below) is only ever rendered inside a DM. Kept here
 	// as a defensive fallback rather than removed outright, in case an
@@ -611,7 +611,7 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 			// only works when invoked from inside the actual forum topic
 			// thread being bound, which a DM can't represent. subscribedEvents
 			// with dmContext=false shows the bind-topic buttons but never
-			// unsubscribe, which is DM-only administration (see events:mine).
+			// unsubscribe, which is DM-only administration (see tour:list).
 			cmdErr = h.subscribedEvents(ownerCtx, sendTarget(chatID, msg.MessageThreadID), settings, false)
 		case text == "/moderator":
 			cmdErr = h.sendText(ctx, settings.ChatID, h.Texts.Get("moderator.usage", settings.Locale), msg.MessageThreadID)
@@ -620,7 +620,7 @@ func (h *UpdateHandler) handleMessage(ctx context.Context, msg *Message) error {
 		case text == "/moderator remove":
 			cmdErr = h.changeModerator(ctx, msg, settings, false)
 		case text == "/help":
-			cmdErr = h.helpView(ctx, sendTarget(chatID, msg.MessageThreadID), settings.Locale, "menu:main", false)
+			cmdErr = h.helpView(ctx, sendTarget(chatID, msg.MessageThreadID), settings.Locale, "g:home", false)
 		}
 	}
 	return h.handleCommandError(ctx, settings, msg.MessageThreadID, cmdErr)
@@ -819,7 +819,7 @@ func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings
 	}
 	settings = scoped
 	if len(settings.EnabledGames) != 1 {
-		return h.eventGameMenu(ctx, sendTarget(replyChatID, msg.MessageThreadID), settings, "events:search")
+		return h.eventGameMenu(ctx, sendTarget(replyChatID, msg.MessageThreadID), settings, "tour:search")
 	}
 	topTierOnly := settings.DefaultTopTierOnly
 	if override != nil {
@@ -829,26 +829,7 @@ func (h *UpdateHandler) searchEvents(ctx context.Context, msg *Message, settings
 		return h.renderEventBrowse(ctx, sendTarget(replyChatID, msg.MessageThreadID), settings, topTierOnly, 0)
 	}
 
-	// Fetch a wider candidate set before removing tournaments already added
-	// to this chat, so subscriptions do not make the search page look empty.
-	found, err := h.availableEvents(ctx, settings, query, 100, topTierOnly)
-	if err != nil {
-		return err
-	}
-	if len(found) > 20 {
-		found = found[:20]
-	}
-	rows := h.gameSectionRows(found, settings.Locale, func(e competition.Event) []InlineButton {
-		return []InlineButton{button(eventLabel(e), cbSubscribe(e.ID))}
-	})
-	rows = append(rows, []InlineButton{h.backButton(settings.Locale, appendGame("events:add", settings.EnabledGames[0]))})
-
-	header := bold(escapeHTML(query))
-	body := header + "\n\n" + h.Texts.Get("events.search_pick_prompt", settings.Locale)
-	if len(found) == 0 {
-		body = header + "\n\n" + h.Texts.Get("events.search_empty", settings.Locale)
-	}
-	return h.sendTextWithKeyboard(ctx, replyChatID, body, InlineKeyboard{InlineKeyboard: rows}, msg.MessageThreadID)
+	return h.eventPage(ctx, sendTarget(replyChatID, msg.MessageThreadID), settings, eventQuery{user: msg.From.ID, group: settings.ChatID, game: settings.EnabledGames[0], text: query, top: topTierOnly}, 0)
 }
 
 func isEventSearchReply(msg *Message, locale common.LocaleCode, texts *Texts) bool {
@@ -980,18 +961,28 @@ func (h *UpdateHandler) changeModerator(ctx context.Context, msg *Message, setti
 	if targetUser.Username != nil {
 		username = *targetUser.Username
 	}
-	var err error
 	if add {
-		// The reply-command appointment path predates granular permissions
-		// and has no wizard to pick them from — it grants full access, same
-		// as every moderator appointed before this feature existed. The
-		// admin can narrow it afterward from the moderator's card in DM.
-		err = h.Chats.AddModerator(ctx, chat.Moderator{ChatID: settings.ChatID, UserID: target, AppointedBy: actor, Username: username, DisplayName: targetUser.DisplayName(), Permissions: chat.PresetFullAccess()})
-	} else {
-		err = h.Chats.RemoveModerator(ctx, settings.ChatID, target)
+		if err := guardGroupMember(h, ctx, settings.ChatID, target); err != nil {
+			return err
+		}
 	}
+	changed := false
+	err := h.withActiveGroup(ctx, settings.ChatID, func(tx context.Context, s chat.Settings) error {
+		exists, err := h.Chats.IsModerator(tx, s.ChatID, target)
+		if err != nil || exists == add {
+			return err
+		}
+		changed = true
+		if !add {
+			return h.Chats.RemoveModerator(tx, s.ChatID, target)
+		}
+		return h.Chats.AddModerator(tx, chat.Moderator{ChatID: s.ChatID, UserID: target, AppointedBy: actor, Username: username, DisplayName: targetUser.DisplayName(), Permissions: chat.PresetFullAccess()})
+	})
 	if err != nil {
 		return err
+	}
+	if !changed {
+		return h.sendText(ctx, settings.ChatID, h.Texts.Get("moderators.unchanged", settings.Locale), msg.MessageThreadID)
 	}
 	h.logAdminAction(ctx, settings.ChatID, msg.From, ternary(add, "moderator_added", "moderator_removed"), targetUser.DisplayName())
 	text := h.Texts.Get("moderators.updated", settings.Locale)

@@ -74,12 +74,12 @@ func TestSettingsView_OffersBulkApplyOnlyInDM(t *testing.T) {
 
 	for _, private := range []bool{false, true} {
 		*calls = nil
-		data := "menu:settings"
+		data := "cfg:section:results"
 		if _, err := handler.routeCallback(context.Background(), bulkCallback(data, private), source, data); err != nil {
 			t.Fatal(err)
 		}
 		cds, _ := findKeyboardButtons(*calls)
-		if got := slices.Contains(cds, "bulk:menu"); got != private {
+		if got := slices.Contains(cds, "copy:menu"); got != private {
 			t.Fatalf("private=%v: bulk button present = %v, want %v (buttons: %v)", private, got, private, cds)
 		}
 	}
@@ -131,7 +131,7 @@ func TestBulkApply_ReportsOnlyReviewedGroups(t *testing.T) {
 func TestBulkConfirm_NamesTheTargetChatsBeforeApplying(t *testing.T) {
 	handler, chats, source, calls := setupBulkTest(t)
 
-	data := "bulk:ask:locale"
+	data := "copy:ask:locale"
 	if _, err := handler.routeCallback(context.Background(), bulkCallback(data, true), source, data); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestBulkConfirm_NamesTheTargetChatsBeforeApplying(t *testing.T) {
 		t.Fatalf("confirmation screen must list the target chats, got %q", text)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !containsPrefix(cds, "bulk:do:locale:") {
+	if !containsPrefix(cds, "copy:do:locale:") {
 		t.Fatalf("expected an apply button, got %v", cds)
 	}
 	// Nothing may have been written yet.
@@ -172,14 +172,14 @@ func TestBulkApply_RecordsEachChangeInTheTargetChatsOwnHistory(t *testing.T) {
 func reviewBulkTimezone(t *testing.T, h *UpdateHandler, source chat.Settings, calls *[]map[string]any) string {
 	const kind = "timezone"
 	t.Helper()
-	data := "bulk:ask:" + kind
+	data := "copy:ask:" + kind
 	if _, err := h.routeCallback(t.Context(), bulkCallback(data, true), source, data); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
 	*calls = nil
 	for _, cb := range cds {
-		if strings.HasPrefix(cb, "bulk:do:"+kind+":") {
+		if strings.HasPrefix(cb, "copy:do:"+kind+":") {
 			if len(chatScope(source.ChatID).prefix()+cb) > callbackDataLimit {
 				t.Fatal("cannot scope confirmation to source group")
 			}
@@ -193,7 +193,7 @@ func reviewBulkTimezone(t *testing.T, h *UpdateHandler, source chat.Settings, ca
 func TestBulkSettingsNeverListsOtherChatsInGroup(t *testing.T) {
 	h, chats, source, calls := setupBulkTest(t)
 	confirm := reviewBulkTimezone(t, h, source, calls)
-	for _, data := range []string{"bulk:menu", "bulk:ask:timezone", confirm} {
+	for _, data := range []string{"copy:menu", "copy:ask:timezone", confirm} {
 		*calls = nil
 		if err := h.handleCallback(t.Context(), bulkCallback(data, false)); err != nil {
 			t.Fatal(err)
@@ -226,7 +226,7 @@ func TestBulkNeedsFreshReviewAfterChange(t *testing.T) {
 				other.Active = false
 				chats.settings[-2] = other
 			case "legacy":
-				data = "bulk:do:timezone"
+				data = "copy:do:timezone"
 			case "different actor":
 				actor.Value = 2
 				roles.admins = map[int64][]common.UserID{-1: {actor}, -2: {actor}}

@@ -35,25 +35,25 @@ func TestSanitizeNickname_CollapsesWhitespaceAndBoundsLength(t *testing.T) {
 func TestPrivateStatsMenu_OffersRename(t *testing.T) {
 	handler, _, calls := setupInsightsTest(t, nil)
 
-	data := "pstats:menu"
+	data := "d:home"
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 42, FirstName: "Alex"},
 		Message: &Message{MessageID: 3, Chat: Chat{ID: 42, Type: "private"}}, Data: &data}
 	if err := handler.handlePrivateCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "pstats:settings") {
+	if !slices.Contains(cds, "d:settings") {
 		t.Fatalf("expected a settings button on the personal stats menu, got %v", cds)
 	}
 
-	settingsData := "pstats:settings"
+	settingsData := "d:settings"
 	settingsCB := &CallbackQuery{ID: "cb2", From: User{ID: 42, FirstName: "Alex"},
 		Message: &Message{MessageID: 3, Chat: Chat{ID: 42, Type: "private"}}, Data: &settingsData}
 	if err := handler.handlePrivateCallback(context.Background(), settingsCB); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ = findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "pstats:rename") {
+	if !slices.Contains(cds, "me:rename") {
 		t.Fatalf("expected a rename button on the settings menu, got %v", cds)
 	}
 }
@@ -63,7 +63,7 @@ func TestRenameMenu_ShowsUnsetUntilOneIsChosen(t *testing.T) {
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
 
-	data := "pstats:rename"
+	data := "me:rename"
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 42, FirstName: "Alex"},
 		Message: &Message{MessageID: 3, Chat: Chat{ID: 42, Type: "private"}}, Data: &data}
 	if err := handler.handlePrivateCallback(context.Background(), cb); err != nil {
@@ -130,7 +130,7 @@ func TestRename_PromptSetSaveAndReset_RoundTrips(t *testing.T) {
 	}}
 	*calls = nil
 	groupSettings := chat.Settings{ChatID: common.ChatID{Value: -1}, Title: "Test Chat", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}
-	if err := handler.renderLeaderboard(ctx, sendTarget(groupSettings.ChatID, nil), groupSettings, scoring.AllTime(), "menu:stats", userID); err != nil {
+	if err := handler.renderLeaderboard(ctx, sendTarget(groupSettings.ChatID, nil), groupSettings, scoring.AllTime(), "g:stats", userID); err != nil {
 		t.Fatal(err)
 	}
 	if text := lastText(*calls); !strings.Contains(text, "Captain Clutch") {

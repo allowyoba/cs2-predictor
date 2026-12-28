@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -107,12 +108,14 @@ func TestTournamentCleanupFromPrivateMenu(t *testing.T) {
 	if err != nil || len(active) != 1 || active[0].EventID != fixtures["Live"] {
 		t.Fatal("normal subscription feed included a completed event")
 	}
-	list := render("events:mine")
-	if !strings.Contains(list, "events:cleanup") || !strings.Contains(list, "Complete") || !strings.Contains(list, "Live") {
+	list := render("tour:list")
+	if !strings.Contains(list, "tour:cleanup") || !strings.Contains(list, "Complete") || !strings.Contains(list, "Live") {
 		t.Fatal("completed subscription missing from private management")
 	}
-	preview := render("events:cleanup")
-	if !strings.Contains(preview, "events:cleanup:go") || !strings.Contains(preview, "Complete") || !strings.Contains(preview, "Reopened") {
+	preview := render("tour:cleanup:0:0")
+	button := regexp.MustCompile("tour:cleanup:0:ok[0-9a-f]{12}")
+	original := button.FindString(preview)
+	if original == "" || !strings.Contains(preview, "Complete") || !strings.Contains(preview, "Reopened") {
 		t.Fatal("missing eligible tournament in preview")
 	}
 	for name := range fixtures {
@@ -130,10 +133,18 @@ func TestTournamentCleanupFromPrivateMenu(t *testing.T) {
 	if removed, err := subs.ArchiveFinished(ctx, id, stale); err != nil || len(removed) != 0 {
 		t.Fatal("stale or foreign batch updated a subscription")
 	}
+	updated := render(original)
+	apply := button.FindString(updated)
+	if apply == "" || apply == original || !strings.Contains(updated, "Complete") {
+		t.Fatal("missing revised preview")
+	}
+	if entries, err := actions.Recent(ctx, id, 10); err != nil || len(entries) != 0 {
+		t.Fatal("outdated review changed subscriptions")
+	}
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			if _, err := menu("events:cleanup:go"); err != nil {
+			if _, err := menu(apply); err != nil {
 				t.Error(err)
 			}
 		})
@@ -159,7 +170,7 @@ func TestTournamentCleanupFromPrivateMenu(t *testing.T) {
 		JOIN match_poll p ON p.id=a.poll_id WHERE p.telegram_poll_id='Complete' AND v.option_index=0`).Scan(&points); err != nil || points != 3 {
 		t.Fatal("cleanup changed a saved prediction or award")
 	}
-	if strings.Contains(render("events:mine"), "events:cleanup") {
+	if strings.Contains(render("tour:list"), "tour:cleanup") {
 		t.Fatal("cleanup still offered for unsafe subscriptions")
 	}
 }

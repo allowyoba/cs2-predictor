@@ -351,7 +351,7 @@ func TestPrivateStatsNavigation_AggregatesUserAndKeepsYearView(t *testing.T) {
 	}
 
 	*calls = nil
-	yearsData := "pstats:years"
+	yearsData := "me:years"
 	cb := &CallbackQuery{ID: "years", From: User{ID: 42, FirstName: "Alex"}, Message: &Message{MessageID: 10, Chat: Chat{ID: 42, Type: "private"}}, Data: &yearsData}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -372,7 +372,7 @@ func TestPrivateStatsNavigation_AggregatesUserAndKeepsYearView(t *testing.T) {
 	}
 
 	*calls = nil
-	yearData := "pstats:year:2026"
+	yearData := "me:year:2026"
 	cb.Data = &yearData
 	cb.ID = "year"
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
@@ -417,7 +417,7 @@ func TestPrivateStatsChats_ShowsEveryParticipatingChat(t *testing.T) {
 		},
 	}
 
-	data := "pstats:chats:0"
+	data := "me:chats:0"
 	cb := &CallbackQuery{ID: "chats", From: User{ID: 42, FirstName: "Alex"}, Message: &Message{MessageID: 10, Chat: Chat{ID: 42, Type: "private"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -509,7 +509,7 @@ func TestRenderLeaderboard_KeepsRowsFocusedOnRankNameAndPoints(t *testing.T) {
 	periods := []scoring.StatsPeriod{scoring.AllTime(), scoring.ForYear(2026), scoring.ForMonth(2026, time.September)}
 	for _, period := range periods {
 		*calls = nil
-		if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, period, "menu:stats", common.UserID{}); err != nil {
+		if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, period, "g:stats", common.UserID{}); err != nil {
 			t.Fatal(err)
 		}
 		body := recordedText((*calls)[0])
@@ -537,7 +537,7 @@ func TestRenderLeaderboard_FormatsPositionsAndAppliesPeriodName(t *testing.T) {
 	}}
 	handler.Scoring = sc
 
-	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "menu:stats", common.UserID{}); err != nil {
+	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "g:stats", common.UserID{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*calls) != 1 {
@@ -565,9 +565,9 @@ func TestSettingsLocaleCallback_TogglesAndRequiresManager(t *testing.T) {
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: chatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
-	data := "settings:locale"
+	data := "cfg:locale:EN"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -592,9 +592,9 @@ func TestSettingsLocaleCallback_DeniedForPlainMember(t *testing.T) {
 	_, _ = chats.Save(context.Background(), original)
 	// newTestHandler already wires a MEMBER-role membership by default.
 
-	data := "settings:locale"
+	data := "cfg:locale:EN"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Random"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -602,21 +602,21 @@ func TestSettingsLocaleCallback_DeniedForPlainMember(t *testing.T) {
 	if updated.Locale != common.LocaleRU {
 		t.Fatalf("locale = %s, want unchanged RU (access should have been denied)", updated.Locale)
 	}
-	body := privateCallbackAlert(t, *calls)
+	body := managementNotice(t, *calls)
 	if !strings.Contains(body, ru(t, "error.forbidden")) {
 		t.Fatalf("expected the forbidden reply, got %q", body)
 	}
 }
 
-// menu:settings and settings:moderators must deny a plain, non-privileged
+// cfg:root and cfg:moderators must deny a plain, non-privileged
 // group member exactly like every one of their own child actions already
-// does (settings:locale above, settings:timezone, moderators:add, ...) —
+// does (cfg:locale above, cfg:timezone, moderators:add, ...) —
 // regression coverage for a gap where both routes had no guard at all and
 // so were reachable (including via a forged/replayed callback_data
 // naming a chat the caller has nothing to do with — Telegram doesn't bind
 // callback_data to the button tapped) with no check whatsoever.
 func TestMenuSettingsAndModeratorsCallback_DeniedForPlainMember(t *testing.T) {
-	for _, data := range []string{"menu:settings", "settings:moderators", "settings:root", "settings:section:messages"} {
+	for _, data := range []string{"cfg:root", "cfg:moderators", "cfg:section:messages"} {
 		t.Run(data, func(t *testing.T) {
 			srv, calls := newRecordingServer(t)
 			defer srv.Close()
@@ -626,10 +626,10 @@ func TestMenuSettingsAndModeratorsCallback_DeniedForPlainMember(t *testing.T) {
 			// newTestHandler already wires a MEMBER-role membership by default.
 
 			cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Random"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
-			if err := handler.handleCallback(context.Background(), cb); err != nil {
+			if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 				t.Fatal(err)
 			}
-			body := privateCallbackAlert(t, *calls)
+			body := managementNotice(t, *calls)
 			if !strings.Contains(body, ru(t, "error.forbidden")) {
 				t.Fatalf("%s: expected the forbidden reply, got %q", data, body)
 			}
@@ -733,7 +733,7 @@ func TestEventsSearchCallback_MentionsClickerSoSelectiveActuallyScopes(t *testin
 	_, _ = chats.Save(context.Background(), chat.Settings{EnabledGames: []competition.GameCode{competition.GameCS2}, ChatID: common.ChatID{Value: -1}, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 	handler.Authorization = chat.NewAuthorizationService(handler.Chats, fakeMembership{role: chat.RoleAdministrator})
 
-	data := "events:search"
+	data := "tour:search"
 	clicker := User{ID: 424242, FirstName: "Sasha"}
 	cb := &CallbackQuery{ID: "cb1", From: clicker, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
@@ -770,8 +770,16 @@ func TestRenderLeaderboard_PaginatesAndKeepsViewerVisible(t *testing.T) {
 	}
 	handler.Scoring = &dataScoring{leaderboard: standings}
 	viewer := common.UserID{Value: 12}
+	if err := handler.renderLeaderboard(t.Context(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "g:stats", viewer); err != nil {
+		t.Fatal(err)
+	}
+	group := lastText(*calls)
+	if strings.Contains(group, "12 место") || strings.Contains(group, "User6") || !strings.Contains(group, "User5") {
+		t.Fatal("group ranking must show only the top five")
+	}
+	*calls = nil
 
-	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "menu:stats", viewer); err != nil {
+	if err := handler.renderLeaderboard(context.Background(), sendTarget(common.ChatID{Value: 12}, nil), settings, scoring.AllTime(), "g:stats", viewer); err != nil {
 		t.Fatal(err)
 	}
 	text := lastText(*calls)
@@ -779,12 +787,12 @@ func TestRenderLeaderboard_PaginatesAndKeepsViewerVisible(t *testing.T) {
 		t.Fatalf("viewer outside page must still be shown, got %q", text)
 	}
 	labels := buttonLabels(t, (*calls)[len(*calls)-1])
-	if !slices.Contains(labels, "1 / 2") || !slices.Contains(labels, "›") {
+	if !slices.Contains(labels, "1 / 3") || !slices.Contains(labels, "›") {
 		t.Fatalf("expected compact leaderboard pagination, got %v", labels)
 	}
 
 	*calls = nil
-	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "menu:stats", viewer, 1); err != nil {
+	if err := handler.renderLeaderboard(context.Background(), sendTarget(common.ChatID{Value: 12}, nil), settings, scoring.AllTime(), "g:stats", viewer, 2); err != nil {
 		t.Fatal(err)
 	}
 	text = lastText(*calls)
@@ -792,15 +800,15 @@ func TestRenderLeaderboard_PaginatesAndKeepsViewerVisible(t *testing.T) {
 		t.Fatalf("viewer row on its page must be marked, got %q", text)
 	}
 	labels = buttonLabels(t, (*calls)[len(*calls)-1])
-	if !slices.Contains(labels, "2 / 2") || !slices.Contains(labels, "‹") {
-		t.Fatalf("expected second-page pagination, got %v", labels)
+	if !slices.Contains(labels, "3 / 3") || !slices.Contains(labels, "‹") {
+		t.Fatalf("expected last-page pagination, got %v", labels)
 	}
 }
 
 // TestStatsPageCallbacks_RouteThroughRealDispatch covers routeStatsPage and
 // its four per-kind helpers (routeStatsPageAllTime/Year/Month/Event) via
 // handleCallback with real callback data — every earlier leaderboard test
-// called renderLeaderboard directly, bypassing the actual "stats:p:..."
+// called renderLeaderboard directly, bypassing the actual "rank:p:..."
 // parsing these functions do.
 func TestStatsPageCallbacks_RouteThroughRealDispatch(t *testing.T) {
 	standings := []scoring.UserStanding{{UserID: common.UserID{Value: 1}, DisplayName: "Alex", Rank: 1, Points: 10}}
@@ -810,12 +818,12 @@ func TestStatsPageCallbacks_RouteThroughRealDispatch(t *testing.T) {
 		name string
 		data string
 	}{
-		{"all-time", "stats:p:a:0"},
-		{"year", "stats:p:y:2026:0:r"},
-		{"year-back-to-years-list", "stats:p:y:2026:0:y"},
-		{"month", "stats:p:m:202601:0:r"},
-		{"month-back-to-months-list", "stats:p:m:202601:0:m"},
-		{"event", "stats:p:e:" + strings.ReplaceAll(eventID.Value.String(), "-", "") + ":0"},
+		{"all-time", "rank:p:a:0"},
+		{"year", "rank:p:y:2026:0:r"},
+		{"year-back-to-years-list", "rank:p:y:2026:0:y"},
+		{"month", "rank:p:m:202601:0:r"},
+		{"month-back-to-months-list", "rank:p:m:202601:0:m"},
+		{"event", "rank:p:e:" + strings.ReplaceAll(eventID.Value.String(), "-", "") + ":0"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -847,11 +855,11 @@ func TestStatsPageCallbacks_RouteThroughRealDispatch(t *testing.T) {
 // numbers) reject rather than panic on a malformed callback.
 func TestStatsPageCallback_RejectsMalformedPayloads(t *testing.T) {
 	for _, data := range []string{
-		"stats:p:a",      // missing page
-		"stats:p:y:2026", // missing page/back
-		"stats:p:m:notyyyymm:0:r",
-		"stats:p:e:not-a-uuid:0",
-		"stats:p:x:0",
+		"rank:p:a",      // missing page
+		"rank:p:y:2026", // missing page/back
+		"rank:p:m:notyyyymm:0:r",
+		"rank:p:e:not-a-uuid:0",
+		"rank:p:x:0",
 	} {
 		t.Run(data, func(t *testing.T) {
 			srv, calls := newRecordingServer(t)
@@ -879,13 +887,9 @@ func TestStatsPageCallback_RejectsMalformedPayloads(t *testing.T) {
 	}
 }
 
-// TestStatsYearAndMonthCallbacks_RouteThroughRealDispatch covers
-// routeStatsYear/routeStatsMonth (the "jump to this whole year/month"
-// buttons, distinct from their paginated stats:p: siblings) via real
-// dispatch, including the "back to the years/months list" variants.
-func TestStatsYearAndMonthCallbacks_RouteThroughRealDispatch(t *testing.T) {
+func TestPublishedDigestPeriods(t *testing.T) {
 	standings := []scoring.UserStanding{{UserID: common.UserID{Value: 1}, DisplayName: "Alex", Rank: 1, Points: 10}}
-	for _, data := range []string{"stats:year:2026", "stats:year:2026:menu", "stats:month:2026-01", "stats:month:2026-01:months:2026"} {
+	for _, data := range []string{"stats:year:2026", "stats:month:2026-01"} {
 		t.Run(data, func(t *testing.T) {
 			srv, calls := newRecordingServer(t)
 			defer srv.Close()
@@ -927,13 +931,13 @@ func TestEventsBrowseCallback_RoutesTopAndAllWithPagination(t *testing.T) {
 	handler.Catalog = catalog
 	handler.Subscriptions = &dataSubs{}
 
-	data := "events:browse:top:0"
+	data := "tour:browse:top:0"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
 	}
 	if !catalog.gotTopTierOnly {
-		t.Fatal("expected events:browse:top: to search with topTierOnly=true")
+		t.Fatal("expected tour:browse:top: to search with topTierOnly=true")
 	}
 	var labels []string
 	for _, b := range lastEditedButtons(t, *calls) {
@@ -949,13 +953,13 @@ func TestEventsBrowseCallback_RoutesTopAndAllWithPagination(t *testing.T) {
 	}
 
 	*calls = nil
-	data = "events:browse:all:0"
+	data = "tour:browse:all:0"
 	cb2 := &CallbackQuery{ID: "cb2", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb2); err != nil {
 		t.Fatal(err)
 	}
 	if catalog.gotTopTierOnly {
-		t.Fatal("expected events:browse:all: to search with topTierOnly=false")
+		t.Fatal("expected tour:browse:all: to search with topTierOnly=false")
 	}
 }
 
@@ -971,7 +975,7 @@ func TestModeratorRemove_RequiresConfirmationBeforeRemoving(t *testing.T) {
 
 	askData := cbModeratorRemove(modID)
 	cb := &CallbackQuery{ID: "ask", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 1, Chat: Chat{ID: -1, Type: "group"}}, Data: &askData}
-	if err := handler.handleCallback(context.Background(), cb); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb)); err != nil {
 		t.Fatal(err)
 	}
 	if stillMod, _ := chats.IsModerator(context.Background(), chatID, modID); !stillMod {
@@ -991,9 +995,9 @@ func TestModeratorRemove_RequiresConfirmationBeforeRemoving(t *testing.T) {
 		t.Fatalf("expected a confirm button, got %v", labels)
 	}
 
-	doData := cbModeratorRemoveDo(modID)
+	doData := cbModeratorRemoveDo(modID, 0)
 	cb2 := &CallbackQuery{ID: "do", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{MessageID: 1, Chat: Chat{ID: -1, Type: "group"}}, Data: &doData}
-	if err := handler.handleCallback(context.Background(), cb2); err != nil {
+	if err := handler.handleCallback(context.Background(), managementTap(cb2)); err != nil {
 		t.Fatal(err)
 	}
 	if stillMod, _ := chats.IsModerator(context.Background(), chatID, modID); stillMod {
@@ -1014,7 +1018,7 @@ func TestEventsBrowse_ChoosesGameBeforeQuery(t *testing.T) {
 	catalog := &searchCatalog{results: []competition.Event{{ID: common.NewEventID(), Name: "CS Major", Game: competition.GameCS2}, {ID: common.NewEventID(), Name: "The International", Game: competition.GameDota2}}}
 	handler.Catalog = catalog
 	handler.Subscriptions = &dataSubs{}
-	data := "events:browse:all:0"
+	data := "tour:browse:all:0"
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 1}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -1023,11 +1027,11 @@ func TestEventsBrowse_ChoosesGameBeforeQuery(t *testing.T) {
 		t.Fatal("queried a mixed-game list")
 	}
 	callbacks, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(callbacks, "events:browse:all:0:c") || !slices.Contains(callbacks, "events:browse:all:0:d") {
+	if !slices.Contains(callbacks, "tour:browse:all:0:c") || !slices.Contains(callbacks, "tour:browse:all:0:d") {
 		t.Fatalf("game picker missing: %v", callbacks)
 	}
 	*calls = nil
-	data = "events:browse:all:0:d"
+	data = "tour:browse:all:0:d"
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
 	}
@@ -1057,7 +1061,7 @@ func TestEventsBrowse_SingleGameKeepsAFlatList(t *testing.T) {
 	handler.Catalog = &searchCatalog{results: events}
 	handler.Subscriptions = &dataSubs{}
 
-	data := "events:browse:all:0"
+	data := "tour:browse:all:0"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Admin"}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -1087,4 +1091,86 @@ func (c *dataCatalog) FindChatMatches(_ context.Context, _ common.ChatID, game c
 // tests here only ever seed unstarted matches, so it answers the same way.
 func (c *dataCatalog) FindPlayableMatchesForEvents(ctx context.Context, ids []common.EventID) ([]competition.Match, error) {
 	return c.FindUnstartedMatchesForEvents(ctx, ids)
+}
+
+func TestEventQueryNavigation(t *testing.T) {
+	srv, calls := newRecordingServer(t)
+	defer srv.Close()
+	h, chats := newTestHandler(t, srv)
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
+	s := statsSettings(competition.GameCS2)
+	s.ChatID = common.ChatID{Value: -1000000000883}
+	chats.settings[s.ChatID.Value] = s
+	catalog := &searchCatalog{}
+	for i := range 25 {
+		catalog.results = append(catalog.results, competition.Event{ID: common.NewEventID(), Name: fmt.Sprintf("Cup %02d", i), Game: competition.GameCS2})
+	}
+	h.Catalog = catalog
+	h.Subscriptions = &dataSubs{}
+	msg := notifyCallback("").Message
+	msg.From = &User{ID: 42}
+	if err := h.searchEvents(t.Context(), msg, s, "top privatequery"); err != nil {
+		t.Fatal(err)
+	}
+	next := func(page int) string {
+		t.Helper()
+		buttons := findMenuCallbacksForQuery(*calls)
+		for _, data := range buttons {
+			if len(data) > 64 || strings.Contains(data, "privatequery") {
+				t.Fatal("unsafe callback")
+			}
+			if strings.Contains(data, "tour:browse:q-") && strings.HasSuffix(data, fmt.Sprintf(":%d:c", page)) {
+				return data
+			}
+		}
+		t.Fatalf("missing page %d", page)
+		return ""
+	}
+	tap := func(data string, user int64) {
+		t.Helper()
+		*calls = nil
+		cb := notifyCallback(data)
+		cb.From.ID = user
+		cb.Message.Chat.ID = user
+		if err := h.handleCallback(t.Context(), cb); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := next(1)
+	tap(first, 43)
+	if len(findMenuCallbacksForQuery(*calls)) > 0 {
+		t.Fatal("cross-user query")
+	}
+	tap(first, 42)
+	tap(next(2), 42)
+	tap(next(3), 42)
+	if !catalog.gotTopTierOnly || !slices.Contains(findMenuCallbacksForQuery(*calls), chatScope(s.ChatID).prefix()+cbSubscribe(catalog.results[24].ID)) {
+		t.Fatal("last result missing")
+	}
+	tap(next(2), 42)
+	h.Clock = common.FixedClock(h.Clock.Now().Add(16 * time.Minute))
+	tap(first, 42)
+	if len(findMenuCallbacksForQuery(*calls)) > 0 {
+		t.Fatal("expired query reused")
+	}
+	for _, page := range []string{"-1", "9223372036854775807", "1000001"} {
+		if _, _, err := parseEventBrowseCallback("tour:browse:all:" + page); err == nil {
+			t.Fatal("invalid page accepted")
+		}
+	}
+}
+func findMenuCallbacksForQuery(calls []map[string]any) []string {
+	var buttons []string
+	for _, call := range calls {
+		kb, _ := call["reply_markup"].(map[string]any)
+		rows, _ := kb["inline_keyboard"].([]any)
+		for _, r := range rows {
+			for _, b := range r.([]any) {
+				if d, ok := b.(map[string]any)["callback_data"].(string); ok {
+					buttons = append(buttons, d)
+				}
+			}
+		}
+	}
+	return buttons
 }

@@ -52,7 +52,7 @@ func TestMenuHelpCallback_RendersAndBacksToMainMenu(t *testing.T) {
 	chatID := common.ChatID{Value: -1}
 	_, _ = chats.Save(context.Background(), chat.Settings{ChatID: chatID, Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true})
 
-	data := "menu:help"
+	data := "g:help"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Any"}, Message: &Message{MessageID: 1, Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestMenuHelpCallback_RendersAndBacksToMainMenu(t *testing.T) {
 		}
 	}
 	if edited == nil {
-		t.Fatal("expected an editMessageText call for menu:help")
+		t.Fatal("expected an editMessageText call for g:help")
 	}
 	text := recordedText(edited)
 	if !strings.Contains(text, ru(t, "help.group")) {
@@ -79,17 +79,17 @@ func TestMenuHelpCallback_RendersAndBacksToMainMenu(t *testing.T) {
 	}
 	row, _ := rows[len(rows)-1].([]any)
 	btn, _ := row[0].(map[string]any)
-	if btn["callback_data"] != "menu:main" {
-		t.Fatalf("expected the back button to point at menu:main, got %+v", btn)
+	if btn["callback_data"] != "g:home" {
+		t.Fatalf("expected the back button to point at g:home, got %+v", btn)
 	}
 }
 
-func TestPstatsHelpCallback_RendersAndBacksToPersonalMenu(t *testing.T) {
+func TestPstatsHelpCallback_RendersAndBacksToSettings(t *testing.T) {
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
 	handler, _ := newTestHandler(t, srv)
 
-	data := "pstats:help"
+	data := "me:help"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Any"}, Message: &Message{MessageID: 1, Chat: Chat{ID: 1, Type: "private"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestPstatsHelpCallback_RendersAndBacksToPersonalMenu(t *testing.T) {
 		}
 	}
 	if edited == nil {
-		t.Fatal("expected an editMessageText call for pstats:help")
+		t.Fatal("expected an editMessageText call for me:help")
 	}
 	// The back button is the last row on every screen; the rules shortcut
 	// sits above it.
@@ -109,16 +109,12 @@ func TestPstatsHelpCallback_RendersAndBacksToPersonalMenu(t *testing.T) {
 	rows, _ := kb["inline_keyboard"].([]any)
 	lastRow, _ := rows[len(rows)-1].([]any)
 	btn, _ := lastRow[0].(map[string]any)
-	if btn["callback_data"] != "pstats:menu" {
-		t.Fatalf("expected the back button to point at pstats:menu, got %+v", btn)
+	if btn["callback_data"] != "d:settings" {
+		t.Fatalf("expected the back button to point at settings, got %+v", btn)
 	}
 }
 
-// TestPstatsHelpCallback_WithHubAccessBacksToHub covers the same route for
-// someone who manages a chat: modeHub offers Help itself in that case (see
-// hub.go), not privateStatsMenu, so the way out has to be the hub too — this
-// used to be hardcoded to pstats:menu regardless, the same bug Settings had.
-func TestPstatsHelpCallback_WithHubAccessBacksToHub(t *testing.T) {
+func TestPstatsHelpCallback_ManagerBacksToSettings(t *testing.T) {
 	srv, calls := newRecordingServer(t)
 	defer srv.Close()
 	handler, chats := newTestHandler(t, srv)
@@ -130,7 +126,7 @@ func TestPstatsHelpCallback_WithHubAccessBacksToHub(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data := "pstats:help"
+	data := "me:help"
 	cb := &CallbackQuery{ID: "cb1", From: User{ID: 1, FirstName: "Any"}, Message: &Message{MessageID: 1, Chat: Chat{ID: 1, Type: "private"}}, Data: &data}
 	if err := handler.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -142,13 +138,39 @@ func TestPstatsHelpCallback_WithHubAccessBacksToHub(t *testing.T) {
 		}
 	}
 	if edited == nil {
-		t.Fatal("expected an editMessageText call for pstats:help")
+		t.Fatal("expected an editMessageText call for me:help")
 	}
 	kb, _ := edited["reply_markup"].(map[string]any)
 	rows, _ := kb["inline_keyboard"].([]any)
 	lastRow, _ := rows[len(rows)-1].([]any)
 	btn, _ := lastRow[0].(map[string]any)
-	if btn["callback_data"] != "hub:root" {
-		t.Fatalf("expected the back button to point at hub:root, got %+v", btn)
+	if btn["callback_data"] != "d:settings" {
+		t.Fatalf("expected the back button to point at settings, got %+v", btn)
+	}
+}
+
+func TestPrivateRulesDoNotDependOnManagedGroup(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	for _, origin := range []string{"home", "settings"} {
+		data := "me:rules:" + origin
+		*calls = nil
+		if err := h.handleCallback(t.Context(), dmCallback(data)); err != nil {
+			t.Fatal(err)
+		}
+		buttons, _ := findKeyboardButtons(*calls)
+		want := ternary(origin == "home", "me:help:home", "me:help")
+		if len(buttons) != 1 || buttons[0] != want {
+			t.Fatalf("unexpected return %v", buttons)
+		}
+		*calls = nil
+		if err := h.handleCallback(t.Context(), dmCallback(want)); err != nil {
+			t.Fatal(err)
+		}
+		buttons, _ = findKeyboardButtons(*calls)
+		if !containsPrefix(buttons, data) || !containsPrefix(buttons, "d:"+origin) {
+			t.Fatal("lost help origin")
+		}
 	}
 }

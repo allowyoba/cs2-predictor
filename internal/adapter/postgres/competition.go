@@ -105,12 +105,12 @@ func escapeLikePattern(s string) string {
 }
 
 func (r *CompetitionRepository) SearchEvents(ctx context.Context, query string, limit int, topTierOnly bool, games []competition.GameCode) ([]competition.Event, error) {
-	return r.searchEvents(ctx, query, limit, topTierOnly, games, nil)
+	return r.searchEvents(ctx, query, limit, topTierOnly, games, nil, 0)
 }
-func (r *CompetitionRepository) SearchAvailableEvents(ctx context.Context, chatID common.ChatID, query string, limit int, topTierOnly bool, games []competition.GameCode) ([]competition.Event, error) {
-	return r.searchEvents(ctx, query, limit, topTierOnly, games, &chatID)
+func (r *CompetitionRepository) AvailableEventPage(ctx context.Context, id common.ChatID, query string, offset, limit int, top bool, games []competition.GameCode) ([]competition.Event, error) {
+	return r.searchEvents(ctx, query, limit, top, games, &id, offset)
 }
-func (r *CompetitionRepository) searchEvents(ctx context.Context, query string, limit int, topTierOnly bool, games []competition.GameCode, excludedChat *common.ChatID) ([]competition.Event, error) {
+func (r *CompetitionRepository) searchEvents(ctx context.Context, query string, limit int, topTierOnly bool, games []competition.GameCode, excludedChat *common.ChatID, offset int) ([]competition.Event, error) {
 	if limit < 1 {
 		limit = 1
 	} else if limit > 1000 {
@@ -142,7 +142,11 @@ func (r *CompetitionRepository) searchEvents(ctx context.Context, query string, 
 		sql += ` AND NOT EXISTS(SELECT 1 FROM event_subscription s WHERE s.event_id=tournament_event.id AND s.chat_id=$4 AND s.active)`
 		args = append(args, excludedChat.Value)
 	}
-	sql += ` ORDER BY CASE status WHEN 'RUNNING' THEN 0 ELSE 1 END, starts_at ASC NULLS LAST, name ASC LIMIT $2`
+	sql += ` ORDER BY CASE status WHEN 'RUNNING' THEN 0 ELSE 1 END, starts_at ASC NULLS LAST, name ASC, id ASC LIMIT $2`
+	if offset > 0 {
+		args = append(args, offset)
+		sql += fmt.Sprintf(" OFFSET $%d", len(args))
+	}
 	rows, err := executor(ctx, r.pool).Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err

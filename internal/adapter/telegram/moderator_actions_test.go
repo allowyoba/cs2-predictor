@@ -32,11 +32,12 @@ func TestModeratorActionPermissions(t *testing.T) {
 	}{
 		{chat.PermissionManageEvents, []string{
 			cbSubscribe(event), cbUnsubscribe(event), cbEventTopic(event), crossSellDismissPrefix + compactUUID(event.Value),
-			"events:cleanup:go", "major:set:" + compactUUID(event.Value) + ":1", "major:full:" + compactUUID(event.Value) + ":1",
+			"tour:cleanup:0:ok123456789abc", (majorAction{event, 0, "on"}).route("p"), (majorAction{event, 0, "1"}).route("a"),
 		}},
 		{chat.PermissionManageMatches, []string{
-			"targets:sub:" + compactUUID(event.Value), "targets:unsub:" + compactUUID(event.Value),
-			"targets:psub:" + compactUUID(event.Value), "targets:punsub:" + compactUUID(event.Value), "tmode:T:" + compactUUID(event.Value),
+			"fl:v:T:" + compactUUID(event.Value), "fl:i:T:" + compactUUID(event.Value),
+			"fl:v:P:" + compactUUID(event.Value), "fl:i:P:" + compactUUID(event.Value), "fl:m:T:" + compactUUID(event.Value),
+			"fl:+:T:" + compactUUID(event.Value), "fl:-:T:" + compactUUID(event.Value), "fl:o:T:" + compactUUID(event.Value),
 		}},
 	} {
 		for _, permission := range chat.AllPermissions() {
@@ -108,7 +109,7 @@ func TestApprovalRecipientsHaveActionPermission(t *testing.T) {
 		data := cbUnsubscribe(event)
 		if kind == chat.ApprovalDisableGame {
 			wantID = 4
-			data = "settings:games:toggle:" + string(competition.GameCS2)
+			data = "cfg:games:off:" + string(competition.GameCS2)
 			if err := chats.SetEnabledGames(ctx, group, []competition.GameCode{competition.GameCS2}); err != nil {
 				t.Fatal(err)
 			}
@@ -236,12 +237,12 @@ func TestDisableFromMiniAppIsBoundToOneGroupAndOneRequest(t *testing.T) {
 	if err := chats.SetEnabledGames(ctx, id, []competition.GameCode{competition.GameCS2, competition.GameDota2}); err != nil {
 		t.Fatal(err)
 	}
-	view, err := h.Menu(ctx, actor, common.LocaleEN, common.MenuAction{ChatID: &id.Value, Callback: "settings:games:review:DOTA2"})
+	view, err := h.Menu(ctx, actor, common.LocaleEN, common.MenuAction{ChatID: &id.Value, Callback: "cfg:games:review:DOTA2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	action := findMenuButton(t, view, "settings:games:off:")
-	if action != chatScope(id).prefix()+"settings:games:off:DOTA2" || len(pending.items) > 0 || len(*calls) > 0 {
+	action := findMenuButton(t, view, "cfg:games:off:")
+	if action != chatScope(id).prefix()+"cfg:games:off:DOTA2" || len(pending.items) > 0 || len(*calls) > 0 {
 		t.Fatal("preview was not a scoped, read-only action")
 	}
 	var requestID common.RequestID
@@ -374,12 +375,19 @@ func TestPrivateManagerMenuOnlyShowsGrantedActions(t *testing.T) {
 		}
 		manage := grant == chat.PermissionManageGroupSettings
 		events := grant == chat.PermissionManageEvents
-		check("menu:main", map[string]bool{"menu:stats": true, "menu:targets": grant == chat.PermissionManageMatches, "settings:games": manage})
-		check("menu:settings", map[string]bool{"settings:section:messages": manage, "setup:pick:": false, "bulk:menu": manage, "settings:section:access": true})
-		check("settings:section:access", map[string]bool{"settings:history": grant == chat.PermissionViewStats, "settings:moderators": true})
-		check("settings:moderators", map[string]bool{"moderators:add": false, "moderators:card:": false})
-		check("menu:events", map[string]bool{"events:add": events, "events:mine": true})
-		check(cbEventView(event), map[string]bool{"unsubscribe:": events, "event-topic:": events, "stats:": true})
+		matches := grant == chat.PermissionManageMatches
+		check("cfg:root", map[string]bool{"cfg:section:tournaments": manage || events || matches, "cfg:games": manage, "cfg:section:surveys": manage, "cfg:section:access": true})
+		if manage || events || matches {
+			check("cfg:section:tournaments", map[string]bool{"admin:targets": matches, "admin:events": events, "cfg:games": manage})
+		}
+		if manage {
+			check("cfg:section:results", map[string]bool{"copy:menu": true})
+			check("cfg:section:surveys", map[string]bool{"ask:pick:": false, "cfg:survey": true})
+		}
+		check("cfg:section:access", map[string]bool{"cfg:history": grant == chat.PermissionViewStats, "cfg:moderators": true})
+		check("cfg:moderators", map[string]bool{"access:add": false, "access:card:": false})
+		check("admin:events", map[string]bool{"tour:add": events, "tour:list": true})
+		check(cbEventView(event), map[string]bool{"unsubscribe:": events, "event-topic:": events, "rank:p:": true})
 	}
 }
 
@@ -429,7 +437,8 @@ func TestModeratorMatchPermissionAndTopicBinding(t *testing.T) {
 	}
 	h.Targets = &fakeTargets{}
 	team := common.NewTeamID()
-	if _, err := h.routeCallback(ctx, approvalCallback(1), chats.settings[group.Value], cbTargetSubscribe(team)); err != nil {
+	h.Catalog = &dataCatalog{teams: []competition.Team{{ID: team, Name: "Alpha"}}, events: map[common.EventID]competition.Event{event: {ID: event}}}
+	if _, err := h.routeCallback(ctx, approvalCallback(1), chats.settings[group.Value], "fl:+:T:"+compactUUID(team.Value)); err != nil {
 		t.Fatal(err)
 	}
 	if list := h.Targets.(*fakeTargets).subs; len(list) != 1 || list[0].ChatID != group || !list[0].Active {

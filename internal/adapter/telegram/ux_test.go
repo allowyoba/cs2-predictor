@@ -27,9 +27,9 @@ func TestScreens_NoDeadEnds(t *testing.T) {
 	_, _ = chats.Save(context.Background(), settings)
 
 	for _, data := range []string{
-		"menu:main", "menu:stats", "menu:events", "menu:settings", "menu:rules",
-		"menu:upcoming", "events:add", "events:mine", "settings:moderators",
-		"settings:history", "settings:timezone", "stats:all", "stats:years", "stats:events",
+		"g:home", "g:stats", "admin:events", "cfg:root", "g:rules",
+		"g:matches", "tour:add", "tour:list", "cfg:moderators",
+		"cfg:history", "cfg:timezone", "rank:p:a:0", "rank:years", "rank:events:0",
 	} {
 		*calls = nil
 		cb := &CallbackQuery{ID: "cb", From: User{ID: 1, FirstName: "Admin"},
@@ -75,22 +75,22 @@ func TestSettings_TimezoneIsChangeableFromWhereItIsShown(t *testing.T) {
 		return &CallbackQuery{ID: "cb", From: User{ID: 1, FirstName: "Admin"},
 			Message: &Message{MessageID: 5, Chat: Chat{ID: -1, Type: "supergroup"}}, Data: &data}
 	}
-	if _, err := handler.routeCallback(context.Background(), cb("menu:settings"), settings, "menu:settings"); err != nil {
+	if _, err := handler.routeCallback(context.Background(), cb("cfg:root"), settings, "cfg:root"); err != nil {
 		t.Fatal(err)
 	}
 	*calls = nil
-	if _, err := handler.routeCallback(context.Background(), cb("settings:section:messages"), settings, "settings:section:messages"); err != nil {
+	if _, err := handler.routeCallback(context.Background(), cb("cfg:section:messages"), settings, "cfg:section:messages"); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "settings:timezone") {
+	if !slices.Contains(cds, "cfg:timezone") {
 		t.Fatalf("settings has no timezone button, got %v", cds)
 	}
 
 	// The picker marks the zone in force, so it shows state as well as
 	// choices.
 	*calls = nil
-	if _, err := handler.routeCallback(context.Background(), cb("settings:timezone"), settings, "settings:timezone"); err != nil {
+	if _, err := handler.routeCallback(context.Background(), cb("cfg:timezone"), settings, "cfg:timezone"); err != nil {
 		t.Fatal(err)
 	}
 	labels := buttonLabels(t, (*calls)[len(*calls)-1])
@@ -120,7 +120,7 @@ func TestSetTimezone_RejectsAnOutOfRangeChoice(t *testing.T) {
 	settings := chat.Settings{ChatID: common.ChatID{Value: -1}, Title: "Test Chat", Locale: common.LocaleRU, Timezone: "UTC", Active: true}
 	_, _ = chats.Save(context.Background(), settings)
 
-	data := "settings:tz:999"
+	data := "cfg:tz:999"
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 1, FirstName: "Admin"},
 		Message: &Message{MessageID: 5, Chat: Chat{ID: -1, Type: "supergroup"}}, Data: &data}
 	if _, err := handler.routeCallback(context.Background(), cb, settings, data); err == nil {
@@ -151,7 +151,7 @@ func TestSubscribedEvents_SaysHowManyAreHidden(t *testing.T) {
 	handler.Catalog = &dataCatalog{events: events}
 	handler.Subscriptions = &dataSubs{subs: subs}
 
-	data := "events:mine"
+	data := "tour:list"
 	cb := &CallbackQuery{ID: "cb", From: User{ID: 1, FirstName: "Admin"},
 		Message: &Message{MessageID: 5, Chat: Chat{ID: -1, Type: "supergroup"}}, Data: &data}
 	if _, err := handler.routeCallback(context.Background(), cb, settings, data); err != nil {
@@ -173,11 +173,11 @@ func TestLeaderboard_OffersAWayBackToTheStatsMenu(t *testing.T) {
 	settings := chat.Settings{ChatID: common.ChatID{Value: -1}, Title: "Test Chat", Locale: common.LocaleRU, Timezone: chat.DefaultTimezone, Active: true}
 	_, _ = chats.Save(context.Background(), settings)
 
-	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "menu:stats", common.UserID{}); err != nil {
+	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "g:stats", common.UserID{}); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "menu:stats") {
+	if !slices.Contains(cds, "g:stats") {
 		t.Fatalf("leaderboard is a dead end, got %v", cds)
 	}
 }

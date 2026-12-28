@@ -32,15 +32,15 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 	case text == "/start", text == "/menu":
 		return h.startLanding(ctx, sendTarget(chatID, nil), userID, locale)
 	case text == "/records":
-		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "season:records")
+		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "cup:records")
 	case text == "/teams" || strings.HasPrefix(text, "/teams "):
-		return h.favoritesScreen(ctx, sendTarget(chatID, nil), userID, locale, "team:home", strings.TrimSpace(strings.TrimPrefix(text, "/teams")))
+		return h.favoritesScreen(ctx, sendTarget(chatID, nil), userID, locale, "fav:start", strings.TrimSpace(strings.TrimPrefix(text, "/teams")))
 	case text == "/league":
-		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "season:month")
+		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "cup:month")
 	case text == "/weekly":
-		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "season:week")
+		return h.seasonScreen(ctx, sendTarget(chatID, nil), userID, locale, "cup:week")
 	case text == "/duels":
-		return h.duelScreen(ctx, sendTarget(chatID, nil), userID, locale, "duel:home")
+		return h.duelScreen(ctx, sendTarget(chatID, nil), userID, locale, "vs:home")
 	case text == "/today":
 		return h.openPlayerDay(ctx, sendTarget(chatID, nil), userID, locale, common.ChatID{}, 0, false)
 	case text == "/stats":
@@ -65,11 +65,7 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 	case strings.HasPrefix(text, "/provider_status"):
 		return h.providerStatusView(ctx, sendTarget(chatID, nil), userID, locale)
 	case text == "/help":
-		back, err := h.personalRootBack(ctx, userID)
-		if err != nil {
-			return err
-		}
-		return h.helpView(ctx, sendTarget(chatID, nil), locale, back, true)
+		return h.helpView(ctx, sendTarget(chatID, nil), locale, "d:home", true)
 	case !strings.HasPrefix(text, "/") && h.isSuggestion(msg, locale):
 		// Same reasoning as the rename reply below: user-scoped, so it
 		// must work in every DM rather than only with a managed-chat
@@ -83,14 +79,7 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 		return h.handleCommandError(ctx, chat.Settings{ChatID: chatID, Locale: locale}, nil, h.applyNicknameReply(ctx, msg, userID, locale, text))
 	}
 
-	// Everything below operates on the chat the user's DM session
-	// (chat.Repository.DMSession) currently points at: the DM side of the
-	// group command surface handed off here by tryRedirectToDMAdmin
-	// (/events, /timezone), plus the "reply with a tournament name"
-	// continuation of the events:search button (see requestEventSearch).
-	// No active session falls through to the personal dashboard, same as
-	// any other free text.
-	settings, ok, err := h.currentManagedChat(ctx, userID)
+	settings, ok, err := h.privateCommandGroup(ctx, msg, userID)
 	if err == nil && !ok {
 		return h.privateStatsMenu(ctx, sendTarget(chatID, nil), userID, locale)
 	}
@@ -103,6 +92,54 @@ func (h *UpdateHandler) handlePrivateMessage(ctx context.Context, msg *Message) 
 		return err
 	}
 	return h.handleCommandError(ctx, chat.Settings{ChatID: chatID, Locale: locale}, nil, err)
+}
+
+// A reply belongs to its original prompt, even after another panel was opened.
+func (h *UpdateHandler) privateCommandGroup(ctx context.Context, msg *Message, user common.UserID) (chat.Settings, bool, error) {
+	reply := msg.ReplyToMessage
+	if p := surfaceFrom(ctx); reply == nil || (p != nil && p.menu != nil) {
+		return h.currentManagedChat(ctx, user)
+	}
+	back := h.searchPromptBack(msg)
+	if back == "" {
+		return h.currentManagedChat(ctx, user)
+	}
+	id, ok := h.searchPromptGroup(reply, msg.Chat.ID, back)
+	if !ok {
+		return chat.Settings{}, false, chat.ErrAccessDenied
+	}
+	group, err := h.managedGroup(ctx, id, user)
+	if err != nil {
+		return chat.Settings{}, false, err
+	}
+	return *group, true, nil
+}
+
+func (h *UpdateHandler) searchPromptBack(msg *Message) string {
+	for _, l := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		if isEventSearchReply(msg, l, h.Texts) {
+			return "admin:events"
+		}
+		if isTargetSearchReply(msg, l, h.Texts) || isPlayerSearchReply(msg, l, h.Texts) {
+			return "admin:targets"
+		}
+	}
+	return ""
+}
+
+func (h *UpdateHandler) searchPromptGroup(reply *Message, dm int64, back string) (common.ChatID, bool) {
+	if reply.ForwardOrigin != nil || reply.Chat.ID != dm || reply.ReplyMarkup == nil || reply.From == nil || h.BotID == 0 || reply.From.ID != h.BotID {
+		return common.ChatID{}, false
+	}
+	rows := reply.ReplyMarkup.InlineKeyboard
+	if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0].CallbackData == nil {
+		return common.ChatID{}, false
+	}
+	scope, route := splitCallbackScope(*rows[0][0].CallbackData)
+	if scope.chatID == nil || scope.chatID.Value >= 0 || route != back {
+		return common.ChatID{}, false
+	}
+	return *scope.chatID, true
 }
 
 func (h *UpdateHandler) managedCommand(ctx context.Context, msg *Message, settings chat.Settings, userID common.UserID, locale common.LocaleCode, text string) error {
@@ -136,16 +173,28 @@ func (h *UpdateHandler) startLink(ctx context.Context, target replyTarget, user 
 		defer func() { h.recordNavigation(n, "link", section, err) }()
 	}
 	if family == "duel" && token != "" {
-		return h.duelScreen(ctx, target, user, locale, "duel:view:"+token)
+		return h.duelScreen(ctx, target, user, locale, "vs:view:"+token)
+	}
+	switch family {
+	case "guide", "games", "events", "setup":
+		if id, valid := parseGroupLink(text, family+"_"); valid {
+			return h.openGroupStep(ctx, target, user, locale, id, family)
+		}
 	}
 	if id, valid := parseAdminDeepLink(text); valid {
 		return h.openManagedChat(ctx, target, user, locale, id)
+	}
+	if id, valid := parseGroupLink(text, "profile_"); valid {
+		return h.dashboardProfile(ctx, target, user, locale, id)
 	}
 	if id, valid := parseGroupLink(text, playerDeepLinkPrefix); valid {
 		return h.openPlayerDay(ctx, target, user, locale, id, 0, false)
 	}
 	if id, valid := parseStatsDeepLink(text); valid {
 		return h.openGroupStatsInDM(ctx, target, user, locale, id)
+	}
+	if family == "eb" {
+		return h.openEventDetail(ctx, target, user, locale, payload)
 	}
 	if id, event, valid := parsePersonalStatsDeepLink(text); valid {
 		return h.openPersonalEventStats(ctx, target, user, locale, id, event)
@@ -158,6 +207,7 @@ func (h *UpdateHandler) startLink(ctx context.Context, target replyTarget, user 
 }
 
 var linkSections = map[string]string{
-	"duel": "duel", "admin": "manage", "player": "pstats:day",
-	"stats": "stats", "pstats": "pstats:results", "invite": "invite",
+	"guide": "help", "games": "manage", "events": "manage", "setup": "survey",
+	"profile": "pstats", "duel": "duel", "admin": "manage", "player": "me:day",
+	"eb": "stats", "stats": "stats", "pstats": "me:results", "invite": "invite",
 }

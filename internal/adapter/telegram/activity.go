@@ -17,8 +17,8 @@ func (h *UpdateHandler) activityView(ctx context.Context, target replyTarget, us
 		return chat.ErrAccessDenied
 	}
 	keys := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("host.refresh", locale), "hub:activity")},
-		{h.backButton(locale, "hub:system")},
+		{button(h.Texts.Get("host.refresh", locale), "ops:activity")},
+		{h.backButton(locale, "ops:home")},
 	}}
 	if h.Activity != nil {
 		if stats, ok := h.Activity.Activity(); ok && h.Clock.Now().Sub(stats.At) <= time.Hour {
@@ -56,7 +56,7 @@ func (h *UpdateHandler) activityText(stats scoring.Activity, locale common.Local
 
 func (h *UpdateHandler) recordNavigation(observation *common.Navigation, surface, data string, err error) {
 	recorder, ok := h.Metrics.(interface{ RecordNavigation(string, string, string) })
-	if !ok || data == "noop" {
+	if !ok {
 		return
 	}
 	recorder.RecordNavigation(surface, navigationSection(data), navigationResult(observation, err))
@@ -85,15 +85,24 @@ func markMenuFailure(ctx context.Context, err error) {
 	}
 }
 
+var navigationAreas = map[string]string{
+	"lines": "odds", "cup": "season", "vs": "duel",
+	"bulk": "settings", "cfg": "settings", "admin": "manage", "ask": "survey",
+	"access": "manage", "mf": "manage", "rank": "stats", "fl": "manage", "tour": "events", "fav": "team", "prefs": "notify", "ops": "hub",
+}
+
 func navigationSection(data string) string {
-	if strings.HasPrefix(data, "bulk:") {
-		return "settings"
-	}
-	if strings.HasPrefix(data, "setup:") || strings.HasPrefix(data, "settings:survey:") {
+	if strings.HasPrefix(data, "cfg:survey:") {
 		return "survey"
 	}
 	area, rest, _ := strings.Cut(data, ":")
-	if area == "pstats" {
+	if section, ok := navigationAreas[area]; ok {
+		return section
+	}
+	if area == "d" || area == "g" {
+		return dashboardSection(rest)
+	}
+	if area == "me" || area == "pstats" {
 		sub, _, _ := strings.Cut(rest, ":")
 		switch sub {
 		case "reminder", "day", "insights", "achievements", "settings", "results", "bets":
@@ -107,5 +116,23 @@ func navigationSection(data string) string {
 		return area
 	default:
 		return "other"
+	}
+}
+
+func dashboardSection(rest string) string {
+	sub, _, _ := strings.Cut(rest, ":")
+	switch sub {
+	case "matches":
+		return "schedule"
+	case "events", "settings", "results":
+		return sub
+	case "stats", "rank", "odds":
+		return "stats"
+	case "predictions":
+		return "day"
+	case "profile":
+		return "player"
+	default:
+		return "menu"
 	}
 }

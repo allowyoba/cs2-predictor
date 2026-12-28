@@ -33,11 +33,11 @@ func TestMiniAppMenuRequiresSignedUserAndCannotChooseAnActor(t *testing.T) {
 		calls       int
 	}{
 		{"unsigned", "", common.MenuAction{}, http.StatusUnauthorized, 0},
-		{"signed", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), common.MenuAction{Callback: "pstats:settings"}, http.StatusOK, 1},
-		{"team search", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), common.MenuAction{Callback: "team:home:-fg:0", Search: "Alpha"}, http.StatusOK, 1},
-		{"unexpected search", signInitData(t, `{"id":42}`, time.Now()), common.MenuAction{Callback: "team:add:-fg:0", Search: "Alpha"}, http.StatusBadRequest, 0},
-		{"forged profile", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), map[string]any{"ActorName": "Forged", "callback": "odds:mine"}, http.StatusBadRequest, 0},
-		{"forged actor", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), map[string]any{"user_id": 99, "callback": "pstats:settings"}, http.StatusBadRequest, 0},
+		{"signed", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), common.MenuAction{Callback: "d:settings"}, http.StatusOK, 1},
+		{"team search", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), common.MenuAction{Callback: "fav:list:m:-fg:0", Search: "Alpha"}, http.StatusOK, 1},
+		{"unexpected search", signInitData(t, `{"id":42}`, time.Now()), common.MenuAction{Callback: "fav:save:m:-fg:0:fixture", Search: "Alpha"}, http.StatusBadRequest, 0},
+		{"forged profile", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), map[string]any{"ActorName": "Forged", "callback": "lines:0:0"}, http.StatusBadRequest, 0},
+		{"forged actor", signInitData(t, `{"id":42,"first_name":"Member"}`, time.Now()), map[string]any{"user_id": 99, "callback": "d:settings"}, http.StatusBadRequest, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			menu := &recordingMenu{}
@@ -60,7 +60,7 @@ func TestMiniAppMenuReportsPermissionRevocation(t *testing.T) {
 	menu := &recordingMenu{err: chat.ErrAccessDenied}
 	h := menuHandler(grantedDeps(), menu)
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, settingsRequest(t, http.MethodPost, "/api/miniapp/v1/me/menu", signInitData(t, `{"id":42}`, time.Now()), common.MenuAction{Callback: "menu:settings"}))
+	h.ServeHTTP(w, settingsRequest(t, http.MethodPost, "/api/miniapp/v1/me/menu", signInitData(t, `{"id":42}`, time.Now()), common.MenuAction{Callback: "cfg:root"}))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body)
 	}
@@ -81,7 +81,7 @@ func TestMiniAppAdminLandingUsesVerifiedIdentityAndHidesDeniedMenu(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			menu := &recordingMenu{err: tc.err}
 			w := httptest.NewRecorder()
-			adminMenuHandler(grantedDeps(), menu).ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/admin?user_id=99&callback=hub:system", tc.token, nil))
+			adminMenuHandler(grantedDeps(), menu).ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/admin?user_id=99&callback=ops:home", tc.token, nil))
 			if w.Code != tc.status {
 				t.Fatalf("status=%d body=%s", w.Code, w.Body)
 			}
@@ -95,7 +95,7 @@ func TestMiniAppAdminLandingUsesVerifiedIdentityAndHidesDeniedMenu(t *testing.T)
 			if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
 				t.Fatal(err)
 			}
-			if (len(view.Messages) > 0) != tc.visible || menu.actor.Value != 42 || menu.action.Callback != "hub:admin" {
+			if (len(view.Messages) > 0) != tc.visible || menu.actor.Value != 42 || menu.action.Callback != "admin:open" {
 				t.Fatalf("unexpected landing: actor=%v action=%+v body=%s", menu.actor, menu.action, w.Body)
 			}
 		})
@@ -109,16 +109,28 @@ func TestDuelLandingBindsSignedIdentityAndNeverReplaysActions(t *testing.T) {
 		status                 int
 	}{
 		{"", "", "", http.StatusUnauthorized},
-		{"?callback=duel:accept:user&user_id=72", token, "duel:home", http.StatusOK},
-		{"?chat=-556", token, "duel:home:-fg:0", http.StatusOK},
+		{"?callback=duel:accept:user&user_id=72", token, "vs:home", http.StatusOK},
+		{"?chat=-556", token, "vs:home:-fg:0", http.StatusOK},
 		{"?chat=20", token, "", http.StatusBadRequest},
 		{"?chat=wrong", token, "", http.StatusBadRequest},
 	} {
 		m := &recordingMenu{}
 		w := httptest.NewRecorder()
-		menuLanding(grantedDeps(), m, "duel:home").ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/duels"+tc.query, tc.token, nil))
+		menuLanding(grantedDeps(), m, "vs:home").ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/duels"+tc.query, tc.token, nil))
 		if w.Code != tc.status || m.action.Callback != tc.callback || (m.calls != 0 && m.actor.Value != 42) {
 			t.Fatalf("invalid duel entry, status %d", w.Code)
+		}
+	}
+}
+
+func TestCompetitionLandingBindsSelectedGroup(t *testing.T) {
+	token := signInitData(t, `{"id":42}`, time.Now())
+	for _, entry := range []string{"cup:month", "cup:week", "cup:records"} {
+		m := &recordingMenu{}
+		w := httptest.NewRecorder()
+		menuLanding(grantedDeps(), m, entry).ServeHTTP(w, settingsRequest(t, http.MethodGet, "/api/miniapp/v1/me/league?chat=-556", token, nil))
+		if w.Code != http.StatusOK || m.action.Callback != entry+":-fg:0:p" {
+			t.Fatal("missing competition context")
 		}
 	}
 }

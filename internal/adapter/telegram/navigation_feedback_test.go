@@ -42,7 +42,7 @@ func TestStalePanelKeepsOtherSessionAndExplainsAccess(t *testing.T) {
 			if err := chats.SetDMSession(t.Context(), actor, common.ChatID{Value: -32}); err != nil {
 				t.Fatal(err)
 			}
-			data := chatScope(group).prefix() + "settings:root"
+			data := chatScope(group).prefix() + "cfg:root"
 			cb := &CallbackQuery{ID: "tap", From: User{ID: actor.Value}, Message: &Message{Chat: Chat{ID: actor.Value, Type: "private"}, MessageID: 23}, Data: &data}
 			err := h.handleCallback(t.Context(), cb)
 			if !errors.Is(err, tc.err) {
@@ -59,7 +59,7 @@ func TestStalePanelKeepsOtherSessionAndExplainsAccess(t *testing.T) {
 			if tc.role == chat.RoleMember && tc.active {
 				notice = "error.forbidden"
 			}
-			if tc.err == nil && (!strings.Contains(string(raw), ru(t, notice)) || !strings.Contains(string(raw), "pstats:menu")) {
+			if tc.err == nil && (!strings.Contains(string(raw), ru(t, notice)) || !strings.Contains(string(raw), "d:home")) {
 				t.Error("missing access notice or unscoped way back")
 			}
 			if testutil.ToFloat64(m.Navigation.WithLabelValues("private", "settings", tc.result)) != 1 || testutil.ToFloat64(m.Navigation.WithLabelValues("private", "settings", "ok")) != 0 {
@@ -154,9 +154,9 @@ func TestMenuNavigationDoesNotDuplicateTelegramTapsOrChangeSession(t *testing.T)
 		role             chat.MemberRole
 		callback, result string
 	}{
-		{chat.RoleAdministrator, "settings:root", "ok"},
-		{chat.RoleMember, "settings:locale", "denied"},
-		{chat.RoleLeft, "menu:settings", "denied"},
+		{chat.RoleAdministrator, "cfg:root", "ok"},
+		{chat.RoleMember, "cfg:locale:EN", "denied"},
+		{chat.RoleLeft, "cfg:root", "denied"},
 		{chat.RoleAdministrator, "unknown", "invalid"},
 	} {
 		h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: tc.role})
@@ -172,7 +172,7 @@ func TestMenuNavigationDoesNotDuplicateTelegramTapsOrChangeSession(t *testing.T)
 	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
 	for _, id := range []int64{0, 42, -7, -1} {
 		chats.settings[-1] = chat.Settings{ChatID: g, Active: false}
-		if _, err := h.Menu(t.Context(), user, common.LocaleEN, common.MenuAction{ChatID: &id, Callback: "settings:locale"}); !errors.Is(err, chat.ErrAccessDenied) {
+		if _, err := h.Menu(t.Context(), user, common.LocaleEN, common.MenuAction{ChatID: &id, Callback: "cfg:locale:EN"}); !errors.Is(err, chat.ErrAccessDenied) {
 			t.Error("accepted unavailable or private context")
 		}
 	}
@@ -196,7 +196,7 @@ func TestManagerPickersHideFormerGroupsAndVoters(t *testing.T) {
 		roles[g.ChatID] = chat.RoleAdministrator
 	}
 	roles[common.ChatID{Value: -2}] = chat.RoleMember
-	for _, data := range []string{"hub:admin:groups", "tmatch_admin:add"} {
+	for _, data := range []string{"admin:open:groups", "ops:reviewers:add"} {
 		*calls = nil
 		if err := h.handleCallback(t.Context(), teamMatchPrivateCB(1, data)); err != nil {
 			t.Fatal(err)
@@ -226,16 +226,18 @@ func TestStatsOnlyModeratorCannotChangeAppearanceOrOdds(t *testing.T) {
 	chats.settings[-1] = chat.Settings{ChatID: id, Active: true, Locale: common.LocaleEN}
 	chats.moderators[[2]int64{-1, 1}] = true
 	chats.permissions[[2]int64{-1, 1}] = chat.PresetStatsOnly()
-	actions := []string{"settings:pollmedia:NONE", "settings:odds:toggle", "settings:odds:policy:reset"}
+	actions := []string{"cfg:pollmedia:NONE", "cfg:odds:enable:on", "cfg:odds:policy:reset"}
 	for _, entry := range previewSwitches {
-		actions = append(actions, entry.callback)
+		actions = append(actions, entry.callback+":on", entry.callback+":off")
 	}
 	for _, data := range actions {
 		*calls = nil
-		if err := h.handleCallback(t.Context(), bulkCallback(data, false)); err != nil {
+		if err := h.handleCallback(t.Context(), managementTap(bulkCallback(data, false))); err != nil {
 			t.Fatal(err)
 		}
-		privateCallbackAlert(t, *calls)
+		if !strings.Contains(managementNotice(t, *calls), ru(t, "error.forbidden")) {
+			t.Fatal("missing permission denial")
+		}
 	}
 	if len(chats.notifyPrefs) != 0 {
 		t.Fatal("denied action changed delivery")
@@ -357,7 +359,7 @@ func TestPersonalLandingSurvivesRevocationAndTemporaryRoleFailure(t *testing.T) 
 			t.Fatal(err)
 		}
 		keys, _ := findKeyboardButtons(*calls)
-		if containsPrefix(keys, "hub:admin") || !containsPrefix(keys, "pstats:settings") || !containsPrefix(keys, "pstats:help") {
+		if containsPrefix(keys, "admin:open") || !containsPrefix(keys, "d:settings") || !containsPrefix(keys, "d:profile") {
 			t.Fatal("unavailable group blocked personal actions or left stale administration")
 		}
 	}
@@ -391,7 +393,7 @@ func TestLandingSharesMembershipOnceAndRechecksNextTap(t *testing.T) {
 			t.Fatal(err)
 		}
 		keys, _ := findKeyboardButtons(*calls)
-		if containsPrefix(keys, "hub:admin") != (i == 0) || reader.reads != min(i+1, 2) {
+		if containsPrefix(keys, "admin:open") || reader.reads != min(i+1, 2) {
 			t.Fatal("stale role or day visible")
 		}
 		if n := roles.calls.Load(); n != int64(i+1) {
@@ -399,10 +401,37 @@ func TestLandingSharesMembershipOnceAndRechecksNextTap(t *testing.T) {
 		}
 	}
 	roles.role = chat.RoleAdministrator
-	if err := h.handleCallback(t.Context(), teamMatchPrivateCB(1, "hub:personal")); err != nil {
+	if err := h.handleCallback(t.Context(), teamMatchPrivateCB(1, "d:home")); err != nil {
 		t.Fatal(err)
 	}
 	if roles.calls.Load() != 4 || reader.reads != 3 {
 		t.Fatal("personal button did not check a fresh role once")
+	}
+}
+
+func TestRetiredMenusOnlyAnswerWithRestart(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	s := chat.Settings{ChatID: common.ChatID{Value: -55}, Locale: common.LocaleRU, Active: true}
+	chats.settings[-55] = s
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
+	for _, old := range []string{"bulk:menu", "idea:menu", "idea:write", "settings:root", "events:cleanup", "team_matches:list:0", "tmatch_admin:add", "miniapp:request", "miniapp:pending", "noop"} {
+		for _, surface := range []string{"private", "managed", "group"} {
+			*calls = nil
+			cb := notifyCallback(old)
+			switch surface {
+			case "group":
+				cb.Message.Chat = Chat{ID: -55, Type: "supergroup"}
+			case "managed":
+				cb = notifyCallback(chatScope(s.ChatID).prefix() + old)
+			}
+			if err := h.handleCallback(t.Context(), cb); err != nil {
+				t.Fatal(err)
+			}
+			if len(*calls) != 1 || (*calls)[0]["__method"] != "answerCallbackQuery" || recordedText((*calls)[0]) != ru(t, "dashboard.expired") {
+				t.Fatalf("obsolete %s action %s did not lead to /menu", surface, old)
+			}
+		}
 	}
 }

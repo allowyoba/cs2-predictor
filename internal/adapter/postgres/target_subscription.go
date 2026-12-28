@@ -53,20 +53,23 @@ func (r *TargetSubscriptionRepository) SubscribeTarget(ctx context.Context, s su
 	return s, err
 }
 
-func (r *TargetSubscriptionRepository) ToggleTargetMode(ctx context.Context, chatID common.ChatID, kind subscription.TargetKind, targetID string) (*subscription.TargetSubscription, error) {
+func (r *TargetSubscriptionRepository) SetTargetMode(ctx context.Context, chatID common.ChatID, kind subscription.TargetKind, targetID string, mode subscription.FollowMode) (*subscription.TargetSubscription, error) {
+	if mode != subscription.MatchesOnly && mode != subscription.OfferAndMatches {
+		return nil, fmt.Errorf("invalid follow mode")
+	}
 	column, err := targetColumn(kind)
 	if err != nil {
 		return nil, err
 	}
 	sub := subscription.TargetSubscription{ChatID: chatID, Kind: kind, TargetID: targetID, Active: true}
 	err = executor(ctx, r.pool).QueryRow(ctx, `
-		WITH toggled AS (
-		 UPDATE target_subscription SET mode=CASE mode WHEN 'MATCHES_ONLY' THEN 'OFFER_AND_MATCHES' ELSE 'MATCHES_ONLY' END
-		 WHERE chat_id=$1 AND `+column+`=$2 AND active
+		WITH changed AS (
+		 UPDATE target_subscription SET mode=$3
+		 WHERE chat_id=$1 AND `+column+`=$2 AND active AND mode IS DISTINCT FROM $3
 		 RETURNING team_id,player_id,mode,subscribed_at)
 		SELECT x.mode,x.subscribed_at,COALESCE(t.name,p.nickname,'')
-		FROM toggled x LEFT JOIN team t ON t.id=x.team_id LEFT JOIN player p ON p.id=x.player_id`,
-		chatID.Value, targetID).Scan(&sub.Mode, &sub.SubscribedAt, &sub.TargetName)
+		FROM changed x LEFT JOIN team t ON t.id=x.team_id LEFT JOIN player p ON p.id=x.player_id`,
+		chatID.Value, targetID, mode).Scan(&sub.Mode, &sub.SubscribedAt, &sub.TargetName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

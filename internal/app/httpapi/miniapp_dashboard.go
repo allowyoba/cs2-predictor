@@ -74,7 +74,7 @@ type MiniAppPrefs interface {
 // all.
 type MiniAppAccessChecker interface {
 	MiniAppAccess(ctx context.Context, userID common.UserID) (*chat.MiniAppAccess, error)
-	RequestMiniAppAccess(ctx context.Context, userID common.UserID, at time.Time) error
+	RequestMiniAppAccess(ctx context.Context, userID common.UserID, at time.Time) (bool, error)
 }
 
 // MiniAppLocales reads personal language preferences, independent of managed chats.
@@ -538,7 +538,7 @@ func accessHandler(deps MiniAppDeps) http.Handler {
 			return
 		}
 		if r.Method == http.MethodPost && required {
-			if err := deps.Access.RequestMiniAppAccess(r.Context(), user.ID, deps.Clock.Now()); err != nil {
+			if _, err := deps.Access.RequestMiniAppAccess(r.Context(), user.ID, deps.Clock.Now()); err != nil {
 				miniAppError(w, deps.Log, "could not record the request", err)
 				return
 			}
