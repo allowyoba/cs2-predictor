@@ -242,17 +242,7 @@ var callbackRoutes = []callbackRoute{
 	}},
 
 	{match: exact("rank:follows"), guard: guardGroupMember, handle: simple((*UpdateHandler).targetStatsMenu)},
-	{match: prefixed("stats:evbets:me:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		id, err := uuid.Parse(strings.TrimPrefix(data, "stats:evbets:me:"))
-		if err != nil {
-			return false, newValidationError("invalid event id")
-		}
-		eventID := common.EventID{Value: id}
-		viewer := common.UserID{Value: cb.From.ID}
-		return false, h.renderEventBets(ctx, target, settings, eventID, viewer, "", viewer, cbStatsEvent(eventID))
-	}},
-	{match: prefixed("stats:evbets:u:"), handle: routeEventBetsForUser},
-	{match: prefixed("stats:evpick:"), handle: routeEventParticipantPicker},
+	{match: prefixed("rank:b"), guard: guardGroupMember, handle: routeEventDetail},
 	{match: prefixed("stats:chart:"), handle: routeStatsChart},
 	{match: prefixed("stats:rankchart:"), handle: routeStatsRankChart},
 	// guardManager (not the stricter guardTelegramAdmin the moderators:*
@@ -502,56 +492,6 @@ func routeStatsPageEvent(h *UpdateHandler, ctx context.Context, target replyTarg
 		return false, err
 	}
 	return false, h.renderLeaderboard(ctx, target, settings, scoring.ForEvent(id), back, viewer, page)
-}
-
-// routeEventBetsForUser handles "stats:evbets:u:<eventId>:<userId>" — an
-// arbitrary participant picked off routeEventParticipantPicker's list, as
-// opposed to "stats:evbets:me:<eventId>"'s always-the-viewer shortcut. The
-// subject's display name for the title comes from the same event
-// leaderboard the picker itself was built from, so a stale/forged userId
-// that never appears in it just renders an empty screen rather
-// than guessing a name.
-func routeEventBetsForUser(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	parts := strings.Split(strings.TrimPrefix(data, "stats:evbets:u:"), ":")
-	if len(parts) != 2 {
-		return false, newValidationError("invalid participant bets callback")
-	}
-	id, idErr := uuid.Parse(parts[0])
-	userVal, userErr := strconv.ParseInt(parts[1], 10, 64)
-	if idErr != nil || userErr != nil {
-		return false, newValidationError("invalid participant bets callback")
-	}
-	eventID := common.EventID{Value: id}
-	subject := common.UserID{Value: userVal}
-	viewer := common.UserID{Value: cb.From.ID}
-
-	standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, scoring.ForEvent(eventID))
-	if err != nil {
-		return false, err
-	}
-	var subjectName string
-	for _, s := range standings {
-		if s.UserID == subject {
-			subjectName = s.DisplayName
-			break
-		}
-	}
-	backData := eventParticipantPickerCallback(eventID, 0)
-	return false, h.renderEventBets(ctx, target, settings, eventID, subject, subjectName, viewer, backData)
-}
-
-func routeEventParticipantPicker(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-	parts := strings.Split(strings.TrimPrefix(data, "stats:evpick:"), ":")
-	if len(parts) != 2 {
-		return false, newValidationError("invalid participant picker callback")
-	}
-	id, idErr := uuid.Parse(parts[0])
-	page, pageErr := strconv.Atoi(parts[1])
-	if idErr != nil || pageErr != nil || page < 0 {
-		return false, newValidationError("invalid participant picker callback")
-	}
-	eventID := common.EventID{Value: id}
-	return false, h.renderEventParticipantPicker(ctx, target, settings, eventID, page, cbStatsEvent(eventID))
 }
 
 // parseChartPeriod parses the "<kind>[:...]" tail both stats:chart: and

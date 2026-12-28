@@ -344,7 +344,7 @@ func leaderboardPageBase(period scoring.StatsPeriod, page int, backData string) 
 	}
 }
 
-func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scoring.StatsPeriod, backData string, page, totalPages int, order scoring.StandingOrder, minSample, filtersOpen bool, viewerPage int) *InlineKeyboard {
+func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scoring.StatsPeriod, backData string, page, totalPages int, order scoring.StandingOrder, minSample, filtersOpen bool, viewerPage int, private bool) *InlineKeyboard {
 	pageData := func(p scoring.StatsPeriod, n int, back string, sort scoring.StandingOrder) string {
 		return sampleCallback(leaderboardPageData(p, n, back, sort), minSample)
 	}
@@ -369,10 +369,10 @@ func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scori
 	// event-scoped leaderboard.
 
 	if period.Kind == scoring.PeriodEvent {
-		detailActions = append(detailActions, []InlineButton{
-			button(h.Texts.Get("evbets.mine_button", settings.Locale), eventBetsMineCallback(period.EventID)),
-			button(h.Texts.Get("evbets.pick_button", settings.Locale), eventParticipantPickerCallback(period.EventID, 0)),
-		})
+		if row := h.eventDetailButtons(settings, eventDetailFromBoard(period.EventID, page, backData), private); len(row) > 0 {
+			detailActions = append(detailActions, row)
+		}
+
 	}
 	// The game filter sits directly under the period filter: both answer
 	// "which slice of this chat am I looking at", and splitting them
@@ -534,7 +534,7 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 		ctx = h.leaderboardCard(ctx, settings.ChatID, settings.Locale, periodName, visible)
 	}
 	ctx = withWidget(ctx, h.Widgets, settings.ChatID, widget.View{MinPredictions: map[bool]int{true: 20, false: 0}[minSample], Kind: "leaderboard", Title: settings.Title + " · " + periodName, Locale: string(settings.Locale), Period: period, Order: map[scoring.StandingOrder]string{scoring.OrderPoints: "p", scoring.OrderAccuracy: "a", scoring.OrderMedals: "m", scoring.OrderPredictions: "n"}[order], Panels: appendOddsPanel(standingWidgetPanels(h.Texts.Get("rich.participant", settings.Locale), widgetStandings), h.Texts.Get("odds.title", settings.Locale), oddsPreview)})
-	kb := h.leaderboardKeyboard(settings, period, backData, page, totalPages, order, minSample, filtersOpen, viewerPage)
+	kb := h.leaderboardKeyboard(settings, period, backData, page, totalPages, order, minSample, filtersOpen, viewerPage, target.chatID != settings.ChatID)
 	last := len(kb.InlineKeyboard) - 1
 	exit := kb.InlineKeyboard[last]
 	kb.InlineKeyboard = kb.InlineKeyboard[:last]

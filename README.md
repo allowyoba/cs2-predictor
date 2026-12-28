@@ -21,6 +21,7 @@ run unattended for months.
   and select a period. Back returns to the month list or the shortcut that opened the report.
 - **Group dashboard.** Open `/menu` to see up to two matches. Rankings opens the top five.
   Detailed rankings show five entries per page. Switching between points and odds keeps the selected period and game. In a private chat, your position appears separately if it falls outside the current page.
+  From a group tournament ranking, **My matches** and the participant picker open in private chat. The bot checks membership again. Match history shows five completed matches per page, up to 200 per participant and tournament.
   Tournaments shows group subscriptions. From a tournament leaderboard, Back returns to the tournament card and then to the original list page.
   Results shows the latest five settled matches from that group. Profile opens a private conversation.
 

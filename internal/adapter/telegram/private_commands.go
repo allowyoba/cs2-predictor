@@ -146,6 +146,9 @@ func (h *UpdateHandler) startLink(ctx context.Context, target replyTarget, user 
 	if id, valid := parseStatsDeepLink(text); valid {
 		return h.openGroupStatsInDM(ctx, target, user, locale, id)
 	}
+	if family == "eb" {
+		return h.openEventDetail(ctx, target, user, locale, payload)
+	}
 	if id, event, valid := parsePersonalStatsDeepLink(text); valid {
 		return h.openPersonalEventStats(ctx, target, user, locale, id, event)
 	}
@@ -158,5 +161,5 @@ func (h *UpdateHandler) startLink(ctx context.Context, target replyTarget, user 
 
 var linkSections = map[string]string{
 	"profile": "pstats", "duel": "duel", "admin": "manage", "player": "me:day",
-	"stats": "stats", "pstats": "me:results", "invite": "invite",
+	"eb": "stats", "stats": "stats", "pstats": "me:results", "invite": "invite",
 }
