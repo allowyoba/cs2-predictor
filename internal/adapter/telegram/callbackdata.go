@@ -127,7 +127,7 @@ func (s callbackScope) applyToKeyboard(kb *InlineKeyboard) (dropped int) {
 					btn.CallbackData = &route
 					continue
 				}
-				if !strings.HasPrefix(data, "me:") && !strings.HasPrefix(data, "prefs:") && !strings.HasPrefix(data, "idea:") {
+				if !strings.HasPrefix(data, "me:") && !strings.HasPrefix(data, "prefs:") {
 					continue
 				}
 			}

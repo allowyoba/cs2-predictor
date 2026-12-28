@@ -153,7 +153,7 @@ func (h *UpdateHandler) privateSettingsMenu(ctx context.Context, target replyTar
 	}
 	rows = append(rows, []InlineButton{button(h.Texts.Get("menu.help", locale), "me:help")})
 	rows = append(rows,
-		[]InlineButton{button(h.Texts.Get("idea.title", locale), "idea:menu")},
+		[]InlineButton{button(h.Texts.Get("idea.title", locale), "me:feedback")},
 		[]InlineButton{h.backButton(locale, back)},
 	)
 	return h.respond(ctx, target, h.Texts.Get("private.settings_title", locale), &InlineKeyboard{InlineKeyboard: rows})

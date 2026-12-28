@@ -236,11 +236,11 @@ var callbackRoutes = []callbackRoute{
 	// callback_data naming an arbitrary chat this caller doesn't belong to
 	// — disclosing that chat's moderator roster (names, usernames, ids).
 	{match: exact("cfg:moderators"), guard: guardManager, handle: simple((*UpdateHandler).moderatorsView)},
-	{match: exact("bulk:menu"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	{match: exact("copy:menu"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.bulkMenu(ctx, cb, target, settings)
 	}},
-	{match: prefixed("bulk:ask:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).bulkConfirm},
-	{match: prefixed("bulk:do:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).bulkConfirm},
+	{match: prefixed("copy:ask:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).bulkConfirm},
+	{match: prefixed("copy:do:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).bulkConfirm},
 	{match: exact("cfg:timezone"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).timezoneView)},
 	{match: prefixed("cfg:tz:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.setTimezone(ctx, cb, target, settings, strings.TrimPrefix(data, "cfg:tz:"))

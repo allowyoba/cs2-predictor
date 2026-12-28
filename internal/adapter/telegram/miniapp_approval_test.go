@@ -30,9 +30,13 @@ func (s *approvalChats) SetBotSetting(_ context.Context, _ common.BotSettingKey,
 func (s *approvalChats) MiniAppAccess(_ context.Context, id common.UserID) (*chat.MiniAppAccess, error) {
 	return &chat.MiniAppAccess{UserID: id, Status: s.status}, nil
 }
-func (s *approvalChats) RequestMiniAppAccess(context.Context, common.UserID, time.Time) error {
+func (s *approvalChats) RequestMiniAppAccess(context.Context, common.UserID, time.Time) (bool, error) {
+	if s.status != "" {
+		return false, nil
+	}
+	s.status = chat.MiniAppPending
 	s.requests++
-	return nil
+	return true, nil
 }
 func (s *approvalChats) DecideMiniAppAccess(context.Context, common.UserID, chat.MiniAppStatus, common.UserID, time.Time) error {
 	return nil
@@ -53,7 +57,7 @@ func TestMiniAppApprovalReviewAndApplyRootOnly(t *testing.T) {
 	h.TeamMatchOperatorChatIDs = []int64{1}
 	ctx := context.Background()
 	user := common.UserID{Value: 42}
-	status, _ := h.miniAppStatusFor(ctx, user)
+	status := h.miniAppStatusFor(ctx, user)
 	if status != chat.MiniAppGranted {
 		t.Fatal("default approval must be off")
 	}
@@ -82,14 +86,14 @@ func TestMiniAppApprovalReviewAndApplyRootOnly(t *testing.T) {
 	if store.policy != "true" {
 		t.Fatal("approval not enabled")
 	}
-	status, _ = h.miniAppStatusFor(ctx, user)
+	status = h.miniAppStatusFor(ctx, user)
 	if status != chat.MiniAppDenied {
 		t.Fatal("stored decisions must apply when enabled")
 	}
 	if err := h.systemSettingAction(ctx, target, root, common.LocaleRU, "ops:apply:approval:off"); err != nil {
 		t.Fatal(err)
 	}
-	status, _ = h.miniAppStatusFor(ctx, user)
+	status = h.miniAppStatusFor(ctx, user)
 	if status != chat.MiniAppGranted || store.policy != "false" {
 		t.Fatal("approval not disabled")
 	}
@@ -200,5 +204,41 @@ func TestSystemSettingsReviewAndRecheckRights(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestMiniAppRequestKeepsGroupAndAnswersOnce(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	store := &approvalChats{fakeChats: chats, policy: "true"}
+	h.Chats = store
+	h.MiniAppURL = "https://example.org"
+	h.TeamMatchOperatorChatIDs = []int64{1}
+	out := &countingOutbox{}
+	h.Outbox = out
+	id := common.ChatID{Value: -1000000000883}
+	chats.settings[id.Value] = chat.Settings{ChatID: id, Active: true, Title: "Scoped"}
+	h.Authorization = chat.NewAuthorizationService(chats, membershipByGroup{id: chat.RoleMember})
+	h.Scoring = &playerDayFake{}
+	action := callbackScope{origin: id.Value}.prefix() + "me:app"
+	for range 2 {
+		*calls = nil
+		if err := h.handleCallback(t.Context(), notifyCallback(action)); err != nil {
+			t.Fatal(err)
+		}
+		answers := 0
+		for _, c := range *calls {
+			if c["__method"] == "answerCallbackQuery" {
+				answers++
+			}
+		}
+		buttons, _ := findKeyboardButtons(*calls)
+		if answers != 1 || !slices.Contains(buttons, dashboardRoute("matches", id)) || slices.Contains(buttons, "me:app") {
+			t.Fatalf("answers=%d or invalid pending dashboard", answers)
+		}
+	}
+	if store.requests != 1 || out.count != 1 {
+		t.Fatal("duplicate request or operator notification")
 	}
 }

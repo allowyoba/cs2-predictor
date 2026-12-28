@@ -137,7 +137,7 @@ func (h *UpdateHandler) settingsSections(settings chat.Settings, controls panelC
 			{button(h.Texts.Get("settings.result_size", locale, h.resultSizeLabel(settings)), "cfg:result_size")},
 			{button(h.Texts.Get("settings.event_table", locale, h.reportLabel("event_table", int(settings.EventTableMode), locale)), "cfg:event_table")},
 			{button(h.Texts.Get("settings.result_lists", locale, h.resultListVisibilityLabel(settings.ResultListVisibility, locale)), "cfg:result_lists")},
-			{button(h.Texts.Get("settings.apply_all", locale), "bulk:menu")},
+			{button(h.Texts.Get("settings.apply_all", locale), "copy:menu")},
 		}}}...)
 }
 
@@ -369,7 +369,7 @@ func settingsCategoryForCallback(data string) string {
 	switch {
 	case strings.HasPrefix(data, "ask:"):
 		return "surveys"
-	case strings.HasPrefix(data, "bulk:"):
+	case strings.HasPrefix(data, "copy:"):
 		return "results"
 	case data == "admin:events" || data == "admin:targets":
 		return "tournaments"

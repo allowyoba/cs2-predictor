@@ -138,7 +138,7 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 	if len(tools) > 0 {
 		rows = append(rows, tools)
 	}
-	if row := h.miniAppRow(ctx, user, locale); row != nil {
+	if row := h.miniAppRow(ctx, user, locale, view.group.ChatID); row != nil {
 		rows = append(rows, row)
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, dashboardRoute("home", view.group.ChatID))})

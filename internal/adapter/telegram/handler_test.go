@@ -684,7 +684,7 @@ func TestHandleCallback_UnknownDataRepliesExpiredAndAnswers(t *testing.T) {
 	if len(*calls) != 1 || (*calls)[0]["__method"] != "answerCallbackQuery" {
 		t.Fatalf("expected exactly one answerCallbackQuery call, got %+v", *calls)
 	}
-	if text := recordedText((*calls)[0]); !strings.Contains(text, "expired") {
+	if text := recordedText((*calls)[0]); text != handler.Texts.Get("dashboard.expired", common.LocaleEN) {
 		t.Fatalf("expected the expired-callback toast text, got %q", text)
 	}
 }

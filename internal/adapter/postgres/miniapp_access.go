@@ -37,16 +37,16 @@ func (r *ChatRepository) MiniAppAccess(ctx context.Context, userID common.UserID
 // RequestMiniAppAccess is idempotent while a request is pending: tapping
 // again must not push somebody back down the queue, and must not reopen a
 // decision that was already made.
-func (r *ChatRepository) RequestMiniAppAccess(ctx context.Context, userID common.UserID, at time.Time) error {
+func (r *ChatRepository) RequestMiniAppAccess(ctx context.Context, userID common.UserID, at time.Time) (bool, error) {
 	if err := r.ensureUser(ctx, userID); err != nil {
-		return err
+		return false, err
 	}
-	_, err := executor(ctx, r.pool).Exec(ctx,
+	tag, err := executor(ctx, r.pool).Exec(ctx,
 		`INSERT INTO miniapp_access(user_id, status, requested_at)
 		 VALUES ($1, $2, $3)
 		 ON CONFLICT (user_id) DO NOTHING`,
 		userID.Value, string(chat.MiniAppPending), at)
-	return err
+	return tag.RowsAffected() == 1, err
 }
 
 func (r *ChatRepository) DecideMiniAppAccess(ctx context.Context, userID common.UserID,

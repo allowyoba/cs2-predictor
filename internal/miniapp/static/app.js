@@ -4769,7 +4769,7 @@
       }).observe(nav, { box: 'border-box' });
     }
     document.querySelector('#appBack').addEventListener('click', goBack);
-    document.querySelector('#feedbackOpen').addEventListener('click', () => { showScreen('menu', { deeper: true, menuAction: { callback: 'idea:menu' } }); });
+    document.querySelector('#feedbackOpen').addEventListener('click', () => { showScreen('menu', { deeper: true, menuAction: { callback: 'me:feedback' } }); });
     document.querySelector('#oddsContestsOpen').addEventListener('click', () => openBotMenu({ callback: 'lines:' + (Number(scope.chat) < 0 ? Number(scope.chat).toString(36) : '0') + ':0' }));
     document.querySelector('#botOpen').addEventListener('click', () => openBotMenu({}));
     document.querySelector('#adminChat').addEventListener('change', (event) => {

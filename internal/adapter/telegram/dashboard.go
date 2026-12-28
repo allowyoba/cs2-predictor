@@ -51,7 +51,7 @@ func (h *UpdateHandler) dashboard(ctx context.Context, target replyTarget, user 
 		return button(h.Texts.Get(key, locale), dashboardRoute(action, id))
 	}
 	rows = append(rows, []InlineButton{entry("dashboard.matches", "matches"), entry("dashboard.predictions", "predictions")}, []InlineButton{entry("menu.stats", "rank"), entry("dashboard.events", "events")})
-	if row := h.miniAppRow(ctx, user, locale); len(row) > 0 {
+	if row := h.miniAppRow(ctx, user, locale, id); len(row) > 0 {
 		rows = append(rows, row)
 	}
 	rows = append(rows, []InlineButton{entry("dashboard.profile", "profile"), entry("private.settings", "settings")})

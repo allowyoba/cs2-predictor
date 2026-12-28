@@ -46,10 +46,10 @@ type MiniAppAccessRepository interface {
 	// MiniAppAccess returns the person's standing, or nil when they have
 	// never asked.
 	MiniAppAccess(ctx context.Context, userID common.UserID) (*MiniAppAccess, error)
-	// RequestMiniAppAccess records a request. Asking again while a
+	// RequestMiniAppAccess reports whether it created a new request. Asking again while a
 	// request is pending isn't an error and doesn't reset it — a second
 	// tap must not push somebody back down a queue.
-	RequestMiniAppAccess(ctx context.Context, userID common.UserID, at time.Time) error
+	RequestMiniAppAccess(ctx context.Context, userID common.UserID, at time.Time) (bool, error)
 	// DecideMiniAppAccess records an approval or a refusal, naming who
 	// made it.
 	DecideMiniAppAccess(ctx context.Context, userID common.UserID, status MiniAppStatus, decidedBy common.UserID, at time.Time) error

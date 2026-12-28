@@ -82,7 +82,7 @@ func (h *UpdateHandler) groupCallback(ctx context.Context, cb *CallbackQuery, se
 }
 
 func privateManagementAction(data string) bool {
-	return strings.HasPrefix(data, "access:") || strings.HasPrefix(data, "mf:") || strings.HasPrefix(data, "fl:") || strings.HasPrefix(data, "bulk:") || strings.HasPrefix(data, "tour:cleanup")
+	return strings.HasPrefix(data, "access:") || strings.HasPrefix(data, "mf:") || strings.HasPrefix(data, "fl:") || strings.HasPrefix(data, "copy:") || strings.HasPrefix(data, "tour:cleanup")
 }
 
 // routeCallback dispatches button data and reports whether the handler already answered
@@ -110,7 +110,8 @@ func (h *UpdateHandler) routeCallback(ctx context.Context, cb *CallbackQuery, se
 		}
 		return route.handle(h, ctx, cb, target, settings, data)
 	}
-	return true, h.expiredButton(ctx, cb.ID, settings.Locale)
+	common.InvalidateNavigation(ctx)
+	return true, h.toast(ctx, cb.ID, h.Texts.Get("dashboard.expired", settings.Locale))
 }
 
 func (h *UpdateHandler) personalScoring() (scoring.PersonalRepository, error) {
@@ -333,8 +334,10 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.miniAppAccessRequest(ctx, target, userID, locale, strings.TrimPrefix(data, "ops:access:view:"))
 	case strings.HasPrefix(data, "ops:access:grant:"):
 		err = h.decideMiniAppAccessFromQueue(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "ops:access:grant:"), chat.MiniAppGranted)
+		answered = err == nil
 	case strings.HasPrefix(data, "ops:access:deny:"):
 		err = h.decideMiniAppAccessFromQueue(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "ops:access:deny:"), chat.MiniAppDenied)
+		answered = err == nil
 	case strings.HasPrefix(data, "ops:review:") || strings.HasPrefix(data, "ops:apply:"):
 		err = h.systemSettingAction(ctx, target, userID, locale, data)
 	case data == "prefs:home":
@@ -365,17 +368,17 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.userTimezoneView(ctx, target, userID, locale)
 	case strings.HasPrefix(data, "me:tz:"):
 		err = h.setUserTimezone(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "me:tz:"))
-	case data == "miniapp:request":
-		err = h.requestMiniAppAccess(ctx, cb, target, userID, locale)
-	case data == "miniapp:pending":
-		err = h.toast(ctx, cb.ID, h.Texts.Get("miniapp.pending", locale))
+	case data == "me:app":
+		answered, err = h.requestMiniAppAccess(ctx, cb, target, userID, locale)
 	case strings.HasPrefix(data, "miniapp:grant:"):
 		err = h.decideMiniAppAccess(ctx, cb, userID, locale, strings.TrimPrefix(data, "miniapp:grant:"), chat.MiniAppGranted)
+		answered = err == nil
 	case strings.HasPrefix(data, "miniapp:deny:"):
 		err = h.decideMiniAppAccess(ctx, cb, userID, locale, strings.TrimPrefix(data, "miniapp:deny:"), chat.MiniAppDenied)
-	case data == "idea:menu":
+		answered = err == nil
+	case data == "me:feedback":
 		err = h.suggestionMenu(ctx, target, locale)
-	case data == "idea:write":
+	case data == "me:feedback:write":
 		err = h.requestSuggestion(ctx, common.ChatID{Value: cb.Message.Chat.ID}, locale)
 	case data == cbRenameAsk():
 		err = h.requestNickname(ctx, common.ChatID{Value: cb.Message.Chat.ID}, locale)

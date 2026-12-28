@@ -24,7 +24,7 @@ func (h *UpdateHandler) suggestionMenu(ctx context.Context, target replyTarget, 
 		h.Texts.Get("idea.explainer", locale) + "\n\n" +
 		italic(h.Texts.Get("idea.limits", locale, policy.MaxRunes, policy.Quota, int(policy.QuotaWindow.Hours())))
 	kb := InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("idea.write", locale), "idea:write")},
+		{button(h.Texts.Get("idea.write", locale), "me:feedback:write")},
 		{h.backButton(locale, "d:settings")},
 	}}
 	return h.respond(ctx, target, text, &kb)
@@ -43,7 +43,7 @@ func (h *UpdateHandler) requestSuggestion(ctx context.Context, chatID common.Cha
 		"chat_id":      chatID.Value,
 		"text":         h.Texts.Get("idea.prompt", locale, maxRunes),
 		"parse_mode":   "HTML",
-		"reply_markup": h.promptKeyboard(ctx, locale, "idea:menu"),
+		"reply_markup": h.promptKeyboard(ctx, locale, "me:feedback"),
 	})
 	return err
 }

@@ -408,3 +408,30 @@ func TestLandingSharesMembershipOnceAndRechecksNextTap(t *testing.T) {
 		t.Fatal("personal button did not check a fresh role once")
 	}
 }
+
+func TestRetiredMenusOnlyAnswerWithRestart(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	s := chat.Settings{ChatID: common.ChatID{Value: -55}, Locale: common.LocaleRU, Active: true}
+	chats.settings[-55] = s
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{role: chat.RoleAdministrator})
+	for _, old := range []string{"bulk:menu", "idea:menu", "idea:write", "settings:root", "events:cleanup", "team_matches:list:0", "tmatch_admin:add", "miniapp:request", "miniapp:pending", "noop"} {
+		for _, surface := range []string{"private", "managed", "group"} {
+			*calls = nil
+			cb := notifyCallback(old)
+			switch surface {
+			case "group":
+				cb.Message.Chat = Chat{ID: -55, Type: "supergroup"}
+			case "managed":
+				cb = notifyCallback(chatScope(s.ChatID).prefix() + old)
+			}
+			if err := h.handleCallback(t.Context(), cb); err != nil {
+				t.Fatal(err)
+			}
+			if len(*calls) != 1 || (*calls)[0]["__method"] != "answerCallbackQuery" || recordedText((*calls)[0]) != ru(t, "dashboard.expired") {
+				t.Fatalf("obsolete %s action %s did not lead to /menu", surface, old)
+			}
+		}
+	}
+}

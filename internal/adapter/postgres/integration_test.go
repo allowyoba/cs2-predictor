@@ -4635,12 +4635,32 @@ func TestChatRepository_MiniAppAccessLifecycle(t *testing.T) {
 		t.Fatalf("nobody has access until they are given it, got %+v", access)
 	}
 
-	if err := chats.RequestMiniAppAccess(ctx, person, now); err != nil {
-		t.Fatal(err)
+	type result struct {
+		created bool
+		err     error
 	}
-	// Asking again must not reset the queue position or reopen anything.
-	if err := chats.RequestMiniAppAccess(ctx, person, now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
+	attempts := make(chan result, 8)
+	for range 8 {
+		go func() {
+			created, err := pg.NewChatRepository(pool).RequestMiniAppAccess(ctx, person, now)
+			attempts <- result{created, err}
+		}()
+	}
+	created := 0
+	for range 8 {
+		r := <-attempts
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if r.created {
+			created++
+		}
+	}
+	if created != 1 {
+		t.Fatalf("created %d access requests", created)
+	}
+	if ok, err := chats.RequestMiniAppAccess(ctx, person, now.Add(time.Hour)); err != nil || ok {
+		t.Fatal("request reopened", err)
 	}
 	access, err = chats.MiniAppAccess(ctx, person)
 	if err != nil {
@@ -4673,7 +4693,7 @@ func TestChatRepository_MiniAppAccessLifecycle(t *testing.T) {
 
 	nextPerson := common.UserID{Value: 9004}
 	cursor := &chat.MiniAppRequestCursor{RequestedAt: access.RequestedAt, UserID: person}
-	if err := chats.RequestMiniAppAccess(ctx, nextPerson, cursor.RequestedAt); err != nil {
+	if _, err := chats.RequestMiniAppAccess(ctx, nextPerson, cursor.RequestedAt); err != nil {
 		t.Fatal(err)
 	}
 
@@ -4711,7 +4731,7 @@ func TestChatRepository_MiniAppAccessLifecycle(t *testing.T) {
 
 	// Asking again after a decision changes nothing: the decision stands
 	// until an operator changes it.
-	if err := chats.RequestMiniAppAccess(ctx, person, now.Add(3*time.Hour)); err != nil {
+	if _, err := chats.RequestMiniAppAccess(ctx, person, now.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	access, err = chats.MiniAppAccess(ctx, person)
