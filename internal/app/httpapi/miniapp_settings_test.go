@@ -697,3 +697,33 @@ func TestChatSettingsPatchCannotSkipGameDisableApproval(t *testing.T) {
 		t.Fatalf("expected approval required with no partial changes, got %d", res.Code)
 	}
 }
+
+func TestOddsPresets(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mode     prediction.OddsMode
+		enabled  bool
+		rankings string
+	}{
+		{"points", prediction.OddsInfo, false, "SINGLE"},
+		{"info", prediction.OddsInfo, true, "SINGLE"},
+		{"dual", prediction.OddsInstant, true, "BOTH"},
+		{"contest", prediction.OddsSeparate, true, "BOTH"},
+	} {
+		store := &oddsSettingsStub{stubSettings: newStubSettings(), fakeSwitchboard: &fakeSwitchboard{}, policy: prediction.DefaultOddsPolicy()}
+		id := common.ChatID{Value: -100}
+		store.settings[id.Value] = chat.Settings{ChatID: id, Active: true, Locale: common.LocaleRU, Timezone: "UTC", PointsMode: competition.PointsExact}
+		view, err := updateManagedChatSettings(t.Context(), store, store, id, chatPatch{OddsPreset: &tc.name})
+		want := competition.PointsExact
+		if tc.name == "dual" {
+			want = competition.PointsSeries
+		}
+		if err != nil || view.PointsMode != want || view.OddsPolicy.Mode != tc.mode || view.OddsPolicy.Enabled != tc.enabled || view.OddsPolicy.Rankings != tc.rankings || view.OddsPolicy.Primary != "STANDARD" {
+			t.Fatalf("%s %v %+v %v", tc.name, err, view.OddsPolicy, view.PointsMode)
+		}
+		_, err = updateManagedChatSettings(t.Context(), store, store, id, chatPatch{OddsPreset: &tc.name, PointsMode: &want})
+		if err == nil || store.writes != 1 {
+			t.Fatal("mixed settings accepted")
+		}
+	}
+}

@@ -13,8 +13,19 @@ per tournament; a publication policy is frozen separately for each new poll.
 | 4 — SEPARATE | Publish the standard poll immediately; open a separate contest when the full quote is ready. | Independent selections, changeable until start, with fixed prices. Native poll votes remain unchanged. |
 | INSTANT | Publish immediately using only a complete local model quote at send time. No external lookup or second poll. | The same vote earns ordinary points and a separate net result of K − 1 for the exact score or −1 for a miss. Without a full quote only ordinary points apply. |
 
-INSTANT does not change the ordinary points scale or ranking visibility.
-Select SERIES and BOTH separately for series points and two visible rankings.
+Selecting INSTANT in advanced settings does not change the points scale or ranking visibility.
+The **Presets** menu in Telegram and Mini App previews changes before applying them.
+
+| Preset | Points | Odds | Rankings |
+| --- | --- | --- | --- |
+| Points only | Keep current scale | Disabled | Standard |
+| Points and analysis | Keep current scale | INFO | Standard |
+| Dual rankings | SERIES | INSTANT | Both |
+| Separate contest | Keep current scale | SEPARATE | Both |
+
+Presets keep the market and preview opt-ins unchanged. Telegram and Mini App
+apply the same domain rules within a chat settings transaction.
+
 A failed send rolls back the quote. A successful retry freezes a fresh quote.
 Keep migration 0150 in place while any settings or polls use INSTANT.
 

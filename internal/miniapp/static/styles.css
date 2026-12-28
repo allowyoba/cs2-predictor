@@ -1130,3 +1130,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .compare-bin div:last-child i { background:var(--text-2) }
 .compare-method summary { padding:12px 0; cursor:pointer; font-weight:550; min-height:var(--control-height) }
 @media (max-width:359px) { .glass-card.compare-block { padding:13px } }
+
+.odds-option, .odds-confirm {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  margin-top: 6px;
+  border-radius: 12px;
+  background: rgba(var(--accent-rgb), .08);
+  color: inherit;
+}
+.odds-option[aria-pressed="true"], .odds-confirm:enabled {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 600;
+}

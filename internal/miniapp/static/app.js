@@ -4188,6 +4188,43 @@
       }
     });
     render();
+    const presets = el('details');
+    presets.append(el('summary', null, t('ui.odds_presets')));
+    const example = el('p', 'field-hint');
+    example.setAttribute('aria-live', 'polite');
+    const confirm = el('button', 'odds-confirm', t('ui.odds_apply'));
+    confirm.disabled = true;
+    let selected = '';
+    const options = [
+      ['points', 'ui.odds_preset_points', 'ui.odds_example_points'],
+      ['info', 'ui.odds_preset_info', 'ui.odds_example_info'],
+      ['dual', 'ui.odds_preset_dual', 'ui.odds_example_dual'],
+      ['contest', 'ui.odds_preset_contest', 'ui.odds_example_contest'],
+    ].map(([key, title, description]) => {
+      const option = el('button', 'odds-option', t(title));
+      option.setAttribute('aria-pressed', 'false');
+      option.addEventListener('click', () => {
+        selected = key;
+        options.forEach((item) => item.setAttribute('aria-pressed', String(item === option)));
+        example.textContent = t(description) + ' ' + t('ui.odds_effective');
+        confirm.disabled = false;
+      });
+      return option;
+    });
+    confirm.addEventListener('click', async () => {
+      if (!selected || confirm.disabled) return;
+      for (const item of [...options, confirm]) item.disabled = true;
+      try {
+        await patch({ odds_preset: selected });
+        announce('ui.saved');
+      } catch (error) {
+        settingsSaveError(box, error);
+      } finally {
+        for (const item of [...options, confirm]) item.disabled = false;
+      }
+    });
+    presets.append(...options, example, confirm);
+    box.append(presets);
     box.append(enabledLabel, modeLabel, choicePicker(mode), help, rankingLabel, choicePicker(ranking), el('p', 'field-hint', t('ui.odds_future')), apply);
     return box;
   }

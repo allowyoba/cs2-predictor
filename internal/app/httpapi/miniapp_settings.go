@@ -475,6 +475,7 @@ func applyPersonalIdentity(ctx context.Context, store MiniAppSettings, userID co
 
 // chatPatch is the writable half of a chat's settings.
 type chatPatch struct {
+	OddsPreset                *string                 `json:"odds_preset"`
 	OddsPolicy                *prediction.OddsPolicy  `json:"odds_policy"`
 	PollMediaMode             *string                 `json:"poll_media_mode"`
 	DefaultTopicID            *int64                  `json:"default_topic_id"`
@@ -644,6 +645,14 @@ func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switc
 
 //nolint:gocyclo // a patch of N independent optional fields is N independent branches; splitting it would only move the same count into helpers that each read worse
 func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, settings chat.Settings, patch chatPatch) error {
+	if patch.OddsPreset != nil {
+		policy, points, err := prediction.OddsPreset(*patch.OddsPreset)
+		if err != nil || patch.OddsPolicy != nil || patch.PointsMode != nil {
+			return errInvalidSetting
+		}
+		patch.OddsPolicy = &policy
+		patch.PointsMode = points
+	}
 	if patch.Game != nil {
 		if !knownGame(competition.GameCode(strings.ToUpper(patch.Game.Game))) {
 			return errInvalidSetting

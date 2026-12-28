@@ -282,6 +282,10 @@ try {
       if (route.request().method() === 'PATCH' && route.request().postDataJSON().poll_media_mode) {
         pollMediaMode = route.request().postDataJSON().poll_media_mode;
       }
+      if (route.request().method() === 'PATCH' && route.request().postDataJSON().odds_preset) {
+        assert.deepEqual(route.request().postDataJSON(), { odds_preset: 'dual' });
+        oddsPolicy = { enabled: true, mode: 'INSTANT', rankings: 'BOTH', primary: 'STANDARD' };
+      }
       if (route.request().method() === 'PATCH' && route.request().postDataJSON().odds_policy) {
         oddsPolicy = route.request().postDataJSON().odds_policy;
       }
@@ -1188,7 +1192,7 @@ try {
   await cardMode.selectOption('NONE');
   assert.equal(pollMediaMode, undefined);
   const oddsSection = pollsSection.locator('[data-settings-section="-556:odds"]');
-  await oddsSection.locator('summary').click();
+  await oddsSection.locator(':scope > summary').click();
   const oddsMode = oddsSection.locator('select[id^="odds-mode-"]');
   const enableOdds = oddsSection.getByRole('checkbox');
   const saveOdds = oddsSection.locator('button.wide-link');
@@ -1210,6 +1214,13 @@ try {
   assert.deepEqual(oddsPolicy, { enabled: true, mode: 'LATE', rankings: 'BOTH', primary: 'ODDS' });
   assert.equal(await cardMode.inputValue(), 'PHOTO', 'another save must preserve the proposed card');
   assert.equal(await saveCard.isEnabled(), true);
+  await oddsSection.getByText('Presets', { exact: true }).click();
+  await oddsSection.locator('.odds-option').filter({ hasText: 'Dual rankings' }).click();
+  assert.equal(oddsPolicy.mode, 'LATE');
+  assert.match(await oddsSection.locator('details .field-hint').textContent(), /4.20/);
+  await oddsSection.locator('.odds-confirm').click();
+  await page.waitForFunction(() => document.querySelector('[data-setting-key$="-odds-mode"]')?.dataset.savedValue === 'INSTANT');
+  assert.equal(await oddsMode.inputValue(), 'INSTANT');
   await cardMode.selectOption('NONE');
   const notifications = page.locator('[data-settings-section="-556:notify"]');
   if (!await notifications.evaluate((section) => section.open)) await notifications.locator(':scope > summary').click();

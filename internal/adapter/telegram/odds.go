@@ -58,6 +58,7 @@ func (h *UpdateHandler) oddsSettings(ctx context.Context, target replyTarget, se
 		text += "\n\n" + h.Texts.Get("odds.preview_help", settings.Locale)
 	}
 	if store, ok := h.Odds.(prediction.OddsPolicyStore); ok {
+		rows = append([][]InlineButton{{button(h.Texts.Get("odds.presets", settings.Locale), "settings:odds:policy:preview:menu")}}, rows...)
 		policy, err := store.OddsPolicy(ctx, settings.ChatID)
 		if err != nil {
 			return err
@@ -117,7 +118,31 @@ func (h *UpdateHandler) changeOddsPolicy(ctx context.Context, cb *CallbackQuery,
 	if len(parts) != 2 {
 		return false, newValidationError("invalid odds setting")
 	}
+	if parts[0] == "preview" {
+		return false, h.previewOddsPreset(ctx, target, settings, parts[1])
+	}
 	if err := chat.WithSettingsTransaction(ctx, h.Chats, settings.ChatID, func(txCtx context.Context) error {
+		if parts[0] == "preset" {
+			policy, points, err := prediction.OddsPreset(parts[1])
+			if err != nil {
+				return newValidationError("invalid odds preset")
+			}
+			if points != nil {
+				current, err := h.Chats.Find(txCtx, settings.ChatID)
+				if err != nil {
+					return err
+				}
+				if current == nil || !current.Active {
+					return newValidationError("inactive chat")
+				}
+				current.PointsMode = *points
+				settings, err = h.Chats.Save(txCtx, *current)
+				if err != nil {
+					return err
+				}
+			}
+			return store.SetOddsPolicy(txCtx, settings.ChatID, policy)
+		}
 		policy, err := store.OddsPolicy(txCtx, settings.ChatID)
 		if err != nil {
 			return err
@@ -172,4 +197,31 @@ func (h *UpdateHandler) previewRows(settings chat.Settings, values map[string]bo
 		rows = append(rows, h.switchRow(settings.Locale, chatNotifyLabelKey(entry.kind), entry.callback, values[string(entry.kind)]))
 	}
 	return rows
+}
+
+func (h *UpdateHandler) previewOddsPreset(ctx context.Context, target replyTarget, settings chat.Settings, name string) error {
+	locale := settings.Locale
+	labels := map[string]struct{ title, example string }{
+		"points":  {"odds.preset.points", "odds.example.points"},
+		"info":    {"odds.preset.info", "odds.example.info"},
+		"dual":    {"odds.preset.dual", "odds.example.dual"},
+		"contest": {"odds.preset.contest", "odds.example.contest"},
+	}
+	text := h.Texts.Get("odds.presets", locale)
+	var rows [][]InlineButton
+	back := "settings:odds"
+	if name == "menu" {
+		for _, key := range []string{"points", "info", "dual", "contest"} {
+			rows = append(rows, []InlineButton{button(h.Texts.Get(labels[key].title, locale), "settings:odds:policy:preview:"+key)})
+		}
+	} else {
+		if _, _, err := prediction.OddsPreset(name); err != nil {
+			return newValidationError("invalid odds preset")
+		}
+		text = h.Texts.Get(labels[name].title, locale) + "\n\n" + h.Texts.Get(labels[name].example, locale) + "\n\n" + h.Texts.Get("odds.effective", locale)
+		rows = append(rows, []InlineButton{button(h.Texts.Get("odds.apply", locale), "settings:odds:policy:preset:"+name)})
+		back = "settings:odds:policy:preview:menu"
+	}
+	rows = append(rows, []InlineButton{h.backButton(locale, back)})
+	return h.respond(ctx, target, managedScreenContext(target, settings, text), &InlineKeyboard{InlineKeyboard: rows})
 }

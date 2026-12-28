@@ -110,3 +110,25 @@ type OddsBatchProvider interface {
 type OddsBatchDiagnostics interface {
 	MatchOddsBatchWithReasons(context.Context, []competition.Match, competition.GameCode, map[common.MatchID]string) (map[common.MatchID]*OddsSnapshot, error)
 }
+
+// OddsPreset leaves the points scale untouched unless the preset explicitly selects one.
+func OddsPreset(name string) (OddsPolicy, *competition.PointsMode, error) {
+	p := DefaultOddsPolicy()
+	p.Enabled = true
+	switch name {
+	case "points":
+		p.Enabled = false
+		p.Rankings = "SINGLE"
+	case "info":
+		p.Rankings = "SINGLE"
+	case "dual":
+		p.Mode = OddsInstant
+		mode := competition.PointsSeries
+		return p, &mode, nil
+	case "contest":
+		p.Mode = OddsSeparate
+	default:
+		return OddsPolicy{}, nil, errors.New("invalid odds preset")
+	}
+	return p, nil, nil
+}
