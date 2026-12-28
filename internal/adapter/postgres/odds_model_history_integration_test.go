@@ -86,3 +86,54 @@ func TestOddsModelHistoryPreservesResultAvailabilityAndMarketOrientation(t *test
 	}
 
 }
+
+func TestCorrectedParticipantsRespectTrainingCutoff(t *testing.T) {
+	for name, alsoRescheduled := range map[string]bool{"team": false, "team and time": true} {
+		t.Run(name, func(t *testing.T) {
+			pool, ctx, m := normalizationFixture(t)
+			catalog := pg.NewCompetitionRepository(pool)
+			repo := pg.NewOddsRepository(pool)
+			now := time.Now().UTC().Truncate(time.Second)
+			start, finish, cutoff := now.Add(-4*time.Hour), now.Add(-3*time.Hour), now.Add(-time.Hour)
+			m.ScheduledAt = &start
+			m.FinishedAt = &finish
+			m.Status = competition.MatchFinished
+			m.Score = &competition.MatchScore{First: 2, Second: 1}
+			save := func() {
+				t.Helper()
+				if _, err := catalog.SaveMatch(ctx, m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save()
+			if _, err := pool.Exec(ctx, "UPDATE esport_match SET result_observed_at=$2 WHERE id=$1", m.ID.Value, finish); err != nil {
+				t.Fatal(err)
+			}
+			history := func(at time.Time) []oddsmodel.Match {
+				t.Helper()
+				h, err := repo.OddsModelHistory(ctx, competition.GameCS2, start.Add(-time.Hour), at, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return h
+			}
+			save()
+			if len(history(cutoff)) != 1 {
+				t.Fatal("unchanged replay moved the result")
+			}
+			m.SecondTeam = &competition.Team{ID: common.NewTeamID(), ExternalID: "replacement", Name: "Replacement"}
+			if alsoRescheduled {
+				later := start.Add(time.Minute)
+				m.ScheduledAt = &later
+			}
+			save()
+			if len(history(cutoff)) != 0 {
+				t.Errorf("replacement leaked into prior training window, rescheduled=%t", alsoRescheduled)
+			}
+			h := history(now.Add(time.Hour))
+			if len(h) != 1 || h[0].Second != m.SecondTeam.ID || !h[0].AvailableAt.After(cutoff) {
+				t.Error("corrected result missing or incorrectly timed")
+			}
+		})
+	}
+}
