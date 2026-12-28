@@ -18,7 +18,7 @@ import (
 )
 
 type RequestBudget interface {
-	Reserve(ctx context.Context, tokenHash string, deadlineCheck bool) (bool, error)
+	ReserveResource(ctx context.Context, tokenHash, resourceKey string, deadlineCheck bool) (bool, error)
 	Cooldown(ctx context.Context, tokenHash string, until time.Time) error
 }
 
@@ -56,8 +56,10 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 
 	hash := sha256.Sum256([]byte(token))
 	tokenHash := hex.EncodeToString(hash[:])
+	resourceHash := sha256.Sum256([]byte(tokenHash + ":" + req.URL.RequestURI()))
+	resourceKey := "resource:" + hex.EncodeToString(resourceHash[:])
 	if p.Budget != nil {
-		ok, err := p.Budget.Reserve(ctx, tokenHash, deadlineCheck)
+		ok, err := p.Budget.ReserveResource(ctx, tokenHash, resourceKey, deadlineCheck)
 		if err != nil {
 			return nil, nil, fmt.Errorf("reserve PandaScore request budget: %w", err)
 		}
@@ -73,7 +75,7 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if err := p.observeQuota(ctx, tokenHash, resp); err != nil {
+	if err := p.observeQuota(ctx, tokenHash, resourceKey, resp); err != nil {
 		return nil, nil, err
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
@@ -94,19 +96,21 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	return body, resp.Header, nil
 }
 
-func (p *Provider) observeQuota(ctx context.Context, tokenHash string, resp *http.Response) error {
+func (p *Provider) observeQuota(ctx context.Context, tokenHash, resourceKey string, resp *http.Response) error {
 	if p.Budget == nil {
 		return nil
 	}
 	now := p.now()
 	var until time.Time
+	key := tokenHash
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests || strings.TrimSpace(resp.Header.Get("X-Rate-Limit-Remaining")) == "0":
 		until = now.Add(time.Hour)
 	case resp.StatusCode == http.StatusUnauthorized:
 		until = now.Add(time.Minute)
 	case resp.StatusCode == http.StatusServiceUnavailable:
-	// Only a valid Retry-After should pause all matches on a transient 503.
+		// An unavailable resource does not imply account-wide exhaustion.
+		key = resourceKey
 	default:
 		return nil
 	}
@@ -124,5 +128,5 @@ func (p *Provider) observeQuota(ctx context.Context, tokenHash string, resp *htt
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	return p.Budget.Cooldown(saveCtx, tokenHash, until)
+	return p.Budget.Cooldown(saveCtx, key, until)
 }
