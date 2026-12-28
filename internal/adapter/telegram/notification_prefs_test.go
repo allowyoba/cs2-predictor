@@ -297,7 +297,7 @@ func TestRules_LiveOnTheBoardThatShowsThePoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	cds, _ = findKeyboardButtons(*calls)
-	if !slices.Contains(cds, "stats:p:a:0") {
+	if !slices.Contains(cds, "rank:p:a:0") {
 		t.Fatalf("rules must return to the original leaderboard: %v", cds)
 	}
 

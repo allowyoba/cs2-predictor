@@ -20,6 +20,7 @@ run unattended for months.
   A group without records shows an empty view. To combine records, open **Profile → Results → All chats**
   and select a period. Back returns to the month list or the shortcut that opened the report.
 - **Group dashboard.** Open `/menu` to see up to two matches. Rankings opens the top five.
+  Detailed rankings show five entries per page. Switching between points and odds keeps the selected period and game. In a private chat, your position appears separately if it falls outside the current page.
   Tournaments shows group subscriptions. From a tournament leaderboard, Back returns to the tournament card and then to the original list page.
   Results shows the latest five settled matches from that group. Profile opens a private conversation.
 

@@ -125,19 +125,7 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("odds:vote:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.oddsContest(ctx, cb, target, settings, data)
 	}},
-	{match: prefixed("stats:ob:t:"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		id, page, back, err := parseEventBoard(strings.Split(data, ":"))
-		if err != nil {
-			return false, err
-		}
-		return false, h.renderOddsPeriod(ctx, target, settings, scoring.ForEvent(id), page, back)
-	}},
-	{match: prefixed("stats:ob:"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.oddsPeriodRoute(ctx, target, settings, data)
-	}},
-	{match: prefixed("stats:odds:"), guard: guardGroupMember, handle: func(h *UpdateHandler, ctx context.Context, _ *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.oddsBoard(ctx, target, settings, data)
-	}},
+	{match: prefixed("rank:k:"), guard: guardGroupMember, handle: routeStatsPage},
 	{match: exact("g:rank"), handle: routeDashboardRanking},
 	{match: exact("g:odds"), handle: routeDashboardRanking},
 	{match: exact("g:results"), handle: simple((*UpdateHandler).groupResults)},
@@ -205,7 +193,7 @@ var callbackRoutes = []callbackRoute{
 		return false, h.upcomingMatches(ctx, target, settings, game)
 	}},
 	{match: prefixed("sr:"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
-		return false, h.rulesView(ctx, target, settings, "stats:p:"+strings.TrimPrefix(data, "sr:"))
+		return false, h.rulesView(ctx, target, settings, "rank:p:"+strings.TrimPrefix(data, "sr:"))
 	}},
 	{match: prefixed("g:rules"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		// The rules are reachable from more than one place now (the menu,
@@ -222,8 +210,8 @@ var callbackRoutes = []callbackRoute{
 	{match: exact("menu:help"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return false, h.helpView(ctx, target, settings.Locale, "g:home", cb.Message.Chat.Type == "private")
 	}},
-	{match: prefixed("stats:p:"), handle: routeStatsPage},
-	{match: prefixed("stats:f:"), handle: routeStatsPage},
+	{match: prefixed("rank:p:"), handle: routeStatsPage},
+	{match: prefixed("rank:x:"), handle: routeStatsPage},
 	{match: prefixed("stats:all"), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		_, game := splitGame(data)
 		return false, h.renderLeaderboard(ctx, target, settings, scoring.AllTime().ForGame(game), "g:stats", common.UserID{Value: cb.From.ID})
@@ -448,13 +436,14 @@ func routeEventsView(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, t
 	return false, h.eventDetailsPage(ctx, target, settings, common.EventID{Value: id}, managed, int(page))
 }
 
-// routeStatsPage dispatches "stats:p:<kind>:..." to the parser for that one
+// routeStatsPage dispatches "rank:p:<kind>:..." to the parser for that one
 // leaderboard-period kind — split out of a single function (once one long
 // nested switch) so each kind's parsing stays independently readable and
 // under the complexity budget the rest of this file holds to.
 func routeStatsPage(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
+	ctx = context.WithValue(ctx, oddsBoardKey{}, strings.HasPrefix(data, "rank:k:"))
 	ctx = context.WithValue(ctx, statsSampleKey{}, hasSample(data))
-	ctx = context.WithValue(ctx, statsFiltersKey{}, strings.HasPrefix(data, "stats:f:"))
+	ctx = context.WithValue(ctx, statsFiltersKey{}, strings.HasPrefix(data, "rank:x:"))
 	data, order := splitOrder(data)
 	ctx = context.WithValue(ctx, statsOrderKey{}, order)
 	// The game filter rides as an optional trailing token on every stats

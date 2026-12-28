@@ -770,8 +770,16 @@ func TestRenderLeaderboard_PaginatesAndKeepsViewerVisible(t *testing.T) {
 	}
 	handler.Scoring = &dataScoring{leaderboard: standings}
 	viewer := common.UserID{Value: 12}
+	if err := handler.renderLeaderboard(t.Context(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "g:stats", viewer); err != nil {
+		t.Fatal(err)
+	}
+	group := lastText(*calls)
+	if strings.Contains(group, "12 место") || strings.Contains(group, "User6") || !strings.Contains(group, "User5") {
+		t.Fatal("group ranking must show only the top five")
+	}
+	*calls = nil
 
-	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "g:stats", viewer); err != nil {
+	if err := handler.renderLeaderboard(context.Background(), sendTarget(common.ChatID{Value: 12}, nil), settings, scoring.AllTime(), "g:stats", viewer); err != nil {
 		t.Fatal(err)
 	}
 	text := lastText(*calls)
@@ -779,12 +787,12 @@ func TestRenderLeaderboard_PaginatesAndKeepsViewerVisible(t *testing.T) {
 		t.Fatalf("viewer outside page must still be shown, got %q", text)
 	}
 	labels := buttonLabels(t, (*calls)[len(*calls)-1])
-	if !slices.Contains(labels, "1 / 2") || !slices.Contains(labels, "›") {
+	if !slices.Contains(labels, "1 / 3") || !slices.Contains(labels, "›") {
 		t.Fatalf("expected compact leaderboard pagination, got %v", labels)
 	}
 
 	*calls = nil
-	if err := handler.renderLeaderboard(context.Background(), sendTarget(settings.ChatID, nil), settings, scoring.AllTime(), "g:stats", viewer, 1); err != nil {
+	if err := handler.renderLeaderboard(context.Background(), sendTarget(common.ChatID{Value: 12}, nil), settings, scoring.AllTime(), "g:stats", viewer, 2); err != nil {
 		t.Fatal(err)
 	}
 	text = lastText(*calls)
@@ -792,15 +800,15 @@ func TestRenderLeaderboard_PaginatesAndKeepsViewerVisible(t *testing.T) {
 		t.Fatalf("viewer row on its page must be marked, got %q", text)
 	}
 	labels = buttonLabels(t, (*calls)[len(*calls)-1])
-	if !slices.Contains(labels, "2 / 2") || !slices.Contains(labels, "‹") {
-		t.Fatalf("expected second-page pagination, got %v", labels)
+	if !slices.Contains(labels, "3 / 3") || !slices.Contains(labels, "‹") {
+		t.Fatalf("expected last-page pagination, got %v", labels)
 	}
 }
 
 // TestStatsPageCallbacks_RouteThroughRealDispatch covers routeStatsPage and
 // its four per-kind helpers (routeStatsPageAllTime/Year/Month/Event) via
 // handleCallback with real callback data — every earlier leaderboard test
-// called renderLeaderboard directly, bypassing the actual "stats:p:..."
+// called renderLeaderboard directly, bypassing the actual "rank:p:..."
 // parsing these functions do.
 func TestStatsPageCallbacks_RouteThroughRealDispatch(t *testing.T) {
 	standings := []scoring.UserStanding{{UserID: common.UserID{Value: 1}, DisplayName: "Alex", Rank: 1, Points: 10}}
@@ -810,12 +818,12 @@ func TestStatsPageCallbacks_RouteThroughRealDispatch(t *testing.T) {
 		name string
 		data string
 	}{
-		{"all-time", "stats:p:a:0"},
-		{"year", "stats:p:y:2026:0:r"},
-		{"year-back-to-years-list", "stats:p:y:2026:0:y"},
-		{"month", "stats:p:m:202601:0:r"},
-		{"month-back-to-months-list", "stats:p:m:202601:0:m"},
-		{"event", "stats:p:e:" + strings.ReplaceAll(eventID.Value.String(), "-", "") + ":0"},
+		{"all-time", "rank:p:a:0"},
+		{"year", "rank:p:y:2026:0:r"},
+		{"year-back-to-years-list", "rank:p:y:2026:0:y"},
+		{"month", "rank:p:m:202601:0:r"},
+		{"month-back-to-months-list", "rank:p:m:202601:0:m"},
+		{"event", "rank:p:e:" + strings.ReplaceAll(eventID.Value.String(), "-", "") + ":0"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -847,11 +855,11 @@ func TestStatsPageCallbacks_RouteThroughRealDispatch(t *testing.T) {
 // numbers) reject rather than panic on a malformed callback.
 func TestStatsPageCallback_RejectsMalformedPayloads(t *testing.T) {
 	for _, data := range []string{
-		"stats:p:a",      // missing page
-		"stats:p:y:2026", // missing page/back
-		"stats:p:m:notyyyymm:0:r",
-		"stats:p:e:not-a-uuid:0",
-		"stats:p:x:0",
+		"rank:p:a",      // missing page
+		"rank:p:y:2026", // missing page/back
+		"rank:p:m:notyyyymm:0:r",
+		"rank:p:e:not-a-uuid:0",
+		"rank:p:x:0",
 	} {
 		t.Run(data, func(t *testing.T) {
 			srv, calls := newRecordingServer(t)
@@ -881,7 +889,7 @@ func TestStatsPageCallback_RejectsMalformedPayloads(t *testing.T) {
 
 // TestStatsYearAndMonthCallbacks_RouteThroughRealDispatch covers
 // routeStatsYear/routeStatsMonth (the "jump to this whole year/month"
-// buttons, distinct from their paginated stats:p: siblings) via real
+// buttons, distinct from their paginated rank:p: siblings) via real
 // dispatch, including the "back to the years/months list" variants.
 func TestStatsYearAndMonthCallbacks_RouteThroughRealDispatch(t *testing.T) {
 	standings := []scoring.UserStanding{{UserID: common.UserID{Value: 1}, DisplayName: "Alex", Rank: 1, Points: 10}}

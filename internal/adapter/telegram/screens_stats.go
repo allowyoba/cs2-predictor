@@ -304,7 +304,7 @@ func statsFilterLabel(active bool, label string) string {
 	return label
 }
 
-const leaderboardPageSize = 10
+const leaderboardPageSize = 5
 
 func statsBackCode(backData string) string {
 	switch {
@@ -328,13 +328,13 @@ func leaderboardPageData(period scoring.StatsPeriod, page int, backData string, 
 func leaderboardPageBase(period scoring.StatsPeriod, page int, backData string) string {
 	switch period.Kind {
 	case scoring.PeriodYear:
-		return fmt.Sprintf("stats:p:y:%d:%d:%s", period.Year, page, statsBackCode(backData))
+		return fmt.Sprintf("rank:p:y:%d:%d:%s", period.Year, page, statsBackCode(backData))
 	case scoring.PeriodMonth:
-		return fmt.Sprintf("stats:p:m:%04d%02d:%d:%s", period.Year, period.Month, page, statsBackCode(backData))
+		return fmt.Sprintf("rank:p:m:%04d%02d:%d:%s", period.Year, period.Month, page, statsBackCode(backData))
 	case scoring.PeriodEvent:
 		return eventBoardRoute(period.EventID, page, backData)
 	default:
-		return fmt.Sprintf("stats:p:a:%d", page)
+		return fmt.Sprintf("rank:p:a:%d", page)
 	}
 }
 
@@ -393,7 +393,7 @@ func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scori
 		filterRows = append(filterRows, []InlineButton{h.backButton(settings.Locale, filterData)})
 		return &InlineKeyboard{InlineKeyboard: filterRows}
 	}
-	rows = [][]InlineButton{{button(h.Texts.Get("stats.filters", settings.Locale)+" · "+h.Texts.Get(orderLabel(order), settings.Locale), strings.Replace(filterData, "stats:p:", "stats:f:", 1))}}
+	rows = [][]InlineButton{{button(h.Texts.Get("stats.filters", settings.Locale)+" · "+h.Texts.Get(orderLabel(order), settings.Locale), strings.Replace(filterData, "rank:p:", "rank:x:", 1))}}
 	rows = append(rows, detailActions...)
 	if viewerPage >= 0 && viewerPage != page {
 		rows = append(rows, []InlineButton{button(h.Texts.Get("stats.show_me", settings.Locale), pageData(period, viewerPage, backData, order))})
@@ -412,7 +412,7 @@ func (h *UpdateHandler) leaderboardKeyboard(settings chat.Settings, period scori
 	// answer used to live one menu up, next to the command reference,
 	// where nobody looking at a table would think to go.
 	rows = append(rows, []InlineButton{
-		button(h.Texts.Get("menu.rules", settings.Locale), "sr:"+strings.TrimPrefix(filterData, "stats:p:")),
+		button(h.Texts.Get("menu.rules", settings.Locale), "sr:"+strings.TrimPrefix(filterData, "rank:p:")),
 		h.backButton(settings.Locale, backData),
 	})
 	return &InlineKeyboard{InlineKeyboard: rows}
@@ -424,12 +424,12 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 	if err != nil {
 		return err
 	}
-	if !policy.ShowStandard() {
+	if odds, _ := ctx.Value(oddsBoardKey{}).(bool); odds || !policy.ShowStandard() {
 		page := 0
 		if len(pageOpt) > 0 {
 			page = pageOpt[0]
 		}
-		return h.renderOddsPeriod(ctx, target, settings, period, page, backData)
+		return h.renderOddsPeriod(ctx, target, settings, period, page, backData, viewer, policy)
 	}
 	standings, err := h.Scoring.Leaderboard(ctx, settings.ChatID, period)
 	if err != nil {
@@ -480,7 +480,7 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 		body = leaderboardRows(visible, viewer, period.Kind == scoring.PeriodEvent)
 	}
 	viewerVisible := viewerIndex >= start && viewerIndex < end
-	if viewerIndex >= 0 && !viewerVisible {
+	if viewerIndex >= 0 && !viewerVisible && target.chatID != settings.ChatID {
 		viewerStanding := standings[viewerIndex]
 		movement := standingMovement(viewerStanding)
 		if movement != "" {
@@ -513,28 +513,25 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 		filterSummary += " · " + h.Texts.Get("stats.sample", settings.Locale)
 	}
 	blocks := []any{richParagraph(escapeHTML(settings.Title + " · " + periodName)), richParagraph(escapeHTML(filterSummary))}
-	if viewerIndex >= 0 {
+	if viewerIndex >= 0 && !viewerVisible && target.chatID != settings.ChatID {
 		blocks = append(blocks, richDetails(h.Texts.Get("stats.you", settings.Locale, standings[viewerIndex].Rank, standings[viewerIndex].Points, "", statsBreakdown(standings[viewerIndex].ExactPredictions, standings[viewerIndex].CorrectPredictions, standings[viewerIndex].Predictions)), []any{sortedLeaderboardTable(h.Texts, settings.Locale, standings[viewerIndex:viewerIndex+1], viewer, order)}))
 	}
 	blocks = append(blocks, sortedLeaderboardTable(h.Texts, settings.Locale, visible, viewer, order))
 	blocks = append(blocks, aiLeaderboardHint(h.Texts, settings.Locale, visible)...)
 	blocks = append(blocks, richDetails(h.Texts.Get("menu.rules", settings.Locale), []any{richParagraph(h.Texts.Get("stats.accuracy_note", settings.Locale))}))
 	var oddsPreview []scoring.UserStanding
-	if policy.ShowOdds() {
+	if policy.ShowOdds() && h.Widgets != nil {
 		if reader, ok := h.Odds.(oddsPeriodReader); ok {
 			rows, err := reader.OddsLeaderboardPeriod(ctx, settings.ChatID, period)
 			if err != nil {
 				return err
 			}
 			oddsPreview = rows[:min(5, len(rows))]
-			if len(oddsPreview) > 0 {
-				text += "\n\n" + h.Texts.Get("odds.title", settings.Locale) + "\n" + oddsRows(oddsPreview)
-				blocks = append(blocks, richDetails(h.Texts.Get("odds.title", settings.Locale), []any{richParagraph(oddsRows(oddsPreview))}))
-			}
+
 		}
 	}
 	viewerPage := -1
-	if viewerIndex >= 0 {
+	if viewerIndex >= 0 && target.chatID != settings.ChatID {
 		viewerPage = viewerIndex / leaderboardPageSize
 	}
 	filtersOpen, _ := ctx.Value(statsFiltersKey{}).(bool)
@@ -546,8 +543,8 @@ func (h *UpdateHandler) renderLeaderboard(ctx context.Context, target replyTarge
 	last := len(kb.InlineKeyboard) - 1
 	exit := kb.InlineKeyboard[last]
 	kb.InlineKeyboard = kb.InlineKeyboard[:last]
-	if policy.ShowOdds() && h.Odds != nil {
-		kb.InlineKeyboard = append(kb.InlineKeyboard, []InlineButton{button(h.Texts.Get("odds.full", settings.Locale), oddsBoardRoute(period, 0, backData))})
+	if _, ok := h.Odds.(oddsPeriodReader); policy.ShowOdds() && ok {
+		kb.InlineKeyboard = append(kb.InlineKeyboard, h.rankingTabs(settings, period, page, backData, false))
 	}
 	if period.Kind == scoring.PeriodEvent {
 		on, err := h.majorFinalEnabled(ctx, settings.ChatID, period.EventID)

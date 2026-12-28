@@ -41,7 +41,7 @@ func TestSortedLeaderboardDispatchSortsBeforePagination(t *testing.T) {
 	}
 	rows[11].DisplayName = "BestAccuracy"
 	h.Scoring = &dataScoring{leaderboard: rows}
-	data := "stats:p:a:0:sa"
+	data := "rank:p:a:0:sa"
 	cb := &CallbackQuery{ID: "sort", From: User{ID: 99}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := h.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestSortedLeaderboardDispatchSortsBeforePagination(t *testing.T) {
 	hasNext := false
 	for _, callback := range callbacks {
 		_, plain := splitCallbackScope(callback)
-		if plain == "stats:p:a:1:sa" {
+		if plain == "rank:p:a:1:sa" {
 			hasNext = true
 		}
 	}
@@ -75,7 +75,7 @@ func TestStatsSampleFilterAndCompactControls(t *testing.T) {
 		{UserID: common.UserID{Value: 1}, DisplayName: "TinySample", Rank: 1, Points: 1, Predictions: 1, CorrectPredictions: 1},
 		{UserID: common.UserID{Value: 2}, DisplayName: "Qualified", Rank: 2, Points: 10, Predictions: 25, CorrectPredictions: 20},
 	}}
-	data := "stats:p:a:0:sa2"
+	data := "rank:p:a:0:sa2"
 	cb := &CallbackQuery{ID: "sample", From: User{ID: 2}, Message: &Message{Chat: Chat{ID: -1, Type: "group"}}, Data: &data}
 	if err := h.handleCallback(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestStatsSampleFilterAndCompactControls(t *testing.T) {
 	found := false
 	for _, value := range callbacks {
 		_, plain := splitCallbackScope(value)
-		if plain == "stats:f:a:0:sa2" {
+		if plain == "rank:x:a:0:sa2" {
 			found = true
 		}
 	}

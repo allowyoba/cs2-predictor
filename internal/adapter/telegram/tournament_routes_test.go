@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"cs2predictor/internal/domain/chat"
+	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
@@ -122,5 +123,38 @@ func TestTournamentOddsReturnToOriginalCard(t *testing.T) {
 	buttons, _ := findKeyboardButtons(*calls)
 	if !slices.Contains(buttons, back) || slices.Contains(buttons, standard) {
 		t.Fatal("wrong odds-only return")
+	}
+}
+
+func TestRankingSwitchRetainsPeriodAndGame(t *testing.T) {
+	h, s, _, calls := setupCleanupTest(t)
+	policy := prediction.DefaultOddsPolicy()
+	policy.Enabled = true
+	policy.Rankings = "BOTH"
+	h.Odds = &tournamentOddsStore{&oddsModesStore{policy: policy}}
+	h.Scoring = &dataScoring{}
+	for _, tc := range []struct {
+		period scoring.StatsPeriod
+		back   string
+	}{
+		{scoring.ForYear(2026).ForGame(competition.GameCS2), "stats:years"},
+		{scoring.ForMonth(2026, 1).ForGame(competition.GameDota2), "stats:months:2026"},
+		{scoring.AllTime(), "g:stats"},
+	} {
+		points := leaderboardPageData(tc.period, 0, tc.back)
+		odds := oddsBoardRoute(tc.period, 0, tc.back)
+		for _, data := range []string{points, odds, points} {
+			*calls = nil
+			if _, err := h.routeCallback(t.Context(), dmCallback(data), s, data); err != nil {
+				t.Fatal(err)
+			}
+			buttons, _ := findKeyboardButtons(*calls)
+			if len(buttons) == 0 || buttons[len(buttons)-1] != tc.back || !slices.Contains(buttons, points) || !slices.Contains(buttons, odds) {
+				t.Fatalf("lost period on %s: %v", data, buttons)
+			}
+			if !strings.HasPrefix(allButtonLabels(*calls)[data], "✓ ") {
+				t.Fatal("missing selected tab")
+			}
+		}
 	}
 }

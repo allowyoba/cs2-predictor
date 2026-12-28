@@ -35,10 +35,10 @@ func eventBoardRoute(id common.EventID, page int, back string) string {
 			if source == "" {
 				source = "0"
 			}
-			return fmt.Sprintf("stats:p:e:%s:%d:!%s%s", base64.RawURLEncoding.EncodeToString(id.Value[:]), page, mode, source)
+			return fmt.Sprintf("rank:p:e:%s:%d:!%s%s", base64.RawURLEncoding.EncodeToString(id.Value[:]), page, mode, source)
 		}
 	}
-	return fmt.Sprintf("stats:p:e:%s:%d", compactUUID(id.Value), page)
+	return fmt.Sprintf("rank:p:e:%s:%d", compactUUID(id.Value), page)
 }
 
 func parseEventBoard(parts []string) (common.EventID, int, string, error) {

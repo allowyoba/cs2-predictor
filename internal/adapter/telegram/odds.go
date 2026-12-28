@@ -7,8 +7,6 @@ import (
 	"cs2predictor/internal/domain/prediction"
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
-	"github.com/google/uuid"
-	"strconv"
 	"strings"
 )
 
@@ -149,22 +147,6 @@ func (h *UpdateHandler) setOddsEnabled(ctx context.Context, cb *CallbackQuery, t
 	h.logAdminAction(ctx, s.ChatID, &cb.From, "odds", ternary(enabled, "on", "off"))
 	return false, h.oddsSettings(ctx, target, s)
 }
-func (h *UpdateHandler) oddsBoard(ctx context.Context, target replyTarget, settings chat.Settings, data string) error {
-	if h.Odds == nil {
-		return nil
-	}
-	parts := strings.Split(strings.TrimPrefix(data, "stats:odds:"), ":")
-	id, err := uuid.Parse(parts[0])
-	if err != nil {
-		return newValidationError("invalid event id")
-	}
-	page := 0
-	if len(parts) > 1 {
-		page, _ = strconv.Atoi(parts[1])
-	}
-	return h.renderOddsPeriod(ctx, target, settings, scoring.ForEvent(common.EventID{Value: id}), page, "g:stats")
-}
-
 func (h *UpdateHandler) changeOddsPolicy(ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 	store, ok := h.Odds.(prediction.OddsPolicyStore)
 	if !ok {

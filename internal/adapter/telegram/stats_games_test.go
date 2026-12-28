@@ -75,8 +75,8 @@ func TestStatsGameFilter_SurvivesPeriodChangesAndPaging(t *testing.T) {
 // A stale button from an old message must degrade to the widest view
 // rather than be refused.
 func TestSplitGame_UnknownTokenMeansAllGames(t *testing.T) {
-	rest, game := splitGame("stats:p:a:0")
-	if game != "" || rest != "stats:p:a:0" {
+	rest, game := splitGame("rank:p:a:0")
+	if game != "" || rest != "rank:p:a:0" {
 		t.Fatalf("splitGame = %q, %q; want the data untouched", rest, game)
 	}
 }
