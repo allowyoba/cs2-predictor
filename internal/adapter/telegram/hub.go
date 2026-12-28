@@ -68,7 +68,7 @@ func (h *UpdateHandler) systemToolsMenu(ctx context.Context, target replyTarget,
 		return h.refuse(ctx, target, locale, "d:home")
 	}
 	rows := [][]InlineButton{
-		{button(h.Texts.Get("hub.team_matches", locale), "team_matches:list:0")},
+		{button(h.Texts.Get("hub.team_matches", locale), "review:list:0")},
 	}
 	if h.isRootTeamMatchOperator(userID) {
 		rows = append(rows,

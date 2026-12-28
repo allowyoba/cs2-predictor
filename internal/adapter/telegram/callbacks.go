@@ -216,34 +216,17 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 			strings.TrimPrefix(data, "ops:alert:"))
 	case data == "ops:team_match_operators":
 		err = h.listTeamMatchOperators(ctx, target, userID, locale)
-	case data == "tmatch_admin:add":
+	case data == "ops:reviewers:add":
 		err = h.teamMatchAdminAddMenu(ctx, target, userID, locale)
-	case strings.HasPrefix(data, "tmatch_admin:chat:"):
-		id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "tmatch_admin:chat:"), 36, 64)
+	case strings.HasPrefix(data, "ops:reviewers:chat:"):
+		id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "ops:reviewers:chat:"), 36, 64)
 		if parseErr != nil {
 			err = newValidationError("invalid team match admin chat id")
 		} else {
 			err = h.teamMatchAdminPickUserMenu(ctx, target, userID, locale, common.ChatID{Value: id})
 		}
-	case strings.HasPrefix(data, "tmatch_admin:appoint:"):
-		parts := strings.Split(strings.TrimPrefix(data, "tmatch_admin:appoint:"), ":")
-		if len(parts) != 2 {
-			err = newValidationError("invalid team match admin appoint callback")
-			break
-		}
-		appointeeID, parseErr := strconv.ParseInt(parts[1], 36, 64)
-		if parseErr != nil {
-			err = newValidationError("invalid team match admin appointee id")
-			break
-		}
-		err = h.appointTeamMatchOperator(ctx, target, userID, locale, common.UserID{Value: appointeeID})
-	case strings.HasPrefix(data, "tmatch_admin:remove:"):
-		id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "tmatch_admin:remove:"), 36, 64)
-		if parseErr != nil {
-			err = newValidationError("invalid team match admin operator id")
-		} else {
-			err = h.removeTeamMatchOperator(ctx, target, userID, locale, common.UserID{Value: id})
-		}
+	case strings.HasPrefix(data, "ops:reviewers:appoint:"), strings.HasPrefix(data, "ops:reviewers:remove:"):
+		err = h.reviewerChange(ctx, target, userID, locale, data)
 	case data == "me:here" && scope.origin < 0:
 		err = h.profileGroupResults(ctx, target, userID, locale, common.ChatID{Value: scope.origin})
 	case data == "me:results":
@@ -413,59 +396,15 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.setTeamMatchHelperOptOut(ctx, target, userID, locale, false)
 	case data == "tmatch:continue:no":
 		err = h.setTeamMatchHelperOptOut(ctx, target, userID, locale, true)
-	case strings.HasPrefix(data, "team_matches:list:"):
-		page, parseErr := strconv.Atoi(strings.TrimPrefix(data, "team_matches:list:"))
+	case strings.HasPrefix(data, "review:list:"):
+		page, parseErr := strconv.Atoi(strings.TrimPrefix(data, "review:list:"))
 		if parseErr != nil || page < 0 {
 			err = newValidationError("invalid team match page")
 		} else {
 			err = h.teamMatchQueueMenu(ctx, target, userID, locale, page)
 		}
-	case strings.HasPrefix(data, "team_matches:open:"):
-		reqID, parseErr := common.ParseRequestID(strings.TrimPrefix(data, "team_matches:open:"))
-		if parseErr != nil {
-			err = newValidationError("invalid team match request id")
-		} else {
-			err = h.teamMatchCardMenu(ctx, target, userID, locale, reqID)
-		}
-	case strings.HasPrefix(data, "team_matches:pick:"):
-		parts := strings.Split(strings.TrimPrefix(data, "team_matches:pick:"), ":")
-		reqID, parseErr := common.ParseRequestID(parts[0])
-		index, indexErr := -1, error(nil)
-		if len(parts) == 2 {
-			index, indexErr = strconv.Atoi(parts[1])
-		}
-		if len(parts) != 2 || parseErr != nil || indexErr != nil {
-			err = newValidationError("invalid team match pick")
-			break
-		}
-		if confirmErr := h.confirmTeamMatch(ctx, userID, reqID, index); confirmErr != nil {
-			if errors.Is(confirmErr, errTeamMatchAlreadyResolved) {
-				common.InvalidateNavigation(ctx)
-				err = h.alert(ctx, cb.ID, h.Texts.Get("teammatch.ask_expired", locale))
-				answered = true
-				break
-			}
-			err = confirmErr
-			break
-		}
-		err = h.teamMatchQueueMenu(ctx, target, userID, locale, 0)
-	case strings.HasPrefix(data, "team_matches:reject:"):
-		reqID, parseErr := common.ParseRequestID(strings.TrimPrefix(data, "team_matches:reject:"))
-		if parseErr != nil {
-			err = newValidationError("invalid team match request id")
-			break
-		}
-		if rejectErr := h.rejectTeamMatch(ctx, userID, reqID); rejectErr != nil {
-			if errors.Is(rejectErr, errTeamMatchAlreadyResolved) {
-				common.InvalidateNavigation(ctx)
-				err = h.alert(ctx, cb.ID, h.Texts.Get("teammatch.ask_expired", locale))
-				answered = true
-				break
-			}
-			err = rejectErr
-			break
-		}
-		err = h.teamMatchQueueMenu(ctx, target, userID, locale, 0)
+	case strings.HasPrefix(data, "review:"):
+		answered, err = h.teamReviewAction(ctx, cb, target, userID, locale, data)
 	case strings.HasPrefix(data, "admin:group:"):
 		id, parseErr := strconv.ParseInt(strings.TrimPrefix(data, "admin:group:"), 36, 64)
 		if parseErr != nil || id >= 0 {

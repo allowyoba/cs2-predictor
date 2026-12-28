@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,14 +14,6 @@ import (
 	"cs2predictor/internal/domain/enrichment"
 	"cs2predictor/internal/platform/common"
 )
-
-// errTeamMatchAlreadyResolved is returned by confirmTeamMatch/rejectTeamMatch
-// when the request they were asked to act on is no longer pending — an old
-// /team_matches card's buttons stay tappable even after another operator (or
-// this same operator, via a double tap) already resolved it. The callback
-// dispatcher (callbacks.go) turns this into a toast rather than a hard
-// error.
-var errTeamMatchAlreadyResolved = errors.New("team match request already resolved")
 
 // The team-identity review surface: /team_matches (a global, chat-
 // independent DM screen — every other admin surface in this file is scoped
@@ -124,7 +117,7 @@ func (h *UpdateHandler) listTeamMatchOperators(ctx context.Context, target reply
 	for _, id := range operators {
 		rows = append(rows, []InlineButton{button(operatorLabel(id, profiles), cbTeamMatchAdminRemove(id))})
 	}
-	rows = append(rows, []InlineButton{button(h.Texts.Get("teammatch.admin_add", locale), "tmatch_admin:add")})
+	rows = append(rows, []InlineButton{button(h.Texts.Get("teammatch.admin_add", locale), "ops:reviewers:add")})
 	rows = append(rows, []InlineButton{h.backButton(locale, "ops:home")})
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 }
@@ -152,6 +145,9 @@ func (h *UpdateHandler) teamMatchAdminAddMenu(ctx context.Context, target replyT
 	if len(chats) == 0 {
 		return h.respond(ctx, target, h.Texts.Get("teammatch.admin_pick_chat_empty", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
 	}
+	if len(chats) == 1 {
+		return h.teamMatchAdminPickUserMenu(ctx, target, actor, locale, chats[0].ChatID)
+	}
 	rows := make([][]InlineButton, 0, len(chats)+1)
 	for _, c := range chats {
 		rows = append(rows, []InlineButton{button(truncate(c.Title, 40), cbTeamMatchAdminPickChat(c.ChatID))})
@@ -177,16 +173,21 @@ func (h *UpdateHandler) teamMatchAdminPickUserMenu(ctx context.Context, target r
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(groups, func(group chat.ManagedChatSummary) bool { return group.ChatID == chatID }) {
-		return h.refuse(ctx, target, locale, "tmatch_admin:add")
+	index := slices.IndexFunc(groups, func(group chat.ManagedChatSummary) bool { return group.ChatID == chatID })
+	if index < 0 {
+		return h.refuse(ctx, target, locale, "ops:reviewers:add")
 	}
-	participants, err := h.Predictions.ChatParticipants(ctx, chatID, h.Clock.Now().Add(-teamMatchParticipantWindow))
+	header := bold(escapeHTML(groups[index].Title)) + "\n\n"
+	var participants []common.UserID
+	if h.Predictions != nil {
+		participants, err = h.Predictions.ChatParticipants(ctx, chatID, h.Clock.Now().Add(-teamMatchParticipantWindow))
+	}
 	if err != nil {
 		return err
 	}
-	back := []InlineButton{h.backButton(locale, "tmatch_admin:add")}
+	back := []InlineButton{h.backButton(locale, ternary(len(groups) == 1, "ops:team_match_operators", "ops:reviewers:add"))}
 	if len(participants) == 0 {
-		return h.respond(ctx, target, h.Texts.Get("teammatch.admin_pick_user_empty", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
+		return h.respond(ctx, target, header+h.Texts.Get("teammatch.admin_pick_user_empty", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
 	}
 	profiles, err := h.Chats.UserProfiles(ctx, participants)
 	if err != nil {
@@ -194,6 +195,9 @@ func (h *UpdateHandler) teamMatchAdminPickUserMenu(ctx context.Context, target r
 	}
 	rows := make([][]InlineButton, 0, len(participants)+1)
 	for _, id := range participants {
+		if h.isRootTeamMatchOperator(id) {
+			continue
+		}
 		label := fmt.Sprintf("%d", id.Value)
 		if p, ok := profiles[id]; ok && p.DisplayName != "" {
 			label = p.DisplayName
@@ -201,41 +205,80 @@ func (h *UpdateHandler) teamMatchAdminPickUserMenu(ctx context.Context, target r
 		rows = append(rows, []InlineButton{button(truncate(label, 40), cbTeamMatchAdminAppoint(chatID, id))})
 	}
 	rows = append(rows, back)
-	return h.respond(ctx, target, h.Texts.Get("teammatch.admin_pick_user_title", locale), &InlineKeyboard{InlineKeyboard: rows})
+	return h.respond(ctx, target, header+h.Texts.Get("teammatch.admin_pick_user_title", locale), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-// appointTeamMatchOperator is the picker flow's final step — mirrors
-// handleTeamMatchAdminCommand's "add" case exactly (same AddOperator call,
-// same root-only guard, same "just re-render the roster" confirmation),
-// just reached via chat/participant taps instead of a typed numeric id.
-func (h *UpdateHandler) appointTeamMatchOperator(ctx context.Context, target replyTarget, actor common.UserID, locale common.LocaleCode, appointee common.UserID) error {
-	if !h.isRootTeamMatchOperator(actor) {
+func (h *UpdateHandler) reviewerChange(ctx context.Context, target replyTarget, actor common.UserID, locale common.LocaleCode, data string) error {
+	if !h.isRootTeamMatchOperator(actor) || h.TeamMatchOperators == nil {
 		return h.refuse(ctx, target, locale, "ops:home")
 	}
-	if h.TeamMatchOperators == nil {
-		return newValidationError("team match operators are not configured")
+	raw, apply := strings.CutSuffix(data, ":ok")
+	parts := strings.Split(raw, ":")
+	id, err := strconv.ParseInt(parts[len(parts)-1], 36, 64)
+	user := common.UserID{Value: id}
+	if err != nil || id <= 0 || h.isRootTeamMatchOperator(user) {
+		return h.refuse(ctx, target, locale, "ops:team_match_operators")
 	}
-	if err := h.TeamMatchOperators.AddOperator(ctx, appointee, actor); err != nil {
+	back := "ops:team_match_operators"
+	add := parts[2] == "appoint"
+	if add {
+		chatID, err := h.reviewerGroup(ctx, actor, user, parts)
+		if err != nil {
+			return err
+		}
+		back = cbTeamMatchAdminPickChat(chatID)
+	} else if len(parts) != 4 {
+		return newValidationError("invalid reviewer action")
+	}
+	key := ternary(add, "teammatch.grant", "teammatch.revoke")
+	if !apply {
+		profiles, err := h.Chats.UserProfiles(ctx, []common.UserID{user})
+		if err != nil {
+			return err
+		}
+		name := strings.TrimPrefix(operatorLabel(user, profiles), "✖ ")
+		rows := [][]InlineButton{{button(h.Texts.Get("teammatch.apply", locale), raw+":ok")}, {h.backButton(locale, back)}}
+		return h.respond(ctx, target, h.Texts.Get(key, locale, escapeHTML(name)), &InlineKeyboard{InlineKeyboard: rows})
+	}
+	if add {
+		err = h.TeamMatchOperators.AddOperator(ctx, user, actor)
+	} else {
+		err = h.TeamMatchOperators.RemoveOperator(ctx, user)
+	}
+	if err != nil {
 		return err
 	}
 	return h.listTeamMatchOperators(ctx, target, actor, locale)
 }
 
-// removeTeamMatchOperator is listTeamMatchOperators' one-tap "✖ Name"
-// button — no separate confirm step, matching how the rest of this
-// root-only roster already treats add/remove as low-risk, reversible
-// toggles (an operator can always be re-appointed the same way).
-func (h *UpdateHandler) removeTeamMatchOperator(ctx context.Context, target replyTarget, actor common.UserID, locale common.LocaleCode, operatorID common.UserID) error {
-	if !h.isRootTeamMatchOperator(actor) {
-		return h.refuse(ctx, target, locale, "ops:home")
+func (h *UpdateHandler) reviewerGroup(ctx context.Context, actor, user common.UserID, parts []string) (common.ChatID, error) {
+	if len(parts) != 5 {
+		return common.ChatID{}, newValidationError("invalid reviewer action")
 	}
-	if h.TeamMatchOperators == nil {
-		return newValidationError("team match operators are not configured")
+	group, err := strconv.ParseInt(parts[3], 36, 64)
+	if err != nil || group >= 0 {
+		return common.ChatID{}, newValidationError("invalid reviewer group")
 	}
-	if err := h.TeamMatchOperators.RemoveOperator(ctx, operatorID); err != nil {
+	id := common.ChatID{Value: group}
+	return id, h.validateReviewer(ctx, actor, id, user)
+}
+
+func (h *UpdateHandler) validateReviewer(ctx context.Context, actor common.UserID, id common.ChatID, user common.UserID) error {
+	groups, err := h.managedGroups(ctx, actor)
+	if err != nil {
 		return err
 	}
-	return h.listTeamMatchOperators(ctx, target, actor, locale)
+	if h.Predictions == nil || !slices.ContainsFunc(groups, func(g chat.ManagedChatSummary) bool { return g.ChatID == id }) {
+		return chat.ErrAccessDenied
+	}
+	users, err := h.Predictions.ChatParticipants(ctx, id, h.Clock.Now().Add(-teamMatchParticipantWindow))
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(users, user) {
+		return chat.ErrAccessDenied
+	}
+	return nil
 }
 
 // teamMatchQueueMenu lists pending review requests, best-score first (the
@@ -276,11 +319,11 @@ func (h *UpdateHandler) teamMatchQueueMenu(ctx context.Context, target replyTarg
 	var rows [][]InlineButton
 	for _, req := range pending[start:end] {
 		label := fmt.Sprintf("%s — %d%%", truncate(req.ExternalName, 26), req.BestScore)
-		rows = append(rows, []InlineButton{button(label, "team_matches:open:"+req.ID.String())})
+		rows = append(rows, []InlineButton{button(label, reviewData("open", req.ID, common.TeamID{}, page))})
 	}
 	totalPages := maxPage + 1
 	if nav := paginationRow(page, totalPages, fmt.Sprintf("%d / %d", page+1, totalPages), func(p int) string {
-		return fmt.Sprintf("team_matches:list:%d", p)
+		return fmt.Sprintf("review:list:%d", p)
 	}); nav != nil {
 		rows = append(rows, nav)
 	}
@@ -288,66 +331,84 @@ func (h *UpdateHandler) teamMatchQueueMenu(ctx context.Context, target replyTarg
 	return h.respond(ctx, target, bold(h.Texts.Get("teammatch.title", locale)), &InlineKeyboard{InlineKeyboard: rows})
 }
 
-// teamMatchCardMenu shows one request's candidates, each rendered with its
-// current score and crowd tally. Picking one confirms it immediately —
-// there is no separate "are you sure" step, matching how confidently-
-// scored a request has to be to reach this screen at all (the fully
-// automatic tiers already handle anything less ambiguous).
-func (h *UpdateHandler) teamMatchCardMenu(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, reqID common.RequestID) error {
-	if !h.isTeamMatchOperator(ctx, userID) {
-		return h.refuse(ctx, target, locale, "ops:home")
-	}
-	req, candidates, err := h.TeamMatches.FindRequest(ctx, reqID)
-	if err != nil {
-		return err
-	}
-	if req == nil {
-		return h.teamMatchQueueMenu(ctx, target, userID, locale, 0)
-	}
-
-	text := bold(h.Texts.Get("teammatch.title", locale)) + "\n\n" +
-		h.Texts.Get("teammatch.card_external", locale, escapeHTML(req.ExternalName))
-
-	var rows [][]InlineButton
-	for i, c := range candidates {
-		if i >= enrichment.MaxCandidatesPerRequest {
-			break
-		}
-		label := fmt.Sprintf("✅ %s — %d%% (%d👍/%d👎)", truncate(c.TeamName, 22), c.Score, c.Yes, c.No)
-		rows = append(rows, []InlineButton{button(label, fmt.Sprintf("team_matches:pick:%s:%d", reqID.String(), i))})
-	}
-	rows = append(rows, []InlineButton{button(h.Texts.Get("teammatch.reject", locale), "team_matches:reject:"+reqID.String())})
-	rows = append(rows, []InlineButton{h.backButton(locale, "team_matches:list:0")})
-	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
+// Two UUIDs fit in a Telegram callback when encoded together.
+func reviewData(action string, req common.RequestID, team common.TeamID, page int) string {
+	var raw [32]byte
+	copy(raw[:16], req.Value[:])
+	copy(raw[16:], team.Value[:])
+	return fmt.Sprintf("review:%s:%d:%s", action, page, base64.RawURLEncoding.EncodeToString(raw[:]))
 }
 
-// confirmTeamMatch is an operator's "yes, this candidate is right" decision
-// — the only path (besides the fully-automatic high-fuzzy-score tier) that
-// ever writes a Valve VRS identity mapping. It also saves the ranking
-// itself immediately from the cached snapshot when available, so the
-// mapping shows up in the very next poll rather than waiting for the next
-// scheduled Valve sync.
-func (h *UpdateHandler) confirmTeamMatch(ctx context.Context, userID common.UserID, reqID common.RequestID, index int) error {
-	if !h.isTeamMatchOperator(ctx, userID) {
-		return chat.ErrAccessDenied
+func (h *UpdateHandler) teamReviewAction(ctx context.Context, cb *CallbackQuery, target replyTarget, user common.UserID, locale common.LocaleCode, data string) (bool, error) {
+	if !h.isTeamMatchOperator(ctx, user) {
+		return false, h.refuse(ctx, target, locale, "ops:home")
 	}
-	req, candidates, err := h.TeamMatches.FindRequest(ctx, reqID)
+	parts := strings.Split(data, ":")
+	if len(parts) != 4 || h.TeamMatches == nil {
+		return true, h.expiredButton(ctx, cb.ID, locale)
+	}
+	page, err := strconv.Atoi(parts[2])
+	raw, decodeErr := base64.RawURLEncoding.Strict().DecodeString(parts[3])
+	if err != nil || page < 0 || page > 999 || decodeErr != nil || len(raw) != 32 {
+		return true, h.expiredButton(ctx, cb.ID, locale)
+	}
+	var id common.RequestID
+	var team common.TeamID
+	copy(id.Value[:], raw[:16])
+	copy(team.Value[:], raw[16:])
+	err = h.teamReviewScreen(ctx, target, user, locale, parts[1], id, team, page)
+	if errors.Is(err, enrichment.ErrTeamMatchClosed) {
+		common.InvalidateNavigation(ctx)
+		return true, h.alert(ctx, cb.ID, h.Texts.Get("teammatch.ask_expired", locale))
+	}
+	return false, err
+}
+
+func (h *UpdateHandler) teamReviewScreen(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode, action string, id common.RequestID, team common.TeamID, page int) error {
+	req, candidates, err := h.TeamMatches.FindRequest(ctx, id)
 	if err != nil {
 		return err
 	}
-	if req == nil || index < 0 || index >= len(candidates) {
-		return newValidationError("invalid team match candidate")
+	if req == nil || req.Status != enrichment.TeamMatchPending {
+		return enrichment.ErrTeamMatchClosed
 	}
-	if req.Status != enrichment.TeamMatchPending {
-		return errTeamMatchAlreadyResolved
+	text := bold(h.Texts.Get("teammatch.title", locale)) + "\n\n" + h.Texts.Get("teammatch.card_external", locale, escapeHTML(req.ExternalName))
+	candidates = candidates[:min(len(candidates), enrichment.MaxCandidatesPerRequest)]
+	if action == "open" {
+		var rows [][]InlineButton
+		for _, c := range candidates {
+			label := fmt.Sprintf("%s · %d%% (%d👍/%d👎)", truncate(c.TeamName, 22), c.Score, c.Yes, c.No)
+			rows = append(rows, []InlineButton{button(label, reviewData("show", id, c.TeamID, page))})
+		}
+		rows = append(rows, []InlineButton{button(h.Texts.Get("teammatch.reject", locale), reviewData("show", id, common.TeamID{}, page))}, []InlineButton{h.backButton(locale, fmt.Sprintf("review:list:%d", page))})
+		return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
 	}
-	chosen := candidates[index]
-	externalID := enrichment.NormalizeTeamName(req.ExternalName)
-	if err := h.TeamIdentity.SaveIdentity(ctx, chosen.TeamID, req.Source, externalID, req.ExternalName, enrichment.ConfidenceManual); err != nil {
-		return err
+	status := enrichment.TeamMatchRejected
+	var chosen *common.TeamID
+	warning := h.Texts.Get("teammatch.review_reject", locale)
+	if team != (common.TeamID{}) {
+		i := slices.IndexFunc(candidates, func(c enrichment.TeamMatchCandidate) bool { return c.TeamID == team })
+		if i < 0 {
+			return enrichment.ErrTeamMatchClosed
+		}
+		status, chosen = enrichment.TeamMatchConfirmed, &team
+		warning = h.Texts.Get("teammatch.review_pick", locale, escapeHTML(candidates[i].TeamName))
 	}
-	h.applyCachedRanking(ctx, chosen.TeamID, req.Source, externalID)
-	return h.TeamMatches.Resolve(ctx, reqID, enrichment.TeamMatchConfirmed, &chosen.TeamID, h.Clock.Now())
+	switch action {
+	case "show":
+		rows := [][]InlineButton{{button(h.Texts.Get("teammatch.apply", locale), reviewData("apply", id, team, page))}, {h.backButton(locale, reviewData("open", id, common.TeamID{}, page))}}
+		return h.respond(ctx, target, text+"\n\n"+warning, &InlineKeyboard{InlineKeyboard: rows})
+	case "apply":
+		if err := h.TeamMatches.Resolve(ctx, id, status, chosen, h.Clock.Now()); err != nil {
+			return err
+		}
+		if chosen != nil {
+			h.applyCachedRanking(ctx, team, req.Source, enrichment.NormalizeTeamName(req.ExternalName))
+		}
+		return h.teamMatchQueueMenu(ctx, target, user, locale, page)
+	default:
+		return enrichment.ErrTeamMatchClosed
+	}
 }
 
 // applyCachedRanking looks the just-confirmed team up in the cached
@@ -377,28 +438,6 @@ func (h *UpdateHandler) applyCachedRanking(ctx context.Context, teamID common.Te
 		}
 		return
 	}
-}
-
-// rejectTeamMatch is an operator's "none of these candidates are right"
-// decision — the request is marked rejected and Valve keeps reporting this
-// external name unmatched (it won't be re-opened automatically; a
-// genuinely new local team for it would need a fresh /team_match_admin-
-// independent path, out of scope here).
-func (h *UpdateHandler) rejectTeamMatch(ctx context.Context, userID common.UserID, reqID common.RequestID) error {
-	if !h.isTeamMatchOperator(ctx, userID) {
-		return chat.ErrAccessDenied
-	}
-	req, _, err := h.TeamMatches.FindRequest(ctx, reqID)
-	if err != nil {
-		return err
-	}
-	if req == nil {
-		return newValidationError("team match request not found")
-	}
-	if req.Status != enrichment.TeamMatchPending {
-		return errTeamMatchAlreadyResolved
-	}
-	return h.TeamMatches.Resolve(ctx, reqID, enrichment.TeamMatchRejected, nil, h.Clock.Now())
 }
 
 // answerTeamMatchAsk handles a crowd helper's yes/no tap (tmatch:ans:...).

@@ -196,7 +196,7 @@ func TestManagerPickersHideFormerGroupsAndVoters(t *testing.T) {
 		roles[g.ChatID] = chat.RoleAdministrator
 	}
 	roles[common.ChatID{Value: -2}] = chat.RoleMember
-	for _, data := range []string{"admin:open:groups", "tmatch_admin:add"} {
+	for _, data := range []string{"admin:open:groups", "ops:reviewers:add"} {
 		*calls = nil
 		if err := h.handleCallback(t.Context(), teamMatchPrivateCB(1, data)); err != nil {
 			t.Fatal(err)

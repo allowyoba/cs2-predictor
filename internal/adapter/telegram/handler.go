@@ -162,7 +162,6 @@ type UpdateHandler struct {
 	TeamMatchHelpers   enrichment.TeamMatchHelperRepository
 	TeamMatchOperators enrichment.TeamMatchOperatorRepository
 	TeamRankings       enrichment.RankingRepository
-	TeamIdentity       enrichment.IdentityRepository
 	TeamSnapshots      enrichment.SnapshotRepository
 	TournamentMetadata enrichment.TournamentMetadataRepository
 	// TeamMatchOperatorChatIDs are the root /team_matches operators

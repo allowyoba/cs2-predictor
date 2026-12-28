@@ -9,6 +9,8 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+var ErrTeamMatchClosed = errors.New("team match decision no longer available")
+
 var ErrTeamMatchRequestExists = errors.New("team match request already exists")
 
 // Fuzzy matching is the last step after exact names, aliases and rosters. Scores above
@@ -267,9 +269,7 @@ type TeamMatchRepository interface {
 	// IncrementCrowdAsksSent records that n more people were just asked
 	// about this request, for the MaxCrowdAsksPerRequest cap.
 	IncrementCrowdAsksSent(ctx context.Context, requestID common.RequestID, n int) error
-	// Resolve marks a request confirmed (teamID non-nil, saving the
-	// identity mapping is the caller's job — see IdentityRepository) or
-	// rejected (teamID nil, "no local team matches this").
+	// Resolve closes a pending review and saves a confirmed manual identity atomically.
 	Resolve(ctx context.Context, requestID common.RequestID, status TeamMatchStatus, teamID *common.TeamID, at time.Time) error
 }
 

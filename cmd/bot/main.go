@@ -312,7 +312,6 @@ func run() error {
 		TeamMatchHelpers:   enrichmentRepo,
 		TeamMatchOperators: enrichmentRepo,
 		TeamRankings:       enrichmentRepo,
-		TeamIdentity:       enrichmentRepo,
 		TeamSnapshots:      enrichmentRepo,
 
 		TeamMatchOperatorChatIDs: cfg.TeamMatchOperatorChatIDs,
