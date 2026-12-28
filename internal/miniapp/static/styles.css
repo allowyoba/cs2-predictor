@@ -1147,3 +1147,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .chat-editor-title { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+
+@container match (max-width: 13rem) {
+  .odds-preview .odds-table { font-size: clamp(.72rem, 8.8cqi, .82rem); }
+  .odds-preview .odds-table :is(th,td) { padding-inline: 2px; }
+}
