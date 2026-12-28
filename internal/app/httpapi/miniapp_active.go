@@ -147,13 +147,11 @@ func activeEntry(row scoring.ActivePrediction, now time.Time, state *common.AISt
 	if !closed {
 		row.Consensus, forecast = nil, nil
 	}
-	var deadline time.Time
-	if row.ScheduledAt != nil && row.ScheduledAt.Equal(row.ClosesAt) {
-		deadline = row.ClosesAt
-	} else {
+	deadline := row.VotingDeadline()
+	if deadline.IsZero() {
 		row.PollPrices = scoring.PollPrices{}
 	}
-	open := row.VotingOpen && !row.PollClosed && !row.Live && now.Before(deadline)
+	open := row.CanChangeVote(now)
 	if !open && !closed {
 		row.PollMessageID = nil
 	}
@@ -164,7 +162,7 @@ func activeEntry(row scoring.ActivePrediction, now time.Time, state *common.AISt
 		First: row.FirstTeamName, Second: row.SecondTeamName,
 		Predicted: row.PredictedScore.String(), StartsAt: row.ScheduledAt,
 		ClosesAt: deadline, Stream: row.StreamURL, Status: string(row.Status),
-		VotingOpen: open, PollClosed: closed, Live: row.Live,
+		VotingOpen: open, PollClosed: closed, Live: row.IsLive(),
 		PollURL: common.TelegramMessageURL(row.ChatID.Value, row.PollMessageID, row.PollTopicID),
 	}
 }

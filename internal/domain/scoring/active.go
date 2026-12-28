@@ -112,3 +112,17 @@ type OpenPrediction struct {
 	Game   competition.GameCode
 	Format competition.SeriesFormat
 }
+
+// VotingDeadline excludes stale poll times while a schedule change is being applied.
+func (a ActivePrediction) VotingDeadline() time.Time {
+	if a.ScheduledAt == nil || !a.ScheduledAt.Equal(a.ClosesAt) {
+		return time.Time{}
+	}
+	return a.ClosesAt
+}
+
+func (a ActivePrediction) IsLive() bool { return a.Live || a.Status == competition.MatchRunning }
+
+func (a ActivePrediction) CanChangeVote(now time.Time) bool {
+	return a.VotingOpen && !a.PollClosed && !a.IsLive() && now.Before(a.VotingDeadline())
+}

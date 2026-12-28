@@ -230,24 +230,51 @@ func (h *UpdateHandler) playerSummary(view *playerView, locale common.LocaleCode
 }
 
 func predictionEditLink(item scoring.ActivePrediction, now time.Time) string {
-	if item.Live || item.PollClosed || !item.VotingOpen || !now.Before(item.ClosesAt) {
+	if !item.CanChangeVote(now) {
 		return ""
 	}
 	return common.TelegramMessageURL(item.ChatID.Value, item.PollMessageID, item.PollTopicID)
 }
 
+func (h *UpdateHandler) predictionTime(item scoring.ActivePrediction, locale common.LocaleCode, zone *time.Location, now time.Time) string {
+	if item.IsLive() {
+		return h.Texts.Get("upcoming.live", locale)
+	}
+	if item.ScheduledAt == nil {
+		return h.Texts.Get("day.time_unknown", locale)
+	}
+	if !item.ScheduledAt.After(now) {
+		return h.Texts.Get("day.awaiting_start", locale)
+	}
+	when := nativeTime(*item.ScheduledAt, item.ScheduledAt.In(zone).Format("02.01 15:04 MST"))
+	if item.Status == competition.MatchPostponed {
+		return h.Texts.Get("dashboard.postponed", locale) + " · " + h.Texts.Get("day.tentative", locale, when)
+	}
+	return when
+}
+
 func (h *UpdateHandler) dayWaiting(view *playerView, locale common.LocaleCode, full bool) []string {
 	var lines []string
+	now := h.Clock.Now()
+	heading := "day.waiting"
+	if view.page == 0 && len(view.Open) == 0 {
+		for _, item := range view.Waiting {
+			if item.ChatID == view.group.ChatID && item.CanChangeVote(now) {
+				heading = "day.answered"
+				break
+			}
+		}
+	}
 	for _, item := range view.Waiting {
 		if item.ChatID != view.group.ChatID {
 			continue
 		}
 		if len(lines) == 0 {
-			lines = append(lines, h.Texts.Get("day.waiting", locale))
+			lines = append(lines, h.Texts.Get(heading, locale))
 		}
 		name := escapeHTML(truncate(item.FirstTeamName, 21) + " — " + truncate(item.SecondTeamName, 21))
-		line := name + " · " + code(item.PredictedScore.String())
-		if url := predictionEditLink(item, h.Clock.Now()); url != "" {
+		line := name + " · " + code(item.PredictedScore.String()) + " · " + h.predictionTime(item, locale, view.zone, now)
+		if url := predictionEditLink(item, now); url != "" {
 			line += " · " + link(url, h.Texts.Get("day.change", locale))
 		}
 		lines = append(lines, line)
