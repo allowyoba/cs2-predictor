@@ -148,7 +148,7 @@ func (h *UpdateHandler) teamMatchAdminAddMenu(ctx context.Context, target replyT
 	if err != nil {
 		return err
 	}
-	back := []InlineButton{h.backButton(locale, "hub:team_match_operators")}
+	back := []InlineButton{h.backButton(locale, "ops:team_match_operators")}
 	if len(chats) == 0 {
 		return h.respond(ctx, target, h.Texts.Get("teammatch.admin_pick_chat_empty", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{back}})
 	}

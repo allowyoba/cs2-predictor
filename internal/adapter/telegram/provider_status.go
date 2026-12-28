@@ -21,7 +21,7 @@ import (
 // bot-operations concern, not something any group admin needs.
 func (h *UpdateHandler) providerStatusView(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
 	back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("providers.refresh", locale), "hub:provider_status")},
+		{button(h.Texts.Get("providers.refresh", locale), "ops:provider_status")},
 		{h.backButton(locale, "ops:home")},
 	}}
 	if !h.isRootTeamMatchOperator(userID) {

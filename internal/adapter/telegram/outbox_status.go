@@ -57,7 +57,7 @@ func (h *UpdateHandler) outboxStatusView(ctx context.Context, target replyTarget
 		return h.respond(ctx, target, text, back)
 	}
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("outbox.replay", locale), "hub:outbox:confirm")},
+		{button(h.Texts.Get("outbox.replay", locale), "ops:outbox:confirm")},
 		{h.backButton(locale, "ops:home")},
 	}}
 	return h.respond(ctx, target, text, kb)
@@ -67,16 +67,26 @@ func (h *UpdateHandler) confirmOutboxReplay(ctx context.Context, target replyTar
 	if !h.isRootTeamMatchOperator(userID) {
 		return h.refuse(ctx, target, locale, "ops:home")
 	}
-	replay := button(h.Texts.Get("outbox.replay", locale), "hub:outbox:replay")
+	if h.DeadLetters == nil {
+		return h.outboxStatusView(ctx, target, userID, locale)
+	}
+	count, revision, err := h.DeadLetters.ReplayPreview(ctx)
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return h.outboxStatusView(ctx, target, userID, locale)
+	}
+	replay := button(h.Texts.Get("outbox.replay", locale), "ops:retry:"+revision)
 	replay.Style = "danger"
 	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
 		{replay},
-		{h.backButton(locale, "hub:outbox")},
+		{h.backButton(locale, "ops:outbox")},
 	}}
-	return h.respond(ctx, target, h.Texts.Get("outbox.confirm", locale), kb)
+	return h.respond(ctx, target, h.Texts.Get("outbox.confirm", locale, count), kb)
 }
 
-func (h *UpdateHandler) replayDeadLetters(ctx context.Context, cb *CallbackQuery, target replyTarget, userID common.UserID, locale common.LocaleCode) error {
+func (h *UpdateHandler) replayDeadLetters(ctx context.Context, cb *CallbackQuery, target replyTarget, userID common.UserID, locale common.LocaleCode, revision string) error {
 	if !h.isRootTeamMatchOperator(userID) {
 		return h.refuse(ctx, target, locale, "ops:home")
 	}
@@ -84,11 +94,15 @@ func (h *UpdateHandler) replayDeadLetters(ctx context.Context, cb *CallbackQuery
 		back := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "ops:home")}}}
 		return h.respond(ctx, target, h.Texts.Get("outbox.unavailable", locale), back)
 	}
-	released, err := h.DeadLetters.ReplayDeadLetters(ctx)
+	released, err := h.DeadLetters.ReplayReviewed(ctx, revision)
 	if err != nil {
 		return err
 	}
-	if err := h.toast(ctx, cb.ID, "✅ "+h.Texts.Get("outbox.replayed", locale, released)); err != nil {
+	notice := h.Texts.Get("outbox.changed", locale)
+	if released > 0 {
+		notice = "✅ " + h.Texts.Get("outbox.replayed", locale, released)
+	}
+	if err := h.toast(ctx, cb.ID, notice); err != nil {
 		return err
 	}
 	return h.outboxStatusView(ctx, target, userID, locale)

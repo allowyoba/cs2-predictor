@@ -10,22 +10,15 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-// fakeDeadLetters is a DeadLetterStore whose contents a test can change
+// fakeDeadLetters is a queue reader whose contents a test can change
 // between checks.
 type fakeDeadLetters struct {
-	groups   []common.DeadLetterGroup
-	replayed int
+	groups []common.DeadLetterGroup
 }
 
 func (f *fakeDeadLetters) DeadLetters(context.Context) ([]common.DeadLetterGroup, error) {
 	return f.groups, nil
 }
-func (f *fakeDeadLetters) ReplayDeadLetters(context.Context) (int, error) {
-	f.replayed++
-	f.groups = nil
-	return 1, nil
-}
-
 func newDeadLetterWatch(store *fakeDeadLetters) (*DeadLetterWatch, *fakeSyncOutbox) {
 	outbox := &fakeSyncOutbox{}
 	return &DeadLetterWatch{

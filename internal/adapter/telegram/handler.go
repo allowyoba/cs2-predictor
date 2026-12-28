@@ -190,7 +190,7 @@ type UpdateHandler struct {
 	DeadLetters  common.DeadLetterStore
 	MenuMessages chat.MenuMessageStore
 
-	// --- host metrics (see /hub:host_status, host_status.go) ---
+	// --- host metrics (see /ops:host_status, host_status.go) ---
 
 	// HostRoot is the filesystem whose free space hostStatusView reports —
 	// the same value HostMonitor.Root is set to. Empty defaults to "/",

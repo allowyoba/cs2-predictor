@@ -72,16 +72,16 @@ func (h *UpdateHandler) systemToolsMenu(ctx context.Context, target replyTarget,
 	}
 	if h.isRootTeamMatchOperator(userID) {
 		rows = append(rows,
-			[]InlineButton{button(h.Texts.Get("hub.provider_status", locale), "hub:provider_status")},
-			[]InlineButton{button(h.Texts.Get("hub.host_status", locale), "hub:host_status")},
-			[]InlineButton{button(h.Texts.Get("activity.title", locale), "hub:activity")},
-			[]InlineButton{button(h.Texts.Get("delivery.title", locale), "hub:delivery")},
-			[]InlineButton{button(h.Texts.Get("hub.outbox", locale), "hub:outbox")},
+			[]InlineButton{button(h.Texts.Get("hub.provider_status", locale), "ops:provider_status")},
+			[]InlineButton{button(h.Texts.Get("hub.host_status", locale), "ops:host_status")},
+			[]InlineButton{button(h.Texts.Get("activity.title", locale), "ops:activity")},
+			[]InlineButton{button(h.Texts.Get("delivery.title", locale), "ops:delivery")},
+			[]InlineButton{button(h.Texts.Get("hub.outbox", locale), "ops:outbox")},
 			[]InlineButton{button(h.Texts.Get("notify.alert.title", locale), "ops:alerts")},
 			[]InlineButton{h.systemSettingButton(ctx, locale, "logos")},
-			[]InlineButton{button(h.Texts.Get("admin.access_queue", locale), "hub:access")},
+			[]InlineButton{button(h.Texts.Get("admin.access_queue", locale), "ops:access")},
 			[]InlineButton{h.systemSettingButton(ctx, locale, "approval")},
-			[]InlineButton{button(h.Texts.Get("hub.team_match_operators", locale), "hub:team_match_operators")},
+			[]InlineButton{button(h.Texts.Get("hub.team_match_operators", locale), "ops:team_match_operators")},
 		)
 	}
 	rows = append(rows, []InlineButton{h.backButton(locale, "admin:open")})

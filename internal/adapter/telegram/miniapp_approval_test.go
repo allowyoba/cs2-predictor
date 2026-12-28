@@ -148,8 +148,8 @@ func TestMiniAppAccessQueueReturnsToOriginalPageAfterReview(t *testing.T) {
 	}
 	const cursor = "g8:9"
 	page := adminAccessPagePrefix + cursor
-	review := "hub:access:view:42:" + cursor
-	grant := "hub:access:grant:42:" + cursor
+	review := "ops:access:view:42:" + cursor
+	grant := "ops:access:grant:42:" + cursor
 	if got := open(page); !slices.Contains(got, review) {
 		t.Fatalf("page actions = %v, missing %s", got, review)
 	}

@@ -168,7 +168,7 @@ func TestDashboardHasFixedRowsAndRejectsRetiredButtons(t *testing.T) {
 	if !slices.Equal(keys, []string{"d:matches", "d:predictions", "d:rank", "d:events", "d:profile", "d:settings"}) {
 		t.Fatalf("dashboard: %v", keys)
 	}
-	for _, old := range []string{"hub:personal", "hub:manage", "pstats:menu", "hub:root"} {
+	for _, old := range []string{"hub:outbox:replay", "hub:provider_status", "duel:home", "season:month", "hub:personal", "hub:manage", "pstats:menu", "hub:root"} {
 		*calls = nil
 		if err := handler.handleCallback(t.Context(), teamMatchPrivateCB(1, old)); err != nil {
 			t.Fatal(err)
@@ -189,7 +189,7 @@ func TestProviderStatusView_OffersBackToSystemTools(t *testing.T) {
 	handler, _ := newTestHandler(t, server)
 	handler.TeamMatchOperatorChatIDs = []int64{1}
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "hub:provider_status")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "ops:provider_status")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons([]map[string]any{lastKeyboardCall(t, *calls)})
@@ -207,7 +207,7 @@ func TestListTeamMatchOperators_OffersBackToSystemTools(t *testing.T) {
 	handler.TeamMatchOperatorChatIDs = []int64{1}
 	handler.TeamMatchOperators = newFakeTeamMatchOperatorRepo()
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "hub:team_match_operators")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "ops:team_match_operators")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons([]map[string]any{lastKeyboardCall(t, *calls)})

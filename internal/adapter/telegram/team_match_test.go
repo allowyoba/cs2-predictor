@@ -278,12 +278,12 @@ func TestTeamMatchAdmin_OnlyRootMayAppoint(t *testing.T) {
 
 // TestTeamMatchAdmin_ListDeniedForNonRoot covers the roster screen itself,
 // not just the menu button that links to it: callback data isn't otherwise
-// authenticated, so a non-root user constructing "hub:team_match_operators"
+// authenticated, so a non-root user constructing "ops:team_match_operators"
 // directly must still be denied.
 func TestTeamMatchAdmin_ListDeniedForNonRoot(t *testing.T) {
 	handler, calls, _, _ := teamMatchTestHandler(t)
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "hub:team_match_operators")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(2, "ops:team_match_operators")); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(lastText(*calls), ru(t, "error.forbidden")) {
@@ -295,7 +295,7 @@ func TestTeamMatchAdmin_ListOffersAddAndRemoveButtons(t *testing.T) {
 	handler, calls, _, operators := teamMatchTestHandler(t)
 	operators.appointed[2] = true
 
-	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "hub:team_match_operators")); err != nil {
+	if err := handler.handleCallback(context.Background(), teamMatchPrivateCB(1, "ops:team_match_operators")); err != nil {
 		t.Fatal(err)
 	}
 	cds, _ := findKeyboardButtons(*calls)

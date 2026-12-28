@@ -17,7 +17,7 @@ func (h *UpdateHandler) activityView(ctx context.Context, target replyTarget, us
 		return chat.ErrAccessDenied
 	}
 	keys := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("host.refresh", locale), "hub:activity")},
+		{button(h.Texts.Get("host.refresh", locale), "ops:activity")},
 		{h.backButton(locale, "ops:home")},
 	}}
 	if h.Activity != nil {

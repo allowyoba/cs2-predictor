@@ -16,8 +16,8 @@ func (h *UpdateHandler) deliveryView(ctx context.Context, target replyTarget, us
 		return chat.ErrAccessDenied
 	}
 	keys := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{button(h.Texts.Get("delivery.issues", locale), "hub:delivery:list")},
-		{button(h.Texts.Get("host.refresh", locale), "hub:delivery")},
+		{button(h.Texts.Get("delivery.issues", locale), "ops:delivery:list")},
+		{button(h.Texts.Get("host.refresh", locale), "ops:delivery")},
 		{h.backButton(locale, "ops:home")},
 	}}
 	if h.DeliveryHealth != nil {
@@ -84,7 +84,7 @@ func (h *UpdateHandler) deliveryIssues(ctx context.Context, target replyTarget, 
 	}
 	reader, ok := h.DeadLetters.(deliveryIssueReader)
 	if !managed || !ok {
-		return h.respond(ctx, target, h.Texts.Get("delivery.choose", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "hub:delivery")}}})
+		return h.respond(ctx, target, h.Texts.Get("delivery.choose", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "ops:delivery")}}})
 	}
 	if scoped := callbackScopeFrom(ctx).chatID; scoped != nil && *scoped != settings.ChatID {
 		return chat.ErrAccessDenied
@@ -116,7 +116,7 @@ func (h *UpdateHandler) showDeliveryIssues(ctx context.Context, target replyTarg
 		}
 	}
 	var nav []InlineButton
-	route := "hub:delivery:" + stamp + ":"
+	route := "ops:delivery:" + stamp + ":"
 	if page > 0 {
 		nav = append(nav, button("‹ "+strconv.Itoa(page), route+strconv.Itoa(page-1)))
 	}
@@ -126,7 +126,7 @@ func (h *UpdateHandler) showDeliveryIssues(ctx context.Context, target replyTarg
 	if len(nav) > 0 {
 		rows = append(rows, nav)
 	}
-	rows = append(rows, []InlineButton{h.backButton(locale, "hub:delivery")})
+	rows = append(rows, []InlineButton{h.backButton(locale, "ops:delivery")})
 	return h.respond(ctx, target, strings.Join(lines, "\n"), &InlineKeyboard{InlineKeyboard: rows})
 }
 

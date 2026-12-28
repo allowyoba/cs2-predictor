@@ -98,7 +98,7 @@ func TestDeliveryIssuePagesFollowManagedScope(t *testing.T) {
 	}
 	page := strconv.FormatInt(group.Value, 36) + ":1"
 	keys, _ := json.Marshal(call["reply_markup"])
-	if !strings.Contains(string(keys), "hub:delivery:"+page) || !strings.Contains(string(keys), "/883/7/44") {
+	if !strings.Contains(string(keys), "ops:delivery:"+page) || !strings.Contains(string(keys), "/883/7/44") {
 		t.Fatal("incorrect topic or page")
 	}
 	if err := read(page); err != nil {

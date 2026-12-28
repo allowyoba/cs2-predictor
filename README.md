@@ -379,6 +379,8 @@ invisible to the bot. See [metric definitions](docs/OBSERVABILITY.md#player-acti
 
 ## System settings
 
+In the operator panel, review the number of messages eligible for retry before confirming. The confirmation only applies to that batch. If its contents change, reopen the queue. Unconfirmed surveys and summaries stay on hold for manual review.
+
 Under **Administration → System tools**, root operators can review and confirm changes to Mini App
 approval and the team logo source. These settings affect everyone. Disabling approval preserves
 previous decisions but stops enforcing denials at the next access check.

@@ -289,14 +289,30 @@ func (o *Outbox) DeadLetters(ctx context.Context) ([]common.DeadLetterGroup, err
 	return out, rows.Err()
 }
 
-// Unconfirmed survey sends require an explicit check in their original group.
-func (o *Outbox) ReplayDeadLetters(ctx context.Context) (int, error) {
+// Row versions distinguish a second exhaustion of the same messages.
+const replayCandidates = `SELECT id,occurred_at,xmin AS version FROM outbox_event
+ WHERE published_at IS NULL AND discarded_at IS NULL AND attempts >= $1 AND NOT ` + surveyInFlight + `
+ ORDER BY id,occurred_at`
+const replayRevision = `left(encode(sha256(convert_to(string_agg(id::text || '/' || occurred_at::text || '/' || version::text, ',' ORDER BY id,occurred_at),'UTF8')),'hex'),32)`
+
+func (o *Outbox) ReplayPreview(ctx context.Context) (int, string, error) {
+	if err := o.discardUnavailableDestinations(ctx); err != nil {
+		return 0, "", err
+	}
+	var count int
+	var revision string
+	err := executor(ctx, o.pool).QueryRow(ctx, `SELECT count(*),coalesce(`+replayRevision+`, '') FROM (`+replayCandidates+`) reviewed`, common.OutboxMaxAttempts).Scan(&count, &revision)
+	return count, revision, err
+}
+
+func (o *Outbox) ReplayReviewed(ctx context.Context, revision string) (int, error) {
 	if err := o.discardUnavailableDestinations(ctx); err != nil {
 		return 0, err
 	}
-	tag, err := executor(ctx, o.pool).Exec(ctx,
-		`UPDATE outbox_event SET attempts = 0, next_attempt_at = now()
-		  WHERE published_at IS NULL AND discarded_at IS NULL AND attempts >= $1 AND NOT `+surveyInFlight, common.OutboxMaxAttempts)
+	tag, err := executor(ctx, o.pool).Exec(ctx, `WITH reviewed AS MATERIALIZED (`+replayCandidates+` FOR UPDATE)
+ UPDATE outbox_event o SET attempts=0,next_attempt_at=now()
+ FROM reviewed r WHERE o.id=r.id AND o.occurred_at=r.occurred_at
+ AND (SELECT `+replayRevision+` FROM reviewed)=$2`, common.OutboxMaxAttempts, revision)
 	if err != nil {
 		return 0, err
 	}

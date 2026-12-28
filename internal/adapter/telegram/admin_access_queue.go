@@ -11,7 +11,7 @@ import (
 )
 
 const adminAccessQueueSize = 10
-const adminAccessPagePrefix = "hub:access:next:"
+const adminAccessPagePrefix = "ops:access:next:"
 
 func (h *UpdateHandler) miniAppAccessQueue(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode, cursor string) error {
 	if !h.isRootTeamMatchOperator(userID) {
@@ -54,11 +54,11 @@ func (h *UpdateHandler) miniAppAccessQueue(ctx context.Context, target replyTarg
 	for _, request := range requests {
 		id := request.UserID.String()
 		name := accessRequestLabel(profiles[request.UserID].DisplayName, id)
-		rows = append(rows, []InlineButton{button(name, "hub:access:view:"+id+actionSuffix)})
+		rows = append(rows, []InlineButton{button(name, "ops:access:view:"+id+actionSuffix)})
 	}
 	var pages []InlineButton
 	if after != nil {
-		pages = append(pages, button(h.Texts.Get("admin.access_first", locale), "hub:access"))
+		pages = append(pages, button(h.Texts.Get("admin.access_first", locale), "ops:access"))
 	}
 	if more {
 		last := requests[len(requests)-1]
@@ -113,7 +113,7 @@ func (h *UpdateHandler) miniAppAccessRequest(ctx context.Context, target replyTa
 	if err != nil {
 		return err
 	}
-	backData := "hub:access"
+	backData := "ops:access"
 	if cursor != "" {
 		backData = adminAccessPagePrefix + cursor
 	}
@@ -130,9 +130,9 @@ func (h *UpdateHandler) miniAppAccessRequest(ctx context.Context, target replyTa
 		name = accessRequestLabel(profile.DisplayName, subjectID)
 	}
 	text := h.Texts.Get("admin.access_review", locale, escapeHTML(name), request.RequestedAt.UTC().Format("2006-01-02 15:04"))
-	grant := button(h.Texts.Get("admin.miniapp_grant", locale), "hub:access:grant:"+raw)
+	grant := button(h.Texts.Get("admin.miniapp_grant", locale), "ops:access:grant:"+raw)
 	grant.Style = "success"
-	deny := button(h.Texts.Get("admin.miniapp_deny", locale), "hub:access:deny:"+raw)
+	deny := button(h.Texts.Get("admin.miniapp_deny", locale), "ops:access:deny:"+raw)
 	deny.Style = "danger"
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: [][]InlineButton{{grant, deny}, back}})
 }

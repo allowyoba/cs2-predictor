@@ -48,10 +48,14 @@ func (h *UpdateHandler) handleCallback(ctx context.Context, cb *CallbackQuery) e
 		h.recordNavigation(nil, "group", data, chat.ErrAccessDenied)
 		return h.alert(ctx, cb.ID, h.Texts.Get("menu.not_yours", settings.Locale))
 	}
-	if strings.HasPrefix(data, "cfg:") || strings.HasPrefix(data, "ask:") || strings.HasPrefix(data, "admin:") || strings.HasPrefix(data, "access:") {
+	if privateAdminRoute(data) {
 		return h.alert(ctx, cb.ID, h.Texts.Get("dashboard.private_admin", settings.Locale))
 	}
 	return h.groupCallback(withCallbackScope(ctx, scope), cb, *settings, data)
+}
+
+func privateAdminRoute(data string) bool {
+	return strings.HasPrefix(data, "ops:") || strings.HasPrefix(data, "cfg:") || strings.HasPrefix(data, "ask:") || strings.HasPrefix(data, "admin:") || strings.HasPrefix(data, "access:")
 }
 
 func (h *UpdateHandler) groupCallback(ctx context.Context, cb *CallbackQuery, settings chat.Settings, data string) error {
@@ -179,22 +183,22 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		err = h.managedChatsMenu(ctx, target, userID, locale, "admin:open")
 	case data == "ops:home":
 		err = h.systemToolsMenu(ctx, target, userID, locale)
-	case data == "hub:provider_status":
+	case data == "ops:provider_status":
 		err = h.providerStatusView(ctx, target, userID, locale)
-	case data == "hub:delivery":
+	case data == "ops:delivery":
 		err = h.deliveryView(ctx, target, userID, locale)
-	case strings.HasPrefix(data, "hub:delivery:"):
-		err = h.deliveryIssues(ctx, target, userID, locale, strings.TrimPrefix(data, "hub:delivery:"))
-	case data == "hub:activity":
+	case strings.HasPrefix(data, "ops:delivery:"):
+		err = h.deliveryIssues(ctx, target, userID, locale, strings.TrimPrefix(data, "ops:delivery:"))
+	case data == "ops:activity":
 		err = h.activityView(ctx, target, userID, locale)
-	case data == "hub:host_status":
+	case data == "ops:host_status":
 		err = h.hostStatusView(ctx, target, userID, locale)
-	case data == "hub:outbox":
+	case data == "ops:outbox" || data == "hub:outbox":
 		err = h.outboxStatusView(ctx, target, userID, locale)
-	case data == "hub:outbox:confirm":
+	case data == "ops:outbox:confirm":
 		err = h.confirmOutboxReplay(ctx, target, userID, locale)
-	case data == "hub:outbox:replay":
-		err = h.replayDeadLetters(ctx, cb, target, userID, locale)
+	case strings.HasPrefix(data, "ops:retry:"):
+		err = h.replayDeadLetters(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "ops:retry:"))
 	// Alerts are configured for the chat they arrive in, which is the same
 	// chat id the deployment lists as an operator contact.
 	case data == "ops:alerts":
@@ -210,7 +214,7 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 		}
 		err = h.setAlert(ctx, target, common.ChatID{Value: cb.Message.Chat.ID}, locale,
 			strings.TrimPrefix(data, "ops:alert:"))
-	case data == "hub:team_match_operators":
+	case data == "ops:team_match_operators":
 		err = h.listTeamMatchOperators(ctx, target, userID, locale)
 	case data == "tmatch_admin:add":
 		err = h.teamMatchAdminAddMenu(ctx, target, userID, locale)
@@ -338,16 +342,16 @@ func (h *UpdateHandler) handlePrivateCallback(ctx context.Context, cb *CallbackQ
 			break
 		}
 		err = h.privateSettingsMenu(ctx, target, userID, next)
-	case data == "hub:access":
+	case data == "ops:access":
 		err = h.miniAppAccessQueue(ctx, target, userID, locale, "")
 	case strings.HasPrefix(data, adminAccessPagePrefix):
 		err = h.miniAppAccessQueue(ctx, target, userID, locale, strings.TrimPrefix(data, adminAccessPagePrefix))
-	case strings.HasPrefix(data, "hub:access:view:"):
-		err = h.miniAppAccessRequest(ctx, target, userID, locale, strings.TrimPrefix(data, "hub:access:view:"))
-	case strings.HasPrefix(data, "hub:access:grant:"):
-		err = h.decideMiniAppAccessFromQueue(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "hub:access:grant:"), chat.MiniAppGranted)
-	case strings.HasPrefix(data, "hub:access:deny:"):
-		err = h.decideMiniAppAccessFromQueue(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "hub:access:deny:"), chat.MiniAppDenied)
+	case strings.HasPrefix(data, "ops:access:view:"):
+		err = h.miniAppAccessRequest(ctx, target, userID, locale, strings.TrimPrefix(data, "ops:access:view:"))
+	case strings.HasPrefix(data, "ops:access:grant:"):
+		err = h.decideMiniAppAccessFromQueue(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "ops:access:grant:"), chat.MiniAppGranted)
+	case strings.HasPrefix(data, "ops:access:deny:"):
+		err = h.decideMiniAppAccessFromQueue(ctx, cb, target, userID, locale, strings.TrimPrefix(data, "ops:access:deny:"), chat.MiniAppDenied)
 	case strings.HasPrefix(data, "ops:review:") || strings.HasPrefix(data, "ops:apply:"):
 		err = h.systemSettingAction(ctx, target, userID, locale, data)
 	case data == "prefs:home":

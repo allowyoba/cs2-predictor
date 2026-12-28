@@ -148,7 +148,7 @@ func TestSurveyDeliveryAfterRestart(t *testing.T) {
 					if _, err = pool.Exec(ctx, "DELETE FROM outbox_recipient_hold"); err != nil {
 						t.Fatal(err)
 					}
-					if _, err = o.ReplayDeadLetters(ctx); err != nil {
+					if _, err = replayCurrent(ctx, o); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -294,7 +294,7 @@ func TestSurveyDeliveryClaimAndRecoveryByReply(t *testing.T) {
 		if err := o.Failed(ctx, event.ID, event.OccurredAt, "timeout"); err != nil {
 			t.Fatal(err)
 		}
-		if n, err := o.ReplayDeadLetters(ctx); err != nil || n != 0 {
+		if n, err := replayCurrent(ctx, o); err != nil || n != 0 {
 			t.Fatal("bulk replay released unresolved send")
 		}
 		if entries, err := o.SurveyDeliveries(ctx, id, "", 4, 0); err != nil || len(entries) != 1 {
