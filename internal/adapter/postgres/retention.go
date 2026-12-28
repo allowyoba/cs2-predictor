@@ -133,8 +133,9 @@ func (r *RetentionRepository) DeleteUnpaidInvoicesBefore(ctx context.Context, cu
 func (r *RetentionRepository) DeleteExpiredProviderState(ctx context.Context, now time.Time) (int64, error) {
 	var removed int64
 	err := executor(ctx, r.pool).QueryRow(ctx, `WITH expired AS(DELETE FROM provider_http_cache WHERE expires_at<=$1 RETURNING 1),
+ paused AS(DELETE FROM pandascore_cooldown WHERE until_at<=$1 RETURNING 1),
  old_budget AS(DELETE FROM provider_request_budget WHERE day<(date_trunc('month',$1::timestamptz AT TIME ZONE 'UTC')-interval '1 month')::date RETURNING 1)
- SELECT (SELECT count(*) FROM expired)+(SELECT count(*) FROM old_budget)`, now).Scan(&removed)
+ SELECT (SELECT count(*) FROM expired)+(SELECT count(*) FROM old_budget)+(SELECT count(*) FROM paused)`, now).Scan(&removed)
 	return removed, err
 }
 

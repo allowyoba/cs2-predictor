@@ -32,7 +32,7 @@ func (r *CompetitionRepository) LiveRefreshEvents(ctx context.Context, ids []com
  SELECT NOT EXISTS(SELECT 1 FROM pandascore_request
    WHERE requested_at>now()-interval '1 hour' AND NOT deadline_check
    GROUP BY token_hash HAVING count(*) >= $5)
-   AND NOT EXISTS(SELECT 1 FROM pandascore_cooldown WHERE until_at>now()) AS available
+   AND NOT EXISTS(SELECT 1 FROM pandascore_cooldown WHERE until_at>now() AND token_hash NOT LIKE 'resource:%') AS available
  )
  SELECT available, ARRAY(
    SELECT DISTINCT m.event_id FROM esport_match m

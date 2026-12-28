@@ -19,6 +19,10 @@ func NewPandaScoreBudget(pool *pgxpool.Pool) *PandaScoreBudget {
 }
 
 func (b *PandaScoreBudget) Reserve(ctx context.Context, tokenHash string, deadlineCheck bool) (bool, error) {
+	return b.ReserveResource(ctx, tokenHash, "", deadlineCheck)
+}
+
+func (b *PandaScoreBudget) ReserveResource(ctx context.Context, tokenHash, resourceKey string, deadlineCheck bool) (bool, error) {
 	// Commit separately from business work: a failed sync still spent its request.
 	tx, err := b.pool.Begin(ctx)
 	if err != nil {
@@ -40,8 +44,8 @@ func (b *PandaScoreBudget) Reserve(ctx context.Context, tokenHash string, deadli
 	var total, regular int
 	var blocked bool
 	if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE NOT deadline_check),
-		EXISTS(SELECT 1 FROM pandascore_cooldown WHERE token_hash=$1 AND until_at>$2)
-		FROM pandascore_request WHERE token_hash=$1`, tokenHash, now).Scan(&total, &regular, &blocked); err != nil {
+		EXISTS(SELECT 1 FROM pandascore_cooldown WHERE token_hash IN ($1,$3) AND until_at>$2)
+		FROM pandascore_request WHERE token_hash=$1`, tokenHash, now, resourceKey).Scan(&total, &regular, &blocked); err != nil {
 		return false, err
 	}
 	if blocked || total >= 900 || (!deadlineCheck && regular >= 800) || (deadlineCheck && total-regular >= 100) {

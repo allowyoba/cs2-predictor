@@ -526,3 +526,37 @@ func TestSubscriptionScheduleExportReadsBeyondPreviewWithinThirtyDays(t *testing
 		}
 	}
 }
+
+func TestPandaScoreResourceCooldownKeepsIndependentDeadlinesAvailable(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	a, b := pg.NewPandaScoreBudget(pool), pg.NewPandaScoreBudget(pool)
+	const key = "resource:one"
+	if err := a.Cooldown(ctx, key, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	check := func(k string, want bool) {
+		t.Helper()
+		if ok, err := b.ReserveResource(ctx, "account", k, true); err != nil || ok != want {
+			t.Fatalf("allowed=%v want=%v err=%v", ok, want, err)
+		}
+	}
+	check(key, false)
+	check("resource:two", true)
+	_, available, err := pg.NewCompetitionRepository(pool).LiveRefreshEvents(ctx, []common.EventID{common.NewEventID()}, time.Now())
+	if err != nil || !available {
+		t.Fatal("resource pause blocked live refresh", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE pandascore_cooldown SET until_at=now()-interval '1 second' WHERE token_hash=$1", key); err != nil {
+		t.Fatal(err)
+	}
+	check(key, true)
+	if err := a.Cooldown(ctx, "account", time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	check(key, false)
+	check("resource:two", false)
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM pandascore_request WHERE token_hash='account'").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("charged %d requests: %v", n, err)
+	}
+}

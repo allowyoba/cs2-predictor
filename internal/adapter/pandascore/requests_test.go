@@ -15,16 +15,18 @@ import (
 
 type testRequestBudget struct {
 	token         string
+	blocked       string
 	until         time.Time
 	deadlineCheck bool
 }
 
-func (b *testRequestBudget) Reserve(_ context.Context, token string, deadlineCheck bool) (bool, error) {
+func (b *testRequestBudget) ReserveResource(_ context.Context, token, resource string, deadlineCheck bool) (bool, error) {
 	b.token, b.deadlineCheck = token, deadlineCheck
-	return b.until.IsZero(), nil
+	return b.until.IsZero() || (b.blocked != token && b.blocked != resource), nil
 }
 
-func (b *testRequestBudget) Cooldown(_ context.Context, _ string, until time.Time) error {
+func (b *testRequestBudget) Cooldown(_ context.Context, key string, until time.Time) error {
+	b.blocked = key
 	b.until = until
 	return nil
 }
@@ -74,7 +76,7 @@ func TestObserveQuotaHonorsZeroAndExpiredRetryAfter(t *testing.T) {
 		budget := &testRequestBudget{}
 		provider := &Provider{Budget: budget, now: func() time.Time { return now }}
 		resp := &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {tc.header}}}
-		if err := provider.observeQuota(context.Background(), "test", resp); err != nil || !budget.until.Equal(tc.want) {
+		if err := provider.observeQuota(context.Background(), "test", "resource", resp); err != nil || !budget.until.Equal(tc.want) {
 			t.Fatalf("Retry-After %q: until=%v, want %v, error=%v", tc.header, budget.until, tc.want, err)
 		}
 	}
@@ -146,6 +148,16 @@ func TestProviderErrorPrivacyAndSharedRetry(t *testing.T) {
 			}
 			if !b.until.Equal(now.Add(tc.pause)) {
 				t.Fatalf("cooldown until %v", b.until)
+			}
+			if _, _, err = p.get(t.Context(), server.URL+"/private-path?filter=private-query", true); !errors.Is(err, ErrRequestBudget) || calls != 1 || strings.Contains(b.blocked, "private") {
+				t.Fatal("same resource not protected or private data in key")
+			}
+			if tc.status == 503 {
+				_, err = p.MatchForDeadline(t.Context(), competition.GameCS2, "42")
+				if errors.Is(err, ErrRequestBudget) || calls != 2 {
+					t.Fatal("independent deadline blocked")
+				}
+				return
 			}
 			if _, err = p.MatchForDeadline(t.Context(), competition.GameCS2, "42"); !errors.Is(err, ErrRequestBudget) || calls != 1 {
 				t.Fatal("deadline request bypassed provider cooldown")
