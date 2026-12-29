@@ -14,6 +14,9 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+// Keep slow responses within the job and the two-minute stale-attempt threshold.
+const AIForecastTimeout = 75 * time.Second
+
 type AIPredictor struct {
 	Store    aipredictor.Store
 	Catalog  competition.Catalog
@@ -30,15 +33,22 @@ func (s *AIPredictor) Dispatch(ctx context.Context) {
 	}
 }
 func (s *AIPredictor) dispatch(ctx context.Context) error {
+	prepare := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		// Defer queued work to the next tick instead of spending quota on a nearly expired job.
+		var cancel context.CancelFunc
+		prepare, cancel = context.WithDeadline(ctx, deadline.Add(-min(45*time.Second, time.Until(deadline)/2)))
+		defer cancel()
+	}
 	if err := s.Store.Enroll(ctx, s.Clock.Now()); err != nil {
 		return err
 	}
-	candidates, err := s.Store.Candidates(ctx, s.Clock.Now())
+	candidates, err := s.Store.Candidates(prepare, s.Clock.Now())
 	if err != nil {
 		return err
 	}
 	if provider, ok := s.Provider.(interface{ Prepare(context.Context) error }); ok && len(candidates) > 0 {
-		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		checkCtx, cancel := context.WithTimeout(prepare, 10*time.Second)
 		err := provider.Prepare(checkCtx)
 		cancel()
 		if err != nil {
@@ -48,7 +58,7 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	if quota, ok := s.Provider.(interface {
 		FreeRemaining(context.Context) (int, error)
 	}); ok && len(candidates) > 0 {
-		check, cancel := context.WithTimeout(ctx, 10*time.Second)
+		check, cancel := context.WithTimeout(prepare, 10*time.Second)
 		remaining, err := quota.FreeRemaining(check)
 		cancel()
 		if err != nil {
@@ -63,7 +73,7 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	tasks.SetLimit(3)
 	for _, candidate := range candidates {
 		tasks.Go(func() error {
-			if err := s.predict(ctx, candidate.MatchID, candidate.Modes...); err != nil {
+			if err := s.predict(ctx, prepare, candidate.MatchID, candidate.Modes...); err != nil {
 				s.Log.Warn("AI forecast unavailable", "error_type", fmt.Sprintf("%T", err))
 			}
 			return nil
@@ -72,8 +82,11 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	_ = tasks.Wait()
 	return s.Store.Enroll(ctx, s.Clock.Now())
 }
-func (s *AIPredictor) predict(ctx context.Context, id common.MatchID, modes ...competition.PointsMode) error {
-	match, err := s.Catalog.FindMatch(ctx, id)
+func (s *AIPredictor) predict(ctx, prepare context.Context, id common.MatchID, modes ...competition.PointsMode) error {
+	if prepare.Err() != nil {
+		return nil
+	}
+	match, err := s.Catalog.FindMatch(prepare, id)
 	if err != nil {
 		return err
 	}
@@ -81,14 +94,14 @@ func (s *AIPredictor) predict(ctx context.Context, id common.MatchID, modes ...c
 	if match == nil || match.Status != competition.MatchNotStarted || match.ScheduledAt == nil || !now.Before(*match.ScheduledAt) || !match.ParticipantsKnown() {
 		return nil
 	}
-	event, err := s.Catalog.FindEvent(ctx, match.EventID)
+	event, err := s.Catalog.FindEvent(prepare, match.EventID)
 	if err != nil {
 		return err
 	}
 	if event == nil {
 		return nil
 	}
-	facts, err := s.Store.Context(ctx, *match, now)
+	facts, err := s.Store.Context(prepare, *match, now)
 	if err != nil {
 		return err
 	}
@@ -98,9 +111,12 @@ func (s *AIPredictor) predict(ctx context.Context, id common.MatchID, modes ...c
 		Context: facts, Missing: []string{"confirmed map veto", "confirmed substitutions", "LAN/online status", "player-level form", "historical opponent rankings"},
 	}
 
-	return s.requestPrediction(ctx, in)
+	if prepare.Err() != nil {
+		return nil
+	}
+	return s.requestPrediction(ctx, prepare, in)
 }
-func (s *AIPredictor) requestPrediction(ctx context.Context, in aipredictor.Input) error {
+func (s *AIPredictor) requestPrediction(ctx, prepare context.Context, in aipredictor.Input) error {
 	id := in.Match.ID
 	now := s.Clock.Now()
 	match := in.Match
@@ -110,16 +126,16 @@ func (s *AIPredictor) requestPrediction(ctx context.Context, in aipredictor.Inpu
 	if store, supportsSnapshot := s.Store.(interface {
 		BeginAttemptForMatch(context.Context, competition.Match, time.Time) (bool, error)
 	}); supportsSnapshot {
-		ok, err = store.BeginAttemptForMatch(ctx, match, now)
+		ok, err = store.BeginAttemptForMatch(prepare, match, now)
 	} else {
-		ok, err = s.Store.BeginAttempt(ctx, id, now)
+		ok, err = s.Store.BeginAttempt(prepare, id, now)
 	}
 	if err != nil || !ok {
 		return err
 	}
 	requestCtx, cancel := context.WithDeadline(ctx, match.ScheduledAt.Add(-time.Second))
 	defer cancel()
-	requestCtx, cancelTimeout := context.WithTimeout(requestCtx, 45*time.Second)
+	requestCtx, cancelTimeout := context.WithTimeout(requestCtx, AIForecastTimeout)
 	defer cancelTimeout()
 	answer, err := s.Provider.Predict(requestCtx, in)
 	if err != nil {

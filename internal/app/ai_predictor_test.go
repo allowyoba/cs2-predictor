@@ -117,7 +117,7 @@ func TestAIPredictorRejectsLateAndInvalidRequests(t *testing.T) {
 			if tc.cancelAfterResponse {
 				provider.afterResponse = cancel
 			}
-			_ = service.predict(ctx, match.ID)
+			_ = service.predict(ctx, ctx, match.ID)
 			if provider.calls != tc.wantCalls || store.saved != tc.wantSaved {
 				t.Fatalf("calls=%d saved=%d", provider.calls, store.saved)
 			}
@@ -144,5 +144,55 @@ func TestForecastPointsForSeriesAndSharedPolls(t *testing.T) {
 	mixed := forecastPoints(f, []competition.PointsMode{competition.PointsSeries, competition.PointsExact})
 	if mixed[0][0] != 5 || mixed[0][1] != 1 || mixed[0][2] != 0 {
 		t.Fatal(mixed)
+	}
+}
+
+type deadlineProvider struct {
+	aiTestProvider
+	until time.Time
+}
+
+func (p *deadlineProvider) Predict(ctx context.Context, in aipredictor.Input) (aipredictor.Answer, error) {
+	p.until, _ = ctx.Deadline()
+	return p.aiTestProvider.Predict(ctx, in)
+}
+
+func TestAIRequestWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		kickoff, job, claim time.Duration
+		want                time.Duration
+	}{
+		{"slow provider", 10 * time.Minute, 2 * time.Minute, time.Minute, 75 * time.Second},
+		{"kickoff", 63 * time.Second, 2 * time.Minute, time.Minute, 62 * time.Second},
+		{"short job", 10 * time.Minute, 30 * time.Second, 15 * time.Second, 30 * time.Second},
+		{"queue expired", 10 * time.Minute, 10 * time.Second, -time.Second, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			start := now.Add(tc.kickoff)
+			format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+			match := competition.Match{ID: common.NewMatchID(), Status: competition.MatchNotStarted, ScheduledAt: &start, Format: format, FirstTeam: &competition.Team{ID: common.NewTeamID()}, SecondTeam: &competition.Team{ID: common.NewTeamID()}}
+			store := &aiTestStore{allow: true}
+			provider := &deadlineProvider{}
+			provider.answer = aipredictor.Answer{First: 2, Second: 1, Reason: "form", Facts: []string{}, Missing: []string{}}
+			service := AIPredictor{Store: store, Catalog: aiTestCatalog{match: &match}, Provider: provider, Clock: common.FixedClock(now)}
+			ctx, cancel := context.WithDeadline(t.Context(), now.Add(tc.job))
+			defer cancel()
+			prepare, stop := context.WithDeadline(ctx, now.Add(tc.claim))
+			defer stop()
+			if err := service.predict(ctx, prepare, match.ID); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == 0 {
+				if store.attempts != 0 || provider.calls != 0 || store.saved != 0 {
+					t.Fatal("expired job spent quota")
+				}
+				return
+			}
+			if store.attempts != 1 || provider.calls != 1 || store.saved != 1 || provider.until.Sub(now.Add(tc.want)).Abs() > time.Second {
+				t.Fatal("wrong request window or call count")
+			}
+		})
 	}
 }

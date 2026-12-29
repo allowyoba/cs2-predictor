@@ -531,7 +531,7 @@ func run() error {
 		if cfg.OpenRouterAPIKey != "" {
 			ai := &app.AIPredictor{
 				Store: pg.NewAIPredictionRepository(pool), Catalog: catalog,
-				Provider: &openrouter.Client{Budget: oddsRepo, HTTP: &http.Client{Transport: httpClient.Transport, Timeout: 45 * time.Second}, Key: cfg.OpenRouterAPIKey},
+				Provider: &openrouter.Client{Budget: oddsRepo, HTTP: &http.Client{Transport: httpClient.Transport, Timeout: app.AIForecastTimeout}, Key: cfg.OpenRouterAPIKey},
 				Lock:     clusterLock, Clock: clock, Log: log,
 			}
 			runBackground("ai-predictions", time.Minute, ai.Dispatch)
