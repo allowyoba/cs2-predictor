@@ -16,6 +16,8 @@ not claim a fresh visual run on real Telegram clients.
 | Text | Long team/event/user names, font scaling, Cyrillic provider names in EN |
 | Data | Loading, empty history, empty filtered result, large numbers |
 | Access | Outside Telegram, invalid/expired launch, pending/refused/granted access |
+| Stale links | An unknown screen opens Home with a localized notice after access verification |
+| Chat selection | On a missing chat list, retry the same filter. On an empty list or a chat-only refusal, switch to all chats only after explicit selection. Keep the current screen and game. |
 | Network | Timeout, retry, API error, reconnect |
 | Settings | Successful save, rejected save and rollback, revoked manager rights |
 | Group settings | Full series points scale, aligned quiet hours, touch targets of at least 44 px for pickers |

@@ -937,6 +937,8 @@ details.menu-details > :not(summary) { margin: 0 14px 14px; }
 .app-status.is-error { color: var(--danger); border-color: rgba(var(--danger-rgb), .35); }
 .access-notice { border: 1px solid var(--border-strong); background: var(--surface); }
 .access-notice .form-actions { margin-top: 10px; }
+.access-notice > .load-failed { border: 0; padding: 0; background: none; }
+.access-notice > .load-failed .empty-line { padding: 0; }
 .load-failed { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
 
 [data-screen="menu"] > h1, [data-screen="help"] > h1 { padding-block: 12px 14px; }
