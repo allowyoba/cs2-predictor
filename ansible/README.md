@@ -308,9 +308,18 @@ workflow: a cron job on the VM keeps backing up the database even when GitHub Ac
 issues, an outage, secrets misconfiguration) — exactly the failure mode that motivated moving it here.
 
 `ansible/roles/scheduled_backup` installs the timer, the service unit, and the backup script
-(`ansible/roles/scheduled_backup/templates/backup.sh.j2`) that the service runs — the same dump/gzip/upload/prune
-logic as `database_backup`'s own S3 path, just standalone (no Ansible, no GitHub Actions involved at run time). The
-script reads the S3 access key from `systemd`'s `LoadCredentialEncrypted=`: the key is encrypted at rest
+(`ansible/roles/scheduled_backup/templates/backup.sh.j2`) that the service runs. The script streams a custom-format dump
+through gzip at level 1 and atomically replaces one private local copy at
+`<APP_PATH>/backups/scheduled/latest.dump.gz` only after both commands succeed.
+Allow space for the previous copy and the incoming dump. Pre-deploy copies use a separate directory.
+
+The scheduled job uses the existing S3 retention listing to verify the exact object key and byte size,
+including after a lost upload acknowledgement. A failed listing, missing object or size mismatch
+fails the service and skips pruning. Only timestamped database dumps count toward scheduled retention.
+The local copy remains available on upload failure. A size check does not verify restorability.
+Test restores in an isolated database. Reapply `scheduled_backup.yml` to update the installed script.
+
+The script reads credentials from systemd. The key is encrypted at rest
 (`systemd-creds encrypt`, bound to this host) and decrypted only into the service's own private, in-memory
 `$CREDENTIALS_DIRECTORY` for the duration of each run — never written to disk in plaintext.
 
