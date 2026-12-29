@@ -134,7 +134,7 @@ type dayLoss struct {
 }
 
 func (s *FeatureLoss) add(m Match, p float64, n int) FeatureLoss {
-	logLoss, brierLoss := forecastLoss(scoreDistribution(m.Format, p), m.Final)
+	logLoss, brierLoss := forecastLoss(m.Format.PossibleScores(), scoreDistribution(m.Format, p), m.Final)
 	s.LogLoss += (logLoss - s.LogLoss) / float64(n)
 	s.Brier += (brierLoss - s.Brier) / float64(n)
 	return FeatureLoss{LogLoss: logLoss, Brier: brierLoss}

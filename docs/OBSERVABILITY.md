@@ -521,7 +521,9 @@ forecast and its group entry must predate it. Reversed team order is resolved
 against the original poll. The comparison excludes pending recounts, missing
 team anchors and incomplete settlements. It uses actual outcomes independent
 of a chat's scoring policy. The outcome Brier score sums squared errors over
-the outcomes. Exact-score log loss is the negative natural logarithm of the
+the outcomes. For reproducible comparisons, probabilities and implied market
+weights are summed in series score order. Squared errors are summed in first
+team, second team, draw order. Exact-score log loss is the negative natural logarithm of the
 probability of the observed score. Tied favourites count towards both loss
 metrics but have no point pick or calibration bin. Calibration uses 20-point
 bands, inclusive at the lower end. A small sample flag appears below ten picks.

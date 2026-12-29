@@ -121,13 +121,14 @@ func Evaluate(history []Match, since time.Time, minMaps int) Evaluation {
 			return
 		}
 		out.Predicted++
-		scoreLoss, outcomeLoss := forecastLoss(distribution, match.Final)
+		options := match.Format.PossibleScores()
+		scoreLoss, outcomeLoss := forecastLoss(options, distribution, match.Final)
 		loss += scoreLoss
 		uniformLoss += math.Log(float64(len(distribution)))
 		outcomeBrier += outcomeLoss
-		market.add(match, distribution, observed)
+		market.add(match, options, observed)
 		if match.hasFreshMarket() {
-			freshMarket.add(match, distribution, observed)
+			freshMarket.add(match, options, observed)
 		}
 	})
 	if out.Predicted > 0 {
@@ -252,14 +253,19 @@ func (m model) mapProbability(match Match) float64 {
 
 func logistic(x float64) float64 { return 1 / (1 + math.Exp(-x)) }
 
-func brier(distribution map[competition.MatchScore]float64, actual competition.Outcome) float64 {
-	outcomes := map[competition.Outcome]float64{actual: -1}
-	for score, p := range distribution {
-		outcomes[score.Outcome()] += p
+func brier(options []competition.MatchScore, distribution map[competition.MatchScore]float64, actual competition.Outcome) float64 {
+	// Keep floating-point sums independent of Go map iteration order.
+	outcomes := OutcomeProbabilities{}
+	for _, score := range options {
+		outcomes[score.Outcome()] += distribution[score]
 	}
 	var sum float64
-	for _, error := range outcomes {
-		sum += error * error
+	for _, outcome := range outcomeOrder() {
+		diff := outcomes[outcome]
+		if outcome == actual {
+			diff--
+		}
+		sum += diff * diff
 	}
 	return sum
 }

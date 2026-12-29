@@ -12,8 +12,8 @@ type ForecastLoss struct {
 	TopExact                       bool
 }
 
-func forecastLoss(distribution map[competition.MatchScore]float64, actual competition.MatchScore) (float64, float64) {
-	return -math.Log(distribution[actual]), brier(distribution, actual.Outcome())
+func forecastLoss(options []competition.MatchScore, distribution map[competition.MatchScore]float64, actual competition.MatchScore) (float64, float64) {
+	return -math.Log(distribution[actual]), brier(options, distribution, actual.Outcome())
 }
 
 // A tied maximum has no unique score pick. Never break ties using the final result.
@@ -45,7 +45,7 @@ func EvaluateSnapshot(format competition.SeriesFormat, actual competition.MatchS
 	if math.Abs(1-sum) > 1e-8 || d[actual] == 0 {
 		return nil, nil
 	}
-	logLoss, outcomeBrier := forecastLoss(d, actual)
+	logLoss, outcomeBrier := forecastLoss(options, d, actual)
 	loss := &ForecastLoss{LogLoss: logLoss, Brier: outcomeBrier}
 	if pick != nil {
 		loss.TopProbability = best
