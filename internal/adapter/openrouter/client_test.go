@@ -256,3 +256,40 @@ func TestUnsafePreflightSharesPauseAcrossWorkers(t *testing.T) {
 		}
 	}
 }
+
+func TestForecastRetryPayload(t *testing.T) {
+	for _, profile := range []string{aipredictor.Profile, aipredictor.FastRetryProfile} {
+		t.Run(profile, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload struct {
+					Model     string          `json:"model"`
+					Reasoning map[string]bool `json:"reasoning"`
+					Messages  []struct {
+						Content string `json:"content"`
+					} `json:"messages"`
+				}
+				if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Model != aipredictor.Model || len(payload.Messages) != 2 {
+					t.Error("wrong request")
+					return
+				}
+				disabled, present := payload.Reasoning["enabled"]
+				if disabled || present != (profile == aipredictor.FastRetryProfile) {
+					t.Error("incorrect reasoning mode")
+				}
+				body := payload.Messages[1].Content
+				if strings.Contains(body, "private-fixture") || !strings.Contains(body, "Team One") {
+					t.Error("incorrect match projection")
+				}
+				_, _ = w.Write([]byte(`{"choices":[]}`))
+			}))
+			defer server.Close()
+			team := &competition.Team{Name: "Team One", LogoURL: "private-fixture", HLTVLogoURL: "private-fixture", ExternalID: "private-fixture"}
+			input := aipredictor.Input{Profile: profile, Match: competition.Match{FirstTeam: team, SecondTeam: team, Streams: []competition.Stream{{URL: "private-fixture"}}}}
+			c := Client{BaseURL: server.URL, HTTP: server.Client(), checkedAt: time.Now()}
+			_, err := c.Predict(t.Context(), input)
+			if !errors.Is(err, aipredictor.ErrChoiceCount) || team.LogoURL == "" || len(input.Match.Streams) != 1 {
+				t.Fatal("unexpected response or mutated input")
+			}
+		})
+	}
+}

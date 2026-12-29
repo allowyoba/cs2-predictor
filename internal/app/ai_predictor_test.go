@@ -53,12 +53,14 @@ func (s *aiTestStore) Save(ctx context.Context, _ aipredictor.Input, _ aipredict
 }
 
 type aiTestProvider struct {
+	profile       string
 	calls         int
 	answer        aipredictor.Answer
 	afterResponse func()
 }
 
 func (p *aiTestProvider) Predict(_ context.Context, in aipredictor.Input) (aipredictor.Answer, error) {
+	p.profile = in.Profile
 	p.calls++
 	if p.afterResponse != nil {
 		p.afterResponse()
@@ -117,7 +119,7 @@ func TestAIPredictorRejectsLateAndInvalidRequests(t *testing.T) {
 			if tc.cancelAfterResponse {
 				provider.afterResponse = cancel
 			}
-			_ = service.predict(ctx, ctx, match.ID)
+			_ = service.predict(ctx, ctx, aipredictor.Candidate{MatchID: match.ID})
 			if provider.calls != tc.wantCalls || store.saved != tc.wantSaved {
 				t.Fatalf("calls=%d saved=%d", provider.calls, store.saved)
 			}
@@ -181,7 +183,7 @@ func TestAIRequestWindow(t *testing.T) {
 			defer cancel()
 			prepare, stop := context.WithDeadline(ctx, now.Add(tc.claim))
 			defer stop()
-			if err := service.predict(ctx, prepare, match.ID); err != nil {
+			if err := service.predict(ctx, prepare, aipredictor.Candidate{MatchID: match.ID, FastRetry: tc.name == "slow provider"}); err != nil {
 				t.Fatal(err)
 			}
 			if tc.want == 0 {
@@ -190,9 +192,23 @@ func TestAIRequestWindow(t *testing.T) {
 				}
 				return
 			}
+			if (provider.profile == aipredictor.FastRetryProfile) != (tc.name == "slow provider") {
+				t.Fatal("incorrect request profile")
+			}
 			if store.attempts != 1 || provider.calls != 1 || store.saved != 1 || provider.until.Sub(now.Add(tc.want)).Abs() > time.Second {
 				t.Fatal("wrong request window or call count")
 			}
 		})
+	}
+}
+
+func TestForecastFailureCategories(t *testing.T) {
+	for e, code := range map[error]string{
+		aipredictor.ErrOutputLimit: "output_limit", aipredictor.ErrChoiceCount: "choice_count", aipredictor.ErrContentFiltered: "content_filtered",
+		aipredictor.ErrIncompleteResponse: "incomplete_response", context.DeadlineExceeded: "timeout", errors.New("private-fixture"): "provider_error",
+	} {
+		if got := forecastFailureCode(t.Context(), e); got != code {
+			t.Fatal("wrong failure category", code)
+		}
 	}
 }

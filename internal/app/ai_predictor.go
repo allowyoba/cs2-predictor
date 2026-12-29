@@ -73,7 +73,7 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	tasks.SetLimit(3)
 	for _, candidate := range candidates {
 		tasks.Go(func() error {
-			if err := s.predict(ctx, prepare, candidate.MatchID, candidate.Modes...); err != nil {
+			if err := s.predict(ctx, prepare, candidate); err != nil {
 				s.Log.Warn("AI forecast unavailable", "error_type", fmt.Sprintf("%T", err))
 			}
 			return nil
@@ -82,11 +82,11 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	_ = tasks.Wait()
 	return s.Store.Enroll(ctx, s.Clock.Now())
 }
-func (s *AIPredictor) predict(ctx, prepare context.Context, id common.MatchID, modes ...competition.PointsMode) error {
+func (s *AIPredictor) predict(ctx, prepare context.Context, candidate aipredictor.Candidate) error {
 	if prepare.Err() != nil {
 		return nil
 	}
-	match, err := s.Catalog.FindMatch(prepare, id)
+	match, err := s.Catalog.FindMatch(prepare, candidate.MatchID)
 	if err != nil {
 		return err
 	}
@@ -107,12 +107,15 @@ func (s *AIPredictor) predict(ctx, prepare context.Context, id common.MatchID, m
 	}
 	in := aipredictor.Input{
 		Profile: aipredictor.Profile, ObservedAt: now, Match: *match, Event: *event,
-		Allowed: match.Format.PossibleScores(), Points: forecastPoints(match.Format, modes),
+		Allowed: match.Format.PossibleScores(), Points: forecastPoints(match.Format, candidate.Modes),
 		Context: facts, Missing: []string{"confirmed map veto", "confirmed substitutions", "LAN/online status", "player-level form", "historical opponent rankings"},
 	}
 
 	if prepare.Err() != nil {
 		return nil
+	}
+	if candidate.FastRetry {
+		in.Profile = aipredictor.FastRetryProfile
 	}
 	return s.requestPrediction(ctx, prepare, in)
 }
@@ -139,17 +142,7 @@ func (s *AIPredictor) requestPrediction(ctx, prepare context.Context, in aipredi
 	defer cancelTimeout()
 	answer, err := s.Provider.Predict(requestCtx, in)
 	if err != nil {
-		code := "provider_error"
-		switch {
-		case errors.Is(requestCtx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
-			code = "timeout"
-		case errors.Is(err, aipredictor.ErrIncompleteResponse):
-			code = "incomplete_response"
-		case errors.Is(err, aipredictor.ErrProviderRejected):
-			code = "provider_rejected"
-		case errors.Is(err, aipredictor.ErrInvalidAnswer):
-			code = "invalid_answer"
-		}
+		code := forecastFailureCode(requestCtx, err)
 		s.finish(ctx, id, now, "FAILED", code)
 		return err
 	}
@@ -157,9 +150,34 @@ func (s *AIPredictor) requestPrediction(ctx, prepare context.Context, in aipredi
 		s.finish(ctx, id, now, "FAILED", "invalid_answer")
 		return err
 	}
+	return s.savePrediction(ctx, in, answer)
+}
+
+func forecastFailureCode(requestCtx context.Context, err error) string {
+	code := "provider_error"
+	switch {
+	case errors.Is(err, aipredictor.ErrContentFiltered):
+		code = "content_filtered"
+	case errors.Is(requestCtx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		code = "timeout"
+	case errors.Is(err, aipredictor.ErrOutputLimit):
+		code = "output_limit"
+	case errors.Is(err, aipredictor.ErrChoiceCount):
+		code = "choice_count"
+	case errors.Is(err, aipredictor.ErrIncompleteResponse):
+		code = "incomplete_response"
+	case errors.Is(err, aipredictor.ErrProviderRejected):
+		code = "provider_rejected"
+	case errors.Is(err, aipredictor.ErrInvalidAnswer):
+		code = "invalid_answer"
+	}
+	return code
+}
+func (s *AIPredictor) savePrediction(ctx context.Context, in aipredictor.Input, answer aipredictor.Answer) error {
+	id, now := in.Match.ID, in.AttemptedAt
 	// Keep a completed response when the scheduler stops between prediction and persistence.
 	writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	err = s.Store.Save(writeCtx, in, answer, s.Clock.Now())
+	err := s.Store.Save(writeCtx, in, answer, s.Clock.Now())
 	cancelWrite()
 	if errors.Is(err, aipredictor.ErrStale) {
 		s.finish(ctx, id, now, "STALE", "match_changed")

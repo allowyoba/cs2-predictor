@@ -23,7 +23,7 @@ func NewAIPredictionRepository(pool *pgxpool.Pool) *AIPredictionRepository {
 }
 
 // A second attempt consumes the same shared provider budget as the first.
-const aiRetryEligible = `a.attempts < 2 AND (a.status IN ('STALE','INTERRUPTED') OR (a.status='FAILED' AND a.error_code IN ('timeout','provider_error','incomplete_response','invalid_answer','save_error')))`
+const aiRetryEligible = `a.attempts < 2 AND (a.status IN ('STALE','INTERRUPTED') OR (a.status='FAILED' AND a.error_code IN ('timeout','provider_error','incomplete_response','output_limit','choice_count','invalid_answer','save_error')))`
 
 const aiOptedIn = `EXISTS(SELECT 1 FROM notification_preference n WHERE n.scope='chat' AND n.subject_id=p.chat_id AND n.kind='ai_participant' AND n.enabled)`
 
@@ -58,7 +58,8 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
 		return nil, err
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `WITH eligible AS (
- SELECT m.id,m.scheduled_at,array_agg(DISTINCT p.points_mode::text ORDER BY p.points_mode::text) modes `+aiCandidateFrom+`
+ SELECT m.id,m.scheduled_at,coalesce(bool_or(a.status='FAILED' AND a.error_code IN ('timeout','output_limit')),false) fast_retry,
+ array_agg(DISTINCT p.points_mode::text ORDER BY p.points_mode::text) modes `+aiCandidateFrom+`
  LEFT JOIN ai_prediction_attempt a ON a.match_id=m.id
  WHERE `+aiCandidateEligible+` AND (a.match_id IS NULL OR (`+aiRetryEligible+` AND a.finished_at <= $1::timestamptz-interval '1 minute'))
  GROUP BY m.id,m.scheduled_at
@@ -66,7 +67,7 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
  SELECT (`+aiCapacity+`) AS remaining,
  EXISTS(SELECT 1 FROM provider_retry_state WHERE provider='openrouter-ai' AND retry_after>$1) AS paused
  ), selected AS (
- SELECT id,scheduled_at,modes FROM eligible ORDER BY scheduled_at,id
+ SELECT id,scheduled_at,modes,fast_retry FROM eligible ORDER BY scheduled_at,id
  LIMIT (SELECT CASE WHEN paused THEN 0 ELSE least(8,remaining) END FROM capacity)
  ), observed AS (
  INSERT INTO ai_prediction_opportunity AS opportunity(match_id,first_eligible_at,first_selected_at,last_quota_denied_at)
@@ -78,7 +79,7 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
  OR (EXCLUDED.last_quota_denied_at IS NOT NULL AND (opportunity.last_quota_denied_at IS NULL
  OR opportunity.last_quota_denied_at<=EXCLUDED.last_quota_denied_at-interval '1 minute'))
  )
- SELECT id,modes FROM selected ORDER BY scheduled_at,id`, now)
+ SELECT id,modes,fast_retry FROM selected ORDER BY scheduled_at,id`, now)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +87,7 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
 	var out []aipredictor.Candidate
 	for rows.Next() {
 		var c aipredictor.Candidate
-		if err := rows.Scan(&c.MatchID.Value, &c.Modes); err != nil {
+		if err := rows.Scan(&c.MatchID.Value, &c.Modes, &c.FastRetry); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -361,6 +362,7 @@ func (r *AIPredictionRepository) contextRankings(ctx context.Context, m competit
 		}
 		for _, ranking := range found {
 			if !ranking.PublishedAt.After(now) {
+				ranking.Roster = nil
 				rankings = append(rankings, ranking)
 			}
 		}
