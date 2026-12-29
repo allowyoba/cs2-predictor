@@ -57,7 +57,7 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 	if _, err := catalog.SaveMatch(ctx, prior); err != nil {
 		t.Fatal(err)
 	}
-	var calls atomic.Int32
+	var calls, fail atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/bot-test/sendPoll" {
 			t.Errorf("unexpected Telegram request: %s", r.URL.Path)
@@ -72,6 +72,21 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 			t.Error("poll omitted local form or head-to-head")
 		}
 		calls.Add(1)
+		switch fail.Load() {
+		case 400:
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"ok":false,"error_code":400,"description":"rejected"}`)
+			return
+		case 502:
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, `{"ok":false,"error_code":502,"description":"topic"}`)
+			return
+		case 1:
+			panic(http.ErrAbortHandler)
+		case 2:
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":124,"poll":{"id":"recovered"}}}`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":123,"poll":{"id":"managed"}}}`)
 	}))
 	defer server.Close()
@@ -81,6 +96,7 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 		t.Fatal(err)
 	}
 	gateway := telegram.NewPollGateway(client, catalog, chats, texts, slog.Default(), telegram.PollEnrichmentSources{Rankings: pg.NewEnrichmentRepository(pool)})
+	gateway.Attempts = polls
 	gateway.SerialReads, gateway.PinsQueued = pg.InTransaction, true
 	service := prediction.NewService(polls, gateway, common.FixedClock(now))
 	first, created, err := service.Ensure(ctx, match, chatID, nil)
@@ -90,5 +106,43 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 	second, created, err := service.Ensure(ctx, match, chatID, nil)
 	if err != nil || created || second.ID != first.ID || calls.Load() != 1 {
 		t.Fatalf("retry sent a duplicate: %+v, created=%t, calls=%d, err=%v", second, created, calls.Load(), err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		failure int32
+		retry   bool
+	}{
+		{"disconnect", 1, false}, {"upstream", 502, false}, {"rejection", 400, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := match
+			m.ID, m.ExternalID = common.NewMatchID(), tc.name
+			m, err := catalog.SaveMatch(ctx, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fail.Store(tc.failure)
+			before := calls.Load()
+			if _, created, err := service.Ensure(ctx, m, chatID, nil); err == nil || created || calls.Load() != before+1 {
+				t.Fatal("failed attempt not recorded")
+			}
+			fail.Store(2)
+			next := pg.NewPredictionRepository(pool)
+			gateway.Attempts = next
+			replacement := prediction.NewService(next, gateway, common.FixedClock(now))
+			_, created, err := replacement.Ensure(ctx, m, chatID, nil)
+			if tc.retry {
+				if err != nil || !created || calls.Load() != before+2 {
+					t.Fatal("refusal prevented recovery", err)
+				}
+			} else if created || calls.Load() != before+1 {
+				t.Fatal("unsafe retry after restart")
+			}
+		})
+	}
+	var unresolved int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM match_poll_attempt").Scan(&unresolved); err != nil || unresolved != 2 {
+		t.Fatal("incorrect unresolved count", unresolved, err)
 	}
 }

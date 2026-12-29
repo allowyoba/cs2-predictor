@@ -90,3 +90,30 @@ runs remain usable on a replica.
 One sampled session cannot prove that every pooled session is current.
 The proxy must close old sessions on demotion and fencing must prevent
 split brain. A read-only session test does not simulate a primary election.
+
+### Match poll delivery
+
+Before sending a match poll, the gateway commits a short reservation on a
+separate connection. Keep spare pool capacity for this write while the
+publication transaction holds its draft lock. A refusal releases the
+reservation by token. On success, removal commits with the poll IDs, option
+bindings and odds. A process crash, malformed receipt, network failure or
+lost commit can leave a reservation. The scheduler skips these drafts.
+
+Monitor `bot_business_operations_total{operation="poll_ensure",result="unconfirmed"}`
+and check the database for interrupted attempts, including process crashes
+that could not record a metric.
+
+```sql
+SELECT count(*) AS unresolved
+FROM match_poll_attempt a JOIN match_poll p ON p.id=a.poll_id
+WHERE p.status='OPEN' AND a.attempted_at < now() - interval '2 minutes';
+```
+
+Pause publishers before reviewing unresolved deliveries. Verify the actual
+Telegram message, deadline, teams, options and frozen line. Do not retry
+on elapsed time alone. If delivery cannot be determined, keep the hold.
+Before rolling back to a binary without this guard, drain publishers and
+require zero unresolved open attempts of any age. Keep migration 158 in
+place. Cleanup removes old holds only after the draft closes or disappears.
+This guard covers match polls. Election delivery requires separate review.

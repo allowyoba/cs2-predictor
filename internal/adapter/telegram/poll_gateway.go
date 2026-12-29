@@ -37,6 +37,7 @@ type PollGateway struct {
 	enrichment PollEnrichmentSources
 
 	// StreamRecorder is optional; see PollStreamRecorder.
+	Attempts       matchPollAttempts
 	StreamRecorder PollStreamRecorder
 	SerialReads    func(context.Context) bool
 	StreamsQueued  bool
@@ -294,10 +295,13 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	if err := g.pollOptionsForMatch(ctx, poll, payload, match, event, prefs, settings); err != nil {
 		return prediction.SentPoll{}, err
 	}
-	result, err := callPoll(ctx, g.client, payload)
+	send := func() (json.RawMessage, error) {
+		return sendMatchPollOnce(ctx, g.Attempts, poll.ID, func() (json.RawMessage, error) { return callPoll(ctx, g.client, payload) })
+	}
+	result, err := send()
 	if err != nil {
 		var apiErr *APIError
-		if !errors.As(err, &apiErr) || poll.TopicID == nil || !apiErr.IsTopicUnavailable() {
+		if !errors.As(err, &apiErr) || poll.TopicID == nil || apiErr.ErrorCode != 400 || !apiErr.IsTopicUnavailable() {
 			return prediction.SentPoll{}, err
 		}
 		if clearErr := g.clearTopic(ctx, poll.ChatID, event.ID, *poll.TopicID); clearErr != nil {
@@ -305,7 +309,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		}
 		usedTopic = nil
 		delete(payload, "message_thread_id")
-		result, err = callPoll(ctx, g.client, payload)
+		result, err = send()
 		if err != nil {
 			return prediction.SentPoll{}, err
 		}

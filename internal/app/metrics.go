@@ -200,7 +200,7 @@ func (m *Metrics) RecordBusiness(operation, result string, duration time.Duratio
 		operation = "other"
 	}
 	switch result {
-	case "success", "error", "timeout", "partial", "created", "reused", "accepted", "withdrawn", "unknown_poll", "closed", "invalid_option", "unchanged", "skipped", "disabled", "lock_busy", "deadline", "aged", "empty":
+	case "success", "error", "timeout", "partial", "created", "reused", "accepted", "withdrawn", "unconfirmed", "unknown_poll", "closed", "invalid_option", "unchanged", "skipped", "disabled", "lock_busy", "deadline", "aged", "empty":
 	default:
 		result = "other"
 	}

@@ -219,6 +219,7 @@ func run() error {
 	}
 	pollGateway.MediaBaseURL = cfg.MiniAppURL
 	pollGateway.StreamRecorder = predictionsRepo
+	pollGateway.Attempts = predictionsRepo
 	pollGateway.SerialReads = pg.InTransaction
 	pollGateway.StreamsQueued = true
 	pollGateway.PinsQueued = true
