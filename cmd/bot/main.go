@@ -98,7 +98,7 @@ func run() error {
 
 	registry := prometheus.NewRegistry()
 	metrics := app.NewMetrics(registry)
-	pool, err := connectDatabase(ctx, dsn, cfg.DatabasePoolSize, app.NewDatabaseTracer(registry))
+	pool, err := connectDatabase(ctx, dsn, cfg.DatabasePoolSize, pgx.ReadWrite, app.NewDatabaseTracer(registry))
 	if err != nil {
 		return fmt.Errorf("connect database: %w", err)
 	}
@@ -597,7 +597,7 @@ func run() error {
 	}()
 
 	mux := httpapi.NewRouter(httpapi.RouterDeps{
-		Webhook: webhookHandler, Gateway: gateway, Registry: registry, Pool: pool,
+		Webhook: webhookHandler, Gateway: gateway, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool},
 		Metrics: metrics, Log: log, WebhookRateLimit: cfg.WebhookRateLimit, Teams: catalog,
 		Logos:          enrichmentRepo,
 		MiniAppHistory: scoringRepo,
@@ -698,7 +698,7 @@ func databaseDSN(base, user, password string) (string, error) {
 // connection string, since it's shared with Migrate's stdlib/goose
 // connection and Postgres rejects pool_max_conns as an unrecognized
 // startup parameter.
-func connectDatabase(ctx context.Context, dsn string, maxConns int, tracers ...pgx.QueryTracer) (*pgxpool.Pool, error) {
+func connectDatabase(ctx context.Context, dsn string, maxConns int, access pgx.TxAccessMode, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
 	poolConfig, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
@@ -712,10 +712,14 @@ func connectDatabase(ctx context.Context, dsn string, maxConns int, tracers ...p
 	case maxConns > 1000:
 		maxConns = 1000
 	}
-	if len(tracers) > 0 {
-		poolConfig.ConnConfig.Tracer = tracers[0]
-	}
+	poolConfig.ConnConfig.Tracer = tracer
 	poolConfig.MaxConns = int32(maxConns)
+	if access == pgx.ReadWrite {
+		poolConfig.AfterConnect = pg.RequirePrimary
+	}
+	if poolConfig.ConnConfig.ConnectTimeout == 0 {
+		poolConfig.ConnConfig.ConnectTimeout = 5 * time.Second
+	}
 	return pgxpool.NewWithConfig(ctx, poolConfig)
 }
 

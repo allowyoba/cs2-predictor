@@ -6238,3 +6238,38 @@ func TestClusterLock_SessionLoss(t *testing.T) {
 		t.Fatalf("pool recovery: %v", err)
 	}
 }
+
+func TestPrimaryProbe_ReplacesReadOnlySession(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	cfg := pool.Config()
+	cfg.MaxConns = 1
+	cfg.AfterConnect = pg.RequirePrimary
+	runtime, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+	probe := pg.PrimaryProbe{Pool: runtime}
+	if err := probe.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Exec(ctx, "SET default_transaction_read_only = on"); err != nil {
+		t.Fatal(err)
+	}
+	if err := probe.Ping(ctx); err == nil {
+		t.Fatal("read-only session reported ready")
+	}
+	if err := probe.Ping(ctx); err != nil {
+		t.Fatalf("replacement failed: %v", err)
+	}
+	cfg = runtime.Config()
+	cfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	replica, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replica.Close()
+	if err := replica.Ping(ctx); err == nil {
+		t.Fatal("accepted read-only runtime connection")
+	}
+}

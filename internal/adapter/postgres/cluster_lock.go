@@ -42,9 +42,8 @@ func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx 
 		_ = session.Close(closeCtx)
 	}
 
-	const writable = "NOT pg_is_in_recovery() AND current_setting('transaction_read_only') = 'off'"
 	var acquired, primary bool
-	if err := conn.QueryRow(ctx, "SELECT "+writable+", pg_try_advisory_lock($1)", key).Scan(&primary, &acquired); err != nil {
+	if err := conn.QueryRow(ctx, "SELECT "+writableSQL+", pg_try_advisory_lock($1)", key).Scan(&primary, &acquired); err != nil {
 		discard()
 		return false, err
 	}
@@ -70,7 +69,7 @@ func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx 
 			case <-ticker.C:
 				probe, finish := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 				var ok bool
-				err := conn.QueryRow(probe, "SELECT "+writable).Scan(&ok)
+				err := conn.QueryRow(probe, "SELECT "+writableSQL).Scan(&ok)
 				finish()
 				if err != nil || !ok {
 					loss := errors.Join(errLockSession, err)

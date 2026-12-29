@@ -26,7 +26,11 @@ func runPlayoffArchive(ctx context.Context, dsn string, cfg app.Config, args []s
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	pool, err := connectDatabase(ctx, dsn, 2)
+	access := pgx.ReadOnly
+	if len(args) > 0 {
+		access = pgx.ReadWrite
+	}
+	pool, err := connectDatabase(ctx, dsn, 2, access, nil)
 	if err != nil {
 		return fmt.Errorf("archive database unavailable: %w", err)
 	}
@@ -48,7 +52,7 @@ func isOddsResearchCommand(command string) bool {
 }
 
 func runOddsResearchCommand(ctx context.Context, dsn string, poolSize int, args []string) error {
-	pool, err := connectDatabase(ctx, dsn, poolSize)
+	pool, err := connectDatabase(ctx, dsn, poolSize, pgx.ReadOnly, nil)
 	if err != nil {
 		return fmt.Errorf("connect database for odds research: %w", err)
 	}
