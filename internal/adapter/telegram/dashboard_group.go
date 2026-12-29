@@ -39,6 +39,7 @@ func (h *UpdateHandler) groupDashboard(ctx context.Context, target replyTarget, 
 		matches, err := h.Catalog.FindChatMatches(ctx, s.ChatID, "", now, 2)
 		if err != nil {
 			lines = append(lines, h.Texts.Get("dashboard.retry", l))
+			rows = append(rows, []InlineButton{button(h.Texts.Get("day.refresh", l), "g:home")})
 		} else {
 			for _, m := range matches {
 				if m.ScheduledAt == nil || (m.FirstTeam == nil && m.SecondTeam == nil) {
@@ -52,7 +53,7 @@ func (h *UpdateHandler) groupDashboard(ctx context.Context, target replyTarget, 
 				if game.Status == competition.MatchPostponed {
 					when = h.Texts.Get("dashboard.postponed", l)
 				}
-				lines = append(lines, when+" · "+escapeHTML(truncate(formatTeamCompact(m.FirstTeam), 18)+" — "+truncate(formatTeamCompact(m.SecondTeam), 18)))
+				lines = append(lines, when+" · "+escapeHTML(dashboardName(formatTeamCompact(m.FirstTeam), 18)+" — "+dashboardName(formatTeamCompact(m.SecondTeam), 18)))
 				if len(lines) == 3 {
 					break
 				}

@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"context"
 	"cs2predictor/internal/domain/chat"
 	"cs2predictor/internal/domain/competition"
 	"cs2predictor/internal/domain/scoring"
@@ -204,6 +205,78 @@ func TestGroupDashboardShowsKnownQualifierParticipants(t *testing.T) {
 		body := lastText(*calls)
 		if !strings.Contains(body, "A &amp; B — TBD") || !strings.Contains(body, "TBD — &lt;C&gt;") || strings.Contains(body, "Third") || strings.Count(body, "\n") != 2 {
 			t.Fatalf("incorrect group preview: %q", body)
+		}
+	}
+}
+
+type unavailableDashboardCatalog struct{ fakeCatalog }
+
+func (unavailableDashboardCatalog) FindChatMatches(context.Context, common.ChatID, competition.GameCode, time.Time, int) ([]competition.Match, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func TestDashboardRefreshKeepsScope(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	h.Catalog = unavailableDashboardCatalog{}
+	user := common.UserID{Value: 42}
+	id := common.ChatID{Value: -1000000001123}
+	h.Scoring = &playerDayFake{groups: []common.ChatID{id}}
+	h.Authorization = chat.NewAuthorizationService(chats, fakeMembership{err: context.DeadlineExceeded})
+	for _, l := range []common.LocaleCode{common.LocaleEN, common.LocaleRU} {
+		s := chat.Settings{ChatID: id, Title: "Hidden", Active: true, Locale: l, EnabledGames: []competition.GameCode{competition.GameCS2}}
+		chats.settings[id.Value] = s
+		check := func(want string) {
+			t.Helper()
+			call := lastKeyboardCall(t, *calls)
+			raw, _ := json.Marshal(call["reply_markup"])
+			if !strings.Contains(string(raw), want) || !strings.Contains(string(raw), h.Texts.Get("day.refresh", l)) || !strings.Contains(lastText(*calls), h.Texts.Get("dashboard.retry", l)) || strings.Contains(lastText(*calls), "Hidden") || strings.Contains(lastText(*calls), "/today") {
+				t.Fatal("missing scoped retry or disclosed group")
+			}
+		}
+		*calls = nil
+		if err := h.dashboard(t.Context(), sendTarget(common.ChatID(user), nil), user, l, id); err != nil {
+			t.Fatal(err)
+		}
+		check(dashboardRoute("home", id))
+		*calls = nil
+		if err := h.groupDashboard(t.Context(), replyTarget{chatID: id}, s); err != nil {
+			t.Fatal(err)
+		}
+		check("g:home")
+	}
+}
+
+func TestDashboardTwoUpcomingOneAction(t *testing.T) {
+	server, _ := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	id := common.ChatID{Value: -1000000001123}
+	now := h.Clock.Now()
+	topic := int64(44)
+	v := &playerView{group: chat.Settings{ChatID: id}, zone: time.UTC}
+	v.Open = []scoring.PendingPoll{
+		{ChatID: id, MessageID: 1, First: "Expired", ClosesAt: now},
+		{ChatID: common.ChatID{Value: -1000000001124}, MessageID: 2, First: "Other", ClosesAt: now.Add(time.Hour)},
+		{ChatID: id, TopicID: &topic, MessageID: 3, First: "A &\nB", Second: "<Team>", ClosesAt: now.Add(time.Hour)},
+		{ChatID: id, MessageID: 4, First: "Next", Second: strings.Repeat("X", 100), ClosesAt: now.Add(2 * time.Hour)},
+		{ChatID: id, MessageID: 5, First: "Third", ClosesAt: now.Add(3 * time.Hour)},
+	}
+	v.SettledToday = 1
+	v.Standing = scoring.UserStanding{Rank: 2, Predictions: 1}
+	for _, l := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		body, rows := h.playerSummary(v, l, "Group")
+		if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0].URL == nil || !strings.HasSuffix(*rows[0][0].URL, "/44/3") || !strings.Contains(rows[0][0].Text, "A & B") {
+			t.Fatal("incorrect action")
+		}
+		if strings.Count(body, "\n") != 4 || !strings.Contains(body, "A &amp; B — &lt;Team&gt;") || !strings.Contains(body, "Next") {
+			t.Fatal("incorrect compact summary")
+		}
+		for _, hidden := range []string{"Expired", "Other", "Third", strings.Repeat("X", 25)} {
+			if strings.Contains(body, hidden) {
+				t.Fatal("invalid preview")
+			}
 		}
 	}
 }
