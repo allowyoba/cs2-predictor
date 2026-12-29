@@ -106,7 +106,8 @@ func (r *CompetitionRepository) RecoverMissingSettlements(ctx context.Context, l
 	tag, err := executor(ctx, r.pool).Exec(ctx, `
   INSERT INTO pending_match_settlement(match_id,enqueued_at)
   SELECT u.match_id,least(now(),min(u.observed))
-  FROM (`+unsettledPublishedPolls+`) u
+  -- OFFSET 0 keeps team checks from being pushed down to already settled polls.
+  FROM (`+unsettledPublishedPolls+` OFFSET 0) u
   WHERE u.teams_match AND u.scored
     AND NOT EXISTS (SELECT 1 FROM pending_match_settlement q WHERE q.match_id=u.match_id)
   GROUP BY u.match_id ORDER BY min(u.observed), u.match_id LIMIT $1
