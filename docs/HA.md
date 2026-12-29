@@ -107,6 +107,15 @@ action observes cancellation. Critical writes still need a transactional
 ownership revision check. The isolated session termination test covers
 cancellation, takeover and pool recovery on one primary only.
 
+The outbox dispatcher binds completion, failure, deferral, discard and
+recipient holds to the backend holding its advisory lock. These writes
+serialize with the heartbeat. They cannot borrow a new connection after
+session loss, even when detached from cancellation for shutdown. Each
+acquisition has a distinct handle retired before unlock. This protects
+those database writes on one primary. It cannot revoke an HTTP request
+already sent, prevent split brain or fence unrelated jobs. Reconcile
+receipts and ambiguous attempts before replay.
+
 ### Database readiness
 
 Runtime connections check recovery and transaction read-only state on
