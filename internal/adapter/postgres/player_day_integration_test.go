@@ -192,10 +192,35 @@ func TestPlayerDayUnansweredThenWaitingThenSettled(t *testing.T) {
 	if err != nil || len(page) < 1 || page[0].PointsMode != competition.PointsSeries || page[0].Format != history[0].Format {
 		t.Fatal("paged archive lost published scoring")
 	}
-	run("UPDATE match_settlement SET revision=revision+1 WHERE poll_id=$1", poll.Value)
+	run("UPDATE match_settlement SET needs_vote_recount=true WHERE poll_id=$1", poll.Value)
+	d = read(user)
+	if d.PointsToday != 0 || d.SettledToday != 0 || len(d.Results) != 0 || d.Standing.Predictions != 1 || d.Standing.Rank != 2 || d.Streak != 1 {
+		t.Fatal("pending result included in daily totals")
+	}
+	pending, err := repo.UserBets(ctx, user, &id, 10)
+	if err != nil || len(pending) == 0 || !pending[0].SettlementPending {
+		t.Fatal("missing pending entry", err)
+	}
+	summary, err := repo.UserStatsSummary(ctx, user, scoring.AllTime())
+	if err != nil || summary == nil || summary.Predictions != 1 || summary.Points != 0 {
+		t.Fatal("pending result in profile", err)
+	}
+	chats, err := repo.UserChatStats(ctx, user)
+	if err != nil || len(chats) != 1 || chats[0].Predictions != 1 || chats[0].Points != 0 {
+		t.Fatal("pending result in group summary", err)
+	}
+	board, err := repo.Leaderboard(ctx, id, scoring.AllTime())
+	if err != nil || len(board) < 2 || board[0].Points != 1 {
+		t.Fatal("pending award in public ranking", err)
+	}
+	picks, err := repo.ScopedUserPredictions(ctx, user, "", &id, 10)
+	if err != nil || len(picks) != 1 {
+		t.Fatal("pending vote in form", err)
+	}
+	run("UPDATE match_settlement SET needs_vote_recount=false,revision=revision+1 WHERE poll_id=$1", poll.Value)
 	run("DELETE FROM score_award WHERE poll_id=$1", poll.Value)
 	d = read(user)
-	if d.PointsToday != 0 || len(d.Results) != 1 || !d.Results[0].Corrected {
+	if d.SettledToday != 1 || d.Standing.Predictions != 2 || d.PointsToday != 0 || len(d.Results) != 1 || !d.Results[0].Corrected {
 		t.Fatal("late correction missing")
 	}
 	third := common.NewTeamID()

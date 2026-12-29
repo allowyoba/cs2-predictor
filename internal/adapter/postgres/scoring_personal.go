@@ -21,7 +21,7 @@ const userStatsQuery = scoringAggregateSelect + `
 	  JOIN esport_match m ON m.id = p.match_id
 	  JOIN telegram_user u ON u.id = v.user_id
 	  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
-	 WHERE v.user_id = $1 AND p.status='CLOSED' AND m.status = 'FINISHED'`
+	 WHERE v.user_id = $1 AND p.status='CLOSED' AND m.status = 'FINISHED'` + excludeRecounts
 
 // userPeriodClause applies a personal-statistics period to each vote in the
 // timezone of the group where that vote was cast. This matters near midnight
@@ -123,7 +123,7 @@ func (r *ScoringRepository) UserChatStatsForPeriod(ctx context.Context, userID c
 		  JOIN esport_match m ON m.id = p.match_id
 		  LEFT JOIN score_award a ON a.poll_id = v.poll_id AND a.user_id = v.user_id
 		 WHERE v.user_id = $1
-		   AND p.status='CLOSED' AND m.status = 'FINISHED'`+clause+`
+		   AND p.status='CLOSED' AND m.status = 'FINISHED'`+excludeRecounts+clause+`
 		 GROUP BY c.id
  )
  SELECT c.id,c.title,COALESCE(n.points,0),COALESCE(n.correct_count,0),COALESCE(n.prediction_count,0),
@@ -210,7 +210,7 @@ WITH votes AS (
  LEFT JOIN event_stage es ON es.id=m.stage_id
  WHERE v.user_id=$1 AND ($2::text='' OR g.code=$2)
  AND ($3::bigint IS NULL OR p.chat_id=$3)
- AND p.status='CLOSED' AND m.status='FINISHED'
+ AND p.status='CLOSED' AND m.status='FINISHED'` + excludeRecounts + `
  AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
  AND mt1.team_id IS NOT NULL AND mt2.team_id IS NOT NULL AND ` + matchingPollSides + `
 ), picks AS (
