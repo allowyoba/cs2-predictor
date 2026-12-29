@@ -46,7 +46,8 @@ const duePollPublications = publicationAudience + `
  LEFT JOIN event_topic et ON et.chat_id=a.chat_id AND et.event_id=m.event_id
  LEFT JOIN match_poll p ON p.match_id=m.id AND p.chat_id=a.chat_id
  WHERE ` + withinPollScope + ` AND (m.scheduled_at<=$2 OR (COALESCE(eom.enabled,os.enabled) AND os.publication_mode='WAIT'))
-   AND (p.id IS NULL OR (p.status='OPEN' AND p.telegram_poll_id IS NULL AND p.telegram_message_id IS NULL))`
+   AND (p.id IS NULL OR (p.status='OPEN' AND p.telegram_poll_id IS NULL AND p.telegram_message_id IS NULL
+   AND NOT EXISTS (SELECT FROM match_poll_attempt a WHERE a.poll_id=p.id)))`
 
 func (r *CompetitionRepository) DuePollPublications(ctx context.Context, now, urgentBy time.Time) ([]prediction.PollPublication, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
@@ -88,6 +89,7 @@ func (r *PredictionRepository) RefreshPollDraft(ctx context.Context, id common.P
   topic_id=$3,closes_at=$2,updated_at=now() FROM telegram_chat c,esport_match m
   WHERE p.id=$1 AND c.id=p.chat_id AND c.active AND m.id=p.match_id AND m.scheduled_at=$2
   AND p.status='OPEN' AND p.telegram_poll_id IS NULL AND p.telegram_message_id IS NULL
+  AND NOT EXISTS (SELECT FROM match_poll_attempt a WHERE a.poll_id=p.id)
   RETURNING p.points_mode`, id.Value, closes, topic).Scan(&mode)
 	return mode, err
 }

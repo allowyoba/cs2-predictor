@@ -144,6 +144,47 @@ func TestRepairPublicationRechecksAudienceAndFreezesSuccessfulAttempt(t *testing
 	if published != nil {
 		t.Fatal("failed send counted as published")
 	}
+	t.Run("lost commit blocks duplicate delivery", func(t *testing.T) {
+		pollID := gateway.drafts[0].ID
+		rollback := errors.New("simulate save failure")
+		var token string
+		err := polls.WithPollLock(ctx, pollID, func(tx context.Context) error {
+			var err error
+			token, err = polls.ClaimMatchPoll(tx, pollID)
+			if err != nil || token == "" {
+				return errors.New("missing claim")
+			}
+			if err = polls.FinishMatchPoll(tx, pollID, token, true); err != nil {
+				return err
+			}
+			return rollback
+		})
+		if !errors.Is(err, rollback) {
+			t.Fatal(err)
+		}
+		due(0)
+		publication.Reconcile(ctx)
+		if len(gateway.drafts) != 1 {
+			t.Fatal("resent after lost commit")
+		}
+		other := pg.NewPredictionRepository(pool)
+		if err := other.WithPollLock(ctx, pollID, func(tx context.Context) error {
+			again, err := other.ClaimMatchPoll(tx, pollID)
+			if again != "" {
+				return errors.New("replacement acquired uncertain publication")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := other.FinishMatchPoll(ctx, pollID, "00000000-0000-0000-0000-000000000000", false); err == nil {
+			t.Fatal("stale release succeeded")
+		}
+		due(0)
+		if err := other.FinishMatchPoll(ctx, pollID, token, false); err != nil {
+			t.Fatal(err)
+		}
+	})
 	dst = due(1)[0]
 	settings, err := chats.Find(ctx, id)
 	if err != nil || settings == nil {

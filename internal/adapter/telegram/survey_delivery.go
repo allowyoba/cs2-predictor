@@ -31,7 +31,7 @@ func sendSurveyOnce(ctx context.Context, store surveyDeliveryStore, event common
 	if err == nil {
 		return nil
 	}
-	if !surveyRefused(err) {
+	if !deliveryRefused(err) {
 		return errSurveyUnconfirmed
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -42,7 +42,7 @@ func sendSurveyOnce(ctx context.Context, store surveyDeliveryStore, event common
 	return err
 }
 
-func surveyRefused(err error) bool {
+func deliveryRefused(err error) bool {
 	var api *APIError
 	var deferred *common.DeferredError
 	var discarded *common.DiscardedError

@@ -571,6 +571,8 @@ func (s *Service) observe(op, result string, start time.Time, count int) {
 	}
 }
 
+var ErrPollUnconfirmed = errors.New("match poll delivery unconfirmed")
+
 func (s *Service) observeEnsure(start time.Time, created *bool, resultErr *error) {
 	result := "reused"
 	if *created {
@@ -578,6 +580,9 @@ func (s *Service) observeEnsure(start time.Time, created *bool, resultErr *error
 	}
 	if *resultErr != nil {
 		result = "error"
+		if errors.Is(*resultErr, ErrPollUnconfirmed) {
+			result = "unconfirmed"
+		}
 	}
 	count := 0
 	if *created {
