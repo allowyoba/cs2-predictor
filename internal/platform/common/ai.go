@@ -1,6 +1,9 @@
 package common
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // AIComparison uses only settled matches predicted by both participants.
 type AIComparison struct {
@@ -44,6 +47,10 @@ type AIForecast struct {
 type AIStandings struct {
 	Summary AIComparison
 	Users   map[UserID]*AIComparison
+}
+
+type AIStateReader interface {
+	AIStates(context.Context, UserID, []PollID) (map[PollID]AIState, error)
 }
 
 type AIState struct {

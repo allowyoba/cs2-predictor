@@ -146,7 +146,7 @@ try {
         starts_at: open.closes_at, predicted: '2:1', ai_state: { status: 'SAVED' }, ai: { score: '1:2', reason: 'Unconfirmed forecast' } },
         { chat: 'Delayed group', game: 'CS2', first_team: 'Dawn', second_team: 'Horizon', event: 'Winter Cup', status: 'NOT_STARTED',
           voting_open: false, poll_closed: false, predicted: '1:2', poll_url: 'https://t.me/c/1123456789/39',
-          ai: { score: '2:0', reason: 'Not closed' }, consensus: { total: 3, same_score: 2, majority: 'FIRST', votes: 2 } }] : [];
+          ai_state: { status: 'RETRY' }, ai: { score: '2:0', reason: 'Not closed' }, consensus: { total: 3, same_score: 2, majority: 'FIRST', votes: 2 } }] : [];
       return route.fulfill({ json: { count: 1 + voting.length, unanswered, entries: [...voting, {
         poll_url: 'https://t.me/c/1123456789/40', voting_open: false, poll_closed: true, closes_at: new Date(Date.now() - 1000).toISOString(),
         scoring: { mode: 'series', series: 'BO5', awards: [5, 3, 1, 0] },
@@ -507,6 +507,7 @@ try {
   const undated = forecasts.locator('.active-row').filter({ hasText: 'Delayed group' });
   await undated.getByText('time to be confirmed', { exact: true }).waitFor();
   assert.equal(await undated.locator('a, .group-choice, .menu-details').count(), 0);
+  await undated.getByText('One retry is possible', { exact: false }).waitFor();
   assert.equal(await undated.getByText('Not closed').count(), 0);
   assert.equal(await undated.getByText('1:2', { exact: true }).count(), 1);
   assert.equal(await forecasts.getByText('Voting open').count(), 0);

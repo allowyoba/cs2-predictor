@@ -16,6 +16,7 @@ import (
 )
 
 type playerView struct {
+	aiStates map[common.PollID]common.AIState
 	scoring.PlayerDay
 	group       chat.Settings
 	page        int
@@ -123,6 +124,7 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 		}
 		return h.respond(ctx, target, h.Texts.Get("day.unavailable", locale), &InlineKeyboard{InlineKeyboard: [][]InlineButton{{h.backButton(locale, "d:home")}}})
 	}
+	h.loadPlayerAIStates(ctx, user, view)
 	text, rows := h.playerContent(view, locale, true)
 	origin := "d" + strconv.FormatInt(int64(view.page), 36)
 	if row := h.competitionsRow(locale, origin, view.group.ChatID); len(row) > 0 {
@@ -144,6 +146,28 @@ func (h *UpdateHandler) openPlayerDay(ctx context.Context, target replyTarget, u
 	rows = append(rows, []InlineButton{h.backButton(locale, dashboardRoute("home", view.group.ChatID))})
 	ctx = h.playerCard(ctx, view, locale, text)
 	return h.respond(ctx, target, text, &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) loadPlayerAIStates(ctx context.Context, user common.UserID, view *playerView) {
+	reader, ok := h.Scoring.(common.AIStateReader)
+	if !ok {
+		return
+	}
+	var ids []common.PollID
+	for _, item := range view.Waiting {
+		if item.ChatID == view.group.ChatID && !item.PollClosed {
+			ids = append(ids, item.PollID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	limited, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	states, err := reader.AIStates(limited, user, ids)
+	if err == nil {
+		view.aiStates = states
+	}
 }
 
 func (h *UpdateHandler) playerCard(ctx context.Context, view *playerView, locale common.LocaleCode, text string) context.Context {
@@ -278,14 +302,31 @@ func (h *UpdateHandler) dayWaiting(view *playerView, locale common.LocaleCode, f
 			line += " · " + link(url, h.Texts.Get("day.change", locale))
 		}
 		lines = append(lines, line)
-		if full && item.PollClosed && !item.VotingOpen && item.TotalVotes > 1 {
-			lines = append(lines, h.consensusLine(locale, item.Consensus, item.FirstTeamName, item.SecondTeamName, item.SameChoice, item.TotalVotes))
-		}
 		if !full {
 			break
 		}
+		if hint := h.predictionHint(item, view.aiStates[item.PollID], locale); hint != "" {
+			lines = append(lines, hint)
+		}
 	}
 	return lines
+}
+
+func (h *UpdateHandler) predictionHint(item scoring.ActivePrediction, state common.AIState, locale common.LocaleCode) string {
+	if item.PollClosed {
+		if !item.VotingOpen && item.TotalVotes > 1 {
+			return h.consensusLine(locale, item.Consensus, item.FirstTeamName, item.SecondTeamName, item.SameChoice, item.TotalVotes)
+		}
+		return ""
+	}
+	if state.Status == "" || state.Status == "DISABLED" {
+		return ""
+	}
+	key := "ui.ai_" + strings.ToLower(state.Status)
+	if text := h.Texts.Get(key, locale); text != key {
+		return italic(escapeHTML(text))
+	}
+	return ""
 }
 
 func dayMatchKey(n int, locale common.LocaleCode) string {
