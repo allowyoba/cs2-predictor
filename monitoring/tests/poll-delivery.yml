@@ -1,0 +1,35 @@
+rule_files:
+  - ../alerts.yml
+evaluation_interval: 30s
+tests:
+  - name: pending sends need a healthy fresh sampler
+    interval: 30s
+    input_series:
+      - series: 'bot_database_sampler_up{job="cs2predictor",instance="a"}'
+        values: '1x8 0x4'
+      - series: 'bot_database_sampler_last_success_timestamp_seconds{job="cs2predictor",instance="a"}'
+        values: '0x6 210+30x6'
+      - series: 'bot_database_state{state="match_poll_unconfirmed",job="cs2predictor",instance="a"}'
+        values: '1x13'
+      - series: 'bot_database_state{state="annual_poll_reserved",job="cs2predictor",instance="a"}'
+        values: '1 0x12'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PredictorPollDeliveryUnconfirmed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PredictorPollDeliveryUnconfirmed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: cs2predictor
+              instance: a
+              state: match_poll_unconfirmed
+            exp_annotations:
+              summary: Check the Telegram poll before retrying delivery or rolling back
+      - eval_time: 3m
+        alertname: PredictorPollDeliveryUnconfirmed
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: PredictorPollDeliveryUnconfirmed
+        exp_alerts: []

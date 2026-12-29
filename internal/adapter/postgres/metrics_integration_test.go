@@ -251,3 +251,31 @@ func TestDatabaseSettlementBacklogIncludesRetryDelay(t *testing.T) {
 		t.Fatalf("settlement backlog count = %v, age = %v seconds, want 1 waiting for about 20 minutes", count, age)
 	}
 }
+
+func assertPollDeliveryState(t *testing.T, ctx context.Context, pool *pgxpool.Pool, state string, want float64) {
+	t.Helper()
+	reg := prometheus.NewRegistry()
+	sampler := pg.NewStateSampler(reg, pool)
+	sampler.Sample(ctx)
+	if _, ok := sampler.DeliveryHealth(); !ok {
+		t.Fatal("failed to sample delivery state")
+	}
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() != "bot_database_state" {
+			continue
+		}
+		for _, metric := range family.Metric {
+			if len(metric.Label) == 1 && metric.Label[0].GetValue() == state {
+				if metric.GetGauge().GetValue() != want {
+					t.Fatalf("%s expected %v", state, want)
+				}
+				return
+			}
+		}
+	}
+	t.Fatalf("missing %s", state)
+}
