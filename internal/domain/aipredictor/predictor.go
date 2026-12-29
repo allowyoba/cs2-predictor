@@ -19,11 +19,17 @@ var ErrProviderRejected = errors.New("AI provider refused the request")
 var ErrInvalidAnswer = errors.New("invalid model answer")
 
 const Model = "nvidia/nemotron-3.5-super-vl:free"
-const Profile = "prematch-v4"
+const Profile = "prematch-v5"
+const FastRetryProfile = "prematch-v5-fast-retry"
+
+var ErrOutputLimit = fmt.Errorf("%w: output limit", ErrIncompleteResponse)
+var ErrChoiceCount = fmt.Errorf("%w: choice count", ErrIncompleteResponse)
+var ErrContentFiltered = fmt.Errorf("%w: content filtered", ErrProviderRejected)
 
 type Candidate struct {
-	MatchID common.MatchID
-	Modes   []competition.PointsMode
+	FastRetry bool
+	MatchID   common.MatchID
+	Modes     []competition.PointsMode
 }
 type Input struct {
 	Profile     string                   `json:"profile"`

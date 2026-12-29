@@ -179,7 +179,7 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 		t.Fatal(err)
 	}
 
-	for _, code := range []string{"invalid_answer", "save_error", "provider_rejected"} {
+	for _, code := range []string{"invalid_answer", "save_error", "provider_rejected", "timeout", "output_limit", "choice_count", "content_filtered"} {
 		rollback := errors.New("retry fixture")
 		err := pg.RunInTx(ctx, pool, func(tx context.Context) error {
 			id := matches[3].ID
@@ -189,7 +189,26 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 			if err := ai.FinishAttempt(tx, id, "FAILED", code, now); err != nil {
 				return err
 			}
-			if ok, err := ai.BeginAttempt(tx, id, now.Add(time.Minute)); err != nil || ok != (code != "provider_rejected") {
+			retry := code != "provider_rejected" && code != "content_filtered"
+			batch, err := ai.Candidates(tx, now.Add(time.Minute))
+			if err != nil {
+				return err
+			}
+			found := false
+			for _, candidate := range batch {
+				if candidate.MatchID == id {
+					found = true
+					if candidate.FastRetry != (code == "timeout" || code == "output_limit") {
+						return fmt.Errorf("incorrect retry profile for %s", code)
+					}
+				} else if candidate.FastRetry {
+					return errors.New("profile leaked to other match")
+				}
+			}
+			if found != retry {
+				return fmt.Errorf("incorrect retry selection for %s", code)
+			}
+			if ok, err := ai.BeginAttempt(tx, id, now.Add(time.Minute)); err != nil || ok != retry {
 				return fmt.Errorf("retry %s: %v %v", code, ok, err)
 			}
 			return rollback
