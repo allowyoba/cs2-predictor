@@ -488,3 +488,58 @@ func TestManualReviewSerializesIdentityAndResolution(t *testing.T) {
 		t.Fatal("winning identity missing", err)
 	}
 }
+
+func TestSavePlayerWritesOnlyChangedFields(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	repo := pg.NewRosterRepository(pool)
+	save := func(p competition.Player) competition.Player {
+		t.Helper()
+		got, err := repo.SavePlayer(ctx, competition.GameCS2, "PANDASCORE", "stable-player", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	player := competition.Player{Nickname: "First"}
+	id := save(player).ID
+	read := func() string {
+		t.Helper()
+		var got competition.Player
+		var key, version string
+		err := pool.QueryRow(ctx, `SELECT nickname,full_name,nationality,image_url,search_key,xmin::text
+ FROM player WHERE id=$1`, id.Value).Scan(&got.Nickname, &got.FullName, &got.Nationality, &got.ImageURL, &key, &version)
+		want := competition.SearchKeyBlob(player.Nickname)
+		if player.FullName != "" {
+			want += competition.SearchKeyBlob(player.FullName)
+		}
+		if err != nil || got != player || key != want {
+			t.Fatalf("profile mismatch: %v", err)
+		}
+		return version
+	}
+	assert := func(change bool, prior string) {
+		t.Helper()
+		saved := save(player)
+		if saved.ID != id || saved.Game != competition.GameCS2 || (read() != prior) != change {
+			t.Fatalf("unexpected identity or write, change=%v", change)
+		}
+	}
+	assert(false, read())
+	for _, update := range []func(){
+		func() { player.Nickname = "Second" },
+		func() { player.FullName = "Full Name" },
+		func() { player.Nationality = "SE" },
+		func() { player.ImageURL = "https://example.invalid/avatar" },
+		func() { player.FullName = "" },
+	} {
+		before := read()
+		update()
+		assert(true, before)
+		assert(false, read())
+	}
+	var stale string
+	if err := pool.QueryRow(ctx, "UPDATE player SET search_key='stale' WHERE id=$1 RETURNING xmin::text", id.Value).Scan(&stale); err != nil {
+		t.Fatal(err)
+	}
+	assert(true, stale)
+}
