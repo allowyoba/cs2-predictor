@@ -18,6 +18,10 @@ type WinnerLine struct {
 
 type OutcomeProbabilities map[competition.Outcome]float64
 
+func outcomeOrder() [3]competition.Outcome {
+	return [...]competition.Outcome{competition.OutcomeFirst, competition.OutcomeSecond, competition.OutcomeDraw}
+}
+
 func (l WinnerLine) fair(draw bool) OutcomeProbabilities {
 	prices := OutcomeProbabilities{competition.OutcomeFirst: l.First, competition.OutcomeSecond: l.Second}
 	if draw {
@@ -29,7 +33,7 @@ func (l WinnerLine) fair(draw bool) OutcomeProbabilities {
 		return nil
 	}
 	sum := 0.0
-	for _, k := range []competition.Outcome{competition.OutcomeFirst, competition.OutcomeSecond, competition.OutcomeDraw} {
+	for _, k := range outcomeOrder() {
 		price, ok := prices[k]
 		if !ok {
 			continue
@@ -125,17 +129,7 @@ func ShadowBlend(format competition.SeriesFormat, model map[string]float64, mark
 		groups[s.Outcome()] += p
 		sum += p
 	}
-	if math.Abs(sum-1) > 1e-6 || len(groups) != len(market) {
-		return nil
-	}
-	sum = 0
-	for k := range groups {
-		if !(market[k] > 0 && market[k] < 1) {
-			return nil
-		}
-		sum += market[k]
-	}
-	if math.Abs(sum-1) > 1e-6 {
+	if math.Abs(sum-1) > 1e-6 || !market.validFor(groups) {
 		return nil
 	}
 	out := map[string]float64{}
@@ -144,4 +138,21 @@ func ShadowBlend(format competition.SeriesFormat, model map[string]float64, mark
 		out[s.String()] = model[s.String()] * (1 - weight + weight*market[k]/groups[k])
 	}
 	return out
+}
+
+func (market OutcomeProbabilities) validFor(groups OutcomeProbabilities) bool {
+	if len(groups) != len(market) {
+		return false
+	}
+	sum := 0.0
+	for _, k := range outcomeOrder() {
+		if _, ok := groups[k]; !ok {
+			continue
+		}
+		if !(market[k] > 0 && market[k] < 1) {
+			return false
+		}
+		sum += market[k]
+	}
+	return math.Abs(sum-1) <= 1e-6
 }

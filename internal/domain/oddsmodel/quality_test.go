@@ -39,3 +39,36 @@ func TestSnapshotScoresAndCalibrationInputs(t *testing.T) {
 		t.Fatal("incomplete quote")
 	}
 }
+
+func TestRepeatableForecastAndMarketMetrics(t *testing.T) {
+	for _, f := range []competition.SeriesFormat{
+		{Kind: competition.BestOf, Size: 1}, {Kind: competition.FixedMaps, Size: 2},
+		{Kind: competition.BestOf, Size: 3}, {Kind: competition.BestOf, Size: 5}, {Kind: competition.FirstTo, Size: 5},
+	} {
+		scores := f.PossibleScores()
+		d := scoreDistribution(f, 0.417)
+		p := map[string]float64{}
+		match := Match{Format: f, Final: scores[0], MarketPrices: map[string]int{}}
+		for i, s := range scores {
+			p[s.String()] = d[s]
+			match.MarketPrices[s.String()] = 151 + i*67
+		}
+		_, want := EvaluateSnapshot(f, match.Final, p)
+		if want == nil {
+			t.Fatal("missing snapshot")
+		}
+		var initial marketScores
+		for i := range 128 {
+			_, got := EvaluateSnapshot(f, match.Final, p)
+			if got == nil || *got != *want {
+				t.Fatalf("%v: snapshot loss changed", f)
+			}
+			var market marketScores
+			market.add(match, scores, d[match.Final])
+			if market.matched != 1 || i > 0 && market != initial {
+				t.Fatalf("%v: market loss changed", f)
+			}
+			initial = market
+		}
+	}
+}

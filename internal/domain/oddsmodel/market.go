@@ -23,12 +23,12 @@ type marketScores struct {
 	model, market float64
 }
 
-func (s *marketScores) add(match Match, distribution map[competition.MatchScore]float64, observed float64) {
-	if len(match.MarketPrices) != len(distribution) {
+func (s *marketScores) add(match Match, options []competition.MatchScore, observed float64) {
+	if len(match.MarketPrices) != len(options) {
 		return
 	}
 	var total, implied float64
-	for score := range distribution {
+	for _, score := range options {
 		price := match.MarketPrices[score.String()]
 		if price <= 100 {
 			return
