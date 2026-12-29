@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"cs2predictor/internal/domain/aipredictor"
@@ -119,7 +120,7 @@ func TestAIPredictorRejectsLateAndInvalidRequests(t *testing.T) {
 			if tc.cancelAfterResponse {
 				provider.afterResponse = cancel
 			}
-			_ = service.predict(ctx, ctx, aipredictor.Candidate{MatchID: match.ID})
+			_ = service.predict(ctx, ctx, aipredictor.Candidate{MatchID: match.ID}, time.Time{})
 			if provider.calls != tc.wantCalls || store.saved != tc.wantSaved {
 				t.Fatalf("calls=%d saved=%d", provider.calls, store.saved)
 			}
@@ -183,7 +184,7 @@ func TestAIRequestWindow(t *testing.T) {
 			defer cancel()
 			prepare, stop := context.WithDeadline(ctx, now.Add(tc.claim))
 			defer stop()
-			if err := service.predict(ctx, prepare, aipredictor.Candidate{MatchID: match.ID, FastRetry: tc.name == "slow provider"}); err != nil {
+			if err := service.predict(ctx, prepare, aipredictor.Candidate{MatchID: match.ID, FastRetry: tc.name == "slow provider"}, time.Time{}); err != nil {
 				t.Fatal(err)
 			}
 			if tc.want == 0 {
@@ -210,5 +211,64 @@ func TestForecastFailureCategories(t *testing.T) {
 		if got := forecastFailureCode(t.Context(), e); got != code {
 			t.Fatal("wrong failure category", code)
 		}
+	}
+}
+
+type delayedAIStore struct {
+	aiTestStore
+	delay time.Duration
+}
+
+func (s *delayedAIStore) Context(ctx context.Context, m competition.Match, now time.Time) (json.RawMessage, error) {
+	time.Sleep(s.delay)
+	return s.aiTestStore.Context(ctx, m, now)
+}
+
+func TestAIJobReservesFullWindowWhenSafeToWait(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		kickoff, job, delay time.Duration
+		deferFirst          bool
+	}{
+		{"queued", 10 * time.Minute, 2 * time.Minute, 60 * time.Second, true},
+		{"urgent", 3 * time.Minute, 2 * time.Minute, 60 * time.Second, false},
+		{"short job", 10 * time.Minute, 30 * time.Second, 5 * time.Second, false},
+		{"normal", 10 * time.Minute, 2 * time.Minute, 10 * time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now().Add(tc.kickoff)
+				format, _ := competition.NewSeriesFormat(competition.BestOf, 3)
+				match := competition.Match{ID: common.NewMatchID(), Status: competition.MatchNotStarted, ScheduledAt: &start, Format: format, FirstTeam: &competition.Team{ID: common.NewTeamID()}, SecondTeam: &competition.Team{ID: common.NewTeamID()}}
+				store := &delayedAIStore{delay: tc.delay}
+				store.allow = true
+				store.candidates = []aipredictor.Candidate{{MatchID: match.ID}}
+				provider := &deadlineProvider{}
+				provider.answer = aipredictor.Answer{First: 2, Second: 1, Reason: "form", Facts: []string{}, Missing: []string{}}
+				service := AIPredictor{Store: store, Provider: provider, Catalog: aiTestCatalog{match: &match}, Clock: common.SystemUTCClock(), Log: slog.Default()}
+				run := func() {
+					ctx, cancel := context.WithTimeout(t.Context(), tc.job)
+					defer cancel()
+					if err := service.dispatch(ctx); err != nil {
+						t.Fatal(err)
+					}
+				}
+				run()
+				if tc.deferFirst {
+					if store.attempts != 0 || provider.calls != 0 {
+						t.Fatal("spent quota with only a partial window")
+					}
+					time.Sleep(time.Minute)
+					store.delay = 0
+					run()
+					if time.Until(provider.until) != AIForecastTimeout {
+						t.Fatal("retry window truncated")
+					}
+				}
+				if store.attempts != 1 || provider.calls != 1 || store.saved != 1 {
+					t.Fatal("expected one successful attempt")
+				}
+			})
+		})
 	}
 }

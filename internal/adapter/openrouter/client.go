@@ -6,8 +6,10 @@ import (
 	"context"
 	"cs2predictor/internal/platform/quota"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -56,25 +58,28 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return c.transportFailure(ctx)
+		return c.transportFailure(ctx, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if err := c.observeFailure(ctx, resp); err != nil {
 		return err
 	}
+	if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusGatewayTimeout {
+		return context.DeadlineExceeded
+	}
 	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
 			return fmt.Errorf("%w: HTTP %d", aipredictor.ErrProviderRejected, resp.StatusCode)
 		}
 		return fmt.Errorf("inference HTTP %d", resp.StatusCode)
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out); err != nil {
-		return c.transportFailure(ctx)
+		return c.transportFailure(ctx, err)
 	}
 	return nil
 }
 
-func (c *Client) transportFailure(ctx context.Context) error {
+func (c *Client) transportFailure(ctx context.Context, cause error) error {
 	// A single match deadline must not pause unrelated forecasts.
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -83,6 +88,10 @@ func (c *Client) transportFailure(ctx context.Context) error {
 		if err := c.deferRequests(ctx, "", time.Minute); err != nil {
 			return err
 		}
+	}
+	var timeout net.Error
+	if errors.As(cause, &timeout) && timeout.Timeout() {
+		return context.DeadlineExceeded
 	}
 	return fmt.Errorf("inference transport failed")
 }
