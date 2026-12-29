@@ -15,7 +15,7 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
-func TestHomeShowsOneOpenMatchThenTheSavedPick(t *testing.T) {
+func TestHomeShowsTwoOpenMatchesThenTheSavedPick(t *testing.T) {
 	server, _ := newRecordingServer(t)
 	defer server.Close()
 	h, _ := newTestHandler(t, server)
@@ -29,13 +29,13 @@ func TestHomeShowsOneOpenMatchThenTheSavedPick(t *testing.T) {
 		{ChatID: other, First: "Hidden", ClosesAt: now.Add(time.Hour), MessageID: 10},
 		{ChatID: id, First: "Expired", ClosesAt: now, MessageID: 11},
 		{ChatID: id, First: "Next & First", Second: "Beta", ClosesAt: now.Add(time.Hour), MessageID: msg, TopicID: &topic},
-		{ChatID: id, First: "Later", ClosesAt: now.Add(2 * time.Hour), MessageID: 62, TopicID: &topic},
+		{ChatID: id, First: "Later", Second: "Gamma", ClosesAt: now.Add(2 * time.Hour), MessageID: 62, TopicID: &topic},
 	}
 	for _, locale := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
 		text, rows := h.playerContent(view, locale, false)
-		if !strings.Contains(text, "A &lt; B") || !strings.Contains(text, "Next &amp; First") || !strings.Contains(text, "<tg-time ") ||
-			strings.Contains(text, "Hidden") || strings.Contains(text, "Expired") || strings.Contains(text, "Later") {
-			t.Fatal("home must show the next accessible match and its deadline")
+		if !strings.Contains(text, "A &lt; B") || !strings.Contains(text, "Next &amp; First") || strings.Count(text, "<tg-time ") != 2 ||
+			strings.Contains(text, "Hidden") || strings.Contains(text, "Expired") || !strings.Contains(text, "Later — Gamma") {
+			t.Fatal("home must show the two next accessible matches and their deadlines")
 		}
 		if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0].Style != "primary" || rows[0][0].URL == nil || !strings.HasSuffix(*rows[0][0].URL, "/21/61") {
 			t.Fatal("expected exactly one primary poll action")

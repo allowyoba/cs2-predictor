@@ -229,17 +229,24 @@ func (h *UpdateHandler) playerSummary(view *playerView, locale common.LocaleCode
 	id := view.group.ChatID
 	lines := []string{title}
 	var rows [][]InlineButton
+	now := h.Clock.Now()
 	for _, poll := range view.Open {
-		if poll.ChatID != id || !h.Clock.Now().Before(poll.ClosesAt) {
+		if poll.ChatID != id || !now.Before(poll.ClosesAt) {
 			continue
 		}
-		name := truncate(poll.First, 32) + " — " + truncate(poll.Second, 32)
+		first, second := dashboardName(poll.First, 21), dashboardName(poll.Second, 21)
 		when := poll.ClosesAt.In(view.zone).Format("02.01 15:04 MST")
-		lines = append(lines, bold(escapeHTML(name)), h.Texts.Get("private.vote_before", locale, nativeTime(poll.ClosesAt, when)))
-		if link := common.TelegramMessageURL(id.Value, &poll.MessageID, poll.TopicID); link != "" {
-			rows = append(rows, []InlineButton{primaryLink(h.Texts.Get("day.vote", locale), link)})
+		deadline := h.Texts.Get("private.vote_before", locale, nativeTime(poll.ClosesAt, when))
+		lines = append(lines, bold(escapeHTML(first+" — "+second))+" · "+deadline)
+		if len(rows) == 0 {
+			if link := common.TelegramMessageURL(id.Value, &poll.MessageID, poll.TopicID); link != "" {
+				label := h.Texts.Get("dashboard.predict", locale, truncate(first, 12), truncate(second, 12))
+				rows = append(rows, []InlineButton{primaryLink(label, link)})
+			}
 		}
-		break
+		if len(lines) == 3 {
+			break
+		}
 	}
 	if len(lines) == 1 {
 		if waiting := h.dayWaiting(view, locale, false); len(waiting) > 0 {

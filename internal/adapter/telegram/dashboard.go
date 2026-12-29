@@ -12,6 +12,10 @@ import (
 	"cs2predictor/internal/platform/common"
 )
 
+func dashboardName(s string, limit int) string {
+	return truncate(strings.Join(strings.Fields(s), " "), limit)
+}
+
 func dashboardRoute(action string, id common.ChatID) string {
 	if id.Value == 0 {
 		return "d:" + action
@@ -31,10 +35,11 @@ func (h *UpdateHandler) dashboard(ctx context.Context, target replyTarget, user 
 	var rows [][]InlineButton
 	switch {
 	case err != nil:
-		title += "\n" + h.Texts.Get("day.retry", locale)
+		title += "\n" + h.Texts.Get("dashboard.retry", locale) + "\n" + h.Texts.Get("dashboard.available", locale)
+		rows = append(rows, []InlineButton{button(h.Texts.Get("day.refresh", locale), dashboardRoute("home", id))})
 	case view != nil:
 		id = view.group.ChatID
-		summary, actions := h.playerSummary(view, locale, bold(escapeHTML(truncate(view.group.Title, 50))))
+		summary, actions := h.playerSummary(view, locale, bold(escapeHTML(dashboardName(view.group.Title, 50))))
 		title += "\n" + summary
 		rows = actions
 	case id.Value != 0:

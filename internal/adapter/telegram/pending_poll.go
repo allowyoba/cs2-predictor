@@ -46,7 +46,7 @@ func (h *UpdateHandler) pendingPollLink(ctx context.Context, user common.UserID,
 				continue
 			}
 			deadline := nativeTime(poll.ClosesAt, poll.ClosesAt.UTC().Format("02.01 15:04 UTC"))
-			return bold(escapeHTML(poll.First+" — "+poll.Second)) + "\n" + escapeHTML(poll.ChatTitle) + "\n" + h.Texts.Get("private.vote_before", locale, deadline), link
+			return bold(escapeHTML(dashboardName(poll.First, 21)+" — "+dashboardName(poll.Second, 21))) + "\n" + escapeHTML(dashboardName(poll.ChatTitle, 50)) + "\n" + h.Texts.Get("private.vote_before", locale, deadline), link
 		}
 	}
 	return "", ""
