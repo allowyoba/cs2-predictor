@@ -43,6 +43,8 @@ try {
   let accessRequests = 0;
   let accessStatus = '';
   let approvalRequired = false;
+  let chatFailure;
+  const dashboardScopes = [];
   let autoSubscribe = true;
   let pollMediaMode;
   let oddsPolicy = { enabled: false, mode: 'INFO', rankings: 'BOTH', primary: 'ODDS' };
@@ -85,7 +87,7 @@ try {
       initData: 'fixture', ready() {}, expand() {}, colorScheme: 'dark',
       openedPolls: [], openTelegramLink(url) { this.openedPolls.push(url); },
       onEvent(name, callback) { this[name] = callback; },
-      BackButton: { show() {}, hide() {}, onClick(callback) { this.click = callback; } },
+      BackButton: { show() { this.visible = true; }, hide() { this.visible = false; }, onClick(callback) { this.click = callback; } },
       setHeaderColor(color) { this.headerColor = color; },
     } };
   });
@@ -164,6 +166,11 @@ try {
       return route.fulfill({ headers: { 'Content-Language': 'en' }, json: { status: accessStatus } });
     }
     if (routePath.endsWith('/dashboard')) {
+      dashboardScopes.push(url.searchParams.get('chat'));
+      if (chatFailure && url.searchParams.has('chat')) {
+        if (chatFailure === 'denied') return route.fulfill({ status: 403, body: 'unavailable' });
+        return route.fulfill({ json: { chats: chatFailure === 'missing' ? [] : null } });
+      }
       if (firstLoad) { firstLoad = false; await firstDashboard; }
       if (approvalRequired || url.searchParams.get('chat') === '-555') {
         return route.fulfill({ status: 403, json: { status: accessStatus, operator: false } });
@@ -1406,7 +1413,40 @@ try {
   adminAllowed = true;
   for (const language of ['RU', 'EN']) {
     locale = language;
-    await page.goto('https://app.test/app/');
+    await page.goto('https://app.test/app/?screen=retired-menu');
+    await page.locator('#activeList .active-row').nth(1).waitFor();
+    assert.equal(await page.locator('#appStatus').textContent(), language === 'RU'
+      ? 'Раздел больше недоступен. Открыта главная.' : 'This section is no longer available. Home is open.');
+    const home = page.locator('#app[data-state="ready"]');
+    for (const failure of ['temporary', 'missing', 'denied']) {
+      if (failure === 'denied') await page.locator('[data-target="results"]').click();
+      const before = dashboardScopes.length;
+      chatFailure = failure;
+      await chooseChat('Other Chat');
+      const action = page.locator('#accessNotice button');
+      await action.waitFor();
+      assert.equal(await page.locator('main').isHidden(), true);
+      assert.deepEqual(dashboardScopes.slice(before), ['-556'], 'unexpected change to all chats');
+      assert.equal(await page.evaluate(() => window.Telegram.WebApp.BackButton.visible), false);
+      await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
+      assert.equal(await page.locator('.screen.is-active').getAttribute('data-screen'), failure === 'denied' ? 'results' : 'dashboard');
+      const retry = failure === 'temporary';
+      assert.equal(await action.textContent(), retry
+        ? (language === 'RU' ? 'Попробовать снова' : 'Try again')
+        : (language === 'RU' ? 'Все чаты' : 'All chats'));
+      chatFailure = undefined;
+      await action.click();
+      await home.waitFor();
+      assert.deepEqual(dashboardScopes.slice(before), ['-556', retry ? '-556' : null]);
+      if (failure === 'denied') {
+        assert.equal(await page.evaluate(() => window.Telegram.WebApp.BackButton.visible), true);
+        await page.evaluate(() => window.Telegram.WebApp.BackButton.click());
+      }
+      if (retry) {
+        await chooseChat(language === 'RU' ? 'Все чаты' : 'All chats');
+        await page.locator('#activeList .active-row').nth(1).waitFor();
+      }
+    }
     await page.locator('#activeList .active-row').nth(1).waitFor();
     assert.equal(await page.locator('html').getAttribute('lang'), language.toLowerCase());
     const preview = page.locator('#openPollList .odds-preview');

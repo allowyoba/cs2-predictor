@@ -2704,7 +2704,11 @@
   function showPersonalContent(visible) {
     for (const element of document.querySelectorAll('main, .bottom-nav, .header-actions')) element.hidden = !visible;
     if (visible) syncBackButton(activeScreen());
-    else document.querySelector('#appBack').hidden = true;
+    else {
+      document.querySelector('#appBack').hidden = true;
+      document.querySelector('#appStatus').hidden = true;
+      try { tg?.BackButton?.hide?.(); } catch (_) { /* Optional on older clients. */ }
+    }
   }
 
   let revoked = false;
@@ -2719,7 +2723,6 @@
     for (const selector of ['main', '#chatRail', '#gameRail', '#profilePill', '#appStatus', '#chatRailRow span', '#gameRailRow span']) {
       document.querySelector(selector)?.replaceChildren();
     }
-    try { tg?.BackButton?.hide?.(); } catch (_) { /* Optional on older clients. */ }
   }
 
   function showAccessNotice(kind) {
@@ -2727,7 +2730,7 @@
     const shell = document.querySelector('#app'); if (!notice || !shell) return;
     closeSheet(false);
     showPersonalContent(false);
-    if (kind !== 'failed' && dashboard && !revoked) clearPersonalContent();
+    if (kind !== 'failed' && kind !== 'chat-unavailable' && dashboard && !revoked) clearPersonalContent();
     else cancelScreenReads();
     shell.dataset.state = kind; notice.hidden = false;
     if (kind === 'forbidden') {
@@ -2737,6 +2740,13 @@
       void readAccess();
     } else if (kind === 'unauthenticated') {
       notice.replaceChildren(el('p', null, t('ui.open_the_app_from_the_bot_outside_telegram_it_can_t_verify_who_you_are')));
+    } else if (kind === 'chat-unavailable') {
+      const all = el('button', 'text-action', t('ui.all_chats'));
+      all.addEventListener('click', () => {
+        all.disabled = true;
+        void setChat(null);
+      });
+      notice.replaceChildren(el('p', null, t('ui.chat_unavailable')), all);
     } else notice.replaceChildren(failedLine(t('ui.load_failed'), loadDashboard));
     updateContextFilters();
   }
@@ -3119,9 +3129,10 @@
       const preview = activeScreen() === 'dashboard' ? dashboardPreview() : undefined;
       const data = await pending;
       if (revision !== loadVersions.get('dashboard') || suspended || revoked) return;
-      if (scope.chat !== null && !data.chats?.some((chat) => chat.id === scope.chat)) {
-        scope.chat = null;
-        return refresh();
+      if (scope.chat !== null) {
+        // A missing list means the lookup failed. An empty list is authoritative.
+        if (!Array.isArray(data.chats)) return showAccessNotice('failed');
+        if (!data.chats.some((chat) => chat.id === scope.chat)) return showAccessNotice('chat-unavailable');
       }
       closeSheet(false);
       i18n.setLocale(data.user.locale);
@@ -3134,10 +3145,15 @@
       if (notice) notice.hidden = true;
       showPersonalContent(true);
       document.querySelector('#app').dataset.state = 'ready'; updateContextFilters();
+      if (unavailableLaunch) {
+        unavailableLaunch = false;
+        announce('ui.section_unavailable');
+      }
     } catch (error) {
       if (revision !== loadVersions.get('dashboard')) return;
       if (error instanceof ForbiddenError && error.requiresApproval) showAccessNotice('forbidden');
       else if (error instanceof UnauthenticatedError) showAccessNotice('unauthenticated');
+      else if (error instanceof ForbiddenError && scope.chat !== null) showAccessNotice('chat-unavailable');
       else showAccessNotice('failed');
     }
   }
@@ -4527,6 +4543,7 @@
 
   const screens = [...document.querySelectorAll('.screen')];
   const navButtons = [...document.querySelectorAll('[data-target]')];
+  let unavailableLaunch = false;
   const screenStack = [];
   const screenScroll = new Map();
   const parentTab = { favorites: 'profile', schedule: 'dashboard', playoffs: 'results', comparison: 'results', duels: 'results', history: 'results', achievements: 'profile', settings: 'profile', admin: 'profile', 'admin-settings': 'profile', help: 'profile' };
@@ -4535,7 +4552,7 @@
 
   function goBack() {
     if (activeSheet) { closeSheet(); return; }
-    if (revoked || suspended) return;
+    if (revoked || suspended || document.querySelector('main').hidden) return;
     const current = activeScreen();
     if (returnInMenu(current)) return;
     if (current === 'menu' && !screenStack.length && document.querySelector('#menuDirectory').hidden) {
@@ -4618,7 +4635,7 @@
     if (inline) inline.hidden = document.querySelector('main').hidden ||
       (!subpage && !screenStack.length && !parentTab[name] && name !== 'profile');
     const back = tg?.BackButton; if (!back) return;
-    try { if (!activeSheet && name === 'dashboard' && screenStack.length === 0) back.hide(); else back.show(); }
+    try { if (document.querySelector('main').hidden || (!activeSheet && name === 'dashboard' && !screenStack.length)) back.hide(); else back.show(); }
     catch (_) { /* The in-app button remains available. */ }
   }
 
@@ -4889,7 +4906,9 @@
       tg?.onEvent?.('deactivated', suspend);
       tg?.onEvent?.('activated', resume);
     } catch (_) { /* Browser visibility events still work. */ }
-    showScreen(params.get('screen') || 'dashboard');
+    const launch = params.get('screen') || 'dashboard';
+    unavailableLaunch = !screens.some((screen) => screen.dataset.screen === launch);
+    showScreen(launch);
     void loadDashboard();
   }
 
