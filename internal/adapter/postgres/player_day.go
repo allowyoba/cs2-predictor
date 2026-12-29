@@ -92,7 +92,7 @@ func (r *ScoringRepository) playerRank(ctx context.Context, user common.UserID, 
         c.exact_tiebreak,COALESCE(m.actual_started_at,m.scheduled_at) played,
         (`+predictedWinnerTeamSQL+`) IS NOT DISTINCT FROM (`+actualWinnerTeamSQL+`) correct
  FROM match_poll p JOIN telegram_chat c ON c.id=p.chat_id AND c.active
- JOIN match_settlement ms ON ms.poll_id=p.id
+ JOIN match_settlement ms ON ms.poll_id=p.id AND NOT ms.needs_vote_recount
  JOIN esport_match m ON m.id=p.match_id
  JOIN match_team mt1 ON mt1.match_id=m.id AND mt1.position=1
  JOIN match_team mt2 ON mt2.match_id=m.id AND mt2.position=2
@@ -129,7 +129,7 @@ func (r *ScoringRepository) playerResults(ctx context.Context, user common.UserI
 	rows, err := executor(ctx, r.pool).Query(ctx, `
  WITH latest AS (
  SELECT p.id,p.status,p.match_id,v.option_index,p.first_team_id,p.second_team_id,ms.settled_at,ms.revision
- FROM match_poll p JOIN match_settlement ms ON ms.poll_id=p.id
+ FROM match_poll p JOIN match_settlement ms ON ms.poll_id=p.id AND NOT ms.needs_vote_recount
  JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1
  WHERE p.chat_id=$2 AND p.status='CLOSED' AND ms.settled_at>=$3 AND ms.settled_at<$4
  ORDER BY ms.settled_at DESC,p.id DESC LIMIT 3

@@ -218,6 +218,9 @@ const scoringAggregateSelect = `
 	       COUNT(DISTINCT v.poll_id) AS prediction_count,
 	       COUNT(DISTINCT m.event_id) AS tournament_count`
 
+// Do not mix an updated vote with the award from its previous revision.
+const excludeRecounts = ` AND NOT EXISTS (SELECT 1 FROM match_settlement recount WHERE recount.poll_id=p.id AND recount.needs_vote_recount)`
+
 // Scope votes once, then aggregate without ranking every tournament again.
 const leaderboardWinsQuery = `
 	WITH scoped AS (
@@ -251,17 +254,26 @@ func (r *ScoringRepository) SettlementRanks(ctx context.Context, chatID common.C
 	return r.leaderboard(ctx, chatID, period, false)
 }
 
+func leaderboardVisibility(majorFinal, details bool) string {
+	var clause string
+	if majorFinal {
+		clause = " AND p.status <> 'CANCELLED' AND EXISTS (SELECT 1 FROM match_settlement ms WHERE ms.poll_id=p.id)"
+	}
+	if details {
+		clause += excludeRecounts
+	}
+	return clause
+}
+
 func (r *ScoringRepository) leaderboard(ctx context.Context, chatID common.ChatID, period scoring.StatsPeriod, details bool) ([]scoring.UserStanding, error) {
 	zone, err := r.periodTimezone(ctx, chatID, period)
 	if err != nil {
 		return nil, err
 	}
 	clause, extraArgs := periodClause(period, zone)
-	if period.MajorFinal {
-		clause += " AND p.status <> 'CANCELLED' AND EXISTS (SELECT 1 FROM match_settlement ms WHERE ms.poll_id=p.id)"
-	}
 	args := append([]any{chatID.Value}, extraArgs...)
 	args = append(args, period.EventID.Value)
+	visible := leaderboardVisibility(period.MajorFinal, details)
 	selectBoard := fmt.Sprintf(leaderboardWinsSelect, len(args))
 	args = append(args, scoring.LeaderboardMaxParticipants)
 	limitPlaceholder := fmt.Sprintf("$%d", len(args))
@@ -270,7 +282,7 @@ func (r *ScoringRepository) leaderboard(ctx context.Context, chatID common.ChatI
 	// capped result still keeps the true top LeaderboardMaxParticipants
 	// participants (and in the same relative order DenseRank would produce)
 	// rather than an arbitrary DB-order-dependent subset.
-	rows, err := executor(ctx, r.pool).Query(ctx, leaderboardWinsQuery+clause+selectBoard+`
+	rows, err := executor(ctx, r.pool).Query(ctx, leaderboardWinsQuery+visible+clause+selectBoard+`
 		 GROUP BY u.id, u.display_name
 		 ORDER BY points DESC, exact_count DESC, prediction_count DESC, u.id ASC
 		 LIMIT `+limitPlaceholder, args...)
