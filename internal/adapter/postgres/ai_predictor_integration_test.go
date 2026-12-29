@@ -131,11 +131,42 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 		t.Fatal(err)
 	}
 
+	for _, tc := range []struct{ daily, monthly, want int }{{49, 49, 1}, {50, 50, 0}, {0, 898, 2}, {0, 900, 0}} {
+		day := now.Format("2006-01-02")
+		if _, err := pool.Exec(ctx, `INSERT INTO provider_request_budget(provider,day,attempts) VALUES('openrouter-ai',$1::date,$2),
+ ('openrouter-ai',CASE WHEN extract(day from $1::date)=1 THEN $1::date+1 ELSE $1::date-1 END,$3)`, day, tc.daily, tc.monthly-tc.daily); err != nil {
+			t.Fatal(err)
+		}
+		batch, err := ai.Candidates(ctx, now)
+		if err != nil || len(batch) != tc.want {
+			t.Fatalf("capacity %+v returned %d: %v", tc, len(batch), err)
+		}
+		for i, item := range batch {
+			if item.MatchID != candidates[i].MatchID {
+				t.Fatal("capacity changed priority")
+			}
+		}
+		if tc.want == 0 {
+			var denied int
+			if err := pool.QueryRow(ctx, "SELECT count(*) FROM ai_prediction_opportunity WHERE last_quota_denied_at=$1 AND first_selected_at IS NOT NULL", now).Scan(&denied); err != nil || denied != 4 {
+				t.Fatal("quota denial not recorded", err)
+			}
+		}
+		if _, err := pool.Exec(ctx, "DELETE FROM provider_request_budget WHERE provider='openrouter-ai'"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rollbackCooldown := errors.New("cooldown fixture")
 	if err := pg.RunInTx(ctx, pool, func(tx context.Context) error {
 		until := now.Add(3 * time.Minute)
 		if err := pg.NewOddsRepository(pool).DeferProvider(tx, "openrouter-ai", until); err != nil {
 			return err
+		}
+		if batch, err := ai.Candidates(tx, now); err != nil || len(batch) != 0 {
+			return fmt.Errorf("preflight during cooldown: %v", err)
+		}
+		if batch, err := ai.Candidates(tx, until); err != nil || len(batch) != 4 {
+			return fmt.Errorf("preflight at reset: %v", err)
 		}
 		if ok, err := ai.BeginAttempt(tx, matches[0].ID, now); err != nil || ok {
 			return fmt.Errorf("claim during cooldown: %v", err)
