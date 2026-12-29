@@ -114,9 +114,7 @@ func activeHandler(deps MiniAppDeps, active MiniAppActive, authz MiniAppAuthoriz
 			return
 		}
 		states := map[common.PollID]common.AIState{}
-		if reader, ok := active.(interface {
-			AIStates(context.Context, common.UserID, []common.PollID) (map[common.PollID]common.AIState, error)
-		}); ok {
+		if reader, ok := active.(common.AIStateReader); ok && len(rows) > 0 {
 			ids := make([]common.PollID, len(rows))
 			for i, row := range rows {
 				ids[i] = row.PollID
@@ -146,6 +144,9 @@ func activeEntry(row scoring.ActivePrediction, now time.Time, state *common.AISt
 	closed := row.PollClosed && !row.VotingOpen
 	if !closed {
 		row.Consensus, forecast = nil, nil
+	}
+	if state != nil && state.Status != "SAVED" {
+		forecast = nil
 	}
 	deadline := row.VotingDeadline()
 	if deadline.IsZero() {

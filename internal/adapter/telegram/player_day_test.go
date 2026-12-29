@@ -189,3 +189,54 @@ func TestSavedPredictionScheduleAndEditSafety(t *testing.T) {
 		}
 	}
 }
+
+type stateDayFake struct {
+	playerDayFake
+	ids  []common.PollID
+	fail bool
+}
+
+func (s *stateDayFake) AIStates(_ context.Context, _ common.UserID, ids []common.PollID) (map[common.PollID]common.AIState, error) {
+	s.ids = append(s.ids, ids...)
+	if s.fail {
+		return nil, errors.New("offline")
+	}
+	return map[common.PollID]common.AIState{ids[0]: {Status: "RETRY"}, ids[1]: {Status: "PAUSED"}}, nil
+}
+
+func TestPlayerDayPrivateAIStatus(t *testing.T) {
+	server, _ := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	reader := &stateDayFake{}
+	h.Scoring = reader
+	id := common.ChatID{Value: -1001}
+	view := &playerView{group: chat.Settings{ChatID: id}, zone: time.UTC}
+	for i := range 4 {
+		item := scoring.ActivePrediction{ChatID: id, PollID: common.NewPollID(), FirstTeamName: "Team", PollClosed: i == 2}
+		if i == 3 {
+			item.ChatID.Value--
+		}
+		view.Waiting = append(view.Waiting, item)
+	}
+	h.loadPlayerAIStates(t.Context(), common.UserID{Value: 42}, view)
+	if len(reader.ids) != 2 || reader.ids[0] != view.Waiting[0].PollID || reader.ids[1] != view.Waiting[1].PollID {
+		t.Fatal("unscoped AI lookup")
+	}
+	for _, locale := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		text, _ := h.playerContent(view, locale, true)
+		summary, _ := h.playerContent(view, locale, false)
+		for _, key := range []string{"ui.ai_retry", "ui.ai_paused"} {
+			label := h.Texts.Get(key, locale)
+			if label == key || strings.Count(text, label) != 1 || strings.Contains(summary, label) {
+				t.Fatal("invalid AI hint", key)
+			}
+		}
+	}
+	reader.fail = true
+	view.aiStates = nil
+	h.loadPlayerAIStates(t.Context(), common.UserID{Value: 42}, view)
+	if text, _ := h.playerContent(view, common.LocaleEN, true); !strings.Contains(text, "Team") || len(view.aiStates) != 0 {
+		t.Fatal("status outage broke predictions")
+	}
+}

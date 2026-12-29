@@ -868,6 +868,22 @@ func TestAIRegistrationIsSpecificToEachPoll(t *testing.T) {
 		t.Fatal("spent quota before deadline reconciliation", err)
 	}
 	run("UPDATE match_poll SET closes_at=$2 WHERE id=$1", ids[0].Value, start)
+	check("PENDING", "UNAVAILABLE")
+	run("INSERT INTO ai_prediction_attempt(match_id,attempted_at,status,finished_at,error_code) VALUES($1,now(),'FAILED',now(),'timeout')", m.ID.Value)
+	check("RETRY", "UNAVAILABLE")
+	run("INSERT INTO provider_retry_state(provider,retry_after) VALUES('openrouter-ai',now()+interval '2 minutes')")
+	check("PAUSED", "UNAVAILABLE")
+	run("UPDATE provider_retry_state SET retry_after=now()+interval '20 minutes' WHERE provider='openrouter-ai'")
+	check("UNAVAILABLE", "UNAVAILABLE")
+	run("DELETE FROM provider_retry_state WHERE provider='openrouter-ai'")
+	run("INSERT INTO provider_request_budget(provider,day,attempts) VALUES('openrouter-ai',(now() AT TIME ZONE 'UTC')::date,50)")
+	check("QUOTA", "UNAVAILABLE")
+	run("DELETE FROM provider_request_budget WHERE provider='openrouter-ai'")
+	run("UPDATE ai_prediction_attempt SET attempts=2 WHERE match_id=$1", m.ID.Value)
+	check("FAILED", "UNAVAILABLE")
+	run("UPDATE ai_prediction_attempt SET attempts=1,error_code='provider_rejected' WHERE match_id=$1", m.ID.Value)
+	check("FAILED", "UNAVAILABLE")
+	run("DELETE FROM ai_prediction_attempt WHERE match_id=$1", m.ID.Value)
 	if ok, err := ai.BeginAttemptForMatch(ctx, m, now); err != nil || !ok {
 		t.Fatal("eligible poll unavailable", err)
 	}

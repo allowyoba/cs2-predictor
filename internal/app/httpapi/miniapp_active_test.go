@@ -356,3 +356,13 @@ func TestChatStatisticsAndMedalsShareFilters(t *testing.T) {
 		t.Fatal("missing actor, chat or game in grouped query")
 	}
 }
+
+func TestClosedActiveForecastRequiresConsistentStatus(t *testing.T) {
+	row := scoring.ActivePrediction{PollClosed: true}
+	for _, status := range []string{"SAVED", "STALE", "DISABLED", "RETRY", "PAUSED", "UNAVAILABLE"} {
+		entry := activeEntry(row, time.Now(), &common.AIState{Status: status}, &common.AIForecast{Score: "2:1"})
+		if (entry.AI != nil) != (status == "SAVED") {
+			t.Fatal("forecast inconsistent with", status)
+		}
+	}
+}
