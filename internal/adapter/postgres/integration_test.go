@@ -6273,3 +6273,76 @@ func TestPrimaryProbe_ReplacesReadOnlySession(t *testing.T) {
 		t.Fatal("accepted read-only runtime connection")
 	}
 }
+
+func TestOutboxRejectsStaleOwner(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	store := pg.NewOutbox(pool)
+	id, err := store.Enqueue(ctx, "chat", "-1", "telegram.match-result", "{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var at time.Time
+	if err := pool.QueryRow(ctx, "SELECT occurred_at FROM outbox_event WHERE id=$1", id).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	cfg := pool.Config()
+	cfg.MaxConns = 1
+	sessions, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	var pid int
+	if err := sessions.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	const name = "cs2predictor:outbox"
+	lock := pg.NewClusterLock(sessions)
+	var stale context.Context
+	held, err := lock.Execute(ctx, name, func(work context.Context) error {
+		stale = context.WithoutCancel(work)
+		var killed bool
+		if err := pool.QueryRow(ctx, "SELECT pg_terminate_backend($1, 2000)", pid).Scan(&killed); err != nil || !killed {
+			t.Fatalf("terminate: %v", err)
+		}
+		next, err := pg.NewClusterLock(pool).Execute(ctx, name, func(current context.Context) error {
+			for _, err := range []error{
+				store.Published(stale, id, at), store.Failed(stale, id, at, "failed"),
+				store.Defer(stale, id, at, at.Add(time.Hour)), store.Discard(stale, id, at, "discard"),
+				store.HoldRecipient(stale, -1, at.Add(time.Hour)),
+			} {
+				if err == nil {
+					t.Fatal("stale worker mutated delivery")
+				}
+			}
+			return store.Published(context.WithoutCancel(current), id, at)
+		})
+		if !next || err != nil {
+			t.Fatalf("replacement owner: %v", err)
+		}
+		return nil
+	})
+	if !held || err == nil {
+		t.Fatal("lock loss not reported")
+	}
+	var published bool
+	if err := pool.QueryRow(ctx, "SELECT published_at IS NOT NULL AND discarded_at IS NULL AND attempts=0 FROM outbox_event WHERE id=$1", id).Scan(&published); err != nil || !published {
+		t.Fatalf("publication: %v", err)
+	}
+	held, err = lock.Execute(ctx, name, func(work context.Context) error {
+		stale = context.WithoutCancel(work)
+		return nil
+	})
+	if !held || err != nil {
+		t.Fatal("owner recovery failed")
+	}
+	held, err = lock.Execute(ctx, name, func(context.Context) error {
+		if store.HoldRecipient(stale, -1, at.Add(time.Hour)) == nil {
+			t.Fatal("released handle reused")
+		}
+		return nil
+	})
+	if !held || err != nil {
+		t.Fatal("session reuse failed")
+	}
+}

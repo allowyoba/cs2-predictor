@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -56,6 +57,10 @@ func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx 
 	}
 
 	work, cancel := context.WithCancelCause(ctx)
+	owner := &lockOwner{session: conn, cancel: cancel}
+	if name == "cs2predictor:outbox" {
+		work = context.WithValue(work, outboxOwnerKey{}, owner)
+	}
 	stop := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
@@ -67,12 +72,7 @@ func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx 
 				done <- nil
 				return
 			case <-ticker.C:
-				probe, finish := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-				var ok bool
-				err := conn.QueryRow(probe, "SELECT "+writableSQL).Scan(&ok)
-				finish()
-				if err != nil || !ok {
-					loss := errors.Join(errLockSession, err)
+				if loss := owner.probe(ctx); loss != nil {
 					cancel(loss)
 					done <- loss
 					return
@@ -84,7 +84,11 @@ func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx 
 		close(stop)
 		defer cancel(nil)
 		// Only one goroutine may use the session at a time.
-		if loss := <-done; loss != nil {
+		loss := <-done
+		owner.mu.Lock()
+		owner.session = nil
+		owner.mu.Unlock()
+		if loss != nil {
 			discard()
 			result = errors.Join(result, loss)
 			return
@@ -101,3 +105,49 @@ func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx 
 }
 
 var errLockSession = errors.New("advisory lock session unavailable or read-only")
+
+type outboxOwnerKey struct{}
+
+// One handle per acquisition, invalidated before the session returns to the pool.
+type lockOwner struct {
+	mu      sync.Mutex
+	session *pgxpool.Conn
+	cancel  context.CancelCauseFunc
+}
+
+func (l *lockOwner) probe(ctx context.Context) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.session == nil {
+		return errLockSession
+	}
+	probe, finish := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer finish()
+	var ok bool
+	err := l.session.QueryRow(probe, "SELECT "+writableSQL).Scan(&ok)
+	if err != nil || !ok {
+		l.session = nil
+		return errors.Join(errLockSession, err)
+	}
+	return nil
+}
+
+// Even a shutdown acknowledgement must use the backend holding the lock.
+func (o *Outbox) deliveryWrite(ctx context.Context, query string, args ...any) error {
+	owner, _ := ctx.Value(outboxOwnerKey{}).(*lockOwner)
+	if owner == nil {
+		_, err := executor(ctx, o.pool).Exec(ctx, query, args...)
+		return err
+	}
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	if owner.session == nil || InTransaction(ctx) {
+		return errLockSession
+	}
+	_, err := owner.session.Exec(ctx, query, args...)
+	if err != nil && owner.session.Conn().IsClosed() {
+		owner.session = nil
+		owner.cancel(errLockSession)
+	}
+	return err
+}

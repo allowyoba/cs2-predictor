@@ -219,11 +219,10 @@ func (o *Outbox) reserveOtherDestinations(ctx context.Context, batch []pendingOu
 }
 
 func (o *Outbox) Published(ctx context.Context, id uuid.UUID, occurredAt time.Time) error {
-	_, err := executor(ctx, o.pool).Exec(ctx,
+	return o.deliveryWrite(ctx,
 		`UPDATE outbox_event SET published_at = now(), discarded_at = NULL, last_error = NULL,
           payload = CASE WHEN `+surveyInFlight+` THEN payload-'surveyAttempt'-'surveyAttemptAt' ELSE payload END
 		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL`, id, occurredAt)
-	return err
 }
 
 func outboxErrorText(message string) string {
@@ -240,23 +239,21 @@ func outboxErrorText(message string) string {
 }
 
 func (o *Outbox) Failed(ctx context.Context, id uuid.UUID, occurredAt time.Time, errText string) error {
-	_, err := executor(ctx, o.pool).Exec(ctx,
+	return o.deliveryWrite(ctx,
 		`UPDATE outbox_event SET attempts = CASE WHEN `+surveyInFlight+` THEN $4 ELSE attempts + 1 END,
          last_error = CASE WHEN `+surveyInFlight+` THEN 'survey_unconfirmed' ELSE $3 END,
 		 next_attempt_at = now() + make_interval(secs => least(300, power(2, attempts)::int))
 		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`, id, occurredAt, outboxErrorText(errText), common.OutboxMaxAttempts)
-	return err
 }
 
 // Defer pushes a message's next attempt out to a given time without
 // touching its attempt count — see common.Outbox.Defer for why the two are
 // different things.
 func (o *Outbox) Defer(ctx context.Context, id uuid.UUID, occurredAt time.Time, until time.Time) error {
-	_, err := executor(ctx, o.pool).Exec(ctx,
+	return o.deliveryWrite(ctx,
 		`UPDATE outbox_event SET next_attempt_at = $3
 		 WHERE id = $1 AND occurred_at = $2 AND published_at IS NULL AND discarded_at IS NULL`,
 		id, occurredAt, until)
-	return err
 }
 
 // DeadLetters and ReplayDeadLetters are the operator's view of the
@@ -321,7 +318,7 @@ func (o *Outbox) ReplayReviewed(ctx context.Context, revision string) (int, erro
 
 func (o *Outbox) Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time, reason string) error {
 	// Release a cancelled initial question in the same write, never a published one.
-	_, err := executor(ctx, o.pool).Exec(ctx, `
+	return o.deliveryWrite(ctx, `
 		WITH cancelled AS (
 		 UPDATE outbox_event SET discarded_at=now(), last_error=$3
 		 WHERE id=$1 AND occurred_at=$2 AND published_at IS NULL AND discarded_at IS NULL AND NOT `+surveyInFlight+`
@@ -332,17 +329,15 @@ func (o *Outbox) Discard(ctx context.Context, id uuid.UUID, occurredAt time.Time
 		AND r.chat_id::text=c.aggregate_id AND r.period_key=c.question
 		AND NOT EXISTS (SELECT 1 FROM settings_survey_poll s
 		                WHERE s.chat_id=r.chat_id AND s.payload->>'setupKey'=r.period_key)`, id, occurredAt, outboxErrorText(reason))
-	return err
 }
 
 const pendingTelegramDelivery = `o.published_at IS NULL AND o.discarded_at IS NULL AND o.event_type LIKE 'telegram.%'`
 
 func (o *Outbox) HoldRecipient(ctx context.Context, destination int64, until time.Time) error {
-	_, err := executor(ctx, o.pool).Exec(ctx, `
+	return o.deliveryWrite(ctx, `
 		INSERT INTO outbox_recipient_hold(destination, until_at) VALUES ($1::bigint::text, $2)
 		ON CONFLICT (destination) DO UPDATE SET until_at=GREATEST(outbox_recipient_hold.until_at, EXCLUDED.until_at)`,
 		destination, until)
-	return err
 }
 
 const unavailableOutboxRecipients = `
