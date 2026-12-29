@@ -24,10 +24,35 @@ func TestAnnualElectionPersistenceAndFinalAward(t *testing.T) {
 	}
 	b.PollID = "annual-1"
 	b.MessageID = 42
-	if err := repo.Sent(ctx, b); err != nil {
+	token, claimErr := repo.ClaimSend(ctx, b)
+	if claimErr != nil || token == "" {
+		t.Fatal("claim", claimErr)
+	}
+	replacement := pg.NewElectionRepository(pool)
+	if again, err := replacement.ClaimSend(ctx, b); err != nil || again != "" {
+		t.Fatal("second owner acquired in-flight ballot", err)
+	}
+	if pending, err := replacement.Pending(ctx); err != nil || len(pending) != 0 {
+		t.Fatal("uncertain ballot returned to queue", err)
+	}
+	if err := repo.ReleaseSend(ctx, b, token); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Sent(ctx, b); err != nil {
+	stale := token
+	token, claimErr = replacement.ClaimSend(ctx, b)
+	if claimErr != nil || token == "" || token == stale {
+		t.Fatal("missing replacement claim", claimErr)
+	}
+	if err := repo.ReleaseSend(ctx, b, stale); err == nil {
+		t.Fatal("stale release")
+	}
+	if err := repo.Sent(ctx, b, stale); err == nil {
+		t.Fatal("stale receipt")
+	}
+	if err := repo.Sent(ctx, b, token); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Sent(ctx, b, token); err != nil {
 		t.Fatal(err)
 	}
 	var checks int
