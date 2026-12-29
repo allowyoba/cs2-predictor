@@ -689,6 +689,8 @@ set.
 Migrations live in `internal/adapter/postgres/migrations/`, run through goose on startup, one per transaction.
 One-way by design — nothing rolls back automatically.
 
+[Standalone migrations and HA preparation](docs/HA.md)
+
 ## Building the image
 
 ```bash

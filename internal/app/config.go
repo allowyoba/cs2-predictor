@@ -178,6 +178,12 @@ type HTTPClientConfig struct {
 	ResponseTimeout time.Duration
 }
 
+// DatabaseCredentials also serves the standalone migration command.
+func DatabaseCredentials() (string, string, string) {
+	return envString("DATABASE_URL", "postgresql://localhost:5432/cs2predictor"),
+		envString("DATABASE_USER", "cs2predictor"), envString("DATABASE_PASSWORD", "cs2predictor")
+}
+
 func envString(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -280,9 +286,7 @@ func LoadConfig() (Config, error) {
 	var cfg Config
 	cfg.Port = envString("PORT", "8080")
 
-	cfg.DatabaseURL = envString("DATABASE_URL", "postgresql://localhost:5432/cs2predictor")
-	cfg.DatabaseUser = envString("DATABASE_USER", "cs2predictor")
-	cfg.DatabasePassword = envString("DATABASE_PASSWORD", "cs2predictor")
+	cfg.DatabaseURL, cfg.DatabaseUser, cfg.DatabasePassword = DatabaseCredentials()
 	// Above the number of scheduled jobs on purpose: each one holds a
 	// cluster lock — and with it a pooled connection — for as long as it
 	// runs, including while it waits on a provider's API. Sized below the
