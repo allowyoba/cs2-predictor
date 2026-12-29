@@ -117,7 +117,7 @@ ps: ## Show development stack container status
 
 ## --- Deployment ---
 
-ANSIBLE_PLAYBOOKS := site.yml bootstrap.yml deploy.yml webhook.yml notify_failure.yml scheduled_backup.yml firewall.yml
+ANSIBLE_PLAYBOOKS := roles_lab.yml site.yml bootstrap.yml deploy.yml webhook.yml notify_failure.yml scheduled_backup.yml firewall.yml
 
 .PHONY: deploy-check
 deploy-check: ## Syntax-check the Ansible playbooks and shellcheck scripts/ — what CI runs (needs: pip install ansible-core)

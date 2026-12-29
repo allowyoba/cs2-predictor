@@ -3,6 +3,35 @@
 Production still runs one bot. Keep its existing Compose command, endpoint and webhook.
 No production failover or second writer is required for these checks.
 
+## Process roles
+
+Choose one command argument on the same image. Leave production unchanged.
+Never combine an all-in-one process and split roles on the same database.
+
+| Argument | HTTP | Jobs |
+|---|---|---|
+| omitted or `all` | All routes | Apply migrations and run every enabled job |
+| `api` | Webhook, Mini App and operations | Local database and player activity samples |
+| `worker` | Operations only | Outbox delivery and result acknowledgement |
+| `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
+| `migrate` | None | Apply migrations and exit |
+
+Operations include liveness, readiness, metrics and version. Keep them private.
+Each split process needs normal runtime configuration and performs Telegram
+identity lookup. Each checks all required migration versions before starting
+without applying changes. A newer additive migration is allowed. Check
+compatibility separately. Budget connections across all pools. Use one
+scheduler until startup effects and writes are fenced. Keep webhook registration
+in the existing deployment job and route traffic only to ready API processes.
+
+For a disposable local exercise, set `ROLE_TEST_IMAGE` to the candidate image
+and run `ansible-playbook -i localhost, ansible/roles_lab.yml` at the repository
+root. The playbook creates a unique Compose project with an internal network,
+fixture credentials, a mock server and PostgreSQL. It waits for the migration
+and three ready roles, checks timer ownership and removes the project.
+The release smoke also checks HTTP isolation with scheduling disabled.
+These tests do not exercise provider availability or multi-host failover.
+
 ## Migration job
 
 Run the candidate image with the single argument `migrate`. Inject only
@@ -45,7 +74,7 @@ three migrators against an empty database and checks a canceled lock wait.
 |---|---|---|
 | Telegram updates | Native vote inbox and leased handling of other updates | Extend durable processing to callbacks and other actions, fence changes by owner |
 | Outbound delivery | Outbox, recipient holds and delivery receipts in PostgreSQL | Protect ambiguous sends and ordering across workers after lost ownership |
-| Jobs | Startup and timers in cmd/bot, ClusterLock on a dedicated session | Separate API, worker and scheduler roles, reject stale revisions on write |
+| Jobs | Startup and timers in cmd/bot, ClusterLock on a dedicated session | Fence startup effects and reject stale revisions on write |
 | Limits and caches | Database reservations and cooldowns, process-local Telegram limiters, OpenRouter catalogue check and PandaScore maps cache | Shared limiting and request coalescing, prove equal usage at the same load |
 | Readiness | Writable session checks, HTTP health endpoints and local job metrics | Role checks, reconnect and drain tests, bounded aggregate pool use |
 | Files | Embedded Mini App, host backup timer and local deployment metadata | One backup owner, independent WAL archiving, verified PITR and a shared release revision |

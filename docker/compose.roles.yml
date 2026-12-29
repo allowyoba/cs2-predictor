@@ -1,0 +1,71 @@
+name: cs2predictor-roles-lab
+
+x-database: &database
+  DATABASE_URL: postgresql://db:5432/fixture
+  DATABASE_USER: fixture
+  DATABASE_PASSWORD: fixture-password
+
+x-runtime: &runtime
+  image: ${ROLE_TEST_IMAGE:?set the local test image}
+  environment:
+    <<: *database
+    TELEGRAM_BOT_TOKEN: "100001:fixture-token"
+    TELEGRAM_WEBHOOK_SECRET: local-release-smoke-secret
+    TELEGRAM_BASE_URL: http://mock:8090
+    PANDASCORE_TOKEN: fixture-token
+    PANDASCORE_BASE_URL: http://mock:8090
+    VALVE_VRS_ENABLED: "false"
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    mock:
+      condition: service_healthy
+  stop_grace_period: 25s
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://localhost:8080/healthz/ready"]
+    interval: 3s
+    timeout: 5s
+    retries: 12
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: fixture
+      POSTGRES_USER: fixture
+      POSTGRES_PASSWORD: fixture-password
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "fixture", "-d", "fixture"]
+      interval: 2s
+      retries: 15
+  mock:
+    image: python:3.12-alpine
+    volumes:
+      - ../scripts/release-image-smoke.py:/fixture.py:ro
+    command: ["python", "-c", "import runpy; exec(runpy.run_path('/fixture.py')['MOCK'])"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost',8090),1).close()"]
+      interval: 3s
+      retries: 10
+  migrate:
+    image: ${ROLE_TEST_IMAGE:?set the local test image}
+    command: ["migrate"]
+    environment: *database
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    <<: *runtime
+    command: ["api"]
+  scheduler:
+    <<: *runtime
+    command: ["scheduler"]
+  worker:
+    <<: *runtime
+    command: ["worker"]
+
+networks:
+  default:
+    internal: true

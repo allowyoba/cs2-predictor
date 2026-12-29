@@ -148,6 +148,16 @@ jobs:
             --baseline cs2predictor:ci-predecessor --baseline-commit "$BASELINE_COMMIT" \
             --candidate cs2predictor:ci-scan --commit "$CANDIDATE_COMMIT"
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Verify timer ownership with scheduling enabled
+        env:
+          ROLE_TEST_IMAGE: cs2predictor:ci-scan
+        run: |
+          python -m pip install -r ansible/requirements.txt
+          ansible-playbook -i localhost, ansible/roles_lab.yml
+
       - name: Scan the image for known vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
         env:

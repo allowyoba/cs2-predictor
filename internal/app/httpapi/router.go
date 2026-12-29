@@ -23,10 +23,11 @@ import (
 
 // RouterDeps are the dependencies NewRouter wires into the HTTP mux.
 type RouterDeps struct {
-	Webhook  http.Handler
-	Gateway  *app.CompetitionProviderGateway
-	Registry *prometheus.Registry
-	Pool     DBPinger // nil is allowed; readiness then skips the DB check
+	InternalOnly bool
+	Webhook      http.Handler
+	Gateway      *app.CompetitionProviderGateway
+	Registry     *prometheus.Registry
+	Pool         DBPinger // nil is allowed; readiness then skips the DB check
 
 	// EnrichmentState/EnrichmentSources report enabled enrichment providers'
 	// sync status on /healthz/ready for observability only — nil/empty
@@ -97,18 +98,21 @@ func NewRouter(deps RouterDeps) http.Handler {
 		}
 		return withObservability(route, handler, deps.Metrics, deps.Log)
 	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /healthz/live", instrument("health_live", livenessHandler()))
+	mux.Handle("GET /healthz/ready", instrument("health_ready", readinessHandler(deps.Gateway, deps.Pool, deps.EnrichmentState, deps.EnrichmentSources)))
+	mux.Handle("GET /metrics", promhttp.HandlerFor(deps.Registry, promhttp.HandlerOpts{}))
+	mux.Handle("GET /version", instrument("version", versionHandler(deps.Version, deps.Commit, deps.BuildTime)))
+	if deps.InternalOnly {
+		return mux
+	}
 	webhook := deps.Webhook
 	webhook = withRateLimit(webhook, deps.WebhookRateLimit)
 	if deps.Metrics != nil && deps.Log != nil {
 		webhook = withObservability("telegram_webhook", webhook, deps.Metrics, deps.Log)
 	}
 
-	mux := http.NewServeMux()
 	mux.Handle("POST /telegram/webhook", webhook)
-	mux.Handle("GET /healthz/live", instrument("health_live", livenessHandler()))
-	mux.Handle("GET /healthz/ready", instrument("health_ready", readinessHandler(deps.Gateway, deps.Pool, deps.EnrichmentState, deps.EnrichmentSources)))
-	mux.Handle("GET /metrics", promhttp.HandlerFor(deps.Registry, promhttp.HandlerOpts{}))
-	mux.Handle("GET /version", instrument("version", versionHandler(deps.Version, deps.Commit, deps.BuildTime)))
 	// The Mini App's own surface. Versioned in the path from its first
 	// endpoint: a Mini App is a shipped client that keeps running against
 	// whatever it was built for, so breaking changes need somewhere to go.

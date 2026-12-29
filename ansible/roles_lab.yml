@@ -1,0 +1,46 @@
+---
+- name: Exercise process roles on an isolated local database
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    compose_args:
+      - docker
+      - compose
+      - -p
+      - "{{ lab_project }}"
+      - -f
+      - "{{ playbook_dir }}/../docker/compose.roles.yml"
+  tasks:
+    - name: Allocate a unique Compose project
+      ansible.builtin.set_fact:
+        lab_project: "cs2roles-{{ lookup('ansible.builtin.password', '/dev/null', length=16, chars=['ascii_lowercase']) }}"
+
+    - name: Verify the isolated stack
+      block:
+        - name: Wait for migrations and all roles
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['up', '--wait', '--wait-timeout', '120'] }}"
+          changed_when: true
+
+        - name: Read job registrations
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', item, 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
+          loop: [api, worker, scheduler]
+          register: job_metrics
+          changed_when: false
+          no_log: true
+
+        - name: Verify exclusive timer ownership
+          ansible.builtin.assert:
+            that:
+              - "('job=\"outbox\"' in item.stdout) == (item.item == 'worker')"
+              - "('job=\"check-poll-deadlines\"' in item.stdout) == (item.item == 'scheduler')"
+              - "('job=\"player-activity\"' in item.stdout) == (item.item == 'api')"
+          loop: "{{ job_metrics.results }}"
+          no_log: true
+      always:
+        - name: Remove only this disposable project
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['down', '--volumes'] }}"
+          changed_when: true

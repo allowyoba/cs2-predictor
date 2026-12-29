@@ -55,6 +55,18 @@ func main() {
 
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
 func run() error {
+	role := roleAll
+	args := os.Args[1:]
+	if len(args) > 0 {
+		switch runtimeRole(args[0]) {
+		case roleAll, roleAPI, roleWorker, roleScheduler:
+			if len(args) != 1 {
+				return errors.New("runtime role takes no arguments")
+			}
+			role = runtimeRole(args[0])
+			args = nil
+		}
+	}
 	if len(os.Args) > 1 && os.Args[1] == "migrate" {
 		if len(os.Args) != 2 {
 			return errors.New("migrate takes no arguments")
@@ -92,8 +104,10 @@ func run() error {
 		return runOddsResearchCommand(ctx, dsn, cfg.DatabasePoolSize, os.Args[1:])
 	}
 
-	if err := pg.Migrate(ctx, dsn); err != nil {
-		return fmt.Errorf("migrate database: %w", err)
+	if role == roleAll {
+		if err := pg.Migrate(ctx, dsn); err != nil {
+			return fmt.Errorf("migrate database: %w", err)
+		}
 	}
 
 	registry := prometheus.NewRegistry()
@@ -103,6 +117,11 @@ func run() error {
 		return fmt.Errorf("connect database: %w", err)
 	}
 	defer pool.Close()
+	if role != roleAll {
+		if err := pg.CheckSchema(ctx, pool); err != nil {
+			return err
+		}
+	}
 
 	clock := common.SystemUTCClock()
 	app.RegisterRuntimeMetrics(registry, pool)
@@ -143,8 +162,8 @@ func run() error {
 	completion.Odds = oddsRepo
 	completion.MajorFinal = chats
 	completion.PollAudience = predictionsRepo
-	if len(os.Args) > 1 {
-		return replayEventRecap(ctx, completion, os.Args[1:])
+	if len(args) > 0 {
+		return replayEventRecap(ctx, completion, args)
 	}
 
 	// --- external providers ---
@@ -484,6 +503,9 @@ func run() error {
 	// silently stops being scheduled produces no error and no missing
 	// counter — only a timestamp that stops moving.
 	runBackgroundAfter := func(name string, delay, initialDelay time.Duration, job func(ctx context.Context)) {
+		if !role.runs(name) {
+			return
+		}
 		metrics.RegisterJob(name)
 		backgroundJobs.Add(1)
 		go func() {
@@ -598,7 +620,8 @@ func run() error {
 	}()
 
 	mux := httpapi.NewRouter(httpapi.RouterDeps{
-		Webhook: webhookHandler, Gateway: gateway, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool},
+		InternalOnly: !role.servesAPI(),
+		Webhook:      webhookHandler, Gateway: gateway, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool},
 		Metrics: metrics, Log: log, WebhookRateLimit: cfg.WebhookRateLimit, Teams: catalog,
 		Logos:          enrichmentRepo,
 		MiniAppHistory: scoringRepo,
@@ -639,44 +662,46 @@ func run() error {
 		}
 	}()
 
-	// Opportunistic catch-up: adopt anything a provider already finished
-	// while this process was down — a weekly feed would otherwise sit
-	// unread until its next window, even though the result exists (and was
-	// paid for) already.
-	//
-	// Off the boot path and time-bounded. Run inline, it delayed serving by
-	// as long as the provider took to answer, and the scheduled jobs that
-	// had already started burned their own timeouts waiting behind it.
-	// Filling the folded search keys is the same shape of task: off the boot
-	// path, once, and harmless to lose — a name with no key is still
-	// searchable by its spelling.
-	startupTasks := append([]func(ctx context.Context){}, enrichmentBuilt.StartupTasks...)
-	startupTasks = append(startupTasks,
-		func(ctx context.Context) {
-			if err := telegram.RegisterCommands(ctx, telegramClient); err != nil && ctx.Err() == nil {
-				log.Warn("registering telegram command hints failed", "error", err)
-			}
-			if err := telegramClient.SetChatMenuButton(ctx, cfg.MiniAppURL); err != nil && ctx.Err() == nil {
-				log.Warn("registering telegram private menu failed", "error", err)
-			}
-		},
-		(&app.SearchKeyBackfill{Store: rosterRepo, Lock: clusterLock, Log: log}).Run,
-	)
-	for _, task := range startupTasks {
-		backgroundJobs.Add(1)
-		go func(task func(ctx context.Context)) {
-			defer backgroundJobs.Done()
-			taskCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
-			defer cancel()
-			task(taskCtx)
-		}(task)
+	if role.schedules() {
+		// Opportunistic catch-up: adopt anything a provider already finished
+		// while this process was down — a weekly feed would otherwise sit
+		// unread until its next window, even though the result exists (and was
+		// paid for) already.
+		//
+		// Off the boot path and time-bounded. Run inline, it delayed serving by
+		// as long as the provider took to answer, and the scheduled jobs that
+		// had already started burned their own timeouts waiting behind it.
+		// Filling the folded search keys is the same shape of task: off the boot
+		// path, once, and harmless to lose — a name with no key is still
+		// searchable by its spelling.
+		startupTasks := append([]func(ctx context.Context){}, enrichmentBuilt.StartupTasks...)
+		startupTasks = append(startupTasks,
+			func(ctx context.Context) {
+				if err := telegram.RegisterCommands(ctx, telegramClient); err != nil && ctx.Err() == nil {
+					log.Warn("registering telegram command hints failed", "error", err)
+				}
+				if err := telegramClient.SetChatMenuButton(ctx, cfg.MiniAppURL); err != nil && ctx.Err() == nil {
+					log.Warn("registering telegram private menu failed", "error", err)
+				}
+			},
+			(&app.SearchKeyBackfill{Store: rosterRepo, Lock: clusterLock, Log: log}).Run,
+		)
+		for _, task := range startupTasks {
+			backgroundJobs.Add(1)
+			go func(task func(ctx context.Context)) {
+				defer backgroundJobs.Done()
+				taskCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
+				defer cancel()
+				task(taskCtx)
+			}(task)
+		}
+
+		backgroundJobs.Go(func() {
+			adminAlerter.RunReleaseAnnouncement(ctx, version, commit, cfg.JobTimeout)
+		})
+
 	}
-
-	backgroundJobs.Go(func() {
-		adminAlerter.RunReleaseAnnouncement(ctx, version, commit, cfg.JobTimeout)
-	})
-
-	log.Info("starting cs2predictor bot", "port", cfg.Port, "version", version, "commit", commit)
+	log.Info("starting cs2predictor bot", "role", role, "port", cfg.Port, "version", version, "commit", commit)
 	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}
