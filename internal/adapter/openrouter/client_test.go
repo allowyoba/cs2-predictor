@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -220,7 +221,7 @@ func TestMatchCancellationDoesNotPauseProvider(t *testing.T) {
 	c := Client{Budget: b}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if !errors.Is(c.transportFailure(ctx), context.Canceled) || !b.until.IsZero() {
+	if !errors.Is(c.transportFailure(ctx, context.Canceled), context.Canceled) || !b.until.IsZero() {
 		t.Fatal("local cancellation affected shared budget")
 	}
 }
@@ -291,5 +292,34 @@ func TestForecastRetryPayload(t *testing.T) {
 				t.Fatal("unexpected response or mutated input")
 			}
 		})
+	}
+}
+
+func TestGatewayTimeoutPreservesRetryProfileAndPause(t *testing.T) {
+	for _, code := range []int{408, 504, 503, 429} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "180")
+				w.WriteHeader(code)
+			}))
+			defer server.Close()
+			b := &retryBudget{}
+			c := Client{BaseURL: server.URL, HTTP: server.Client(), Budget: b}
+			before := time.Now()
+			err := c.request(t.Context(), http.MethodPost, "/chat/completions", nil, nil)
+			if err == nil || errors.Is(err, context.DeadlineExceeded) != (code == 408 || code == 504) || b.until.Before(before.Add(3*time.Minute)) {
+				t.Fatal("incorrect timeout classification or pause")
+			}
+		})
+	}
+}
+
+func TestTransportTimeoutKeepsPauseAndHidesCause(t *testing.T) {
+	b := &retryBudget{}
+	c := Client{Budget: b}
+	before := time.Now()
+	err := c.transportFailure(t.Context(), &net.OpError{Op: "private-fixture", Err: context.DeadlineExceeded})
+	if err != context.DeadlineExceeded || b.until.Before(before.Add(time.Minute)) {
+		t.Fatal("transport timeout lost or leaked")
 	}
 }

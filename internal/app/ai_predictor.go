@@ -34,8 +34,13 @@ func (s *AIPredictor) Dispatch(ctx context.Context) {
 }
 func (s *AIPredictor) dispatch(ctx context.Context) error {
 	prepare := ctx
+	var deferAfter time.Time
 	if deadline, ok := ctx.Deadline(); ok {
 		// Defer queued work to the next tick instead of spending quota on a nearly expired job.
+		// Keep a preparation allowance for installations with shorter job timeouts.
+		if time.Until(deadline) >= AIForecastTimeout+30*time.Second {
+			deferAfter = deadline.Add(-AIForecastTimeout)
+		}
 		var cancel context.CancelFunc
 		prepare, cancel = context.WithDeadline(ctx, deadline.Add(-min(45*time.Second, time.Until(deadline)/2)))
 		defer cancel()
@@ -73,7 +78,7 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	tasks.SetLimit(3)
 	for _, candidate := range candidates {
 		tasks.Go(func() error {
-			if err := s.predict(ctx, prepare, candidate); err != nil {
+			if err := s.predict(ctx, prepare, candidate, deferAfter); err != nil {
 				s.Log.Warn("AI forecast unavailable", "error_type", fmt.Sprintf("%T", err))
 			}
 			return nil
@@ -82,7 +87,14 @@ func (s *AIPredictor) dispatch(ctx context.Context) error {
 	_ = tasks.Wait()
 	return s.Store.Enroll(ctx, s.Clock.Now())
 }
-func (s *AIPredictor) predict(ctx, prepare context.Context, candidate aipredictor.Candidate) error {
+
+// Allow another scheduler tick and a full response before kickoff.
+func canDeferForecast(ctx context.Context, deferAfter, kickoff time.Time) bool {
+	deadline, ok := ctx.Deadline()
+	return ok && !deferAfter.IsZero() && kickoff.After(deadline.Add(3*time.Minute))
+}
+
+func (s *AIPredictor) predict(ctx, prepare context.Context, candidate aipredictor.Candidate, deferAfter time.Time) error {
 	if prepare.Err() != nil {
 		return nil
 	}
@@ -92,6 +104,14 @@ func (s *AIPredictor) predict(ctx, prepare context.Context, candidate aipredicto
 	}
 	now := s.Clock.Now()
 	if match == nil || match.Status != competition.MatchNotStarted || match.ScheduledAt == nil || !now.Before(*match.ScheduledAt) || !match.ParticipantsKnown() {
+		return nil
+	}
+	if canDeferForecast(ctx, deferAfter, *match.ScheduledAt) {
+		var cancel context.CancelFunc
+		prepare, cancel = context.WithDeadline(prepare, deferAfter)
+		defer cancel()
+	}
+	if prepare.Err() != nil {
 		return nil
 	}
 	event, err := s.Catalog.FindEvent(prepare, match.EventID)
