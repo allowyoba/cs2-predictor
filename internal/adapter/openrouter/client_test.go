@@ -224,3 +224,35 @@ func TestMatchCancellationDoesNotPauseProvider(t *testing.T) {
 		t.Fatal("local cancellation affected shared budget")
 	}
 }
+
+func TestUnsafePreflightSharesPauseAcrossWorkers(t *testing.T) {
+	for _, catalog := range []bool{false, true} {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if catalog {
+				_, _ = w.Write([]byte(`{"data":[]}`))
+			} else {
+				_, _ = w.Write([]byte(`{"data":{"is_free_tier":true}}`))
+			}
+		}))
+		b := &retryBudget{}
+		before := time.Now()
+		for range 3 {
+			c := Client{BaseURL: server.URL, HTTP: server.Client(), Budget: b}
+			var err error
+			if catalog {
+				err = c.Prepare(t.Context())
+			} else {
+				_, err = c.FreeRemaining(t.Context())
+			}
+			if err == nil {
+				t.Fatal("unverified account or catalog")
+			}
+		}
+		server.Close()
+		if calls.Load() != 1 || b.until.Before(before.Add(time.Minute)) {
+			t.Fatal("unsafe preflight repeated")
+		}
+	}
+}

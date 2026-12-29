@@ -46,6 +46,13 @@ const aiCandidateEligible = aiOpenPoll + ` AND m.status='NOT_STARTED'
  AND m.scheduled_at>$1::timestamptz+interval '1 minute' AND m.scheduled_at<=$1::timestamptz+interval '15 minutes'
  AND p.closes_at>$1 AND NOT EXISTS (SELECT 1 FROM ai_prediction f WHERE f.match_id=m.id)`
 
+// Limit the batch before catalog and account requests. BeginAttempt still reserves atomically.
+const aiCapacity = `SELECT greatest(0, least(50-COALESCE(sum(attempts) FILTER(WHERE day=utc_day),0),
+ 900-COALESCE(sum(attempts),0))) FROM provider_request_budget
+ CROSS JOIN (SELECT ($1::timestamptz AT TIME ZONE 'UTC')::date AS utc_day) clock
+ WHERE provider='openrouter-ai' AND day>=date_trunc('month',utc_day)::date
+ AND day<(date_trunc('month',utc_day)+interval '1 month')::date`
+
 func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) ([]aipredictor.Candidate, error) {
 	if _, err := executor(ctx, r.pool).Exec(ctx, `UPDATE ai_prediction_attempt SET status='INTERRUPTED',finished_at=$1,error_code='interrupted' WHERE status='REQUESTED' AND attempted_at<$1::timestamptz-interval '2 minutes'`, now); err != nil {
 		return nil, err
@@ -55,14 +62,21 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
  LEFT JOIN ai_prediction_attempt a ON a.match_id=m.id
  WHERE `+aiCandidateEligible+` AND (a.match_id IS NULL OR (`+aiRetryEligible+` AND a.finished_at <= $1::timestamptz-interval '1 minute'))
  GROUP BY m.id,m.scheduled_at
+ ), capacity AS (
+ SELECT (`+aiCapacity+`) AS remaining,
+ EXISTS(SELECT 1 FROM provider_retry_state WHERE provider='openrouter-ai' AND retry_after>$1) AS paused
  ), selected AS (
- SELECT id,scheduled_at,modes FROM eligible ORDER BY scheduled_at,id LIMIT 8
+ SELECT id,scheduled_at,modes FROM eligible ORDER BY scheduled_at,id
+ LIMIT (SELECT CASE WHEN paused THEN 0 ELSE least(8,remaining) END FROM capacity)
  ), observed AS (
- INSERT INTO ai_prediction_opportunity AS opportunity(match_id,first_eligible_at,first_selected_at)
- SELECT e.id,$1,CASE WHEN s.id IS NOT NULL THEN $1 END
- FROM eligible e LEFT JOIN selected s USING(id)
- ON CONFLICT(match_id) DO UPDATE SET first_selected_at=EXCLUDED.first_selected_at
- WHERE opportunity.first_selected_at IS NULL AND EXCLUDED.first_selected_at IS NOT NULL
+ INSERT INTO ai_prediction_opportunity AS opportunity(match_id,first_eligible_at,first_selected_at,last_quota_denied_at)
+ SELECT e.id,$1,CASE WHEN s.id IS NOT NULL THEN $1 END,CASE WHEN remaining=0 THEN $1 END
+ FROM eligible e LEFT JOIN selected s USING(id) CROSS JOIN capacity
+ ON CONFLICT(match_id) DO UPDATE SET first_selected_at=COALESCE(opportunity.first_selected_at,EXCLUDED.first_selected_at),
+ last_quota_denied_at=COALESCE(EXCLUDED.last_quota_denied_at,opportunity.last_quota_denied_at)
+ WHERE (opportunity.first_selected_at IS NULL AND EXCLUDED.first_selected_at IS NOT NULL)
+ OR (EXCLUDED.last_quota_denied_at IS NOT NULL AND (opportunity.last_quota_denied_at IS NULL
+ OR opportunity.last_quota_denied_at<=EXCLUDED.last_quota_denied_at-interval '1 minute'))
  )
  SELECT id,modes FROM selected ORDER BY scheduled_at,id`, now)
 	if err != nil {

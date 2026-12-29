@@ -136,7 +136,16 @@ func (c *Client) Prepare(ctx context.Context) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: free model unavailable or pricing changed", aipredictor.ErrProviderRejected)
+	return c.preflightFailure(ctx, fmt.Errorf("%w: free model unavailable or pricing changed", aipredictor.ErrProviderRejected))
+}
+
+func (c *Client) preflightFailure(ctx context.Context, reason error) error {
+	if c.Budget != nil {
+		if err := c.deferRequests(ctx, "", time.Minute); err != nil {
+			return err
+		}
+	}
+	return reason
 }
 
 func freeTextPricing(raw json.RawMessage) bool {
@@ -238,11 +247,13 @@ func (c *Client) FreeRemaining(ctx context.Context) (int, error) {
 	}
 	d := result.Data.Daily
 	if !result.Data.Free || d.Used == nil || d.Limit == nil || d.Remaining == nil || *d.Used < 0 || *d.Limit < 0 || *d.Remaining < 0 {
-		return 0, fmt.Errorf("free quota unavailable")
+		return 0, c.preflightFailure(ctx, fmt.Errorf("free quota unavailable"))
 	}
 	remaining := max(0, min(*d.Limit-*d.Used, *d.Remaining, 50-*d.Used))
 	if remaining == 0 && c.Budget != nil {
-		return 0, c.Budget.DeferProvider(ctx, account, time.Now().UTC().Truncate(24*time.Hour).Add(24*time.Hour))
+		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		return 0, c.Budget.DeferProvider(save, account, time.Now().UTC().Truncate(24*time.Hour).Add(24*time.Hour))
 	}
 	return remaining, nil
 }
