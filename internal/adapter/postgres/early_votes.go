@@ -16,6 +16,30 @@ func lockTelegramPollID(ctx context.Context, ex dbtx, telegramPollID string) err
 	return err
 }
 
+func voteOptions(vote prediction.TelegramVote) (*int, *string) {
+	var option *int
+	if len(vote.OptionIDs) == 1 {
+		option = &vote.OptionIDs[0]
+	}
+	var persistentID *string
+	if len(vote.OptionPersistentIDs) == 1 {
+		persistentID = &vote.OptionPersistentIDs[0]
+	}
+	return option, persistentID
+}
+
+// Commit the receipt and replay data together before acknowledging Telegram.
+func (r *PredictionRepository) EnqueueTelegramVote(ctx context.Context, botID int64, poll string, vote prediction.TelegramVote) (bool, error) {
+	option, persistentID := voteOptions(vote)
+	return claimOnce(ctx, r.pool, `WITH receipt AS (
+ INSERT INTO telegram_vote_receipt(bot_id,update_id,received_at)
+ VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING update_id,received_at
+ )
+ INSERT INTO early_telegram_vote(telegram_poll_id,update_id,user_id,option_index,username,display_name,received_at,telegram_persistent_id)
+ SELECT $4,update_id,$5,$6,$7,$8,received_at,$9 FROM receipt ON CONFLICT DO NOTHING`,
+		botID, vote.UpdateID, vote.ReceivedAt, poll, vote.UserID.Value, option, vote.Username, vote.DisplayName, persistentID)
+}
+
 func (r *PredictionRepository) BufferEarlyVote(ctx context.Context, telegramPollID string, vote prediction.TelegramVote) (bool, error) {
 	var buffered bool
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
@@ -27,14 +51,7 @@ func (r *PredictionRepository) BufferEarlyVote(ctx context.Context, telegramPoll
 		if err := ex.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM match_poll WHERE telegram_poll_id=$1)", telegramPollID).Scan(&bound); err != nil || bound {
 			return err
 		}
-		var option *int
-		if len(vote.OptionIDs) == 1 {
-			option = &vote.OptionIDs[0]
-		}
-		var persistentID *string
-		if len(vote.OptionPersistentIDs) == 1 {
-			persistentID = &vote.OptionPersistentIDs[0]
-		}
+		option, persistentID := voteOptions(vote)
 		_, err := ex.Exec(ctx, `
 			INSERT INTO early_telegram_vote(telegram_poll_id, update_id, user_id, option_index, username, display_name, received_at, telegram_persistent_id)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
@@ -78,7 +95,7 @@ func (r *PredictionRepository) PollsWithEarlyVotes(ctx context.Context, after *c
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT DISTINCT p.id FROM early_telegram_vote v
 		JOIN match_poll p ON p.telegram_poll_id=v.telegram_poll_id
-		WHERE p.status='OPEN' AND ($1::uuid IS NULL OR p.id>$1) ORDER BY p.id LIMIT 64`, cursor)
+		WHERE p.status IN ('OPEN','CLOSED') AND ($1::uuid IS NULL OR p.id>$1) ORDER BY p.id LIMIT 64`, cursor)
 	if err != nil {
 		return nil, err
 	}

@@ -26,7 +26,10 @@ var _ common.RetentionRepository = (*RetentionRepository)(nil)
 // suppress anything.
 func (r *RetentionRepository) DeleteProcessedUpdatesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	tag, err := executor(ctx, r.pool).Exec(ctx,
-		`WITH expired_attempts AS (
+		`WITH old_receipts AS (
+ DELETE FROM telegram_vote_receipt r WHERE r.received_at<$1
+ AND NOT EXISTS (SELECT FROM early_telegram_vote v WHERE v.update_id=r.update_id)
+ ), expired_attempts AS (
  DELETE FROM match_poll_attempt a WHERE a.attempted_at<$1
  AND NOT EXISTS (SELECT FROM match_poll p WHERE p.id=a.poll_id AND p.status='OPEN')
  ) DELETE FROM processed_telegram_update WHERE processed_at < $1 AND (lease_until IS NULL OR lease_until <= now())`, cutoff)
@@ -159,7 +162,7 @@ func (r *RetentionRepository) DeleteEarlyVotesBefore(ctx context.Context, cutoff
 	tag, err := executor(ctx, r.pool).Exec(ctx, `
 		DELETE FROM early_telegram_vote v
 		WHERE v.received_at < $1 AND NOT EXISTS (
-			SELECT 1 FROM match_poll p WHERE p.telegram_poll_id=v.telegram_poll_id AND p.status='OPEN'
+			SELECT 1 FROM match_poll p WHERE p.telegram_poll_id=v.telegram_poll_id AND p.status IN ('OPEN','CLOSED')
 		)`, cutoff)
 	return tag.RowsAffected(), err
 }

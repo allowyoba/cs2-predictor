@@ -43,7 +43,7 @@ three migrators against an empty database and checks a canceled lock wait.
 
 | Component | Current ownership | Required before active-active |
 |---|---|---|
-| Telegram updates | UpdateDeduplicator stores update ID, lease and first vote receipt time | Durable bot-scoped inbox, ordered replay, retention and atomic effects |
+| Telegram updates | Native vote inbox and leased handling of other updates | Extend durable processing to callbacks and other actions, fence changes by owner |
 | Outbound delivery | Outbox, recipient holds and delivery receipts in PostgreSQL | Protect ambiguous sends and ordering across workers after lost ownership |
 | Jobs | Startup and timers in cmd/bot, ClusterLock on a dedicated session | Separate API, worker and scheduler roles, reject stale revisions on write |
 | Limits and caches | Database reservations and cooldowns, process-local Telegram limiters, OpenRouter catalogue check and PandaScore maps cache | Shared limiting and request coalescing, prove equal usage at the same load |
@@ -126,3 +126,27 @@ and require zero rows from the following check.
 SELECT true AS held FROM annual_election
 WHERE send_attempt IS NOT NULL LIMIT 1;
 ```
+
+### Native vote inbox
+
+A standalone Telegram poll answer uses the authenticated bot ID and update
+ID as a receipt key. PostgreSQL commits the receipt and replay data in one
+statement. A failed insert returns HTTP 500 for redelivery. A committed
+answer can return 204 even when applying the vote fails. The webhook gives
+immediate processing up to two seconds after storage. Keep the close sweep
+running to recover pending votes after a crash.
+
+The existing early-vote queue holds only the fields needed to replay an
+answer. A poll lock serializes replay. Removal, vote changes, revision
+history and any recount request commit together. The original receipt time
+controls eligibility. The per-voter watermark rejects stale updates. The
+queue also covers a vote received before the poll ID was bound. Separate
+chat actions and odds callbacks still use update leases.
+
+Processed receipt keys follow the processed-update TTL. The sweep protects
+queued data for bound open and closed polls. Investigate overdue buffered
+votes before rollback. Drain webhook traffic and pending votes first,
+including votes on closed polls that older sweepers would skip. Avoid
+mixing old and new webhook handlers during the switch. Keep migration 160
+on binary rollback. Receipt keys are bot-scoped, but the poll catalogue
+and replay queue still assume one bot per database.

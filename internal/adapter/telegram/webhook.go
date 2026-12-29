@@ -6,7 +6,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
+
+	"cs2predictor/internal/platform/common"
 )
 
 // WebhookHandler is the POST /telegram/webhook entry point — a direct port
@@ -55,7 +58,16 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// already caught and replied-to inside Handle) — respond 5xx so
 	// Telegram retries delivery of this update later.
 	if err := h.updates.Handle(r.Context(), update); err != nil {
-		h.updates.Log.ErrorContext(r.Context(), "telegram webhook update failed", "telegramUpdateId", update.UpdateID, "error", err)
+		stage := "dispatch"
+		switch {
+		case update.PollAnswer != nil:
+			stage = "vote"
+		case strings.HasPrefix(err.Error(), "claim update:"):
+			stage = "claim"
+		case strings.HasPrefix(err.Error(), "finalize update:"):
+			stage = "finish"
+		}
+		h.updates.Log.ErrorContext(r.Context(), "telegram webhook update failed", "stage", stage, "reason", common.OperationalFailure(err))
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
