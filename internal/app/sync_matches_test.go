@@ -423,3 +423,29 @@ func TestPollScheduleChangesMoveTheSamePollAndHandleUnknownStarts(t *testing.T) 
 		}
 	}
 }
+
+type outstandingPollSubs struct {
+	*fakeSyncSubs
+	event common.EventID
+}
+
+func (s outstandingPollSubs) MatchSyncEventIDs(context.Context) ([]common.EventID, error) {
+	return []common.EventID{s.event, s.event}, nil
+}
+
+func TestMatchSyncAfterLastUnsubscribe(t *testing.T) {
+	fx := newMatchSyncFixture(t)
+	soon := time.Now().Add(time.Hour)
+	match := syncMatch(fx.event.ID, &soon)
+	fx.sync.Gateway = gatewayWithMatches(t, []competition.Match{match})
+	fx.sync.SynchronizeMatches(t.Context())
+	fx.sync.Subscriptions = outstandingPollSubs{&fakeSyncSubs{}, fx.event.ID}
+	match.Status = competition.MatchRunning
+	other := syncMatch(fx.event.ID, &soon)
+	other.ExternalID = "new-match"
+	fx.sync.Gateway = gatewayWithMatches(t, []competition.Match{match, other})
+	fx.sync.SynchronizeMatches(t.Context())
+	if len(fx.gateway.closed) != 1 || fx.gateway.sent != 1 || len(fx.polls.polls) != 1 {
+		t.Fatal("outstanding poll must close without publishing another")
+	}
+}

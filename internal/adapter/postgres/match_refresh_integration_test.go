@@ -180,3 +180,49 @@ func TestRecentPublishedFinishWaitsForBothScores(t *testing.T) {
 	exec("INSERT INTO match_settlement(poll_id,result_hash,settled_at) VALUES($1,'done',$2)", poll.Value, now)
 	check("already settled", false, false)
 }
+
+func TestMatchSyncScopeAfterLastUnsubscribe(t *testing.T) {
+	pool, ctx, poll := pendingPollFixture(t)
+	repo := pg.NewSubscriptionRepository(pool)
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assert := func(active, tracked int) {
+		t.Helper()
+		ids, err := repo.ActiveEventIDs(ctx)
+		if err != nil || len(ids) != active {
+			t.Fatalf("subscriptions=%d err=%v", len(ids), err)
+		}
+		syncIDs, err := repo.MatchSyncEventIDs(ctx)
+		if err != nil || len(syncIDs) != tracked {
+			t.Fatalf("sync=%d err=%v", len(syncIDs), err)
+		}
+	}
+	assert(0, 0)
+	run("UPDATE match_poll SET telegram_message_id=42 WHERE id=$1", poll.Value)
+	assert(0, 1)
+	run("INSERT INTO event_subscription(chat_id,event_id,subscribed_at,active) SELECT -883,id,now(),true FROM tournament_event")
+	assert(1, 1)
+	run("UPDATE event_subscription SET active=false")
+	run("UPDATE match_poll SET status='CLOSED'")
+	assert(0, 1)
+	run("UPDATE telegram_chat SET active=false")
+	assert(0, 0)
+	run("UPDATE telegram_chat SET active=true")
+	run("UPDATE match_poll SET closes_at=now()-interval '8 days'")
+	assert(0, 0)
+	run("UPDATE match_poll SET closes_at=now()")
+	run("UPDATE esport_match SET status='CANCELLED'")
+	assert(0, 0)
+	run("UPDATE esport_match SET status='FINISHED',finished_at=now()")
+	assert(0, 1)
+	run("UPDATE esport_match SET first_score=2,second_score=0")
+	assert(0, 0)
+	run("UPDATE esport_match SET status='RUNNING',first_score=NULL,second_score=NULL,finished_at=NULL")
+	assert(0, 1)
+	run("INSERT INTO match_settlement(poll_id,result_hash,settled_at) VALUES($1,'done',now())", poll.Value)
+	assert(0, 0)
+}

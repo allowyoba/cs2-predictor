@@ -77,8 +77,25 @@ func (r *SubscriptionRepository) SubscribedChats(ctx context.Context, eventID co
 // EventCompletionService depend on it) before the event stops being fetched
 // via subscription.Repository.Subscriptions, which does apply that filter.
 func (r *SubscriptionRepository) ActiveEventIDs(ctx context.Context) ([]common.EventID, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx,
-		`SELECT DISTINCT event_id FROM event_subscription WHERE active = true`)
+	return r.eventIDs(ctx, activeEventIDs)
+}
+
+const activeEventIDs = "SELECT DISTINCT event_id FROM event_subscription WHERE active"
+
+// Keep outstanding results in the normal batch without re-enabling publications or roster sync.
+func (r *SubscriptionRepository) MatchSyncEventIDs(ctx context.Context) ([]common.EventID, error) {
+	return r.eventIDs(ctx, activeEventIDs+` UNION
+ SELECT m.event_id FROM match_poll p
+ JOIN telegram_chat c ON c.id=p.chat_id AND c.active
+ JOIN esport_match m ON m.id=p.match_id
+ WHERE p.status IN ('OPEN','CLOSED') AND p.telegram_message_id>0
+ AND p.closes_at>=now()-interval '7 days'
+ AND (m.status IN ('NOT_STARTED','RUNNING','POSTPONED') OR (`+missingFinalScore+`))
+ AND NOT EXISTS (SELECT FROM match_settlement ms WHERE ms.poll_id=p.id)`)
+}
+
+func (r *SubscriptionRepository) eventIDs(ctx context.Context, query string) ([]common.EventID, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}
