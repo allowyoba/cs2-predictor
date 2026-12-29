@@ -209,7 +209,7 @@ func (h *UpdateHandler) oddsContest(ctx context.Context, cb *CallbackQuery, targ
 	if err != nil {
 		return false, err
 	}
-	if !oddsContestOpen(poll, settings.ChatID, h.Clock.Now()) {
+	if !contestActionAllowed(poll, settings.ChatID, h.Clock.Now(), cb) {
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("odds.contest_closed", settings.Locale))
 	}
 	if parts[1] == "vote" {
@@ -246,16 +246,37 @@ func (h *UpdateHandler) saveOddsContestChoice(ctx context.Context, cb *CallbackQ
 	}
 	name := cb.From.DisplayName()
 	vote := prediction.Vote{PollID: poll.ID, UserID: common.UserID{Value: cb.From.ID}, OptionIndex: option, VotedAt: at, DisplayName: name, Username: cb.From.Username}
-	if err := store.SaveOddsVote(ctx, settings.ChatID, vote); err != nil {
-		if errors.Is(err, prediction.ErrOddsVoteSuperseded) {
-			return true, h.toast(ctx, cb.ID, h.Texts.Get("odds.vote_superseded", settings.Locale))
-		}
-		if !errors.Is(err, prediction.ErrOddsContestClosed) {
-			return false, err
-		}
-		return true, h.toast(ctx, cb.ID, h.Texts.Get("odds.contest_closed", settings.Locale))
+	err = saveContestVote(ctx, store, cb.oddsLease, settings.ChatID, vote)
+	var text string
+	switch {
+	case err == nil:
+		text = h.Texts.Get("odds.vote_saved", settings.Locale, poll.Odds.Label(poll.Options[option].Score))
+	case errors.Is(err, prediction.ErrOddsVoteSuperseded):
+		text = h.Texts.Get("odds.vote_superseded", settings.Locale)
+	case errors.Is(err, prediction.ErrOddsContestClosed):
+		text = h.Texts.Get("odds.contest_closed", settings.Locale)
+	case cb.oddsLease != nil && cb.oddsLease.committed:
+		text = h.Texts.Get("odds.vote_pending", settings.Locale)
+	default:
+		return false, err
 	}
-	return true, h.toast(ctx, cb.ID, h.Texts.Get("odds.vote_saved", settings.Locale, poll.Odds.Label(poll.Options[option].Score)))
+	if cb.oddsLease != nil && cb.oddsLease.committed {
+		ack, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if ackErr := h.toast(ack, cb.ID, text); ackErr != nil {
+			h.Log.Warn("odds vote feedback failed", "reason", common.OperationalFailure(ackErr))
+		}
+		return true, nil
+	}
+	return true, h.toast(ctx, cb.ID, text)
+}
+
+func contestActionAllowed(p *prediction.Poll, id common.ChatID, now time.Time, cb *CallbackQuery) bool {
+	if cb.oddsLease == nil || cb.receivedAt.IsZero() {
+		return oddsContestOpen(p, id, now)
+	}
+	return p != nil && p.ChatID == id && p.OddsMode == prediction.OddsSeparate && p.Odds != nil && cb.receivedAt.Before(p.ClosesAt) &&
+		(p.Status == prediction.PollOpen || p.Status == prediction.PollClosed && p.BotManagedDeadline)
 }
 
 func oddsContestOpen(p *prediction.Poll, chat common.ChatID, now time.Time) bool {

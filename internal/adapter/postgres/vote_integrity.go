@@ -72,5 +72,6 @@ SELECT count(l.option_index) AS votes,
        count(*) FILTER (WHERE v.user_id IS NOT NULL AND
          (l.option_index,l.recorded_at) IS DISTINCT FROM (v.option_index,v.voted_at)) AS mismatched,
        (SELECT coalesce(jsonb_agg(to_jsonb(c)),'[]'::jsonb) FROM checked c) AS incorrect,
-       (SELECT count(*) FROM early_telegram_vote WHERE received_at<now()-interval '5 minutes') AS buffered
+       (SELECT count(*) FROM early_telegram_vote WHERE received_at<now()-interval '5 minutes')
+       + (SELECT count(*) FROM telegram_odds_vote_inbox WHERE received_at<now()-interval '5 minutes') AS buffered
 FROM latest l FULL JOIN stored v USING(poll_id,user_id)`

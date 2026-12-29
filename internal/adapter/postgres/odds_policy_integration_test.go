@@ -176,9 +176,60 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 	if err := odds.SaveOddsVote(ctx, common.ChatID{Value: -999}, v); err == nil {
 		t.Fatal("cross-chat vote accepted")
 	}
-	if err := odds.SaveOddsVote(ctx, separate.ChatID, v); err != nil {
-		t.Fatal(err)
-	}
+	t.Run("authorized callback survives lease loss and storage failure", func(t *testing.T) {
+		dedup := pg.NewUpdateDeduplicator(pool)
+		first, err := dedup.Begin(ctx, 99, &v.VotedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = dedup.Finish(ctx, 99, first.Token, false); err != nil {
+			t.Fatal(err)
+		}
+		retryAt := start.Add(time.Minute)
+		next, err := dedup.Begin(ctx, 99, &retryAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = odds.EnqueueOddsVote(ctx, 1, 99, first.Token, separate.ChatID, v); err == nil {
+			t.Fatal("stale worker authorized")
+		}
+		if err = odds.EnqueueOddsVote(ctx, 1, 99, next.Token, separate.ChatID, v); err != nil {
+			t.Fatal(err)
+		}
+		if replay, err := dedup.Begin(ctx, 99, &retryAt); err != nil || !replay.Completed {
+			t.Fatal("receipt missing", err)
+		}
+		if _, err = pool.Exec(ctx, "ALTER TABLE odds_prediction_vote ADD CONSTRAINT fail_inbox CHECK(user_id<>99001)"); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _, _ = pool.Exec(ctx, "ALTER TABLE odds_prediction_vote DROP CONSTRAINT IF EXISTS fail_inbox") }()
+		if err = odds.ApplyOddsVote(ctx, 1, 99); err == nil {
+			t.Fatal("storage failure ignored")
+		}
+		if _, err = pool.Exec(ctx, "ALTER TABLE odds_prediction_vote DROP CONSTRAINT fail_inbox; UPDATE telegram_odds_vote_inbox SET retry_at=now()"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pg.NewRetentionRepository(pool).DeleteProcessedUpdatesBefore(ctx, retryAt); err != nil {
+			t.Fatal(err)
+		}
+		if replay, err := dedup.Begin(ctx, 99, &retryAt); err != nil || !replay.Completed {
+			t.Fatal("pending receipt expired", err)
+		}
+		done := make(chan error, 2)
+		for range 2 {
+			go func() { done <- pg.NewOddsRepository(pool).RecoverOddsVotes(ctx, 1) }()
+		}
+		for range 2 {
+			if err = <-done; err != nil {
+				t.Fatal(err)
+			}
+		}
+		var at time.Time
+		var pending int
+		if err = pool.QueryRow(ctx, `SELECT voted_at,(SELECT count(*) FROM telegram_odds_vote_inbox) FROM odds_prediction_vote WHERE poll_id=$1`, v.PollID.Value).Scan(&at, &pending); err != nil || pending != 0 || !at.Equal(v.VotedAt) {
+			t.Fatal("original choice not restored", err)
+		}
+	})
 	if votes, err := polls.Votes(ctx, separate.ID); err != nil || len(votes) != 0 {
 		t.Fatalf("separate vote changed native poll: %v %v", votes, err)
 	}
@@ -774,5 +825,52 @@ func TestDualStandingsCorrectResultWithoutChargingMissingOutcome(t *testing.T) {
 	}
 	if board, err := scores.Leaderboard(ctx, id, scoring.ForEvent(event.ID)); err != nil || len(board) != 1 || board[0].Points != 3 {
 		t.Fatal("standard points changed", err)
+	}
+}
+
+func TestClosedContestReplaysOnlyAuthorizedPreStartReceipts(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	polls := pg.NewPredictionRepository(pool)
+	odds := pg.NewOddsRepository(pool)
+	dedup := pg.NewUpdateDeduplicator(pool)
+	kickoff := time.Now().UTC().Truncate(time.Microsecond).Add(-10 * time.Minute)
+	m.ActualStartedAt = &kickoff
+	m.Score = &competition.MatchScore{First: 2}
+	m.Status = competition.MatchFinished
+	if _, err := pg.NewCompetitionRepository(pool).SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	q := &prediction.OddsSnapshot{ObservedAt: kickoff.Add(-time.Hour), FixtureID: "fixture", Bookmaker: "test", FormatKind: m.Format.Kind, FormatSize: m.Format.Size, Prices: map[string]int{"2:0": 250, "2:1": 350, "0:2": 450, "1:2": 550}}
+	p := prediction.Poll{ID: common.NewPollID(), ChatID: common.ChatID{Value: -883}, MatchID: m.ID, FirstTeamID: m.FirstTeam.ID, SecondTeamID: m.SecondTeam.ID, OddsMode: prediction.OddsSeparate, Odds: q, OddsFinal: true, ClosesAt: *m.ScheduledAt, BotManagedDeadline: true, Status: prediction.PollClosed}
+	for i, s := range m.Format.PossibleScores() {
+		p.Options = append(p.Options, prediction.Option{Index: i, Score: s})
+	}
+	if _, err := polls.SavePoll(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	v := prediction.Vote{PollID: p.ID, UserID: common.UserID{Value: 42}, DisplayName: "Player", OptionIndex: 0, VotedAt: kickoff.Add(-time.Second)}
+	if err := odds.SaveOddsVote(ctx, p.ChatID, v); !errors.Is(err, prediction.ErrOddsContestClosed) {
+		t.Fatal("direct post-close write accepted", err)
+	}
+	for i, at := range []time.Time{v.VotedAt, kickoff, kickoff.Add(time.Second)} {
+		seq := int64(100 + i)
+		claim, err := dedup.Begin(ctx, seq, &at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.OptionIndex = i
+		if err := odds.EnqueueOddsVote(ctx, 1, seq, claim.Token, p.ChatID, v); err != nil {
+			t.Fatal(err)
+		}
+		assertPollDeliveryState(t, ctx, pool, "early_vote_overdue", 1)
+		err = odds.ApplyOddsVote(ctx, 1, seq)
+		if i == 0 && err != nil || i > 0 && !errors.Is(err, prediction.ErrOddsContestClosed) {
+			t.Fatalf("cutoff %d: %v", i, err)
+		}
+		assertPollDeliveryState(t, ctx, pool, "early_vote_overdue", 0)
+	}
+	var option, native int
+	if err := pool.QueryRow(ctx, `SELECT option_index,(SELECT count(*) FROM prediction_vote) FROM odds_prediction_vote WHERE poll_id=$1`, p.ID.Value).Scan(&option, &native); err != nil || option != 0 || native != 0 {
+		t.Fatal("incorrect replay or native vote mutation", err)
 	}
 }

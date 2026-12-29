@@ -99,6 +99,7 @@ type PollAnswer struct {
 }
 
 type CallbackQuery struct {
+	oddsLease  *oddsVoteLease
 	receivedAt time.Time
 	ID         string   `json:"id"`
 	From       User     `json:"from"`

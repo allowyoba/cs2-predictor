@@ -32,7 +32,7 @@ func (r *RetentionRepository) DeleteProcessedUpdatesBefore(ctx context.Context, 
  ), expired_attempts AS (
  DELETE FROM match_poll_attempt a WHERE a.attempted_at<$1
  AND NOT EXISTS (SELECT FROM match_poll p WHERE p.id=a.poll_id AND p.status='OPEN')
- ) DELETE FROM processed_telegram_update WHERE processed_at < $1 AND (lease_until IS NULL OR lease_until <= now())`, cutoff)
+ ) DELETE FROM processed_telegram_update WHERE processed_at < $1 AND (lease_until IS NULL OR lease_until <= now()) AND NOT EXISTS (SELECT FROM telegram_odds_vote_inbox i WHERE i.update_id=processed_telegram_update.update_id)`, cutoff)
 	if err != nil {
 		return 0, err
 	}
@@ -84,7 +84,7 @@ func (r *RetentionRepository) DeleteProcessedUpdatesExceeding(ctx context.Contex
 	}
 	tag, err := executor(ctx, r.pool).Exec(ctx, `
 		DELETE FROM processed_telegram_update
-		 WHERE lease_until IS NULL
+		 WHERE lease_until IS NULL AND NOT EXISTS (SELECT FROM telegram_odds_vote_inbox i WHERE i.update_id=processed_telegram_update.update_id)
 		   AND (processed_at, update_id) < (
 		     SELECT processed_at, update_id FROM processed_telegram_update
 		     WHERE lease_until IS NULL
