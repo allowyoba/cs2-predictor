@@ -22,6 +22,13 @@
     return text.replace(/\{(\d+)\}/g, (_, index) => String(args[index] ?? ''));
   }
 
+  function yearEligibility({ eligible, predictions_needed: predictions, tournaments_needed: tournaments }) {
+    if (eligible) return t('ui.year_eligible');
+    if (predictions === 0) return t('ui.year_tournaments_needed', tournaments);
+    if (tournaments === 0) return t('ui.year_predictions_needed', predictions);
+    return t('ui.year_remaining', predictions, tournaments);
+  }
+
   function applyStatic() {
     for (const element of document.querySelectorAll('[data-i18n]')) {
       const text = [...element.childNodes].find((node) => node.nodeType === 3 && node.nodeValue.trim());
@@ -47,6 +54,6 @@
     document.documentElement.dataset.localized = 'true';
   }
 
-  window.PredictorI18n = { t, setLocale, get locale() { return locale; },
+  window.PredictorI18n = { t, yearEligibility, setLocale, get locale() { return locale; },
     get tag() { return locale === 'EN' ? 'en-US' : 'ru-RU'; } };
 })();

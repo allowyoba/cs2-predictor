@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -39,9 +40,24 @@ func TestMigrations_RollBackAndReapplyCleanly(t *testing.T) {
 		t.Fatalf("connection string: %v", err)
 	}
 
-	if err := pg.Migrate(ctx, dsn); err != nil {
-		t.Fatalf("first up: %v", err)
+	start := make(chan struct{})
+	results := make(chan error, 3)
+	for range 3 {
+		go func() { <-start; results <- pg.Migrate(ctx, dsn) }()
 	}
+	close(start)
+	for range 3 {
+		if err := <-results; err != nil {
+			t.Errorf("concurrent startup: %v", err)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	if err := pg.Migrate(ctx, dsn+"&default_transaction_read_only=on"); err == nil {
+		t.Fatal("read-only startup accepted")
+	}
+	checkMigrationLock(t, ctx, dsn)
 	applied := migrationVersion(t, ctx, dsn)
 	if applied == 0 {
 		t.Fatal("expected the schema to be migrated before rolling it back")
@@ -88,4 +104,30 @@ func migrationVersion(t *testing.T, ctx context.Context, dsn string) int64 {
 		t.Fatalf("read schema version: %v", err)
 	}
 	return version
+}
+
+func checkMigrationLock(t *testing.T, ctx context.Context, dsn string) {
+	t.Helper()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	lock := pg.NewClusterLock(pool)
+	held, err := lock.Execute(ctx, "cs2predictor:schema", func(context.Context) error {
+		wait, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		defer cancel()
+		if err := pg.Migrate(wait, dsn); err == nil || wait.Err() == nil {
+			t.Fatal("migration bypassed the held session lock")
+		}
+		return nil
+	})
+	if !held || err != nil {
+		t.Fatalf("lock acquisition failed: %v", err)
+	}
+	retry, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := pg.Migrate(retry, dsn); err != nil {
+		t.Fatalf("retry after canceled migration: %v", err)
+	}
 }

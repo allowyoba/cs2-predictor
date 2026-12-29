@@ -55,6 +55,21 @@ func main() {
 
 //nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		if len(os.Args) != 2 {
+			return errors.New("migrate takes no arguments")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		dsn, err := databaseDSN(app.DatabaseCredentials())
+		if err != nil {
+			return err
+		}
+		if err := pg.Migrate(ctx, dsn); err != nil {
+			return fmt.Errorf("schema migration failed (%T)", err)
+		}
+		return nil
+	}
 	cfg, err := app.LoadConfig()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)

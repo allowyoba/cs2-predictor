@@ -46,7 +46,7 @@ func TestEveryMiniAppMessageHasBothLanguages(t *testing.T) {
 		}
 	}
 	used := map[string]bool{}
-	script := readStatic(t, "static/app.js")
+	script := readStatic(t, "static/app.js") + "\n" + readStatic(t, "static/i18n.js")
 	for _, match := range regexp.MustCompile(`["']((?:ui|support)\.[A-Za-z0-9_.]+)["']`).FindAllStringSubmatch(script, -1) {
 		used[match[1]] = true
 		if _, found := catalog["RU"][match[1]]; !found {
@@ -104,7 +104,13 @@ const context = {window:{}, document:{documentElement:{lang:'ru',dataset:{}},que
 vm.createContext(context);
 vm.runInContext(` + stringJSON(messages) + `,context);vm.runInContext(` + stringJSON(implementation) + `,context);
 const i18n=context.window.PredictorI18n;
-i18n.setLocale('en-GB');assert.equal(i18n.locale,'EN');assert.equal(i18n.tag,'en-US');
+const eligibility = (p, t) => i18n.yearEligibility({eligible: !p && !t, predictions_needed: p, tournaments_needed: t});
+i18n.setLocale('en-GB');
+assert.equal(eligibility(0,0), i18n.t('ui.year_eligible'));
+assert.equal(eligibility(1,0), 'Still needed for eligibility: 1 prediction.');
+assert.equal(eligibility(0,2), 'Still needed for eligibility: 2 tournaments.');
+assert.equal(eligibility(2,1), 'Still needed for eligibility: 2 predictions and 1 tournament.');
+assert.equal(i18n.locale,'EN');assert.equal(i18n.tag,'en-US');
 assert.equal(i18n.t('support.title'),"Support the bot");
 assert.equal(i18n.t('ui.predictions',1),'1 prediction');assert.equal(i18n.t('ui.predictions',21),'21 predictions');
 assert.equal(i18n.t('ui.predictions_across_tournaments',1,1),'1 prediction · 1 tournament');
@@ -115,6 +121,10 @@ assert.equal(i18n.t('ui.predictions',11),'11 прогнозов');assert.equal(i
 assert.equal(i18n.t('ui.predictions_across_tournaments',1,1),'1 прогноз · 1 турнир');
 assert.equal(i18n.t('ui.predictions_across_tournaments',21,2),'21 прогноз · 2 турнира');
 assert.equal(i18n.t('ui.predictions_across_tournaments',114,11),'114 прогнозов · 11 турниров');
+assert.equal(eligibility(0,0), i18n.t('ui.year_eligible'));
+assert.equal(eligibility(21,0), 'Для допуска нужно ещё 21 прогноз.');
+assert.equal(eligibility(0,1), 'Для допуска нужно ещё 1 турнир.');
+assert.equal(eligibility(11,2), 'Для допуска нужно ещё 11 прогнозов и 2 турнира.');
 i18n.setLocale('de');assert.equal(i18n.locale,'RU');`
 	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("locale runtime: %v\n%s", err, output)

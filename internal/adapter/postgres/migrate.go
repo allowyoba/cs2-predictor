@@ -2,13 +2,17 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"fmt"
+	"io/fs"
 	"strconv"
 	"strings"
+	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver goose needs
+	"cs2predictor/internal/platform/common"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 )
 
@@ -17,50 +21,66 @@ var migrationsFS embed.FS
 
 const migrationsDir = "migrations"
 
-// Migrate applies every embedded migration exactly once, via goose. Goose
-// needs a database/sql connection, so this opens a short-lived stdlib
-// connection over dsn and closes it once migrations are applied — dsn must
-// be a plain connection-level DSN (no pool_* parameters, which pgxpool
-// understands but Postgres itself rejects as an unknown startup parameter).
-// The app's actual runtime traffic stays entirely on a separate pgxpool.
-func Migrate(ctx context.Context, dsn string) error {
-	db, err := sql.Open("pgx", dsn)
+// Lock the session before goose inspects or creates its version table.
+func lockMigrationSession(ctx context.Context, conn *pgx.Conn) error {
+	wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	var writable bool
+	err := conn.QueryRow(wait, "SELECT NOT pg_is_in_recovery() AND NOT current_setting('transaction_read_only')::boolean").Scan(&writable)
+	if err == nil && !writable {
+		err = fmt.Errorf("migration requires writable primary")
+	}
+	if err == nil {
+		_, err = conn.Exec(wait, "SELECT pg_advisory_lock($1)", common.AdvisoryLockKey("cs2predictor:schema"))
+	}
 	if err != nil {
-		return fmt.Errorf("open migration connection: %w", err)
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer stop()
+		_ = conn.Close(cleanup)
 	}
-	defer func() { _ = db.Close() }()
+	return err
+}
 
-	goose.SetBaseFS(migrationsFS)
-	if err := goose.SetDialect("postgres"); err != nil {
-		return fmt.Errorf("set goose dialect: %w", err)
+func migrateSchema(ctx context.Context, dsn string, downTo *int64) error {
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return fmt.Errorf("invalid migration connection configuration")
 	}
-	if err := goose.UpContext(ctx, db, migrationsDir); err != nil {
+	// Each new physical session must take the lock. Closing the private pool releases it.
+	db := stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(lockMigrationSession))
+	db.SetMaxOpenConns(1)
+	defer func() { _ = db.Close() }()
+	files, err := fs.Sub(migrationsFS, migrationsDir)
+	if err != nil {
+		return err
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, files, goose.WithDisableGlobalRegistry(true))
+	if err != nil {
+		return fmt.Errorf("prepare migrations: %w", err)
+	}
+	if downTo != nil {
+		_, err = provider.DownTo(ctx, *downTo)
+		return err
+	}
+	if _, err = provider.Up(ctx); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
+	}
+	pending, err := provider.HasPending(ctx)
+	if err != nil {
+		return fmt.Errorf("verify schema: %w", err)
+	}
+	if pending {
+		return fmt.Errorf("schema still has pending migrations")
 	}
 	return nil
 }
 
-// MigrateDownTo rolls the schema back to a given version, used by the
-// rollback test (and available to an operator who has to undo a release by
-// hand). Every migration in this repository writes a Down section, but
-// until something runs them they are prose: a rollback that has
-// never been executed is discovered to be broken at the worst possible
-// moment, in the middle of an incident.
-func MigrateDownTo(ctx context.Context, dsn string, version int64) error {
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		return fmt.Errorf("open migration connection: %w", err)
-	}
-	defer func() { _ = db.Close() }()
+func Migrate(ctx context.Context, dsn string) error {
+	return migrateSchema(ctx, dsn, nil)
+}
 
-	goose.SetBaseFS(migrationsFS)
-	if err := goose.SetDialect("postgres"); err != nil {
-		return fmt.Errorf("set goose dialect: %w", err)
-	}
-	if err := goose.DownToContext(ctx, db, migrationsDir, version); err != nil {
-		return fmt.Errorf("roll migrations back: %w", err)
-	}
-	return nil
+func MigrateDownTo(ctx context.Context, dsn string, version int64) error {
+	return migrateSchema(ctx, dsn, &version)
 }
 
 // LastIrreversibleVersion is the newest migration that declares no Down

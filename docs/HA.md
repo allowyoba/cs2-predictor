@@ -1,0 +1,65 @@
+# Preparing for multiple instances
+
+Production still runs one bot. Keep its existing Compose command, endpoint and webhook.
+No production failover or second writer is required for these checks.
+
+## Migration job
+
+Run the candidate image with the single argument `migrate`. Inject only
+`DATABASE_URL`, `DATABASE_USER` and `DATABASE_PASSWORD` through the deployment
+secret store. Use a direct PostgreSQL connection or session-affine TCP proxy.
+Do not pass pool options in the URL or use transaction pooling. No provider
+credentials, Telegram token, HTTP listener or scheduled tasks are needed.
+Normal single-node startup still applies migrations.
+
+The migrator rejects a standby or read-only session. It opens a private
+single-connection pool and takes a PostgreSQL session advisory lock named
+`cs2predictor:schema` before inspecting the goose version table, including on an
+empty database. The wait is bounded to five minutes. Database timeouts can
+stop it earlier. Closing the session releases the lock. Each replacement
+connection must acquire the lock again. Up and operator-controlled down
+operations share the lock. Up checks for pending migrations before returning.
+The lock serializes cooperating clients on one primary. It cannot fence a
+former primary or protect against an older binary without this protocol.
+
+1. Back up the database, verify restoration on an isolated database and retain
+   the current image for rollback. Serialize deployments including old binaries.
+2. Apply only additive changes compatible with the previous image. Run one
+   migration job per database and stop the rollout on any error or timeout.
+   Inspect applied versions and primary identity before retrying.
+3. Start the candidate. Verify readiness, a signed read, a duplicate update
+   and award history. Stop on missing versions, mixed writes, duplicate
+   actions or a readiness failure. Return to the previous compatible image
+   without automatically downgrading the schema.
+4. Backfill in bounded batches. Remove old columns only after all older readers
+   and writers have drained and the rollback window has ended.
+
+The release smoke test uses an isolated PostgreSQL 17 database, an existing
+award, a standalone migration without a bot token, normal candidate startup,
+webhook replay and application rollback. The integration suite also starts
+three migrators against an empty database and checks a canceled lock wait.
+
+## State and remaining gates
+
+| Component | Current ownership | Required before active-active |
+|---|---|---|
+| Telegram updates | UpdateDeduplicator stores update ID, lease and first vote receipt time | Durable bot-scoped inbox, ordered replay, retention and atomic effects |
+| Outbound delivery | Outbox, recipient holds and delivery receipts in PostgreSQL | Protect ambiguous sends and ordering across workers after lost ownership |
+| Jobs | Startup and timers in cmd/bot, ClusterLock on a dedicated session | Separate API, worker and scheduler roles, cancel on leadership loss and reject stale revisions on write |
+| Limits and caches | Database reservations and cooldowns, process-local Telegram limiters, OpenRouter catalogue check and PandaScore maps cache | Shared limiting and request coalescing, prove equal usage at the same load |
+| Readiness | Database ping, HTTP health endpoints and local job metrics | Writable-primary and role checks, reconnect and drain tests, bounded aggregate pool use |
+| Files | Embedded Mini App, host backup timer and local deployment metadata | One backup owner, independent WAL archiving, verified PITR and a shared release revision |
+
+Target three independent VPS nodes with one stable webhook behind a redundant
+load balancer. Each node uses local HAProxy to reach the sole writable
+PostgreSQL 17 primary. Patroni coordinates two replicas through a three-member
+etcd cluster. Require at least one synchronous acknowledgement and verified
+fencing before promotion. Preserve independent S3 backups and WAL.
+
+Before cutover, exercise session loss, worker death, duplicate votes, deadlines,
+unknown Telegram outcomes and primary replacement on an isolated stack.
+Measure recovery time and data loss. For failback, fence the former writer,
+verify timeline and replay position, rebuild it as a replica if needed,
+restore synchronous redundancy and perform a controlled switchover only
+after reconciliation. Quorum loss, fencing, independent PITR and full-node
+loss require separate infrastructure acceptance.

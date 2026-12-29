@@ -232,11 +232,15 @@ def smoke(args):
     def check_award():
         assert sql(f"SELECT exact_points FROM match_settlement WHERE poll_id='{FINISHED_POLL}';") == "2"
 
+    database_env = (
+        "-e", "DATABASE_URL=postgresql://db:5432/fixture", "-e", "DATABASE_USER=fixture",
+        "-e", "DATABASE_PASSWORD=fixture-password",
+    )
+
     def launch(image, commit):
         start(
             bot, "bot",
-            "-e", "DATABASE_URL=postgresql://db:5432/fixture", "-e", "DATABASE_USER=fixture",
-            "-e", "DATABASE_PASSWORD=fixture-password", "-e", f"TELEGRAM_BOT_TOKEN={TOKEN}",
+            *database_env, "-e", f"TELEGRAM_BOT_TOKEN={TOKEN}",
             "-e", f"TELEGRAM_WEBHOOK_SECRET={WEBHOOK_SECRET}", "-e", "TELEGRAM_BASE_URL=http://mock:8090",
             "-e", "PANDASCORE_TOKEN=fixture-token", "-e", "PANDASCORE_BASE_URL=http://mock:8090",
             "-e", "APP_SCHEDULING_ENABLED=false", "-e", "VALVE_VRS_ENABLED=false", image,
@@ -271,6 +275,11 @@ def smoke(args):
                 check_award()
             requests(1)
             stop(bot)
+
+        with stage("standalone migration"):
+            docker("run", "--rm", "--network", network, *database_env, args.candidate, "migrate")
+            assert_schema(expected)
+            check_award()
 
         with stage("candidate migration"):
             launch(args.candidate, args.commit)
