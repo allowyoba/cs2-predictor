@@ -237,17 +237,19 @@ def smoke(args):
         "-e", "DATABASE_PASSWORD=fixture-password",
     )
 
-    def launch(image, commit):
+    def launch(image, commit, role=None):
+        name = bot if role in (None, "api") else f"{prefix}-{role}"
         start(
-            bot, "bot",
+            name, "bot" if name == bot else role,
             *database_env, "-e", f"TELEGRAM_BOT_TOKEN={TOKEN}",
             "-e", f"TELEGRAM_WEBHOOK_SECRET={WEBHOOK_SECRET}", "-e", "TELEGRAM_BASE_URL=http://mock:8090",
             "-e", "PANDASCORE_TOKEN=fixture-token", "-e", "PANDASCORE_BASE_URL=http://mock:8090",
-            "-e", "APP_SCHEDULING_ENABLED=false", "-e", "VALVE_VRS_ENABLED=false", image,
+            "-e", "APP_SCHEDULING_ENABLED=false", "-e", "VALVE_VRS_ENABLED=false", image, *([role] if role else []),
         )
-        wait_for("exec", bot, "curl", "-fsS", "--max-time", "2", "http://localhost:8080/healthz/ready")
-        version = json.loads(docker("exec", bot, "curl", "-fsS", "http://localhost:8080/version").stdout)
+        wait_for("exec", name, "curl", "-fsS", "--max-time", "2", "http://localhost:8080/healthz/ready")
+        version = json.loads(docker("exec", name, "curl", "-fsS", "http://localhost:8080/version").stdout)
         assert version["commit"] == commit, version
+        return name
 
     def requests(count):
         docker("exec", mock, "python", "-c", REQUESTS, init_data(), str(count))
@@ -280,6 +282,19 @@ def smoke(args):
             docker("run", "--rm", "--network", network, *database_env, args.candidate, "migrate")
             assert_schema(expected)
             check_award()
+
+        with stage("split roles"):
+            launch(args.candidate, args.commit, "api")
+            peers = [launch(args.candidate, args.commit, role) for role in ("worker", "scheduler")]
+            requests(1)
+            for peer in peers:
+                for method, path in (("GET", "api/miniapp/v1/teams"), ("POST", "telegram/webhook")):
+                    code = docker("exec", peer, "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}",
+                                  "-X", method, f"http://localhost:8080/{path}").stdout
+                    assert code == "404", (method, path, code)
+            assert_schema(expected)
+            for peer in [*peers, bot]:
+                stop(peer)
 
         with stage("candidate migration"):
             launch(args.candidate, args.commit)

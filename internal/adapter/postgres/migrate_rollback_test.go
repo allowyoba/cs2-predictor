@@ -40,6 +40,14 @@ func TestMigrations_RollBackAndReapplyCleanly(t *testing.T) {
 		t.Fatalf("connection string: %v", err)
 	}
 
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if pg.CheckSchema(ctx, pool) == nil {
+		t.Fatal("empty database accepted")
+	}
 	start := make(chan struct{})
 	results := make(chan error, 3)
 	for range 3 {
@@ -56,6 +64,22 @@ func TestMigrations_RollBackAndReapplyCleanly(t *testing.T) {
 	}
 	if err := pg.Migrate(ctx, dsn+"&default_transaction_read_only=on"); err == nil {
 		t.Fatal("read-only startup accepted")
+	}
+	if err := pg.CheckSchema(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM goose_db_version WHERE version_id=(SELECT min(version_id) FROM goose_db_version WHERE version_id>0)"); err != nil {
+		t.Fatal(err)
+	}
+	if pg.CheckSchema(ctx, tx) == nil {
+		t.Fatal("gap accepted")
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
 	}
 	checkMigrationLock(t, ctx, dsn)
 	applied := migrationVersion(t, ctx, dsn)

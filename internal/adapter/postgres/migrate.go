@@ -127,3 +127,33 @@ func hasDownStatements(body string) bool {
 	}
 	return false
 }
+
+// CheckSchema permits additive upgrades but rejects gaps even below the latest version.
+func CheckSchema(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) error {
+	entries, err := migrationsFS.ReadDir(migrationsDir)
+	if err != nil {
+		return err
+	}
+	required := make([]int64, 0, len(entries))
+	for _, entry := range entries {
+		version, err := strconv.ParseInt(strings.SplitN(entry.Name(), "_", 2)[0], 10, 64)
+		if err != nil {
+			return err
+		}
+		required = append(required, version)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var missing int64
+	err = db.QueryRow(ctx, `SELECT COALESCE(min(v),0) FROM unnest($1::bigint[]) AS versions(v)
+	WHERE NOT COALESCE((SELECT is_applied FROM goose_db_version WHERE version_id=v ORDER BY id DESC LIMIT 1), false)`, required).Scan(&missing)
+	if err != nil {
+		return fmt.Errorf("cannot verify migration history (%T)", err)
+	}
+	if missing != 0 {
+		return fmt.Errorf("required migration %d missing, run migrate first", missing)
+	}
+	return nil
+}
