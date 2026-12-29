@@ -70,6 +70,17 @@ func TestRepairPublicationRechecksAudienceAndFreezesSuccessfulAttempt(t *testing
 		t.Fatal("released before cutoff")
 	}
 	dst := due(1)[0]
+	assertPollDeliveryState(t, ctx, pool, "poll_publication_missing_10m", 0)
+	near := m
+	soon := now.Add(8 * time.Minute)
+	near.ScheduledAt = &soon
+	if _, err := catalog.SaveMatch(ctx, near); err != nil {
+		t.Fatal(err)
+	}
+	assertPollDeliveryState(t, ctx, pool, "poll_publication_missing_10m", 1)
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
 	checkDestination := func(topic *int64, want bool) {
 		t.Helper()
 		ok, err := catalog.AutomaticPublicationCurrent(ctx, m, id, topic)

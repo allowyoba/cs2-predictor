@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -35,9 +36,12 @@ func (s *StateSampler) DeliveryHealth() (common.DeliveryHealth, bool) {
 	return common.DeliveryHealth{}, false
 }
 
+// Keep the scheduler's audience rules, with the same snapshot time as the other gauges.
+var urgentPublicationSQL = strings.NewReplacer("$1", "now()", "$2", "(now()+interval '10 minutes')").Replace(duePollPublications)
+
 func (s *StateSampler) Sample(ctx context.Context) {
 	var health common.DeliveryHealth
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	var checks []awardCheck
 	var weekSamples, weekP95, monthSamples, monthP95 float64
@@ -49,13 +53,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	var matchAttempts, electionAttempts float64
 	var surveyOverdue, summaryOverdue, electionOverdue float64
 	now := time.Now().UTC()
-	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM (`+duePollPublications+`) due WHERE scheduled_at<=$2`, now, now.Add(10*time.Minute)).Scan(&urgent)
-	if err != nil {
-		s.health.Store(nil)
-		s.up.Set(0)
-		return
-	}
-	err = s.pool.QueryRow(ctx, `WITH unavailable AS (`+unavailableOutboxRecipients+`), backlog AS (
+	err := s.pool.QueryRow(ctx, `WITH unavailable AS (`+unavailableOutboxRecipients+`), backlog AS (
  SELECT attempts, occurred_at, CASE WHEN attempts<$1 THEN
    next_attempt_at<=now() AND `+outboxRecipientReadySQL+` END AS ready
  FROM outbox_event o WHERE published_at IS NULL AND discarded_at IS NULL
@@ -70,7 +68,15 @@ func (s *StateSampler) Sample(ctx context.Context) {
         count(*) FILTER (WHERE NOT u.teams_match OR NOT u.scored) AS review
  FROM (`+unsettledPublishedPolls+`) u
  LEFT JOIN pending_match_settlement q ON q.match_id=u.match_id
- ), integrity AS (`+voteIntegrity+`), deliveries AS (`+resultDeliveryState+`), publications AS (
+ ), integrity AS (`+voteIntegrity+`), deliveries AS (
+ SELECT count(*) FILTER(WHERE state='ready') ready,
+        count(*) FILTER(WHERE state='held') held,
+        count(*) FILTER(WHERE state='retry') retry,
+        count(*) FILTER(WHERE state='deferred') deferred,
+        count(*) FILTER(WHERE state='confirmed') confirmed,
+        count(*) FILTER(WHERE state='uncertain') uncertain
+ FROM (`+resultDeliveryState+`) states
+ ), publications AS (
  SELECT count(*) AS samples,
         count(*) FILTER (WHERE p.published_at>=LEAST(p.closes_at,m.actual_started_at)) AS late
  FROM match_poll p JOIN esport_match m ON m.id=p.match_id
@@ -109,10 +115,13 @@ func (s *StateSampler) Sample(ctx context.Context) {
  WHERE p.status='CLOSED' AND m.result_observed_at<=s.settled_at AND m.result_observed_at<=d.occurred_at
    AND d.created_at BETWEEN d.occurred_at AND now() AND p.telegram_message_id IS NOT NULL
  GROUP BY p.id,m.result_observed_at
+ ), queue AS (
+ SELECT count(*) FILTER (WHERE ready) due, count(*) FILTER (WHERE NOT ready) deferred,
+        count(*) FILTER (WHERE attempts>=$1) dead,
+        COALESCE(EXTRACT(EPOCH FROM now()-min(occurred_at) FILTER (WHERE ready)),0) oldest
+ FROM backlog
  )
- SELECT count(*) FILTER (WHERE ready), count(*) FILTER (WHERE NOT ready),
-        count(*) FILTER (WHERE attempts>=$1),
-        COALESCE(EXTRACT(EPOCH FROM now()-min(occurred_at) FILTER (WHERE ready)),0),
+ SELECT queue.due,queue.deferred,queue.dead,queue.oldest,
  (SELECT count(*) FROM poll_odds_snapshot),
  (SELECT count(*) FROM event_odds_mode WHERE enabled),
  (SELECT COALESCE(sum(attempts),0) FROM provider_request_budget WHERE provider='ODDSPAPI' AND day=(now() AT TIME ZONE 'UTC')::date),
@@ -126,12 +135,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
  (SELECT count(*) FROM match_poll WHERE status='OPEN' AND closes_at < now()-interval '1 minute'
   AND telegram_message_id IS NOT NULL),
  (SELECT count(DISTINCT match_id) FROM (`+archivedWithoutResult+`) a),
- (SELECT count(*) FROM deliveries WHERE state='ready'),
- (SELECT count(*) FROM deliveries WHERE state='held'),
- (SELECT count(*) FROM deliveries WHERE state='retry'),
- (SELECT count(*) FROM deliveries WHERE state='deferred'),
- (SELECT count(*) FROM deliveries WHERE state='confirmed'),
- (SELECT count(*) FROM deliveries WHERE state='uncertain'),
+ deliveries.ready, deliveries.held, deliveries.retry, deliveries.deferred, deliveries.confirmed, deliveries.uncertain,
  (SELECT samples FROM publications),(SELECT late FROM publications),
  (SELECT votes FROM integrity),(SELECT missing FROM integrity),(SELECT mismatched FROM integrity),
  (SELECT incorrect FROM integrity),(SELECT buffered FROM integrity),
@@ -162,14 +166,16 @@ func (s *StateSampler) Sample(ctx context.Context) {
   AND deadline<now()-interval '5 minutes'),
  (SELECT count(*) FROM match_poll_attempt a JOIN match_poll p ON p.id=a.poll_id
   WHERE p.status='OPEN' AND a.attempted_at<now()-interval '2 minutes'),
- (SELECT count(*) FROM annual_election WHERE send_attempt IS NOT NULL) FROM backlog`, common.OutboxMaxAttempts).Scan(
+ (SELECT count(*) FROM annual_election WHERE send_attempt IS NOT NULL),
+ (SELECT count(*) FROM (`+urgentPublicationSQL+`) due WHERE scheduled_at<=now()+interval '10 minutes')
+ FROM queue CROSS JOIN deliveries`, common.OutboxMaxAttempts).Scan(
 		&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge,
 		&settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore,
 		&health.Ready, &health.Held, &health.Retry, &health.Deferred, &health.Confirmed, &health.Uncertain,
 		&published, &late, &health.Votes, &health.MissingVotes, &health.MismatchedVotes, &checks, &health.StuckVotes,
 		&discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests,
 		&regularToday, &deadlineToday, &regularYesterday, &deadlineYesterday,
-		&delivered, &deliveryP95, &weekSamples, &weekP95, &monthSamples, &monthP95, &surveyOverdue, &summaryOverdue, &electionOverdue, &matchAttempts, &electionAttempts)
+		&delivered, &deliveryP95, &weekSamples, &weekP95, &monthSamples, &monthP95, &surveyOverdue, &summaryOverdue, &electionOverdue, &matchAttempts, &electionAttempts, &urgent)
 	if err != nil {
 		s.health.Store(nil)
 		s.up.Set(0)
