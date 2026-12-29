@@ -5,7 +5,7 @@ FROM python:3.12-slim
 # acl lets Ansible safely share temporary files when becoming a non-root app_user. gzip
 # is needed for the database backup tests.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    tar gzip openssh-server openssh-client sudo python3 acl \
+    tar gzip jq openssh-server openssh-client sudo python3 acl \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /tmp/requirements.txt
 RUN pip --no-cache-dir install -r /tmp/requirements.txt

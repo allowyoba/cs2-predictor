@@ -7,7 +7,10 @@
 set -euo pipefail
 
 app_dir={{ scheduled_backup_app_dir | quote }}
-staging="$(mktemp -d)"
+umask 077
+private="$app_dir/backups/scheduled"
+mkdir -p "$private"
+staging="$(mktemp -d "$private/run.XXXXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 
 label="db-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -23,8 +26,11 @@ compose_args=(--project-directory "$app_dir/docker" --env-file "$app_dir/.env" -
 
 APP_IMAGE="$app_image" docker compose "${compose_args[@]}" exec -T {{ scheduled_backup_container_service }} \
   pg_dump -U {{ scheduled_backup_database_user }} -Fc {{ scheduled_backup_database_name }} \
-  > "$staging/$label.dump"
-gzip "$staging/$label.dump"
+  | gzip -1 > "$staging/$label.dump.gz"
+
+# Keep one complete local dump even if the remote operation fails.
+ln "$staging/$label.dump.gz" "$staging/latest"
+mv -f "$staging/latest" "$private/latest.dump.gz"
 
 aws_env=(-e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_DEFAULT_REGION="{{ scheduled_backup_s3_region }}")
 export AWS_ACCESS_KEY_ID
@@ -32,25 +38,39 @@ export AWS_SECRET_ACCESS_KEY
 AWS_ACCESS_KEY_ID="$(<"${CREDENTIALS_DIRECTORY}/aws_access_key_id")"
 AWS_SECRET_ACCESS_KEY="$(<"${CREDENTIALS_DIRECTORY}/aws_secret_access_key")"
 
-docker run --rm -v "$staging:/data:ro" "${aws_env[@]}" amazon/aws-cli:2.23.6 \
-  s3 cp "/data/$label.dump.gz" "s3://{{ scheduled_backup_s3_bucket }}/{{ scheduled_backup_s3_prefix }}$label.dump.gz" \
-  --endpoint-url "{{ scheduled_backup_s3_endpoint }}"
+bucket={{ scheduled_backup_s3_bucket | quote }}
+prefix={{ scheduled_backup_s3_prefix | quote }}
+endpoint={{ scheduled_backup_s3_endpoint | quote }}
+keep={{ scheduled_backup_retention_count | int }}
+(( keep > 0 )) || exit 1
+key="$prefix$label.dump.gz"
+size=$(wc -c < "$staging/$label.dump.gz")
+aws() {
+  docker run --rm -v "$staging:/data:ro" "${aws_env[@]}" amazon/aws-cli:2.23.6 \
+    "$@" --endpoint-url "$endpoint" 2>/dev/null
+}
 
-# Keep only the newest N objects under the prefix — see
-# database_backup/tasks/main.yml's own equivalent step for why the
-# slicing itself is done by JMESPath rather than in shell.
-stale="$(docker run --rm "${aws_env[@]}" amazon/aws-cli:2.23.6 \
-  s3api list-objects-v2 --endpoint-url "{{ scheduled_backup_s3_endpoint }}" \
-  --bucket "{{ scheduled_backup_s3_bucket }}" --prefix "{{ scheduled_backup_s3_prefix }}" \
-  --query "sort_by(Contents || \`[]\`, &LastModified)[:-{{ scheduled_backup_retention_count }}].Key" \
-  --output text)"
-
-if [ -n "$stale" ] && [ "$stale" != "None" ]; then
-  while IFS= read -r key; do
-    [ -z "$key" ] && continue
-    docker run --rm "${aws_env[@]}" amazon/aws-cli:2.23.6 \
-      s3 rm "s3://{{ scheduled_backup_s3_bucket }}/$key" --endpoint-url "{{ scheduled_backup_s3_endpoint }}"
-  done <<<"$stale"
+# A dropped connection can hide a completed upload. Check the existing
+# retention listing before deciding, without a second upload or HEAD.
+if ! aws s3 cp "/data/$label.dump.gz" "s3://$bucket/$key" --no-progress >/dev/null; then
+  echo "Backup upload unconfirmed, checking inventory" >&2
 fi
+if ! stale=$(aws s3api list-objects-v2 --bucket "$bucket" --prefix "$prefix" --output json |
+  jq -er --arg key "$key" --arg prefix "$prefix" --argjson keep "$keep" --argjson size "$size" '
+    select(.IsTruncated != true) |
+    [.Contents[] | select(.Key | startswith($prefix)) |
+      select(.Key | ltrimstr($prefix) | test("^db-([A-Za-z0-9._+-]+-)?[0-9]{8}T[0-9]{6}Z[.]dump[.]gz\\z"))]
+    | sort_by(.LastModified, .Key)
+    | if (map(select(.Key==$key and .Size==$size and .Size>0)) | length)==1
+      then [.[:-$keep][] | select(.Key!=$key) | .Key] | join("\n")
+      else false end' 2>/dev/null); then
+  echo "Backup verification failed, skipping retention" >&2
+  exit 1
+fi
+
+while IFS= read -r old; do
+  [ -z "$old" ] && continue
+  aws s3 rm "s3://$bucket/$old" >/dev/null || { echo "Backup retention failed" >&2; exit 1; }
+done <<<"$stale"
 
 echo "Scheduled database backup complete: $label.dump.gz"
