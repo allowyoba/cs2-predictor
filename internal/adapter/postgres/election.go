@@ -40,7 +40,7 @@ func (r *ElectionRepository) Find(ctx context.Context, chatID int64, year, round
 }
 func (r *ElectionRepository) Pending(ctx context.Context) ([]election.Ballot, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT `+ballotColumns+` FROM annual_election
-		WHERE NOT finished AND (poll_id IS NULL OR closed OR closure_check_at IS NULL) ORDER BY deadline`)
+		WHERE NOT finished AND send_attempt IS NULL AND (poll_id IS NULL OR closed OR closure_check_at IS NULL) ORDER BY deadline`)
 	if err != nil {
 		return nil, err
 	}
@@ -62,19 +62,48 @@ func (r *ElectionRepository) Create(ctx context.Context, b election.Ballot) (boo
 	}
 	return claimOnce(ctx, executor(ctx, r.pool), `INSERT INTO annual_election(chat_id,year,round,candidates,topic_id,deadline,finished) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, b.ChatID, b.Year, b.Round, data, b.TopicID, b.Deadline, b.Finished)
 }
-func (r *ElectionRepository) Sent(ctx context.Context, b election.Ballot) error {
+func (r *ElectionRepository) ClaimSend(ctx context.Context, b election.Ballot) (string, error) {
+	if InTransaction(ctx) {
+		return "", errors.New("election reservation requires independent commit")
+	}
+	var token string
+	err := r.pool.QueryRow(ctx, `UPDATE annual_election SET send_attempt=gen_random_uuid()
+ WHERE chat_id=$1 AND year=$2 AND round=$3 AND poll_id IS NULL AND NOT closed AND NOT finished AND send_attempt IS NULL
+ RETURNING send_attempt::text`, b.ChatID, b.Year, b.Round).Scan(&token)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return token, err
+}
+func (r *ElectionRepository) ReleaseSend(ctx context.Context, b election.Ballot, token string) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE annual_election SET send_attempt=NULL WHERE chat_id=$1 AND year=$2 AND round=$3 AND send_attempt=$4::uuid AND poll_id IS NULL`, b.ChatID, b.Year, b.Round, token)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errors.New("election reservation changed")
+	}
+	return err
+}
+func (r *ElectionRepository) Sent(ctx context.Context, b election.Ballot, token string) error {
 	// Older published ballots without a queued check still use the legacy close path.
-	_, err := executor(ctx, r.pool).Exec(ctx, `
+	tag, err := executor(ctx, r.pool).Exec(ctx, `
 		WITH sent AS (
-			UPDATE annual_election SET poll_id=$4,message_id=$5,deadline=$6,
+			UPDATE annual_election SET send_attempt=NULL,poll_id=$4,message_id=$5,deadline=$6,
 				closure_check_at=$6::timestamptz+interval '2 minutes'
-			WHERE chat_id=$1 AND year=$2 AND round=$3 AND poll_id IS NULL AND NOT closed AND NOT finished
+			WHERE chat_id=$1 AND year=$2 AND round=$3 AND poll_id IS NULL AND NOT closed AND NOT finished AND send_attempt=$7::uuid
 			RETURNING chat_id,topic_id,poll_id,message_id,closure_check_at
 		)
 		INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,next_attempt_at)
 		SELECT gen_random_uuid(),'ELECTION',poll_id,'telegram.annual-election-check',
 			jsonb_build_object('chatId',chat_id,'messageId',message_id,'topic',topic_id),now(),closure_check_at
-		FROM sent`, b.ChatID, b.Year, b.Round, b.PollID, b.MessageID, b.Deadline)
+		FROM sent`, b.ChatID, b.Year, b.Round, b.PollID, b.MessageID, b.Deadline, token)
+	if err == nil && tag.RowsAffected() == 0 {
+		existing, readErr := r.Find(ctx, b.ChatID, b.Year, b.Round)
+		if readErr != nil {
+			return readErr
+		}
+		if existing == nil || existing.PollID != b.PollID || existing.MessageID != b.MessageID {
+			return errors.New("election reservation changed")
+		}
+	}
 	return err
 }
 func (r *ElectionRepository) FindByPollID(ctx context.Context, id string) (*election.Ballot, error) {
@@ -126,7 +155,7 @@ func (r *ElectionRepository) closeBallot(ctx context.Context, pollID string, cou
 }
 
 func (r *ElectionRepository) Finish(ctx context.Context, b election.Ballot) (bool, error) {
-	tag, err := executor(ctx, r.pool).Exec(ctx, `UPDATE annual_election SET finished=true,winner_id=$4 WHERE chat_id=$1 AND year=$2 AND round=$3 AND NOT finished`, b.ChatID, b.Year, b.Round, b.WinnerID)
+	tag, err := executor(ctx, r.pool).Exec(ctx, `UPDATE annual_election SET finished=true,winner_id=$4 WHERE chat_id=$1 AND year=$2 AND round=$3 AND NOT finished AND send_attempt IS NULL`, b.ChatID, b.Year, b.Round, b.WinnerID)
 	return tag.RowsAffected() == 1, err
 }
 func (r *ElectionRepository) Awards(ctx context.Context, userID int64) ([]election.Award, error) {

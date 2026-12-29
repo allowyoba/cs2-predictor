@@ -3,6 +3,7 @@ package election
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -10,6 +11,8 @@ import (
 	"cs2predictor/internal/domain/scoring"
 	"cs2predictor/internal/platform/common"
 )
+
+var ErrNotSent = errors.New("election poll not sent")
 
 const Kind = "player_of_year"
 
@@ -60,7 +63,9 @@ type Store interface {
 	Find(context.Context, int64, int, int) (*Ballot, error)
 	Pending(context.Context) ([]Ballot, error)
 	Create(context.Context, Ballot) (bool, error)
-	Sent(context.Context, Ballot) error
+	ClaimSend(context.Context, Ballot) (string, error)
+	ReleaseSend(context.Context, Ballot, string) error
+	Sent(context.Context, Ballot, string) error
 	FindByPollID(context.Context, string) (*Ballot, error)
 	CloseBallot(context.Context, string, []int) (bool, error)
 	Finish(context.Context, Ballot) (bool, error)

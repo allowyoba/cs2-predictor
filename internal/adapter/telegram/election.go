@@ -106,10 +106,13 @@ func (g *ElectionGateway) OpenElection(ctx context.Context, settings chat.Settin
 		payload["message_thread_id"] = *b.TopicID
 	}
 	if err := g.electionMedia(ctx, b, payload); err != nil {
-		return "", 0, err
+		return "", 0, errors.Join(election.ErrNotSent, err)
 	}
 	raw, err := callPoll(ctx, g.Client, payload)
 	if err != nil {
+		if deliveryRefused(err) {
+			return "", 0, errors.Join(election.ErrNotSent, err)
+		}
 		return "", 0, err
 	}
 	if g.Cards != nil {
@@ -125,18 +128,19 @@ func (g *ElectionGateway) OpenElection(ctx context.Context, settings chat.Settin
 	if msg.MessageID == 0 || msg.Poll.ID == "" {
 		return "", 0, fmt.Errorf("missing election poll identifiers")
 	}
-	if _, err := g.Client.Call(ctx, "pinChatMessage", map[string]any{"chat_id": b.ChatID, "message_id": msg.MessageID, "disable_notification": true}); err != nil {
+	return msg.Poll.ID, msg.MessageID, nil
+}
+func (g *ElectionGateway) PresentElection(ctx context.Context, settings chat.Settings, b election.Ballot) {
+	if _, err := g.Client.Call(ctx, "pinChatMessage", map[string]any{"chat_id": b.ChatID, "message_id": b.MessageID, "disable_notification": true}); err != nil {
 		slog.WarnContext(ctx, "pin annual election failed", "reason", common.OperationalFailure(err))
 	}
 	if g.Widgets != nil {
-		b.MessageID = msg.MessageID
 		view := electionWidgetView(b, settings.Locale, g.Texts)
 		_, _, widgetErr := g.Widgets.send(ctx, settings.ChatID, view, map[string]any{"chat_id": b.ChatID, "message_thread_id": b.TopicID, "text": g.Texts.Get("election.question", settings.Locale, b.Year)})
 		if widgetErr != nil {
 			slog.WarnContext(ctx, "election widget unavailable", "reason", common.OperationalFailure(widgetErr))
 		}
 	}
-	return msg.Poll.ID, msg.MessageID, nil
 }
 
 var errUnverifiedBallot = errors.New("unverified annual election totals")

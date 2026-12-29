@@ -116,4 +116,13 @@ on elapsed time alone. If delivery cannot be determined, keep the hold.
 Before rolling back to a binary without this guard, drain publishers and
 require zero unresolved open attempts of any age. Keep migration 158 in
 place. Cleanup removes old holds only after the draft closes or disappears.
-This guard covers match polls. Election delivery requires separate review.
+Annual ballots use a separate send token per chat, year and round. The
+scheduler excludes held ballots. Receipt persistence clears the token and
+queues the closure check atomically before pinning or posting a widget.
+Before reverting to a version without this protection, stop election jobs
+and require zero rows from the following check.
+
+```sql
+SELECT true AS held FROM annual_election
+WHERE send_attempt IS NOT NULL LIMIT 1;
+```

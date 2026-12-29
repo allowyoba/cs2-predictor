@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -16,6 +17,7 @@ import (
 )
 
 type ElectionGateway interface {
+	PresentElection(context.Context, chat.Settings, election.Ballot)
 	OpenElection(context.Context, chat.Settings, election.Ballot) (string, int64, error)
 	CloseElection(context.Context, election.Ballot) ([]int, error)
 	UnpinElection(context.Context, election.Ballot)
@@ -184,11 +186,29 @@ func (s *ElectionService) open(ctx context.Context, settings chat.Settings, b el
 		duration = 24 * time.Hour
 	}
 	b.Deadline = s.Clock.Now().Add(duration)
+	return s.sendBallot(ctx, settings, b)
+}
+
+func (s *ElectionService) sendBallot(ctx context.Context, settings chat.Settings, b election.Ballot) error {
+	token, err := s.Store.ClaimSend(ctx, b)
+	if err != nil || token == "" {
+		return err
+	}
 	b.PollID, b.MessageID, err = s.Gateway.OpenElection(ctx, settings, b)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if errors.Is(err, election.ErrNotSent) {
+		return errors.Join(err, s.Store.ReleaseSend(saveCtx, b, token))
+	}
 	if err != nil {
 		return err
 	}
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer cancel()
-	return s.Store.Sent(saveCtx, b)
+	if b.PollID == "" || b.MessageID <= 0 {
+		return errors.New("election receipt missing")
+	}
+	if err = s.Store.Sent(saveCtx, b, token); err != nil {
+		return err
+	}
+	s.Gateway.PresentElection(ctx, settings, b)
+	return nil
 }

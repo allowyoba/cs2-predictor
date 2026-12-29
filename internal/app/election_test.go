@@ -15,7 +15,9 @@ import (
 
 type electionMemory struct {
 	election.Store
-	ballots map[string]election.Ballot
+	ballots  map[string]election.Ballot
+	released int
+	saveErr  error
 }
 
 func electionKey(chat int64, year, round int) string {
@@ -36,7 +38,17 @@ func (m *electionMemory) Create(_ context.Context, b election.Ballot) (bool, err
 	m.ballots[k] = b
 	return true, nil
 }
-func (m *electionMemory) Sent(_ context.Context, b election.Ballot) error {
+func (m *electionMemory) ClaimSend(context.Context, election.Ballot) (string, error) {
+	return "attempt", nil
+}
+func (m *electionMemory) ReleaseSend(context.Context, election.Ballot, string) error {
+	m.released++
+	return nil
+}
+func (m *electionMemory) Sent(_ context.Context, b election.Ballot, _ string) error {
+	if m.saveErr != nil {
+		return m.saveErr
+	}
 	m.ballots[electionKey(b.ChatID, b.Year, b.Round)] = b
 	return nil
 }
@@ -62,17 +74,24 @@ func (m *electionMemory) CloseBallot(_ context.Context, id string, counts []int)
 }
 
 type electionWire struct {
-	opens, closes int
-	counts        []int
+	opens, closes, presented int
+	openErr                  error
+	counts                   []int
 }
 
 func (w *electionWire) OpenElection(_ context.Context, _ chat.Settings, b election.Ballot) (string, int64, error) {
 	w.opens++
+	if w.openErr != nil {
+		return "", 0, w.openErr
+	}
 	return fmt.Sprintf("poll-%d", b.Round), int64(b.Round), nil
 }
 func (w *electionWire) CloseElection(context.Context, election.Ballot) ([]int, error) {
 	w.closes++
 	return w.counts, nil
+}
+func (w *electionWire) PresentElection(context.Context, chat.Settings, election.Ballot) {
+	w.presented++
 }
 func (w *electionWire) UnpinElection(context.Context, election.Ballot) {}
 func electionTestService() (*ElectionService, *electionMemory, *electionWire, *fakeSyncOutbox) {
@@ -222,5 +241,29 @@ func TestElectionScheduleAndExplicitOff(t *testing.T) {
 		if wire.opens != want {
 			t.Fatalf("%+v opens=%d want=%d", tc, wire.opens, want)
 		}
+	}
+}
+
+func TestElectionAttemptOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		send, save       error
+		release, present int
+	}{
+		{"timeout", context.DeadlineExceeded, nil, 0, 0},
+		{"refusal", election.ErrNotSent, nil, 1, 0},
+		{"lost commit", nil, context.Canceled, 0, 0},
+		{"saved", nil, nil, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, round := range []int{1, 2} {
+				s, store, wire, _ := electionTestService()
+				wire.openErr, store.saveErr = tc.send, tc.save
+				err := s.open(context.Background(), chat.Settings{Active: true, Timezone: "UTC"}, election.Ballot{ChatID: -1, Year: 2026, Round: round})
+				if (err == nil) != (tc.present == 1) || wire.opens != 1 || wire.presented != tc.present || store.released != tc.release {
+					t.Fatalf("round %d wrong attempt outcome: %v", round, err)
+				}
+			}
+		})
 	}
 }

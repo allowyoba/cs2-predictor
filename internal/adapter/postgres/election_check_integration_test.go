@@ -34,7 +34,11 @@ func trackedBallot(t *testing.T, ctx context.Context, repo *pg.ElectionRepositor
 		t.Fatal("create", err)
 	}
 	b.PollID, b.MessageID = "annual-check", 18
-	if err := repo.Sent(ctx, b); err != nil {
+	token, claimErr := repo.ClaimSend(ctx, b)
+	if claimErr != nil || token == "" {
+		t.Fatal("claim", claimErr)
+	}
+	if err := repo.Sent(ctx, b, token); err != nil {
 		t.Fatal("publish", err)
 	}
 	return b
