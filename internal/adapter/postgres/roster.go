@@ -38,9 +38,20 @@ func (r *RosterRepository) SavePlayer(ctx context.Context, game competition.Game
 	player competition.Player) (competition.Player, error) {
 	ex := executor(ctx, r.pool)
 	var id common.PlayerID
+	key := playerSearchKey(player)
+	// Return the identity even when the update skips an unchanged profile.
 	err := ex.QueryRow(ctx,
-		`SELECT player_id FROM player_identity WHERE source = $1 AND external_id = $2`,
-		source, externalID).Scan(&id.Value)
+		`WITH existing AS (
+		  SELECT player_id FROM player_identity WHERE source=$1 AND external_id=$2
+		), changed AS (
+		  UPDATE player p SET nickname=$3, full_name=$4, nationality=$5, image_url=$6,
+		    search_key=$7, updated_at=now()
+		  FROM existing e WHERE p.id=e.player_id
+		    AND (p.nickname,p.full_name,p.nationality,p.image_url,p.search_key)
+		    IS DISTINCT FROM ($3::text,$4::text,$5::text,$6::text,$7::text)
+		)
+		SELECT player_id FROM existing`,
+		source, externalID, player.Nickname, player.FullName, player.Nationality, player.ImageURL, key).Scan(&id.Value)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		id = common.NewPlayerID()
@@ -48,7 +59,7 @@ func (r *RosterRepository) SavePlayer(ctx context.Context, game competition.Game
 			`INSERT INTO player(id, game_id, nickname, full_name, nationality, image_url, search_key)
 			 VALUES ($1, (SELECT id FROM game WHERE code = $2), $3, $4, $5, $6, $7)`,
 			id.Value, string(game), player.Nickname, player.FullName, player.Nationality, player.ImageURL,
-			playerSearchKey(player)); err != nil {
+			key); err != nil {
 			return competition.Player{}, err
 		}
 		if _, err := ex.Exec(ctx,
@@ -60,15 +71,6 @@ func (r *RosterRepository) SavePlayer(ctx context.Context, game competition.Game
 		}
 	case err != nil:
 		return competition.Player{}, err
-	default:
-		if _, err := ex.Exec(ctx,
-			`UPDATE player SET nickname = $2, full_name = $3, nationality = $4, image_url = $5,
-			        search_key = $6, updated_at = now()
-			  WHERE id = $1`,
-			id.Value, player.Nickname, player.FullName, player.Nationality, player.ImageURL,
-			playerSearchKey(player)); err != nil {
-			return competition.Player{}, err
-		}
 	}
 	player.ID, player.Game = id, game
 	return player, nil
