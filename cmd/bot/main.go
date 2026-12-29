@@ -216,6 +216,9 @@ func run() error {
 		GlobalMessagesPerSecond:  telegram.DefaultGlobalMessagesPerSecond,
 		PerChatMessagesPerSecond: telegram.DefaultPerChatMessagesPerSecond,
 	}
+	if role != roleAll {
+		telegramConfig.SharedPacing = pg.TelegramPacing{Pool: pool}
+	}
 	telegramClient := telegram.NewClient(telegramConfig, httpClient)
 	// Deep links need a verified identity before we serve requests.
 	botUser, err := telegramClient.GetMe(ctx)

@@ -109,7 +109,7 @@ func (e *APIError) IsStickerSetFull() bool {
 // error contract as doCall. Both methods that use it answer with a bare
 // true, so there is no result to hand back.
 func (c *Client) callMultipart(ctx context.Context, method string, fields map[string]string, fileField string, file []byte) error {
-	if err := c.limiter.wait(ctx, 0); err != nil {
+	if err := c.pace(ctx, 0); err != nil {
 		return err
 	}
 	if strings.TrimSpace(c.config.Token) == "" {
@@ -164,6 +164,7 @@ func (c *Client) callMultipart(ctx context.Context, method string, fields map[st
 		if envelope.Parameters != nil {
 			apiErr.RetryAfter = envelope.Parameters.RetryAfter
 		}
+		c.throttle(ctx, 0, apiErr)
 		return apiErr
 	}
 	return nil

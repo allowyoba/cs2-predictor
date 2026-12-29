@@ -2,10 +2,14 @@ package telegram
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
+
+	"cs2predictor/internal/platform/common"
 )
 
 // Pace requests against all three budgets: roughly 30 messages/sec overall, 1/sec per
@@ -148,5 +152,50 @@ func chatIDFromPayload(payload any) int64 {
 		return int64(v)
 	default:
 		return 0
+	}
+}
+
+// SharedPacing coordinates split processes without holding a connection while waiting.
+type SharedPacing interface {
+	Reserve(context.Context, int64, time.Duration, time.Duration, int) (time.Duration, error)
+	Cooldown(context.Context, int64, time.Duration) error
+}
+
+func (c *Client) pace(ctx context.Context, dest int64) error {
+	gate := c.config.SharedPacing
+	if gate == nil {
+		return c.limiter.wait(ctx, dest)
+	}
+	until := time.Now().Add(maxRetryWait)
+	for {
+		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+		delay, err := gate.Reserve(probe, dest, time.Second/DefaultGlobalMessagesPerSecond, time.Second/DefaultPerChatMessagesPerSecond, perChatMessagesPerMinute)
+		cancel()
+		if err != nil {
+			return errors.New("telegram pacing unavailable")
+		}
+		if delay <= 0 {
+			return nil
+		}
+		if time.Now().Add(delay).After(until) {
+			if common.IsQueuedDelivery(ctx) {
+				return &common.DeferredError{Until: time.Now().Add(delay), Reason: "Telegram rate limit", HoldRecipient: dest != 0}
+			}
+			return &APIError{Method: "pacing", ErrorCode: 429, RetryAfter: int((delay-1)/time.Second) + 1}
+		}
+		if err := sleepContext(ctx, delay); err != nil {
+			return err
+		}
+	}
+}
+
+func (c *Client) throttle(ctx context.Context, dest int64, e *APIError) {
+	if !e.IsRateLimited() || c.config.SharedPacing == nil {
+		return
+	}
+	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if err := c.config.SharedPacing.Cooldown(save, dest, e.retryAfterDuration()); err != nil {
+		slog.Warn("Telegram cooldown persistence failed")
 	}
 }

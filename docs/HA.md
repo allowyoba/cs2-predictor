@@ -32,6 +32,24 @@ and three ready roles, checks timer ownership and removes the project.
 The release smoke also checks HTTP isolation with scheduling disabled.
 These tests do not exercise provider availability or multi-host failover.
 
+### Outbound Telegram pacing
+
+Split roles reserve capacity before every Bot API attempt, including identity
+lookup, retries and media uploads. Migration 162 stores a single global clock
+and one rolling minute of send times per numeric destination. Keep one bot
+per database. Reservations commit before network I/O. Waiters release the
+database connection and retry admission after the reported delay. Failure
+to reserve stops the call. A 429 extends the destination cooldown, or the
+global cooldown for calls without a destination. Failed cooldown writes
+emit a warning. Idle destinations expire after 30 minutes or after a longer
+cooldown, with bounded cleanup on subsequent admissions.
+
+The all-in-one process keeps its in-memory limiter. Both paths charge
+interactive retries and return long rate limits without retrying early.
+Drain before switching modes. Measure contention and callback latency on a
+representative workload before enabling multiple replicas. Inbound abuse
+limits and provider caches still need separate coordination.
+
 ## Migration job
 
 Run the candidate image with the single argument `migrate`. Inject only

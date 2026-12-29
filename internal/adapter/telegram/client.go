@@ -19,6 +19,7 @@ import (
 
 // Config holds the Telegram Bot API client settings.
 type Config struct {
+	SharedPacing  SharedPacing
 	BaseURL       string
 	Token         string
 	WebhookSecret string
@@ -255,10 +256,7 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// maxRetryAttempts bounds how many times Call retries a 429; maxRetryWait
-// caps how long a single retry_after wait can be, so a misbehaving or
-// overly conservative retry_after value can't block a scheduler goroutine
-// indefinitely.
+// Longer cooldowns end interactive attempts without shortening Retry-After.
 const (
 	maxRetryAttempts = 3
 	maxRetryWait     = 30 * time.Second
@@ -280,7 +278,7 @@ type apiEnvelope struct {
 
 // Call POSTs payload as JSON to {baseUrl}/bot{token}/{method} and returns
 // the raw "result" field. Queued calls defer on 429. Interactive calls retry, honoring
-// Telegram's own retry_after (capped at maxRetryWait, up to maxRetryAttempts
+// Telegram's own retry_after (within maxRetryWait, up to maxRetryAttempts
 // times) — safe to retry because a 429 means Telegram rejected the request
 // before processing it. Only the read-only startup identity check may retry
 // an ambiguous transport failure.
@@ -303,10 +301,6 @@ func (c *Client) callPresented(ctx context.Context, method string, payload any) 
 	if handled || err != nil {
 		return raw, err
 	}
-	if err := c.limiter.wait(ctx, messageDestination(method, payload)); err != nil {
-		return nil, err
-	}
-
 	if common.IsQueuedDelivery(ctx) {
 		return c.callQueued(ctx, method, payload)
 	}
@@ -336,7 +330,10 @@ func (c *Client) callPresented(ctx context.Context, method string, payload any) 
 
 func (e *APIError) retryDelay(method string, attempt int) time.Duration {
 	if e.IsRateLimited() {
-		if e.RetryAfter <= 0 || e.RetryAfter > int(maxRetryWait/time.Second) {
+		if e.RetryAfter > int(maxRetryWait/time.Second) {
+			return 0
+		}
+		if e.RetryAfter <= 0 {
 			return maxRetryWait
 		}
 		return time.Duration(e.RetryAfter) * time.Second
@@ -353,12 +350,15 @@ func (c *Client) callQueued(ctx context.Context, method string, payload any) (js
 	if !ok || !apiErr.IsRateLimited() {
 		return result, err
 	}
-	seconds := int64(apiErr.RetryAfter)
+	return nil, &common.DeferredError{Until: time.Now().Add(apiErr.retryAfterDuration()), Reason: "Telegram rate limit", HoldRecipient: true}
+}
+
+func (e *APIError) retryAfterDuration() time.Duration {
+	seconds := int64(e.RetryAfter)
 	if seconds <= 0 {
 		seconds = int64(maxRetryWait / time.Second)
 	}
-	wait := time.Duration(min(seconds, math.MaxInt64/int64(time.Second))) * time.Second
-	return nil, &common.DeferredError{Until: time.Now().Add(wait), Reason: "Telegram rate limit", HoldRecipient: true}
+	return time.Duration(min(seconds, math.MaxInt64/int64(time.Second))) * time.Second
 }
 
 // doCallTimeout bounds a single HTTP round trip to Telegram so a stalled
@@ -372,6 +372,10 @@ func (c *Client) callQueued(ctx context.Context, method string, payload any) (js
 var doCallTimeout = 15 * time.Second
 
 func (c *Client) doCall(ctx context.Context, method string, payload any) (json.RawMessage, error) {
+	dest := messageDestination(method, payload)
+	if err := c.pace(ctx, dest); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(c.config.Token) == "" {
 		return nil, &APIError{Method: method, Message: "telegram token is not configured"}
 	}
@@ -415,6 +419,7 @@ func (c *Client) doCall(ctx context.Context, method string, payload any) (json.R
 			apiErr.RetryAfter = envelope.Parameters.RetryAfter
 			apiErr.MigrateToChatID = envelope.Parameters.MigrateToChatID
 		}
+		c.throttle(ctx, dest, apiErr)
 		return nil, apiErr
 	}
 	return envelope.Result, nil
@@ -435,7 +440,7 @@ func (c *Client) SendPhoto(ctx context.Context, chatID int64, filename string, i
 		return err
 	}
 
-	if err := c.limiter.wait(ctx, chatID); err != nil {
+	if err := c.pace(ctx, chatID); err != nil {
 		return err
 	}
 	if strings.TrimSpace(c.config.Token) == "" {
@@ -453,7 +458,7 @@ func (c *Client) SendPhoto(ctx context.Context, chatID int64, filename string, i
 	if err != nil {
 		return err
 	}
-	return c.postSendPhoto(ctx, body, contentType)
+	return c.postSendPhoto(ctx, chatID, body, contentType)
 }
 
 // buildSendPhotoForm encodes sendPhoto's multipart/form-data body: every
@@ -507,7 +512,7 @@ func buildSendPhotoForm(chatID int64, filename string, imgData []byte, caption s
 // postSendPhoto does the actual HTTP round trip and envelope parsing —
 // split out of SendPhoto only to keep that function's own complexity below
 // the linter's threshold; the two are never called separately.
-func (c *Client) postSendPhoto(ctx context.Context, body *bytes.Buffer, contentType string) error {
+func (c *Client) postSendPhoto(ctx context.Context, chatID int64, body *bytes.Buffer, contentType string) error {
 	ctx, cancel := context.WithTimeout(ctx, doCallTimeout)
 	defer cancel()
 
@@ -540,6 +545,7 @@ func (c *Client) postSendPhoto(ctx context.Context, body *bytes.Buffer, contentT
 			apiErr.RetryAfter = envelope.Parameters.RetryAfter
 			apiErr.MigrateToChatID = envelope.Parameters.MigrateToChatID
 		}
+		c.throttle(ctx, chatID, apiErr)
 		return apiErr
 	}
 	return nil

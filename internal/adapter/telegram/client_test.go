@@ -162,13 +162,17 @@ func TestCall_RetriesOn429ThenSucceeds(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClient(Config{BaseURL: server.URL, Token: "t"}, server.Client())
+	budget := &retryBudget{}
+	client := NewClient(Config{SharedPacing: budget, BaseURL: server.URL, Token: "t"}, server.Client())
 	var slept []time.Duration
 	client.sleep = func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil }
 
-	result, err := client.Call(context.Background(), "sendMessage", map[string]any{})
+	result, err := client.Call(context.Background(), "sendMessage", map[string]any{"chat_id": int64(42)})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if budget.calls != 2 || budget.dest != 42 || budget.cooldown != time.Second {
+		t.Fatal("unaccounted retry")
 	}
 	if attempts != 2 {
 		t.Fatalf("attempts = %d, want 2", attempts)
@@ -253,9 +257,7 @@ func TestCall_DoesNotRetryNon429Errors(t *testing.T) {
 	}
 }
 
-// retry_after is capped at maxRetryWait so a pathological value can't block
-// a scheduler goroutine indefinitely.
-func TestCall_CapsExcessiveRetryAfter(t *testing.T) {
+func TestCall_RejectsExcessiveRetryAfterWithoutEarlyRetry(t *testing.T) {
 	attempts := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts++
@@ -273,11 +275,10 @@ func TestCall_CapsExcessiveRetryAfter(t *testing.T) {
 	var slept time.Duration
 	client.sleep = func(_ context.Context, d time.Duration) error { slept = d; return nil }
 
-	if _, err := client.Call(context.Background(), "sendMessage", map[string]any{}); err != nil {
-		t.Fatal(err)
-	}
-	if slept != maxRetryWait {
-		t.Fatalf("slept = %v, want capped at %v", slept, maxRetryWait)
+	_, err := client.Call(context.Background(), "sendMessage", map[string]any{})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.RetryAfter != 3600 || attempts != 1 || slept != 0 {
+		t.Fatal("retried before Telegram allowed it")
 	}
 }
 
@@ -374,4 +375,20 @@ func TestCall_MembershipReadsDoNotDelayMediaOrQueuedMessages(t *testing.T) {
 			t.Fatalf("%s skipped the per-chat limit", method)
 		}
 	}
+}
+
+type retryBudget struct {
+	calls    int
+	cooldown time.Duration
+	dest     int64
+}
+
+func (b *retryBudget) Reserve(_ context.Context, dest int64, _ time.Duration, _ time.Duration, _ int) (time.Duration, error) {
+	b.calls++
+	b.dest = dest
+	return 0, nil
+}
+func (b *retryBudget) Cooldown(_ context.Context, _ int64, duration time.Duration) error {
+	b.cooldown = duration
+	return nil
 }
