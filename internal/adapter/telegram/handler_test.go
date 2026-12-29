@@ -544,8 +544,8 @@ func TestWebhookLogsProcessingFailureWithoutLoggingPayload(t *testing.T) {
 		t.Fatalf("status = %d, want 500", response.Code)
 	}
 	output := logs.String()
-	if !strings.Contains(output, `"telegramUpdateId":42`) || !strings.Contains(output, "claim update: database unavailable") {
-		t.Fatalf("missing update and failure stage in log: %s", output)
+	if !strings.Contains(output, `"stage":"claim"`) || strings.Contains(output, "database unavailable") || strings.Contains(output, "telegramUpdateId") {
+		t.Fatalf("unexpected webhook failure metadata")
 	}
 	if strings.Contains(output, "private-message-body") || strings.Contains(output, "private-webhook-secret") {
 		t.Fatal("webhook logged private request data")

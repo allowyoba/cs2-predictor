@@ -218,7 +218,10 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if err != nil || len(claimed) != 1 {
 			t.Fatalf("initial settlement claim: %+v, %v", claimed, err)
 		}
-		if err := inbound.RecordTelegramVote(ctx, telegramPoll, prediction.TelegramVote{UserID: voter, OptionIDs: []int{0}, DisplayName: "Voter", UpdateID: 15, ReceivedAt: actualStart.Add(-2 * time.Millisecond)}); err != nil {
+		if stored, err := polls.EnqueueTelegramVote(ctx, 1, telegramPoll, prediction.TelegramVote{UserID: voter, OptionIDs: []int{0}, DisplayName: "Voter", UpdateID: 15, ReceivedAt: actualStart.Add(-2 * time.Millisecond)}); err != nil || !stored {
+			t.Fatal("lost late receipt", err)
+		}
+		if err := inbound.RecoverEarlyVotes(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if err := catalog.ClearPendingSettlement(ctx, claimed[0]); err != nil {

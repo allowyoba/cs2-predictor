@@ -35,23 +35,35 @@ func (s *Service) applyEarlyVotes(ctx context.Context, poll Poll) error {
 	}
 	return repo.ReplayEarlyVotes(ctx, *poll.TelegramPollID, func(ctx context.Context, votes []TelegramVote) error {
 		for _, vote := range votes {
-			if poll.Status != PollOpen || !vote.ReceivedAt.Before(poll.ClosesAt) {
-				continue
-			}
-			allowed, err := repo.EarlyVoteAllowed(ctx, poll.MatchID, vote.ReceivedAt)
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				continue
-			}
+			start := time.Now()
 			result := "accepted"
-			if err := s.applyVote(ctx, poll, vote, &result, true); err != nil {
+			if err := s.applyBufferedVote(ctx, repo, poll, vote, &result); err != nil {
 				return err
 			}
+			n := 0
+			if result == "accepted" || result == "withdrawn" {
+				n = 1
+			}
+			s.observe("vote", result, start, n)
 		}
 		return nil
 	})
+}
+
+func (s *Service) applyBufferedVote(ctx context.Context, repo earlyTelegramVoteRepository, poll Poll, vote TelegramVote, result *string) error {
+	if poll.Status == PollClosed {
+		return s.applyReceivedVote(ctx, poll, vote, result, true)
+	}
+	if poll.Status != PollOpen || !vote.ReceivedAt.Before(poll.ClosesAt) {
+		*result = "closed"
+		return nil
+	}
+	allowed, err := repo.EarlyVoteAllowed(ctx, poll.MatchID, vote.ReceivedAt)
+	if err != nil || !allowed {
+		*result = "closed"
+		return err
+	}
+	return s.applyVote(ctx, poll, vote, result, true)
 }
 
 func (s *Service) RecoverEarlyVotes(ctx context.Context) error {
@@ -79,4 +91,40 @@ func (s *Service) RecoverEarlyVotes(ctx context.Context) error {
 		}
 		after = &polls[len(polls)-1]
 	}
+}
+
+// ReceiveTelegramVote hands off to the same queue used to bridge publication races.
+func (s *Service) ReceiveTelegramVote(ctx context.Context, botID int64, pollID string, vote TelegramVote) error {
+	start := time.Now()
+	if !vote.validChoice() || vote.UserID.Value <= 0 || pollID == "" {
+		s.observe("vote", "invalid_option", start, 0)
+		return nil
+	}
+	inbox, ok := s.repo.(interface {
+		EnqueueTelegramVote(context.Context, int64, string, TelegramVote) (bool, error)
+	})
+	if !ok || botID <= 0 || vote.ReceivedAt.IsZero() {
+		return errors.New("vote inbox not configured")
+	}
+	stored, err := inbox.EnqueueTelegramVote(ctx, botID, pollID, vote)
+	if err != nil {
+		s.observe("vote", "error", start, 0)
+		return err
+	}
+	if !stored {
+		s.observe("vote", "reused", start, 0)
+		return nil
+	}
+	s.observe("vote", "buffered", start, 0)
+	// A failed fast path leaves the durable vote for the close sweep.
+	fast, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	poll, err := s.repo.FindByTelegramPollID(fast, pollID)
+	if err == nil && poll != nil {
+		err = s.withCurrentPoll(fast, poll.ID, s.applyEarlyVotes)
+	}
+	if err != nil {
+		s.observe("early_vote_replay", "deferred", start, 0)
+	}
+	return nil
 }

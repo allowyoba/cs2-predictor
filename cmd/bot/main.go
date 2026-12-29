@@ -316,7 +316,7 @@ func run() error {
 		Donations:          donations,
 		Crests:             crests,
 		MembershipObserver: adminAlerter,
-		MenuMessages:       chats, Dedup: dedup, Predictions: predictionService, Chats: chats, Authorization: authorization,
+		MenuMessages:       chats, Dedup: dedup, VoteInbox: predictionService, Predictions: predictionService, Chats: chats, Authorization: authorization,
 		Catalog: catalog, Subscriptions: subscriptions, Scoring: scoringRepo, Odds: oddsRepo, Texts: texts,
 		Client: telegramClient, Clock: clock, Log: log, BotUsername: *botUser.Username, BotID: botUser.ID,
 		PendingApprovals: pendingApprovals, Outbox: outbox, RunTx: runTx, Metrics: metrics,

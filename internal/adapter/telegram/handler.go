@@ -84,8 +84,11 @@ type UpdateHandler struct {
 	}
 	Donations *donation.Service
 	// Crests is optional; see CrestEmojis.
-	Crests         *CrestEmojis
-	Dedup          common.UpdateDeduplicator
+	Crests    *CrestEmojis
+	Dedup     common.UpdateDeduplicator
+	VoteInbox interface {
+		ReceiveTelegramVote(context.Context, int64, string, prediction.TelegramVote) error
+	}
 	Predictions    *prediction.Service
 	Chats          chat.Repository
 	Authorization  *chat.AuthorizationService
@@ -378,6 +381,16 @@ func (h *UpdateHandler) resolveUserLocale(ctx context.Context, userID common.Use
 }
 
 func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
+	if a := update.PollAnswer; a != nil && h.VoteInbox != nil && update.Message == nil && update.CallbackQuery == nil &&
+		update.PreCheckoutQuery == nil && update.MyChatMember == nil && update.WidgetQuery == nil && update.SharedWidgetQuery == nil && update.Poll == nil {
+		if a.OptionIDs == nil && a.OptionPersistentIDs == nil {
+			return nil
+		}
+		return h.VoteInbox.ReceiveTelegramVote(ctx, h.BotID, a.PollID, telegramVote(update.UpdateID, a, h.Clock.Now()))
+	}
+	return h.handleLeasedUpdate(ctx, update)
+}
+func (h *UpdateHandler) handleLeasedUpdate(ctx context.Context, update Update) error {
 	var receivedAt *time.Time
 	if cb := update.CallbackQuery; update.PollAnswer != nil || (cb != nil && cb.Data != nil && strings.Contains(*cb.Data, "odds:vote:")) {
 		at := h.Clock.Now()
@@ -1008,10 +1021,13 @@ func (h *UpdateHandler) recordPollAnswer(ctx context.Context, updateID int64, an
 	if answer.User.ID <= 0 || (answer.OptionIDs == nil && answer.OptionPersistentIDs == nil) {
 		return nil
 	}
-	return h.Predictions.RecordTelegramVote(ctx, answer.PollID, prediction.TelegramVote{
+	return h.Predictions.RecordTelegramVote(ctx, answer.PollID, telegramVote(updateID, answer, receivedAt))
+}
+func telegramVote(updateID int64, answer *PollAnswer, receivedAt time.Time) prediction.TelegramVote {
+	return prediction.TelegramVote{
 		UserID: common.UserID{Value: answer.User.ID}, Username: answer.User.Username, DisplayName: answer.User.DisplayName(),
 		OptionIDs: answer.OptionIDs, OptionPersistentIDs: answer.OptionPersistentIDs, UpdateID: updateID, ReceivedAt: receivedAt,
-	})
+	}
 }
 
 func (h *UpdateHandler) observePollUpdate(ctx context.Context, update Update) error {
