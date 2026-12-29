@@ -140,8 +140,8 @@ The existing early-vote queue holds only the fields needed to replay an
 answer. A poll lock serializes replay. Removal, vote changes, revision
 history and any recount request commit together. The original receipt time
 controls eligibility. The per-voter watermark rejects stale updates. The
-queue also covers a vote received before the poll ID was bound. Separate
-chat actions and odds callbacks still use update leases.
+queue also covers a vote received before the poll ID was bound. Other
+chat actions still use update leases.
 
 Processed receipt keys follow the processed-update TTL. The sweep protects
 queued data for bound open and closed polls. Investigate overdue buffered
@@ -150,3 +150,27 @@ including votes on closed polls that older sweepers would skip. Avoid
 mixing old and new webhook handlers during the switch. Keep migration 160
 on binary rollback. Receipt keys are bot-scoped, but the poll catalogue
 and replay queue still assume one bot per database.
+
+### Separate odds contest callbacks
+
+The webhook records the first receipt before checking membership and button
+scope. Before authorization, a transient failure still requires Telegram
+redelivery. After authorization, one statement checks the current lease,
+completes that update and stores the choice for the authenticated bot.
+The inbox keeps no callback token or original message. A failure to show
+the confirmation cannot reopen a committed choice.
+
+Immediate application has a two-second budget. The scheduled odds lifecycle
+recovers interrupted work in bounded batches. Removing the queued data
+and recording the choice share a transaction. The database rechecks the
+destination, active chat, series, participants, snapshot, scheduled deadline
+and actual kickoff. An authorized receipt can survive closure of a managed
+poll. Direct Mini App writes still require an open contest. The existing
+overdue vote gauge includes both queues after five minutes.
+
+Drain callbacks and verify the inbox is empty before reverting to an older
+worker. Keep migration 161 in place on binary rollback.
+
+```sql
+SELECT count(*) AS pending FROM telegram_odds_vote_inbox;
+```

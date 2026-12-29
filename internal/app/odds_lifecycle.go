@@ -102,6 +102,7 @@ func (s *OddsPreparation) preparePolicy(ctx context.Context, m competition.Match
 }
 
 type OddsLifecycle struct {
+	BotID    int64
 	Store    OddsLifecycleStore
 	Catalog  competition.Catalog
 	Provider prediction.OddsProvider
@@ -130,12 +131,18 @@ func (s *OddsLifecycle) RefreshPreviews(ctx context.Context) {
 func (s *OddsLifecycle) Dispatch(ctx context.Context) {
 	_, err := s.Lock.Execute(ctx, "cs2predictor:odds-lifecycle", func(ctx context.Context) error { return s.dispatch(ctx) })
 	if err != nil {
-		s.Log.Warn("odds lifecycle failed", "error", err)
+		s.Log.Warn("odds lifecycle failed", "reason", common.OperationalFailure(err))
 	}
 }
 func (s *OddsLifecycle) dispatch(ctx context.Context) error {
 	now := s.Clock.Now()
-	refreshErr := s.refresh(ctx, now)
+	var replayErr error
+	if inbox, ok := s.Store.(interface {
+		RecoverOddsVotes(context.Context, int64) error
+	}); ok && s.BotID > 0 {
+		replayErr = inbox.RecoverOddsVotes(ctx, s.BotID)
+	}
+	refreshErr := errors.Join(replayErr, s.refresh(ctx, now))
 	polls, err := s.Store.PendingOddsPolls(ctx, now)
 	if err != nil {
 		return errors.Join(refreshErr, err)

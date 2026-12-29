@@ -392,7 +392,7 @@ func (h *UpdateHandler) Handle(ctx context.Context, update Update) error {
 }
 func (h *UpdateHandler) handleLeasedUpdate(ctx context.Context, update Update) error {
 	var receivedAt *time.Time
-	if cb := update.CallbackQuery; update.PollAnswer != nil || (cb != nil && cb.Data != nil && strings.Contains(*cb.Data, "odds:vote:")) {
+	if cb := update.CallbackQuery; update.PollAnswer != nil || oddsVoteCallback(cb) {
 		at := h.Clock.Now()
 		receivedAt = &at
 	}
@@ -416,7 +416,11 @@ func (h *UpdateHandler) handleLeasedUpdate(ctx context.Context, update Update) e
 	if claim.FirstReceivedAt != nil {
 		firstReceivedAt = *claim.FirstReceivedAt
 	}
+	lease := attachOddsLease(&update, h.BotID, claim.Token)
 	err = h.handleClaimedUpdate(workCtx, update, firstReceivedAt)
+	if lease != nil && lease.committed {
+		return nil
+	}
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer finishCancel()
 	finishErr := h.Dedup.Finish(finishCtx, update.UpdateID, claim.Token, err == nil)
@@ -433,6 +437,9 @@ func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update, 
 	log := loggerFrom(ctx, h.Log)
 
 	if actor, ok := updateActor(update); ok && update.PreCheckoutQuery == nil && (update.Message == nil || update.Message.SuccessfulPayment == nil) && !h.InboundLimiter.Allow(actor) {
+		if oddsVoteCallback(update.CallbackQuery) {
+			return errors.New("odds vote temporarily rate limited")
+		}
 		log.Debug("inbound rate limit exceeded, dropping update")
 		h.recordAdminAction("inbound_rate_limit", "dropped")
 		if update.CallbackQuery != nil {

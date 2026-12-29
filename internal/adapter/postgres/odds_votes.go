@@ -14,6 +14,9 @@ func (r *ChatRepository) OddsLeaderboardPeriod(ctx context.Context, id common.Ch
 	return NewOddsRepository(r.pool).OddsLeaderboardPeriod(ctx, id, p)
 }
 func (r *OddsRepository) SaveOddsVote(ctx context.Context, chat common.ChatID, v prediction.Vote) error {
+	return r.saveOddsVote(ctx, chat, v, false)
+}
+func (r *OddsRepository) saveOddsVote(ctx context.Context, chat common.ChatID, v prediction.Vote, replay bool) error {
 	var superseded bool
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
@@ -21,7 +24,11 @@ func (r *OddsRepository) SaveOddsVote(ctx context.Context, chat common.ChatID, v
 			return err
 		}
 		var eligible bool
-		err := ex.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM match_poll p JOIN telegram_chat c ON c.id=p.chat_id JOIN poll_odds_policy op ON op.poll_id=p.id JOIN poll_odds_snapshot os ON os.poll_id=p.id JOIN esport_match m ON m.id=p.match_id JOIN poll_option_odds o ON o.poll_id=p.id AND o.option_index=$3 WHERE p.id=$1 AND p.chat_id=$2 AND c.active AND p.status='OPEN' AND op.mode='SEPARATE' AND op.state='READY' AND `+completeSeriesOptions+` AND os.observed_at<=$4 AND p.closes_at>$4 AND m.scheduled_at=p.closes_at AND m.status='NOT_STARTED' AND COALESCE(m.actual_started_at,m.scheduled_at)>$4 AND m.series_kind=os.format_kind AND m.series_size=os.format_size AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=1 AND t.team_id=p.first_team_id) AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=2 AND t.team_id=p.second_team_id))`, v.PollID.Value, chat.Value, v.OptionIndex, v.VotedAt).Scan(&eligible)
+		err := ex.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM match_poll p JOIN telegram_chat c ON c.id=p.chat_id JOIN poll_odds_policy op ON op.poll_id=p.id JOIN poll_odds_snapshot os ON os.poll_id=p.id JOIN esport_match m ON m.id=p.match_id JOIN poll_option_odds o ON o.poll_id=p.id AND o.option_index=$3 WHERE p.id=$1 AND p.chat_id=$2 AND c.active
+ AND (p.status='OPEN' OR ($5 AND p.status='CLOSED' AND p.bot_managed_deadline
+ AND LEAST(p.closes_at,m.actual_started_at)<=now()))
+ AND op.mode='SEPARATE' AND op.state='READY' AND `+completeSeriesOptions+` AND os.observed_at<=$4 AND p.closes_at>$4 AND m.scheduled_at=p.closes_at AND (m.status='NOT_STARTED' OR ($5 AND m.status IN ('RUNNING','FINISHED') AND m.actual_started_at IS NOT NULL))
+ AND COALESCE(m.actual_started_at,m.scheduled_at)>$4 AND m.series_kind=os.format_kind AND m.series_size=os.format_size AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=1 AND t.team_id=p.first_team_id) AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=2 AND t.team_id=p.second_team_id))`, v.PollID.Value, chat.Value, v.OptionIndex, v.VotedAt, replay).Scan(&eligible)
 		if err != nil {
 			return err
 		}
