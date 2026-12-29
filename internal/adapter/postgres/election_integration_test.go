@@ -28,6 +28,7 @@ func TestAnnualElectionPersistenceAndFinalAward(t *testing.T) {
 	if claimErr != nil || token == "" {
 		t.Fatal("claim", claimErr)
 	}
+	assertPollDeliveryState(t, ctx, pool, "annual_poll_reserved", 1)
 	replacement := pg.NewElectionRepository(pool)
 	if again, err := replacement.ClaimSend(ctx, b); err != nil || again != "" {
 		t.Fatal("second owner acquired in-flight ballot", err)
@@ -55,6 +56,7 @@ func TestAnnualElectionPersistenceAndFinalAward(t *testing.T) {
 	if err := repo.Sent(ctx, b, token); err != nil {
 		t.Fatal(err)
 	}
+	assertPollDeliveryState(t, ctx, pool, "annual_poll_reserved", 0)
 	var checks int
 	var scheduled bool
 	err := pool.QueryRow(ctx, `SELECT count(*),coalesce(bool_and(next_attempt_at=$2::timestamptz+interval '2 minutes'

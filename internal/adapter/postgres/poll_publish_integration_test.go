@@ -145,4 +145,10 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM match_poll_attempt").Scan(&unresolved); err != nil || unresolved != 2 {
 		t.Fatal("incorrect unresolved count", unresolved, err)
 	}
+
+	assertPollDeliveryState(t, ctx, pool, "match_poll_unconfirmed", 0)
+	if _, err := pool.Exec(ctx, "UPDATE match_poll_attempt SET attempted_at=now()-interval '3 minutes'"); err != nil {
+		t.Fatal(err)
+	}
+	assertPollDeliveryState(t, ctx, pool, "match_poll_unconfirmed", 2)
 }

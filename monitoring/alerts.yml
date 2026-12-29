@@ -129,6 +129,16 @@ groups:
           severity: warning
         annotations:
           summary: Check unresolved provider team identities or missing final scores before settlement
+      - alert: PredictorPollDeliveryUnconfirmed
+        expr: |
+          bot_database_state{state=~"match_poll_unconfirmed|annual_poll_reserved"} > 0
+          and on(job, instance) bot_database_sampler_up == 1
+          and on(job, instance) time() - bot_database_sampler_last_success_timestamp_seconds < 180
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Check the Telegram poll before retrying delivery or rolling back
       - alert: PredictorOverduePollClose
         expr: bot_database_state{state="poll_overdue_close"} > 0 and on(job, instance) bot_database_sampler_up == 1
         for: 1m
