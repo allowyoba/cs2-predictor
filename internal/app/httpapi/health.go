@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"time"
 
 	"cs2predictor/internal/app"
 	"cs2predictor/internal/domain/enrichment"
@@ -40,6 +41,8 @@ func livenessHandler() http.HandlerFunc {
 // instance report unready, so nothing here touches overall/dbStatus.
 func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, enrichmentState enrichment.SyncStateRepository, enrichmentSources []enrichment.Source) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
 		status, details := gateway.Health()
 		components := map[string]any{
 			"competitionProviders": map[string]any{"status": string(status), "details": map[string]any{
@@ -56,17 +59,17 @@ func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, en
 		if pool != nil {
 			dbStatus := "UP"
 			dbDetails := map[string]any{}
-			if err := pool.Ping(r.Context()); err != nil {
+			if err := pool.Ping(ctx); err != nil {
 				dbStatus = "DOWN"
 				overall = "DOWN"
 			}
 			components["database"] = map[string]any{"status": dbStatus, "details": dbDetails}
 		}
 
-		if enrichmentState != nil && len(enrichmentSources) > 0 {
+		if ctx.Err() == nil && enrichmentState != nil && len(enrichmentSources) > 0 {
 			enrichmentComponents := map[string]any{}
 			for _, source := range enrichmentSources {
-				st, err := enrichmentState.State(r.Context(), source)
+				st, err := enrichmentState.State(ctx, source)
 				if err != nil {
 					enrichmentComponents[string(source)] = map[string]any{"status": "UNKNOWN", "details": map[string]any{}}
 					continue

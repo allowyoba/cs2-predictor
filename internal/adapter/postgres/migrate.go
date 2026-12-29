@@ -25,11 +25,7 @@ const migrationsDir = "migrations"
 func lockMigrationSession(ctx context.Context, conn *pgx.Conn) error {
 	wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	var writable bool
-	err := conn.QueryRow(wait, "SELECT NOT pg_is_in_recovery() AND NOT current_setting('transaction_read_only')::boolean").Scan(&writable)
-	if err == nil && !writable {
-		err = fmt.Errorf("migration requires writable primary")
-	}
+	err := RequirePrimary(wait, conn)
 	if err == nil {
 		_, err = conn.Exec(wait, "SELECT pg_advisory_lock($1)", common.AdvisoryLockKey("cs2predictor:schema"))
 	}
