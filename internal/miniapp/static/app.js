@@ -1747,7 +1747,7 @@
       }, Math.min(2147483647, Math.max(50, until - Date.now() + 50)));
     }
     if (stage === 'qualifying') {
-      body.append(el('p', null, data.eligible ? t('ui.year_eligible') : t('ui.year_remaining', data.predictions_needed, data.tournaments_needed)));
+      body.append(el('p', null, i18n.yearEligibility(data)));
     }
     for (const [i, candidate] of (data.candidates || []).entries()) {
       const winner = stage === 'winner' && data.winner_id != null && candidate.user_id === data.winner_id;
