@@ -45,7 +45,7 @@ three migrators against an empty database and checks a canceled lock wait.
 |---|---|---|
 | Telegram updates | UpdateDeduplicator stores update ID, lease and first vote receipt time | Durable bot-scoped inbox, ordered replay, retention and atomic effects |
 | Outbound delivery | Outbox, recipient holds and delivery receipts in PostgreSQL | Protect ambiguous sends and ordering across workers after lost ownership |
-| Jobs | Startup and timers in cmd/bot, ClusterLock on a dedicated session | Separate API, worker and scheduler roles, cancel on leadership loss and reject stale revisions on write |
+| Jobs | Startup and timers in cmd/bot, ClusterLock on a dedicated session | Separate API, worker and scheduler roles, reject stale revisions on write |
 | Limits and caches | Database reservations and cooldowns, process-local Telegram limiters, OpenRouter catalogue check and PandaScore maps cache | Shared limiting and request coalescing, prove equal usage at the same load |
 | Readiness | Database ping, HTTP health endpoints and local job metrics | Writable-primary and role checks, reconnect and drain tests, bounded aggregate pool use |
 | Files | Embedded Mini App, host backup timer and local deployment metadata | One backup owner, independent WAL archiving, verified PITR and a shared release revision |
@@ -63,3 +63,17 @@ verify timeline and replay position, rebuild it as a replica if needed,
 restore synchronous redundancy and perform a controlled switchover only
 after reconciliation. Quorum loss, fencing, independent PITR and full-node
 loss require separate infrastructure acceptance.
+
+### Loss of a job session
+
+ClusterLock checks writability when acquiring a lock. For jobs running longer
+than five seconds it also probes that dedicated session every five seconds
+with a three-second timeout. A failed probe cancels the action context and
+discards the connection. Unlock failures reach the caller even when the
+action returned success. Treat the outcome as uncertain before retrying
+external operations.
+
+Cancellation is cooperative. A new owner can start before the previous
+action observes cancellation. Critical writes still need a transactional
+ownership revision check. The isolated session termination test covers
+cancellation, takeover and pool recovery on one primary only.

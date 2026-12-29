@@ -6197,3 +6197,44 @@ func replayCurrent(ctx context.Context, o *pg.Outbox) (int, error) {
 	}
 	return o.ReplayReviewed(ctx, revision)
 }
+
+func TestClusterLock_SessionLoss(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	cfg := pool.Config()
+	cfg.MaxConns = 1
+	owner, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	var pid int
+	if err := owner.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	lock := pg.NewClusterLock(owner)
+	const name = "lost-session"
+	held, err := lock.Execute(ctx, name, func(work context.Context) error {
+		var killed bool
+		if err := pool.QueryRow(ctx, "SELECT pg_terminate_backend($1, 2000)", pid).Scan(&killed); err != nil || !killed {
+			t.Fatalf("terminate: %v", err)
+		}
+		<-work.Done()
+		if ctx.Err() != nil || context.Cause(work) == nil {
+			t.Fatal("session loss did not cancel work independently")
+		}
+		next, err := pg.NewClusterLock(pool).Execute(ctx, name, func(context.Context) error { return nil })
+		if err != nil || !next {
+			t.Fatalf("replacement owner: %v", err)
+		}
+		return nil
+	})
+	if !held || err == nil {
+		t.Fatal("ignored loss of lock")
+	}
+	held, err = lock.Execute(ctx, name, func(context.Context) error { return nil })
+	if !held || err != nil {
+		t.Fatalf("pool recovery: %v", err)
+	}
+}

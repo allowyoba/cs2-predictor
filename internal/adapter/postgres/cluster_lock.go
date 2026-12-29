@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,7 +21,7 @@ func NewClusterLock(pool *pgxpool.Pool) *ClusterLock {
 	return &ClusterLock{pool: pool}
 }
 
-func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx context.Context) error) (bool, error) {
+func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx context.Context) error) (held bool, result error) {
 	key := common.AdvisoryLockKey(name)
 
 	conn, err := l.pool.Acquire(ctx)
@@ -41,25 +42,63 @@ func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx 
 		_ = session.Close(closeCtx)
 	}
 
-	var acquired bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&acquired); err != nil {
+	const writable = "NOT pg_is_in_recovery() AND current_setting('transaction_read_only') = 'off'"
+	var acquired, primary bool
+	if err := conn.QueryRow(ctx, "SELECT "+writable+", pg_try_advisory_lock($1)", key).Scan(&primary, &acquired); err != nil {
 		discard()
 		return false, err
+	}
+	if !primary {
+		discard()
+		return false, errLockSession
 	}
 	if !acquired {
 		return false, nil
 	}
+
+	work, cancel := context.WithCancelCause(ctx)
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			case <-ticker.C:
+				probe, finish := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				var ok bool
+				err := conn.QueryRow(probe, "SELECT "+writable).Scan(&ok)
+				finish()
+				if err != nil || !ok {
+					loss := errors.Join(errLockSession, err)
+					cancel(loss)
+					done <- loss
+					return
+				}
+			}
+		}
+	}()
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		defer cancel()
+		close(stop)
+		defer cancel(nil)
+		// Only one goroutine may use the session at a time.
+		if loss := <-done; loss != nil {
+			discard()
+			result = errors.Join(result, loss)
+			return
+		}
+		cleanup, finish := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer finish()
 		var unlocked bool
 		if err := conn.QueryRow(cleanup, `SELECT pg_advisory_unlock($1)`, key).Scan(&unlocked); err != nil || !unlocked {
 			discard()
+			result = errors.Join(result, errLockSession, err)
 		}
 	}()
-
-	if err := action(ctx); err != nil {
-		return true, err
-	}
-	return true, nil
+	return true, action(work)
 }
+
+var errLockSession = errors.New("advisory lock session unavailable or read-only")
