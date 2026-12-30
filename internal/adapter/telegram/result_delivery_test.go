@@ -2,7 +2,7 @@ package telegram
 
 import (
 	"context"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"

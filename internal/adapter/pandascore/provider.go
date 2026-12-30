@@ -15,8 +15,8 @@ import (
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Provider implements competition.DataProvider against the PandaScore API.

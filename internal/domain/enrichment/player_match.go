@@ -1,7 +1,7 @@
 package enrichment
 
 import (
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Matching one team's roster across the two feeds that report it. PandaScore

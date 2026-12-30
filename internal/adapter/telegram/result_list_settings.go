@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func (h *UpdateHandler) resultListVisibilityLabel(mode chat.ResultListVisibility, locale common.LocaleCode) string {

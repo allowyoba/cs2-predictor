@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	pg "cs2predictor/internal/adapter/postgres"
+	pg "cybersport-predictor/internal/adapter/postgres"
 )
 
 func TestTelegramSharedPacing(t *testing.T) {

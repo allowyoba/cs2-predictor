@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func (h *UpdateHandler) startLanding(ctx context.Context, target replyTarget, userID common.UserID, locale common.LocaleCode) error {

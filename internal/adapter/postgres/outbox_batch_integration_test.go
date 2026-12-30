@@ -3,7 +3,7 @@
 package postgres_test
 
 import (
-	pg "cs2predictor/internal/adapter/postgres"
+	pg "cybersport-predictor/internal/adapter/postgres"
 	"testing"
 )
 

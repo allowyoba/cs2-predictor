@@ -1,7 +1,7 @@
-MODULE      := cs2predictor
+MODULE      := cybersport-predictor
 BIN_DIR     := bin
-BIN         := $(BIN_DIR)/cs2predictor
-DOCKER_TAG  := cs2predictor:local
+BIN         := $(BIN_DIR)/cybersport-predictor
+DOCKER_TAG  := cybersport-predictor:local
 GOLANGCI    := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
 # The Compose file lives in docker/, but the build context and the .env
@@ -22,7 +22,7 @@ help: ## Show this help
 ## --- Build & run ---
 
 .PHONY: build
-build: ## Build the cs2predictor binary into bin/ (stamped with version/commit/build time)
+build: ## Build the cybersport-predictor binary into bin/ (stamped with version/commit/build time)
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/bot
 
 .PHONY: run
@@ -133,12 +133,12 @@ ansible-check: deploy-check ansible-lint ## Full local Ansible validation: synta
 
 .PHONY: ansible-test
 ansible-test: ## Run the Ansible role test suite in Docker (backup, rollback, migration, webhook, notify — see ansible/tests)
-	docker build -t cs2predictor-ansible-tests -f ansible/tests/Dockerfile ansible
+	docker build -t cybersport-predictor-ansible-tests -f ansible/tests/Dockerfile ansible
 	docker run --rm \
 		-v "$(CURDIR)/ansible:/src/ansible:ro" \
 		-v "$(CURDIR)/docker:/src/docker:ro" \
 		-v "$(CURDIR)/scripts:/src/scripts:ro" \
-		cs2predictor-ansible-tests
+		cybersport-predictor-ansible-tests
 
 .PHONY: node-check
 node-check: ## Install release tooling and confirm release.config.mjs loads

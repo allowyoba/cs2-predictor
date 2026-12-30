@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Requirement (d): a small set of derived "nominations" over a historical

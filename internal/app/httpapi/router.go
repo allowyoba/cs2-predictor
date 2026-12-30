@@ -7,11 +7,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/miniapp"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/miniapp"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Package httpapi is the bot's HTTP surface: the Telegram webhook route

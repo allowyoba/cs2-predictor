@@ -2,13 +2,13 @@ package shadow
 
 import (
 	"context"
-	"cs2predictor/internal/domain/oddsmodel"
+	"cybersport-predictor/internal/domain/oddsmodel"
 	"log/slog"
 	"time"
 
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
-	"cs2predictor/internal/platform/quota"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/quota"
 )
 
 type Target struct {

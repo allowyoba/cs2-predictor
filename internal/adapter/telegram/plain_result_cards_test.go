@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/matchcard"
 )
 
 func TestCardPreferenceIndependentOfStandingsLayout(t *testing.T) {

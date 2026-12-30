@@ -1,4 +1,4 @@
-module cs2predictor
+module cybersport-predictor
 
 go 1.27.4
 

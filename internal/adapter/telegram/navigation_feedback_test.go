@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )

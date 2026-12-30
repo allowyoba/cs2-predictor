@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/domain/enrichment"
 )
 
 const globalTable2026 = `### Standings as of 2026_08_03<br />

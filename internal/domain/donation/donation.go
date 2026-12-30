@@ -2,7 +2,7 @@ package donation
 
 import (
 	"context"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 	"errors"
 	"github.com/google/uuid"
 	"time"

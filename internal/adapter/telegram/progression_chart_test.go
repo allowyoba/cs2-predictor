@@ -8,8 +8,8 @@ import (
 
 	"gonum.org/v1/plot/font"
 
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // TestRegisterChartFont_RegistersACyrillicCapableFace is a regression test

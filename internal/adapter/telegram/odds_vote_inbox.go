@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type oddsVoteInbox interface {

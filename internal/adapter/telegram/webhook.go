@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // WebhookHandler is the POST /telegram/webhook entry point — a direct port

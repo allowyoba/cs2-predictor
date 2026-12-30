@@ -2,7 +2,7 @@ package pandascore
 
 import (
 	"context"
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 	"sort"
 	"strconv"
 	"time"

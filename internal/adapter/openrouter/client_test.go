@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/aipredictor"
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/aipredictor"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 func TestFreeOnlyStrictForecast(t *testing.T) {

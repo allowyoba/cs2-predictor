@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestHelpCommand_GroupRendersReferenceInLocale(t *testing.T) {

@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Waiting for odds and recovering a missed publication share the same audience.

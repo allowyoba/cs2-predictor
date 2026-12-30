@@ -3,14 +3,14 @@
 package postgres_test
 
 import (
-	"cs2predictor/internal/adapter/shadow"
+	"cybersport-predictor/internal/adapter/shadow"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/platform/quota"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/platform/quota"
 	"sync"
 	"sync/atomic"
 	"testing"

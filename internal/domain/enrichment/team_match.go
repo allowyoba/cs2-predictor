@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 var ErrTeamMatchClosed = errors.New("team match decision no longer available")

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"cs2predictor/internal/adapter/shadow"
-	"cs2predictor/internal/platform/quota"
+	"cybersport-predictor/internal/adapter/shadow"
+	"cybersport-predictor/internal/platform/quota"
 	"github.com/jackc/pgx/v5"
 )
 

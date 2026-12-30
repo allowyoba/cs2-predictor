@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 func MatchScene(match competition.Match, event competition.Event, zone *time.Location, english bool, first, second Logo) Scene {

@@ -10,6 +10,9 @@ import sys
 IMAGE = re.compile(r"(ghcr\.io/[a-z0-9._-]+/[a-z0-9._/-]+)@sha256:[a-f0-9]{64}")
 
 
+BOT_PACKAGES = {"ghcr.io/allowyoba/cs2-predictor", "ghcr.io/allowyoba/cybersport-predictor"}
+
+
 def docker(*args):
     return subprocess.check_output(
         ["docker", *args], stderr=subprocess.DEVNULL, text=True, timeout=30
@@ -21,9 +24,10 @@ def clean(record, run=docker):
     if len(keep) != 2 or not all(IMAGE.fullmatch(ref) for ref in keep):
         return 0
     repos = {ref.split("@", 1)[0] for ref in keep}
-    if len(repos) != 1:
+    if repos <= BOT_PACKAGES:
+        repos = BOT_PACKAGES
+    elif len(repos) != 1:
         return 0
-    repo = repos.pop()
     active = run("ps", "-q", "--filter", "label=com.docker.compose.project=cs2predictor",
                  "--filter", "label=com.docker.compose.service=bot", "--filter", "health=healthy").split()
     if len(active) != 1:
@@ -36,7 +40,7 @@ def clean(record, run=docker):
     protected = set()
     for row in rows:
         ref = row["Repository"] + "@" + row["Digest"]
-        if row["Repository"] != repo or row["Tag"] != "<none>" or not IMAGE.fullmatch(ref):
+        if row["Repository"] not in repos or row["Tag"] != "<none>" or not IMAGE.fullmatch(ref):
             protected.add(row["ID"])
             continue
         images[ref] = row["ID"]

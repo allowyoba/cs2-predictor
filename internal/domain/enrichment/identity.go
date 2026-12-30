@@ -3,7 +3,7 @@ package enrichment
 import (
 	"strings"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // TeamCandidate is one local catalog team, with everything MatchTeam needs

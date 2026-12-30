@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Mini App access is granted per person because it exposes prediction history. Show one

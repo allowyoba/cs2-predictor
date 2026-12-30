@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 // ArchivedPlayoffs uses a single ordinary request. It never fetches maps or team data.

@@ -8,8 +8,8 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // statusRecorder captures the status code an inner handler wrote (defaulting

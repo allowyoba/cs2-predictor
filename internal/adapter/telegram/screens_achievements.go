@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // The achievements shelf in somebody's own cabinet: the milestones they have

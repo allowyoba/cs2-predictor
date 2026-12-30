@@ -8,10 +8,10 @@ import (
 	"log/slog"
 	"time"
 
-	"cs2predictor/internal/domain/aipredictor"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/aipredictor"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Keep slow responses within the job and the two-minute stale-attempt threshold.

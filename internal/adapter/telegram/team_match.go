@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // The team-identity review surface: /team_matches (a global, chat-

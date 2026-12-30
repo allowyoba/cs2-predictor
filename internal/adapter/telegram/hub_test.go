@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // startMsg always builds the same user id — every caller in this file

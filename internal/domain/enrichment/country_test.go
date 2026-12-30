@@ -3,7 +3,7 @@ package enrichment_test
 import (
 	"testing"
 
-	"cs2predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/domain/enrichment"
 )
 
 // Ranking feeds name countries in words; flags are built from codes. An

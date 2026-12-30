@@ -9,10 +9,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/domain/subscription"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/domain/subscription"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // fakeTargetsForCrossSell is fakeTargetsForScope plus a working

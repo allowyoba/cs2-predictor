@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"cs2predictor/internal/platform/quota"
+	"cybersport-predictor/internal/platform/quota"
 )
 
 // ReserveShadow commits independently. Unknown outcomes keep the full reservation.

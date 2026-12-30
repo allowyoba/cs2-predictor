@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // ExactMilestones are the exact-score achievements, smallest first.

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 // WinnerLine contains decimal prices in local team order. It is never a correct-score quote.

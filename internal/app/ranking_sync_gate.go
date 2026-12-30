@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/domain/subscription"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/domain/subscription"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // RankingSyncGate decides whether a RankingSync's Dispatch should actually

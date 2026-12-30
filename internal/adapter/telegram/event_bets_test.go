@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func newEventBetsTestHandler(t *testing.T) (*UpdateHandler, *[]map[string]any, chat.Settings, common.EventID) {

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 func TestHistoricalScoreQuoteReplaysTheLatestStateOfEachRequiredOutcome(t *testing.T) {

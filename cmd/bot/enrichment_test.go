@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // buildEnrichment only wires configuration together — it never calls a

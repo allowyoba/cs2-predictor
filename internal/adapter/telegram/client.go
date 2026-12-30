@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Config holds the Telegram Bot API client settings.

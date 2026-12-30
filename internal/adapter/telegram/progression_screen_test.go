@@ -2,16 +2,16 @@ package telegram
 
 import (
 	"context"
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // newPhotoAcceptingServer replies "ok" to any request regardless of content

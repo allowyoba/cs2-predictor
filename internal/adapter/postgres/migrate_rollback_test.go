@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	pg "cs2predictor/internal/adapter/postgres"
+	pg "cybersport-predictor/internal/adapter/postgres"
 )
 
 // Every migration in this repository writes a Down section, and until this

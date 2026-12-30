@@ -2,7 +2,7 @@ package telegram
 
 import (
 	"context"
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/platform/matchcard"
 	"encoding/json"
 	"log/slog"
 	"testing"

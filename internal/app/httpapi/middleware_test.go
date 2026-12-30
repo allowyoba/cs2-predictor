@@ -1,7 +1,7 @@
 package httpapi
 
 import (
-	"cs2predictor/internal/app"
+	"cybersport-predictor/internal/app"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"

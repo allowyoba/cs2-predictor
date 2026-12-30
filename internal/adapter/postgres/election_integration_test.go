@@ -3,8 +3,8 @@
 package postgres_test
 
 import (
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/domain/election"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/domain/election"
 	"testing"
 	"time"
 )

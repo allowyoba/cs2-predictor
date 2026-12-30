@@ -6,7 +6,7 @@ import (
 	"context"
 	"testing"
 
-	pg "cs2predictor/internal/adapter/postgres"
+	pg "cybersport-predictor/internal/adapter/postgres"
 )
 
 func TestRunInTxRollsBackWhenCallbackPanics(t *testing.T) {

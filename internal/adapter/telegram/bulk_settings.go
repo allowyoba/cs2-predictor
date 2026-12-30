@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Copying one chat's configuration onto every other chat the same person

@@ -12,12 +12,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"cs2predictor/internal/adapter/pandascore"
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/oddsmodel"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/adapter/pandascore"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/oddsmodel"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func runPlayoffArchive(ctx context.Context, dsn string, cfg app.Config, args []string) error {

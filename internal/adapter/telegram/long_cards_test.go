@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"cs2predictor/internal/platform/common"
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/matchcard"
 )
 
 func TestLongCardPreservesTextAndAttachmentInOneMessage(t *testing.T) {

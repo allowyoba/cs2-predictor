@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // escapeHTML makes s safe to interpolate into an HTML parse_mode message.

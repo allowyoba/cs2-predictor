@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"time"
 
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // RankingSync fetches one named ranking feed (Valve VRS, HLTV, ...),

@@ -6,8 +6,8 @@ import (
 	"context"
 	"testing"
 
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/domain/competition"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 type archiveFixture struct {

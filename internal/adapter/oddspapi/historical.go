@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/prediction"
 )
 
 type historicalSelection struct {

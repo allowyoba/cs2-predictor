@@ -11,6 +11,7 @@ coverage.out
 # A stray `go build ./cmd/x` drops the binary in the repo root, where
 # `git add -A` will happily commit fifteen megabytes of it.
 /cs2predictor
+/cybersport-predictor
 /backfill-team-order
 /segtest
 coverage.html

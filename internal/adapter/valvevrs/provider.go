@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Provider implements enrichment.RankingProvider against Valve's public

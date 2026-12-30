@@ -3,7 +3,7 @@ package chat
 import (
 	"context"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type SettingsTransaction interface {

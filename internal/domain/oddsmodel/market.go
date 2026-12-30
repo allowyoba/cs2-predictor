@@ -4,7 +4,7 @@ import (
 	"math"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 func (m Match) hasFreshMarket() bool {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	pg "cs2predictor/internal/adapter/postgres"
+	pg "cybersport-predictor/internal/adapter/postgres"
 )
 
 func TestOutboxPriorityRespectsOrderAndAge(t *testing.T) {

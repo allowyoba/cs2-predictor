@@ -1,4 +1,4 @@
-# CS2 Predictor
+# Cybersport Predictor
 
 Telegram: [@cybersport_predictor_bot](https://t.me/cybersport_predictor_bot).
 
@@ -146,7 +146,7 @@ infrastructure)</summary>
   failures stay in **System → Undelivered messages**, where operators can retry them.
 - **System → Alerts → Chat joins and removals** controls membership notifications for each configured operator;
   this category defaults to on. Promotions/demotions and private-chat blocks do not produce group membership alerts.
-- CS2 rank lines show movement since the previous measurement: `#5 ↑2`, `#8 ↓3`, `#4 →0`.
+- CS2 rank lines show movement since the previous measurement: `#5 ↑2`, `#8 ↓3`, `#4`.
   A first measurement has no delta; a same-date correction does not replace the comparison baseline.
 - Voluntary support is in **Mini App → Profile → Support the bot**.
   The app creates a Telegram Stars invoice (`XTR`); the bot has no separate donation button.

@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"cs2predictor/internal/platform/common"
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/matchcard"
 )
 
 func TestRichFallbackRespectsChatTextAndEditTarget(t *testing.T) {

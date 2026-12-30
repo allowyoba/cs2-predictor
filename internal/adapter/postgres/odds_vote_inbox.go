@@ -8,8 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Only the current webhook owner can commit the authorized choice.

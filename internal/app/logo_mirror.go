@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // LogoMirror caches team crests with one request at a time and a pause between
@@ -62,7 +62,7 @@ const (
 	// LogoMirrorTimeout bounds one fetch.
 	LogoMirrorTimeout = 15 * time.Second
 	// LogoMirrorUserAgent identifies the bot to whoever is being asked.
-	LogoMirrorUserAgent = "cs2predictor-logo-mirror/1.0 (+https://github.com/allowyoba/cs2-predictor)"
+	LogoMirrorUserAgent = "cybersport-predictor-logo-mirror/1.0 (+https://github.com/allowyoba/cybersport-predictor)"
 	// LogoMirrorRecheckAfter is how long a stored crest is trusted.
 	//
 	// A team rebrands every few years, so thirty days is already far more

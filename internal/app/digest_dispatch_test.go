@@ -7,9 +7,9 @@ import (
 
 	"log/slog"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // The digest scheduler runs every minute against every chat's own local

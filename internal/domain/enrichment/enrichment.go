@@ -10,8 +10,8 @@ package enrichment
 import (
 	"time"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Source identifies which external provider produced a piece of

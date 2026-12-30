@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func (h *UpdateHandler) trackMenu(ctx context.Context, chatID common.ChatID, raw json.RawMessage, keyboard *InlineKeyboard) {

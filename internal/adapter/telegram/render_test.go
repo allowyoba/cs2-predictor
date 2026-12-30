@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestEscapeHTML_EscapesOnlyAmpLtGt(t *testing.T) {

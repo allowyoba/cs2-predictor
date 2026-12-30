@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/oddsmodel"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/oddsmodel"
+	"cybersport-predictor/internal/platform/common"
 	"github.com/jackc/pgx/v5"
 )
 

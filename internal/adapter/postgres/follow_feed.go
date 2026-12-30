@@ -2,8 +2,8 @@ package postgres
 
 import (
 	"context"
-	"cs2predictor/internal/domain/subscription"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/subscription"
+	"cybersport-predictor/internal/platform/common"
 )
 
 const followsCurrentParticipants = `EXISTS (

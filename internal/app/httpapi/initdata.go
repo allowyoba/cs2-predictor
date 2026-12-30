@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Telegram Mini App authentication trusts only the signed launch data. WebView requests

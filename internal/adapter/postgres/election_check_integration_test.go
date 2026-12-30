@@ -17,11 +17,11 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/adapter/telegram"
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/election"
-	"cs2predictor/internal/platform/common"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/adapter/telegram"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/election"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func trackedBallot(t *testing.T, ctx context.Context, repo *pg.ElectionRepository, age time.Duration) election.Ballot {

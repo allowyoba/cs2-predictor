@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Tests assert on message KEYS, not on the copy those keys resolve to.

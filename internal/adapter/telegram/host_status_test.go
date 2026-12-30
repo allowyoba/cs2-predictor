@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"cs2predictor/internal/app"
+	"cybersport-predictor/internal/app"
 )
 
 // findEditMessageText returns the text of the first editMessageText call —

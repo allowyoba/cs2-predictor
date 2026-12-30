@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const modulePath = "cs2predictor"
+const modulePath = "cybersport-predictor"
 
 // moduleRoot walks up from the current test's working directory (which `go
 // test` sets to this package's own directory) until it finds go.mod, so the

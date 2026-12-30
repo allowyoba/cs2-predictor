@@ -3,7 +3,7 @@ package app
 import (
 	"slices"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 // A partial repeat cannot amend the last confirmed result for the same fixture.

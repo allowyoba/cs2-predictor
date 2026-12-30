@@ -1,7 +1,7 @@
 package scoring
 
 import (
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 	"testing"
 )
 

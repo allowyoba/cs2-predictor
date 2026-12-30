@@ -2,9 +2,9 @@ package postgres
 
 import (
 	"context"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
 	"errors"
 	"fmt"
 	"github.com/google/uuid"

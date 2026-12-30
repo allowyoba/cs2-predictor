@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/election"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/election"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type electionCheckStore struct {

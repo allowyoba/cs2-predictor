@@ -2,7 +2,7 @@ package httpapi
 
 import (
 	"context"
-	"cs2predictor/internal/domain/election"
+	"cybersport-predictor/internal/domain/election"
 	"net/http"
 	"net/http/httptest"
 	"strings"

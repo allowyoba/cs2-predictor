@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // DeadLetterWatch reports messages that have exhausted their retry budget.

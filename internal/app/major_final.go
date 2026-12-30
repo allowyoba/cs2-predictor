@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func majorFinalEnabled(ctx context.Context, store scoring.MajorFinalStore, chatID common.ChatID, eventID common.EventID) (bool, error) {

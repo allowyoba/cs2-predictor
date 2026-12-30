@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/oddsmodel"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/oddsmodel"
 )
 
 // The first eligible publication fixes the baseline for both comparisons.

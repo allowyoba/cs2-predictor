@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // The settings screen shows the chat's timezone, but for a long time the

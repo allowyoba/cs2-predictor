@@ -58,3 +58,13 @@ class RetentionTest(unittest.TestCase):
         self.rows[2]["ID"] = "b"
         self.assertEqual(clean(self.record, self.docker), 0)
         self.assertFalse(self.removed)
+
+    def test_rename_protects_previous_package_through_first_release(self):
+        old = "ghcr.io/allowyoba/cs2-predictor"
+        new = "ghcr.io/allowyoba/cybersport-predictor"
+        for row in self.rows[:4]:
+            row["Repository"] = new if row["ID"] == "a" else old
+        self.record = {"image": new + "@sha256:" + "a" * 64,
+                       "rollback_image": old + "@sha256:" + "b" * 64}
+        self.assertEqual(clean(self.record, self.docker), 1)
+        self.assertEqual(self.removed, [old + "@sha256:" + "c" * 64])

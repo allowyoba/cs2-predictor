@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Exact score sequences and point values the poll-option/scoring logic

@@ -3,8 +3,8 @@ package scoring
 import (
 	"testing"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/oddsmodel"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/oddsmodel"
 )
 
 func TestCommonCohortNeverUsesExtraPredictions(t *testing.T) {

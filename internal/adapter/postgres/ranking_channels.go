@@ -2,7 +2,7 @@ package postgres
 
 import (
 	"context"
-	"cs2predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/domain/enrichment"
 	"time"
 )
 

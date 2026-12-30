@@ -2,9 +2,9 @@ package postgres
 
 import (
 	"context"
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"time"

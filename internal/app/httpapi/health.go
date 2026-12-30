@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/enrichment"
 )
 
 // DBPinger is satisfied by *pgxpool.Pool — kept as a narrow interface here
