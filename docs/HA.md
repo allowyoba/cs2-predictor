@@ -267,3 +267,32 @@ answer contents out of logs. Verify the original Telegram message, poll ID,
 teams, deadlines and delivery history. Never infer identity from neighboring
 message numbers or option indices. Do not copy answers into another poll,
 backdate votes or resend an uncertain publication.
+
+### Vote inbox load check
+
+Run on an isolated PostgreSQL 17 testcontainer with Docker available.
+
+```sh
+go test -tags integration ./internal/adapter/postgres -run '^$' -bench '^BenchmarkVoteInbox$' -benchtime=1x -count=4
+go test -race -tags integration ./internal/adapter/postgres -run 'TestConcurrentVoteInbox|TestEarlyTelegramVotes' -count=3
+```
+
+Each sample sends 96 votes, 96 changes and 96 duplicate deliveries to one
+BO3 poll with an eight-connection pool. The check requires 192 receipts,
+an empty queue and all 96 final choices at option 1. Timings cover
+ReceiveTelegramVote through the immediate replay attempt, including duplicate
+deliveries. SQL counts include transaction control statements observed by pgx.
+Pool wait is cumulative empty-pool wait divided by 288 deliveries.
+
+Local arm64 medians of four runs on 954c294 and the single locked read
+implementation, in milliseconds except the last column.
+
+| Workers | Read path | p50 | p95 | p99 | Pool wait/update | Queries/update |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | Original | 3.46 | 4.26 | 5.28 | 0 | 11.67 |
+| 1 | Locked | 2.90 | 3.48 | 4.09 | 0 | 9.67 |
+| 16 | Original | 36.42 | 57.29 | 80.30 | 14.03 | 10.22 |
+| 16 | Locked | 18.23 | 45.26 | 73.23 | 8.36 | 7.30 |
+
+The test uses synthetic data and one database host. Repeat on the target
+hardware with production-sized history before using these figures for sizing.

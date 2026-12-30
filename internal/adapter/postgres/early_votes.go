@@ -40,6 +40,20 @@ func (r *PredictionRepository) EnqueueTelegramVote(ctx context.Context, botID in
 		botID, vote.UpdateID, vote.ReceivedAt, poll, vote.UserID.Value, option, vote.Username, vote.DisplayName, persistentID)
 }
 
+// Load the poll once under the same row lock as closure and settlement.
+func (r *PredictionRepository) WithTelegramPoll(ctx context.Context, telegramID string, apply func(context.Context, prediction.Poll) error) error {
+	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
+		row := executor(ctx, r.pool).QueryRow(ctx, pollSelect+` WHERE p.telegram_poll_id=$1
+ AND EXISTS (SELECT FROM early_telegram_vote v WHERE v.telegram_poll_id=$1)
+ FOR UPDATE OF p`, telegramID)
+		poll, err := r.scanPoll(ctx, row)
+		if err != nil || poll == nil {
+			return err
+		}
+		return apply(ctx, *poll)
+	})
+}
+
 func (r *PredictionRepository) BufferEarlyVote(ctx context.Context, telegramPollID string, vote prediction.TelegramVote) (bool, error) {
 	var buffered bool
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
