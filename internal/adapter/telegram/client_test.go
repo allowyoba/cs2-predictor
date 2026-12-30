@@ -392,3 +392,56 @@ func (b *retryBudget) Cooldown(_ context.Context, _ int64, duration time.Duratio
 	b.cooldown = duration
 	return nil
 }
+
+func TestLocalCooldownSurvivesNewJob(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"ok":false,"error_code":429,"parameters":{"retry_after":3600}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+	}))
+	defer server.Close()
+	client := NewClient(Config{BaseURL: server.URL, Token: "fixture", GlobalMessagesPerSecond: 100, PerChatMessagesPerSecond: 100}, server.Client())
+	now := time.Now()
+	client.limiter.now = func() time.Time { return now }
+	payload := map[string]any{"chat_id": int64(42)}
+	if _, err := client.Call(context.Background(), "sendPoll", payload); !deliveryRefused(err) {
+		t.Fatal("missing explicit refusal")
+	}
+	client.limiter.hold(42, time.Second)
+	now = now.Add(40 * time.Minute)
+	if _, err := client.Call(context.Background(), "sendMessage", map[string]any{"chat_id": int64(43)}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := client.Call(common.WithQueuedDelivery(context.Background()), "sendPoll", payload)
+	var deferred *common.DeferredError
+	if !errors.As(err, &deferred) || !deferred.HoldRecipient || calls != 2 || client.limiter.remaining(42) != 20*time.Minute {
+		t.Fatal("cooldown lost between jobs")
+	}
+	now = now.Add(20 * time.Minute)
+	if _, err := client.Call(context.Background(), "sendPoll", payload); err != nil || calls != 3 {
+		t.Fatal("cooldown did not expire")
+	}
+	client.limiter.hold(0, time.Minute)
+	if client.limiter.remaining(43) != time.Minute {
+		t.Fatal("bot-wide cooldown ignored")
+	}
+}
+
+func TestPollCancelledAfterExplicitRefusal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":429,"parameters":{"retry_after":1}}`))
+	}))
+	defer server.Close()
+	client := NewClient(Config{BaseURL: server.URL, Token: "fixture"}, server.Client())
+	client.sleep = func(context.Context, time.Duration) error { return context.Canceled }
+	_, err := client.Call(context.Background(), "sendPoll", map[string]any{})
+	if !errors.Is(err, context.Canceled) || !deliveryRefused(err) {
+		t.Fatal("lost definite refusal")
+	}
+}

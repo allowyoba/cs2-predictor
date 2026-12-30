@@ -79,3 +79,23 @@ func TestMatchPollAttempt(t *testing.T) {
 		})
 	}
 }
+
+func TestPollCancelledBeforeTransportReleasesClaim(t *testing.T) {
+	client := NewClient(Config{Token: "fixture"}, nil)
+	store := new(testMatchAttempts)
+	id := common.NewPollID()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := sendMatchPollOnce(ctx, store, id, func() (json.RawMessage, error) {
+		return client.Call(ctx, "sendPoll", map[string]any{})
+	})
+	if !errors.Is(err, context.Canceled) || store.held {
+		t.Fatal("cancelled before sending but held the claim")
+	}
+	_, err = sendMatchPollOnce(context.Background(), store, id, func() (json.RawMessage, error) {
+		return json.RawMessage(`{"message_id":3,"poll":{"id":"recovered"}}`), nil
+	})
+	if err != nil || !store.confirmed {
+		t.Fatal("recovery failed")
+	}
+}

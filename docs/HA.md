@@ -44,7 +44,11 @@ global cooldown for calls without a destination. Failed cooldown writes
 emit a warning. Idle destinations expire after 30 minutes or after a longer
 cooldown, with bounded cleanup on subsequent admissions.
 
-The all-in-one process keeps its in-memory limiter. Both paths charge
+The all-in-one process keeps cooldowns across jobs in memory, including
+pauses longer than the idle cache lifetime. A restart loses this local state.
+A failure before transport or cancellation during a retry wait after a
+definite refusal releases the poll reservation. Once transport starts, a
+disconnect or ambiguous timeout still requires reconciliation. Both paths charge
 interactive retries and return long rate limits without retrying early.
 Drain before switching modes. Measure contention and callback latency on a
 representative workload before enabling multiple replicas. Inbound abuse

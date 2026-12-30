@@ -43,6 +43,10 @@ func sendSurveyOnce(ctx context.Context, store surveyDeliveryStore, event common
 }
 
 func deliveryRefused(err error) bool {
+	var unsent *notSentError
+	if errors.As(err, &unsent) {
+		return true
+	}
 	var api *APIError
 	var deferred *common.DeferredError
 	var discarded *common.DiscardedError
