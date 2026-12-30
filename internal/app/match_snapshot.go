@@ -1,0 +1,156 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/platform/common"
+)
+
+type MatchSnapshots interface {
+	BeginSnapshot(context.Context, time.Duration) (int64, error)
+	PublishSnapshot(context.Context, int64, []byte) error
+	ReadSnapshot(context.Context) (int64, []byte, int, error)
+	FinishSnapshot(context.Context, int64, bool) error
+}
+
+type matchSnapshot struct {
+	Version            int
+	Started            time.Time
+	Events, Incomplete []common.EventID
+	Matches            []snapshotMatch
+}
+
+// These fields are deliberately excluded from the public Match JSON.
+type snapshotMatch struct {
+	competition.Match
+	Games            []competition.GameResult
+	Venue            string
+	Playoff          competition.PlayoffRound
+	ScheduleObserved *time.Time
+}
+
+func (s *CompetitionSynchronization) publishMatches(ctx context.Context, rev int64, started time.Time, events []competition.Event, incomplete []common.EventID, matches []competition.Match) error {
+	batch := matchSnapshot{Version: 1, Started: started, Incomplete: incomplete}
+	for _, event := range events {
+		batch.Events = append(batch.Events, event.ID)
+	}
+	for _, m := range matches {
+		batch.Matches = append(batch.Matches, snapshotMatch{m, m.GameResults, m.TournamentVenue, m.Round, m.PollScheduleObservedAt})
+	}
+	data, err := json.Marshal(batch)
+	if err != nil {
+		return err
+	}
+	return inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
+		if err := s.Snapshots.PublishSnapshot(ctx, rev, data); err != nil {
+			return err
+		}
+		return s.setMatchSnapshotsIncomplete(ctx, incomplete, true)
+	})
+}
+
+func (s *CompetitionSynchronization) ApplyPendingMatches(ctx context.Context) {
+	s.guarded(withPublicationReads(ctx), "apply-match-snapshots", s.consumeMatches)
+}
+
+func (s *CompetitionSynchronization) consumeMatches(ctx context.Context) error {
+	rev, data, attempts, err := s.Snapshots.ReadSnapshot(ctx)
+	if err != nil || rev == 0 {
+		return err
+	}
+	var batch matchSnapshot
+	if err := json.Unmarshal(data, &batch); err != nil || batch.Version != 1 || batch.Started.IsZero() || len(batch.Events) == 0 {
+		return errors.New("unsupported match snapshot")
+	}
+	if attempts > 3 {
+		err := inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
+			if err := s.setMatchSnapshotsIncomplete(ctx, batch.Events, true); err != nil {
+				return err
+			}
+			return s.Snapshots.FinishSnapshot(ctx, rev, true)
+		})
+		return errors.Join(errors.New("match snapshot interrupted repeatedly, refresh required"), err)
+	}
+	matches := make([]competition.Match, len(batch.Matches))
+	for i, item := range batch.Matches {
+		m := item.Match
+		m.GameResults, m.TournamentVenue, m.Round, m.PollScheduleObservedAt = item.Games, item.Venue, item.Playoff, item.ScheduleObserved
+		matches[i] = m
+	}
+	var partial error
+	if len(batch.Incomplete) > 0 {
+		partial = &competition.PartialMatchFetchError{FailedEventIDs: batch.Incomplete, Cause: errors.New("incomplete provider snapshot")}
+	}
+	events := make([]competition.Event, len(batch.Events))
+	for i, id := range batch.Events {
+		events[i].ID = id
+	}
+	return s.applyFetched(ctx, fetchedMatches{revision: rev, started: batch.Started, events: events, matches: matches, incomplete: batch.Incomplete, fetchErr: partial})
+}
+
+type fetchedMatches struct {
+	revision      int64
+	started       time.Time
+	events        []competition.Event
+	matches       []competition.Match
+	incomplete    []common.EventID
+	fetchErr      error
+	full          bool
+	fetchDuration time.Duration
+}
+
+func (s *CompetitionSynchronization) finishFetched(ctx context.Context, b fetchedMatches, report matchSyncReport) error {
+	if b.revision == 0 {
+		return s.clearCompleteMatchSnapshots(ctx, b.events, b.incomplete, report)
+	}
+	return inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
+		var failed []common.EventID
+		for id := range report.retries {
+			failed = append(failed, id)
+		}
+		if err := s.setMatchSnapshotsIncomplete(ctx, failed, true); err != nil {
+			return err
+		}
+		if err := s.clearCompleteMatchSnapshots(ctx, b.events, b.incomplete, report); err != nil {
+			return err
+		}
+		return s.Snapshots.FinishSnapshot(ctx, b.revision, false)
+	})
+}
+
+func (s *CompetitionSynchronization) applyFetched(ctx context.Context, b fetchedMatches) error {
+	ctx = context.WithValue(ctx, matchSnapshotStartKey{}, b.started)
+	start := time.Now()
+	report, err := s.applyMatchSnapshot(ctx, b.matches, b.fetchErr)
+	duration := time.Since(start)
+	s.Metrics.RecordBusiness("match_snapshot_apply", matchSyncStageResult(err, err == nil && report.failed > 0), duration, report.processed)
+	if err != nil {
+		if b.revision != 0 {
+			return err
+		}
+		return s.recordMatchApplyFailure(report, b.incomplete, len(b.matches), b.fetchDuration, duration, err)
+	}
+	if err := s.finishFetched(ctx, b, report); err != nil {
+		if b.revision == 0 {
+			s.keepMatchSyncRetries(report.retries, b.incomplete)
+		}
+		return errors.Join(b.fetchErr, err)
+	}
+	if s.TeamMatch != nil {
+		s.TeamMatch.FlushOperatorPings(ctx)
+	}
+	if b.revision == 0 && !s.recordMatchSyncProgress(b.started, b.full, &report, b.fetchErr) {
+		return b.fetchErr
+	}
+	s.Metrics.SyncRuns.WithLabelValues("matches", matchSyncStageResult(nil, report.failed > 0 || b.fetchErr != nil)).Inc()
+	s.Metrics.SyncEntities.WithLabelValues("matches").Observe(float64(len(b.matches)))
+	s.Log.Info("global match snapshot synchronized", "events", len(b.events), "matches", len(b.matches), "failed", report.failed, "applyDuration", duration)
+	if b.revision == 0 {
+		return b.fetchErr
+	}
+	return nil
+}

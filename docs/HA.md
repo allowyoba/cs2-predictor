@@ -14,7 +14,7 @@ Never combine an all-in-one process and split roles on the same database.
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
 | `worker` | Operations only | Outbox delivery and result acknowledgement |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
-| `data` | Operations only | Rankings and startup cache refresh, PandaScore event discovery and roster sync, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
+| `data` | Operations only | Rankings and startup cache refresh, PandaScore events, match snapshots and rosters, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
 | `intelligence` | Operations only | AI forecasts when OPENROUTER_API_KEY is set |
 | `maintenance` | Operations only | Retention and search key backfill |
 | `migrate` | None | Apply migrations and exit |
@@ -57,7 +57,7 @@ multi-process quota and freshness comparisons pass.
 
 Pass the same PANDASCORE_TOKEN to data and the existing match collector.
 Share their PostgreSQL database and keep PandaScore settings consistent.
-Omitting the token on data disables both event discovery and roster sync. During a split upgrade,
+Omitting the token on data disables events, match snapshots and roster sync. During a split upgrade,
 apply migration 171, replace the scheduler and verify roster-sync on data.
 For rollback stop data first and restore the old scheduler. The previous
 image ignores the cursor, so allow one WATCHDOG_INTERVAL before restarting
@@ -65,8 +65,7 @@ the old roster timer.
 
 For event discovery migrate through 173. Stop the old scheduler, start the
 new scheduler and verify event-reactions before enabling discover-events
-on data. Keep SYNC_EVENTS_DELAY_MS and provider routing consistent. Match
-sync still runs on the scheduler. Only the scheduled discovery owner checks
+on data. Keep SYNC_EVENTS_DELAY_MS and provider routing consistent. Match deadline requests remain on the scheduler. Only the scheduled discovery owner checks
 provider freshness for readiness. All roles still check database writability. In compact mode all owns both timers.
 
 Discovery saves an event and its pending reaction together. A completion
@@ -78,6 +77,32 @@ sync failures before requeuing a reviewed row by setting dead=false,
 attempts=0 and due_at=now() with a matching event_id, revision and dead=true.
 Before rollback stop discovery, drain reactions and check for parked rows.
 Keep migration 173 in place. Older schedulers ignore the queue.
+
+For match transfer migrate through 174. Stop the previous scheduler first.
+Start the new scheduler (apply-match-snapshots) before data
+(synchronize-matches). Keep SYNC_MATCHES_DELAY_MS and
+SYNC_MATCHES_COLD_INTERVAL_MS consistent. Allow one more database session
+on data for the fetch lock. Both jobs run in compact mode too.
+
+The single match_snapshot row holds one versioned batch across all chats.
+Admission precedes provider access. While a batch is pending, the producer
+skips fetching. A revision check rejects old publishers and old acknowledgements.
+The consumer polls every two seconds, takes the match write lock only for
+application, and clears the payload with the completeness flags in one
+transaction. Three interrupted applications trigger a refresh on the next
+claim. Unknown versions stop consumption until a compatible reader returns.
+Check age and interruptions without exposing the payload.
+
+```sql
+SELECT now()-queued_at AS age, attempts, abandoned, abandoned_at
+FROM match_snapshot;
+```
+
+On rollback stop data first. Wait for queued_at to become null before
+stopping the consumer and restoring the previous release. Never replay a
+stale batch after running an older writer. Keep migration 174 installed.
+The adaptive hot and cold sweep timestamps are still process local. Keep
+one data process until a shared cadence is verified across restarts.
 
 For split rankings, migrate through 172 and stop the old scheduler before
 starting the new data role. Keep VALVE_VRS_ENABLED, VALVE_VRS_SYNC_INTERVAL,

@@ -21,6 +21,7 @@ import (
 // react to state changes. Every run is guarded by ClusterLock so only one
 // instance in a multi-instance deployment executes it at a time.
 type CompetitionSynchronization struct {
+	Snapshots        MatchSnapshots
 	Reactions        EventReactions
 	Gateway          *CompetitionProviderGateway
 	RunTx            TxRunner
@@ -154,24 +155,36 @@ func (s *CompetitionSynchronization) matchSyncEventIDs(ctx context.Context) ([]c
 	return s.Subscriptions.ActiveEventIDs(ctx)
 }
 
+func (s *CompetitionSynchronization) subscribedEvents(ctx context.Context) ([]competition.Event, error) {
+	eventIDs, err := s.matchSyncEventIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.FollowFeed != nil {
+		following, err := s.FollowFeed.CandidateEventIDs(ctx)
+		if err != nil {
+			return nil, err
+		}
+		eventIDs = append(eventIDs, following...)
+	}
+	return s.loadSyncEvents(ctx, eventIDs)
+}
+
 // SynchronizeMatches fetches a single global, distinct match snapshot for
 // subscriptions and outstanding poll results — fan-out to chats happens
 // only after persistence, never a second external call per chat.
 func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 	ctx = withPublicationReads(ctx)
 	s.guarded(ctx, "fetch-match-snapshots", func(ctx context.Context) error {
-		eventIDs, err := s.matchSyncEventIDs(ctx)
-		if err != nil {
-			return err
-		}
-		if s.FollowFeed != nil {
-			following, err := s.FollowFeed.CandidateEventIDs(ctx)
-			if err != nil {
-				return err
+		var rev int64
+		if s.Snapshots != nil {
+			var claimErr error
+			rev, claimErr = s.Snapshots.BeginSnapshot(ctx, s.MatchSyncTick())
+			if claimErr != nil || rev == 0 {
+				return claimErr
 			}
-			eventIDs = append(eventIDs, following...)
 		}
-		activeEvents, err := s.loadSyncEvents(ctx, eventIDs)
+		activeEvents, err := s.subscribedEvents(ctx)
 		if err != nil {
 			return err
 		}
@@ -205,42 +218,17 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		fetchDuration := time.Since(fetchStarted)
 		s.Metrics.RecordBusiness("match_snapshot_fetch", matchSyncStageResult(err, err != nil && len(loaded) > 0), fetchDuration, len(loaded))
 		incomplete := incompleteMatchSnapshots(activeEvents, err)
+		if s.Snapshots != nil {
+			if pubErr := s.publishMatches(ctx, rev, observedAfter, activeEvents, incomplete, loaded); pubErr != nil {
+				return errors.Join(err, pubErr)
+			}
+			s.recordMatchSyncProgress(observedAfter, fullSweep, &matchSyncReport{}, err)
+			return err
+		}
 		if markErr := s.setMatchSnapshotsIncomplete(ctx, incomplete, true); markErr != nil {
 			return errors.Join(err, markErr)
 		}
-		observedCtx := context.WithValue(ctx, matchSnapshotStartKey{}, observedAfter)
-		applyStarted := time.Now()
-		report, processErr := s.applyMatchSnapshot(observedCtx, loaded, err)
-		applyDuration := time.Since(applyStarted)
-		s.Metrics.RecordBusiness("match_snapshot_apply", matchSyncStageResult(processErr, processErr == nil && report.failed > 0), applyDuration, report.processed)
-		if processErr != nil {
-			return s.recordMatchApplyFailure(report, incomplete, len(loaded), fetchDuration, applyDuration, processErr)
-		}
-		if clearErr := s.clearCompleteMatchSnapshots(ctx, activeEvents, incomplete, report); clearErr != nil {
-			s.keepMatchSyncRetries(report.retries, incomplete)
-			return errors.Join(err, clearErr)
-		}
-		// One combined operator ping for however many team-match requests
-		// this whole run created, not one per request — see
-		// TeamMatchService.FlushOperatorPings.
-		if s.TeamMatch != nil {
-			s.TeamMatch.FlushOperatorPings(ctx)
-		}
-		if !s.recordMatchSyncProgress(observedAfter, fullSweep, &report, err) {
-			return err
-		}
-		// "partial" (rather than always "success") makes a run that silently
-		// dropped some matches visible in metrics — see the identical
-		// comment in DiscoverEvents above.
-		result := "success"
-		if report.failed > 0 {
-			result = "partial"
-		}
-		s.Metrics.SyncRuns.WithLabelValues("matches", result).Inc()
-		s.Metrics.SyncEntities.WithLabelValues("matches").Observe(float64(len(loaded)))
-		s.Log.Info("global match snapshot synchronized", "events", len(activeEvents), "matches", len(loaded), "failed", report.failed,
-			"fetchDuration", fetchDuration, "applyDuration", applyDuration)
-		return err
+		return s.applyFetched(ctx, fetchedMatches{started: observedAfter, events: activeEvents, matches: loaded, incomplete: incomplete, fetchErr: err, full: fullSweep, fetchDuration: fetchDuration})
 	})
 }
 
@@ -333,17 +321,26 @@ func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, mat
 func (s *CompetitionSynchronization) withMatchLock(ctx context.Context, metric string, wait, interval time.Duration, run func(context.Context) error) (bool, error) {
 	start := time.Now()
 	waiting := ctx
+	var timer *time.Timer
 	if wait > 0 {
 		var cancel context.CancelFunc
-		waiting, cancel = context.WithTimeout(ctx, wait)
+		waiting, cancel = context.WithCancel(ctx)
+		timer = time.AfterFunc(wait, cancel)
+		defer timer.Stop()
 		defer cancel()
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		acquired, err := s.Lock.Execute(waiting, "cs2predictor:"+matchSyncLock, func(context.Context) error {
+		acquired, err := s.Lock.Execute(waiting, "cs2predictor:"+matchSyncLock, func(owner context.Context) error {
+			if timer != nil && !timer.Stop() {
+				return ctx.Err()
+			}
+			if err := owner.Err(); err != nil {
+				return err
+			}
 			s.observeSettlementWork(metric, "success", start, 0)
-			return run(ctx)
+			return run(owner)
 		})
 		if acquired {
 			return true, err
