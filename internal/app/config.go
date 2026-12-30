@@ -284,6 +284,16 @@ func LoadConfig() (Config, error) { return loadConfig(true) }
 
 func LoadConsumerConfig() (Config, error) { return loadConfig(false) }
 
+func LoadAPIConfig() (Config, error)       { return splitConsumerConfig(10) }
+func LoadSchedulerConfig() (Config, error) { return splitConsumerConfig(18) }
+func splitConsumerConfig(size int) (Config, error) {
+	cfg, err := LoadConsumerConfig()
+	if err == nil && os.Getenv("DATABASE_POOL_SIZE") == "" {
+		cfg.DatabasePoolSize = size
+	}
+	return cfg, err
+}
+
 func loadRuntimeCredentials(cfg *Config) error {
 
 	cfg.Port = envString("PORT", "8080")
@@ -824,16 +834,19 @@ func loadTelegramClient(cfg *Config) error {
 	return nil
 }
 
-func LoadGameConfig() (Config, error) {
+func LoadWorkerConfig() (Config, error)   { return loadBackgroundConfig() }
+func LoadDeliveryConfig() (Config, error) { return loadTelegramBackground("delivery", 20) }
+func LoadGameConfig() (Config, error)     { return loadTelegramBackground("game", 12) }
+func loadTelegramBackground(role string, minimum int) (Config, error) {
 	cfg, err := loadBackgroundConfig()
 	if err != nil {
 		return Config{}, err
 	}
 	if os.Getenv("DATABASE_POOL_SIZE") == "" {
-		cfg.DatabasePoolSize = 12
+		cfg.DatabasePoolSize = minimum
 	}
-	if cfg.DatabasePoolSize < 12 {
-		return Config{}, fmt.Errorf("game pool needs at least 12 connections")
+	if cfg.DatabasePoolSize < minimum {
+		return Config{}, fmt.Errorf("%s pool needs at least %d connections", role, minimum)
 	}
 	for _, load := range []func(*Config) error{loadTelegramClient, loadSyncIntervals, loadInteractionSettings} {
 		if err := load(&cfg); err != nil {

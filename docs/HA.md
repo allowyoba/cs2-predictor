@@ -12,7 +12,8 @@ Never combine an all-in-one process and split roles on the same database.
 |---|---|---|
 | omitted or `all` | All routes | Apply migrations and run every enabled job |
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
-| `worker` | Operations only | Outbox delivery and result acknowledgement |
+| `delivery` | Operations only | Outbox, poll publication and recovery |
+| `worker` | Operations only | Result acknowledgement |
 | `game` | Operations only | Apply match snapshots, handle tournament reactions, close polls, manage internal odds and reconcile settlements |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
 | `data` | Operations only | Rankings and startup cache refresh, PandaScore events, match snapshots and rosters, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
@@ -21,7 +22,7 @@ Never combine an all-in-one process and split roles on the same database.
 | `migrate` | None | Apply migrations and exit |
 
 Operations include liveness, readiness, metrics and version. Keep them private.
-API, worker and scheduler use normal runtime configuration and perform
+API and scheduler use normal runtime configuration and perform
 Telegram identity lookup. Maintenance reads only database credentials,
 PORT, APP_LOG_LEVEL, APP_JOB_TIMEOUT, APP_SCHEDULING_ENABLED and retention
 settings. Its pool defaults to four connections with a minimum of three
@@ -106,14 +107,38 @@ Regular and full sweep times, pending retries and interrupted full sweeps
 follow the producer revision in PostgreSQL. Retain one collector until
 provider usage and freshness have been measured under failover.
 
-Game requires Telegram credentials for bot identity and current poll delivery.
+Game requires Telegram credentials for bot identity, closing and cancelling polls.
 Omit webhook secrets, provider tokens and AI keys. Match the compact settings
 for rankings, polls, timeouts, operator notifications and Mini App links.
 Reserve at least 12 database connections for game (the default). Add this
 pool to the total before split deployment. Verify all nine game jobs and
 absence of public routes. Stop game before restoring an older scheduler
-that owns these timers. Publication repair still uses the scheduler.
+that owns these timers. Publication repair runs in delivery.
 Vote intake still runs in API.
+
+For split delivery apply migration 177 first. Stop the old scheduler and
+worker before starting delivery. Verify outbox and repair-poll-publications
+on delivery only. Start the new worker and verify confirm-results there.
+Replace producers only after the new consumer is ready. API and game
+enqueue a versioned telegram.match-poll request per match and chat under
+the publication lock. Delivery reloads the match, current audience, topic
+and announcement window. It uses the same poll lock, attempt tracking
+and receipt recovery as direct compact publication. An ambiguous send
+stays reserved. Do not clear the attempt to retry. Closing and cancelling
+remain in game. Interactive responses remain in API.
+
+Delivery uses the Telegram token, no webhook or sports keys. Worker only
+needs process and database settings. Default pool limits are 10 for API,
+18 for scheduler, 20 for delivery and 4 for worker. Including game,
+maintenance and intelligence this totals 72 plus the data pool. Budget
+extra connections for operations and migrations. Explicit per-role
+DATABASE_POOL_SIZE overrides defaults.
+
+Before rollback stop split producers, drain pending telegram.match-poll
+requests and resolve any held or exhausted rows. Check only counts.
+Older workers cannot consume these requests. Stop delivery before restoring
+the previous worker and scheduler with their previous credentials. Retain
+the additive index. Never start compact alongside the split processes.
 
 For deadline checks migrate through 176 before starting the new roles.
 Upgrade outside active poll windows. Stop the old scheduler and start game
@@ -176,7 +201,7 @@ For a disposable local exercise, set `ROLE_TEST_IMAGE` to the candidate image
 and run `ansible-playbook -i localhost, ansible/roles_lab.yml` at the repository
 root. The playbook creates a unique Compose project with an internal network,
 fixture credentials, a mock server and PostgreSQL. It waits for the migration
-and seven ready roles, checks receipt expiry and timer ownership and removes the project.
+and eight ready roles, checks receipt expiry and timer ownership and removes the project.
 The release smoke also checks HTTP isolation with scheduling disabled.
 These tests do not exercise provider availability or multi-host failover.
 

@@ -91,7 +91,7 @@ func (o *Outbox) Pending(ctx context.Context, limit int) ([]common.OutboxMessage
 	return messages, nil
 }
 
-const urgentOutboxSQL = `event_type IN ('telegram.poll-reminder','telegram.poll-schedule','telegram.match-result','telegram.event-eve','telegram.admin-alert')`
+const urgentOutboxSQL = `event_type IN ('telegram.match-poll','telegram.poll-reminder','telegram.poll-schedule','telegram.match-result','telegram.event-eve','telegram.admin-alert')`
 const pendingOutboxSQL = `published_at IS NULL AND discarded_at IS NULL AND attempts < $1 AND next_attempt_at <= now()`
 const pendingColumnsSQL = `id, aggregate_type, aggregate_id, event_type, payload::text, occurred_at, attempts, ` + outboxDestination + ` AS dest`
 const readyOutboxSQL = ` FROM outbox_event WHERE ` + pendingOutboxSQL + ` AND ` + outboxRecipientReadySQL

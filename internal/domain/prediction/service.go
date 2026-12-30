@@ -11,6 +11,7 @@ import (
 )
 
 type Service struct {
+	RequestPublication func(context.Context, competition.Match, common.ChatID, *int64) error
 	// PublicationAllowed is optional; false defers creation until a later sync.
 	PublicationAllowed func(context.Context, competition.Match, common.ChatID) (bool, error)
 	DeliveryLock       common.ClusterLock
@@ -58,10 +59,13 @@ func (s *Service) Ensure(ctx context.Context, match competition.Match, chatID co
 	if s.DeliveryLock == nil {
 		return s.ensure(ctx, match, chatID, topicID)
 	}
-	_, err := s.DeliveryLock.Execute(ctx, "cs2predictor:poll:"+match.ID.Value.String()+":"+chatID.String(), func(ctx context.Context) error {
+	held, err := s.DeliveryLock.Execute(ctx, "cs2predictor:poll:"+match.ID.Value.String()+":"+chatID.String(), func(ctx context.Context) error {
 		resultPoll, created, resultErr = s.ensure(ctx, match, chatID, topicID)
 		return resultErr
 	})
+	if !held && err == nil && common.IsQueuedDelivery(ctx) {
+		return Poll{}, false, errors.New("poll publication busy")
+	}
 	return resultPoll, created, err
 }
 
@@ -81,6 +85,9 @@ func (s *Service) ensure(ctx context.Context, match competition.Match, chatID co
 		}
 	}
 
+	if s.RequestPublication != nil {
+		return Poll{}, false, s.RequestPublication(ctx, match, chatID, topicID)
+	}
 	return s.ensureAllowed(ctx, match, chatID, topicID)
 }
 

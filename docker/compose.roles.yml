@@ -104,9 +104,18 @@ services:
   scheduler:
     <<: *runtime
     command: ["scheduler"]
+  delivery:
+    <<: *runtime
+    command: ["delivery"]
+    environment:
+      <<: *database
+      TELEGRAM_BOT_TOKEN: "100001:fixture-token"
+      TELEGRAM_BASE_URL: http://mock:8090
+      VALVE_VRS_ENABLED: "false"
   worker:
     <<: *runtime
     command: ["worker"]
+    environment: *database
 
 networks:
   default:

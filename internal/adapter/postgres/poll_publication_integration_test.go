@@ -285,3 +285,77 @@ func TestPublicationSweepSkipsInactiveAndStaleFixtures(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliveryRoleRechecksQueuedPoll(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	catalog := pg.NewCompetitionRepository(pool)
+	chats := pg.NewChatRepository(pool)
+	polls := pg.NewPredictionRepository(pool)
+	subs := pg.NewSubscriptionRepository(pool)
+	id := common.ChatID{Value: -883}
+	now := time.Now().UTC().Truncate(time.Second)
+	clock := common.FixedClock(now)
+	start := now.Add(20 * time.Minute)
+	m.ScheduledAt = &start
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.SetEnabledGames(ctx, id, []competition.GameCode{competition.GameCS2}); err != nil {
+		t.Fatal(err)
+	}
+	subscribe := func() {
+		if _, err := subs.Subscribe(ctx, subscription.EventSubscription{ChatID: id, EventID: m.EventID, SubscribedAt: now, Active: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	subscribe()
+	gateway := &publicationGateway{}
+	outbox := pg.NewOutbox(pool)
+	lock := pg.NewClusterLock(pool)
+	delivery := prediction.NewService(polls, gateway, clock)
+	publication := &app.MatchPublication{Eve: &app.EventEveScheduler{Clock: clock, Lock: lock, Log: slog.Default(), Catalog: catalog, ChatSettings: chats, Store: pg.NewScheduledReportRepository(pool)}, Predictions: delivery}
+	delivery.PublicationAllowed, delivery.DeliveryLock = publication.Allowed, lock
+	producer := prediction.NewService(polls, nil, clock)
+	producer.PublicationAllowed, producer.DeliveryLock, producer.RequestPublication = publication.Allowed, lock, outbox.RequestMatchPoll
+	for range 2 {
+		if _, created, err := producer.Ensure(ctx, m, id, nil); err != nil || created {
+			t.Fatal("producer sent poll", err)
+		}
+	}
+	pending, err := outbox.Pending(ctx, 10)
+	if err != nil || len(pending) != 1 || !publication.Supports(pending[0].Type) {
+		t.Fatal("expected one publication request", len(pending), err)
+	}
+	msg := pending[0]
+	if err := subs.Unsubscribe(ctx, id, m.EventID); err != nil {
+		t.Fatal(err)
+	}
+	if err := publication.Publish(ctx, msg); err != nil || len(gateway.drafts) != 0 {
+		t.Fatal("stale audience", err)
+	}
+	subscribe()
+	if err := chats.SaveEventTopic(ctx, chat.EventTopic{ChatID: id, EventID: m.EventID, TopicID: 6}); err != nil {
+		t.Fatal(err)
+	}
+	if err := publication.Publish(ctx, msg); err == nil || len(gateway.drafts) != 1 {
+		t.Fatal("failed attempt not reported")
+	}
+	if err := publication.Publish(ctx, msg); err != nil {
+		t.Fatal(err)
+	}
+	if err := publication.Publish(ctx, msg); err != nil {
+		t.Fatal(err)
+	}
+	if len(gateway.drafts) != 2 || gateway.drafts[1].TopicID == nil || *gateway.drafts[1].TopicID != 6 {
+		t.Fatal("duplicate send or stale topic")
+	}
+	if err := outbox.Published(ctx, msg.ID, msg.OccurredAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.RequestMatchPoll(ctx, m, id, nil); err != nil {
+		t.Fatal(err)
+	}
+	if more, err := outbox.Pending(ctx, 10); err != nil || len(more) != 0 {
+		t.Fatal("already delivered poll queued again", err)
+	}
+}
