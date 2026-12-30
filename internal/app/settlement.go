@@ -76,6 +76,8 @@ func NewResultSettlementService(predictions prediction.Repository, scoringRepo s
 	}
 }
 
+var errPollStillOpen = errors.New("settlement awaiting poll closure")
+
 // Settle processes every poll for match, skipping any poll whose stored
 // result hash already matches this score (so re-processing an unchanged
 // final score is a no-op, while a corrected score — a different hash —
@@ -231,6 +233,10 @@ func (s *ResultSettlementService) settleChangedPoll(ctx context.Context, event c
 			if pending {
 				return prediction.ErrEarlyVoteReplay
 			}
+		}
+		// Retain the retry without blocking settlement in other chats.
+		if poll.Status == prediction.PollOpen {
+			return errPollStillOpen
 		}
 		if err := s.rebindSettlementPollTeams(txCtx, &poll, match); err != nil {
 			return err

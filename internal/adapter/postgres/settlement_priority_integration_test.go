@@ -112,3 +112,60 @@ func TestOldClosedSettlementsProgressUnderContinuousDeadlines(t *testing.T) {
 	s.RetryPendingSettlements(ctx)
 	verify(total + 1)
 }
+
+type unavailableClosure struct{ earlyVoteGateway }
+
+func (unavailableClosure) Close(context.Context, prediction.Poll) error {
+	return context.DeadlineExceeded
+}
+
+func TestSettlementRetriesAfterFailedClosure(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	catalog, polls := pg.NewCompetitionRepository(pool), pg.NewPredictionRepository(pool)
+	scores, outbox := pg.NewScoringRepository(pool), pg.NewOutbox(pool)
+	clock := common.SystemUTCClock()
+	msg, key := int64(100), "closure"
+	p := prediction.Poll{ID: common.NewPollID(), ChatID: common.ChatID{Value: -883}, MatchID: m.ID, FirstTeamID: m.FirstTeam.ID, SecondTeamID: m.SecondTeam.ID, ClosesAt: *m.ScheduledAt,
+		Status: prediction.PollOpen, TelegramMessageID: &msg, TelegramPollID: &key,
+		Options: []prediction.Option{{Index: 0, Score: competition.MatchScore{First: 2}}}}
+	if _, err := polls.SavePoll(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	m.Status, m.Score = competition.MatchFinished, &competition.MatchScore{First: 2}
+	if _, err := catalog.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.QueueMatchSettlement(ctx, m.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	tx := func(ctx context.Context, fn func(context.Context) error) error { return pg.RunInTx(ctx, pool, fn) }
+	s := app.CompetitionSynchronization{
+		Catalog: catalog, Clock: clock, Predictions: prediction.NewService(polls, unavailableClosure{}, clock),
+		Settlement:      app.NewResultSettlementService(polls, scores, pg.NewSettlementRepository(pool), scoring.NewService(polls, scores, clock), outbox, clock, tx),
+		EventCompletion: app.NewEventCompletionService(catalog, pg.NewSubscriptionRepository(pool), pg.NewChatRepository(pool), scores, nil, outbox, clock, tx, nil),
+		Lock:            pg.NewClusterLock(pool), Log: slog.Default(),
+	}
+	verify := func(want int) {
+		t.Helper()
+		var pending, settled, results, awards int
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM pending_match_settlement),(SELECT count(*) FROM match_settlement),(SELECT count(*) FROM outbox_event WHERE event_type='telegram.match-result'),(SELECT count(*) FROM score_award)`).Scan(&pending, &settled, &results, &awards); err != nil {
+			t.Fatal(err)
+		}
+		ready, err := scores.EventSettlementsReady(ctx, p.ChatID, m.EventID)
+		if err != nil || ready != (want == 1) || pending != 1-want || settled != want || results != want || awards != want {
+			t.Fatalf("ready=%v pending=%d settled=%d results=%d awards=%d err=%v", ready, pending, settled, results, awards, err)
+		}
+	}
+	s.RetryPendingSettlements(ctx)
+	verify(0)
+	if err := polls.SaveVote(ctx, prediction.Vote{PollID: p.ID, UserID: common.UserID{Value: 1}, DisplayName: "A", OptionIndex: 0, VotedAt: p.ClosesAt.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE pending_match_settlement SET retry_at=now()`); err != nil {
+		t.Fatal(err)
+	}
+	s.Predictions = prediction.NewService(polls, earlyVoteGateway{}, clock)
+	s.RetryPendingSettlements(ctx)
+	s.RetryPendingSettlements(ctx)
+	verify(1)
+}

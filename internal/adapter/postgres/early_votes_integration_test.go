@@ -96,6 +96,11 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 		if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote ADD CONSTRAINT reject_fixture_vote CHECK (user_id <> 41)"); err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() {
+			if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote DROP CONSTRAINT IF EXISTS reject_fixture_vote"); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 
 	poll, err := service.Create(ctx, match, chatID, nil)

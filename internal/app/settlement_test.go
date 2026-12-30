@@ -443,3 +443,25 @@ func TestPredictionSummaryUsesOutcomesEvenInExactOnlyMode(t *testing.T) {
 		t.Fatalf("incorrect summary %+v", got)
 	}
 }
+
+func TestSettlementWaitsOnlyForOpenPoll(t *testing.T) {
+	predictions, scores, settlements, outbox := newSettlementFixture()
+	clock := common.SystemUTCClock()
+	event := competition.Event{ID: common.NewEventID()}
+	match := buildFinishedMatch(common.NewMatchID(), event.ID)
+	svc := NewResultSettlementService(predictions, scores, settlements, scoring.NewService(predictions, scores, clock), outbox, clock, identityTx)
+	open := prediction.Poll{ID: common.NewPollID(), MatchID: match.ID, ChatID: common.ChatID{Value: -1}, Status: prediction.PollOpen}
+	closed := open
+	closed.ID, closed.ChatID.Value, closed.Status = common.NewPollID(), -2, prediction.PollClosed
+	predictions.polls[open.ID], predictions.polls[closed.ID] = open, closed
+	for i, want := range []int{1, 1, 2, 2} {
+		if i == 2 {
+			open.Status = prediction.PollClosed
+			predictions.polls[open.ID] = open
+		}
+		_, err := svc.Settle(context.Background(), event, match)
+		if (err != nil) != (i < 2) || settlements.marked != want || len(outbox.enqueued) != want {
+			t.Fatalf("attempt %d: error=%v marked=%d notifications=%d", i, err, settlements.marked, len(outbox.enqueued))
+		}
+	}
+}

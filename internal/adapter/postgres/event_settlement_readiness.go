@@ -33,6 +33,7 @@ func eventSettlementsReady(ctx context.Context, ex dbtx, chatID common.ChatID, e
 			LEFT JOIN match_settlement s ON s.poll_id=p.id
 			WHERE p.chat_id=$1 AND m.event_id=$2 AND p.status<>'CANCELLED' AND m.status='FINISHED'
 				AND (
+					p.status='OPEN' OR
 					s.needs_vote_recount OR
 					EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id) OR
 					(s.poll_id IS NULL AND EXISTS (SELECT 1 FROM prediction_vote v WHERE v.poll_id=p.id))
