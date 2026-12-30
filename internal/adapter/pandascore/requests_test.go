@@ -14,15 +14,27 @@ import (
 )
 
 type testRequestBudget struct {
+	remaining     int
 	token         string
 	blocked       string
 	until         time.Time
 	deadlineCheck bool
 }
 
-func (b *testRequestBudget) ReserveResource(_ context.Context, token, resource, route string, deadlineCheck bool) (bool, error) {
+func (b *testRequestBudget) ReserveRequest(_ context.Context, token, resource, route string, deadlineCheck bool) (int64, error) {
 	b.token, b.deadlineCheck = token, deadlineCheck
-	return b.until.IsZero() || (b.blocked != token && b.blocked != resource && b.blocked != route), nil
+	if b.until.IsZero() || (b.blocked != "account" && b.blocked != token && b.blocked != resource && b.blocked != route) {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func (b *testRequestBudget) ObserveRemaining(_ context.Context, ticket int64, remaining int) error {
+	if ticket != 1 {
+		return errors.New("wrong reservation")
+	}
+	b.remaining = remaining
+	return nil
 }
 
 func (b *testRequestBudget) Cooldown(_ context.Context, key string, until time.Time) error {
@@ -218,5 +230,27 @@ func TestMapAccessDeniedAcrossMatchesAndRestarts(t *testing.T) {
 				t.Fatal("unrelated account blocked", err)
 			}
 		})
+	}
+}
+
+func TestObservePandaScoreRemaining(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   int
+	}{{" 123 ", 123}, {"", 0}, {"bad", 0}, {"-1", 0}, {"2147483648", 0}} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Rate-Limit-Remaining", tc.header)
+			_, _ = fmt.Fprint(w, "[]")
+		}))
+		cfg := DefaultConfig()
+		cfg.Token = "fixture"
+		provider := NewProvider(cfg, server.Client())
+		b := &testRequestBudget{}
+		provider.Budget = b
+		_, _, err := provider.get(t.Context(), server.URL, false)
+		server.Close()
+		if err != nil || b.remaining != tc.want {
+			t.Fatalf("got %d want %d err=%v", b.remaining, tc.want, err)
+		}
 	}
 }

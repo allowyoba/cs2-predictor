@@ -69,8 +69,9 @@ The default scheduler checks subscribed events on three time scales.
   a scheduled start. Stop the extra checks after six hours without a start or twelve
   hours of live play. When the provider marks a match finished before reporting
   both scores, continue extra checks for up to 15 minutes after the finish. A
-  provider cooldown or 600 regular requests on one token in
-  the last hour pauses extra batches. Every actual request still passes the shared
+  provider cooldown or 600 regular reservations across the installation in
+  the last hour pauses extra batches. They also pause when the observed
+  allowance reaches the reserve of 200 regular calls plus unused deadline slots. Every actual request still passes the shared
   reservation check, including the dedicated deadline pool.
 - Every three minutes, refresh upcoming events inside 90 minutes of kickoff, live events,
   incomplete snapshots and retries. A published poll awaiting both scores keeps
@@ -90,8 +91,20 @@ or cancellation still follows its own handling.
 The `match_refresh_extra` business operation records selection attempts and event counts.
 A `skipped` outcome indicates budget pressure and `empty` means no extra fetch was needed.
 Use `external_http_requests_total` for actual requests. A batch can span several events or pages.
-`bot_database_state` reports the highest per-token regular and deadline counts over a rolling
+`bot_database_state` reports account-wide regular and deadline counts over a rolling
 hour under `pandascore_regular_peak_1h` and `pandascore_deadline_peak_1h`. No token labels are exposed.
+
+Migration 179 attaches positive X-Rate-Limit-Remaining values to the original
+request. The gauge `pandascore_observed_remaining_1h` gives the lowest
+reported value after subtracting later reservations and earlier requests
+that were outstanding at reservation time. This conservative bound expires
+with the original request after an hour. A value of -1 means no positive observation in this window. This
+estimate does not include separate cooldowns. Zero responses and HTTP 429
+set a shared cooldown using Retry-After or an hour by default. Local ceilings
+of 800 regular and 100 deadline calls still apply. The remaining deadline
+slots are reserved before accepting regular work. One database represents
+one PandaScore account, including during credential rotation. Retain the
+migration on rollback and stop old collectors before switching writers.
 
 For daily usage across all tokens, read these gauges on the private metrics listener.
 

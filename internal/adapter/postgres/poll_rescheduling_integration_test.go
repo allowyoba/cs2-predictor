@@ -621,3 +621,83 @@ func TestPandaScoreResourceCooldownKeepsIndependentDeadlinesAvailable(t *testing
 		t.Fatalf("charged %d requests: %v", n, err)
 	}
 }
+
+func TestPandaScoreObservedBalanceAcrossReplicas(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	a, b := pg.NewPandaScoreBudget(pool), pg.NewPandaScoreBudget(pool)
+	reserve := func(key string) int64 {
+		t.Helper()
+		n, err := a.ReserveRequest(ctx, key, "", "", false)
+		if err != nil || n == 0 {
+			t.Fatal("missing reservation", err)
+		}
+		return n
+	}
+	first, second := reserve("a"), reserve("b")
+	if err := b.ObserveRemaining(ctx, second, 700); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ObserveRemaining(ctx, first, 103); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ObserveRemaining(ctx, first, 800); err != nil {
+		t.Fatal(err)
+	}
+	var group sync.WaitGroup
+	var regular atomic.Int32
+	for i := range 16 {
+		group.Go(func() {
+			ok, err := pg.NewPandaScoreBudget(pool).Reserve(ctx, fmt.Sprint(i), false)
+			if err != nil {
+				t.Error(err)
+			}
+			if ok {
+				regular.Add(1)
+			}
+		})
+	}
+	group.Wait()
+	if regular.Load() != 2 {
+		t.Fatalf("regular reservations %d", regular.Load())
+	}
+	if ok, err := b.Reserve(ctx, "new-key", true); err != nil || !ok {
+		t.Fatal("deadline reserve lost", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE pandascore_request SET requested_at=now()-interval '61 minutes'"); err != nil {
+		t.Fatal(err)
+	}
+	fresh := reserve("new-key")
+	if err := a.ObserveRemaining(ctx, fresh, 1); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if ok, err := b.Reserve(ctx, "other", true); err != nil || ok != (i == 0) {
+			t.Fatal("last unit", i, err)
+		}
+	}
+}
+
+func TestPandaScoreOverlappingResponsesProtectLastUnit(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	b := pg.NewPandaScoreBudget(pool)
+	first, err := b.ReserveRequest(ctx, "old", "", "", true)
+	if err != nil || first == 0 {
+		t.Fatal(err)
+	}
+	second, err := b.ReserveRequest(ctx, "new", "", "", true)
+	if err != nil || second == 0 {
+		t.Fatal(err)
+	}
+	if err := b.ObserveRemaining(ctx, second, 1); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := b.Reserve(ctx, "third", true); ok || err != nil {
+		t.Fatal("overspent while earlier request was outstanding", err)
+	}
+	if err := b.ObserveRemaining(ctx, first, 30); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := b.Reserve(ctx, "third", true); ok || err != nil {
+		t.Fatal("late response reopened allowance", err)
+	}
+}
