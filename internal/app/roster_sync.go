@@ -173,7 +173,7 @@ func (s *RosterSync) syncGame(ctx context.Context, game competition.GameCode, te
 		}
 		stored = append(stored, team.ID)
 	}
-	s.Log.Info("rosters stored", "game", game, "asked", len(teams), "stored", len(stored), "empty", empty, "filtered", filtered, "duplicate", duplicate, "missing", missing, "failed", failed)
+	s.Log.Info("rosters stored", "game", game, "asked", len(teams), "stored", len(stored), "rostersEmpty", empty, "rostersFiltered", filtered, "rostersDuplicate", duplicate, "rostersMissing", missing, "failed", failed)
 	return s.pairWithHLTV(ctx, game, stored)
 }
 
