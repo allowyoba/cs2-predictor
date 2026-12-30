@@ -41,6 +41,16 @@
           delay: 2
           changed_when: false
 
+        - name: Verify the worker completed a scheduler request
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', 'db', 'psql', '-XAt', '-U', 'fixture'] }}"
+            stdin: SELECT count(*) FROM recurring_job WHERE name='confirm-results' AND finished_at IS NOT NULL AND failed_runs=0 AND lease_until IS NULL;
+          register: confirmed
+          until: confirmed.stdout == '1'
+          retries: 30
+          delay: 2
+          changed_when: false
+
         - name: Read job registrations
           ansible.builtin.command:
             argv: "{{ compose_args + ['exec', '-T', item, 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
@@ -52,6 +62,8 @@
         - name: Verify exclusive timer ownership
           ansible.builtin.assert:
             that:
+              - "('job=\"confirm-results\"' in item.stdout) == (item.item == 'worker')"
+              - "('job=\"schedule-result-confirmation\"' in item.stdout) == (item.item == 'scheduler')"
               - "('job=\"retention\"' in item.stdout) == (item.item == 'maintenance')"
               - "('job=\"outbox\"' in item.stdout) == (item.item == 'worker')"
               - "('job=\"check-poll-deadlines\"' in item.stdout) == (item.item == 'scheduler')"

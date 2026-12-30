@@ -110,11 +110,27 @@ func TestResultDeliveryStatesAndReceiptRecovery(t *testing.T) {
 		t.Fatal("unexpected transaction outcome")
 	}
 	check([6]int{0, 0, 0, 0, 1})
+	job := pg.NewRecurringJob(pool, "confirm-results", 1)
+	if err := job.Schedule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, count, err := job.Run(ctx, func(tx context.Context) (int, error) {
+		n, err := out.AcknowledgeResults(tx, 1)
+		if err != nil || n != 1 {
+			return 0, errors.New("expected uncommitted confirmation")
+		}
+		_, err = pool.Exec(ctx, "UPDATE recurring_job SET lease_until=clock_timestamp()-interval '1 second'")
+		return n, err
+	})
+	if count != 0 || !errors.Is(err, pg.ErrJobSuperseded) {
+		t.Fatal("expired owner committed", err)
+	}
+	check([6]int{0, 0, 0, 0, 1})
 	var workers sync.WaitGroup
 	var total atomic.Int64
 	for range 2 {
 		workers.Go(func() {
-			n, err := out.AcknowledgeResults(ctx, 1)
+			_, n, err := job.Run(ctx, func(tx context.Context) (int, error) { return out.AcknowledgeResults(tx, 1) })
 			if err != nil {
 				t.Error(err)
 			}
