@@ -27,6 +27,17 @@ func (r *PredictionRepository) ClaimMatchPoll(ctx context.Context, id common.Pol
 	return token, err
 }
 
+// Keep evidence even if the transaction binding the draft later rolls back.
+func (r *PredictionRepository) RecordMatchPollReceipt(ctx context.Context, id common.PollID, token, telegramID string, messageID int64) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE match_poll_attempt
+ SET telegram_poll_id=$3, telegram_message_id=$4, acknowledged_at=clock_timestamp()
+ WHERE poll_id=$1 AND token=$2::uuid AND acknowledged_at IS NULL`, id.Value, token, telegramID, messageID)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errors.New("poll receipt ownership changed")
+	}
+	return err
+}
+
 func (r *PredictionRepository) FinishMatchPoll(ctx context.Context, id common.PollID, token string, confirmed bool) error {
 	var db dbtx = r.pool
 	if confirmed {
@@ -36,7 +47,7 @@ func (r *PredictionRepository) FinishMatchPoll(ctx context.Context, id common.Po
 		}
 		db = executor(ctx, r.pool)
 	}
-	tag, err := db.Exec(ctx, `DELETE FROM match_poll_attempt WHERE poll_id=$1 AND token=$2::uuid`, id.Value, token)
+	tag, err := db.Exec(ctx, `DELETE FROM match_poll_attempt WHERE poll_id=$1 AND token=$2::uuid AND ($3 OR acknowledged_at IS NULL)`, id.Value, token, confirmed)
 	if err == nil && tag.RowsAffected() != 1 {
 		return errors.New("poll attempt changed")
 	}

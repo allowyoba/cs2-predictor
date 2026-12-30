@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"encoding/json"
-
 	"time"
 
 	"cs2predictor/internal/domain/prediction"
@@ -12,6 +11,7 @@ import (
 
 type matchPollAttempts interface {
 	ClaimMatchPoll(context.Context, common.PollID) (string, error)
+	RecordMatchPollReceipt(context.Context, common.PollID, string, string, int64) error
 	FinishMatchPoll(context.Context, common.PollID, string, bool) error
 }
 
@@ -45,6 +45,11 @@ func sendMatchPollOnce(ctx context.Context, store matchPollAttempts, id common.P
 		} `json:"poll"`
 	}
 	if json.Unmarshal(raw, &receipt) != nil || receipt.MessageID <= 0 || receipt.Poll.ID == "" {
+		return nil, prediction.ErrPollUnconfirmed
+	}
+	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if store.RecordMatchPollReceipt(persist, id, token, receipt.Poll.ID, receipt.MessageID) != nil {
 		return nil, prediction.ErrPollUnconfirmed
 	}
 	if store.FinishMatchPoll(ctx, id, token, true) != nil {

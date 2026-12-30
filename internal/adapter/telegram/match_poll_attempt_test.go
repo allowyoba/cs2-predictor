@@ -23,6 +23,12 @@ func (s *testMatchAttempts) ClaimMatchPoll(context.Context, common.PollID) (stri
 	s.held = true
 	return "attempt", nil
 }
+func (s *testMatchAttempts) RecordMatchPollReceipt(ctx context.Context, _ common.PollID, token, poll string, message int64) error {
+	if !s.held || ctx.Err() != nil || token != "attempt" || poll == "" || message <= 0 {
+		return errors.New("bad receipt")
+	}
+	return nil
+}
 func (s *testMatchAttempts) FinishMatchPoll(_ context.Context, _ common.PollID, token string, confirmed bool) error {
 	if !s.held || token != "attempt" {
 		return errors.New("wrong owner")

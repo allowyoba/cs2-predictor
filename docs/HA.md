@@ -165,10 +165,17 @@ and check the database for interrupted attempts, including process crashes
 that could not record a metric.
 
 ```sql
-SELECT count(*) AS unresolved
+SELECT count(*) AS unresolved, count(a.acknowledged_at) AS acknowledged
 FROM match_poll_attempt a JOIN match_poll p ON p.id=a.poll_id
 WHERE p.status='OPEN' AND a.attempted_at < now() - interval '2 minutes';
 ```
+
+Migration 163 records only the returned poll ID, message ID and database
+timestamp on the independent reservation before binding. An acknowledged
+hold survives rollback and cannot be released as a refusal. A missing
+receipt remains ambiguous, including attempts predating migration 163.
+These IDs alone cannot reconstruct the published odds or options.
+Keep migration 163 during binary rollback to preserve evidence.
 
 Pause publishers before reviewing unresolved deliveries. Verify the actual
 Telegram message, deadline, teams, options and frozen line. Do not retry

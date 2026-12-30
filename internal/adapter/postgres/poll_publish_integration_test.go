@@ -172,6 +172,15 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 			t.Fatal("duplicate after lost binding")
 		}
 	})
+	var held common.PollID
+	var token string
+	if err := pool.QueryRow(ctx, `SELECT poll_id, token::text FROM match_poll_attempt
+ WHERE telegram_poll_id='rollback' AND telegram_message_id=125 AND acknowledged_at >= attempted_at`).Scan(&held.Value, &token); err != nil {
+		t.Fatal("missing independent receipt", err)
+	}
+	if polls.FinishMatchPoll(ctx, held, token, false) == nil || polls.RecordMatchPollReceipt(ctx, held, token, "other", 126) == nil {
+		t.Fatal("accepted delivery could be released or overwritten")
+	}
 	var unresolved int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM match_poll_attempt").Scan(&unresolved); err != nil || unresolved != 3 {
 		t.Fatal("incorrect unresolved count", unresolved, err)
