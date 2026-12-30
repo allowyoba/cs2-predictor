@@ -13,6 +13,7 @@ Never combine an all-in-one process and split roles on the same database.
 | omitted or `all` | All routes | Apply migrations and run every enabled job |
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
 | `worker` | Operations only | Outbox delivery and result acknowledgement |
+| `game` | Operations only | Apply match snapshots, handle tournament reactions, close polls, manage internal odds and reconcile settlements |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
 | `data` | Operations only | Rankings and startup cache refresh, PandaScore events, match snapshots and rosters, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
 | `intelligence` | Operations only | AI forecasts when OPENROUTER_API_KEY is set |
@@ -64,7 +65,7 @@ image ignores the cursor, so allow one WATCHDOG_INTERVAL before restarting
 the old roster timer.
 
 For event discovery migrate through 173. Stop the old scheduler, start the
-new scheduler and verify event-reactions before enabling discover-events
+game process and verify event-reactions before enabling discover-events
 on data. Keep SYNC_EVENTS_DELAY_MS and provider routing consistent. Match deadline requests remain on the scheduler. Only the scheduled discovery owner checks
 provider freshness for readiness. All roles still check database writability. In compact mode all owns both timers.
 
@@ -78,8 +79,8 @@ attempts=0 and due_at=now() with a matching event_id, revision and dead=true.
 Before rollback stop discovery, drain reactions and check for parked rows.
 Keep migration 173 in place. Older schedulers ignore the queue.
 
-For match transfer migrate through 174. Stop the previous scheduler first.
-Start the new scheduler (apply-match-snapshots) before data
+For match transfer migrate through 175. Stop the previous scheduler first.
+Start game (apply-match-snapshots) and the new scheduler before data
 (synchronize-matches). Keep SYNC_MATCHES_DELAY_MS and
 SYNC_MATCHES_COLD_INTERVAL_MS consistent. Allow one more database session
 on data for the fetch lock. Both jobs run in compact mode too.
@@ -100,9 +101,19 @@ FROM match_snapshot;
 
 On rollback stop data first. Wait for queued_at to become null before
 stopping the consumer and restoring the previous release. Never replay a
-stale batch after running an older writer. Keep migration 174 installed.
-The adaptive hot and cold sweep timestamps are still process local. Keep
-one data process until a shared cadence is verified across restarts.
+stale batch after running an older writer. Keep migrations 174 and 175 installed.
+Regular and full sweep times, pending retries and interrupted full sweeps
+follow the producer revision in PostgreSQL. Retain one collector until
+provider usage and freshness have been measured under failover.
+
+Game requires Telegram credentials for bot identity and current poll delivery.
+Omit webhook secrets, provider tokens and AI keys. Match the compact settings
+for rankings, polls, timeouts, operator notifications and Mini App links.
+Reserve at least 12 database connections for game (the default). Add this
+pool to the total before split deployment. Verify all eight game jobs and
+absence of public routes. Stop game before restoring an older scheduler
+that owns these timers. Deadline checks and publication repair still use
+the scheduler. Vote intake still runs in API.
 
 For split rankings, migrate through 172 and stop the old scheduler before
 starting the new data role. Keep VALVE_VRS_ENABLED, VALVE_VRS_SYNC_INTERVAL,
@@ -132,8 +143,7 @@ Split poll publishers use the existing PostgreSQL market cache without
 needing registry or provider credentials for odds. Stop data before restoring
 a scheduler that owns these timers and return the keys to that scheduler.
 The compact all process retains the same four optional jobs. Event discovery and
-match sync still run in the scheduler. Moving these
-requires separating their game and notification effects from data collection.
+match fetching run in data. Game consumes both queues.
 
 Each runtime role checks all required migration versions before starting
 without applying changes. A newer additive migration is allowed. Check
@@ -145,7 +155,7 @@ For a disposable local exercise, set `ROLE_TEST_IMAGE` to the candidate image
 and run `ansible-playbook -i localhost, ansible/roles_lab.yml` at the repository
 root. The playbook creates a unique Compose project with an internal network,
 fixture credentials, a mock server and PostgreSQL. It waits for the migration
-and six ready roles, checks receipt expiry and timer ownership and removes the project.
+and seven ready roles, checks receipt expiry and timer ownership and removes the project.
 The release smoke also checks HTTP isolation with scheduling disabled.
 These tests do not exercise provider availability or multi-host failover.
 

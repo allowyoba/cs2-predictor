@@ -9,6 +9,8 @@ import (
 	"time"
 
 	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestGlobalSnapshotOwnership(t *testing.T) {
@@ -49,10 +51,21 @@ func TestGlobalSnapshotOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	state := competition.SnapshotSchedule{Regular: time.Now().UTC().Truncate(time.Microsecond), FullStarted: true, Retry: []common.EventID{common.NewEventID()}}
+	if err := repo.SaveSnapshotSchedule(ctx, rev, state); err != nil {
+		t.Fatal(err)
+	}
 	expire()
 	next, err := repo.BeginSnapshot(ctx, time.Minute)
 	if err != nil || next <= rev {
 		t.Fatal("producer not replaced", err)
+	}
+	restored, err := pg.NewCompetitionRepository(pool).SnapshotSchedule(ctx, next)
+	if err != nil || !restored.Regular.Equal(state.Regular) || !restored.Full.IsZero() || !restored.FullStarted || len(restored.Retry) != 1 || restored.Retry[0] != state.Retry[0] {
+		t.Fatal("lost refresh state", err)
+	}
+	if err := repo.SaveSnapshotSchedule(ctx, rev, competition.SnapshotSchedule{}); err == nil {
+		t.Fatal("stale collector changed schedule")
 	}
 	if err := repo.PublishSnapshot(ctx, rev, []byte("late")); err == nil {
 		t.Fatal("accepted late producer")

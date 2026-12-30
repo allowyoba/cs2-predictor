@@ -3,6 +3,7 @@ package main
 type runtimeRole string
 
 const (
+	roleGame         runtimeRole = "game"
 	roleData         runtimeRole = "data"
 	roleAll          runtimeRole = "all"
 	roleAPI          runtimeRole = "api"
@@ -29,10 +30,12 @@ func (r runtimeRole) runs(name string) bool {
 		return r == roleAll || r == roleIntelligence
 	case "retention", "search-key-backfill":
 		return r == roleAll || r == roleMaintenance
-	case "schedule-result-confirmation", "menu-cleanup", "event-reactions", "apply-match-snapshots", "repair-match-settlements",
+	case "event-reactions", "apply-match-snapshots", "repair-match-settlements",
 		"retry-match-settlements", "reconcile-event-completions", "reconcile-event-offers",
-		"odds-lifecycle", "topic-schedules", "repair-poll-publications", "check-poll-deadlines",
-		"close-due-polls", "digests", "holiday-greetings", "annual-election", "event-eve",
+		"odds-lifecycle", "close-due-polls":
+		return r == roleGame || r == roleAll
+	case "schedule-result-confirmation", "menu-cleanup", "topic-schedules", "repair-poll-publications", "check-poll-deadlines",
+		"digests", "holiday-greetings", "annual-election", "event-eve",
 		"poll-reminders", "webhook-watchdog", "dead-letter-watch", "host-monitor", "logo-mirror", "crest-emoji":
 		return r.schedules()
 	default:

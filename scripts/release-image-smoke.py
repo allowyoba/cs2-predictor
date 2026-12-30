@@ -244,6 +244,8 @@ def smoke(args):
             "-e", "TELEGRAM_BASE_URL=http://mock:8090", "-e", "PANDASCORE_TOKEN=fixture-token",
             "-e", "PANDASCORE_BASE_URL=http://mock:8090", "-e", "VALVE_VRS_ENABLED=false",
         )
+        if role == "game":
+            integrations = ("-e", f"TELEGRAM_BOT_TOKEN={TOKEN}", "-e", "TELEGRAM_BASE_URL=http://mock:8090")
         start(name, "bot" if name == bot else role, *database_env, *integrations,
               "-e", "APP_SCHEDULING_ENABLED=false", image, *([role] if role else []))
         wait_for("exec", name, "curl", "-fsS", "--max-time", "2", "http://localhost:8080/healthz/ready")
@@ -285,7 +287,7 @@ def smoke(args):
 
         with stage("split roles"):
             launch(args.candidate, args.commit, "api")
-            peers = [launch(args.candidate, args.commit, role) for role in ("worker", "scheduler", "maintenance", "intelligence", "data")]
+            peers = [launch(args.candidate, args.commit, role) for role in ("worker", "game", "scheduler", "maintenance", "intelligence", "data")]
             requests(1)
             for peer in peers:
                 for method, path in (("GET", "api/miniapp/v1/teams"), ("POST", "telegram/webhook")):

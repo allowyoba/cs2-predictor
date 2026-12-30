@@ -85,3 +85,45 @@ func TestMatchRefreshKeepsRegularWorkAndColdSweeps(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedRefreshCadenceAcrossThreeCollectors(t *testing.T) {
+	now := time.Now().UTC()
+	playing, soon, later := topTierEvent("live"), topTierEvent("soon"), topTierEvent("cold")
+	events := []competition.Event{later, soon, playing}
+	cat := &refreshCatalog{
+		liveCatalog: &liveCatalog{fakeSyncCatalog: newFakeSyncCatalog(), unstarted: []competition.Match{scheduledMatch(later.ID, now.Add(8*time.Hour)), scheduledMatch(soon.ID, now.Add(20*time.Minute))}, live: []common.EventID{playing.ID}},
+		urgent:      []common.EventID{playing.ID}, capacity: true,
+	}
+	q := &memorySnapshot{}
+	var collectors [3]*CompetitionSynchronization
+	counts := map[common.EventID]int{}
+	for i := range 41 {
+		idx := i % 3
+		if collectors[idx] == nil || i == 22 {
+			s := syncWithCatalog(t, cat, 30*time.Minute)
+			s.MatchSyncInterval = 3 * time.Minute
+			s.Snapshots = q
+			collectors[idx] = s
+		}
+		s := collectors[idx]
+		s.Clock = common.FixedClock(now.Add(time.Duration(i) * s.MatchSyncTick()))
+		rev, err := s.beginScheduledSnapshot(t.Context())
+		if err != nil || rev == 0 {
+			t.Fatal("claim", err)
+		}
+		batch, full := s.matchSyncBatch(t.Context(), events)
+		if full != (i == 0 || i == 40) {
+			t.Fatalf("unexpected full sweep at %d", i)
+		}
+		for _, event := range batch {
+			counts[event.ID]++
+		}
+		s.recordMatchSyncProgress(s.Clock.Now(), full, &matchSyncReport{}, nil)
+		if err := s.saveSchedule(t.Context(), rev, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if counts[playing.ID] != 41 || counts[soon.ID] != 11 || counts[later.ID] != 2 || cat.reads != 30 {
+		t.Fatal("role changes increased requested event count")
+	}
+}

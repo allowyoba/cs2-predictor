@@ -176,13 +176,9 @@ func (s *CompetitionSynchronization) subscribedEvents(ctx context.Context) ([]co
 func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 	ctx = withPublicationReads(ctx)
 	s.guarded(ctx, "fetch-match-snapshots", func(ctx context.Context) error {
-		var rev int64
-		if s.Snapshots != nil {
-			var claimErr error
-			rev, claimErr = s.Snapshots.BeginSnapshot(ctx, s.MatchSyncTick())
-			if claimErr != nil || rev == 0 {
-				return claimErr
-			}
+		rev, err := s.beginScheduledSnapshot(ctx)
+		if err != nil || (s.Snapshots != nil && rev == 0) {
+			return err
 		}
 		activeEvents, err := s.subscribedEvents(ctx)
 		if err != nil {
@@ -197,7 +193,13 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		// now changes every round. Splitting the two is what keeps the
 		// provider's request budget spent on the matches people are
 		// watching — see selectEventsToSync.
+		previousRegular := s.lastRegularMatchSync
 		activeEvents, fullSweep := s.matchSyncBatch(ctx, activeEvents)
+		if rev != 0 && (fullSweep || !previousRegular.Equal(s.lastRegularMatchSync)) {
+			if err := s.saveSchedule(ctx, rev, fullSweep); err != nil {
+				return err
+			}
+		}
 		if len(activeEvents) == 0 {
 			return nil
 		}
@@ -219,10 +221,10 @@ func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
 		s.Metrics.RecordBusiness("match_snapshot_fetch", matchSyncStageResult(err, err != nil && len(loaded) > 0), fetchDuration, len(loaded))
 		incomplete := incompleteMatchSnapshots(activeEvents, err)
 		if s.Snapshots != nil {
+			s.recordMatchSyncProgress(observedAfter, fullSweep, &matchSyncReport{}, err)
 			if pubErr := s.publishMatches(ctx, rev, observedAfter, activeEvents, incomplete, loaded); pubErr != nil {
 				return errors.Join(err, pubErr)
 			}
-			s.recordMatchSyncProgress(observedAfter, fullSweep, &matchSyncReport{}, err)
 			return err
 		}
 		if markErr := s.setMatchSnapshotsIncomplete(ctx, incomplete, true); markErr != nil {
