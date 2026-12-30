@@ -139,6 +139,16 @@ groups:
           severity: critical
         annotations:
           summary: Check the Telegram poll before retrying delivery or rolling back
+      - alert: PredictorUnlinkedVotePolls
+        expr: |
+          bot_database_state{state="unlinked_vote_polls"} > 0
+          and on(job, instance) bot_database_sampler_up == 1
+          and on(job, instance) time() - bot_database_sampler_last_success_timestamp_seconds < 180
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Check unlinked Telegram polls before buffered answers expire
       - alert: PredictorOverduePollClose
         expr: bot_database_state{state="poll_overdue_close"} > 0 and on(job, instance) bot_database_sampler_up == 1
         for: 1m

@@ -83,6 +83,9 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 			return
 		case 1:
 			panic(http.ErrAbortHandler)
+		case 3:
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":125,"poll":{"id":"rollback"}}}`)
+			return
 		case 2:
 			_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":124,"poll":{"id":"recovered"}}}`)
 			return
@@ -141,8 +144,36 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 			}
 		})
 	}
+	t.Run("rollback after Telegram accepted the poll", func(t *testing.T) {
+		m := match
+		m.ID, m.ExternalID = common.NewMatchID(), "rollback"
+		m, err := catalog.SaveMatch(ctx, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "ALTER TABLE match_poll ADD CONSTRAINT simulate_lost_binding CHECK (telegram_poll_id IS NULL) NOT VALID"); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			_, _ = pool.Exec(ctx, "ALTER TABLE match_poll DROP CONSTRAINT IF EXISTS simulate_lost_binding")
+		}()
+		fail.Store(3)
+		before := calls.Load()
+		if _, created, err := service.Ensure(ctx, m, chatID, nil); err == nil || created || calls.Load() != before+1 {
+			t.Fatal("failed to simulate lost binding")
+		}
+		if _, err := pool.Exec(ctx, "ALTER TABLE match_poll DROP CONSTRAINT simulate_lost_binding"); err != nil {
+			t.Fatal(err)
+		}
+		next := pg.NewPredictionRepository(pool)
+		gateway.Attempts = next
+		replacement := prediction.NewService(next, gateway, common.FixedClock(now))
+		if _, created, err := replacement.Ensure(ctx, m, chatID, nil); err == nil || created || calls.Load() != before+1 {
+			t.Fatal("duplicate after lost binding")
+		}
+	})
 	var unresolved int
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM match_poll_attempt").Scan(&unresolved); err != nil || unresolved != 2 {
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM match_poll_attempt").Scan(&unresolved); err != nil || unresolved != 3 {
 		t.Fatal("incorrect unresolved count", unresolved, err)
 	}
 
@@ -150,5 +181,5 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE match_poll_attempt SET attempted_at=now()-interval '3 minutes'"); err != nil {
 		t.Fatal(err)
 	}
-	assertPollDeliveryState(t, ctx, pool, "match_poll_unconfirmed", 2)
+	assertPollDeliveryState(t, ctx, pool, "match_poll_unconfirmed", 3)
 }
