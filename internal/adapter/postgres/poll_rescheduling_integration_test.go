@@ -536,12 +536,19 @@ func TestPandaScoreResourceCooldownKeepsIndependentDeadlinesAvailable(t *testing
 	}
 	check := func(k string, want bool) {
 		t.Helper()
-		if ok, err := b.ReserveResource(ctx, "account", k, true); err != nil || ok != want {
+		if ok, err := b.ReserveResource(ctx, "account", k, "", true); err != nil || ok != want {
 			t.Fatalf("allowed=%v want=%v err=%v", ok, want, err)
 		}
 	}
 	check(key, false)
 	check("resource:two", true)
+	if ok, err := b.ReserveResource(ctx, "account", "resource:two", key, false); err != nil || ok {
+		t.Fatal("route cooldown missed", err)
+	}
+	var used int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM pandascore_request WHERE token_hash='account'").Scan(&used); err != nil || used != 1 {
+		t.Fatal("blocked request consumed quota", used, err)
+	}
 	_, available, err := pg.NewCompetitionRepository(pool).LiveRefreshEvents(ctx, []common.EventID{common.NewEventID()}, time.Now())
 	if err != nil || !available {
 		t.Fatal("resource pause blocked live refresh", err)

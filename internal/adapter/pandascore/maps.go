@@ -3,6 +3,7 @@ package pandascore
 import (
 	"context"
 	"cybersport-predictor/internal/domain/competition"
+	"errors"
 	"sort"
 	"strconv"
 	"time"
@@ -57,7 +58,9 @@ func (p *Provider) fetchMapScores(ctx context.Context, m competition.Match, key 
 	ttl := 15 * time.Minute
 	var results []competition.MapScore
 	if err != nil {
-		p.log.Warn("map scores unavailable", "matchId", m.ID.Value, "error", err)
+		if !errors.Is(err, ErrRequestBudget) {
+			p.log.Warn("map scores unavailable", "error", err)
+		}
 		ttl = time.Hour
 	} else {
 		first, err1 := strconv.ParseInt(m.FirstTeam.ExternalID, 10, 64)
