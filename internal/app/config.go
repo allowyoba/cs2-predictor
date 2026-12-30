@@ -300,14 +300,10 @@ func loadRuntimeCredentials(cfg *Config) error {
 	}
 	cfg.DatabasePoolSize = poolSize
 
-	cfg.Telegram = TelegramEnvConfig{
-		Token:         os.Getenv("TELEGRAM_BOT_TOKEN"),
-		WebhookSecret: os.Getenv("TELEGRAM_WEBHOOK_SECRET"),
-		BaseURL:       envString("TELEGRAM_BASE_URL", "https://api.telegram.org"),
+	if err := loadTelegramClient(cfg); err != nil {
+		return err
 	}
-	if strings.TrimSpace(cfg.Telegram.Token) == "" {
-		return fmt.Errorf("TELEGRAM_BOT_TOKEN is required")
-	}
+	cfg.Telegram.WebhookSecret = os.Getenv("TELEGRAM_WEBHOOK_SECRET")
 	if len(cfg.Telegram.WebhookSecret) < 16 {
 		return fmt.Errorf("TELEGRAM_WEBHOOK_SECRET is required and must be at least 16 characters")
 	}
@@ -315,16 +311,6 @@ func loadRuntimeCredentials(cfg *Config) error {
 	if err := loadPandaClient(cfg); err != nil {
 		return err
 	}
-	matchWindowPast, err := envDuration("PANDASCORE_MATCH_WINDOW_PAST", 48*time.Hour)
-	if err != nil {
-		return err
-	}
-	matchWindowFuture, err := envDuration("PANDASCORE_MATCH_WINDOW_FUTURE", 30*24*time.Hour)
-	if err != nil {
-		return err
-	}
-	cfg.PandaScore.MatchWindowPast = matchWindowPast
-	cfg.PandaScore.MatchWindowFuture = matchWindowFuture
 	if strings.TrimSpace(cfg.PandaScore.Token) == "" {
 		return fmt.Errorf("PANDASCORE_TOKEN is required")
 	}
@@ -652,6 +638,16 @@ func loadPandaClient(cfg *Config) error {
 		EventBatchSize:   eventBatchSize,
 		MaxConcurrency:   maxConcurrency,
 	}
+	matchWindowPast, err := envDuration("PANDASCORE_MATCH_WINDOW_PAST", 48*time.Hour)
+	if err != nil {
+		return err
+	}
+	matchWindowFuture, err := envDuration("PANDASCORE_MATCH_WINDOW_FUTURE", 30*24*time.Hour)
+	if err != nil {
+		return err
+	}
+	cfg.PandaScore.MatchWindowPast = matchWindowPast
+	cfg.PandaScore.MatchWindowFuture = matchWindowFuture
 	return nil
 }
 
@@ -814,4 +810,40 @@ func loadRetention(cfg *Config) error {
 	}
 
 	return nil
+}
+
+func loadTelegramClient(cfg *Config) error {
+	cfg.Telegram = TelegramEnvConfig{
+		Token: os.Getenv("TELEGRAM_BOT_TOKEN"),
+
+		BaseURL: envString("TELEGRAM_BASE_URL", "https://api.telegram.org"),
+	}
+	if strings.TrimSpace(cfg.Telegram.Token) == "" {
+		return fmt.Errorf("TELEGRAM_BOT_TOKEN is required")
+	}
+	return nil
+}
+
+func LoadGameConfig() (Config, error) {
+	cfg, err := loadBackgroundConfig()
+	if err != nil {
+		return Config{}, err
+	}
+	if os.Getenv("DATABASE_POOL_SIZE") == "" {
+		cfg.DatabasePoolSize = 12
+	}
+	if cfg.DatabasePoolSize < 12 {
+		return Config{}, fmt.Errorf("game pool needs at least 12 connections")
+	}
+	for _, load := range []func(*Config) error{loadTelegramClient, loadSyncIntervals, loadInteractionSettings} {
+		if err := load(&cfg); err != nil {
+			return Config{}, err
+		}
+	}
+	if err := loadRankings(&cfg, false); err != nil {
+		return Config{}, err
+	}
+	cfg.Enrichment.OddsBookmaker = envString("ODDSPAPI_BOOKMAKER", "unibet")
+	cfg.TeamMatchOperatorChatIDs, err = envInt64List("DEPLOY_NOTIFY_CHAT_IDS")
+	return cfg, err
 }

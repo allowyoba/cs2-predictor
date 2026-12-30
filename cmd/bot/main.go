@@ -59,7 +59,7 @@ func run() error {
 	args := os.Args[1:]
 	if len(args) > 0 {
 		switch runtimeRole(args[0]) {
-		case roleAll, roleAPI, roleWorker, roleScheduler, roleMaintenance, roleIntelligence, roleData:
+		case roleAll, roleAPI, roleGame, roleWorker, roleScheduler, roleMaintenance, roleIntelligence, roleData:
 			if len(args) != 1 {
 				return errors.New("runtime role takes no arguments")
 			}
@@ -86,6 +86,8 @@ func run() error {
 	switch role {
 	case roleAPI, roleWorker, roleScheduler:
 		load = app.LoadConsumerConfig
+	case roleGame:
+		load = app.LoadGameConfig
 	case roleData:
 		load = app.LoadDataConfig
 	case roleIntelligence:
@@ -462,6 +464,52 @@ func run() error {
 	mediaFiles := pg.NewTelegramMedia(pool)
 	cards := &telegram.CardManager{Files: mediaFiles, Client: telegramClient, Switches: chats, Logos: enrichmentRepo, Log: log}
 	pollGateway.Cards = cards
+	synchronizer := &app.CompetitionSynchronization{
+		Snapshots: catalog, Reactions: catalog, Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
+		RunTx: runTx, DeadlineChecks: catalog, DeadlineProvider: pandaProvider, PollSchedules: pollMessages,
+		Predictions: predictionService, Settlement: settlement, EventCompletion: completion, TeamMatch: teamMatch,
+		FollowFeed: targetSubscriptions, TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
+		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Metrics: metrics, Log: log,
+		MatchSyncColdInterval: cfg.SyncMatchesColdInterval, MatchSyncInterval: cfg.SyncMatchesDelay,
+	}
+	if cfg.CrestEmojiOwnerID != 0 {
+		// Emoji made on an earlier run are usable at once; the sync below
+		// only adds what is missing.
+		if ids, err := enrichmentRepo.EmojiIDs(ctx); err != nil {
+			log.Warn("crest emoji table not loaded", "error", err)
+		} else {
+			crests.Set(ids)
+		}
+	}
+
+	runBackground := func(name string, delay time.Duration, job func(context.Context)) {
+		runBackgroundAfter(name, delay, 0, job)
+	}
+
+	startGame := func() {
+		if !cfg.SchedulingEnabled || !role.runs("apply-match-snapshots") {
+			return
+		}
+		runBackground("event-reactions", 5*time.Second, synchronizer.ProcessEventReactions)
+		runBackground("apply-match-snapshots", 2*time.Second, synchronizer.ApplyPendingMatches)
+		runBackgroundAfter("repair-match-settlements", time.Minute, 7*time.Second, synchronizer.RecoverMissingSettlements)
+		// Offset retries from the five-second deadline checks and minute boundaries.
+		runBackground("retry-match-settlements", 13*time.Second, synchronizer.RetryPendingSettlements)
+		// Reuses the event-discovery cadence: this is a cheap DB-only sweep,
+		// not another provider call, so it needs no config of its own.
+		runBackgroundAfter("reconcile-event-completions", cfg.SyncEventsDelay, min(cfg.SyncEventsDelay, 20*time.Second), synchronizer.ReconcileEventCompletions)
+		// Same reasoning, same cadence: a DB-only sweep that re-asks the
+		// tournament offer for whatever the discovery-time path missed.
+		runBackgroundAfter("reconcile-event-offers", cfg.SyncEventsDelay, min(cfg.SyncEventsDelay, 35*time.Second), eventOffers.Dispatch)
+		oddsLifecycle := &app.OddsLifecycle{BotID: botUser.ID, Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
+		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
+		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
+
+	}
+	if role == roleGame {
+		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
+		return serveRole(ctx, role, cfg.Port, mux, log, startGame)
+	}
 	widgets := &telegram.WidgetManager{Client: telegramClient, Store: pg.NewWidgetRepository(pool), Chats: chats, Switches: chats, Authorization: authorization, Scoring: scoringRepo, Clock: clock, Log: log}
 	electionRepo := pg.NewElectionRepository(pool)
 	electionGateway := &telegram.ElectionGateway{Cards: cards, Widgets: widgets, Client: telegramClient, Chats: chats, Texts: texts}
@@ -505,14 +553,6 @@ func run() error {
 	}
 	webhookHandler := telegram.NewWebhookHandler(telegramConfig, updateHandler)
 
-	synchronizer := &app.CompetitionSynchronization{
-		Snapshots: catalog, Reactions: catalog, Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
-		RunTx: runTx, DeadlineChecks: catalog, DeadlineProvider: pandaProvider, PollSchedules: pollMessages,
-		Predictions: predictionService, Settlement: settlement, EventCompletion: completion, TeamMatch: teamMatch,
-		FollowFeed: targetSubscriptions, TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
-		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Metrics: metrics, Log: log,
-		MatchSyncColdInterval: cfg.SyncMatchesColdInterval, MatchSyncInterval: cfg.SyncMatchesDelay,
-	}
 	digests := &app.DigestScheduler{
 		Odds:    oddsRepo,
 		Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
@@ -617,42 +657,14 @@ func run() error {
 		Lock: clusterLock, Log: log, OwnerUserID: cfg.CrestEmojiOwnerID, BotUsername: *botUser.Username,
 		Publish: crests.Set,
 	}
-	if cfg.CrestEmojiOwnerID != 0 {
-		// Emoji made on an earlier run are usable at once; the sync below
-		// only adds what is missing.
-		if ids, err := enrichmentRepo.EmojiIDs(ctx); err != nil {
-			log.Warn("crest emoji table not loaded", "error", err)
-		} else {
-			crests.Set(ids)
-		}
-	}
-
-	runBackground := func(name string, delay time.Duration, job func(context.Context)) {
-		runBackgroundAfter(name, delay, 0, job)
-	}
-
 	runBackground("database-state", time.Minute, stateSampler.Sample)
 	runBackground("player-activity", 15*time.Minute, activity.Sample)
 	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
 	if cfg.SchedulingEnabled {
 		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
-		runBackground("event-reactions", 5*time.Second, synchronizer.ProcessEventReactions)
-		runBackground("apply-match-snapshots", 2*time.Second, synchronizer.ApplyPendingMatches)
-		runBackgroundAfter("repair-match-settlements", time.Minute, 7*time.Second, synchronizer.RecoverMissingSettlements)
-		// Offset retries from the five-second deadline checks and minute boundaries.
-		runBackground("retry-match-settlements", 13*time.Second, synchronizer.RetryPendingSettlements)
-		// Reuses the event-discovery cadence: this is a cheap DB-only sweep,
-		// not another provider call, so it needs no config of its own.
-		runBackgroundAfter("reconcile-event-completions", cfg.SyncEventsDelay, min(cfg.SyncEventsDelay, 20*time.Second), synchronizer.ReconcileEventCompletions)
-		// Same reasoning, same cadence: a DB-only sweep that re-asks the
-		// tournament offer for whatever the discovery-time path missed.
-		runBackgroundAfter("reconcile-event-offers", cfg.SyncEventsDelay, min(cfg.SyncEventsDelay, 35*time.Second), eventOffers.Dispatch)
-		oddsLifecycle := &app.OddsLifecycle{BotID: botUser.ID, Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
-		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
 		runBackgroundAfter("topic-schedules", 30*time.Second, 10*time.Second, updateHandler.RefreshSchedules)
 		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
 		runBackground("check-poll-deadlines", 5*time.Second, synchronizer.CheckPollDeadlines)
-		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
 		runBackground("holiday-greetings", cfg.DigestCheckDelay, holidays.Dispatch)
 		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)
@@ -727,6 +739,7 @@ func run() error {
 	return serveRole(ctx, role, cfg.Port, mux, log, func() {
 		startMaintenance()
 		startData(httpClient)
+		startGame()
 		if role.schedules() {
 			// Keep catch-up work off the HTTP startup path.
 			var startupTasks []func(context.Context)

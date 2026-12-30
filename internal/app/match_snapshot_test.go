@@ -12,6 +12,7 @@ import (
 )
 
 type memorySnapshot struct {
+	schedule  competition.SnapshotSchedule
 	payload   []byte
 	attempts  int
 	abandoned bool
@@ -162,4 +163,12 @@ func TestPartialSnapshotAndRepeatedInterruption(t *testing.T) {
 	if !q.abandoned || !cat.flags[f.event.ID] || !cat.flags[other.ID] {
 		t.Fatal("failed batch did not request refresh")
 	}
+}
+
+func (m *memorySnapshot) SnapshotSchedule(context.Context, int64) (competition.SnapshotSchedule, error) {
+	return m.schedule, nil
+}
+func (m *memorySnapshot) SaveSnapshotSchedule(_ context.Context, _ int64, state competition.SnapshotSchedule) error {
+	m.schedule = state
+	return nil
 }

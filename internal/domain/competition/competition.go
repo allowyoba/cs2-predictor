@@ -446,3 +446,10 @@ func (m Match) ConfirmGames(games []GameResult) bool {
 	}
 	return wins == *m.Score
 }
+
+// SnapshotSchedule follows the active collector across restarts.
+type SnapshotSchedule struct {
+	Regular, Full time.Time
+	FullStarted   bool
+	Retry         []common.EventID
+}

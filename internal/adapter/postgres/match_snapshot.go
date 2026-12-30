@@ -5,6 +5,9 @@ import (
 	"errors"
 	"time"
 
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/platform/common"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -50,6 +53,40 @@ func (r *CompetitionRepository) FinishSnapshot(ctx context.Context, revision int
  abandoned=abandoned+CASE WHEN $2 THEN 1 ELSE 0 END,
  abandoned_at=CASE WHEN $2 THEN now() ELSE abandoned_at END
  WHERE revision=$1 AND payload IS NOT NULL`, revision, abandon)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errSnapshotSuperseded
+	}
+	return err
+}
+
+func (r *CompetitionRepository) SnapshotSchedule(ctx context.Context, rev int64) (competition.SnapshotSchedule, error) {
+	var state competition.SnapshotSchedule
+	var ids []uuid.UUID
+	var regular, full *time.Time
+	err := r.pool.QueryRow(ctx, `SELECT regular_at,full_at,full_started,retry_events FROM match_snapshot
+ WHERE revision=$1 AND payload IS NULL`, rev).Scan(&regular, &full, &state.FullStarted, &ids)
+	if err != nil {
+		return state, err
+	}
+	if regular != nil {
+		state.Regular = *regular
+	}
+	if full != nil {
+		state.Full = *full
+	}
+	for _, id := range ids {
+		state.Retry = append(state.Retry, common.EventID{Value: id})
+	}
+	return state, nil
+}
+
+func (r *CompetitionRepository) SaveSnapshotSchedule(ctx context.Context, rev int64, state competition.SnapshotSchedule) error {
+	ids := make([]uuid.UUID, len(state.Retry))
+	for i, id := range state.Retry {
+		ids[i] = id.Value
+	}
+	tag, err := executor(ctx, r.pool).Exec(ctx, `UPDATE match_snapshot SET regular_at=$2,full_at=$3,full_started=$4,retry_events=$5
+ WHERE revision=$1 AND payload IS NULL`, rev, state.Regular, state.Full, state.FullStarted, ids)
 	if err == nil && tag.RowsAffected() != 1 {
 		return errSnapshotSuperseded
 	}

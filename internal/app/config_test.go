@@ -341,3 +341,32 @@ func TestRankingCollectorCredentials(t *testing.T) {
 		}
 	})
 }
+
+func TestGameRoleCredentials(t *testing.T) {
+	withEnv(t, map[string]string{"TELEGRAM_BOT_TOKEN": "fixture", "PANDASCORE_TOKEN": "unused", "OPENROUTER_API_KEY": "unused", "TELEGRAM_WEBHOOK_SECRET": "unused", "ODDSPAPI_KEY": "unused", "DATABASE_POOL_SIZE": ""}, func() {
+		cfg, err := LoadGameConfig()
+		if err != nil || cfg.Telegram.Token == "" || cfg.Telegram.WebhookSecret != "" || cfg.PandaScore.Token != "" || cfg.OpenRouterAPIKey != "" || cfg.Enrichment.OddsPAPIKey != "" || cfg.DatabasePoolSize != 12 {
+			t.Fatal("unexpected game role configuration", err)
+		}
+		t.Setenv("DATABASE_POOL_SIZE", "5")
+		if _, err := LoadGameConfig(); err == nil {
+			t.Fatal("accepted insufficient game pool")
+		}
+	})
+}
+func TestSplitMatchWindow(t *testing.T) {
+	withEnv(t, validEnv(), func() {
+		for _, past := range []string{"", "12h"} {
+			t.Setenv("PANDASCORE_MATCH_WINDOW_PAST", past)
+			t.Setenv("PANDASCORE_MATCH_WINDOW_FUTURE", "72h")
+			compact, err := LoadConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := LoadDataConfig()
+			if err != nil || data.PandaScore.MatchWindowPast != compact.PandaScore.MatchWindowPast || data.PandaScore.MatchWindowFuture != compact.PandaScore.MatchWindowFuture || data.PandaScore.MatchWindowPast <= 0 {
+				t.Fatal("split provider window", err)
+			}
+		}
+	})
+}

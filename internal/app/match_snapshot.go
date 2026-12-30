@@ -11,6 +11,8 @@ import (
 )
 
 type MatchSnapshots interface {
+	SnapshotSchedule(context.Context, int64) (competition.SnapshotSchedule, error)
+	SaveSnapshotSchedule(context.Context, int64, competition.SnapshotSchedule) error
 	BeginSnapshot(context.Context, time.Duration) (int64, error)
 	PublishSnapshot(context.Context, int64, []byte) error
 	ReadSnapshot(context.Context) (int64, []byte, int, error)
@@ -46,6 +48,9 @@ func (s *CompetitionSynchronization) publishMatches(ctx context.Context, rev int
 		return err
 	}
 	return inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
+		if err := s.saveSchedule(ctx, rev, false); err != nil {
+			return err
+		}
 		if err := s.Snapshots.PublishSnapshot(ctx, rev, data); err != nil {
 			return err
 		}
@@ -153,4 +158,34 @@ func (s *CompetitionSynchronization) applyFetched(ctx context.Context, b fetched
 		return b.fetchErr
 	}
 	return nil
+}
+
+func (s *CompetitionSynchronization) beginScheduledSnapshot(ctx context.Context) (int64, error) {
+	if s.Snapshots == nil {
+		return 0, nil
+	}
+	rev, err := s.Snapshots.BeginSnapshot(ctx, s.MatchSyncTick())
+	if err != nil || rev == 0 {
+		return rev, err
+	}
+	state, err := s.Snapshots.SnapshotSchedule(ctx, rev)
+	if err != nil {
+		return 0, err
+	}
+	s.lastRegularMatchSync = state.Regular
+	s.lastFullMatchSync = state.Full
+	s.fullMatchSyncTimedOut = state.FullStarted
+	s.matchSyncRetries = make(map[common.EventID]struct{}, len(state.Retry))
+	for _, id := range state.Retry {
+		s.matchSyncRetries[id] = struct{}{}
+	}
+	return rev, nil
+}
+
+func (s *CompetitionSynchronization) saveSchedule(ctx context.Context, rev int64, started bool) error {
+	state := competition.SnapshotSchedule{Regular: s.lastRegularMatchSync, Full: s.lastFullMatchSync, FullStarted: started}
+	for id := range s.matchSyncRetries {
+		state.Retry = append(state.Retry, id)
+	}
+	return s.Snapshots.SaveSnapshotSchedule(ctx, rev, state)
 }

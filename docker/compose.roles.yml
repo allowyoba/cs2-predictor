@@ -95,6 +95,14 @@ services:
   api:
     <<: *runtime
     command: ["api"]
+  game:
+    <<: *runtime
+    command: ["game"]
+    environment:
+      <<: *database
+      TELEGRAM_BOT_TOKEN: "100001:fixture-token"
+      TELEGRAM_BASE_URL: http://mock:8090
+      VALVE_VRS_ENABLED: "false"
   scheduler:
     <<: *runtime
     command: ["scheduler"]
