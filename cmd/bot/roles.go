@@ -23,7 +23,7 @@ func (r runtimeRole) runs(name string) bool {
 		return r == roleAll || r == roleWorker
 	case "retention", "search-key-backfill":
 		return r == roleAll || r == roleMaintenance
-	case "menu-cleanup", "discover-events", "synchronize-matches", "repair-match-settlements",
+	case "schedule-result-confirmation", "menu-cleanup", "discover-events", "synchronize-matches", "repair-match-settlements",
 		"retry-match-settlements", "reconcile-event-completions", "reconcile-event-offers", "roster-sync",
 		"odds-lifecycle", "market-previews", "topic-schedules", "repair-poll-publications", "check-poll-deadlines",
 		"close-due-polls", "digests", "holiday-greetings", "annual-election", "ai-predictions", "event-eve",

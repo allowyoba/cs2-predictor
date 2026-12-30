@@ -607,13 +607,30 @@ func run() error {
 			runBackground("event-eve", cfg.DigestCheckDelay, eve.Dispatch)
 		}
 		runBackground("outbox", cfg.OutboxDelay, dispatcher.Dispatch)
-		runBackgroundAfter("confirm-results", time.Minute, 21*time.Second, func(ctx context.Context) {
+		confirmation := pg.NewRecurringJob(pool, "confirm-results", 1)
+		runBackgroundAfter("schedule-result-confirmation", time.Minute, 21*time.Second, func(ctx context.Context) {
+			if err := confirmation.Schedule(ctx); err != nil {
+				log.Warn("result confirmation scheduling failed")
+			}
+		})
+		runBackgroundAfter("confirm-results", 10*time.Second, 22*time.Second, func(ctx context.Context) {
 			start := time.Now()
-			n, err := outbox.AcknowledgeResults(ctx, 32)
+			claimed, n, err := confirmation.Run(ctx, func(tx context.Context) (int, error) {
+				return outbox.AcknowledgeResults(tx, 32)
+			})
+			if !claimed && err == nil {
+				return
+			}
 			result := "success"
 			if err != nil {
-				log.Warn("result acknowledgement failed", "error", err)
 				result = "error"
+				if errors.Is(err, pg.ErrJobExhausted) {
+					result = "aged"
+				}
+				if errors.Is(err, pg.ErrJobSuperseded) {
+					result = "stale_update"
+				}
+				log.Warn("result acknowledgement failed", "category", result)
 			}
 			metrics.RecordBusiness("result_acknowledgement", result, time.Since(start), n)
 		})

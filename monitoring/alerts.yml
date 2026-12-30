@@ -139,6 +139,16 @@ groups:
           severity: critical
         annotations:
           summary: Check the Telegram poll before retrying delivery or rolling back
+      - alert: PredictorRecurringJobStalled
+        expr: |
+          bot_database_state{state=~"recurring_jobs_stale|recurring_jobs_failed_15m"} > 0
+          and on(job, instance) bot_database_sampler_up == 1
+          and on(job, instance) time() - bot_database_sampler_last_success_timestamp_seconds < 180
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Check recurring job scheduling and worker leases
       - alert: PredictorUnlinkedVotePolls
         expr: |
           bot_database_state{state="unlinked_vote_polls"} > 0

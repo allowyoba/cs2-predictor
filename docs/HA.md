@@ -333,3 +333,28 @@ aca52a5, eight samples each. Median p95 in milliseconds fell from 3.84
 to 3.65 serially and 50.69 to 46.50 with 16 workers. Median SQL counts
 per update fell from 9.67 to 9.00 and 7.30 to 6.64 respectively. These
 are single-poll lab measurements. They do not measure production latency.
+
+### Recurring scans across processes
+
+Migration 166 adds one durable row per recurring scan. The first consumer
+is result confirmation. Scheduler queues the current database minute and
+worker checks for work every ten seconds. Compact mode runs both. Multiple
+ticks coalesce while a scan is unfinished because the outbox retains the
+individual events. Do not use this queue for votes, event fan-out or
+non-transactional sends.
+
+The worker claims a matching schema version and increments a persistent
+revision. A claim expires after 45 seconds. The transaction has a 40-second
+limit and must still own the unexpired revision when it commits the result
+acknowledgements, unpin requests and completion. A failed operation releases
+its lease with a delay of ten seconds per attempt. A dead worker leaves its
+lease for takeover. After three attempts the next claim marks the run failed.
+The last failure timestamp and cumulative count survive the next scan.
+No Telegram payload or raw error is stored here.
+
+Check `recurring_jobs_stale` for jobs older than five minutes and
+`recurring_jobs_failed_15m` for exhausted runs. Both require a healthy
+sampler. Verify initial registration separately after rollout. Stop old
+workers before replacing the split pair. For binary rollback leave the
+additive table in place. The previous worker directly scans the same outbox.
+The existing receipt requirement and row locks still protect delivery.
