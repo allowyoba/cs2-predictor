@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -13,19 +14,34 @@ import (
 	"cybersport-predictor/internal/platform/common"
 )
 
-// fakeRosterCatalog answers the three reads RosterSync makes: which events
-// are followed, what game each is, and which matches are still to be played.
 type fakeRosterCatalog struct {
 	fakeCatalogForCompletion
 	events   []competition.Event
 	playable []competition.Match
 }
 
-func (f *fakeRosterCatalog) FindEvents(context.Context, []common.EventID) ([]competition.Event, error) {
-	return f.events, nil
-}
-func (f *fakeRosterCatalog) FindPlayableMatchesForEvents(context.Context, []common.EventID) ([]competition.Match, error) {
-	return f.playable, nil
+func (f *fakeRosterCatalog) ClaimRosterTeams(_ context.Context, ids []common.EventID, _ int, _ time.Duration) (map[competition.GameCode][]competition.Team, error) {
+	out := map[competition.GameCode][]competition.Team{}
+	seen := map[common.TeamID]bool{}
+	for _, event := range f.events {
+		for _, id := range ids {
+			if id != event.ID {
+				continue
+			}
+			for _, m := range f.playable {
+				if m.EventID != id {
+					continue
+				}
+				for _, t := range []*competition.Team{m.FirstTeam, m.SecondTeam} {
+					if t != nil && !seen[t.ID] && t.ExternalID != "" {
+						out[event.Game] = append(out[event.Game], *t)
+						seen[t.ID] = true
+					}
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 type fakeRosterSubs struct {
@@ -155,7 +171,7 @@ func rosterMatch(eventID common.EventID, first, second competition.Team) competi
 	}
 }
 
-func newRosterSync(catalog competition.Catalog, subs subscription.Repository, provider competition.RosterProvider,
+func newRosterSync(catalog RosterTargets, subs subscription.Repository, provider competition.RosterProvider,
 	players PlayerStore, rankings enrichment.RankingRepository) *RosterSync {
 	return &RosterSync{
 		Catalog: catalog, Subscriptions: subs, Provider: provider, Players: players,
@@ -409,4 +425,8 @@ func TestRosterSyncRefreshesPlayerFollowWithoutTournamentSubscription(t *testing
 	if len(players.rosters[a.ID]) != 1 {
 		t.Fatalf("follow-only roster was never refreshed: %+v", players.rosters)
 	}
+}
+
+func (f *fakeRosterCatalog) FindEvents(context.Context, []common.EventID) ([]competition.Event, error) {
+	return f.events, nil
 }

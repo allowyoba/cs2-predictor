@@ -310,16 +310,7 @@ func LoadConfig() (Config, error) {
 		return Config{}, fmt.Errorf("TELEGRAM_WEBHOOK_SECRET is required and must be at least 16 characters")
 	}
 
-	pageSize, err := envInt("PANDASCORE_PAGE_SIZE", 100)
-	if err != nil {
-		return Config{}, err
-	}
-	eventBatchSize, err := envInt("PANDASCORE_EVENT_BATCH_SIZE", 50)
-	if err != nil {
-		return Config{}, err
-	}
-	maxConcurrency, err := envInt("PANDASCORE_MAX_CONCURRENCY", 4)
-	if err != nil {
+	if err := loadPandaClient(&cfg); err != nil {
 		return Config{}, err
 	}
 	matchWindowPast, err := envDuration("PANDASCORE_MATCH_WINDOW_PAST", 48*time.Hour)
@@ -330,15 +321,8 @@ func LoadConfig() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	cfg.PandaScore = PandaScoreEnvConfig{
-		MapScoresEnabled: envBool("PANDASCORE_MAP_SCORES_ENABLED", false),
-		Token:            os.Getenv("PANDASCORE_TOKEN"),
-		BaseURL:          envString("PANDASCORE_BASE_URL", "https://api.pandascore.co"),
-		PageSize:         pageSize,
-		EventBatchSize:   eventBatchSize,
-		MaxConcurrency:   maxConcurrency,
-		MatchWindowPast:  matchWindowPast, MatchWindowFuture: matchWindowFuture,
-	}
+	cfg.PandaScore.MatchWindowPast = matchWindowPast
+	cfg.PandaScore.MatchWindowFuture = matchWindowFuture
 	if strings.TrimSpace(cfg.PandaScore.Token) == "" {
 		return Config{}, fmt.Errorf("PANDASCORE_TOKEN is required")
 	}
@@ -588,6 +572,30 @@ func loadMarketConfig(cfg *Config) {
 	cfg.Enrichment.OddsBookmaker = envString("ODDSPAPI_BOOKMAKER", "unibet")
 }
 
+func loadPandaClient(cfg *Config) error {
+	pageSize, err := envInt("PANDASCORE_PAGE_SIZE", 100)
+	if err != nil {
+		return err
+	}
+	eventBatchSize, err := envInt("PANDASCORE_EVENT_BATCH_SIZE", 50)
+	if err != nil {
+		return err
+	}
+	maxConcurrency, err := envInt("PANDASCORE_MAX_CONCURRENCY", 4)
+	if err != nil {
+		return err
+	}
+	cfg.PandaScore = PandaScoreEnvConfig{
+		MapScoresEnabled: envBool("PANDASCORE_MAP_SCORES_ENABLED", false),
+		Token:            os.Getenv("PANDASCORE_TOKEN"),
+		BaseURL:          envString("PANDASCORE_BASE_URL", "https://api.pandascore.co"),
+		PageSize:         pageSize,
+		EventBatchSize:   eventBatchSize,
+		MaxConcurrency:   maxConcurrency,
+	}
+	return nil
+}
+
 func LoadDataConfig() (Config, error) {
 	cfg, err := loadBackgroundConfig()
 	if err != nil {
@@ -599,6 +607,16 @@ func LoadDataConfig() (Config, error) {
 	loadMarketConfig(&cfg)
 	// Each concurrent source holds a lock session and needs a free connection for work.
 	sources := len(cfg.Enrichment.ShadowKeys)
+	if strings.TrimSpace(os.Getenv("PANDASCORE_TOKEN")) != "" {
+		if err := loadPandaClient(&cfg); err != nil {
+			return Config{}, err
+		}
+		cfg.WatchdogInterval, err = envDuration("WATCHDOG_INTERVAL", 5*time.Minute)
+		if err != nil || cfg.WatchdogInterval <= 0 {
+			return Config{}, fmt.Errorf("invalid roster refresh interval")
+		}
+		sources++
+	}
 	if cfg.Enrichment.OddsPAPIKey != "" {
 		sources++
 	}

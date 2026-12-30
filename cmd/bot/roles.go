@@ -21,14 +21,14 @@ func (r runtimeRole) runs(name string) bool {
 		return r.servesAPI()
 	case "outbox", "confirm-results":
 		return r == roleAll || r == roleWorker
-	case "market-previews", "shadow-PROPLINE", "shadow-MOVIODDS", "shadow-ODDSLINK":
+	case "roster-sync", "market-previews", "shadow-PROPLINE", "shadow-MOVIODDS", "shadow-ODDSLINK":
 		return r == roleAll || r == roleData
 	case "ai-predictions":
 		return r == roleAll || r == roleIntelligence
 	case "retention", "search-key-backfill":
 		return r == roleAll || r == roleMaintenance
 	case "schedule-result-confirmation", "menu-cleanup", "discover-events", "synchronize-matches", "repair-match-settlements",
-		"retry-match-settlements", "reconcile-event-completions", "reconcile-event-offers", "roster-sync",
+		"retry-match-settlements", "reconcile-event-completions", "reconcile-event-offers",
 		"enrichment-hltv-rankings", "enrichment-valve-vrs", "enrichment-valve-vrs-apify", "enrichment-opendota-rankings",
 		"odds-lifecycle", "topic-schedules", "repair-poll-publications", "check-poll-deadlines",
 		"close-due-polls", "digests", "holiday-greetings", "annual-election", "event-eve",

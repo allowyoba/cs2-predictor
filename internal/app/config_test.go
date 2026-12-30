@@ -286,7 +286,7 @@ func TestIntelligenceConfig(t *testing.T) {
 }
 
 func TestDataConfig(t *testing.T) {
-	withEnv(t, map[string]string{"PANDASCORE_PAGE_SIZE": "invalid", "RETENTION_ADMIN_ACTIONS_TTL": "invalid", "OPENROUTER_API_KEY": "unused", "TELEGRAM_BOT_TOKEN": "unused", "PANDASCORE_TOKEN": "unused"}, func() {
+	withEnv(t, map[string]string{"PANDASCORE_PAGE_SIZE": "invalid", "RETENTION_ADMIN_ACTIONS_TTL": "invalid", "OPENROUTER_API_KEY": "unused", "TELEGRAM_BOT_TOKEN": "unused", "PANDASCORE_TOKEN": " "}, func() {
 		cfg, err := LoadDataConfig()
 		if err != nil || cfg.DatabasePoolSize != 6 || cfg.Enrichment.OddsPAPIKey != "" || len(cfg.Enrichment.ShadowKeys) != 0 || cfg.Enrichment.OddsBookmaker != "unibet" || cfg.Telegram.Token != "" || cfg.PandaScore.Token != "" || cfg.OpenRouterAPIKey != "" {
 			t.Fatal("data defaults", err)
@@ -302,6 +302,17 @@ func TestDataConfig(t *testing.T) {
 		cfg, err = LoadDataConfig()
 		if err != nil || len(cfg.Enrichment.ShadowKeys) != 3 || cfg.Enrichment.OddsPAPIKey != "fixture" || cfg.DatabasePoolSize != 5 {
 			t.Fatal("data sources", err)
+		}
+		t.Setenv("PANDASCORE_TOKEN", "fixture")
+		t.Setenv("PANDASCORE_PAGE_SIZE", "")
+		t.Setenv("WATCHDOG_INTERVAL", "")
+		if _, err := LoadDataConfig(); err == nil {
+			t.Fatal("missing connection for roster work")
+		}
+		t.Setenv("DATABASE_POOL_SIZE", "")
+		cfg, err = LoadDataConfig()
+		if err != nil || cfg.PandaScore.Token == "" || cfg.WatchdogInterval.String() != "5m0s" || cfg.PandaScore.PageSize != 100 {
+			t.Fatal("roster settings", err)
 		}
 		t.Setenv("HTTP_RESPONSE_TIMEOUT", "bad")
 		if _, err := LoadDataConfig(); err == nil {
