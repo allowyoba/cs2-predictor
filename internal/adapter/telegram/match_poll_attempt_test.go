@@ -23,7 +23,7 @@ func (s *testMatchAttempts) ClaimMatchPoll(context.Context, common.PollID) (stri
 	s.held = true
 	return "attempt", nil
 }
-func (s *testMatchAttempts) RecordMatchPollReceipt(ctx context.Context, _ common.PollID, token, poll string, message int64) error {
+func (s *testMatchAttempts) RecordMatchPollReceipt(ctx context.Context, _ common.PollID, token, poll string, message int64, _ *prediction.Publication) error {
 	if !s.held || ctx.Err() != nil || token != "attempt" || poll == "" || message <= 0 {
 		return errors.New("bad receipt")
 	}
@@ -58,7 +58,7 @@ func TestMatchPollAttempt(t *testing.T) {
 			id := common.NewPollID()
 			calls := 0
 			attempt := func() error {
-				_, err := sendMatchPollOnce(context.Background(), store, id, func() (json.RawMessage, error) {
+				_, err := sendMatchPollOnce(context.Background(), store, id, prediction.Publication{}, func() (json.RawMessage, error) {
 					calls++
 					return json.RawMessage(tc.body), tc.err
 				})
@@ -92,13 +92,13 @@ func TestPollCancelledBeforeTransportReleasesClaim(t *testing.T) {
 	id := common.NewPollID()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := sendMatchPollOnce(ctx, store, id, func() (json.RawMessage, error) {
+	_, err := sendMatchPollOnce(ctx, store, id, prediction.Publication{}, func() (json.RawMessage, error) {
 		return client.Call(ctx, "sendPoll", map[string]any{})
 	})
 	if !errors.Is(err, context.Canceled) || store.held {
 		t.Fatal("cancelled before sending but held the claim")
 	}
-	_, err = sendMatchPollOnce(context.Background(), store, id, func() (json.RawMessage, error) {
+	_, err = sendMatchPollOnce(context.Background(), store, id, prediction.Publication{}, func() (json.RawMessage, error) {
 		return json.RawMessage(`{"message_id":3,"poll":{"id":"recovered"}}`), nil
 	})
 	if err != nil || !store.confirmed {

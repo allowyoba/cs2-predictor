@@ -296,7 +296,10 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		return prediction.SentPoll{}, err
 	}
 	send := func() (json.RawMessage, error) {
-		return sendMatchPollOnce(ctx, g.Attempts, poll.ID, func() (json.RawMessage, error) { return callPoll(ctx, g.client, payload) })
+		return sendMatchPollOnce(ctx, g.Attempts, poll.ID, prediction.Publication{
+			ChatID: poll.ChatID, MatchID: poll.MatchID, First: poll.FirstTeamID, Second: poll.SecondTeamID,
+			Format: match.Format, ClosesAt: poll.ClosesAt, Points: poll.PointsMode, Mode: poll.OddsMode, Odds: poll.Odds, TopicID: usedTopic, Options: poll.Options,
+		}, func() (json.RawMessage, error) { return callPoll(ctx, g.client, payload) })
 	}
 	result, err := send()
 	if err != nil {

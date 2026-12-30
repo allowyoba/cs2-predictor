@@ -3,11 +3,13 @@
 package postgres_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -63,7 +65,8 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 			t.Errorf("unexpected Telegram request: %s", r.URL.Path)
 		}
 		var body struct {
-			Description string `json:"description"`
+			Description string              `json:"description"`
+			Options     []map[string]string `json:"options"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
@@ -84,7 +87,10 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 		case 1:
 			panic(http.ErrAbortHandler)
 		case 3:
-			_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":125,"poll":{"id":"rollback"}}}`)
+			for i, option := range body.Options {
+				option["persistent_id"] = "opt" + strconv.Itoa(i)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_id": 125, "poll": map[string]any{"id": "rollback", "options": body.Options}}})
 			return
 		case 2:
 			_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":124,"poll":{"id":"recovered"}}}`)
@@ -157,6 +163,9 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 		defer func() {
 			_, _ = pool.Exec(ctx, "ALTER TABLE match_poll DROP CONSTRAINT IF EXISTS simulate_lost_binding")
 		}()
+		odds := pg.NewOddsRepository(pool)
+		odds.Bookmaker = "internal:receipt"
+		service.Odds = receiptOdds{store: odds}
 		fail.Store(3)
 		before := calls.Load()
 		if _, created, err := service.Ensure(ctx, m, chatID, nil); err == nil || created || calls.Load() != before+1 {
@@ -178,7 +187,7 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
  WHERE telegram_poll_id='rollback' AND telegram_message_id=125 AND acknowledged_at >= attempted_at`).Scan(&held.Value, &token); err != nil {
 		t.Fatal("missing independent receipt", err)
 	}
-	if polls.FinishMatchPoll(ctx, held, token, false) == nil || polls.RecordMatchPollReceipt(ctx, held, token, "other", 126) == nil {
+	if polls.FinishMatchPoll(ctx, held, token, false) == nil || polls.RecordMatchPollReceipt(ctx, held, token, "other", 126, nil) == nil {
 		t.Fatal("accepted delivery could be released or overwritten")
 	}
 	var unresolved int
@@ -191,4 +200,83 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPollDeliveryState(t, ctx, pool, "match_poll_unconfirmed", 3)
+	before := calls.Load()
+	if err := service.RecordTelegramVote(ctx, "rollback", prediction.TelegramVote{
+		UserID: common.UserID{Value: 120}, UpdateID: 41, OptionPersistentIDs: []string{"opt1"}, DisplayName: "Voter", ReceivedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var at time.Time
+	if err := pool.QueryRow(ctx, "SELECT acknowledged_at FROM match_poll_attempt WHERE poll_id=$1 AND publication IS NOT NULL", held.Value).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET closes_at=closes_at+interval '1 minute' WHERE id=$1", held.Value); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := service.RecoverPublications(ctx); err != nil || count != 0 {
+		t.Fatal("changed deadline recovered", count, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET closes_at=closes_at-interval '1 minute' WHERE id=$1", held.Value); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET first_team_id=second_team_id,second_team_id=first_team_id WHERE id=$1", held.Value); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := service.RecoverPublications(ctx); err != nil || count != 0 {
+		t.Fatal("changed teams recovered", count, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET first_team_id=second_team_id,second_team_id=first_team_id WHERE id=$1", held.Value); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan int, 2)
+	for range 2 {
+		go func() {
+			svc := prediction.NewService(pg.NewPredictionRepository(pool), gateway, common.FixedClock(now))
+			count, err := svc.RecoverPublications(ctx)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- count
+		}()
+	}
+	if count := <-results + <-results; count != 1 || calls.Load() != before {
+		t.Fatal("recovery count", count)
+	}
+	var published time.Time
+	if err := pool.QueryRow(ctx, "SELECT published_at FROM match_poll WHERE id=$1 AND telegram_poll_id='rollback' AND telegram_message_id=125", held.Value).Scan(&published); err != nil || !published.Equal(at) {
+		t.Fatal("publication time", err)
+	}
+	bound, err := polls.FindPoll(ctx, held)
+	if err != nil || bound == nil || !bound.Odds.Matches(format) {
+		t.Fatal("instant snapshot missing", err)
+	}
+	for i, opt := range bound.Options {
+		if bound.Odds.Prices[opt.Score.String()] != 301+i {
+			t.Fatal("changed price")
+		}
+	}
+	votes, err := polls.Votes(ctx, held)
+	if err != nil || len(votes) != 1 || votes[0].OptionIndex != 1 {
+		t.Fatal("early vote missing", len(votes), err)
+	}
+	assertPollDeliveryState(t, ctx, pool, "match_poll_unconfirmed", 2)
+
+}
+
+type receiptOdds struct {
+	prediction.OddsPreparer
+	store *pg.OddsRepository
+}
+
+func (receiptOdds) PreparePolicy(context.Context, competition.Match, common.ChatID) (prediction.OddsPlan, error) {
+	return prediction.OddsPlan{Mode: prediction.OddsInstant}, nil
+}
+func (o receiptOdds) PrepareInstant(ctx context.Context, p prediction.Poll) (*prediction.OddsSnapshot, error) {
+	now := time.Now().UTC()
+	p.Odds = &prediction.OddsSnapshot{Bookmaker: o.store.Bookmaker, FixtureID: p.MatchID.Value.String(), ObservedAt: now, TrainedBefore: &now, FormatKind: competition.BestOf, FormatSize: 3, Prices: map[string]int{}, Probabilities: map[string]float64{}}
+	for i, opt := range p.Options {
+		p.Odds.Prices[opt.Score.String()] = 301 + i
+		p.Odds.Probabilities[opt.Score.String()] = 0.25
+	}
+	return p.Odds, o.store.FreezeInstant(ctx, p)
 }

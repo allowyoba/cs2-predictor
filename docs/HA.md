@@ -177,6 +177,18 @@ receipt remains ambiguous, including attempts predating migration 163.
 These IDs alone cannot reconstruct the published odds or options.
 Keep migration 163 during binary rollback to preserve evidence.
 
+Migration 164 adds a temporary publication snapshot to the same receipt
+when all option labels map to unique Telegram persistent IDs. It includes
+the chat, topic, fixture, ordered teams, deadline, scoring mode, options
+and original odds, excluding voter data, media and raw responses.
+The minute publication sweep checks the draft and current fixture before
+kickoff. Under the draft lock it restores the acknowledged timestamp,
+binds the options and original prices, queues the usual publication work,
+replays early answers and clears the reservation in one transaction.
+Recovery never invokes sendPoll or fetches odds. Missing snapshots,
+inconsistent fixtures, inactive chats and expired deadlines remain for
+review. Check these before reverting to a worker without recovery.
+
 Pause publishers before reviewing unresolved deliveries. Verify the actual
 Telegram message, deadline, teams, options and frozen line. Do not retry
 on elapsed time alone. If delivery cannot be determined, keep the hold.
