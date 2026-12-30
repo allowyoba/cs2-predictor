@@ -20,7 +20,8 @@ import (
 )
 
 type RequestBudget interface {
-	ReserveResource(ctx context.Context, tokenHash, resourceKey, routeKey string, deadlineCheck bool) (bool, error)
+	ReserveRequest(ctx context.Context, tokenHash, resourceKey, routeKey string, deadlineCheck bool) (int64, error)
+	ObserveRemaining(ctx context.Context, ticket int64, remaining int) error
 	Cooldown(ctx context.Context, tokenHash string, until time.Time) error
 }
 
@@ -67,14 +68,9 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	if cs2GamesPath.MatchString(path) {
 		routeKey = "resource:cs2-games:" + tokenHash
 	}
-	if p.Budget != nil {
-		ok, err := p.Budget.ReserveResource(ctx, tokenHash, resourceKey, routeKey, deadlineCheck)
-		if err != nil {
-			return nil, nil, fmt.Errorf("reserve PandaScore request budget: %w", err)
-		}
-		if !ok {
-			return nil, nil, ErrRequestBudget
-		}
+	ticket, err := p.reserve(ctx, tokenHash, resourceKey, routeKey, deadlineCheck)
+	if err != nil {
+		return nil, nil, err
 	}
 	client := *p.client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -88,6 +84,9 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 		return nil, nil, err
 	}
 	if err := p.observeQuota(ctx, tokenHash, resourceKey, resp); err != nil {
+		return nil, nil, err
+	}
+	if err := p.recordRemaining(ctx, ticket, resp); err != nil {
 		return nil, nil, err
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
@@ -108,6 +107,37 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	return body, resp.Header, nil
 }
 
+func (p *Provider) reserve(ctx context.Context, tokenHash, resourceKey, routeKey string, deadlineCheck bool) (int64, error) {
+	if p.Budget == nil {
+		return 0, nil
+	}
+	ticket, err := p.Budget.ReserveRequest(ctx, tokenHash, resourceKey, routeKey, deadlineCheck)
+	if err != nil {
+		return 0, fmt.Errorf("reserve PandaScore request budget: %w", err)
+	}
+	if ticket == 0 {
+		return 0, ErrRequestBudget
+	}
+	return ticket, nil
+}
+
+func (p *Provider) recordRemaining(ctx context.Context, ticket int64, resp *http.Response) error {
+	if p.Budget == nil {
+		return nil
+	}
+	remaining, err := strconv.ParseUint(strings.TrimSpace(resp.Header.Get("X-Rate-Limit-Remaining")), 10, 31)
+	// A zero balance is handled by the shared cooldown, including Retry-After.
+	if err != nil {
+		remaining = 0
+	}
+	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if err := p.Budget.ObserveRemaining(save, ticket, int(remaining)); err != nil {
+		return fmt.Errorf("save PandaScore remaining quota: %w", err)
+	}
+	return nil
+}
+
 func (p *Provider) observeQuota(ctx context.Context, tokenHash, resourceKey string, resp *http.Response) error {
 	if p.Budget == nil {
 		return nil
@@ -117,6 +147,7 @@ func (p *Provider) observeQuota(ctx context.Context, tokenHash, resourceKey stri
 	key := tokenHash
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests || strings.TrimSpace(resp.Header.Get("X-Rate-Limit-Remaining")) == "0":
+		key = "account"
 		until = now.Add(time.Hour)
 	case resp.StatusCode == http.StatusUnauthorized:
 		until = now.Add(time.Minute)

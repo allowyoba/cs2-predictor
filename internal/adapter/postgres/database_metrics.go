@@ -46,7 +46,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	var checks []awardCheck
 	var weekSamples, weekP95, monthSamples, monthP95 float64
 	var urgent, published, late float64
-	var discoverySamples, discoveryP95, regularRequests, deadlineRequests float64
+	var remainingRequests, discoverySamples, discoveryP95, regularRequests, deadlineRequests float64
 	var regularToday, deadlineToday, regularYesterday, deadlineYesterday float64
 	var lost, review, overdueClose, missingScore, delivered, deliveryP95 float64
 	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge float64
@@ -90,8 +90,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
    AND NOT EXISTS(SELECT 1 FROM match_poll p JOIN match_settlement ms ON ms.poll_id=p.id
      WHERE p.match_id=m.id AND ms.settled_at<m.result_observed_at)
  ), requests AS (
- SELECT count(*) FILTER(WHERE NOT deadline_check) AS regular, count(*) FILTER(WHERE deadline_check) AS urgent
- FROM pandascore_request WHERE requested_at>now()-interval '1 hour' GROUP BY token_hash
+ `+pandaScoreWindow+`
  ), daily_requests AS (
  SELECT provider, attempts, (now() AT TIME ZONE 'UTC')::date-day AS age
  FROM provider_request_budget
@@ -141,7 +140,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
  (SELECT incorrect FROM integrity),(SELECT buffered FROM integrity),
  (SELECT count(*) FROM detected),
  (SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds),0) FROM detected),
- (SELECT COALESCE(max(regular),0) FROM requests),(SELECT COALESCE(max(urgent),0) FROM requests),
+ (SELECT regular FROM requests),(SELECT urgent FROM requests),(SELECT CASE WHEN available IS NULL THEN -1 ELSE greatest(0,available) END FROM requests),
  COALESCE((SELECT attempts FROM daily_requests WHERE provider='PANDASCORE_REGULAR' AND age=0),0),
  COALESCE((SELECT attempts FROM daily_requests WHERE provider='PANDASCORE_DEADLINE' AND age=0),0),
  COALESCE((SELECT attempts FROM daily_requests WHERE provider='PANDASCORE_REGULAR' AND age=1),0),
@@ -180,7 +179,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		&settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore,
 		&health.Ready, &health.Held, &health.Retry, &health.Deferred, &health.Confirmed, &health.Uncertain,
 		&published, &late, &health.Votes, &health.MissingVotes, &health.MismatchedVotes, &checks, &health.StuckVotes,
-		&discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests,
+		&discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests, &remainingRequests,
 		&regularToday, &deadlineToday, &regularYesterday, &deadlineYesterday,
 		&delivered, &deliveryP95, &weekSamples, &weekP95, &monthSamples, &monthP95, &surveyOverdue, &summaryOverdue, &electionOverdue, &matchAttempts, &electionAttempts, &unlinkedPolls, &staleJobs, &failedJobs, &urgent)
 	if err != nil {
@@ -209,7 +208,8 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		"vote_mismatch_30d": float64(health.MismatchedVotes), "award_inconsistent_30d": float64(health.AwardErrors),
 		"early_vote_overdue":           float64(health.StuckVotes),
 		"result_detection_samples_24h": discoverySamples, "result_detection_p95_seconds_24h": discoveryP95,
-		"pandascore_regular_peak_1h": regularRequests, "pandascore_deadline_peak_1h": deadlineRequests,
+		"pandascore_observed_remaining_1h": remainingRequests,
+		"pandascore_regular_peak_1h":       regularRequests, "pandascore_deadline_peak_1h": deadlineRequests,
 		"pandascore_regular_reserved_today": regularToday, "pandascore_deadline_reserved_today": deadlineToday,
 		"pandascore_regular_reserved_yesterday": regularYesterday, "pandascore_deadline_reserved_yesterday": deadlineYesterday,
 		"result_delivery_samples_7d": weekSamples, "result_delivery_p95_seconds_7d": weekP95,

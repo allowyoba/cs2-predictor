@@ -50,11 +50,14 @@ func TestLiveRefreshLimitsScopeAndTracksBudget(t *testing.T) {
 		t.Fatalf("stale live state bypassed cold cadence: %v", err)
 	}
 	run("UPDATE esport_match SET actual_started_at=$1", now.Add(-time.Hour))
-	run(`INSERT INTO pandascore_request SELECT 'a',now(),false FROM generate_series(1,599)
+	run(`INSERT INTO pandascore_request SELECT 'a',now(),false FROM generate_series(1,594)
  UNION ALL SELECT 'b',now(),false FROM generate_series(1,5)
  UNION ALL SELECT 'a',now(),true UNION ALL SELECT 'b',now(),true
  UNION ALL SELECT 'a',now()-interval '61 minutes',false`)
 	assert(true, true)
+	run("UPDATE pandascore_request SET remaining=298 WHERE reservation=(SELECT max(reservation) FROM pandascore_request WHERE requested_at>now()-interval '1 hour')")
+	assert(false, false)
+	run("UPDATE pandascore_request SET remaining=NULL")
 	run("INSERT INTO pandascore_request VALUES('a',now(),false)")
 	assert(false, false)
 	run("UPDATE esport_match SET status='FINISHED',finished_at=$1,result_observed_at=$2,first_score=2,second_score=0", now.Add(-100*time.Second), now)
@@ -86,7 +89,7 @@ func TestLiveRefreshLimitsScopeAndTracksBudget(t *testing.T) {
 	}
 	values := sample()
 	for name, want := range map[string]float64{
-		"pandascore_regular_peak_1h": 600, "pandascore_deadline_peak_1h": 1,
+		"pandascore_regular_peak_1h": 600, "pandascore_deadline_peak_1h": 2, "pandascore_observed_remaining_1h": -1,
 		"pandascore_regular_reserved_today": 713, "pandascore_deadline_reserved_today": 7,
 		"pandascore_regular_reserved_yesterday": 814, "pandascore_deadline_reserved_yesterday": 12,
 		"odds_requests_today": 4, "result_detection_samples_24h": 1, "result_detection_p95_seconds_24h": 100,
