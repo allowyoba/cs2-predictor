@@ -647,6 +647,25 @@ func loadPandaClient(cfg *Config) error {
 	return nil
 }
 
+func loadDataPanda(cfg *Config) error {
+	var err error
+	if err := loadPandaClient(cfg); err != nil {
+		return err
+	}
+	if err := loadProviderRouting(cfg); err != nil {
+		return err
+	}
+	cfg.SyncEventsDelay, err = envDurationMillis("SYNC_EVENTS_DELAY_MS", 3600000)
+	if err != nil || cfg.SyncEventsDelay <= 0 {
+		return fmt.Errorf("invalid event discovery interval")
+	}
+	cfg.WatchdogInterval, err = envDuration("WATCHDOG_INTERVAL", 5*time.Minute)
+	if err != nil || cfg.WatchdogInterval <= 0 {
+		return fmt.Errorf("invalid roster refresh interval")
+	}
+	return nil
+}
+
 func LoadDataConfig() (Config, error) {
 	cfg, err := loadBackgroundConfig()
 	if err != nil {
@@ -666,14 +685,10 @@ func LoadDataConfig() (Config, error) {
 	// Each concurrent source holds a lock session and needs a free connection for work.
 	sources := len(cfg.Enrichment.ShadowKeys)
 	if strings.TrimSpace(os.Getenv("PANDASCORE_TOKEN")) != "" {
-		if err := loadPandaClient(&cfg); err != nil {
+		if err := loadDataPanda(&cfg); err != nil {
 			return Config{}, err
 		}
-		cfg.WatchdogInterval, err = envDuration("WATCHDOG_INTERVAL", 5*time.Minute)
-		if err != nil || cfg.WatchdogInterval <= 0 {
-			return Config{}, fmt.Errorf("invalid roster refresh interval")
-		}
-		sources++
+		sources += 2
 	}
 	if cfg.Enrichment.OddsPAPIKey != "" {
 		sources++
