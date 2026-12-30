@@ -261,7 +261,7 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 	if status == competition.MatchFinished && dto.EndAt != nil && (dto.BeginAt == nil || dto.EndAt.After(*dto.BeginAt)) {
 		finishedAt = dto.EndAt
 	}
-	return competition.Match{
+	m := competition.Match{
 		ID:              common.MatchID{Value: common.NameUUID(idNamespace(game) + "match:" + strconv.FormatInt(dto.ID, 10))},
 		EventID:         common.EventID{Value: common.NameUUID(fmt.Sprintf("%sevent:%d", idNamespace(game), dto.Serie.ID))},
 		ExternalID:      strconv.FormatInt(dto.ID, 10),
@@ -279,6 +279,10 @@ func mapMatch(dto matchDTO, game competition.GameCode) competition.Match {
 		StageExternalID: stageExternalID,
 		Streams:         mapStreams(dto.StreamsList),
 	}
+	if game == competition.GameDota2 && status == competition.MatchFinished && m.Score != nil {
+		m.GameResults = dotaGames(dto, m)
+	}
+	return m
 }
 
 func finalSeriesScore(dto matchDTO, opponents []namedDTO, format competition.SeriesFormat) *competition.MatchScore {

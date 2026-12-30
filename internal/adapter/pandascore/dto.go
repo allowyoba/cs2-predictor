@@ -1,6 +1,9 @@
 package pandascore
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 type namedDTO struct {
 	Type     string `json:"type"`
@@ -55,20 +58,21 @@ type streamDTO struct {
 }
 
 type matchDTO struct {
-	ID            int64         `json:"id"`
-	Name          *string       `json:"name"`
-	Status        string        `json:"status"`
-	BeginAt       *time.Time    `json:"begin_at"`
-	ScheduledAt   *time.Time    `json:"scheduled_at"`
-	EndAt         *time.Time    `json:"end_at"`
-	MatchType     *string       `json:"match_type"`
-	NumberOfGames *int          `json:"number_of_games"`
-	Serie         namedDTO      `json:"serie"`
-	Tournament    *namedDTO     `json:"tournament"`
-	Opponents     []opponentDTO `json:"opponents"`
-	Results       []resultDTO   `json:"results"`
-	Forfeit       bool          `json:"forfeit"`
-	StreamsList   []streamDTO   `json:"streams_list"`
+	Games         json.RawMessage `json:"games"`
+	ID            int64           `json:"id"`
+	Name          *string         `json:"name"`
+	Status        string          `json:"status"`
+	BeginAt       *time.Time      `json:"begin_at"`
+	ScheduledAt   *time.Time      `json:"scheduled_at"`
+	EndAt         *time.Time      `json:"end_at"`
+	MatchType     *string         `json:"match_type"`
+	NumberOfGames *int            `json:"number_of_games"`
+	Serie         namedDTO        `json:"serie"`
+	Tournament    *namedDTO       `json:"tournament"`
+	Opponents     []opponentDTO   `json:"opponents"`
+	Results       []resultDTO     `json:"results"`
+	Forfeit       bool            `json:"forfeit"`
+	StreamsList   []streamDTO     `json:"streams_list"`
 }
 
 // playerDTO is PandaScore's player object as its own docs sample it (see

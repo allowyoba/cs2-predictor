@@ -800,6 +800,8 @@ func (s *CompetitionSynchronization) processMatchWithPrevious(ctx context.Contex
 	}
 	incoming = reconcileTeamOrder(previous, incoming)
 	incoming = reconcileMapScores(previous, incoming)
+	games := incoming.GameResults
+	incoming.GameResults = nil
 	incoming, err := s.saveMatchSnapshot(ctx, previous, incoming)
 	if err != nil {
 		return err
@@ -815,7 +817,9 @@ func (s *CompetitionSynchronization) processMatchWithPrevious(ctx context.Contex
 			return err
 		}
 	case incoming.Status == competition.MatchFinished:
-		return s.closeAndSettleMatch(ctx, incoming)
+		err := s.closeAndSettleMatch(ctx, incoming)
+		s.observeGames(ctx, incoming, games)
+		return err
 	}
 
 	if incoming.Status == competition.MatchNotStarted && incoming.ParticipantsKnown() &&
@@ -1036,4 +1040,21 @@ func (s *CompetitionSynchronization) fanOutNewPolls(ctx context.Context, incomin
 		}
 	}
 	return nil
+}
+
+func (s *CompetitionSynchronization) observeGames(ctx context.Context, m competition.Match, games []competition.GameResult) {
+	if len(games) == 0 {
+		return
+	}
+	store, ok := s.Catalog.(interface {
+		RecordGames(context.Context, competition.Match, []competition.GameResult) error
+	})
+	if !ok {
+		return
+	}
+	detail, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := store.RecordGames(detail, m, games); err != nil && s.Log != nil {
+		s.Log.Warn("optional game observations unavailable")
+	}
 }
