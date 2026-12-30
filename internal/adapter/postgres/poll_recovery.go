@@ -66,9 +66,9 @@ func matchesPrices(p prediction.Poll, pub prediction.Publication) bool {
 }
 
 // Called under WithPollLock. Never query a provider or send a replacement.
-func (r *PredictionRepository) RestorePublication(ctx context.Context, p prediction.Poll) (bool, error) {
+func (r *PredictionRepository) RestorePublication(ctx context.Context, p prediction.Poll) (*prediction.Poll, error) {
 	if !InTransaction(ctx) {
-		return false, errors.New("missing recovery transaction")
+		return nil, errors.New("missing recovery transaction")
 	}
 	db := executor(ctx, r.pool)
 	var pub prediction.Publication
@@ -78,13 +78,13 @@ func (r *PredictionRepository) RestorePublication(ctx context.Context, p predict
 	err := db.QueryRow(ctx, `SELECT token::text,telegram_poll_id,telegram_message_id,acknowledged_at,publication
  FROM match_poll_attempt WHERE poll_id=$1 AND publication IS NOT NULL FOR UPDATE`, p.ID.Value).Scan(&token, &telegramID, &messageID, &at, &pub)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if !at.Before(p.ClosesAt) || !matchesDraft(p, pub) {
-		return false, nil
+		return nil, nil
 	}
 	tag, err := db.Exec(ctx, `UPDATE match_poll p SET published_at=$2,points_mode=$3
  FROM esport_match m,telegram_chat c WHERE p.id=$1 AND p.status='OPEN' AND p.published_at IS NULL
@@ -95,7 +95,7 @@ func (r *PredictionRepository) RestorePublication(ctx context.Context, p predict
  AND EXISTS(SELECT FROM match_team WHERE match_id=m.id AND position=1 AND team_id=p.first_team_id)
  AND EXISTS(SELECT FROM match_team WHERE match_id=m.id AND position=2 AND team_id=p.second_team_id)`, p.ID.Value, at, pub.Points, pub.Format.Kind, pub.Format.Size)
 	if err != nil || tag.RowsAffected() != 1 {
-		return false, err
+		return nil, err
 	}
 	p.Options, p.TopicID, p.PointsMode, p.BotManagedDeadline = pub.Options, pub.TopicID, pub.Points, true
 	if pub.Mode == prediction.OddsInstant && pub.Odds != nil {
@@ -103,12 +103,13 @@ func (r *PredictionRepository) RestorePublication(ctx context.Context, p predict
 		odds := NewOddsRepository(r.pool)
 		odds.Bookmaker = p.Odds.Bookmaker
 		if err := odds.FreezeInstant(ctx, p); err != nil {
-			return false, err
+			return nil, err
 		}
 	}
 	p.TelegramPollID, p.TelegramMessageID = &telegramID, &messageID
-	if _, err := r.SavePoll(ctx, p); err != nil {
-		return false, err
+	saved, err := r.SavePoll(ctx, p)
+	if err != nil {
+		return nil, err
 	}
-	return true, r.FinishMatchPoll(ctx, p.ID, token, true)
+	return &saved, r.FinishMatchPoll(ctx, p.ID, token, true)
 }

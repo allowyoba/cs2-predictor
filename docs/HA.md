@@ -184,7 +184,10 @@ and original odds, excluding voter data, media and raw responses.
 The minute publication sweep checks the draft and current fixture before
 kickoff. Under the draft lock it restores the acknowledged timestamp,
 binds the options and original prices, queues the usual publication work,
-replays early answers and clears the reservation in one transaction.
+attempts early answer replay and clears the reservation in one transaction.
+Replay uses a savepoint. If a vote write fails the binding can still commit,
+and the close sweep retries the queued answers. Retention protects pending
+answers for a complete receipt while the draft is open before its deadline.
 Recovery never invokes sendPoll or fetches odds. Missing snapshots,
 inconsistent fixtures, inactive chats and expired deadlines remain for
 review. Check these before reverting to a worker without recovery.
