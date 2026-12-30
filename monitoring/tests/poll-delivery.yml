@@ -33,3 +33,29 @@ tests:
       - eval_time: 6m
         alertname: PredictorPollDeliveryUnconfirmed
         exp_alerts: []
+  - name: unlinked vote warning requires a sustained and fresh observation
+    interval: 30s
+    input_series:
+      - series: 'bot_database_sampler_up{job="cs2predictor",instance="a"}'
+        values: '1x8'
+      - series: 'bot_database_sampler_last_success_timestamp_seconds{job="cs2predictor",instance="a"}'
+        values: '0x8'
+      - series: 'bot_database_state{state="unlinked_vote_polls",job="cs2predictor",instance="a"}'
+        values: '1x8'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PredictorUnlinkedVotePolls
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PredictorUnlinkedVotePolls
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: cs2predictor
+              instance: a
+              state: unlinked_vote_polls
+            exp_annotations:
+              summary: Check unlinked Telegram polls before buffered answers expire
+      - eval_time: 3m
+        alertname: PredictorUnlinkedVotePolls
+        exp_alerts: []

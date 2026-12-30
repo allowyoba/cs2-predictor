@@ -50,7 +50,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	var regularToday, deadlineToday, regularYesterday, deadlineYesterday float64
 	var lost, review, overdueClose, missingScore, delivered, deliveryP95 float64
 	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge float64
-	var matchAttempts, electionAttempts float64
+	var matchAttempts, electionAttempts, unlinkedPolls float64
 	var surveyOverdue, summaryOverdue, electionOverdue float64
 	now := time.Now().UTC()
 	err := s.pool.QueryRow(ctx, `WITH unavailable AS (`+unavailableOutboxRecipients+`), backlog AS (
@@ -167,6 +167,11 @@ func (s *StateSampler) Sample(ctx context.Context) {
  (SELECT count(*) FROM match_poll_attempt a JOIN match_poll p ON p.id=a.poll_id
   WHERE p.status='OPEN' AND a.attempted_at<now()-interval '2 minutes'),
  (SELECT count(*) FROM annual_election WHERE send_attempt IS NOT NULL),
+ (SELECT count(DISTINCT v.telegram_poll_id) FROM early_telegram_vote v
+  WHERE v.received_at<now()-interval '5 minutes'
+  AND NOT EXISTS (SELECT FROM match_poll p WHERE p.telegram_poll_id=v.telegram_poll_id)
+  AND NOT EXISTS (SELECT FROM annual_election e WHERE e.poll_id=v.telegram_poll_id)
+  AND NOT EXISTS (SELECT FROM settings_survey_poll s WHERE s.poll_id=v.telegram_poll_id)),
  (SELECT count(*) FROM (`+urgentPublicationSQL+`) due WHERE scheduled_at<=now()+interval '10 minutes')
  FROM queue CROSS JOIN deliveries`, common.OutboxMaxAttempts).Scan(
 		&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge,
@@ -175,7 +180,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		&published, &late, &health.Votes, &health.MissingVotes, &health.MismatchedVotes, &checks, &health.StuckVotes,
 		&discoverySamples, &discoveryP95, &regularRequests, &deadlineRequests,
 		&regularToday, &deadlineToday, &regularYesterday, &deadlineYesterday,
-		&delivered, &deliveryP95, &weekSamples, &weekP95, &monthSamples, &monthP95, &surveyOverdue, &summaryOverdue, &electionOverdue, &matchAttempts, &electionAttempts, &urgent)
+		&delivered, &deliveryP95, &weekSamples, &weekP95, &monthSamples, &monthP95, &surveyOverdue, &summaryOverdue, &electionOverdue, &matchAttempts, &electionAttempts, &unlinkedPolls, &urgent)
 	if err != nil {
 		s.health.Store(nil)
 		s.up.Set(0)
@@ -209,6 +214,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		"result_delivery_samples_30d": monthSamples, "result_delivery_p95_seconds_30d": monthP95,
 		"result_delivery_samples_24h": delivered, "result_delivery_p95_seconds_24h": deliveryP95,
 		"settlement_missing_job": lost, "settlement_manual_review": review,
+		"unlinked_vote_polls":    unlinkedPolls,
 		"match_poll_unconfirmed": matchAttempts, "annual_poll_reserved": electionAttempts,
 		"poll_overdue_close": overdueClose, "finished_event_missing_result": missingScore,
 		"survey_overdue": surveyOverdue, "survey_summary_overdue": summaryOverdue, "annual_election_overdue": electionOverdue,

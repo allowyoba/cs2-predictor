@@ -279,3 +279,22 @@ func assertPollDeliveryState(t *testing.T, ctx context.Context, pool *pgxpool.Po
 	}
 	t.Fatalf("missing %s", state)
 }
+
+func TestUnlinkedVotePolls(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	_, err := pool.Exec(ctx, `INSERT INTO early_telegram_vote(telegram_poll_id,update_id,user_id,option_index,display_name,received_at) VALUES
+ ('unknown',1,1,1,'',now()-interval '6 minutes'),
+ ('unknown',2,1,2,'',now()-interval '6 minutes'),
+ ('recent',3,2,1,'',now()),
+ ('survey',4,3,1,'',now()-interval '10 minutes');
+ INSERT INTO telegram_chat(id,title) VALUES(-1,'Fixture');
+ INSERT INTO settings_survey_poll(poll_id,chat_id,payload) VALUES('survey',-1,'{}')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPollDeliveryState(t, ctx, pool, "unlinked_vote_polls", 1)
+	if _, err := pool.Exec(ctx, "DELETE FROM early_telegram_vote WHERE telegram_poll_id='unknown'"); err != nil {
+		t.Fatal(err)
+	}
+	assertPollDeliveryState(t, ctx, pool, "unlinked_vote_polls", 0)
+}

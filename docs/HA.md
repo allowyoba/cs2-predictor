@@ -230,3 +230,14 @@ worker. Keep migration 161 in place on binary rollback.
 ```sql
 SELECT count(*) AS pending FROM telegram_odds_vote_inbox;
 ```
+
+### Answers without a linked poll
+
+`PredictorUnlinkedVotePolls` counts distinct Telegram polls with buffered
+answers older than five minutes and no matching game, election or settings
+survey. A fresh positive observation sustained for two minutes triggers a
+warning. Inspect before the 24-hour retention cutoff. Keep identifiers and
+answer contents out of logs. Verify the original Telegram message, poll ID,
+teams, deadlines and delivery history. Never infer identity from neighboring
+message numbers or option indices. Do not copy answers into another poll,
+backdate votes or resend an uncertain publication.
