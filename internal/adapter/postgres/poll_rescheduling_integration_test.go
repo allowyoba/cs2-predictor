@@ -229,9 +229,63 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	}
 
 	retryAt := now.Add(5 * time.Second)
+	response := competition.DeadlineResponse{Check: claim, ObservedAt: now, Payload: []byte("fixture")}
+	if err := catalog.QueueDeadlineResponse(ctx, response); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := catalog.PollDeadlineCheckPending(ctx, retryAt, deadline); err != nil || pending {
+		t.Fatal("queued response triggered external retry", err)
+	}
+	firstBatch, err := catalog.ClaimDeadlineResponses(ctx, 4)
+	if err != nil || len(firstBatch) != 1 || firstBatch[0].Check.Attempt != 1 || !firstBatch[0].ObservedAt.Equal(now) {
+		t.Fatal("deadline claim", err)
+	}
+	restarted := pg.NewCompetitionRepository(pool)
+	if got, err := restarted.ClaimDeadlineResponses(ctx, 4); err != nil || len(got) != 0 {
+		t.Fatal("duplicated active response", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE deadline_response SET available_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	secondBatch, err := restarted.ClaimDeadlineResponses(ctx, 4)
+	if err != nil || len(secondBatch) != 1 || secondBatch[0].Check.Attempt != 2 {
+		t.Fatal("deadline recovery", err)
+	}
+	if err := catalog.AckDeadlineResponse(ctx, firstBatch[0].Check); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := catalog.PollDeadlineCurrent(ctx, firstBatch[0].Check, now); err != nil || ok {
+		t.Fatal("expired owner accepted", err)
+	}
+	if ok, err := restarted.PollDeadlineCurrent(ctx, secondBatch[0].Check, now); err != nil || !ok {
+		t.Fatal("lost current owner", err)
+	}
+	if err := restarted.AckDeadlineResponse(ctx, secondBatch[0].Check); err != nil {
+		t.Fatal(err)
+	}
 	checks, err = catalog.ClaimPollDeadlineChecks(ctx, retryAt, deadline, 4)
 	if err != nil || len(checks) != 1 || checks[0].MatchID != match.ID {
 		t.Fatalf("unfinished deadline check should get one retry: %+v, %v", checks, err)
+	}
+	if err := catalog.QueueDeadlineResponse(ctx, response); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := catalog.ClaimDeadlineResponses(ctx, 4); err != nil || len(got) != 0 {
+		t.Fatal("late producer republished", err)
+	}
+	response.Check = checks[0]
+	if err := catalog.QueueDeadlineResponse(ctx, response); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE deadline_response SET deadline=now()-interval '1 second'"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := catalog.ClaimDeadlineResponses(ctx, 4); err != nil || len(got) != 0 {
+		t.Fatal("consumed expired response", err)
+	}
+	var remaining int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM deadline_response").Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatal("retained expired response", err)
 	}
 	checks, err = catalog.ClaimPollDeadlineChecks(ctx, deadline.Add(-time.Second), deadline, 4)
 	if err != nil || len(checks) != 0 {

@@ -12,8 +12,6 @@ x-runtime: &runtime
     TELEGRAM_BOT_TOKEN: "100001:fixture-token"
     TELEGRAM_WEBHOOK_SECRET: local-release-smoke-secret
     TELEGRAM_BASE_URL: http://mock:8090
-    PANDASCORE_TOKEN: fixture-token
-    PANDASCORE_BASE_URL: http://mock:8090
     VALVE_VRS_ENABLED: "false"
   depends_on:
     migrate:

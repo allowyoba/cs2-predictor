@@ -416,7 +416,15 @@ func (m Match) InTeamOrder(first, second common.TeamID) (Match, bool) {
 	return m, true
 }
 
+type DeadlineResponse struct {
+	Check      MatchDeadlineCheck
+	ObservedAt time.Time
+	Payload    []byte
+}
+
 type MatchDeadlineCheck struct {
+	Attempt    int
+	Revision   int64
 	Version    int64
 	MatchID    common.MatchID
 	EventID    common.EventID

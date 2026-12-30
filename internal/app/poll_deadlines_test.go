@@ -151,3 +151,67 @@ func TestPollDeadlineCheckHandlesMissingPostponementDateAndRestoration(t *testin
 		}
 	}
 }
+
+type deadlineMailbox struct {
+	pending      []competition.DeadlineResponse
+	acknowledged int
+}
+
+func (q *deadlineMailbox) QueueDeadlineResponse(_ context.Context, item competition.DeadlineResponse) error {
+	q.pending = append(q.pending, item)
+	return nil
+}
+func (q *deadlineMailbox) ClaimDeadlineResponses(context.Context, int) ([]competition.DeadlineResponse, error) {
+	return q.pending, nil
+}
+func (q *deadlineMailbox) AckDeadlineResponse(context.Context, competition.MatchDeadlineCheck) error {
+	q.acknowledged++
+	q.pending = nil
+	return nil
+}
+
+func TestDeadlineTransfer(t *testing.T) {
+	for _, mode := range []string{"compact", "split", "late", "replaced", "invalid"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newMatchSyncFixture(t)
+			clock := &mutableClock{t: time.Now().UTC()}
+			f.sync.Clock = clock
+			cat := f.sync.Catalog.(*fakeSyncCatalog)
+			deadline := clock.Now().Add(15 * time.Second)
+			m := syncMatch(f.event.ID, &deadline)
+			cat.matches[m.ID] = m
+			later := deadline.Add(time.Hour)
+			moved := m
+			moved.ScheduledAt = &later
+			completed := false
+			store := deadlineCheckFixture{catalog: cat, completed: &completed, result: moved, check: competition.MatchDeadlineCheck{MatchID: m.ID, EventID: m.EventID, Deadline: deadline}}
+			mailbox := &deadlineMailbox{}
+			f.sync.DeadlineChecks, f.sync.DeadlineResponses = &store, mailbox
+			data := &CompetitionSynchronization{Clock: clock, Log: f.sync.Log, Metrics: f.sync.Metrics, Lock: lockByName{}, DeadlineChecks: &store, DeadlineProvider: &store, DeadlineResponses: mailbox}
+			if mode == "compact" {
+				data.DeadlineReady = f.sync.ApplyDeadlineResponses
+			}
+			data.CheckPollDeadlines(t.Context())
+			if mode != "compact" && (len(mailbox.pending) != 1 || completed || !cat.matches[m.ID].ScheduledAt.Equal(deadline)) {
+				t.Fatal("data altered game state")
+			}
+			switch mode {
+			case "late":
+				clock.t = deadline
+			case "replaced":
+				m.Status = competition.MatchRunning
+				cat.matches[m.ID] = m
+			case "invalid":
+				mailbox.pending[0].Check.MatchID = common.NewMatchID()
+			}
+			f.sync.ApplyDeadlineResponses(t.Context())
+			valid := mode == "compact" || mode == "split"
+			if completed != valid || cat.matches[m.ID].ScheduledAt.Equal(later) != valid {
+				t.Fatal("incorrect deadline decision")
+			}
+			if valid && mailbox.acknowledged != 1 {
+				t.Fatal("acknowledgement missing or duplicated")
+			}
+		})
+	}
+}

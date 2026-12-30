@@ -24,17 +24,17 @@ func (r runtimeRole) runs(name string) bool {
 		return r == roleAll || r == roleWorker
 	case "enrichment-cache-hltv", "enrichment-cache-valve-apify",
 		"enrichment-hltv-rankings", "enrichment-valve-vrs", "enrichment-valve-vrs-apify", "enrichment-opendota-rankings",
-		"synchronize-matches", "discover-events", "roster-sync", "market-previews", "shadow-PROPLINE", "shadow-MOVIODDS", "shadow-ODDSLINK":
+		"check-poll-deadlines", "synchronize-matches", "discover-events", "roster-sync", "market-previews", "shadow-PROPLINE", "shadow-MOVIODDS", "shadow-ODDSLINK":
 		return r == roleAll || r == roleData
 	case "ai-predictions":
 		return r == roleAll || r == roleIntelligence
 	case "retention", "search-key-backfill":
 		return r == roleAll || r == roleMaintenance
-	case "event-reactions", "apply-match-snapshots", "repair-match-settlements",
+	case "apply-poll-deadlines", "event-reactions", "apply-match-snapshots", "repair-match-settlements",
 		"retry-match-settlements", "reconcile-event-completions", "reconcile-event-offers",
 		"odds-lifecycle", "close-due-polls":
 		return r == roleGame || r == roleAll
-	case "schedule-result-confirmation", "menu-cleanup", "topic-schedules", "repair-poll-publications", "check-poll-deadlines",
+	case "schedule-result-confirmation", "menu-cleanup", "topic-schedules", "repair-poll-publications",
 		"digests", "holiday-greetings", "annual-election", "event-eve",
 		"poll-reminders", "webhook-watchdog", "dead-letter-watch", "host-monitor", "logo-mirror", "crest-emoji":
 		return r.schedules()

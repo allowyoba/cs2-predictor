@@ -41,7 +41,7 @@ func (s *CompetitionSynchronization) publishMatches(ctx context.Context, rev int
 		batch.Events = append(batch.Events, event.ID)
 	}
 	for _, m := range matches {
-		batch.Matches = append(batch.Matches, snapshotMatch{m, m.GameResults, m.TournamentVenue, m.Round, m.PollScheduleObservedAt})
+		batch.Matches = append(batch.Matches, snapshotOf(m))
 	}
 	data, err := json.Marshal(batch)
 	if err != nil {
@@ -82,9 +82,7 @@ func (s *CompetitionSynchronization) consumeMatches(ctx context.Context) error {
 	}
 	matches := make([]competition.Match, len(batch.Matches))
 	for i, item := range batch.Matches {
-		m := item.Match
-		m.GameResults, m.TournamentVenue, m.Round, m.PollScheduleObservedAt = item.Games, item.Venue, item.Playoff, item.ScheduleObserved
-		matches[i] = m
+		matches[i] = item.restore()
 	}
 	var partial error
 	if len(batch.Incomplete) > 0 {
@@ -188,4 +186,13 @@ func (s *CompetitionSynchronization) saveSchedule(ctx context.Context, rev int64
 		state.Retry = append(state.Retry, id)
 	}
 	return s.Snapshots.SaveSnapshotSchedule(ctx, rev, state)
+}
+
+func snapshotOf(m competition.Match) snapshotMatch {
+	return snapshotMatch{m, m.GameResults, m.TournamentVenue, m.Round, m.PollScheduleObservedAt}
+}
+func (item snapshotMatch) restore() competition.Match {
+	m := item.Match
+	m.GameResults, m.TournamentVenue, m.Round, m.PollScheduleObservedAt = item.Games, item.Venue, item.Playoff, item.ScheduleObserved
+	return m
 }
