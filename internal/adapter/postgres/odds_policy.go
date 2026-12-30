@@ -206,3 +206,17 @@ func (r *OddsRepository) FreezeInstant(ctx context.Context, p prediction.Poll) e
 	}
 	return NewPredictionRepository(r.pool).savePollOdds(ctx, p)
 }
+
+// FreeModelCheck returns database time before the network request so slow responses cannot extend freshness.
+func (r *OddsRepository) FreeModelCheck(ctx context.Context, provider, model string, policy int) (time.Time, time.Time, error) {
+	var now, checked time.Time
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT statement_timestamp(), COALESCE(
+ (SELECT checked_at FROM free_model_check WHERE provider=$1 AND model=$2 AND policy=$3), 'epoch'::timestamptz)`, provider, model, policy).Scan(&now, &checked)
+	return now, checked, err
+}
+
+func (r *OddsRepository) SaveFreeModelCheck(ctx context.Context, provider, model string, policy int, checked time.Time) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO free_model_check(provider,model,policy,checked_at) VALUES($1,$2,$3,$4)
+ ON CONFLICT(provider,model,policy) DO UPDATE SET checked_at=excluded.checked_at`, provider, model, policy, checked)
+	return err
+}

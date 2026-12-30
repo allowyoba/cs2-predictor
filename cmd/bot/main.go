@@ -59,7 +59,7 @@ func run() error {
 	args := os.Args[1:]
 	if len(args) > 0 {
 		switch runtimeRole(args[0]) {
-		case roleAll, roleAPI, roleWorker, roleScheduler, roleMaintenance:
+		case roleAll, roleAPI, roleWorker, roleScheduler, roleMaintenance, roleIntelligence:
 			if len(args) != 1 {
 				return errors.New("runtime role takes no arguments")
 			}
@@ -83,7 +83,10 @@ func run() error {
 		return nil
 	}
 	load := app.LoadConfig
-	if role == roleMaintenance {
+	switch role {
+	case roleIntelligence:
+		load = app.LoadIntelligenceConfig
+	case roleMaintenance:
 		load = app.LoadMaintenanceConfig
 	}
 	cfg, err := load()
@@ -188,12 +191,34 @@ func run() error {
 			(&app.SearchKeyBackfill{Store: pg.NewRosterRepository(pool), Lock: clusterLock, Log: log}).Run(taskCtx)
 		})
 	}
-	if role == roleMaintenance {
-		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
-		return serveRole(ctx, role, cfg.Port, mux, log, startMaintenance)
+	startIntelligence := func(client *http.Client) {
+		if !role.runs("ai-predictions") || !cfg.SchedulingEnabled || cfg.OpenRouterAPIKey == "" {
+			return
+		}
+		ai := &app.AIPredictor{
+			Store: pg.NewAIPredictionRepository(pool), Catalog: pg.NewCompetitionRepository(pool),
+			Provider: &openrouter.Client{Budget: pg.NewOddsRepository(pool), HTTP: &http.Client{Transport: client.Transport, Timeout: app.AIForecastTimeout}, Key: cfg.OpenRouterAPIKey},
+			Lock:     clusterLock, Clock: clock, Log: log,
+		}
+		runBackgroundAfter("ai-predictions", time.Minute, 0, ai.Dispatch)
 	}
-	httpClient := newHTTPClient(cfg.HTTP, false)
-	httpClient.Transport = metrics.InstrumentTransport(httpClient.Transport)
+	newClient := func() *http.Client {
+		client := newHTTPClient(cfg.HTTP, false)
+		client.Transport = metrics.InstrumentTransport(client.Transport)
+		return client
+	}
+	if role == roleMaintenance || role == roleIntelligence {
+
+		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
+		return serveRole(ctx, role, cfg.Port, mux, log, func() {
+			if role == roleIntelligence {
+				startIntelligence(newClient())
+			} else {
+				startMaintenance()
+			}
+		})
+	}
+	httpClient := newClient()
 
 	// --- persistence adapters ---
 	chats := pg.NewChatRepository(pool)
@@ -595,14 +620,7 @@ func run() error {
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
 		runBackground("holiday-greetings", cfg.DigestCheckDelay, holidays.Dispatch)
 		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)
-		if cfg.OpenRouterAPIKey != "" {
-			ai := &app.AIPredictor{
-				Store: pg.NewAIPredictionRepository(pool), Catalog: catalog,
-				Provider: &openrouter.Client{Budget: oddsRepo, HTTP: &http.Client{Transport: httpClient.Transport, Timeout: app.AIForecastTimeout}, Key: cfg.OpenRouterAPIKey},
-				Lock:     clusterLock, Clock: clock, Log: log,
-			}
-			runBackground("ai-predictions", time.Minute, ai.Dispatch)
-		}
+		startIntelligence(httpClient)
 		if cfg.EventEveLead >= 0 {
 			runBackground("event-eve", cfg.DigestCheckDelay, eve.Dispatch)
 		}

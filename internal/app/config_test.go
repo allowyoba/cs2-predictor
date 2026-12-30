@@ -262,3 +262,25 @@ func TestMaintenanceConfig(t *testing.T) {
 		}
 	})
 }
+
+func TestIntelligenceConfig(t *testing.T) {
+	withEnv(t, map[string]string{"PANDASCORE_PAGE_SIZE": "invalid", "RETENTION_ADMIN_ACTIONS_TTL": "invalid"}, func() {
+		for _, key := range []string{"", "  ", " test-key "} {
+			if key != "" {
+				t.Setenv("OPENROUTER_API_KEY", key)
+			}
+			cfg, err := LoadIntelligenceConfig()
+			expected := ""
+			if key == " test-key " {
+				expected = "test-key"
+			}
+			if err != nil || cfg.OpenRouterAPIKey != expected || cfg.DatabasePoolSize != 4 || cfg.Telegram.Token != "" || cfg.PandaScore.Token != "" || !cfg.SchedulingEnabled {
+				t.Fatal("intelligence config", err)
+			}
+		}
+		t.Setenv("HTTP_CONNECT_TIMEOUT", "invalid")
+		if _, err := LoadIntelligenceConfig(); err == nil {
+			t.Fatal("invalid HTTP config")
+		}
+	})
+}
