@@ -3,6 +3,9 @@ package postgres
 import (
 	"context"
 	"cybersport-predictor/internal/domain/enrichment"
+	"errors"
+	"fmt"
+	"github.com/jackc/pgx/v5"
 	"time"
 )
 
@@ -44,5 +47,25 @@ func (r *EnrichmentRepository) RecoverHLTVPublication(ctx context.Context) error
 		       SELECT 1 FROM team_ranking AS ranking
 		        WHERE ranking.source = active.source AND ranking.published_at > fetched.published_at
 		   )`)
+	return err
+}
+
+// ClaimRankingRefresh commits before provider calls so restarts share the same cadence.
+func (r *EnrichmentRepository) ClaimRankingRefresh(ctx context.Context, job string) (int64, error) {
+	var claim int64
+	err := r.pool.QueryRow(ctx, `INSERT INTO ranking_refresh(job,revision,next_at) SELECT $1,1,statement_timestamp()+interval '5 minutes' WHERE NOT EXISTS(SELECT 1 FROM ranking_refresh WHERE job=$1 AND next_at>statement_timestamp())
+ ON CONFLICT(job) DO UPDATE SET revision=ranking_refresh.revision+1,next_at=excluded.next_at WHERE ranking_refresh.next_at<=statement_timestamp()
+ RETURNING revision`, job).Scan(&claim)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return claim, err
+}
+
+func (r *EnrichmentRepository) FinishRankingRefresh(ctx context.Context, job string, claim int64, interval time.Duration) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE ranking_refresh SET next_at=statement_timestamp()+$3::interval WHERE job=$1 AND revision=$2`, job, claim, interval)
+	if err == nil && tag.RowsAffected() != 1 {
+		return fmt.Errorf("ranking refresh superseded")
+	}
 	return err
 }

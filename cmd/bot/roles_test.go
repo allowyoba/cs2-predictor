@@ -66,7 +66,7 @@ func TestDeclaredProviderJobs(t *testing.T) {
 	}
 	for _, match := range names {
 		name := "enrichment-" + string(match[1])
-		if !roleScheduler.runs(name) || !roleAll.runs(name) {
+		if !roleData.runs(name) || roleScheduler.runs(name) || !roleAll.runs(name) {
 			t.Error("missing provider owner", name)
 		}
 	}

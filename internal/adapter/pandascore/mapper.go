@@ -355,7 +355,8 @@ func mapRoster(dto teamRosterDTO) competition.ProviderRoster {
 		Location:       strings.ToUpper(strings.TrimSpace(dto.Location)),
 	}
 	for _, player := range dto.Players {
-		if strings.TrimSpace(player.Name) == "" {
+		if strings.TrimSpace(player.Name) == "" || player.ID <= 0 {
+			roster.FilteredPlayers++
 			// A player with no nickname can't be searched for or followed,
 			// and the nickname is what identifies them across feeds.
 			continue

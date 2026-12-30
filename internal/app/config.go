@@ -280,10 +280,12 @@ func envFloat(key string, def float64) (float64, error) {
 // LoadConfig reads Config from the environment. Required secrets
 // (TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET >= 16 chars, PANDASCORE_TOKEN)
 // fail fast at startup rather than at first use.
-//
-//nolint:gocyclo // pre-existing complexity, predates gocyclo being enabled; tracked for a future dedicated refactor rather than fixed as a side effect of adding this linter
-func LoadConfig() (Config, error) {
-	var cfg Config
+func LoadConfig() (Config, error) { return loadConfig(true) }
+
+func LoadConsumerConfig() (Config, error) { return loadConfig(false) }
+
+func loadRuntimeCredentials(cfg *Config) error {
+
 	cfg.Port = envString("PORT", "8080")
 
 	cfg.DatabaseURL, cfg.DatabaseUser, cfg.DatabasePassword = DatabaseCredentials()
@@ -294,7 +296,7 @@ func LoadConfig() (Config, error) {
 	// timeout, which is exactly what a production deploy demonstrated.
 	poolSize, err := envInt("DATABASE_POOL_SIZE", 25)
 	if err != nil {
-		return Config{}, err
+		return err
 	}
 	cfg.DatabasePoolSize = poolSize
 
@@ -304,29 +306,33 @@ func LoadConfig() (Config, error) {
 		BaseURL:       envString("TELEGRAM_BASE_URL", "https://api.telegram.org"),
 	}
 	if strings.TrimSpace(cfg.Telegram.Token) == "" {
-		return Config{}, fmt.Errorf("TELEGRAM_BOT_TOKEN is required")
+		return fmt.Errorf("TELEGRAM_BOT_TOKEN is required")
 	}
 	if len(cfg.Telegram.WebhookSecret) < 16 {
-		return Config{}, fmt.Errorf("TELEGRAM_WEBHOOK_SECRET is required and must be at least 16 characters")
+		return fmt.Errorf("TELEGRAM_WEBHOOK_SECRET is required and must be at least 16 characters")
 	}
 
-	if err := loadPandaClient(&cfg); err != nil {
-		return Config{}, err
+	if err := loadPandaClient(cfg); err != nil {
+		return err
 	}
 	matchWindowPast, err := envDuration("PANDASCORE_MATCH_WINDOW_PAST", 48*time.Hour)
 	if err != nil {
-		return Config{}, err
+		return err
 	}
 	matchWindowFuture, err := envDuration("PANDASCORE_MATCH_WINDOW_FUTURE", 30*24*time.Hour)
 	if err != nil {
-		return Config{}, err
+		return err
 	}
 	cfg.PandaScore.MatchWindowPast = matchWindowPast
 	cfg.PandaScore.MatchWindowFuture = matchWindowFuture
 	if strings.TrimSpace(cfg.PandaScore.Token) == "" {
-		return Config{}, fmt.Errorf("PANDASCORE_TOKEN is required")
+		return fmt.Errorf("PANDASCORE_TOKEN is required")
 	}
 
+	return nil
+}
+
+func loadProviderRouting(cfg *Config) error {
 	order := strings.Split(envString("COMPETITION_PROVIDERS_ORDER", "PANDASCORE"), ",")
 	for i := range order {
 		order[i] = strings.TrimSpace(order[i])
@@ -334,28 +340,28 @@ func LoadConfig() (Config, error) {
 
 	operatorIDs, err := envInt64List("DEPLOY_NOTIFY_CHAT_IDS")
 	if err != nil {
-		return Config{}, err
+		return err
 	}
 	cfg.TeamMatchOperatorChatIDs = operatorIDs
 	startupGrace, err := envDuration("COMPETITION_PROVIDERS_HEALTH_STARTUP_GRACE", 2*time.Minute)
 	if err != nil {
-		return Config{}, err
+		return err
 	}
 	maxStaleness, err := envDuration("COMPETITION_PROVIDERS_HEALTH_MAX_STALENESS", 2*time.Hour)
 	if err != nil {
-		return Config{}, err
+		return err
 	}
 	circuitThreshold, err := envInt("COMPETITION_PROVIDERS_CIRCUIT_BREAKER_THRESHOLD", 3)
 	if err != nil {
-		return Config{}, err
+		return err
 	}
 	circuitBaseDelay, err := envDuration("COMPETITION_PROVIDERS_CIRCUIT_BREAKER_BASE_DELAY", 30*time.Second)
 	if err != nil {
-		return Config{}, err
+		return err
 	}
 	circuitMaxDelay, err := envDuration("COMPETITION_PROVIDERS_CIRCUIT_BREAKER_MAX_DELAY", 15*time.Minute)
 	if err != nil {
-		return Config{}, err
+		return err
 	}
 	// A non-positive delay here wouldn't crash anything, but it would
 	// silently defeat the breaker: recordFailure treats a <=0 computed
@@ -364,50 +370,59 @@ func LoadConfig() (Config, error) {
 	// short-circuit a call — failing fast here surfaces that
 	// misconfiguration at startup instead of as a puzzling non-symptom.
 	if circuitThreshold > 0 && (circuitBaseDelay <= 0 || circuitMaxDelay <= 0) {
-		return Config{}, fmt.Errorf("COMPETITION_PROVIDERS_CIRCUIT_BREAKER_BASE_DELAY and _MAX_DELAY must be positive when _THRESHOLD > 0")
+		return fmt.Errorf("COMPETITION_PROVIDERS_CIRCUIT_BREAKER_BASE_DELAY and _MAX_DELAY must be positive when _THRESHOLD > 0")
 	}
 	cfg.Providers = ProviderRoutingConfig{
 		Order: order, HealthStartupGrace: startupGrace, HealthMaxStaleness: maxStaleness,
 		CircuitBreakerThreshold: circuitThreshold, CircuitBreakerBaseDelay: circuitBaseDelay, CircuitBreakerMaxDelay: circuitMaxDelay,
 	}
 
-	if err := loadHTTP(&cfg); err != nil {
-		return Config{}, err
+	return nil
+}
+
+func loadSyncIntervals(cfg *Config) error {
+	var err error
+	if err := loadHTTP(cfg); err != nil {
+		return err
 	}
 
 	if cfg.SyncEventsDelay, err = envDurationMillis("SYNC_EVENTS_DELAY_MS", 3600000); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.SyncMatchesDelay, err = envDurationMillis("SYNC_MATCHES_DELAY_MS", 180000); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.SyncMatchesColdInterval, err = envDurationMillis("SYNC_MATCHES_COLD_INTERVAL_MS", 1800000); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.SyncPollCloseDelay, err = envDurationMillis("SYNC_POLL_CLOSE_DELAY_MS", 5000); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.DigestCheckDelay, err = envDurationMillis("DIGEST_CHECK_DELAY_MS", 60000); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.OutboxDelay, err = envDurationMillis("OUTBOX_DELAY_MS", 2000); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.OutboxBatchSize, err = envInt("OUTBOX_BATCH_SIZE", 50); err != nil {
-		return Config{}, err
+		return err
 	}
 	cfg.SchedulingEnabled = envBool("APP_SCHEDULING_ENABLED", true)
 	if cfg.JobTimeout, err = envDuration("APP_JOB_TIMEOUT", 2*time.Minute); err != nil {
-		return Config{}, err
+		return err
 	}
 
+	return nil
+}
+
+func loadInteractionSettings(cfg *Config) error {
 	webhookRPS, err := envFloat("WEBHOOK_RATE_LIMIT_RPS", 20)
 	if err != nil {
-		return Config{}, err
+		return err
 	}
 	webhookBurst, err := envInt("WEBHOOK_RATE_LIMIT_BURST", 40)
 	if err != nil {
-		return Config{}, err
+		return err
 	}
 	cfg.WebhookRateLimit = WebhookRateLimitConfig{RequestsPerSecond: webhookRPS, Burst: webhookBurst}
 
@@ -419,10 +434,10 @@ func LoadConfig() (Config, error) {
 	// request".
 	// Opt-in pre-close voting reminders. A zero lead disables the job.
 	if cfg.PollReminderLead, err = envDuration("POLL_REMINDER_LEAD", 30*time.Minute); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PollReminderCheckDelay, err = envDuration("POLL_REMINDER_CHECK_DELAY", time.Minute); err != nil {
-		return Config{}, err
+		return err
 	}
 	// The day-before tournament nudge. Unset means DefaultEventEveLead; a
 	// negative value turns it off.
@@ -430,47 +445,80 @@ func LoadConfig() (Config, error) {
 	if cfg.MiniAppURL != "" && !strings.HasPrefix(cfg.MiniAppURL, "https://") {
 		// Telegram refuses anything else outright, and the failure shows
 		// up as a button that does nothing rather than as an error.
-		return Config{}, fmt.Errorf("MINIAPP_URL must be an https:// address, got %q", cfg.MiniAppURL)
+		return fmt.Errorf("MINIAPP_URL must be an https:// address, got %q", cfg.MiniAppURL)
 	}
 	if raw := strings.TrimSpace(envString("CREST_EMOJI_OWNER_ID", "")); raw != "" {
 		if cfg.CrestEmojiOwnerID, err = strconv.ParseInt(raw, 10, 64); err != nil || cfg.CrestEmojiOwnerID <= 0 {
-			return Config{}, fmt.Errorf("CREST_EMOJI_OWNER_ID must be a positive Telegram user id, got %q", raw)
+			return fmt.Errorf("CREST_EMOJI_OWNER_ID must be a positive Telegram user id, got %q", raw)
 		}
 	}
+	return nil
+}
+
+func loadOperationalSettings(cfg *Config) error {
+	var err error
 	if cfg.WatchdogInterval, err = envDuration("WATCHDOG_INTERVAL", 5*time.Minute); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.HostLimits, err = loadHostLimits(); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.Feedback, err = loadFeedbackPolicy(); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.DeliveryBacklogAlert, err = envInt("WEBHOOK_BACKLOG_ALERT", 100); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.EventEveLead, err = envDuration("EVENT_EVE_LEAD", DefaultEventEveLead); err != nil {
-		return Config{}, err
+		return err
 	}
 	if cfg.PollReminderParticipantWindow, err = envDuration("POLL_REMINDER_PARTICIPANT_WINDOW", 60*24*time.Hour); err != nil {
-		return Config{}, err
+		return err
 	}
-	if err := loadRetention(&cfg); err != nil {
-		return Config{}, err
+	if err := loadRetention(cfg); err != nil {
+		return err
 	}
 
+	return nil
+}
+
+func loadConfig(collect bool) (Config, error) {
+	var cfg Config
+	for _, load := range []func(*Config) error{loadRuntimeCredentials, loadProviderRouting, loadSyncIntervals, loadInteractionSettings, loadOperationalSettings} {
+		if err := load(&cfg); err != nil {
+			return Config{}, err
+		}
+	}
+	if err := loadRankings(&cfg, collect); err != nil {
+		return Config{}, err
+	}
+	if collect {
+		cfg.OpenRouterAPIKey = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
+		loadMarketConfig(&cfg)
+	} else {
+		cfg.Enrichment.OddsBookmaker = envString("ODDSPAPI_BOOKMAKER", "unibet")
+	}
+	return cfg, nil
+}
+
+func loadRankings(cfg *Config, collect bool) error {
+	var err error
 	cfg.Enrichment.ValveVRSEnabled = envBool("VALVE_VRS_ENABLED", true)
 	if cfg.Enrichment.ValveVRSSyncInterval, err = envDuration("VALVE_VRS_SYNC_INTERVAL", 6*time.Hour); err != nil {
-		return Config{}, err
+		return err
 	}
 
-	cfg.OpenRouterAPIKey = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
-	loadMarketConfig(&cfg)
+	if cfg.Enrichment.ValveVRSEnabled && cfg.Enrichment.ValveVRSSyncInterval <= 0 {
+		return fmt.Errorf("VALVE_VRS_SYNC_INTERVAL must be positive")
+	}
 	cfg.Enrichment.OpenDotaEnabled = envBool("OPENDOTA_ENABLED", false)
 	cfg.Enrichment.HLTVEnabled = envBool("HLTV_ENABLED", false)
+	if !collect {
+		return nil
+	}
 	cfg.Enrichment.HLTVAPIToken = os.Getenv("APIFY_TOKEN")
 	if cfg.Enrichment.HLTVEnabled && strings.TrimSpace(cfg.Enrichment.HLTVAPIToken) == "" {
-		return Config{}, fmt.Errorf("APIFY_TOKEN is required when HLTV_ENABLED=true")
+		return fmt.Errorf("APIFY_TOKEN is required when HLTV_ENABLED=true")
 	}
 	// Hourly by default — this only bounds how promptly ApifyRankingGate
 	// notices a qualifying moment, not how often a fetch happens
@@ -480,13 +528,16 @@ func LoadConfig() (Config, error) {
 	// comment), so the actual fetch stays weekly no matter how often this
 	// check runs.
 	if cfg.Enrichment.ApifyRankingCheckInterval, err = envDuration("APIFY_RANKING_CHECK_INTERVAL", time.Hour); err != nil {
-		return Config{}, err
+		return err
+	}
+	if cfg.Enrichment.HLTVEnabled && cfg.Enrichment.ApifyRankingCheckInterval <= 0 {
+		return fmt.Errorf("APIFY_RANKING_CHECK_INTERVAL must be positive")
 	}
 	if cfg.Enrichment.ApifyMaxTeams, err = envInt("APIFY_MAX_TEAMS", 100); err != nil {
-		return Config{}, err
+		return err
 	}
 
-	return cfg, nil
+	return nil
 }
 
 // loadFeedbackPolicy reads the Ideas channel's limits, each defaulting to
@@ -605,6 +656,13 @@ func LoadDataConfig() (Config, error) {
 		return Config{}, err
 	}
 	loadMarketConfig(&cfg)
+	if err := loadRankings(&cfg, true); err != nil {
+		return Config{}, err
+	}
+	cfg.TeamMatchOperatorChatIDs, err = envInt64List("DEPLOY_NOTIFY_CHAT_IDS")
+	if err != nil {
+		return Config{}, err
+	}
 	// Each concurrent source holds a lock session and needs a free connection for work.
 	sources := len(cfg.Enrichment.ShadowKeys)
 	if strings.TrimSpace(os.Getenv("PANDASCORE_TOKEN")) != "" {
@@ -620,8 +678,17 @@ func LoadDataConfig() (Config, error) {
 	if cfg.Enrichment.OddsPAPIKey != "" {
 		sources++
 	}
+	if cfg.Enrichment.ValveVRSEnabled {
+		sources++
+	}
+	if cfg.Enrichment.OpenDotaEnabled {
+		sources++
+	}
+	if cfg.Enrichment.HLTVEnabled {
+		sources += 2
+	}
 	if os.Getenv("DATABASE_POOL_SIZE") == "" {
-		cfg.DatabasePoolSize = 6
+		cfg.DatabasePoolSize = max(6, sources+2)
 	}
 	if cfg.DatabasePoolSize <= sources {
 		return Config{}, fmt.Errorf("data pool needs at least %d connections", sources+1)

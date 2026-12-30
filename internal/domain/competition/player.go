@@ -33,7 +33,8 @@ type RosterMember struct {
 // it, keyed by that provider's own team id — the shape DataProvider hands
 // back before any of it has been resolved to local ids.
 type ProviderRoster struct {
-	ExternalTeamID string
+	FilteredPlayers int
+	ExternalTeamID  string
 	// LogoURL and Location are the team's own appearance as the provider's
 	// full team object reports it. They ride along because asking for a
 	// roster means asking for the team, and the full object carries a crest

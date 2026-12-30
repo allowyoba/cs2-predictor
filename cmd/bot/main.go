@@ -84,6 +84,8 @@ func run() error {
 	}
 	load := app.LoadConfig
 	switch role {
+	case roleAPI, roleWorker, roleScheduler:
+		load = app.LoadConsumerConfig
 	case roleData:
 		load = app.LoadDataConfig
 	case roleIntelligence:
@@ -226,15 +228,55 @@ func run() error {
 		pandaProvider = pandascore.NewProvider(pandaConfig, pandaHTTP)
 		pandaProvider.Budget = pg.NewPandaScoreBudget(pool)
 	}
+	chats := pg.NewChatRepository(pool)
+	subscriptions := pg.NewSubscriptionRepository(pool)
+	targetSubscriptions := pg.NewTargetSubscriptionRepository(pool)
+	outbox := pg.NewOutbox(pool)
+	runTx := app.TxRunner(func(ctx context.Context, fn func(context.Context) error) error {
+		return pg.RunInTx(ctx, pool, fn)
+	})
+
+	// --- enrichment (optional; PandaScore remains the sole source of truth
+	// for events/matches/schedule/results — this only ever adds cached,
+	// best-effort context like a Valve VRS rank line to an outgoing poll) ---
+	enrichmentRepo := pg.NewEnrichmentRepository(pool)
+
+	// Operational notices to the administrator chats. Wired here, between
+	// the gateway and the sync jobs, because both report their health
+	// through it: the gateway via ObserveHealth, every enrichment sync via
+	// the ObservedSyncState decorator below.
+	adminAlerter := &app.AdminAlerter{
+		Outbox: outbox, Releases: enrichmentRepo, RunTx: runTx, ChatIDs: cfg.TeamMatchOperatorChatIDs,
+		Switches: chats, Locales: chats, Log: log,
+	}
+
 	startData := func(httpClient *http.Client) {
 		if !role.runs("market-previews") || !cfg.SchedulingEnabled {
 			return
 		}
+		state := &app.ObservedSyncState{SyncStateRepository: enrichmentRepo, Observer: adminAlerter}
+		built := buildEnrichment(cfg.Enrichment, enrichmentRepo, state, catalog, subscriptions, targetSubscriptions, httpClient, clock, clusterLock, log, metrics)
+		for i, job := range built.Jobs {
+			initial := min(job.interval, 3*time.Minute+time.Duration(i)*15*time.Second)
+			runBackgroundAfter("enrichment-"+job.name, min(job.interval, 5*time.Minute), initial, func(ctx context.Context) {
+				runRankingTask(ctx, enrichmentRepo, job.name, job.interval, job.dispatch, log)
+			})
+		}
+		for _, task := range built.StartupTasks {
+			if !role.runs("enrichment-" + task.name) {
+				continue
+			}
+			backgroundJobs.Go(func() {
+				work, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
+				defer cancel()
+				runRankingTask(work, enrichmentRepo, task.name, task.interval, task.dispatch, log)
+			})
+		}
 		if pandaProvider != nil {
 			players := pg.NewRosterRepository(pool)
 			rosters := &app.RosterSync{Metrics: metrics, Interval: cfg.WatchdogInterval,
-				Catalog: players, Subscriptions: pg.NewSubscriptionRepository(pool), Provider: pandaProvider, Players: players,
-				Rankings: pg.NewEnrichmentRepository(pool), Appearance: catalog, FollowFeed: pg.NewTargetSubscriptionRepository(pool), Lock: clusterLock, Log: log}
+				Catalog: players, Subscriptions: subscriptions, Provider: pandaProvider, Players: players,
+				Rankings: enrichmentRepo, Appearance: catalog, FollowFeed: targetSubscriptions, Lock: clusterLock, Log: log}
 			runBackgroundAfter("roster-sync", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 75*time.Second), rosters.Dispatch)
 		}
 		for source, key := range cfg.Enrichment.ShadowKeys {
@@ -265,9 +307,6 @@ func run() error {
 	httpClient := newClient()
 
 	// --- persistence adapters ---
-	chats := pg.NewChatRepository(pool)
-	subscriptions := pg.NewSubscriptionRepository(pool)
-	targetSubscriptions := pg.NewTargetSubscriptionRepository(pool)
 	crossSellOffers := pg.NewTargetCrossSellRepository(pool)
 	pollMessages := pg.NewPollMessageRepository(pool)
 	predictionsRepo := pg.NewPredictionRepository(pool)
@@ -277,15 +316,10 @@ func run() error {
 	settlementRepo := pg.NewSettlementRepository(pool)
 	reportStore := pg.NewScheduledReportRepository(pool)
 	matchcard.DefaultRenderer.Store = pg.NewRenderedCards(pool)
-	outbox := pg.NewOutbox(pool)
 	dedup := pg.NewUpdateDeduplicator(pool)
 	pendingApprovals := pg.NewPendingApprovalRepository(pool)
 	adminActions := pg.NewAdminActionRepository(pool)
 	invitations := pg.NewInvitationRepository(pool)
-	runTx := app.TxRunner(func(ctx context.Context, fn func(context.Context) error) error {
-		return pg.RunInTx(ctx, pool, fn)
-	})
-
 	oddsRepo := pg.NewOddsRepository(pool)
 	oddsRepo.Bookmaker = app.InternalOddsSource
 	internalOdds := app.NewInternalOdds(oddsRepo, clock)
@@ -306,23 +340,8 @@ func run() error {
 		return fmt.Errorf("build competition provider gateway: %w", err)
 	}
 
-	// --- enrichment (optional; PandaScore remains the sole source of truth
-	// for events/matches/schedule/results — this only ever adds cached,
-	// best-effort context like a Valve VRS rank line to an outgoing poll) ---
-	enrichmentRepo := pg.NewEnrichmentRepository(pool)
-
-	// Operational notices to the administrator chats. Wired here, between
-	// the gateway and the sync jobs, because both report their health
-	// through it: the gateway via ObserveHealth, every enrichment sync via
-	// the ObservedSyncState decorator below.
-	adminAlerter := &app.AdminAlerter{
-		Outbox: outbox, Releases: enrichmentRepo, RunTx: runTx, ChatIDs: cfg.TeamMatchOperatorChatIDs,
-		Switches: chats, Locales: chats, Log: log,
-	}
 	gateway.ObserveHealth(adminAlerter)
-	enrichmentState := &app.ObservedSyncState{SyncStateRepository: enrichmentRepo, Observer: adminAlerter}
-
-	enrichmentBuilt := buildEnrichment(cfg.Enrichment, enrichmentRepo, enrichmentState, catalog, subscriptions, targetSubscriptions, httpClient, clock, clusterLock, log, metrics)
+	enrichmentBuilt := enrichmentMetadata(cfg.Enrichment)
 	enrichmentSources := enrichmentBuilt.Sources
 	teamMatchSources := enrichmentBuilt.TeamMatchSources
 
@@ -622,7 +641,6 @@ func run() error {
 		runBackgroundAfter("reconcile-event-offers", cfg.SyncEventsDelay, min(cfg.SyncEventsDelay, 35*time.Second), eventOffers.Dispatch)
 		oddsLifecycle := &app.OddsLifecycle{BotID: botUser.ID, Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
-		startData(httpClient)
 		runBackgroundAfter("topic-schedules", 30*time.Second, 10*time.Second, updateHandler.RefreshSchedules)
 		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
 		runBackground("check-poll-deadlines", 5*time.Second, synchronizer.CheckPollDeadlines)
@@ -662,11 +680,6 @@ func run() error {
 			}
 			metrics.RecordBusiness("result_acknowledgement", result, time.Since(start), n)
 		})
-		// Defer recurring enrichment to let match synchronization start first.
-		for i, job := range enrichmentBuilt.Jobs {
-			initialDelay := min(job.interval, 3*time.Minute+time.Duration(i)*15*time.Second)
-			runBackgroundAfter("enrichment-"+job.name, job.interval, initialDelay, job.dispatch)
-		}
 		if cfg.PollReminderLead > 0 {
 			runBackground("poll-reminders", cfg.PollReminderCheckDelay, reminders.Dispatch)
 		}
@@ -705,9 +718,10 @@ func run() error {
 	})
 	return serveRole(ctx, role, cfg.Port, mux, log, func() {
 		startMaintenance()
+		startData(httpClient)
 		if role.schedules() {
 			// Keep catch-up work off the HTTP startup path.
-			startupTasks := append([]func(ctx context.Context){}, enrichmentBuilt.StartupTasks...)
+			var startupTasks []func(context.Context)
 			startupTasks = append(startupTasks,
 				func(ctx context.Context) {
 					if err := telegram.RegisterCommands(ctx, telegramClient); err != nil && ctx.Err() == nil {

@@ -36,7 +36,7 @@ type backgroundJob struct {
 type enrichmentBuild struct {
 	// StartupTasks run once when the process comes up, before the
 	// schedulers settle into their intervals.
-	StartupTasks     []func(ctx context.Context)
+	StartupTasks     []backgroundJob
 	Sources          []enrichment.Source
 	TeamMatchSources []enrichment.Source
 	Jobs             []backgroundJob
@@ -67,7 +67,7 @@ func buildEnrichment(
 	if len(observers) > 0 {
 		metrics = observers[0]
 	}
-	b := enrichmentBuild{Intervals: map[enrichment.Source]time.Duration{}}
+	b := enrichmentMetadata(cfg)
 
 	if cfg.ValveVRSEnabled {
 		sync := &app.RankingSync{Metrics: metrics,
@@ -125,14 +125,23 @@ func buildEnrichment(
 		// restarts it, most of all. Reading that finished run costs
 		// nothing, so it happens at startup rather than waiting for the
 		// weekly window to come round again.
-		b.StartupTasks = append(b.StartupTasks, func(ctx context.Context) {
+		b.StartupTasks = append(b.StartupTasks, backgroundJob{"cache-hltv", 5 * time.Minute, func(ctx context.Context) {
 			if err := repo.RecoverHLTVPublication(ctx); err != nil {
 				log.WarnContext(ctx, "recover stored HLTV publication date", "error", err)
 			}
 			hltvSync.RefreshFromCache(ctx)
-		}, vrsApifySync.RefreshFromCache)
+		}}, backgroundJob{"cache-valve-apify", 5 * time.Minute, vrsApifySync.RefreshFromCache})
 	}
 
+	if cfg.OpenDotaEnabled {
+		sync := &app.RankingSync{Metrics: metrics, Source: enrichment.SourceOpenDota, Provider: &opendota.Provider{BaseURL: "https://api.opendota.com/api", Client: httpClient, Clock: clock}, Teams: repo, Rankings: repo, Identity: repo, State: state, Snapshots: repo, TeamLogos: repo, Lock: lock, Log: log}
+		b.Jobs = append(b.Jobs, backgroundJob{"opendota-rankings", 24 * time.Hour, sync.Dispatch})
+	}
+	return b
+}
+
+func enrichmentMetadata(cfg app.EnrichmentConfig) enrichmentBuild {
+	b := enrichmentBuild{Intervals: map[enrichment.Source]time.Duration{}}
 	// SourceValveVRS is registered once here, covering either or both of
 	// the free and paid syncs above being the one(s) running —
 	// team-matching against VALVE_VRS only needs at least one of them
@@ -161,11 +170,26 @@ func buildEnrichment(
 	}
 
 	if cfg.OpenDotaEnabled {
-		sync := &app.RankingSync{Metrics: metrics, Source: enrichment.SourceOpenDota, Provider: &opendota.Provider{BaseURL: "https://api.opendota.com/api", Client: httpClient, Clock: clock}, Teams: repo, Rankings: repo, Identity: repo, State: state, Snapshots: repo, TeamLogos: repo, Lock: lock, Log: log}
-		b.Jobs = append(b.Jobs, backgroundJob{"opendota-rankings", 24 * time.Hour, sync.Dispatch})
 		b.Sources = append(b.Sources, enrichment.SourceOpenDota)
 		b.TeamMatchSources = append(b.TeamMatchSources, enrichment.SourceOpenDota)
 		b.Intervals[enrichment.SourceOpenDota] = 24 * time.Hour
 	}
 	return b
+}
+
+func runRankingTask(ctx context.Context, repo *pg.EnrichmentRepository, name string, interval time.Duration, task func(context.Context), log *slog.Logger) {
+	claim, err := repo.ClaimRankingRefresh(ctx, name)
+	if err != nil {
+		log.Warn("ranking refresh admission failed", "job", name, "reason", common.OperationalFailure(err))
+		return
+	}
+	if claim == 0 {
+		return
+	}
+	task(ctx)
+	if ctx.Err() == nil {
+		if err := repo.FinishRankingRefresh(ctx, name, claim, interval); err != nil {
+			log.Warn("ranking refresh completion failed", "job", name, "reason", common.OperationalFailure(err))
+		}
+	}
 }
