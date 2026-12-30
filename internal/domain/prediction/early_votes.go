@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // TelegramVote may arrive before the sendPoll response is stored.

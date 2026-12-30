@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 //go:embed i18n/messages_en.properties i18n/messages_ru.properties

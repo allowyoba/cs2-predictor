@@ -8,10 +8,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/subscription"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/subscription"
+	"cybersport-predictor/internal/platform/common"
 )
 
 var offerNow = time.Date(2026, 9, 28, 9, 0, 0, 0, time.UTC)

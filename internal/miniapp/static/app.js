@@ -3059,7 +3059,7 @@
       const url = URL.createObjectURL(data);
       const link = el('a');
       link.href = url;
-      link.download = 'cs2-predictor.ics';
+      link.download = 'cybersport-predictor.ics';
       document.body.append(link);
       link.click();
       link.remove();

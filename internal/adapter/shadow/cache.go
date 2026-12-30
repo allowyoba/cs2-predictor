@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"cs2predictor/internal/platform/quota"
+	"cybersport-predictor/internal/platform/quota"
 )
 
 type catalogStore interface {

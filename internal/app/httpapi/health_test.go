@@ -12,10 +12,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type fakePinger struct{ err error }

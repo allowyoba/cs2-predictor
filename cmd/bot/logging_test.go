@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"cs2predictor/internal/adapter/telegram"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/adapter/telegram"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestOperationalLogging(t *testing.T) {

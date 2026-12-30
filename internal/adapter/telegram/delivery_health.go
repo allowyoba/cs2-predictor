@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func (h *UpdateHandler) deliveryView(ctx context.Context, target replyTarget, user common.UserID, locale common.LocaleCode) error {

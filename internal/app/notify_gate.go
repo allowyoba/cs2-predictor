@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // NotifyGate is the single question every proactive message has to pass:

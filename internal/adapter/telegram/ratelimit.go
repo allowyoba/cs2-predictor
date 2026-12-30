@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Pace requests against all three budgets: roughly 30 messages/sec overall, 1/sec per

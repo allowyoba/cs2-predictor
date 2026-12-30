@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 func TestPollScoringUsesPublishedRules(t *testing.T) {

@@ -4,7 +4,7 @@ package openrouter
 import (
 	"bytes"
 	"context"
-	"cs2predictor/internal/platform/quota"
+	"cybersport-predictor/internal/platform/quota"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"cs2predictor/internal/domain/aipredictor"
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/aipredictor"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 const account = "openrouter-ai"

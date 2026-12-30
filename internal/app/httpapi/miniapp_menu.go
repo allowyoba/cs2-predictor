@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func menuHandler(deps MiniAppDeps, menu common.MenuSurface) http.Handler {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/feedback"
+	"cybersport-predictor/internal/domain/feedback"
 )
 
 // Config is the full application configuration, loaded from environment

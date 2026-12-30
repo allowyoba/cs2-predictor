@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Telegram may include the bot name in a command selected from the menu.

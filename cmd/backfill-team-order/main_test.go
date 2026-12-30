@@ -13,13 +13,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"cs2predictor/cmd/internal/diagnostics"
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/cmd/internal/diagnostics"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func newTestPool(t *testing.T) (*pgxpool.Pool, context.Context) {

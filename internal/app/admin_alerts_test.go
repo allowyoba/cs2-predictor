@@ -11,8 +11,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type adminAlertOutbox struct {

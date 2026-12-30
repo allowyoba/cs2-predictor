@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // CompetitionRepository implements competition.Catalog against

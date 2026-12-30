@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 const checkedMessage = `{"message_id":18,"message_thread_id":9,"chat":{"type":"supergroup","id":-883},"edit_date":150,

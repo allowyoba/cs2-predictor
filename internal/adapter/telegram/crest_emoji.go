@@ -6,8 +6,8 @@ import (
 	"sync"
 	"unicode/utf16"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Team crests as custom emoji.

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // providerStatusView answers "is anything actually broken right now?" for

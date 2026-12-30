@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"time"
 
-	"cs2predictor/internal/platform/quota"
+	"cybersport-predictor/internal/platform/quota"
 )
 
 type Budget interface {

@@ -7,8 +7,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"cs2predictor/internal/domain/subscription"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/subscription"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // SubscriptionRepository implements subscription.Repository against

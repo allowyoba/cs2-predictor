@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // The Ideas channel is the one surface anybody on the internet can write

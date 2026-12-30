@@ -1,7 +1,7 @@
 package chat
 
 import (
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Moderator/ModeratorInfo and the Permission model — an internally flagged

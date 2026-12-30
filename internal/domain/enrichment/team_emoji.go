@@ -3,7 +3,7 @@ package enrichment
 import (
 	"context"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // A team crest as a Telegram custom emoji.

@@ -3,8 +3,8 @@ package scoring
 import (
 	"testing"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Exact scoring rules the leaderboard depends on.

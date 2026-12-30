@@ -1,4 +1,4 @@
-// Command bot is the CS2 Predictor Telegram bot — composition root.
+// Command bot is the Cybersport Predictor Telegram bot — composition root.
 package main
 
 import (
@@ -19,21 +19,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"cs2predictor/internal/adapter/oddspapi"
-	"cs2predictor/internal/adapter/openrouter"
-	"cs2predictor/internal/adapter/pandascore"
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/adapter/shadow"
-	"cs2predictor/internal/adapter/telegram"
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/app/httpapi"
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/donation"
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/adapter/oddspapi"
+	"cybersport-predictor/internal/adapter/openrouter"
+	"cybersport-predictor/internal/adapter/pandascore"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/adapter/shadow"
+	"cybersport-predictor/internal/adapter/telegram"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/app/httpapi"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/donation"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/matchcard"
 )
 
 // version/commit/buildTime are set via -ldflags at build time (see
@@ -704,7 +704,7 @@ func run() error {
 		})
 
 	}
-	log.Info("starting cs2predictor bot", "role", role, "port", cfg.Port, "version", version, "commit", commit)
+	log.Info("starting cybersport-predictor bot", "role", role, "port", cfg.Port, "version", version, "commit", commit)
 	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}

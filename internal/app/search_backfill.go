@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // searchBackfillBatch bounds one pass. The catalogue is thousands of rows at

@@ -5,7 +5,7 @@ import (
 	"io"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 type trainingExample struct {

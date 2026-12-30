@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 func TestSeriesUsesMapOrderAndStopsAtWinningScore(t *testing.T) {

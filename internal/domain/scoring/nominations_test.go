@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestMostActiveChat(t *testing.T) {

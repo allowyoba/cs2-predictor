@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/platform/matchcard"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )

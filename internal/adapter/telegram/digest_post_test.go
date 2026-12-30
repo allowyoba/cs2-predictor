@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type digestDestination struct {

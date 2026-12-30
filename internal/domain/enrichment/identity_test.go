@@ -3,7 +3,7 @@ package enrichment
 import (
 	"testing"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestMatchTeam_CaseInsensitiveExactName(t *testing.T) {

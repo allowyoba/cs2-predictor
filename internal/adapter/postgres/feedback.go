@@ -6,8 +6,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"cs2predictor/internal/domain/feedback"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/feedback"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // FeedbackRepository implements feedback.Repository against

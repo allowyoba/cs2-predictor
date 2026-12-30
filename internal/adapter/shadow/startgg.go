@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/platform/quota"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/platform/quota"
 )
 
 type setEvidence struct {

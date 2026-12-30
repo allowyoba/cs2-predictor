@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/scoring"
 )
 
 func (d duelPanel) setup(ctx context.Context, group chat.Settings, a []string) error {

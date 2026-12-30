@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 var milestoneNow = time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)

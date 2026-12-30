@@ -3,11 +3,11 @@
 package postgres_test
 
 import (
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/subscription"
-	"cs2predictor/internal/platform/common"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/subscription"
+	"cybersport-predictor/internal/platform/common"
 	"fmt"
 	"testing"
 	"time"

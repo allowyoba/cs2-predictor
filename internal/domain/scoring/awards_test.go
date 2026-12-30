@@ -3,7 +3,7 @@ package scoring
 import (
 	"testing"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func standing(id int64, name string, points, exact, correct, predictions int) UserStanding {

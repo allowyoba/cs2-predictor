@@ -29,12 +29,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"cs2predictor/cmd/internal/diagnostics"
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/cmd/internal/diagnostics"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // affectedMatch pins down exactly the state observed during investigation

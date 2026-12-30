@@ -41,7 +41,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -trimpath \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildTime=${BUILD_TIME}" \
-    -o /out/cs2predictor ./cmd/bot
+    -o /out/cybersport-predictor ./cmd/bot
 
 FROM alpine:3.25
 
@@ -54,10 +54,10 @@ RUN apk upgrade --no-cache && \
     adduser -D -u 10001 app
 
 WORKDIR /app
-COPY --from=build /out/cs2predictor /app/cs2predictor
+COPY --from=build /out/cybersport-predictor /app/cybersport-predictor
 COPY internal/platform/matchcard/assets/OFL.txt internal/platform/matchcard/assets/NOTICE.md /usr/share/licenses/noto-cjk/
 USER app
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=5 \
     CMD curl --fail --silent http://localhost:8080/healthz/live || exit 1
-ENTRYPOINT ["/app/cs2predictor"]
+ENTRYPOINT ["/app/cybersport-predictor"]

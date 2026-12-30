@@ -6,8 +6,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/enrichment"
 )
 
 var _ enrichment.GameLogoCache = (*EnrichmentRepository)(nil)

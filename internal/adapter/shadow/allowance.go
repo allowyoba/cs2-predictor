@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/platform/quota"
+	"cybersport-predictor/internal/platform/quota"
 )
 
 const linkUsageURL = "https://oddslink.app/v1/account/usage"

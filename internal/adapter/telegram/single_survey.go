@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/chat"
 )
 
 func (h *UpdateHandler) surveyQuestion(ctx context.Context, cb *CallbackQuery, target replyTarget, s chat.Settings, data string) (bool, error) {

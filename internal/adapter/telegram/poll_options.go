@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/platform/common"
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/matchcard"
 )
 
 func (g *PollGateway) pollOptions(ctx context.Context, poll prediction.Poll, payload map[string]any) error {

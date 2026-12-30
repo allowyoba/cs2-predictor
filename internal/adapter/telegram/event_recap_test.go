@@ -13,9 +13,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/matchcard"
 )
 
 func recapMessage(t *testing.T, event string, points int) common.OutboxMessage {

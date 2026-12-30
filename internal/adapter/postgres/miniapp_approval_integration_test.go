@@ -5,8 +5,8 @@ package postgres_test
 import (
 	"testing"
 
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/platform/common"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestMiniAppApprovalSettingDefaultAndPersistence(t *testing.T) {

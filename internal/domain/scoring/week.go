@@ -3,7 +3,7 @@ package scoring
 import (
 	"time"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 type WeekPick struct {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 // Each game's own logo, mirrored here.

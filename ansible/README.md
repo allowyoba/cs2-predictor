@@ -472,7 +472,7 @@ Example `release-vars.yml`:
 ```yaml
 release_tag: v1.0.1
 release_dir: /absolute/path/to/checked-out-release
-app_image: ghcr.io/allowyoba/cs2-predictor@sha256:REPLACE_WITH_VERIFIED_DIGEST
+app_image: ghcr.io/allowyoba/cybersport-predictor@sha256:REPLACE_WITH_VERIFIED_DIGEST
 ```
 
 `release_dir` is local to the Ansible controller and must contain
@@ -554,12 +554,12 @@ python3 -m venv .venv-ansible
 .venv-ansible/bin/ansible-playbook -i ansible/inventory.example.yml ansible/firewall.yml --syntax-check
 shellcheck scripts/configure-repository.sh ansible/roles/host_firewall/files/cs2predictor-firewall
 
-docker build -t cs2predictor-ansible-tests -f ansible/tests/Dockerfile ansible
+docker build -t cybersport-predictor-ansible-tests -f ansible/tests/Dockerfile ansible
 docker run --rm \
   -v "$PWD/ansible:/src/ansible:ro" \
   -v "$PWD/docker:/src/docker:ro" \
   -v "$PWD/scripts:/src/scripts:ro" \
-  cs2predictor-ansible-tests
+  cybersport-predictor-ansible-tests
 ```
 
 The Ansible unit/integration-style tests cover controller input validation, dynamic inventory, configuration backup,

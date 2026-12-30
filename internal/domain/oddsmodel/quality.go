@@ -3,7 +3,7 @@ package oddsmodel
 import (
 	"math"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 // ForecastLoss uses the complete score distribution, including tied top scores.

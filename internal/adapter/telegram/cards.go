@@ -14,11 +14,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/election"
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/election"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/matchcard"
 	"github.com/google/uuid"
 )
 

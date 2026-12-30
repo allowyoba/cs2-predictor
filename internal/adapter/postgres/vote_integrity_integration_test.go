@@ -8,7 +8,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	pg "cs2predictor/internal/adapter/postgres"
+	pg "cybersport-predictor/internal/adapter/postgres"
 )
 
 func TestVoteIntegrityAndIdempotentRestore(t *testing.T) {

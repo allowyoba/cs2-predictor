@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/oddsmodel"
-	"cs2predictor/internal/platform/quota"
+	"cybersport-predictor/internal/domain/oddsmodel"
+	"cybersport-predictor/internal/platform/quota"
 )
 
 type usageStore struct {

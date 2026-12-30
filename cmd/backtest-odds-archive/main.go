@@ -13,11 +13,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"cs2predictor/cmd/internal/diagnostics"
-	"cs2predictor/internal/adapter/oddspapi"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/oddsmodel"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/cmd/internal/diagnostics"
+	"cybersport-predictor/internal/adapter/oddspapi"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/oddsmodel"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type archiveRecord struct {

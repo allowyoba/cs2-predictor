@@ -8,8 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func (r *PredictionRepository) PendingPublications(ctx context.Context) ([]common.PollID, error) {

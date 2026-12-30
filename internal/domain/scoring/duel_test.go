@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestDuelPlanCalendarAndOutdatedKeyboard(t *testing.T) {

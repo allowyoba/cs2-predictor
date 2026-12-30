@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // hostStatusView answers "how close is the machine itself to trouble right

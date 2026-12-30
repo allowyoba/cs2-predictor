@@ -3,7 +3,7 @@ package postgres
 import (
 	"context"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func (r *ScoringRepository) EventSettlementsReady(ctx context.Context, chatID common.ChatID, eventID common.EventID) (bool, error) {

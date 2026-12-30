@@ -2,8 +2,8 @@ package postgres
 
 import (
 	"context"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Standard activity includes every native prediction; odds-only activity requires a valid settled snapshot.

@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"cs2predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/domain/prediction"
 )
 
 func lockTelegramPollID(ctx context.Context, ex dbtx, telegramPollID string) error {

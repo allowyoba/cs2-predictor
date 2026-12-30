@@ -7,7 +7,7 @@ import (
 	"maps"
 	"strings"
 
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/platform/matchcard"
 )
 
 // Only an explicit media rejection is safe to retry as a plain poll.

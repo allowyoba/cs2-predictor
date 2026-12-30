@@ -1,6 +1,6 @@
 package scoring
 
-import "cs2predictor/internal/domain/competition"
+import "cybersport-predictor/internal/domain/competition"
 
 // The denominator includes the viewer. A plurality isn't a majority.
 type PollConsensus struct {

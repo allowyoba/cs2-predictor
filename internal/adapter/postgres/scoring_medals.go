@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func (r *ScoringRepository) MedalCounts(ctx context.Context, chatID common.ChatID) (map[common.UserID]scoring.MedalCount, error) {

@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/domain/subscription"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/domain/subscription"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // A screen with no buttons at all is a dead end: in a private chat there

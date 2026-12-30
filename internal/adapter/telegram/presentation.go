@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type presentationKey struct{}

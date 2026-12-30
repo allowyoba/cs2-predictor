@@ -3,7 +3,7 @@ package telegram
 import (
 	"context"
 	"crypto/sha256"
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/platform/matchcard"
 	"encoding/json"
 	"fmt"
 	"strconv"

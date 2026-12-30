@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Nobody else's server should be serving our users.

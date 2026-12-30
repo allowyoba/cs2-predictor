@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func (r *OddsRepository) RecordOddsAttempt(ctx context.Context, match common.MatchID, window int, reason string, at time.Time) error {

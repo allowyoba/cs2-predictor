@@ -7,8 +7,8 @@ import (
 	"sort"
 	"time"
 
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // The Mini App's period/chat results screen: the same question the bot's

@@ -7,7 +7,7 @@ import (
 	"log"
 	"log/slog"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // InstallLogger filters structured fields and suppresses unstructured library output.

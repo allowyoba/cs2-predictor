@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // A Monday 23:00 UTC — the instant the weekly gate opens, and the one the

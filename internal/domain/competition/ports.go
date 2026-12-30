@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // ErrEventNotFound/ErrMatchNotFound mark a lookup that was expected to

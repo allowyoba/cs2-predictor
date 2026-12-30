@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // callbackDataLimit is Telegram's hard cap on callback_data (64 bytes).

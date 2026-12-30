@@ -13,11 +13,11 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // PollEnrichmentSources holds optional rankings. Form and meetings use local results.

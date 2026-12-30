@@ -2,8 +2,8 @@ package httpapi
 
 import (
 	"context"
-	"cs2predictor/internal/domain/donation"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/donation"
+	"cybersport-predictor/internal/platform/common"
 	"encoding/json"
 	"errors"
 	"io"

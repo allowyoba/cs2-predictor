@@ -1,8 +1,8 @@
 package httpapi
 
 import (
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/scoring"
 	"net/http"
 	"slices"
 )

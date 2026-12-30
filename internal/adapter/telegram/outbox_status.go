@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // The undelivered-messages panel: what the transactional outbox gave up on,

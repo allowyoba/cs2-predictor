@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/adapter/telegram"
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/platform/common"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/adapter/telegram"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestNativeVoteInbox(t *testing.T) {

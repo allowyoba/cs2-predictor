@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type personalScheduleReader interface {
@@ -81,7 +81,7 @@ func scheduleHandler(deps MiniAppDeps, authz MiniAppAuthorizer) http.Handler {
 				return
 			}
 			w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
-			w.Header().Set("Content-Disposition", `attachment; filename="cs2-predictor.ics"`)
+			w.Header().Set("Content-Disposition", `attachment; filename="cybersport-predictor.ics"`)
 			_, _ = w.Write([]byte(scheduleCalendar(items, now)))
 			return
 		}
@@ -113,7 +113,7 @@ func scheduleCalendar(items []scoring.ScheduledPrediction, now time.Time) string
 		output.WriteString(value[offset:])
 		output.WriteString("\r\n")
 	}
-	for _, value := range []string{"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//CS2 Predictor//Schedule//EN", "CALSCALE:GREGORIAN"} {
+	for _, value := range []string{"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Cybersport Predictor//Schedule//EN", "CALSCALE:GREGORIAN"} {
 		line(value)
 	}
 	for _, item := range items {

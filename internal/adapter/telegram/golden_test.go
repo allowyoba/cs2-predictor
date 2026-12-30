@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Golden files make message layout changes visible in review; key parity and numeric

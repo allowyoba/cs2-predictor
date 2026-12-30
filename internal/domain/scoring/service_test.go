@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // fakeVotes supplies fixed votes for Settle and embeds prediction.Repository

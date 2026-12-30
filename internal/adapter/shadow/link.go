@@ -1,8 +1,8 @@
 package shadow
 
 import (
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/domain/oddsmodel"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/domain/oddsmodel"
 	"strings"
 	"time"
 )

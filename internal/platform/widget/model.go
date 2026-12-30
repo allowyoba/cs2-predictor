@@ -3,7 +3,7 @@ package widget
 
 import (
 	"context"
-	"cs2predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/domain/scoring"
 	"time"
 )
 

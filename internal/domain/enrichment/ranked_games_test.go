@@ -3,7 +3,7 @@ package enrichment
 import (
 	"testing"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 // The organisations behind these rankings field rosters in several games

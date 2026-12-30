@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"slices"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/scoring"
 )
 
 func comparisonHandler(deps MiniAppDeps, authz MiniAppAuthorizer) http.Handler {

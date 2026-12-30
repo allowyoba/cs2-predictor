@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/platform/common"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestNIPRankingMigrationPreservesRankingAndIdentity(t *testing.T) {

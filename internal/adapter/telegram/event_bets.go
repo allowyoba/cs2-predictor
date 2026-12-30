@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // eventBetsMaxRows bounds one tournament's worth of matches read for a

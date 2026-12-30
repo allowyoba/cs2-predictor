@@ -2,14 +2,14 @@ package shadow
 
 import (
 	"context"
-	"cs2predictor/internal/domain/oddsmodel"
+	"cybersport-predictor/internal/domain/oddsmodel"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
-	"cs2predictor/internal/platform/quota"
+	"cybersport-predictor/internal/platform/quota"
 )
 
 type Fixture struct {

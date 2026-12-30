@@ -4,9 +4,9 @@ import (
 	"context"
 	"strconv"
 
-	"cs2predictor/internal/domain/scoring"
-	"cs2predictor/internal/platform/common"
-	"cs2predictor/internal/platform/matchcard"
+	"cybersport-predictor/internal/domain/scoring"
+	"cybersport-predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/matchcard"
 )
 
 func rankingCard(texts *Texts, locale common.LocaleCode, title, period string, odds bool) matchcard.Scene {

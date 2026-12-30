@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Everything the bot shows in a private chat used to be rendered in the

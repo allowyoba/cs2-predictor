@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	pg "cs2predictor/internal/adapter/postgres"
+	pg "cybersport-predictor/internal/adapter/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

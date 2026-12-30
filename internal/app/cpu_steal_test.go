@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"testing"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestCPUStealUsesIntervalAndExcludesGuestCounters(t *testing.T) {

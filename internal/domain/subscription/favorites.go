@@ -2,7 +2,7 @@ package subscription
 
 import (
 	"context"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type Favorite struct {

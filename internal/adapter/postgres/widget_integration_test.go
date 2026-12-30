@@ -3,9 +3,9 @@
 package postgres_test
 
 import (
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/platform/common"
-	"cs2predictor/internal/platform/widget"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/widget"
 	"github.com/google/uuid"
 	"testing"
 	"time"

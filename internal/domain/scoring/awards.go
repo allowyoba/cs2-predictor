@@ -4,7 +4,7 @@ import (
 	"context"
 	"sort"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Nomination keys. Stable: they travel through the outbox payload and the

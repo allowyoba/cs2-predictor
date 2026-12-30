@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/feedback"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/feedback"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // The conversation around the Ideas channel: what the person is told

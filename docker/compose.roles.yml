@@ -1,4 +1,4 @@
-name: cs2predictor-roles-lab
+name: cybersport-predictor-roles-lab
 
 x-database: &database
   DATABASE_URL: postgresql://db:5432/fixture

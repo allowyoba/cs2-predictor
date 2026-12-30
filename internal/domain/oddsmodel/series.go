@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 // Series gives the distribution of final scores for an ordered set of map probabilities.

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/domain/feedback"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/feedback"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // memFeedback is an in-memory feedback.Repository: enough of one to let the

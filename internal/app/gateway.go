@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // ProviderRoutingConfig controls provider order, health thresholds, and

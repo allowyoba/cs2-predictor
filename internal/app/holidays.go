@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"strconv"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type HolidayScheduler struct {

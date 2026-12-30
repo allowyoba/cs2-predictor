@@ -6,15 +6,15 @@ import (
 	"net/http"
 	"time"
 
-	"cs2predictor/internal/adapter/apifyhltv"
-	"cs2predictor/internal/adapter/opendota"
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/adapter/valvevrs"
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/competition"
-	"cs2predictor/internal/domain/enrichment"
-	"cs2predictor/internal/domain/subscription"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/adapter/apifyhltv"
+	"cybersport-predictor/internal/adapter/opendota"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/adapter/valvevrs"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/enrichment"
+	"cybersport-predictor/internal/domain/subscription"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // backgroundJob pairs a scheduled sync job's Dispatch method with the

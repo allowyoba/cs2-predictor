@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // allNotificationsOn stands for a deployment where every switch has been

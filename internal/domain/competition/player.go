@@ -3,7 +3,7 @@ package competition
 import (
 	"context"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // Player is one person on a team's roster. The nickname is the identity as

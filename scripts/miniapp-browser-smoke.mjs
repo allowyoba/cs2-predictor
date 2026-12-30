@@ -792,7 +792,7 @@ try {
   await cancelledExport;
   const download = page.waitForEvent('download');
   await page.locator('#exportSchedule').click();
-  assert.equal((await download).suggestedFilename(), 'cs2-predictor.ics');
+  assert.equal((await download).suggestedFilename(), 'cybersport-predictor.ics');
   await page.locator('section[data-screen="schedule"] [data-go="favorites"]').click();
   const teamsView = page.locator('#favoritesSurface');
   await teamsView.getByText('Visible teams').waitFor();

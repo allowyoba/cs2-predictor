@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // fakeDeadLetters is a queue reader whose contents a test can change

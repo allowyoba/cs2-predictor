@@ -1,7 +1,7 @@
 package oddsmodel
 
 import (
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 	"math"
 	"testing"
 	"time"

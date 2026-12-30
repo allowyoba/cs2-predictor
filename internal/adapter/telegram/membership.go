@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // MembershipAdapter implements chat.MembershipGateway via getChatMember,

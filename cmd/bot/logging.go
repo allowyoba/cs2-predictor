@@ -4,7 +4,7 @@ import (
 	"io"
 	"log/slog"
 
-	"cs2predictor/cmd/internal/diagnostics"
+	"cybersport-predictor/cmd/internal/diagnostics"
 )
 
 func installLogger(w io.Writer, level slog.Level) *slog.Logger {

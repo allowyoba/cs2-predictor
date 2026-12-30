@@ -3,7 +3,7 @@ package telegram
 import (
 	"testing"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 )
 
 // A team's country is already in the catalog (PandaScore fills it for about

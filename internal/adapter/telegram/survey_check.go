@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"cs2predictor/internal/domain/chat"
-	"cs2predictor/internal/domain/election"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/domain/chat"
+	"cybersport-predictor/internal/domain/election"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // SurveyCheckPublisher verifies only the bot's own overdue polls.

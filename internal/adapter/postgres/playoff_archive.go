@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"cs2predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/competition"
 	"github.com/jackc/pgx/v5"
 )
 

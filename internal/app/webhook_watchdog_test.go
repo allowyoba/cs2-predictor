@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 )
 
 // fakeInspector replays a scripted sequence of getWebhookInfo answers, one

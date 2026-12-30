@@ -16,11 +16,11 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	pg "cs2predictor/internal/adapter/postgres"
-	"cs2predictor/internal/adapter/telegram"
-	"cs2predictor/internal/app"
-	"cs2predictor/internal/domain/prediction"
-	"cs2predictor/internal/platform/common"
+	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/adapter/telegram"
+	"cybersport-predictor/internal/app"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/platform/common"
 )
 
 func TestAnonymousSurveyWebhookToTopic(t *testing.T) {

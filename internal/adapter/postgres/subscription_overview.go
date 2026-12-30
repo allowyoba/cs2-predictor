@@ -2,7 +2,7 @@ package postgres
 
 import (
 	"context"
-	"cs2predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/common"
 	"errors"
 	"github.com/jackc/pgx/v5"
 )
