@@ -110,6 +110,7 @@ func (s *Service) ReceiveTelegramVote(ctx context.Context, botID int64, pollID s
 	}
 	inbox, ok := s.repo.(interface {
 		EnqueueTelegramVote(context.Context, int64, string, TelegramVote) (bool, error)
+		WithTelegramPoll(context.Context, string, func(context.Context, Poll) error) error
 	})
 	if !ok || botID <= 0 || vote.ReceivedAt.IsZero() {
 		return errors.New("vote inbox not configured")
@@ -127,10 +128,7 @@ func (s *Service) ReceiveTelegramVote(ctx context.Context, botID int64, pollID s
 	// A failed fast path leaves the durable vote for the close sweep.
 	fast, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	poll, err := s.repo.FindByTelegramPollID(fast, pollID)
-	if err == nil && poll != nil {
-		err = s.withCurrentPoll(fast, poll.ID, s.applyEarlyVotes)
-	}
+	err = inbox.WithTelegramPoll(fast, pollID, s.applyEarlyVotes)
 	if err != nil {
 		s.observe("early_vote_replay", "deferred", start, 0)
 	}
