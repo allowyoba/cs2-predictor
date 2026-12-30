@@ -410,8 +410,13 @@ func (p *MatchPublication) Reconcile(ctx context.Context) {
 	var sent int
 	acquired, err := p.Eve.Lock.Execute(ctx, "cs2predictor:repair-poll-publications", func(ctx context.Context) error {
 		var err error
-		sent, err = p.reconcile(ctx)
-		return err
+		var repairErr error
+		if p.Predictions != nil {
+			sent, repairErr = p.Predictions.RecoverPublications(ctx)
+		}
+		created, err := p.reconcile(ctx)
+		sent += created
+		return errors.Join(err, repairErr)
 	})
 	result := "success"
 	if err != nil {
