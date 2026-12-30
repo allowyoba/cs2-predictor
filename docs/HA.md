@@ -12,9 +12,9 @@ Never combine an all-in-one process and split roles on the same database.
 |---|---|---|
 | omitted or `all` | All routes | Apply migrations and run every enabled job |
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
-| `delivery` | Operations only | Outbox, poll publication and recovery |
+| `delivery` | Operations only | Outbox, poll publication, closure, cancellation and recovery |
 | `worker` | Operations only | Result acknowledgement |
-| `game` | Operations only | Apply match snapshots, handle tournament reactions, close polls, manage internal odds and reconcile settlements |
+| `game` | Operations only | Apply match snapshots, handle tournament reactions, queue closures, manage internal odds and reconcile settlements |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
 | `data` | Operations only | Rankings and startup cache refresh, PandaScore events, match snapshots and rosters, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
 | `intelligence` | Operations only | AI forecasts when OPENROUTER_API_KEY is set |
@@ -107,25 +107,36 @@ Regular and full sweep times, pending retries and interrupted full sweeps
 follow the producer revision in PostgreSQL. Retain one collector until
 provider usage and freshness have been measured under failover.
 
-Game requires Telegram credentials for bot identity, closing and cancelling polls.
+Game requires Telegram credentials for bot identity.
 Omit webhook secrets, provider tokens and AI keys. Match the compact settings
 for rankings, polls, timeouts, operator notifications and Mini App links.
 Reserve at least 12 database connections for game (the default). Add this
-pool to the total before split deployment. Verify all nine game jobs and
+pool to the total before split deployment. Verify all eight game jobs and
 absence of public routes. Stop game before restoring an older scheduler
 that owns these timers. Publication repair runs in delivery.
 Vote intake still runs in API.
 
-For split delivery apply migration 177 first. Stop the old scheduler and
-worker before starting delivery. Verify outbox and repair-poll-publications
+For split delivery apply migrations 177 and 178 first. Stop the old scheduler and
+worker before starting delivery. Verify outbox, close-due-polls and repair-poll-publications
 on delivery only. Start the new worker and verify confirm-results there.
 Replace producers only after the new consumer is ready. API and game
 enqueue a versioned telegram.match-poll request per match and chat under
 the publication lock. Delivery reloads the match, current audience, topic
 and announcement window. It uses the same poll lock, attempt tracking
 and receipt recovery as direct compact publication. An ambiguous send
-stays reserved. Do not clear the attempt to retry. Closing and cancelling
-remain in game. Interactive responses remain in API.
+stays reserved. Do not clear the attempt to retry. Interactive responses remain in API.
+
+Stop the old game timer before transferring close-due-polls to delivery.
+Game queues closures with the match snapshot. Delivery also discovers
+expired deadlines. It locks the match and poll, checks the claim revision,
+and re-evaluates the current status and deadline before stopPoll. A failed
+transaction leaves the request due after 5 to 160 seconds of backoff.
+Only stopPoll can be retried after uncertain closure. A successful commit
+records the poll status, removes the request and wakes pending settlement.
+Open polls block their own result and that chat’s tournament recap.
+Monitor pending_poll_closure counts, attempts and overdue retry_at.
+Drain the queue before restoring an older game and delivery pair.
+Keep migration 178 in place. Compact still closes directly.
 
 Delivery uses the Telegram token, no webhook or sports keys. Worker only
 needs process and database settings. Default pool limits are 10 for API,

@@ -527,6 +527,9 @@ func run() error {
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Metrics: metrics, Log: log,
 		MatchSyncColdInterval: cfg.SyncMatchesColdInterval, MatchSyncInterval: cfg.SyncMatchesDelay,
 	}
+	if role == roleGame || role == roleDelivery {
+		synchronizer.PollClosures = catalog
+	}
 	if cfg.CrestEmojiOwnerID != 0 {
 		// Emoji made on an earlier run are usable at once; the sync below
 		// only adds what is missing.
@@ -559,7 +562,6 @@ func run() error {
 		runBackgroundAfter("reconcile-event-offers", cfg.SyncEventsDelay, min(cfg.SyncEventsDelay, 35*time.Second), eventOffers.Dispatch)
 		oddsLifecycle := &app.OddsLifecycle{BotID: botUser.ID, Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
-		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 
 	}
 	if role == roleGame {
@@ -642,6 +644,7 @@ func run() error {
 		if !cfg.SchedulingEnabled {
 			return
 		}
+		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
 		runBackground("outbox", cfg.OutboxDelay, dispatcher.Dispatch)
 	}

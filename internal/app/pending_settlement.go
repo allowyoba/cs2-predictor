@@ -151,6 +151,12 @@ func (s *CompetitionSynchronization) retryMatchSettlement(ctx context.Context, s
 }
 
 func (s *CompetitionSynchronization) closeAndSettleMatch(ctx context.Context, match competition.Match) error {
+	if s.PollClosures != nil {
+		if err := s.PollClosures.QueuePollClosures(ctx, match); err != nil {
+			return err
+		}
+		return s.settleFinishedMatch(ctx, match)
+	}
 	_, closeErr := s.Predictions.CloseForRunningMatch(ctx, match.ID)
 	return errors.Join(closeErr, s.settleFinishedMatch(ctx, match))
 }

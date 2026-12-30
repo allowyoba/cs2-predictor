@@ -120,6 +120,11 @@ func (unavailableClosure) Close(context.Context, prediction.Poll) error {
 }
 
 func TestSettlementRetriesAfterFailedClosure(t *testing.T) {
+	t.Run("compact", func(t *testing.T) { testSettlementClosure(t, false) })
+	t.Run("split", func(t *testing.T) { testSettlementClosure(t, true) })
+}
+
+func testSettlementClosure(t *testing.T, split bool) {
 	pool, ctx, m := normalizationFixture(t)
 	catalog, polls := pg.NewCompetitionRepository(pool), pg.NewPredictionRepository(pool)
 	scores, outbox := pg.NewScoringRepository(pool), pg.NewOutbox(pool)
@@ -156,15 +161,26 @@ func TestSettlementRetriesAfterFailedClosure(t *testing.T) {
 			t.Fatalf("ready=%v pending=%d settled=%d results=%d awards=%d err=%v", ready, pending, settled, results, awards, err)
 		}
 	}
+	if split {
+		s.PollClosures = catalog
+		s.Predictions = prediction.NewService(polls, nil, clock)
+	}
 	s.RetryPendingSettlements(ctx)
 	verify(0)
 	if err := polls.SaveVote(ctx, prediction.Vote{PollID: p.ID, UserID: common.UserID{Value: 1}, DisplayName: "A", OptionIndex: 0, VotedAt: p.ClosesAt.Add(-time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE pending_match_settlement SET retry_at=now()`); err != nil {
-		t.Fatal(err)
+	if split {
+		delivery := prediction.NewService(polls, earlyVoteGateway{}, clock)
+		if n, err := catalog.DeliverPollClosures(ctx, p.ClosesAt.Add(-time.Hour), delivery.DeliverClosure); err != nil || n != 1 {
+			t.Fatalf("delivered=%d error=%v", n, err)
+		}
+	} else {
+		if _, err := pool.Exec(ctx, `UPDATE pending_match_settlement SET retry_at=now()`); err != nil {
+			t.Fatal(err)
+		}
+		s.Predictions = prediction.NewService(polls, earlyVoteGateway{}, clock)
 	}
-	s.Predictions = prediction.NewService(polls, earlyVoteGateway{}, clock)
 	s.RetryPendingSettlements(ctx)
 	s.RetryPendingSettlements(ctx)
 	verify(1)
