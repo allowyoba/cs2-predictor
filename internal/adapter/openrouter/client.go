@@ -20,6 +20,13 @@ import (
 
 const account = "openrouter-ai"
 
+const pricingPolicy = 1
+
+type pricingStore interface {
+	FreeModelCheck(context.Context, string, string, int) (time.Time, time.Time, error)
+	SaveFreeModelCheck(context.Context, string, string, int, time.Time) error
+}
+
 type Client struct {
 	Budget interface {
 		ProviderBackoff(context.Context, string, time.Time) (bool, error)
@@ -125,8 +132,22 @@ func (c *Client) deferRequests(ctx context.Context, retry string, delay time.Dur
 func (c *Client) Prepare(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if time.Since(c.checkedAt) < time.Hour {
+	started := time.Now()
+	if age := started.Sub(c.checkedAt); age >= 0 && age < time.Hour {
 		return nil
+	}
+	store, shared := c.Budget.(pricingStore)
+	var observed time.Time
+	if shared {
+		now, last, err := store.FreeModelCheck(ctx, account, aipredictor.Model, pricingPolicy)
+		if err != nil {
+			return err
+		}
+		if age := now.Sub(last); age >= 0 && age < time.Hour-time.Since(started) {
+			c.checkedAt = started.Add(-age)
+			return nil
+		}
+		observed = now
 	}
 	var catalog struct {
 		Data []struct {
@@ -142,7 +163,12 @@ func (c *Client) Prepare(ctx context.Context) error {
 			continue
 		}
 		if freeTextPricing(m.Pricing) {
-			c.checkedAt = time.Now()
+			if shared {
+				if err := store.SaveFreeModelCheck(ctx, account, aipredictor.Model, pricingPolicy, observed); err != nil {
+					return err
+				}
+			}
+			c.checkedAt = started
 			return nil
 		}
 	}

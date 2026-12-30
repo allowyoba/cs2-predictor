@@ -56,6 +56,16 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  intelligence:
+    <<: *runtime
+    command: ["intelligence"]
+    environment:
+      <<: *database
+      DATABASE_POOL_SIZE: "4"
+      OPENROUTER_API_KEY: local-fixture
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
   maintenance:
     <<: *runtime
     command: ["maintenance"]

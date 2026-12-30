@@ -387,19 +387,9 @@ func LoadConfig() (Config, error) {
 		CircuitBreakerThreshold: circuitThreshold, CircuitBreakerBaseDelay: circuitBaseDelay, CircuitBreakerMaxDelay: circuitMaxDelay,
 	}
 
-	connectTimeout, err := envDuration("HTTP_CONNECT_TIMEOUT", 5*time.Second)
-	if err != nil {
+	if err := loadHTTP(&cfg); err != nil {
 		return Config{}, err
 	}
-	readTimeout, err := envDuration("HTTP_READ_TIMEOUT", 10*time.Second)
-	if err != nil {
-		return Config{}, err
-	}
-	responseTimeout, err := envDuration("HTTP_RESPONSE_TIMEOUT", 10*time.Second)
-	if err != nil {
-		return Config{}, err
-	}
-	cfg.HTTP = HTTPClientConfig{ConnectTimeout: connectTimeout, ReadTimeout: readTimeout, ResponseTimeout: responseTimeout}
 
 	if cfg.SyncEventsDelay, err = envDurationMillis("SYNC_EVENTS_DELAY_MS", 3600000); err != nil {
 		return Config{}, err
@@ -580,6 +570,47 @@ func loadHostLimits() (HostLimits, error) {
 
 // LoadMaintenanceConfig reads only database, process and retention settings.
 func LoadMaintenanceConfig() (Config, error) {
+	cfg, err := loadBackgroundConfig()
+	if err != nil {
+		return Config{}, err
+	}
+	if err := loadRetention(&cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func LoadIntelligenceConfig() (Config, error) {
+	cfg, err := loadBackgroundConfig()
+	if err != nil {
+		return Config{}, err
+	}
+	if err := loadHTTP(&cfg); err != nil {
+		return Config{}, err
+	}
+	cfg.OpenRouterAPIKey = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
+	return cfg, nil
+}
+
+func loadHTTP(cfg *Config) error {
+	connectTimeout, err := envDuration("HTTP_CONNECT_TIMEOUT", 5*time.Second)
+	if err != nil {
+		return err
+	}
+	readTimeout, err := envDuration("HTTP_READ_TIMEOUT", 10*time.Second)
+	if err != nil {
+		return err
+	}
+	responseTimeout, err := envDuration("HTTP_RESPONSE_TIMEOUT", 10*time.Second)
+	if err != nil {
+		return err
+	}
+	cfg.HTTP = HTTPClientConfig{ConnectTimeout: connectTimeout, ReadTimeout: readTimeout, ResponseTimeout: responseTimeout}
+
+	return nil
+}
+
+func loadBackgroundConfig() (Config, error) {
 	var cfg Config
 	cfg.Port = envString("PORT", "8080")
 	cfg.LogLevel = envString("APP_LOG_LEVEL", "INFO")
@@ -590,16 +621,13 @@ func LoadMaintenanceConfig() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.DatabasePoolSize < 3 || cfg.DatabasePoolSize > 65535 {
-		return Config{}, fmt.Errorf("maintenance DATABASE_POOL_SIZE must be between 3 and 65535")
+		return Config{}, fmt.Errorf("background DATABASE_POOL_SIZE must be between 3 and 65535")
 	}
 	if cfg.JobTimeout, err = envDuration("APP_JOB_TIMEOUT", 2*time.Minute); err != nil {
 		return Config{}, err
 	}
 	if cfg.JobTimeout <= 0 {
-		return Config{}, fmt.Errorf("maintenance APP_JOB_TIMEOUT must be positive")
-	}
-	if err := loadRetention(&cfg); err != nil {
-		return Config{}, err
+		return Config{}, fmt.Errorf("background APP_JOB_TIMEOUT must be positive")
 	}
 	return cfg, nil
 }
