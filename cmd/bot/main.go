@@ -59,7 +59,7 @@ func run() error {
 	args := os.Args[1:]
 	if len(args) > 0 {
 		switch runtimeRole(args[0]) {
-		case roleAll, roleAPI, roleGame, roleWorker, roleScheduler, roleMaintenance, roleIntelligence, roleData:
+		case roleAll, roleAPI, roleDelivery, roleGame, roleWorker, roleScheduler, roleMaintenance, roleIntelligence, roleData:
 			if len(args) != 1 {
 				return errors.New("runtime role takes no arguments")
 			}
@@ -84,8 +84,14 @@ func run() error {
 	}
 	load := app.LoadConfig
 	switch role {
-	case roleAPI, roleWorker, roleScheduler:
-		load = app.LoadConsumerConfig
+	case roleDelivery:
+		load = app.LoadDeliveryConfig
+	case roleWorker:
+		load = app.LoadWorkerConfig
+	case roleAPI:
+		load = app.LoadAPIConfig
+	case roleScheduler:
+		load = app.LoadSchedulerConfig
 	case roleGame:
 		load = app.LoadGameConfig
 	case roleData:
@@ -173,6 +179,39 @@ func run() error {
 	}()
 
 	clusterLock := pg.NewClusterLock(pool)
+	outbox := pg.NewOutbox(pool)
+	confirmation := pg.NewRecurringJob(pool, "confirm-results", 1)
+	startWorker := func() {
+		if !cfg.SchedulingEnabled {
+			return
+		}
+		runBackgroundAfter("confirm-results", 10*time.Second, 22*time.Second, func(ctx context.Context) {
+			start := time.Now()
+			claimed, n, err := confirmation.Run(ctx, func(tx context.Context) (int, error) {
+				return outbox.AcknowledgeResults(tx, 32)
+			})
+			if !claimed && err == nil {
+				return
+			}
+			result := "success"
+			if err != nil {
+				result = "error"
+				if errors.Is(err, pg.ErrJobExhausted) {
+					result = "aged"
+				}
+				if errors.Is(err, pg.ErrJobSuperseded) {
+					result = "stale_update"
+				}
+				log.Warn("result acknowledgement failed", "category", result)
+			}
+			metrics.RecordBusiness("result_acknowledgement", result, time.Since(start), n)
+		})
+
+	}
+	if role == roleWorker {
+		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
+		return serveRole(ctx, role, cfg.Port, mux, log, startWorker)
+	}
 	if role.runs("retention") && cfg.SchedulingEnabled && cfg.Retention.Interval > 0 {
 		retentionStore := pg.NewRetentionRepository(pool)
 		retention := &app.RetentionSweep{
@@ -233,7 +272,7 @@ func run() error {
 	chats := pg.NewChatRepository(pool)
 	subscriptions := pg.NewSubscriptionRepository(pool)
 	targetSubscriptions := pg.NewTargetSubscriptionRepository(pool)
-	outbox := pg.NewOutbox(pool)
+
 	runTx := app.TxRunner(func(ctx context.Context, fn func(context.Context) error) error {
 		return pg.RunInTx(ctx, pool, fn)
 	})
@@ -465,6 +504,21 @@ func run() error {
 	mediaFiles := pg.NewTelegramMedia(pool)
 	cards := &telegram.CardManager{Files: mediaFiles, Client: telegramClient, Switches: chats, Logos: enrichmentRepo, Log: log}
 	pollGateway.Cards = cards
+	// Runs on the digest job's own cadence: both are "is anything due for
+	// this chat right now?" sweeps, and neither needs a schedule of its own.
+	eve := &app.EventEveScheduler{
+		Chats: chats, ChatSettings: chats, Subscriptions: subscriptions, Catalog: catalog,
+		Scoring: scoringRepo, Store: reportStore, Outbox: outbox, Switches: chats, Lock: clusterLock,
+		Clock: clock, Log: log, Lead: cfg.EventEveLead, RunTx: runTx,
+	}
+
+	publication := &app.MatchPublication{Eve: eve, Predictions: predictionService, Metrics: metrics}
+	predictionService.PublicationAllowed = publication.Allowed
+	predictionService.DeliveryLock = clusterLock
+
+	if role == roleGame || role == roleAPI || role == roleScheduler {
+		predictionService.RequestPublication = outbox.RequestMatchPoll
+	}
 	synchronizer := &app.CompetitionSynchronization{
 		Snapshots: catalog, Reactions: catalog, Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
 		RunTx: runTx, DeadlineChecks: catalog, DeadlineResponses: catalog, PollSchedules: pollMessages,
@@ -516,6 +570,85 @@ func run() error {
 	electionRepo := pg.NewElectionRepository(pool)
 	electionGateway := &telegram.ElectionGateway{Cards: cards, Widgets: widgets, Client: telegramClient, Chats: chats, Texts: texts}
 	elections := &app.ElectionService{Chats: chats, Active: chats, Scoring: scoringRepo, Store: electionRepo, Switches: chats, Gateway: electionGateway, Clock: clock, Lock: clusterLock, Outbox: outbox, RunTx: runTx, Log: log}
+	digests := &app.DigestScheduler{
+		Odds:    oddsRepo,
+		Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
+		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
+	}
+	holidays := &app.HolidayScheduler{
+		Chats: chats, Store: reportStore, Outbox: outbox, Switches: chats,
+		Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
+	}
+
+	reminders := &app.PollReminderScheduler{
+		Predictions: predictionsRepo, Catalog: catalog, Audience: chats, ChatTitles: chatTitle,
+		Outbox: outbox, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
+		Lead: cfg.PollReminderLead, ParticipantWindow: cfg.PollReminderParticipantWindow,
+	}
+
+	resultPublisher := telegram.NewMatchResultPublisher(telegramClient, chats, texts, *botUser.Username)
+	resultPublisher.Crests = crests
+	resultPublisher.Widgets = widgets
+	resultPublisher.Cards = cards
+	resultPublisher.PinQueue = pollMessages
+	resultPublisher.Receipts = mediaFiles
+	monthly := telegram.NewMonthlyDigestPublisher(telegramClient, chats, texts)
+	annual := telegram.NewAnnualDigestPublisher(telegramClient, chats, texts)
+	eventFinished := telegram.NewEventFinishedPublisher(telegramClient, chats, texts)
+	eventFinished.Cards, eventFinished.Receipts = cards, mediaFiles
+	milestonePublisher := telegram.NewMilestonePublisher(telegramClient, chats, texts)
+	milestonePublisher.Cards = cards
+	monthly.Receipts = mediaFiles
+	annual.Receipts = mediaFiles
+	monthly.Cards, annual.Cards = cards, cards
+
+	dispatcher := &app.OutboxDispatcher{
+		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
+		Publishers: []common.OutboxPublisher{publication,
+			telegram.WithQuietHours(&telegram.HolidayPublisher{Client: telegramClient, Chats: chats, Switches: chats, Texts: texts, Clock: clock}, chats, clock),
+			&telegram.OddsNoticePublisher{Market: market, Catalog: catalog, Client: telegramClient, Chats: chats, Polls: predictionsRepo, Store: oddsRepo, Texts: texts, Clock: clock},
+			telegram.WithQuietHours(&telegram.PollMessagePublisher{Client: telegramClient, Chats: chats, Store: pollMessages, Texts: texts, Clock: clock}, chats, clock),
+			telegram.WithQuietHours(resultPublisher, chats, clock),
+			// Quiet hours apply to the proactive, non-urgent messages a
+			// chat receives; see telegram/quiet_hours.go for what is
+			// deliberately left out of that list.
+			telegram.WithQuietHours(eventFinished, chats, clock),
+			telegram.WithQuietHours(&telegram.SetupSurveyPublisher{Client: telegramClient, Store: outbox, Clock: clock, Chats: chats, Authorization: authorization}, chats, clock),
+			&telegram.SurveyCheckPublisher{Client: telegramClient, Store: outbox, Chats: chats, Texts: texts, Elections: electionRepo},
+			telegram.WithQuietHours(&telegram.SettingsSurveyPublisher{Store: outbox, Client: telegramClient, Chats: chats, Texts: texts}, chats, clock),
+			// The personal half of that recap is a DM, and quiet hours are
+			// a chat's setting — somebody's own inbox isn't the room.
+			telegram.NewEventRecapPublisher(telegramClient, chats, texts, metrics),
+			telegram.WithQuietHours(monthly, chats, clock),
+			telegram.WithQuietHours(annual, chats, clock),
+			telegram.WithQuietHours(electionGateway, chats, clock),
+			telegram.WithQuietHours(telegram.NewBigEventPublisher(telegramClient, chats, texts), chats, clock),
+			telegram.WithQuietHours(telegram.NewTargetCrossSellPublisher(telegramClient, chats, texts), chats, clock),
+			&telegram.UnsubscribeConfirmationPublisher{Client: telegramClient, Chats: chats, Texts: texts, Metrics: metrics,
+				Approvals: pendingApprovals, Subscriptions: subscriptions, Authorization: authorization, Clock: clock},
+			telegram.NewResultRecapPublisher(telegramClient, chats, texts, metrics),
+			telegram.NewPollReminderPublisher(telegramClient, chats, texts, metrics, predictionsRepo, clock, cfg.PollReminderLead),
+			telegram.NewTeamMatchAskPublisher(telegramClient, chats, texts, metrics),
+			telegram.NewTeamMatchOperatorPingPublisher(telegramClient, chats, texts, metrics),
+			telegram.NewAdminAlertPublisher(telegramClient, chats, texts, metrics),
+			telegram.WithQuietHours(&app.EventEveDelivery{Publisher: telegram.NewEventEvePublisher(telegramClient, chats, texts), Publication: publication}, chats, clock),
+			telegram.WithQuietHours(milestonePublisher, chats, clock),
+			telegram.NewSuggestionPublisher(telegramClient, chats, texts, metrics),
+			telegram.NewMiniAppAccessPublisher(telegramClient, chats, texts, metrics),
+		},
+	}
+
+	startDelivery := func() {
+		if !cfg.SchedulingEnabled {
+			return
+		}
+		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
+		runBackground("outbox", cfg.OutboxDelay, dispatcher.Dispatch)
+	}
+	if role == roleDelivery {
+		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
+		return serveRole(ctx, role, cfg.Port, mux, log, startDelivery)
+	}
 	activity := pg.NewActivitySampler(registry, pool, clock)
 	stateSampler := pg.NewStateSampler(registry, pool)
 	updateHandler := &telegram.UpdateHandler{
@@ -555,86 +688,6 @@ func run() error {
 	}
 	webhookHandler := telegram.NewWebhookHandler(telegramConfig, updateHandler)
 
-	digests := &app.DigestScheduler{
-		Odds:    oddsRepo,
-		Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
-		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
-	}
-	holidays := &app.HolidayScheduler{
-		Chats: chats, Store: reportStore, Outbox: outbox, Switches: chats,
-		Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
-	}
-
-	// Runs on the digest job's own cadence: both are "is anything due for
-	// this chat right now?" sweeps, and neither needs a schedule of its own.
-	eve := &app.EventEveScheduler{
-		Chats: chats, ChatSettings: chats, Subscriptions: subscriptions, Catalog: catalog,
-		Scoring: scoringRepo, Store: reportStore, Outbox: outbox, Switches: chats, Lock: clusterLock,
-		Clock: clock, Log: log, Lead: cfg.EventEveLead, RunTx: runTx,
-	}
-
-	publication := &app.MatchPublication{Eve: eve, Predictions: predictionService, Metrics: metrics}
-	predictionService.PublicationAllowed = publication.Allowed
-	predictionService.DeliveryLock = clusterLock
-
-	reminders := &app.PollReminderScheduler{
-		Predictions: predictionsRepo, Catalog: catalog, Audience: chats, ChatTitles: chatTitle,
-		Outbox: outbox, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
-		Lead: cfg.PollReminderLead, ParticipantWindow: cfg.PollReminderParticipantWindow,
-	}
-
-	resultPublisher := telegram.NewMatchResultPublisher(telegramClient, chats, texts, *botUser.Username)
-	resultPublisher.Crests = crests
-	resultPublisher.Widgets = widgets
-	resultPublisher.Cards = cards
-	resultPublisher.PinQueue = pollMessages
-	resultPublisher.Receipts = mediaFiles
-	monthly := telegram.NewMonthlyDigestPublisher(telegramClient, chats, texts)
-	annual := telegram.NewAnnualDigestPublisher(telegramClient, chats, texts)
-	eventFinished := telegram.NewEventFinishedPublisher(telegramClient, chats, texts)
-	eventFinished.Cards, eventFinished.Receipts = cards, mediaFiles
-	milestonePublisher := telegram.NewMilestonePublisher(telegramClient, chats, texts)
-	milestonePublisher.Cards = cards
-	monthly.Receipts = mediaFiles
-	annual.Receipts = mediaFiles
-	monthly.Cards, annual.Cards = cards, cards
-
-	dispatcher := &app.OutboxDispatcher{
-		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
-		Publishers: []common.OutboxPublisher{
-			telegram.WithQuietHours(&telegram.HolidayPublisher{Client: telegramClient, Chats: chats, Switches: chats, Texts: texts, Clock: clock}, chats, clock),
-			&telegram.OddsNoticePublisher{Market: market, Catalog: catalog, Client: telegramClient, Chats: chats, Polls: predictionsRepo, Store: oddsRepo, Texts: texts, Clock: clock},
-			telegram.WithQuietHours(&telegram.PollMessagePublisher{Client: telegramClient, Chats: chats, Store: pollMessages, Texts: texts, Clock: clock}, chats, clock),
-			telegram.WithQuietHours(resultPublisher, chats, clock),
-			// Quiet hours apply to the proactive, non-urgent messages a
-			// chat receives; see telegram/quiet_hours.go for what is
-			// deliberately left out of that list.
-			telegram.WithQuietHours(eventFinished, chats, clock),
-			telegram.WithQuietHours(&telegram.SetupSurveyPublisher{Client: telegramClient, Store: outbox, Clock: clock, Chats: chats, Authorization: authorization}, chats, clock),
-			&telegram.SurveyCheckPublisher{Client: telegramClient, Store: outbox, Chats: chats, Texts: texts, Elections: electionRepo},
-			telegram.WithQuietHours(&telegram.SettingsSurveyPublisher{Store: outbox, Client: telegramClient, Chats: chats, Texts: texts}, chats, clock),
-			// The personal half of that recap is a DM, and quiet hours are
-			// a chat's setting — somebody's own inbox isn't the room.
-			telegram.NewEventRecapPublisher(telegramClient, chats, texts, metrics),
-			telegram.WithQuietHours(monthly, chats, clock),
-			telegram.WithQuietHours(annual, chats, clock),
-			telegram.WithQuietHours(electionGateway, chats, clock),
-			telegram.WithQuietHours(telegram.NewBigEventPublisher(telegramClient, chats, texts), chats, clock),
-			telegram.WithQuietHours(telegram.NewTargetCrossSellPublisher(telegramClient, chats, texts), chats, clock),
-			&telegram.UnsubscribeConfirmationPublisher{Client: telegramClient, Chats: chats, Texts: texts, Metrics: metrics,
-				Approvals: pendingApprovals, Subscriptions: subscriptions, Authorization: authorization, Clock: clock},
-			telegram.NewResultRecapPublisher(telegramClient, chats, texts, metrics),
-			telegram.NewPollReminderPublisher(telegramClient, chats, texts, metrics, predictionsRepo, clock, cfg.PollReminderLead),
-			telegram.NewTeamMatchAskPublisher(telegramClient, chats, texts, metrics),
-			telegram.NewTeamMatchOperatorPingPublisher(telegramClient, chats, texts, metrics),
-			telegram.NewAdminAlertPublisher(telegramClient, chats, texts, metrics),
-			telegram.WithQuietHours(&app.EventEveDelivery{Publisher: telegram.NewEventEvePublisher(telegramClient, chats, texts), Publication: publication}, chats, clock),
-			telegram.WithQuietHours(milestonePublisher, chats, clock),
-			telegram.NewSuggestionPublisher(telegramClient, chats, texts, metrics),
-			telegram.NewMiniAppAccessPublisher(telegramClient, chats, texts, metrics),
-		},
-	}
-
 	// The two watchdogs. Neither can be satisfied by the readiness probe:
 	// a bot whose webhook Telegram can't reach, and a message the outbox
 	// has given up on, both leave a perfectly healthy process behind.
@@ -665,7 +718,6 @@ func run() error {
 	if cfg.SchedulingEnabled {
 		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
 		runBackgroundAfter("topic-schedules", 30*time.Second, 10*time.Second, updateHandler.RefreshSchedules)
-		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
 
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
 		runBackground("holiday-greetings", cfg.DigestCheckDelay, holidays.Dispatch)
@@ -674,33 +726,11 @@ func run() error {
 		if cfg.EventEveLead >= 0 {
 			runBackground("event-eve", cfg.DigestCheckDelay, eve.Dispatch)
 		}
-		runBackground("outbox", cfg.OutboxDelay, dispatcher.Dispatch)
-		confirmation := pg.NewRecurringJob(pool, "confirm-results", 1)
+
 		runBackgroundAfter("schedule-result-confirmation", time.Minute, 21*time.Second, func(ctx context.Context) {
 			if err := confirmation.Schedule(ctx); err != nil {
 				log.Warn("result confirmation scheduling failed")
 			}
-		})
-		runBackgroundAfter("confirm-results", 10*time.Second, 22*time.Second, func(ctx context.Context) {
-			start := time.Now()
-			claimed, n, err := confirmation.Run(ctx, func(tx context.Context) (int, error) {
-				return outbox.AcknowledgeResults(tx, 32)
-			})
-			if !claimed && err == nil {
-				return
-			}
-			result := "success"
-			if err != nil {
-				result = "error"
-				if errors.Is(err, pg.ErrJobExhausted) {
-					result = "aged"
-				}
-				if errors.Is(err, pg.ErrJobSuperseded) {
-					result = "stale_update"
-				}
-				log.Warn("result acknowledgement failed", "category", result)
-			}
-			metrics.RecordBusiness("result_acknowledgement", result, time.Since(start), n)
 		})
 		if cfg.PollReminderLead > 0 {
 			runBackground("poll-reminders", cfg.PollReminderCheckDelay, reminders.Dispatch)
@@ -742,6 +772,8 @@ func run() error {
 		startMaintenance()
 		startData(httpClient, synchronizer.ApplyDeadlineResponses)
 		startGame()
+		startWorker()
+		startDelivery()
 		if role.schedules() {
 			// Keep catch-up work off the HTTP startup path.
 			var startupTasks []func(context.Context)

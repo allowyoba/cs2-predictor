@@ -54,7 +54,7 @@
         - name: Read job registrations
           ansible.builtin.command:
             argv: "{{ compose_args + ['exec', '-T', item, 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
-          loop: [api, worker, game, scheduler, maintenance, intelligence, data]
+          loop: [api, worker, delivery, game, scheduler, maintenance, intelligence, data]
           register: job_metrics
           changed_when: false
           no_log: true
@@ -83,7 +83,8 @@
               - "('job=\"schedule-result-confirmation\"' in item.stdout) == (item.item == 'scheduler')"
               - "('job=\"ai-predictions\"' in item.stdout) == (item.item == 'intelligence')"
               - "('job=\"retention\"' in item.stdout) == (item.item == 'maintenance')"
-              - "('job=\"outbox\"' in item.stdout) == (item.item == 'worker')"
+              - "('job=\"outbox\"' in item.stdout) == (item.item == 'delivery')"
+              - "('job=\"repair-poll-publications\"' in item.stdout) == (item.item == 'delivery')"
               - "('job=\"check-poll-deadlines\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"apply-poll-deadlines\"' in item.stdout) == (item.item == 'game')"
               - "('job=\"player-activity\"' in item.stdout) == (item.item == 'api')"

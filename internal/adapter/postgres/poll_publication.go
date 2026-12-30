@@ -111,3 +111,18 @@ func (r *CompetitionRepository) AutomaticPublicationCurrent(ctx context.Context,
  WHERE fm.match_id=m.id AND ts.chat_id=c.id AND `+currentRecordedFollow+`)))`, m.ID.Value, chatID.Value, m.EventID.Value, m.ScheduledAt, topic).Scan(&current)
 	return current, err
 }
+
+// Called under the same match/chat lock as direct publication and repair.
+func (o *Outbox) RequestMatchPoll(ctx context.Context, m competition.Match, chat common.ChatID, topic *int64) error {
+	_, err := executor(ctx, o.pool).Exec(ctx, `INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at)
+ SELECT gen_random_uuid(),'match',$1::uuid::text,'telegram.match-poll',
+ jsonb_build_object('version',1,'chatId',$2::bigint,'topicId',CASE WHEN NOT EXISTS (
+ SELECT 1 FROM telegram_chat c LEFT JOIN event_topic et ON et.chat_id=c.id AND et.event_id=$4
+ WHERE c.id=$2 AND COALESCE(et.topic_id,c.default_topic_id) IS NOT NULL) THEN $3::bigint END),now()
+ WHERE NOT EXISTS (SELECT 1 FROM outbox_event WHERE aggregate_id=$1::uuid::text AND payload->>'chatId'=$2::bigint::text
+ AND event_type='telegram.match-poll' AND published_at IS NULL AND discarded_at IS NULL)
+ AND NOT EXISTS (SELECT 1 FROM match_poll p WHERE p.match_id=$1 AND p.chat_id=$2 AND
+ (p.status<>'OPEN' OR p.telegram_poll_id IS NOT NULL OR p.telegram_message_id IS NOT NULL
+ OR EXISTS(SELECT 1 FROM match_poll_attempt a WHERE a.poll_id=p.id)))`, m.ID.Value, chat.Value, topic, m.EventID.Value)
+	return err
+}

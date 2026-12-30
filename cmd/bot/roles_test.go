@@ -11,11 +11,11 @@ import (
 func TestRoleOwnership(t *testing.T) {
 	for name, owner := range map[string]runtimeRole{
 		"database-state": roleAPI, "player-activity": roleAPI,
-		"retention": roleMaintenance, "search-key-backfill": roleMaintenance, "outbox": roleWorker, "confirm-results": roleWorker,
+		"retention": roleMaintenance, "search-key-backfill": roleMaintenance, "outbox": roleDelivery, "repair-poll-publications": roleDelivery, "confirm-results": roleWorker,
 		"synchronize-matches": roleData, "apply-match-snapshots": roleGame, "discover-events": roleData, "event-reactions": roleGame, "odds-lifecycle": roleGame, "check-poll-deadlines": roleData, "apply-poll-deadlines": roleGame,
 		"ai-predictions": roleIntelligence, "market-previews": roleData, "shadow-PROPLINE": roleData, "shadow-MOVIODDS": roleData, "shadow-ODDSLINK": roleData,
 	} {
-		for _, role := range []runtimeRole{roleAll, roleAPI, roleWorker, roleGame, roleScheduler, roleMaintenance, roleIntelligence, roleData} {
+		for _, role := range []runtimeRole{roleAll, roleAPI, roleWorker, roleDelivery, roleGame, roleScheduler, roleMaintenance, roleIntelligence, roleData} {
 			if role.runs(name) != (role == roleAll || role == owner) {
 				t.Errorf("unexpected ownership %s %s", role, name)
 			}
@@ -38,7 +38,7 @@ func TestEveryTimerHasOneSplitOwner(t *testing.T) {
 			continue
 		}
 		owners := 0
-		for _, role := range []runtimeRole{roleAPI, roleWorker, roleGame, roleScheduler, roleMaintenance, roleIntelligence, roleData} {
+		for _, role := range []runtimeRole{roleAPI, roleWorker, roleDelivery, roleGame, roleScheduler, roleMaintenance, roleIntelligence, roleData} {
 			if role.runs(name) {
 				owners++
 			}

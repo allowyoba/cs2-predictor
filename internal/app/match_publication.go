@@ -488,3 +488,45 @@ func (p *MatchPublication) reconcileOne(ctx context.Context, store publicationSt
 	_, created, err := p.Predictions.Ensure(ctx, match, dst.ChatID, dst.TopicID)
 	return created, err
 }
+
+func (p *MatchPublication) Supports(kind string) bool { return kind == "telegram.match-poll" }
+
+func (p *MatchPublication) Publish(ctx context.Context, msg common.OutboxMessage) error {
+	var request struct {
+		Version int    `json:"version"`
+		ChatID  int64  `json:"chatId"`
+		TopicID *int64 `json:"topicId"`
+	}
+	id, err := uuid.Parse(msg.AggregateID)
+	if err != nil || json.Unmarshal([]byte(msg.Payload), &request) != nil || request.Version != 1 || request.ChatID == 0 {
+		return errors.New("invalid match poll request")
+	}
+	return p.deliverRequest(ctx, common.MatchID{Value: id}, common.ChatID{Value: request.ChatID}, request.TopicID)
+}
+
+func (p *MatchPublication) deliverRequest(ctx context.Context, id common.MatchID, chatID common.ChatID, fallback *int64) error {
+	match, err := p.Eve.Catalog.FindMatch(ctx, id)
+	if err != nil || match == nil {
+		return err
+	}
+	if match.Status != competition.MatchNotStarted || !match.ParticipantsKnown() || match.ScheduledAt == nil || !match.ScheduledAt.After(p.Eve.Clock.Now()) {
+		return nil
+	}
+
+	settings, err := p.Eve.ChatSettings.Find(ctx, chatID)
+	if err != nil || settings == nil || !settings.Active {
+		return err
+	}
+	topic, err := publicationTopic(ctx, p.Eve.ChatSettings, *settings, match.EventID)
+	if err != nil {
+		return err
+	}
+	if topic == nil {
+		topic = fallback
+	}
+	_, created, err := p.Predictions.Ensure(ctx, *match, chatID, topic)
+	if created && p.Metrics != nil {
+		p.Metrics.PredictionPolls.WithLabelValues("created").Inc()
+	}
+	return err
+}

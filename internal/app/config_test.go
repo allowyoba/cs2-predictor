@@ -382,3 +382,33 @@ func TestConsumerOmitsProviderClient(t *testing.T) {
 		}
 	})
 }
+
+func TestDeliveryAndWorkerCredentials(t *testing.T) {
+	withEnv(t, map[string]string{"TELEGRAM_BOT_TOKEN": "fixture", "TELEGRAM_WEBHOOK_SECRET": "unused", "PANDASCORE_TOKEN": "unused", "OPENROUTER_API_KEY": "unused", "DATABASE_POOL_SIZE": ""}, func() {
+		delivery, err := LoadDeliveryConfig()
+		if err != nil || delivery.Telegram.Token == "" || delivery.Telegram.WebhookSecret != "" || delivery.PandaScore.Token != "" || delivery.OpenRouterAPIKey != "" || delivery.DatabasePoolSize != 20 || delivery.OutboxDelay <= 0 {
+			t.Fatal("delivery credentials", err)
+		}
+		worker, err := LoadWorkerConfig()
+		if err != nil || worker.Telegram.Token != "" || worker.PandaScore.Token != "" || worker.OpenRouterAPIKey != "" || worker.DatabasePoolSize != 4 {
+			t.Fatal("worker credentials", err)
+		}
+	})
+}
+
+func TestSplitPoolDefaults(t *testing.T) {
+	withEnv(t, validEnv(), func() {
+		for _, size := range []string{"", "31"} {
+			t.Setenv("DATABASE_POOL_SIZE", size)
+			for expected, load := range map[int]func() (Config, error){10: LoadAPIConfig, 18: LoadSchedulerConfig, 20: LoadDeliveryConfig, 4: LoadWorkerConfig} {
+				cfg, err := load()
+				if size != "" {
+					expected = 31
+				}
+				if err != nil || cfg.DatabasePoolSize != expected {
+					t.Fatal("split database pool", expected, err)
+				}
+			}
+		}
+	})
+}
