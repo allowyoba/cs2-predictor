@@ -68,7 +68,9 @@ type CompetitionProviderGateway struct {
 	// health, when set, is told about the two transitions worth alerting
 	// on: a provider's circuit opening, and its first success afterwards.
 	// Optional — nil means nobody is listening.
-	health common.ProviderHealthObserver
+	health                            common.ProviderHealthObserver
+	freshness                         ProviderFreshness
+	sharedSuccess, nextFreshnessCheck time.Time
 
 	mu               sync.Mutex
 	lastSuccess      map[string]time.Time
@@ -320,11 +322,14 @@ func (g *CompetitionProviderGateway) recordSuccess(ctx context.Context, provider
 		return
 	}
 	_, wasOpen := g.circuitOpenUntil[provider]
-	g.lastSuccess[provider] = g.clock.Now()
+	at := g.clock.Now()
+	g.lastSuccess[provider] = at
 	g.lastFailure = ""
 	g.failureStreak[provider] = 0
 	delete(g.circuitOpenUntil, provider)
 	g.mu.Unlock()
+
+	g.persistSuccess(ctx, provider, at)
 
 	// Reported outside the lock: an observer enqueues into the outbox, and
 	// nothing that touches the database belongs under this mutex.
@@ -400,7 +405,7 @@ func (g *CompetitionProviderGateway) Health() (HealthStatus, map[string]any) {
 	defer g.mu.Unlock()
 
 	now := g.clock.Now()
-	var newestSuccess time.Time
+	newestSuccess := g.sharedSuccess
 	for _, t := range g.lastSuccess {
 		if t.After(newestSuccess) {
 			newestSuccess = t

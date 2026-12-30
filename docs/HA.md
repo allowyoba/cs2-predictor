@@ -70,6 +70,16 @@ game process and verify event-reactions before enabling discover-events
 on data. Keep SYNC_EVENTS_DELAY_MS and provider routing consistent. Only the scheduled discovery owner checks
 provider freshness for readiness. All roles still check database writability. In compact mode all owns both timers.
 
+Migration 180 records the latest successful competition gateway call per
+provider in PostgreSQL. Readiness can reuse this evidence after a restart
+or from another collector. Only configured providers inside the existing
+freshness window count. Checks never trigger an external request. Stale
+or missing evidence uses the original startup grace and failure thresholds.
+A failed read cannot extend freshness. Attempts, quota responses and timer
+ticks do not refresh it. Apply the migration before replacing collectors.
+The first upgraded collector needs a successful scheduled fetch to seed
+the table. Older versions ignore it on rollback.
+
 Discovery saves an event and its pending reaction together. A completion
 supersedes a pending announcement. The consumer reads the current event
 and uses existing per-chat offer and completion safeguards. Claims expire
