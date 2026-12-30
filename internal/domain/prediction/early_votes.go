@@ -28,6 +28,14 @@ type earlyTelegramVoteRepository interface {
 	EarlyVoteAllowed(context.Context, common.MatchID, time.Time) (bool, error)
 }
 
+// Replay has its own savepoint. Keep the binding if the vote needs a later sweep.
+func (s *Service) replayAfterPublication(ctx context.Context, poll Poll) {
+	start := time.Now()
+	if err := s.applyEarlyVotes(ctx, poll); err != nil {
+		s.observe("early_vote_replay", "deferred", start, 0)
+	}
+}
+
 func (s *Service) applyEarlyVotes(ctx context.Context, poll Poll) error {
 	repo, ok := s.repo.(earlyTelegramVoteRepository)
 	if !ok || poll.TelegramPollID == nil {

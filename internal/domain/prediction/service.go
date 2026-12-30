@@ -184,10 +184,7 @@ func (s *Service) send(ctx context.Context, stored Poll, retry *competition.Matc
 		if err != nil {
 			return err
 		}
-		start := time.Now()
-		if err := s.applyEarlyVotes(ctx, delivered); err != nil {
-			s.observe("early_vote_replay", "deferred", start, 0)
-		}
+		s.replayAfterPublication(ctx, delivered)
 		return nil
 	})
 	return delivered, err

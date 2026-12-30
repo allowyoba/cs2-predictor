@@ -228,6 +228,17 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE match_poll SET first_team_id=second_team_id,second_team_id=first_team_id WHERE id=$1", held.Value); err != nil {
 		t.Fatal(err)
 	}
+	if err := service.RecordTelegramVote(ctx, "unrelated", prediction.TelegramVote{
+		UserID: common.UserID{Value: 120}, UpdateID: 42, OptionIDs: []int{1}, DisplayName: "Voter", ReceivedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := pg.NewRetentionRepository(pool).DeleteEarlyVotesBefore(ctx, time.Now().Add(time.Minute)); err != nil || deleted != 1 {
+		t.Fatal("retention", deleted, err)
+	}
+	if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote ADD CONSTRAINT reject_recovered_vote CHECK (user_id <> 120)"); err != nil {
+		t.Fatal(err)
+	}
 	results := make(chan int, 2)
 	for range 2 {
 		go func() {
@@ -254,6 +265,22 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 		if bound.Odds.Prices[opt.Score.String()] != 301+i {
 			t.Fatal("changed price")
 		}
+	}
+	var queued int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM early_telegram_vote WHERE telegram_poll_id='rollback'").Scan(&queued); err != nil || queued != 1 {
+		t.Fatal("lost deferred vote", queued, err)
+	}
+	if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote DROP CONSTRAINT reject_recovered_vote"); err != nil {
+		t.Fatal(err)
+	}
+	restarted := prediction.NewService(pg.NewPredictionRepository(pool), gateway, common.FixedClock(now))
+	for range 2 {
+		if err := restarted.RecoverEarlyVotes(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM early_telegram_vote").Scan(&queued); err != nil || queued != 0 || calls.Load() != before {
+		t.Fatal("replay did not drain safely", queued, err)
 	}
 	votes, err := polls.Votes(ctx, held)
 	if err != nil || len(votes) != 1 || votes[0].OptionIndex != 1 {

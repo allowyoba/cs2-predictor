@@ -25,7 +25,7 @@ type Publication struct {
 
 type receiptStore interface {
 	PendingPublications(context.Context) ([]common.PollID, error)
-	RestorePublication(context.Context, Poll) (bool, error)
+	RestorePublication(context.Context, Poll) (*Poll, error)
 }
 
 func (s *Service) RecoverPublications(ctx context.Context) (int, error) {
@@ -48,19 +48,16 @@ func (s *Service) RecoverPublications(ctx context.Context) (int, error) {
 			if p.Status != PollOpen || p.TelegramPollID != nil || p.TelegramMessageID != nil {
 				return nil
 			}
-			ok, err := repo.RestorePublication(ctx, p)
-			if err != nil || !ok {
+			saved, err := repo.RestorePublication(ctx, p)
+			if err != nil || saved == nil {
 				return err
 			}
-			saved, err := s.repo.FindPoll(ctx, id)
-			if err != nil {
-				return err
-			}
-			if saved == nil || saved.TelegramPollID == nil {
-				return errors.New("missing recovered poll")
+			if saved.TelegramPollID == nil || saved.ID != id {
+				return errors.New("invalid recovered poll")
 			}
 			restored = true
-			return s.applyEarlyVotes(ctx, *saved)
+			s.replayAfterPublication(ctx, *saved)
+			return nil
 		})
 		if err != nil {
 			failures = errors.Join(failures, err)

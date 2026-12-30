@@ -163,6 +163,10 @@ func (r *RetentionRepository) DeleteEarlyVotesBefore(ctx context.Context, cutoff
 		DELETE FROM early_telegram_vote v
 		WHERE v.received_at < $1 AND NOT EXISTS (
 			SELECT 1 FROM match_poll p WHERE p.telegram_poll_id=v.telegram_poll_id AND p.status IN ('OPEN','CLOSED')
+        ) AND NOT EXISTS (
+            SELECT FROM match_poll_attempt a JOIN match_poll p ON p.id=a.poll_id
+            WHERE a.telegram_poll_id=v.telegram_poll_id AND a.publication IS NOT NULL
+              AND p.status='OPEN' AND p.closes_at>statement_timestamp()
 		)`, cutoff)
 	return tag.RowsAffected(), err
 }
