@@ -33,7 +33,7 @@ func (r *CompetitionRepository) saveMatchDetails(ctx context.Context, m competit
 }
 
 func queueMapScores(batch *pgx.Batch, m competition.Match) error {
-	if m.Maps == nil {
+	if len(m.Maps) == 0 {
 		return nil
 	}
 	raw, err := json.Marshal(m.Maps)
@@ -91,7 +91,7 @@ func queueMatchTeams(batch *pgx.Batch, m competition.Match, recordChange func(pg
 }
 
 // SaveMatch holds the fixture row lock. Null scores withdraw a previously observed result.
-func (r *CompetitionRepository) recordResult(ctx context.Context, m competition.Match) error {
+func (r *CompetitionRepository) recordResult(ctx context.Context, m competition.Match, teamsChanged bool) error {
 	_, err := executor(ctx, r.pool).Exec(ctx, `WITH previous AS (
  SELECT * FROM match_result_observation WHERE match_id=$1 ORDER BY revision DESC LIMIT 1
  ), current_result AS (
@@ -102,12 +102,19 @@ func (r *CompetitionRepository) recordResult(ctx context.Context, m competition.
  FROM esport_match m JOIN tournament_event e ON e.id=m.event_id
  LEFT JOIN match_team a ON a.match_id=m.id AND a.position=1
  LEFT JOIN match_team b ON b.match_id=m.id AND b.position=2 WHERE m.id=$1
- )
+ ), revision AS (
  INSERT INTO match_result_observation(match_id,revision,game_id,provider_id,event_id,first_team_id,second_team_id,series_kind,series_size,first_score,second_score)
  SELECT c.id,COALESCE(p.revision,0)+1,c.game_id,c.provider_id,c.event_id,c.first_team_id,c.second_team_id,c.series_kind,c.series_size,c.first_score,c.second_score
  FROM current_result c LEFT JOIN previous p ON true
  WHERE (c.first_score IS NOT NULL OR p.first_score IS NOT NULL)
  AND (c.game_id,c.provider_id,c.event_id,c.first_team_id,c.second_team_id,c.series_kind,c.series_size,c.first_score,c.second_score)
- IS DISTINCT FROM (p.game_id,p.provider_id,p.event_id,p.first_team_id,p.second_team_id,p.series_kind,p.series_size,p.first_score,p.second_score)`, m.ID.Value)
+ IS DISTINCT FROM (p.game_id,p.provider_id,p.event_id,p.first_team_id,p.second_team_id,p.series_kind,p.series_size,p.first_score,p.second_score)
+ RETURNING match_id
+ ), withdrawn AS (
+ DELETE FROM match_map_score WHERE match_id=$1 AND $2 AND ($3 OR EXISTS(SELECT 1 FROM revision))
+ RETURNING match_id,position,name,first_score,second_score,observed_at
+ )
+ INSERT INTO withdrawn_map_score(match_id,position,name,first_score,second_score,observed_at)
+ SELECT * FROM withdrawn`, m.ID.Value, len(m.Maps) == 0, teamsChanged)
 	return err
 }

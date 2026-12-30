@@ -149,6 +149,7 @@ production выполнена на схеме 0070: 64 таблицы без д�
 | `poll_odds_snapshot` | `poll_id` → источник и формат зафиксированного рынка | Метаданные выделены из JSON опроса |
 | `poll_option_odds` | `(poll_id, option_index)` → `price_cents` | Коэффициент связан с существующим вариантом, без дублирования счёта строковым ключом |
 | `match_map_score` | `(match_id, position)` → название и счёт карты | Повторяющаяся группа вынесена из JSON матча |
+| `withdrawn_map_score` | Карты, снятые при изменении участников или ревизии результата без нового набора карт | Исходное время наблюдения и время снятия. Архив исключён из прогнозов, рейтингов и карточек |
 | `moderator_invitation_permission` | `(token, permission)` | Набор прав вынесен из строки с запятыми |
 | `team_ranking` / `team_ranking_player` | `(team_id, source)` и `(team_id, source, position)` | Удалена нечитавшаяся JSON-копия собственных полей `TeamRanking` |
 | `team_match_candidate` | `(request_id, team_id)` → оценка | Текущий лидер и его оценка вычисляются, а не дублируются в запросе |

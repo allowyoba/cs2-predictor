@@ -498,7 +498,7 @@ func teamFrom(id *[16]byte, name, externalID, location, logo, hltvLogo, hltvLoca
 const matchSelect = `
 	SELECT m.id, m.event_id, m.external_id, m.status, m.series_kind, m.series_size,
 	       m.scheduled_at, m.actual_started_at, m.finished_at, m.first_score, m.second_score, m.poll_schedule_observed_at,
- (SELECT jsonb_agg(jsonb_build_object('position',s.position,'name',s.name,'first',s.first_score,'second',s.second_score) ORDER BY s.position) FROM match_map_score s WHERE s.match_id=m.id),
+ (SELECT jsonb_agg(jsonb_build_object('position',s.position,'name',s.name,'first',s.first_score,'second',s.second_score) ORDER BY s.position) FROM match_map_score s JOIN tournament_event map_event ON map_event.id=m.event_id JOIN game map_game ON map_game.id=map_event.game_id AND map_game.code='CS2' WHERE s.match_id=m.id),
 	       -- Stored as rows (match_stream); assembled back into one value
 	       -- here so listing N matches still costs one round trip. The
 	       -- shape on the wire is a transport detail — what matters is that
@@ -846,7 +846,7 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
 			}
 		}
 		if !detailsOnly || teamsChanged {
-			return r.recordResult(ctx, m)
+			return r.recordResult(ctx, m, teamsChanged)
 		}
 		return nil
 	})
