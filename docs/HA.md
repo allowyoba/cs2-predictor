@@ -56,9 +56,9 @@ without Telegram or AI credentials. The default pool reserves two connections be
 because each lock occupies a dedicated session. Keep one data replica until
 multi-process quota and freshness comparisons pass.
 
-Pass the same PANDASCORE_TOKEN to data and the existing match collector.
-Share their PostgreSQL database and keep PandaScore settings consistent.
-Omitting the token on data disables events, match snapshots and roster sync. During a split upgrade,
+In split mode pass PANDASCORE_TOKEN only to data. All roles share PostgreSQL.
+Keep PandaScore settings consistent between compact and data.
+Omitting the token on data disables events, match snapshots, deadline checks and roster sync. During a split upgrade,
 apply migration 171, replace the scheduler and verify roster-sync on data.
 For rollback stop data first and restore the old scheduler. The previous
 image ignores the cursor, so allow one WATCHDOG_INTERVAL before restarting
@@ -66,7 +66,7 @@ the old roster timer.
 
 For event discovery migrate through 173. Stop the old scheduler, start the
 game process and verify event-reactions before enabling discover-events
-on data. Keep SYNC_EVENTS_DELAY_MS and provider routing consistent. Match deadline requests remain on the scheduler. Only the scheduled discovery owner checks
+on data. Keep SYNC_EVENTS_DELAY_MS and provider routing consistent. Only the scheduled discovery owner checks
 provider freshness for readiness. All roles still check database writability. In compact mode all owns both timers.
 
 Discovery saves an event and its pending reaction together. A completion
@@ -110,10 +110,31 @@ Game requires Telegram credentials for bot identity and current poll delivery.
 Omit webhook secrets, provider tokens and AI keys. Match the compact settings
 for rankings, polls, timeouts, operator notifications and Mini App links.
 Reserve at least 12 database connections for game (the default). Add this
-pool to the total before split deployment. Verify all eight game jobs and
+pool to the total before split deployment. Verify all nine game jobs and
 absence of public routes. Stop game before restoring an older scheduler
-that owns these timers. Deadline checks and publication repair still use
-the scheduler. Vote intake still runs in API.
+that owns these timers. Publication repair still uses the scheduler.
+Vote intake still runs in API.
+
+For deadline checks migrate through 176 before starting the new roles.
+Upgrade outside active poll windows. Stop the old scheduler and start game
+before data. Verify check-poll-deadlines on data and apply-poll-deadlines
+on game. Add one session to the data pool budget. The provider check uses
+the existing 20-second window and at most one external retry. The response
+is shared by match across chats. A queued answer suppresses another fetch.
+Game checks every second and compact also triggers consumption on receipt.
+Claims expire after two seconds, with three local attempts before expiry.
+Responses expire at the original deadline. A newer revision or changed
+match version invalidates the response. Poll closure never waits for Data.
+Check counts without reading payloads.
+
+```sql
+SELECT count(*) AS pending, count(*) FILTER (WHERE attempts>=3) AS exhausted
+FROM deadline_response;
+```
+
+For rollback stop Data and drain pending responses before restoring the
+older roles with their required PandaScore credentials. Leave migration
+176 installed. Recheck job ownership and open polls before resuming.
 
 For split rankings, migrate through 172 and stop the old scheduler before
 starting the new data role. Keep VALVE_VRS_ENABLED, VALVE_VRS_SYNC_INTERVAL,

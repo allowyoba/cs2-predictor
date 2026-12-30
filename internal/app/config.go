@@ -308,13 +308,6 @@ func loadRuntimeCredentials(cfg *Config) error {
 		return fmt.Errorf("TELEGRAM_WEBHOOK_SECRET is required and must be at least 16 characters")
 	}
 
-	if err := loadPandaClient(cfg); err != nil {
-		return err
-	}
-	if strings.TrimSpace(cfg.PandaScore.Token) == "" {
-		return fmt.Errorf("PANDASCORE_TOKEN is required")
-	}
-
 	return nil
 }
 
@@ -487,6 +480,13 @@ func loadConfig(collect bool) (Config, error) {
 		return Config{}, err
 	}
 	if collect {
+		if err := loadPandaClient(&cfg); err != nil {
+			return Config{}, err
+		}
+		if strings.TrimSpace(cfg.PandaScore.Token) == "" {
+			return Config{}, fmt.Errorf("PANDASCORE_TOKEN is required")
+		}
+
 		cfg.OpenRouterAPIKey = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
 		loadMarketConfig(&cfg)
 	} else {
@@ -695,7 +695,7 @@ func LoadDataConfig() (Config, error) {
 		if err := loadDataPanda(&cfg); err != nil {
 			return Config{}, err
 		}
-		sources += 3
+		sources += 4
 	}
 	if cfg.Enrichment.OddsPAPIKey != "" {
 		sources++

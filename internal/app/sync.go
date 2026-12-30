@@ -21,16 +21,18 @@ import (
 // react to state changes. Every run is guarded by ClusterLock so only one
 // instance in a multi-instance deployment executes it at a time.
 type CompetitionSynchronization struct {
-	Snapshots        MatchSnapshots
-	Reactions        EventReactions
-	Gateway          *CompetitionProviderGateway
-	RunTx            TxRunner
-	PollSchedules    PollScheduleQueue
-	DeadlineChecks   DeadlineCheckStore
-	DeadlineProvider MatchDeadlineProvider
-	Catalog          competition.Catalog
-	Subscriptions    subscription.Repository
-	Chats            chat.Repository
+	DeadlineResponses DeadlineResponses
+	DeadlineReady     func(context.Context)
+	Snapshots         MatchSnapshots
+	Reactions         EventReactions
+	Gateway           *CompetitionProviderGateway
+	RunTx             TxRunner
+	PollSchedules     PollScheduleQueue
+	DeadlineChecks    DeadlineCheckStore
+	DeadlineProvider  MatchDeadlineProvider
+	Catalog           competition.Catalog
+	Subscriptions     subscription.Repository
+	Chats             chat.Repository
 	// ActiveChats is the chat-wide fan-out view (announceBigEvent). Declared
 	// as its own narrow dependency rather than type-asserted off Chats at
 	// call time, so a wiring mistake is a compile error instead of a feature

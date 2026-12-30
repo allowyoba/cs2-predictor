@@ -370,3 +370,15 @@ func TestSplitMatchWindow(t *testing.T) {
 		}
 	})
 }
+
+func TestConsumerOmitsProviderClient(t *testing.T) {
+	withEnv(t, validEnv(), func() {
+		for _, token := range []string{"", "fixture"} {
+			t.Setenv("PANDASCORE_TOKEN", token)
+			cfg, err := LoadConsumerConfig()
+			if err != nil || cfg.PandaScore.Token != "" || cfg.Telegram.Token == "" {
+				t.Fatal("consumer loaded sports client or lost Telegram access", err)
+			}
+		}
+	})
+}

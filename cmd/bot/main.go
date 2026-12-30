@@ -264,7 +264,7 @@ func run() error {
 	if role.runs("discover-events") && cfg.SchedulingEnabled {
 		readinessGateway = gateway
 	}
-	startData := func(httpClient *http.Client) {
+	startData := func(httpClient *http.Client, ready func(context.Context)) {
 		if !role.runs("market-previews") || !cfg.SchedulingEnabled {
 			return
 		}
@@ -287,9 +287,10 @@ func run() error {
 			})
 		}
 		if pandaProvider != nil {
-			discovery := &app.CompetitionSynchronization{Snapshots: catalog, Subscriptions: subscriptions, FollowFeed: targetSubscriptions,
+			discovery := &app.CompetitionSynchronization{DeadlineChecks: catalog, DeadlineResponses: catalog, DeadlineProvider: pandaProvider, DeadlineReady: ready, Snapshots: catalog, Subscriptions: subscriptions, FollowFeed: targetSubscriptions,
 				MatchSyncColdInterval: cfg.SyncMatchesColdInterval, MatchSyncInterval: cfg.SyncMatchesDelay,
 				Gateway: gateway, Catalog: catalog, RunTx: runTx, Reactions: catalog, Clock: clock, Lock: clusterLock, Metrics: metrics, Log: log}
+			runBackgroundAfter("check-poll-deadlines", 5*time.Second, 0, discovery.CheckPollDeadlines)
 			runBackgroundAfter("synchronize-matches", discovery.MatchSyncTick(), 0, discovery.SynchronizeMatches)
 			runBackgroundAfter("discover-events", cfg.SyncEventsDelay, 0, discovery.DiscoverEvents)
 			players := pg.NewRosterRepository(pool)
@@ -315,7 +316,7 @@ func run() error {
 		return serveRole(ctx, role, cfg.Port, mux, log, func() {
 			switch role {
 			case roleData:
-				startData(newClient())
+				startData(newClient(), nil)
 			case roleIntelligence:
 				startIntelligence(newClient())
 			default:
@@ -466,7 +467,7 @@ func run() error {
 	pollGateway.Cards = cards
 	synchronizer := &app.CompetitionSynchronization{
 		Snapshots: catalog, Reactions: catalog, Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
-		RunTx: runTx, DeadlineChecks: catalog, DeadlineProvider: pandaProvider, PollSchedules: pollMessages,
+		RunTx: runTx, DeadlineChecks: catalog, DeadlineResponses: catalog, PollSchedules: pollMessages,
 		Predictions: predictionService, Settlement: settlement, EventCompletion: completion, TeamMatch: teamMatch,
 		FollowFeed: targetSubscriptions, TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
 		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Metrics: metrics, Log: log,
@@ -491,6 +492,7 @@ func run() error {
 			return
 		}
 		runBackground("event-reactions", 5*time.Second, synchronizer.ProcessEventReactions)
+		runBackground("apply-poll-deadlines", time.Second, synchronizer.ApplyDeadlineResponses)
 		runBackground("apply-match-snapshots", 2*time.Second, synchronizer.ApplyPendingMatches)
 		runBackgroundAfter("repair-match-settlements", time.Minute, 7*time.Second, synchronizer.RecoverMissingSettlements)
 		// Offset retries from the five-second deadline checks and minute boundaries.
@@ -664,7 +666,7 @@ func run() error {
 		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
 		runBackgroundAfter("topic-schedules", 30*time.Second, 10*time.Second, updateHandler.RefreshSchedules)
 		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
-		runBackground("check-poll-deadlines", 5*time.Second, synchronizer.CheckPollDeadlines)
+
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
 		runBackground("holiday-greetings", cfg.DigestCheckDelay, holidays.Dispatch)
 		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)
@@ -738,7 +740,7 @@ func run() error {
 	})
 	return serveRole(ctx, role, cfg.Port, mux, log, func() {
 		startMaintenance()
-		startData(httpClient)
+		startData(httpClient, synchronizer.ApplyDeadlineResponses)
 		startGame()
 		if role.schedules() {
 			// Keep catch-up work off the HTTP startup path.

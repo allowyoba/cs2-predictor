@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -89,18 +90,8 @@ func (s *CompetitionSynchronization) fetchDeadlineChecks(ctx context.Context, ch
 			s.Log.Warn("poll deadline check failed", "error", r.err)
 			continue
 		}
-		wait := r.check.Deadline.Sub(s.Clock.Now())
-		if wait <= 0 {
-			continue
-		}
-		_, err := s.withMatchLock(ctx, "poll_deadline_lock", wait, 50*time.Millisecond, func(ctx context.Context) error {
-			if !s.Clock.Now().Before(r.check.Deadline) {
-				return nil
-			}
-			return s.applyCurrentDeadline(ctx, r.check, r.match, observedAt)
-		})
-		if err != nil {
-			s.Log.Warn("could not apply poll deadline check", "error", err)
+		if err := s.deliverDeadline(ctx, r.check, r.match, observedAt); err != nil {
+			s.Log.Warn("poll deadline handoff failed", "reason", common.OperationalFailure(err))
 		}
 	}
 	return ctx.Err()
@@ -180,4 +171,78 @@ func (s *CompetitionSynchronization) notePollSchedule(ctx context.Context, match
 		return nil
 	}
 	return s.DeadlineChecks.NotePollScheduleObserved(ctx, match.ID, observedAfter)
+}
+
+type DeadlineResponses interface {
+	QueueDeadlineResponse(context.Context, competition.DeadlineResponse) error
+	ClaimDeadlineResponses(context.Context, int) ([]competition.DeadlineResponse, error)
+	AckDeadlineResponse(context.Context, competition.MatchDeadlineCheck) error
+}
+
+type deadlinePayload struct {
+	Version int
+	Match   snapshotMatch
+}
+
+func (s *CompetitionSynchronization) deliverDeadline(ctx context.Context, check competition.MatchDeadlineCheck, m competition.Match, observed time.Time) error {
+	if !s.Clock.Now().Before(check.Deadline) {
+		return nil
+	}
+	if s.DeadlineResponses == nil {
+		return s.applyBeforeDeadline(ctx, check, m, observed)
+	}
+	data, err := json.Marshal(deadlinePayload{Version: 1, Match: snapshotOf(m)})
+	if err != nil {
+		return err
+	}
+	err = s.DeadlineResponses.QueueDeadlineResponse(ctx, competition.DeadlineResponse{Check: check, ObservedAt: observed, Payload: data})
+	if err == nil && s.DeadlineReady != nil {
+		s.DeadlineReady(ctx)
+	}
+	return err
+}
+
+func (s *CompetitionSynchronization) ApplyDeadlineResponses(ctx context.Context) {
+	items, err := s.DeadlineResponses.ClaimDeadlineResponses(ctx, deadlineCheckBatch)
+	if err != nil {
+		s.Log.Warn("deadline response claim failed", "reason", common.OperationalFailure(err))
+		return
+	}
+	for _, item := range items {
+		if err := s.consumeDeadline(ctx, item); err != nil {
+			s.Log.Warn("deadline response application failed", "reason", common.OperationalFailure(err))
+		}
+	}
+}
+
+func (s *CompetitionSynchronization) consumeDeadline(ctx context.Context, item competition.DeadlineResponse) error {
+	var data deadlinePayload
+	if err := json.Unmarshal(item.Payload, &data); err != nil || data.Version != 1 {
+		return errors.New("invalid deadline response")
+	}
+	m := data.Match.restore()
+	if m.ID != item.Check.MatchID || m.EventID != item.Check.EventID || item.ObservedAt.IsZero() {
+		return errors.New("deadline response identity mismatch")
+	}
+	return s.applyBeforeDeadline(ctx, item.Check, m, item.ObservedAt)
+}
+
+func (s *CompetitionSynchronization) applyBeforeDeadline(ctx context.Context, check competition.MatchDeadlineCheck, m competition.Match, observed time.Time) error {
+	wait := check.Deadline.Sub(s.Clock.Now())
+	if wait <= 0 {
+		return nil
+	}
+	_, err := s.withMatchLock(ctx, "poll_deadline_lock", wait, 50*time.Millisecond, func(ctx context.Context) error {
+		if !s.Clock.Now().Before(check.Deadline) {
+			return nil
+		}
+		if err := s.applyCurrentDeadline(ctx, check, m, observed); err != nil {
+			return err
+		}
+		if s.DeadlineResponses != nil {
+			return s.DeadlineResponses.AckDeadlineResponse(ctx, check)
+		}
+		return nil
+	})
+	return err
 }
