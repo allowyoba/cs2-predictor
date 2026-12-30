@@ -59,7 +59,7 @@ func run() error {
 	args := os.Args[1:]
 	if len(args) > 0 {
 		switch runtimeRole(args[0]) {
-		case roleAll, roleAPI, roleWorker, roleScheduler:
+		case roleAll, roleAPI, roleWorker, roleScheduler, roleMaintenance:
 			if len(args) != 1 {
 				return errors.New("runtime role takes no arguments")
 			}
@@ -82,7 +82,11 @@ func run() error {
 		}
 		return nil
 	}
-	cfg, err := app.LoadConfig()
+	load := app.LoadConfig
+	if role == roleMaintenance {
+		load = app.LoadMaintenanceConfig
+	}
+	cfg, err := load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
@@ -125,6 +129,69 @@ func run() error {
 
 	clock := common.SystemUTCClock()
 	app.RegisterRuntimeMetrics(registry, pool)
+	// backgroundJobs tracks every scheduler goroutine so shutdown can wait
+	// for them to stop (they each respect ctx via RunFixedDelay's
+	// select) before the deferred pool.Close() runs — otherwise a job still
+	// mid-query when the process exits could hit a closed pool.
+	var backgroundJobs sync.WaitGroup
+	// name is what the job's heartbeat gauge is labelled with: a job that
+	// silently stops being scheduled produces no error and no missing
+	// counter — only a timestamp that stops moving.
+	runBackgroundAfter := func(name string, delay, initialDelay time.Duration, job func(ctx context.Context)) {
+		if !role.runs(name) {
+			return
+		}
+		metrics.RegisterJob(name)
+		backgroundJobs.Add(1)
+		go func() {
+			defer backgroundJobs.Done()
+			// Each run gets its own bounded deadline (cfg.JobTimeout)
+			// derived from the long-lived process ctx, rather than ctx
+			// itself: without it, a single stuck run (a hung query, an
+			// unresponsive provider) could hold its goroutine — and
+			// whatever pool connection it's using — indefinitely, since
+			// RunFixedDelay would otherwise just wait for it to return.
+			app.RunFixedDelay(ctx, delay, initialDelay, func(ctx context.Context) {
+				jobCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
+				defer cancel()
+				metrics.ObserveJob(jobCtx, name, job)
+			})
+		}()
+	}
+	defer func() {
+		stop()
+		backgroundJobs.Wait()
+	}()
+
+	clusterLock := pg.NewClusterLock(pool)
+	if role.runs("retention") && cfg.SchedulingEnabled && cfg.Retention.Interval > 0 {
+		retentionStore := pg.NewRetentionRepository(pool)
+		retention := &app.RetentionSweep{
+			Store: retentionStore, Lock: clusterLock, Clock: clock, Log: log,
+			ProcessedUpdatesTTL:     cfg.Retention.ProcessedUpdatesTTL,
+			PublishedOutboxTTL:      cfg.Retention.PublishedOutboxTTL,
+			ResolvedRequestsTTL:     cfg.Retention.ResolvedRequestsTTL,
+			AdminActionsTTL:         cfg.Retention.AdminActionsTTL,
+			ProcessedUpdatesMaxRows: cfg.Retention.ProcessedUpdatesMaxRows,
+			PublishedOutboxMaxRows:  cfg.Retention.PublishedOutboxMaxRows,
+		}
+
+		runBackgroundAfter("retention", cfg.Retention.Interval, min(cfg.Retention.Interval, 150*time.Second), retention.Dispatch)
+	}
+	startMaintenance := func() {
+		if !role.runs("search-key-backfill") {
+			return
+		}
+		backgroundJobs.Go(func() {
+			taskCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
+			defer cancel()
+			(&app.SearchKeyBackfill{Store: pg.NewRosterRepository(pool), Lock: clusterLock, Log: log}).Run(taskCtx)
+		})
+	}
+	if role == roleMaintenance {
+		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
+		return serveRole(ctx, role, cfg.Port, mux, log, startMaintenance)
+	}
 	httpClient := newHTTPClient(cfg.HTTP, false)
 	httpClient.Transport = metrics.InstrumentTransport(httpClient.Transport)
 
@@ -143,10 +210,8 @@ func run() error {
 	reportStore := pg.NewScheduledReportRepository(pool)
 	matchcard.DefaultRenderer.Store = pg.NewRenderedCards(pool)
 	outbox := pg.NewOutbox(pool)
-	clusterLock := pg.NewClusterLock(pool)
 	dedup := pg.NewUpdateDeduplicator(pool)
 	pendingApprovals := pg.NewPendingApprovalRepository(pool)
-	retentionStore := pg.NewRetentionRepository(pool)
 	adminActions := pg.NewAdminActionRepository(pool)
 	invitations := pg.NewInvitationRepository(pool)
 	runTx := app.TxRunner(func(ctx context.Context, fn func(context.Context) error) error {
@@ -401,16 +466,6 @@ func run() error {
 		Lead: cfg.PollReminderLead, ParticipantWindow: cfg.PollReminderParticipantWindow,
 	}
 
-	retention := &app.RetentionSweep{
-		Store: retentionStore, Lock: clusterLock, Clock: clock, Log: log,
-		ProcessedUpdatesTTL:     cfg.Retention.ProcessedUpdatesTTL,
-		PublishedOutboxTTL:      cfg.Retention.PublishedOutboxTTL,
-		ResolvedRequestsTTL:     cfg.Retention.ResolvedRequestsTTL,
-		AdminActionsTTL:         cfg.Retention.AdminActionsTTL,
-		ProcessedUpdatesMaxRows: cfg.Retention.ProcessedUpdatesMaxRows,
-		PublishedOutboxMaxRows:  cfg.Retention.PublishedOutboxMaxRows,
-	}
-
 	resultPublisher := telegram.NewMatchResultPublisher(telegramClient, chats, texts, *botUser.Username)
 	resultPublisher.Crests = crests
 	resultPublisher.Widgets = widgets
@@ -497,35 +552,6 @@ func run() error {
 		}
 	}
 
-	// backgroundJobs tracks every scheduler goroutine so shutdown can wait
-	// for them to stop (they each respect ctx via RunFixedDelay's
-	// select) before the deferred pool.Close() runs — otherwise a job still
-	// mid-query when the process exits could hit a closed pool.
-	var backgroundJobs sync.WaitGroup
-	// name is what the job's heartbeat gauge is labelled with: a job that
-	// silently stops being scheduled produces no error and no missing
-	// counter — only a timestamp that stops moving.
-	runBackgroundAfter := func(name string, delay, initialDelay time.Duration, job func(ctx context.Context)) {
-		if !role.runs(name) {
-			return
-		}
-		metrics.RegisterJob(name)
-		backgroundJobs.Add(1)
-		go func() {
-			defer backgroundJobs.Done()
-			// Each run gets its own bounded deadline (cfg.JobTimeout)
-			// derived from the long-lived process ctx, rather than ctx
-			// itself: without it, a single stuck run (a hung query, an
-			// unresponsive provider) could hold its goroutine — and
-			// whatever pool connection it's using — indefinitely, since
-			// RunFixedDelay would otherwise just wait for it to return.
-			app.RunFixedDelay(ctx, delay, initialDelay, func(ctx context.Context) {
-				jobCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
-				defer cancel()
-				metrics.ObserveJob(jobCtx, name, job)
-			})
-		}()
-	}
 	runBackground := func(name string, delay time.Duration, job func(context.Context)) {
 		runBackgroundAfter(name, delay, 0, job)
 	}
@@ -599,9 +625,6 @@ func run() error {
 		if cfg.PollReminderLead > 0 {
 			runBackground("poll-reminders", cfg.PollReminderCheckDelay, reminders.Dispatch)
 		}
-		if cfg.Retention.Interval > 0 {
-			runBackgroundAfter("retention", cfg.Retention.Interval, min(cfg.Retention.Interval, 150*time.Second), retention.Dispatch)
-		}
 		// The two watchdogs: one asks Telegram whether it can still reach
 		// this bot, the other reports messages the outbox has given up on.
 		// Both exist because their failures are otherwise completely
@@ -617,11 +640,6 @@ func run() error {
 		// Off unless an owner for the emoji sets is configured.
 		runBackgroundAfter("crest-emoji", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 125*time.Second), emojiSync.Dispatch)
 	}
-	defer func() {
-		stop()
-		backgroundJobs.Wait()
-	}()
-
 	mux := httpapi.NewRouter(httpapi.RouterDeps{
 		InternalOnly: !role.servesAPI(),
 		Webhook:      webhookHandler, Gateway: gateway, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool},
@@ -640,8 +658,42 @@ func run() error {
 		Version: version, Commit: commit, BuildTime: buildTime,
 		EnrichmentState: enrichmentRepo, EnrichmentSources: enrichmentSources,
 	})
+	return serveRole(ctx, role, cfg.Port, mux, log, func() {
+		startMaintenance()
+		if role.schedules() {
+			// Keep catch-up work off the HTTP startup path.
+			startupTasks := append([]func(ctx context.Context){}, enrichmentBuilt.StartupTasks...)
+			startupTasks = append(startupTasks,
+				func(ctx context.Context) {
+					if err := telegram.RegisterCommands(ctx, telegramClient); err != nil && ctx.Err() == nil {
+						log.Warn("registering telegram command hints failed", "error", err)
+					}
+					if err := telegramClient.SetChatMenuButton(ctx, cfg.MiniAppURL); err != nil && ctx.Err() == nil {
+						log.Warn("registering telegram private menu failed", "error", err)
+					}
+				},
+			)
+			for _, task := range startupTasks {
+				backgroundJobs.Add(1)
+				go func(task func(ctx context.Context)) {
+					defer backgroundJobs.Done()
+					taskCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
+					defer cancel()
+					task(taskCtx)
+				}(task)
+			}
+
+			backgroundJobs.Go(func() {
+				adminAlerter.RunReleaseAnnouncement(ctx, version, commit, cfg.JobTimeout)
+			})
+
+		}
+	})
+}
+
+func serveRole(ctx context.Context, role runtimeRole, port string, mux http.Handler, log *slog.Logger, start func()) error {
 	server := &http.Server{
-		Addr:              ":" + cfg.Port,
+		Addr:              ":" + port,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second, // guards against a slow/malicious client trickling headers (Slowloris)
 	}
@@ -657,7 +709,7 @@ func run() error {
 	go func() {
 		defer close(shutdownDone)
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			log.Error("graceful shutdown failed", "error", err)
@@ -665,46 +717,8 @@ func run() error {
 		}
 	}()
 
-	if role.schedules() {
-		// Opportunistic catch-up: adopt anything a provider already finished
-		// while this process was down — a weekly feed would otherwise sit
-		// unread until its next window, even though the result exists (and was
-		// paid for) already.
-		//
-		// Off the boot path and time-bounded. Run inline, it delayed serving by
-		// as long as the provider took to answer, and the scheduled jobs that
-		// had already started burned their own timeouts waiting behind it.
-		// Filling the folded search keys is the same shape of task: off the boot
-		// path, once, and harmless to lose — a name with no key is still
-		// searchable by its spelling.
-		startupTasks := append([]func(ctx context.Context){}, enrichmentBuilt.StartupTasks...)
-		startupTasks = append(startupTasks,
-			func(ctx context.Context) {
-				if err := telegram.RegisterCommands(ctx, telegramClient); err != nil && ctx.Err() == nil {
-					log.Warn("registering telegram command hints failed", "error", err)
-				}
-				if err := telegramClient.SetChatMenuButton(ctx, cfg.MiniAppURL); err != nil && ctx.Err() == nil {
-					log.Warn("registering telegram private menu failed", "error", err)
-				}
-			},
-			(&app.SearchKeyBackfill{Store: rosterRepo, Lock: clusterLock, Log: log}).Run,
-		)
-		for _, task := range startupTasks {
-			backgroundJobs.Add(1)
-			go func(task func(ctx context.Context)) {
-				defer backgroundJobs.Done()
-				taskCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
-				defer cancel()
-				task(taskCtx)
-			}(task)
-		}
-
-		backgroundJobs.Go(func() {
-			adminAlerter.RunReleaseAnnouncement(ctx, version, commit, cfg.JobTimeout)
-		})
-
-	}
-	log.Info("starting cybersport-predictor bot", "role", role, "port", cfg.Port, "version", version, "commit", commit)
+	start()
+	log.Info("starting cybersport-predictor bot", "role", role, "port", port, "version", version, "commit", commit)
 	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
 	}

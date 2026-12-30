@@ -43,16 +43,17 @@ func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, en
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		status, details := gateway.Health()
-		components := map[string]any{
-			"competitionProviders": map[string]any{"status": string(status), "details": map[string]any{
-				"configured": details["configured"], "lastSuccess": details["lastSuccess"],
-				"openCircuits": details["openCircuits"],
-			}},
-		}
-
+		components := map[string]any{}
 		overall := "UP"
-		if status == app.HealthDown {
+		if gateway != nil {
+			status, details := gateway.Health()
+			components["competitionProviders"] = map[string]any{"status": string(status), "details": map[string]any{
+				"configured": details["configured"], "lastSuccess": details["lastSuccess"], "openCircuits": details["openCircuits"],
+			}}
+			if status == app.HealthDown {
+				overall = "DOWN"
+			}
+		} else if pool == nil {
 			overall = "DOWN"
 		}
 

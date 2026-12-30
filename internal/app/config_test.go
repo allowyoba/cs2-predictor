@@ -234,3 +234,31 @@ func TestOptionalOpenRouterKey(t *testing.T) {
 		})
 	}
 }
+
+func TestMaintenanceConfig(t *testing.T) {
+	withEnv(t, map[string]string{"PANDASCORE_PAGE_SIZE": "invalid", "RETENTION_ADMIN_ACTIONS_TTL": "48h"}, func() {
+		cfg, err := LoadMaintenanceConfig()
+		if err != nil || cfg.DatabasePoolSize != 4 || cfg.Port != "8080" || !cfg.SchedulingEnabled || cfg.Telegram.Token != "" || cfg.PandaScore.Token != "" || cfg.Retention.AdminActionsTTL.String() != "48h0m0s" {
+			t.Fatal("maintenance config", err)
+		}
+		for k, v := range validEnv() {
+			t.Setenv(k, v)
+		}
+		t.Setenv("PANDASCORE_PAGE_SIZE", "")
+		all, err := LoadConfig()
+		if err != nil || cfg.Retention != all.Retention || cfg.JobTimeout != all.JobTimeout {
+			t.Fatal("maintenance defaults diverged", err)
+		}
+		for _, key := range []string{"DATABASE_POOL_SIZE", "RETENTION_SWEEP_INTERVAL", "APP_JOB_TIMEOUT"} {
+			t.Setenv(key, "invalid")
+			if _, err := LoadMaintenanceConfig(); err == nil {
+				t.Fatal("accepted invalid setting", key)
+			}
+			t.Setenv(key, "")
+		}
+		t.Setenv("DATABASE_POOL_SIZE", "2")
+		if _, err := LoadMaintenanceConfig(); err == nil {
+			t.Fatal("undersized pool")
+		}
+	})
+}

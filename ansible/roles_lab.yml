@@ -23,10 +23,28 @@
             argv: "{{ compose_args + ['up', '--wait', '--wait-timeout', '120'] }}"
           changed_when: true
 
+        - name: Seed expired and fresh receipts in the disposable database
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', 'db', 'psql', '-Xq', '-v', 'ON_ERROR_STOP=1', '-U', 'fixture'] }}"
+            stdin: |
+              INSERT INTO processed_telegram_update(update_id, processed_at)
+              VALUES (900001, now() - interval '3 days'), (900002, now());
+          changed_when: true
+
+        - name: Verify the service retires only the expired receipt
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', 'db', 'psql', '-XAt', '-U', 'fixture'] }}"
+            stdin: SELECT update_id FROM processed_telegram_update WHERE update_id IN (900001,900002);
+          register: receipts
+          until: receipts.stdout == '900002'
+          retries: 10
+          delay: 2
+          changed_when: false
+
         - name: Read job registrations
           ansible.builtin.command:
             argv: "{{ compose_args + ['exec', '-T', item, 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
-          loop: [api, worker, scheduler]
+          loop: [api, worker, scheduler, maintenance]
           register: job_metrics
           changed_when: false
           no_log: true
@@ -34,6 +52,7 @@
         - name: Verify exclusive timer ownership
           ansible.builtin.assert:
             that:
+              - "('job=\"retention\"' in item.stdout) == (item.item == 'maintenance')"
               - "('job=\"outbox\"' in item.stdout) == (item.item == 'worker')"
               - "('job=\"check-poll-deadlines\"' in item.stdout) == (item.item == 'scheduler')"
               - "('job=\"player-activity\"' in item.stdout) == (item.item == 'api')"

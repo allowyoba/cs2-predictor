@@ -191,3 +191,16 @@ func TestReadinessOmitsRawDependencyErrors(t *testing.T) {
 		t.Fatalf("unexpected readiness response: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestDatabaseOnlyReadiness(t *testing.T) {
+	for _, tc := range []struct {
+		db   DBPinger
+		code int
+	}{{nil, 503}, {fakePinger{}, 200}, {fakePinger{err: errors.New("offline")}, 503}} {
+		rec := httptest.NewRecorder()
+		readinessHandler(nil, tc.db, nil, nil)(rec, httptest.NewRequest("GET", "/healthz/ready", nil))
+		if rec.Code != tc.code || strings.Contains(rec.Body.String(), "competitionProviders") {
+			t.Fatal("invalid database-only readiness", rec.Code)
+		}
+	}
+}

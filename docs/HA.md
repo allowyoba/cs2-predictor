@@ -14,11 +14,25 @@ Never combine an all-in-one process and split roles on the same database.
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
 | `worker` | Operations only | Outbox delivery and result acknowledgement |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
+| `maintenance` | Operations only | Retention and search key backfill |
 | `migrate` | None | Apply migrations and exit |
 
 Operations include liveness, readiness, metrics and version. Keep them private.
-Each split process needs normal runtime configuration and performs Telegram
-identity lookup. Each checks all required migration versions before starting
+API, worker and scheduler use normal runtime configuration and perform
+Telegram identity lookup. Maintenance reads only database credentials,
+PORT, APP_LOG_LEVEL, APP_JOB_TIMEOUT, APP_SCHEDULING_ENABLED and retention
+settings. Its pool defaults to four connections with a minimum of three
+for two concurrent advisory locks and database work. Reserve these in the
+aggregate pool budget. Its readiness checks writable PostgreSQL. It does
+not initialize Telegram, sports providers, AI or public handlers.
+
+When upgrading split deployments, start maintenance after migrations and
+replace the old scheduler in the same window. Retention and search backfill
+keep their existing advisory locks. During rollback, stop maintenance and
+restore the previous scheduler. Compact deployments keep both jobs in all.
+A single scheduler and a single maintenance process are sufficient.
+
+Each runtime role checks all required migration versions before starting
 without applying changes. A newer additive migration is allowed. Check
 compatibility separately. Budget connections across all pools. Use one
 scheduler until startup effects and writes are fenced. Keep webhook registration
@@ -28,7 +42,7 @@ For a disposable local exercise, set `ROLE_TEST_IMAGE` to the candidate image
 and run `ansible-playbook -i localhost, ansible/roles_lab.yml` at the repository
 root. The playbook creates a unique Compose project with an internal network,
 fixture credentials, a mock server and PostgreSQL. It waits for the migration
-and three ready roles, checks timer ownership and removes the project.
+and four ready roles, checks receipt expiry and timer ownership and removes the project.
 The release smoke also checks HTTP isolation with scheduling disabled.
 These tests do not exercise provider availability or multi-host failover.
 
