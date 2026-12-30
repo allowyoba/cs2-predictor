@@ -380,6 +380,17 @@ func loadProviderRouting(cfg *Config) error {
 	return nil
 }
 
+func loadMatchIntervals(cfg *Config) error {
+	var err error
+	if cfg.SyncMatchesDelay, err = envDurationMillis("SYNC_MATCHES_DELAY_MS", 180000); err != nil {
+		return err
+	}
+	if cfg.SyncMatchesColdInterval, err = envDurationMillis("SYNC_MATCHES_COLD_INTERVAL_MS", 1800000); err != nil {
+		return err
+	}
+	return nil
+}
+
 func loadSyncIntervals(cfg *Config) error {
 	var err error
 	if err := loadHTTP(cfg); err != nil {
@@ -389,10 +400,7 @@ func loadSyncIntervals(cfg *Config) error {
 	if cfg.SyncEventsDelay, err = envDurationMillis("SYNC_EVENTS_DELAY_MS", 3600000); err != nil {
 		return err
 	}
-	if cfg.SyncMatchesDelay, err = envDurationMillis("SYNC_MATCHES_DELAY_MS", 180000); err != nil {
-		return err
-	}
-	if cfg.SyncMatchesColdInterval, err = envDurationMillis("SYNC_MATCHES_COLD_INTERVAL_MS", 1800000); err != nil {
+	if err := loadMatchIntervals(cfg); err != nil {
 		return err
 	}
 	if cfg.SyncPollCloseDelay, err = envDurationMillis("SYNC_POLL_CLOSE_DELAY_MS", 5000); err != nil {
@@ -649,6 +657,9 @@ func loadPandaClient(cfg *Config) error {
 
 func loadDataPanda(cfg *Config) error {
 	var err error
+	if err := loadMatchIntervals(cfg); err != nil {
+		return err
+	}
 	if err := loadPandaClient(cfg); err != nil {
 		return err
 	}
@@ -688,7 +699,7 @@ func LoadDataConfig() (Config, error) {
 		if err := loadDataPanda(&cfg); err != nil {
 			return Config{}, err
 		}
-		sources += 2
+		sources += 3
 	}
 	if cfg.Enrichment.OddsPAPIKey != "" {
 		sources++

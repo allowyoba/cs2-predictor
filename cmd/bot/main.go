@@ -285,7 +285,10 @@ func run() error {
 			})
 		}
 		if pandaProvider != nil {
-			discovery := &app.CompetitionSynchronization{Gateway: gateway, Catalog: catalog, RunTx: runTx, Reactions: catalog, Clock: clock, Lock: clusterLock, Metrics: metrics, Log: log}
+			discovery := &app.CompetitionSynchronization{Snapshots: catalog, Subscriptions: subscriptions, FollowFeed: targetSubscriptions,
+				MatchSyncColdInterval: cfg.SyncMatchesColdInterval, MatchSyncInterval: cfg.SyncMatchesDelay,
+				Gateway: gateway, Catalog: catalog, RunTx: runTx, Reactions: catalog, Clock: clock, Lock: clusterLock, Metrics: metrics, Log: log}
+			runBackgroundAfter("synchronize-matches", discovery.MatchSyncTick(), 0, discovery.SynchronizeMatches)
 			runBackgroundAfter("discover-events", cfg.SyncEventsDelay, 0, discovery.DiscoverEvents)
 			players := pg.NewRosterRepository(pool)
 			rosters := &app.RosterSync{Metrics: metrics, Interval: cfg.WatchdogInterval,
@@ -503,7 +506,7 @@ func run() error {
 	webhookHandler := telegram.NewWebhookHandler(telegramConfig, updateHandler)
 
 	synchronizer := &app.CompetitionSynchronization{
-		Reactions: catalog, Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
+		Snapshots: catalog, Reactions: catalog, Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
 		RunTx: runTx, DeadlineChecks: catalog, DeadlineProvider: pandaProvider, PollSchedules: pollMessages,
 		Predictions: predictionService, Settlement: settlement, EventCompletion: completion, TeamMatch: teamMatch,
 		FollowFeed: targetSubscriptions, TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
@@ -634,7 +637,7 @@ func run() error {
 	if cfg.SchedulingEnabled {
 		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
 		runBackground("event-reactions", 5*time.Second, synchronizer.ProcessEventReactions)
-		runBackground("synchronize-matches", synchronizer.MatchSyncTick(), synchronizer.SynchronizeMatches)
+		runBackground("apply-match-snapshots", 2*time.Second, synchronizer.ApplyPendingMatches)
 		runBackgroundAfter("repair-match-settlements", time.Minute, 7*time.Second, synchronizer.RecoverMissingSettlements)
 		// Offset retries from the five-second deadline checks and minute boundaries.
 		runBackground("retry-match-settlements", 13*time.Second, synchronizer.RetryPendingSettlements)
