@@ -9,18 +9,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"cybersport-predictor/internal/domain/competition"
 	"cybersport-predictor/internal/platform/common"
+	"cybersport-predictor/internal/platform/quota"
 )
 
 type RequestBudget interface {
-	ReserveResource(ctx context.Context, tokenHash, resourceKey string, deadlineCheck bool) (bool, error)
+	ReserveResource(ctx context.Context, tokenHash, resourceKey, routeKey string, deadlineCheck bool) (bool, error)
 	Cooldown(ctx context.Context, tokenHash string, until time.Time) error
 }
+
+var cs2GamesPath = regexp.MustCompile(`^/csgo/matches/[0-9]+/games$`)
 
 var ErrRequestBudget = competition.ErrProviderQuota
 
@@ -58,8 +62,13 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	tokenHash := hex.EncodeToString(hash[:])
 	resourceHash := sha256.Sum256([]byte(tokenHash + ":" + req.URL.RequestURI()))
 	resourceKey := "resource:" + hex.EncodeToString(resourceHash[:])
+	routeKey := ""
+	path, _, _ := strings.Cut(strings.TrimPrefix(resource, p.config.BaseURL), "?")
+	if cs2GamesPath.MatchString(path) {
+		routeKey = "resource:cs2-games:" + tokenHash
+	}
 	if p.Budget != nil {
-		ok, err := p.Budget.ReserveResource(ctx, tokenHash, resourceKey, deadlineCheck)
+		ok, err := p.Budget.ReserveResource(ctx, tokenHash, resourceKey, routeKey, deadlineCheck)
 		if err != nil {
 			return nil, nil, fmt.Errorf("reserve PandaScore request budget: %w", err)
 		}
@@ -75,6 +84,9 @@ func (p *Provider) get(ctx context.Context, resource string, deadlineCheck bool)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if err := p.observeAccess(ctx, routeKey, resp); err != nil {
+		return nil, nil, err
+	}
 	if err := p.observeQuota(ctx, tokenHash, resourceKey, resp); err != nil {
 		return nil, nil, err
 	}
@@ -129,4 +141,20 @@ func (p *Provider) observeQuota(ctx context.Context, tokenHash, resourceKey stri
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	return p.Budget.Cooldown(saveCtx, key, until)
+}
+
+func (p *Provider) observeAccess(ctx context.Context, routeKey string, resp *http.Response) error {
+	if resp.StatusCode == http.StatusForbidden && routeKey != "" && p.Budget != nil {
+		now := p.now()
+		until := quota.RetryAt(strings.TrimSpace(resp.Header.Get("Retry-After")), now, 24*time.Hour)
+		if until.Before(now.Add(24 * time.Hour)) {
+			until = now.Add(24 * time.Hour)
+		}
+		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		if err := p.Budget.Cooldown(save, routeKey, until); err != nil {
+			return err
+		}
+	}
+	return nil
 }

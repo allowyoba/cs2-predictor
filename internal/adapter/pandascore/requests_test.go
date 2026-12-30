@@ -20,9 +20,9 @@ type testRequestBudget struct {
 	deadlineCheck bool
 }
 
-func (b *testRequestBudget) ReserveResource(_ context.Context, token, resource string, deadlineCheck bool) (bool, error) {
+func (b *testRequestBudget) ReserveResource(_ context.Context, token, resource, route string, deadlineCheck bool) (bool, error) {
 	b.token, b.deadlineCheck = token, deadlineCheck
-	return b.until.IsZero() || (b.blocked != token && b.blocked != resource), nil
+	return b.until.IsZero() || (b.blocked != token && b.blocked != resource && b.blocked != route), nil
 }
 
 func (b *testRequestBudget) Cooldown(_ context.Context, key string, until time.Time) error {
@@ -175,5 +175,48 @@ func TestPandaScoreTransportErrorHidesURL(t *testing.T) {
 	_, _, err := p.get(ctx, "https://example.invalid/private-path?private-query", false)
 	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "private") {
 		t.Fatal("transport error exposed request details or lost cancellation")
+	}
+}
+
+func TestMapAccessDeniedAcrossMatchesAndRestarts(t *testing.T) {
+	for _, tc := range []struct {
+		retry string
+		wait  time.Duration
+	}{{"", 24 * time.Hour}, {"60", 24 * time.Hour}, {"172800", 48 * time.Hour}} {
+		t.Run(tc.wait.String(), func(t *testing.T) {
+			now := time.Now()
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if strings.HasSuffix(r.URL.Path, "/games") {
+					w.Header().Set("Retry-After", tc.retry)
+					w.WriteHeader(http.StatusForbidden)
+				}
+			}))
+			defer server.Close()
+			b := &testRequestBudget{}
+			get := func(token, path string, deadline bool) error {
+				p := NewProvider(Config{BaseURL: server.URL + "/api", Token: token}, server.Client())
+				p.now = func() time.Time { return now }
+				p.Budget = b
+				_, _, err := p.get(t.Context(), p.config.BaseURL+path, deadline)
+				return err
+			}
+			if err := get("fixture", "/csgo/matches/12/games?page=2", false); err == nil || !b.until.Equal(now.Add(tc.wait)) {
+				t.Fatal("missing route cooldown", err)
+			}
+			if err := get("fixture", "/csgo/matches/34/games?page=1", false); !errors.Is(err, ErrRequestBudget) || calls != 1 {
+				t.Fatal("repeated denied request", err)
+			}
+			if err := get("fixture", "/matches/34", true); err != nil {
+				t.Fatal(err)
+			}
+			if err := get("fixture", "/csgo/matches", false); err != nil {
+				t.Fatal(err)
+			}
+			if err := get("other", "/csgo/matches/34/games", false); err == nil || errors.Is(err, ErrRequestBudget) || calls != 4 {
+				t.Fatal("unrelated account blocked", err)
+			}
+		})
 	}
 }
