@@ -50,3 +50,16 @@ func TestMapScoresCacheTracksTeamOrder(t *testing.T) {
 		t.Fatalf("swapped maps: %+v after %d requests", swapped, calls.Load())
 	}
 }
+
+func TestOnlyCompleteMapSnapshotsCanReplaceResults(t *testing.T) {
+	score := &competition.MatchScore{First: 2, Second: 1}
+	good := []competition.MapScore{{Position: 1, First: 13, Second: 8}, {Position: 2, First: 9, Second: 13}, {Position: 3, First: 16, Second: 14}}
+	if !completeMaps(good, score) {
+		t.Fatal("valid snapshot rejected")
+	}
+	for _, bad := range [][]competition.MapScore{nil, good[:2], {good[0], good[0], good[2]}, {good[0], good[1], {Position: 3, First: 10, Second: 13}}, {good[0], good[1], {Position: 3, First: 13, Second: -1}}} {
+		if completeMaps(bad, score) {
+			t.Fatal("invalid snapshot accepted")
+		}
+	}
+}

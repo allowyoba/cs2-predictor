@@ -68,8 +68,10 @@ func (p *Provider) fetchMapScores(ctx context.Context, m competition.Match, key 
 		if err1 == nil && err2 == nil {
 			results = mapGameScores(games, first, second)
 		}
-		if m.Score != nil && len(results) == m.Score.First+m.Score.Second {
+		if completeMaps(results, m.Score) {
 			ttl = 24 * time.Hour
+		} else {
+			results = nil
 		}
 	}
 	p.mapsMu.Lock()
@@ -102,4 +104,23 @@ func (p *Provider) optionalMapScores(ctx context.Context, m competition.Match, g
 		return nil
 	}
 	return p.mapScores(ctx, m)
+}
+
+// Only a complete snapshot may replace previously confirmed maps.
+func completeMaps(maps []competition.MapScore, score *competition.MatchScore) bool {
+	if score == nil || len(maps) == 0 || len(maps) != score.First+score.Second {
+		return false
+	}
+	var wins competition.MatchScore
+	for i, m := range maps {
+		if m.Position != i+1 || m.First < 0 || m.Second < 0 || m.First == m.Second {
+			return false
+		}
+		if m.First > m.Second {
+			wins.First++
+		} else {
+			wins.Second++
+		}
+	}
+	return wins == *score
 }

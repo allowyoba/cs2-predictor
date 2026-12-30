@@ -242,9 +242,9 @@ func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Matc
  SELECT hist.* FROM (VALUES ($1::uuid,NULL::uuid),($2::uuid,NULL::uuid),($1::uuid,$2::uuid)) sides(team_id,opponent_id)
  CROSS JOIN LATERAL (SELECT mm.id,COALESCE(mm.actual_started_at,mm.scheduled_at) played_at,e.name event_name,
  a.name first_name,b.name second_name,mm.first_score,mm.second_score,mm.series_kind,mm.series_size,ma.team_id first_team_id,mb.team_id second_team_id,
- (SELECT COALESCE(jsonb_agg(to_jsonb(ms)-'match_id'),'[]'::jsonb) FROM match_map_score ms WHERE ms.match_id=mm.id) map_scores
+ (SELECT COALESCE(jsonb_agg(to_jsonb(ms)-'match_id' ORDER BY ms.position),'[]'::jsonb) FROM match_map_score ms WHERE ms.match_id=mm.id AND g.code='CS2' AND ms.observed_at<=$3) map_scores
  FROM esport_match mm JOIN match_team ma ON ma.match_id=mm.id AND ma.position=1 JOIN match_team mb ON mb.match_id=mm.id AND mb.position=2
- JOIN team a ON a.id=ma.team_id JOIN team b ON b.id=mb.team_id JOIN tournament_event e ON e.id=mm.event_id
+ JOIN team a ON a.id=ma.team_id JOIN team b ON b.id=mb.team_id JOIN tournament_event e ON e.id=mm.event_id JOIN game g ON g.id=e.game_id
  WHERE mm.status='FINISHED' AND mm.first_score IS NOT NULL AND COALESCE(mm.actual_started_at,mm.scheduled_at)<$3 AND mm.updated_at<=$3
  AND (ma.team_id=sides.team_id OR mb.team_id=sides.team_id)
  AND (sides.opponent_id IS NULL OR ma.team_id=sides.opponent_id OR mb.team_id=sides.opponent_id)
