@@ -363,3 +363,13 @@ func TestUpcomingEventsKeepsCompletedPagesWhenPaginationFails(t *testing.T) {
 		t.Fatalf("want running event and page 2 error, got %+v: %v", events, err)
 	}
 }
+
+func TestRosterSeparatesEmptyAndInvalidPlayers(t *testing.T) {
+	if r := mapRoster(teamRosterDTO{}); r.FilteredPlayers != 0 || len(r.Players) != 0 {
+		t.Fatal("empty roster")
+	}
+	r := mapRoster(teamRosterDTO{Players: []playerDTO{{ID: 1, Name: "valid"}, {Name: "missing id"}, {ID: 3, Name: " "}}})
+	if r.FilteredPlayers != 2 || len(r.Players) != 1 {
+		t.Fatal("filtered player accounting")
+	}
+}

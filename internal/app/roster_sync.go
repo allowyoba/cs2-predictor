@@ -132,28 +132,48 @@ func (s *RosterSync) syncGame(ctx context.Context, game competition.GameCode, te
 	}
 
 	stored := make([]common.TeamID, 0, len(rosters))
+	counts := map[string]int{}
+	for _, roster := range rosters {
+		counts[roster.ExternalTeamID]++
+	}
+	var empty, filtered, duplicate, missing, failed int
+	for id := range byExternalID {
+		switch counts[id] {
+		case 0:
+			missing++
+		case 1:
+		default:
+			duplicate++
+		}
+	}
 	for _, roster := range rosters {
 		team, ok := byExternalID[roster.ExternalTeamID]
-		if !ok {
+		if !ok || counts[roster.ExternalTeamID] != 1 {
 			continue
 		}
 		// The crest is worth taking even from a team whose roster is empty:
 		// the two are independent answers, and this one is the whole reason
 		// most teams in play had no picture.
 		s.fillAppearance(ctx, team, roster)
+		if roster.FilteredPlayers > 0 {
+			filtered++
+			continue
+		}
 		if len(roster.Players) == 0 {
+			empty++
 			// Nothing published isn't the same as nobody on the team, and
 			// replacing a stored roster with an empty one would wipe it.
 			continue
 		}
 		if err := s.storeRoster(ctx, game, team, roster); err != nil {
+			failed++
 			s.Log.Error("roster store failed for one team, continuing with the rest",
 				"game", game, "reason", common.OperationalFailure(err))
 			continue
 		}
 		stored = append(stored, team.ID)
 	}
-	s.Log.Info("rosters stored", "game", game, "asked", len(teams), "stored", len(stored))
+	s.Log.Info("rosters stored", "game", game, "asked", len(teams), "stored", len(stored), "empty", empty, "filtered", filtered, "duplicate", duplicate, "missing", missing, "failed", failed)
 	return s.pairWithHLTV(ctx, game, stored)
 }
 

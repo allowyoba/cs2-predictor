@@ -14,7 +14,7 @@ Never combine an all-in-one process and split roles on the same database.
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
 | `worker` | Operations only | Outbox delivery and result acknowledgement |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
-| `data` | Operations only | PandaScore roster sync, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
+| `data` | Operations only | Rankings and startup cache refresh, PandaScore roster sync, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
 | `intelligence` | Operations only | AI forecasts when OPENROUTER_API_KEY is set |
 | `maintenance` | Operations only | Retention and search key backfill |
 | `migrate` | None | Apply migrations and exit |
@@ -51,8 +51,7 @@ ODDSPAPI_KEY, PROPLINE_KEY, MOVIODDS_KEY and ODDSLINK_KEY to data only.
 Keep ODDSPAPI_BOOKMAKER consistent across processes. Empty or absent keys
 disable their respective collectors. Each shadow source still requires
 its existing quota checks. Data uses database, process and HTTP settings,
-without Telegram or AI credentials. Reserve six pool connections
-by default, at least three and at least one more than the enabled collectors
+without Telegram or AI credentials. The default pool reserves two connections beyond the number of enabled jobs, with a floor of six. Explicit pools need at least three connections and at least one more than the enabled collectors
 because each lock occupies a dedicated session. Keep one data replica until
 multi-process quota and freshness comparisons pass.
 
@@ -63,6 +62,22 @@ apply migration 171, replace the scheduler and verify roster-sync on data.
 For rollback stop data first and restore the old scheduler. The previous
 image ignores the cursor, so allow one WATCHDOG_INTERVAL before restarting
 the old roster timer.
+
+For split rankings, migrate through 172 and stop the old scheduler before
+starting the new data role. Keep VALVE_VRS_ENABLED, VALVE_VRS_SYNC_INTERVAL,
+OPENDOTA_ENABLED and HLTV_ENABLED consistent across readers and data. Move
+APIFY_TOKEN, APIFY_MAX_TEAMS and APIFY_RANKING_CHECK_INTERVAL to data only.
+Preserve DEPLOY_NOTIFY_CHAT_IDS on data for administrative alerts via Outbox.
+Do not enable additional providers during migration. For rollback stop data
+before restoring scheduler credentials and the previous scheduler.
+
+Ranking jobs check admission in PostgreSQL at most five minutes apart.
+Each job has its own next run time and revision. If a process disappears,
+the reservation expires after five minutes. A superseded worker cannot
+move the next run time. The existing per-source locks and Apify period checks
+still apply. Startup cache reads have separate five-minute reservations.
+This coordinates scheduling only. It does not fence every ranking write
+or prove that additional replicas are safe for provider quotas.
 
 The roster sweep reserves one batch per game in roster_refresh before
 network I/O. It takes up to 60 distinct teams in UUID order, resuming after
@@ -75,8 +90,8 @@ regular budget, preserving the deadline reserve.
 Split poll publishers use the existing PostgreSQL market cache without
 needing registry or provider credentials for odds. Stop data before restoring
 a scheduler that owns these timers and return the keys to that scheduler.
-The compact all process retains the same four optional jobs. Event discovery,
-match sync and rankings still run in the scheduler. Moving these
+The compact all process retains the same four optional jobs. Event discovery and
+match sync still run in the scheduler. Moving these
 requires separating their game and notification effects from data collection.
 
 Each runtime role checks all required migration versions before starting

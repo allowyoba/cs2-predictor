@@ -19,7 +19,7 @@ var configEnvVars = []string{
 	"SYNC_EVENTS_DELAY_MS", "SYNC_MATCHES_DELAY_MS", "SYNC_POLL_CLOSE_DELAY_MS", "DIGEST_CHECK_DELAY_MS",
 	"OUTBOX_DELAY_MS", "OUTBOX_BATCH_SIZE", "APP_SCHEDULING_ENABLED", "APP_JOB_TIMEOUT",
 	"WEBHOOK_RATE_LIMIT_RPS", "WEBHOOK_RATE_LIMIT_BURST", "APP_LOG_LEVEL",
-	"VALVE_VRS_ENABLED", "VALVE_VRS_SYNC_INTERVAL",
+	"VALVE_VRS_ENABLED", "VALVE_VRS_SYNC_INTERVAL", "APIFY_TOKEN", "HLTV_ENABLED", "APIFY_RANKING_CHECK_INTERVAL", "APIFY_MAX_TEAMS", "DEPLOY_NOTIFY_CHAT_IDS",
 	"PROPLINE_KEY", "MOVIODDS_KEY", "ODDSLINK_KEY", "ODDSPAPI_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED",
 	"RETENTION_SWEEP_INTERVAL", "RETENTION_PROCESSED_UPDATES_TTL",
 	"RETENTION_PUBLISHED_OUTBOX_TTL", "RETENTION_RESOLVED_REQUESTS_TTL",
@@ -298,9 +298,9 @@ func TestDataConfig(t *testing.T) {
 		if _, err := LoadDataConfig(); err == nil {
 			t.Fatal("pool starvation")
 		}
-		t.Setenv("DATABASE_POOL_SIZE", "5")
+		t.Setenv("DATABASE_POOL_SIZE", "6")
 		cfg, err = LoadDataConfig()
-		if err != nil || len(cfg.Enrichment.ShadowKeys) != 3 || cfg.Enrichment.OddsPAPIKey != "fixture" || cfg.DatabasePoolSize != 5 {
+		if err != nil || len(cfg.Enrichment.ShadowKeys) != 3 || cfg.Enrichment.OddsPAPIKey != "fixture" || cfg.DatabasePoolSize != 6 {
 			t.Fatal("data sources", err)
 		}
 		t.Setenv("PANDASCORE_TOKEN", "fixture")
@@ -317,6 +317,26 @@ func TestDataConfig(t *testing.T) {
 		t.Setenv("HTTP_RESPONSE_TIMEOUT", "bad")
 		if _, err := LoadDataConfig(); err == nil {
 			t.Fatal("accepted invalid HTTP timeout")
+		}
+	})
+}
+
+func TestRankingCollectorCredentials(t *testing.T) {
+	env := validEnv()
+	env["HLTV_ENABLED"] = "true"
+	env["OPENDOTA_ENABLED"] = "true"
+	withEnv(t, env, func() {
+		if _, err := LoadDataConfig(); err == nil {
+			t.Fatal("enabled collector needs token")
+		}
+		cfg, err := LoadConsumerConfig()
+		if err != nil || !cfg.Enrichment.HLTVEnabled || !cfg.Enrichment.OpenDotaEnabled || cfg.Enrichment.HLTVAPIToken != "" {
+			t.Fatal("metadata reader", err)
+		}
+		t.Setenv("APIFY_TOKEN", "fixture")
+		cfg, err = LoadDataConfig()
+		if err != nil || cfg.Enrichment.HLTVAPIToken == "" || cfg.Telegram.Token != "" {
+			t.Fatal("data collector", err)
 		}
 	})
 }
