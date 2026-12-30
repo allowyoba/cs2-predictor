@@ -42,8 +42,7 @@ func (r *RosterRepository) SavePlayer(ctx context.Context, game competition.Game
 	// Return the identity even when the update skips an unchanged profile.
 	err := ex.QueryRow(ctx,
 		`WITH existing AS (
-		  SELECT i.player_id FROM player_identity i JOIN player owner ON owner.id=i.player_id
- JOIN game g ON g.id=owner.game_id WHERE i.source=$1 AND i.external_id=$2 AND g.code=$8
+		  SELECT player_id FROM player_identity WHERE source=$1 AND external_id=$2 AND game_id=(SELECT id FROM game WHERE code=$8)
 		), changed AS (
 		  UPDATE player p SET nickname=$3, full_name=$4, nationality=$5, image_url=$6,
 		    search_key=$7, updated_at=now()
@@ -59,10 +58,10 @@ func (r *RosterRepository) SavePlayer(ctx context.Context, game competition.Game
 		// A competing claim must roll back the new profile as well as its identity.
 		_, err = ex.Exec(ctx, `WITH created AS (
  INSERT INTO player(id,game_id,nickname,full_name,nationality,image_url,search_key)
- VALUES ($1,(SELECT id FROM game WHERE code=$2),$3,$4,$5,$6,$7) RETURNING id,nickname
+ VALUES ($1,(SELECT id FROM game WHERE code=$2),$3,$4,$5,$6,$7) RETURNING id,nickname,game_id
  )
- INSERT INTO player_identity(player_id,source,external_id,external_name,confidence)
- SELECT id,$8,$9,nickname,'exact_id' FROM created`,
+ INSERT INTO player_identity(player_id,source,external_id,external_name,confidence,game_id)
+ SELECT id,$8,$9,nickname,'exact_id',game_id FROM created`,
 			id.Value, string(game), player.Nickname, player.FullName, player.Nationality, player.ImageURL, key, source, externalID)
 		if err != nil {
 			return competition.Player{}, err
@@ -87,8 +86,8 @@ func (r *RosterRepository) SavePlayerIdentity(ctx context.Context, id common.Pla
 	externalName, confidence string) (claimed bool, err error) {
 	ex := executor(ctx, r.pool)
 	var owner common.PlayerID
-	err = ex.QueryRow(ctx, `SELECT i.player_id FROM player_identity i JOIN player p ON p.id=i.player_id
- WHERE i.source=$1 AND i.external_id=$2 AND p.game_id=(SELECT game_id FROM player WHERE id=$3)`,
+	err = ex.QueryRow(ctx, `SELECT player_id FROM player_identity
+ WHERE source=$1 AND external_id=$2 AND game_id=(SELECT game_id FROM player WHERE id=$3)`,
 		source, externalID, id.Value).Scan(&owner.Value)
 	switch {
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
@@ -97,8 +96,8 @@ func (r *RosterRepository) SavePlayerIdentity(ctx context.Context, id common.Pla
 		return false, nil
 	}
 	if _, err := ex.Exec(ctx,
-		`INSERT INTO player_identity(player_id, source, external_id, external_name, confidence, matched_at)
-		 VALUES ($1, $2, $3, $4, $5, now())
+		`INSERT INTO player_identity(player_id, source, external_id, external_name, confidence, matched_at, game_id)
+		 VALUES ($1, $2, $3, $4, $5, now(),(SELECT game_id FROM player WHERE id=$1))
 		 ON CONFLICT (player_id, source) DO UPDATE SET
 		   external_id = excluded.external_id, external_name = excluded.external_name,
 		   confidence = excluded.confidence, matched_at = now()`,
