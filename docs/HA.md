@@ -14,7 +14,7 @@ Never combine an all-in-one process and split roles on the same database.
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
 | `worker` | Operations only | Outbox delivery and result acknowledgement |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
-| `data` | Operations only | OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
+| `data` | Operations only | PandaScore roster sync, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
 | `intelligence` | Operations only | AI forecasts when OPENROUTER_API_KEY is set |
 | `maintenance` | Operations only | Retention and search key backfill |
 | `migrate` | None | Apply migrations and exit |
@@ -51,16 +51,32 @@ ODDSPAPI_KEY, PROPLINE_KEY, MOVIODDS_KEY and ODDSLINK_KEY to data only.
 Keep ODDSPAPI_BOOKMAKER consistent across processes. Empty or absent keys
 disable their respective collectors. Each shadow source still requires
 its existing quota checks. Data uses database, process and HTTP settings,
-without Telegram, PandaScore or AI credentials. Reserve six pool connections
+without Telegram or AI credentials. Reserve six pool connections
 by default, at least three and at least one more than the enabled collectors
 because each lock occupies a dedicated session. Keep one data replica until
 multi-process quota and freshness comparisons pass.
+
+Pass the same PANDASCORE_TOKEN to data and the existing match collector.
+Share their PostgreSQL database and keep PandaScore settings consistent.
+Omitting the token on data disables roster sync. During a split upgrade,
+apply migration 171, replace the scheduler and verify roster-sync on data.
+For rollback stop data first and restore the old scheduler. The previous
+image ignores the cursor, so allow one WATCHDOG_INTERVAL before restarting
+the old roster timer.
+
+The roster sweep reserves one batch per game in roster_refresh before
+network I/O. It takes up to 60 distinct teams in UUID order, resuming after
+the previous batch and wrapping once. Only playable matches in followed
+events qualify. Empty batches do not advance the cursor. The next sweep
+uses the existing watchdog interval even after a crash. Claims are separate
+from HTTP quota reservations. Every page still uses the shared PandaScore
+regular budget, preserving the deadline reserve.
 
 Split poll publishers use the existing PostgreSQL market cache without
 needing registry or provider credentials for odds. Stop data before restoring
 a scheduler that owns these timers and return the keys to that scheduler.
 The compact all process retains the same four optional jobs. Event discovery,
-match sync, roster sync and rankings still run in the scheduler. Moving these
+match sync and rankings still run in the scheduler. Moving these
 requires separating their game and notification effects from data collection.
 
 Each runtime role checks all required migration versions before starting

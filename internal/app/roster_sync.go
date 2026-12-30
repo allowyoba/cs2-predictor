@@ -37,8 +37,9 @@ type PlayerStore interface {
 // same handle; two players on one roster never share a nickname, so scoped
 // that way the nickname is a key. See enrichment.MatchRoster.
 type RosterSync struct {
+	Interval      time.Duration
 	Metrics       *Metrics
-	Catalog       competition.Catalog
+	Catalog       RosterTargets
 	Subscriptions subscription.Repository
 	FollowFeed    subscription.FeedRepository
 	Provider      competition.RosterProvider
@@ -70,7 +71,7 @@ func (s *RosterSync) Dispatch(ctx context.Context) {
 		return s.sync(ctx)
 	})
 	if err != nil {
-		s.Log.Error("roster sync failed", "error", err)
+		s.Log.Error("roster sync failed", "reason", common.OperationalFailure(err))
 	}
 }
 
@@ -84,24 +85,20 @@ func (s *RosterSync) sync(ctx context.Context) error {
 			// One game's provider having a bad day must not cost the other
 			// game its rosters — the same per-game resilience the event
 			// sync applies.
-			s.Log.Error("roster sync failed for one game, continuing with the rest", "game", game, "error", err)
+			s.Log.Error("roster sync failed for one game, continuing with the rest", "game", game, "reason", common.OperationalFailure(err))
 		}
 	}
 	return nil
 }
 
-// rosterTeam is one team worth asking about: our id, and the match
-// provider's own id for it, which is what the roster endpoint is keyed by.
-type rosterTeam struct {
-	ID         common.TeamID
-	ExternalID string
-	Name       string
+type RosterTargets interface {
+	ClaimRosterTeams(context.Context, []common.EventID, int, time.Duration) (map[competition.GameCode][]competition.Team, error)
 }
 
 // teamsToRefresh is every team with a match still to play (or in play) across
 // the tournaments somebody follows, grouped by game. A team nobody is about
 // to watch isn't worth a request.
-func (s *RosterSync) teamsToRefresh(ctx context.Context) (map[competition.GameCode][]rosterTeam, error) {
+func (s *RosterSync) teamsToRefresh(ctx context.Context) (map[competition.GameCode][]competition.Team, error) {
 	eventIDs, err := s.Subscriptions.ActiveEventIDs(ctx)
 	if err != nil {
 		return nil, err
@@ -116,46 +113,15 @@ func (s *RosterSync) teamsToRefresh(ctx context.Context) (map[competition.GameCo
 	if len(eventIDs) == 0 {
 		return nil, nil
 	}
-	events, err := s.Catalog.FindEvents(ctx, eventIDs)
-	if err != nil {
-		return nil, err
-	}
-	gameOf := make(map[common.EventID]competition.GameCode, len(events))
-	for _, event := range events {
-		gameOf[event.ID] = event.Game
-	}
-	matches, err := s.Catalog.FindPlayableMatchesForEvents(ctx, eventIDs)
-	if err != nil {
-		return nil, err
-	}
-
-	byGame := map[competition.GameCode][]rosterTeam{}
-	seen := map[common.TeamID]bool{}
-	for _, match := range matches {
-		game, ok := gameOf[match.EventID]
-		if !ok {
-			continue
-		}
-		for _, team := range [2]*competition.Team{match.FirstTeam, match.SecondTeam} {
-			if team == nil || team.ExternalID == "" || seen[team.ID] {
-				continue
-			}
-			seen[team.ID] = true
-			if len(byGame[game]) >= s.teamsPerRun() {
-				continue
-			}
-			byGame[game] = append(byGame[game], rosterTeam{ID: team.ID, ExternalID: team.ExternalID, Name: team.Name})
-		}
-	}
-	return byGame, nil
+	return s.Catalog.ClaimRosterTeams(ctx, eventIDs, s.teamsPerRun(), s.Interval)
 }
 
-func (s *RosterSync) syncGame(ctx context.Context, game competition.GameCode, teams []rosterTeam) error {
+func (s *RosterSync) syncGame(ctx context.Context, game competition.GameCode, teams []competition.Team) error {
 	if len(teams) == 0 {
 		return nil
 	}
 	externalIDs := make([]string, 0, len(teams))
-	byExternalID := make(map[string]rosterTeam, len(teams))
+	byExternalID := make(map[string]competition.Team, len(teams))
 	for _, team := range teams {
 		externalIDs = append(externalIDs, team.ExternalID)
 		byExternalID[team.ExternalID] = team
@@ -182,7 +148,7 @@ func (s *RosterSync) syncGame(ctx context.Context, game competition.GameCode, te
 		}
 		if err := s.storeRoster(ctx, game, team, roster); err != nil {
 			s.Log.Error("roster store failed for one team, continuing with the rest",
-				"game", game, "team", team.Name, "error", err)
+				"game", game, "reason", common.OperationalFailure(err))
 			continue
 		}
 		stored = append(stored, team.ID)
@@ -194,16 +160,16 @@ func (s *RosterSync) syncGame(ctx context.Context, game competition.GameCode, te
 // fillAppearance hands the provider's full-object crest and country to the
 // catalogue. Best effort: a crest is decoration, and losing the roster over
 // one would be a bad trade.
-func (s *RosterSync) fillAppearance(ctx context.Context, team rosterTeam, roster competition.ProviderRoster) {
+func (s *RosterSync) fillAppearance(ctx context.Context, team competition.Team, roster competition.ProviderRoster) {
 	if s.Appearance == nil || (roster.LogoURL == "" && roster.Location == "") {
 		return
 	}
 	if err := s.Appearance.FillTeamAppearance(ctx, team.ID, roster.LogoURL, roster.Location); err != nil {
-		s.Log.Warn("team appearance fill failed", "team", team.Name, "error", err)
+		s.Log.Warn("team appearance fill failed", "reason", common.OperationalFailure(err))
 	}
 }
 
-func (s *RosterSync) storeRoster(ctx context.Context, game competition.GameCode, team rosterTeam,
+func (s *RosterSync) storeRoster(ctx context.Context, game competition.GameCode, team competition.Team,
 	roster competition.ProviderRoster) (resultErr error) {
 	start := time.Now()
 	defer s.observeStore(start, &resultErr, len(roster.Players))

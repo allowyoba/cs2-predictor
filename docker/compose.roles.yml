@@ -61,6 +61,8 @@ services:
     command: ["data"]
     environment:
       <<: *database
+      PANDASCORE_TOKEN: fixture-token
+      PANDASCORE_BASE_URL: http://mock:8090
       ODDSPAPI_KEY: local-fixture
       PROPLINE_KEY: local-fixture
       MOVIODDS_KEY: local-fixture

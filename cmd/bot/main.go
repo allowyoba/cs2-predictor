@@ -211,9 +211,31 @@ func run() error {
 	}
 	market := pg.NewMarketPreviews(pool, cfg.Enrichment.OddsBookmaker)
 	catalog := pg.NewCompetitionRepository(pool)
+	var pandaProvider *pandascore.Provider
+	if cfg.PandaScore.Token != "" {
+		pandaConfig := pandascore.Config{
+			MapScoresEnabled: cfg.PandaScore.MapScoresEnabled,
+			BaseURL:          cfg.PandaScore.BaseURL, Token: cfg.PandaScore.Token,
+			PageSize: cfg.PandaScore.PageSize, EventBatchSize: cfg.PandaScore.EventBatchSize,
+			MaxConcurrency:  cfg.PandaScore.MaxConcurrency,
+			MatchWindowPast: cfg.PandaScore.MatchWindowPast, MatchWindowFuture: cfg.PandaScore.MatchWindowFuture,
+		}
+		// A fresh connection prevents net/http from silently replaying a GET.
+		pandaHTTP := newHTTPClient(cfg.HTTP, true)
+		pandaHTTP.Transport = metrics.InstrumentTransport(pandaHTTP.Transport)
+		pandaProvider = pandascore.NewProvider(pandaConfig, pandaHTTP)
+		pandaProvider.Budget = pg.NewPandaScoreBudget(pool)
+	}
 	startData := func(httpClient *http.Client) {
 		if !role.runs("market-previews") || !cfg.SchedulingEnabled {
 			return
+		}
+		if pandaProvider != nil {
+			players := pg.NewRosterRepository(pool)
+			rosters := &app.RosterSync{Metrics: metrics, Interval: cfg.WatchdogInterval,
+				Catalog: players, Subscriptions: pg.NewSubscriptionRepository(pool), Provider: pandaProvider, Players: players,
+				Rankings: pg.NewEnrichmentRepository(pool), Appearance: catalog, FollowFeed: pg.NewTargetSubscriptionRepository(pool), Lock: clusterLock, Log: log}
+			runBackgroundAfter("roster-sync", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 75*time.Second), rosters.Dispatch)
 		}
 		for source, key := range cfg.Enrichment.ShadowKeys {
 			sampler := shadow.Observer{Store: market, Lock: clusterLock, Log: log, Catalog: shadow.Catalog{Source: source, Key: key, Client: shadow.Client{Budget: market, Transport: httpClient.Transport}}}
@@ -277,18 +299,6 @@ func run() error {
 	}
 
 	// --- external providers ---
-	pandaConfig := pandascore.Config{
-		MapScoresEnabled: cfg.PandaScore.MapScoresEnabled,
-		BaseURL:          cfg.PandaScore.BaseURL, Token: cfg.PandaScore.Token,
-		PageSize: cfg.PandaScore.PageSize, EventBatchSize: cfg.PandaScore.EventBatchSize,
-		MaxConcurrency:  cfg.PandaScore.MaxConcurrency,
-		MatchWindowPast: cfg.PandaScore.MatchWindowPast, MatchWindowFuture: cfg.PandaScore.MatchWindowFuture,
-	}
-	// A fresh connection prevents net/http from silently replaying a GET.
-	pandaHTTP := newHTTPClient(cfg.HTTP, true)
-	pandaHTTP.Transport = metrics.InstrumentTransport(pandaHTTP.Transport)
-	pandaProvider := pandascore.NewProvider(pandaConfig, pandaHTTP)
-	pandaProvider.Budget = pg.NewPandaScoreBudget(pool)
 	providers := []competition.DataProvider{pandaProvider}
 
 	gateway, err := app.NewCompetitionProviderGateway(providers, cfg.Providers, metrics, clock)
@@ -391,13 +401,6 @@ func run() error {
 	rosterRepo := pg.NewRosterRepository(pool)
 	targetCrossSell := app.NewTargetCrossSellService(catalog, subscriptions, targetSubscriptions, crossSellOffers, rosterRepo, outbox, chats, clock, log)
 	targetCrossSell.RunTx = runTx
-	// rosters keeps the player catalogue current and pairs PandaScore's
-	// players with HLTV's roster nicknames — the identity resolution that
-	// makes following a player mean one person rather than one handle.
-	rosters := &app.RosterSync{Metrics: metrics,
-		Catalog: catalog, Subscriptions: subscriptions, Provider: pandaProvider, Players: rosterRepo,
-		Rankings: enrichmentRepo, Appearance: catalog, FollowFeed: targetSubscriptions, Lock: clusterLock, Log: log,
-	}
 	// eventOffers owns "has this chat been told about this tournament yet?"
 	// for both the discovery-time announcement and the scheduled sweep that
 	// catches whatever discovery missed.
@@ -617,9 +620,6 @@ func run() error {
 		// Same reasoning, same cadence: a DB-only sweep that re-asks the
 		// tournament offer for whatever the discovery-time path missed.
 		runBackgroundAfter("reconcile-event-offers", cfg.SyncEventsDelay, min(cfg.SyncEventsDelay, 35*time.Second), eventOffers.Dispatch)
-		// Rosters change on a transfer, not on a tick, so this rides the
-		// slow watchdog cadence rather than the match sync's.
-		runBackgroundAfter("roster-sync", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 75*time.Second), rosters.Dispatch)
 		oddsLifecycle := &app.OddsLifecycle{BotID: botUser.ID, Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
 		startData(httpClient)
