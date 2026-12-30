@@ -250,6 +250,18 @@ func run() error {
 		Switches: chats, Locales: chats, Log: log,
 	}
 
+	var gateway *app.CompetitionProviderGateway
+	if pandaProvider != nil {
+		gateway, err = app.NewCompetitionProviderGateway([]competition.DataProvider{pandaProvider}, cfg.Providers, metrics, clock)
+		if err != nil {
+			return fmt.Errorf("build competition provider gateway: %w", err)
+		}
+		gateway.ObserveHealth(adminAlerter)
+	}
+	var readinessGateway *app.CompetitionProviderGateway
+	if role.runs("discover-events") && cfg.SchedulingEnabled {
+		readinessGateway = gateway
+	}
 	startData := func(httpClient *http.Client) {
 		if !role.runs("market-previews") || !cfg.SchedulingEnabled {
 			return
@@ -273,6 +285,8 @@ func run() error {
 			})
 		}
 		if pandaProvider != nil {
+			discovery := &app.CompetitionSynchronization{Gateway: gateway, Catalog: catalog, RunTx: runTx, Reactions: catalog, Clock: clock, Lock: clusterLock, Metrics: metrics, Log: log}
+			runBackgroundAfter("discover-events", cfg.SyncEventsDelay, 0, discovery.DiscoverEvents)
 			players := pg.NewRosterRepository(pool)
 			rosters := &app.RosterSync{Metrics: metrics, Interval: cfg.WatchdogInterval,
 				Catalog: players, Subscriptions: subscriptions, Provider: pandaProvider, Players: players,
@@ -292,7 +306,7 @@ func run() error {
 		}
 	}
 	if role == roleMaintenance || role == roleIntelligence || role == roleData {
-		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
+		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Gateway: readinessGateway, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
 		return serveRole(ctx, role, cfg.Port, mux, log, func() {
 			switch role {
 			case roleData:
@@ -332,15 +346,6 @@ func run() error {
 		return replayEventRecap(ctx, completion, args)
 	}
 
-	// --- external providers ---
-	providers := []competition.DataProvider{pandaProvider}
-
-	gateway, err := app.NewCompetitionProviderGateway(providers, cfg.Providers, metrics, clock)
-	if err != nil {
-		return fmt.Errorf("build competition provider gateway: %w", err)
-	}
-
-	gateway.ObserveHealth(adminAlerter)
 	enrichmentBuilt := enrichmentMetadata(cfg.Enrichment)
 	enrichmentSources := enrichmentBuilt.Sources
 	teamMatchSources := enrichmentBuilt.TeamMatchSources
@@ -498,7 +503,7 @@ func run() error {
 	webhookHandler := telegram.NewWebhookHandler(telegramConfig, updateHandler)
 
 	synchronizer := &app.CompetitionSynchronization{
-		Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
+		Reactions: catalog, Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
 		RunTx: runTx, DeadlineChecks: catalog, DeadlineProvider: pandaProvider, PollSchedules: pollMessages,
 		Predictions: predictionService, Settlement: settlement, EventCompletion: completion, TeamMatch: teamMatch,
 		FollowFeed: targetSubscriptions, TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
@@ -628,7 +633,7 @@ func run() error {
 	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
 	if cfg.SchedulingEnabled {
 		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
-		runBackground("discover-events", cfg.SyncEventsDelay, synchronizer.DiscoverEvents)
+		runBackground("event-reactions", 5*time.Second, synchronizer.ProcessEventReactions)
 		runBackground("synchronize-matches", synchronizer.MatchSyncTick(), synchronizer.SynchronizeMatches)
 		runBackgroundAfter("repair-match-settlements", time.Minute, 7*time.Second, synchronizer.RecoverMissingSettlements)
 		// Offset retries from the five-second deadline checks and minute boundaries.
@@ -700,7 +705,7 @@ func run() error {
 	}
 	mux := httpapi.NewRouter(httpapi.RouterDeps{
 		InternalOnly: !role.servesAPI(),
-		Webhook:      webhookHandler, Gateway: gateway, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool},
+		Webhook:      webhookHandler, Gateway: readinessGateway, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool},
 		Metrics: metrics, Log: log, WebhookRateLimit: cfg.WebhookRateLimit, Teams: catalog,
 		Logos:          enrichmentRepo,
 		MiniAppHistory: scoringRepo,

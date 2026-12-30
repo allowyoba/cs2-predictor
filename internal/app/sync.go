@@ -21,6 +21,7 @@ import (
 // react to state changes. Every run is guarded by ClusterLock so only one
 // instance in a multi-instance deployment executes it at a time.
 type CompetitionSynchronization struct {
+	Reactions        EventReactions
 	Gateway          *CompetitionProviderGateway
 	RunTx            TxRunner
 	PollSchedules    PollScheduleQueue
@@ -121,34 +122,25 @@ func (s *CompetitionSynchronization) DiscoverEvents(ctx context.Context) {
 }
 
 func (s *CompetitionSynchronization) discoverOneEvent(ctx context.Context, event competition.Event) error {
-	previous, err := s.Catalog.FindEvent(ctx, event.ID)
-	if err != nil {
-		return err
-	}
-	if _, err := s.Catalog.SaveEvent(ctx, event); err != nil {
-		return err
-	}
-	// Only a tournament this bot watched while it was running can have a
-	// result worth completing. One that is already over the first time it
-	// is seen — the whole back catalogue a newly enabled game brings in —
-	// has no chat subscribed to it and no prediction in it.
-	if event.Status == competition.EventFinished && previous != nil && previous.Status != competition.EventFinished {
-		if err := s.EventCompletion.Complete(ctx, event); err != nil {
+	return inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
+		previous, err := s.Catalog.FindEvent(ctx, event.ID)
+		if err != nil {
 			return err
 		}
-	}
-	// A tournament that is already over when it first appears in the
-	// catalog isn't news: announcing it invites a chat to subscribe to a
-	// finished event, and auto-subscribing one drags it into the completion
-	// recap that fires the next time its matches sync. Enabling a new game
-	// discovers months of that game's history at once, which is how a chat
-	// ended up with a burst of recaps for tournaments it never followed.
-	if previous == nil && event.Tier.IsTopTier() && event.IsSubscribable(s.Clock.Now()) {
-		if err := s.announceBigEvent(ctx, event); err != nil {
+		if _, err = s.Catalog.SaveEvent(ctx, event); err != nil {
 			return err
 		}
-	}
-	return nil
+		// Historical events first seen after completion have no participants.
+		closing := event.Status == competition.EventFinished && previous != nil && previous.Status != competition.EventFinished
+		opening := previous == nil && event.Tier.IsTopTier() && event.IsSubscribable(s.Clock.Now())
+		if !closing && !opening {
+			return nil
+		}
+		if s.Reactions != nil {
+			return s.Reactions.QueueEventReaction(ctx, event.ID, closing)
+		}
+		return s.reactToEvent(ctx, event.ID, closing)
+	})
 }
 
 const matchSyncLock = "synchronize-matches"
@@ -984,6 +976,7 @@ func (s *CompetitionSynchronization) announceBigEvent(ctx context.Context, event
 	for _, chatID := range subscribed {
 		following[chatID] = true
 	}
+	var failed error
 	for _, settings := range chats {
 		if following[settings.ChatID] || !settings.GameEnabled(event.Game) {
 			continue
@@ -992,11 +985,11 @@ func (s *CompetitionSynchronization) announceBigEvent(ctx context.Context, event
 			// One chat's failure shouldn't stop the rest of the batch —
 			// same per-item resilience as fanOutNewPolls below. The
 			// scheduled sweep retries whatever was missed here.
-			s.Log.Error("big event announcement failed", "chatId", settings.ChatID.Value, "eventId", event.ID.Value, "error", err)
+			failed = errors.New("event offer failed")
 			continue
 		}
 	}
-	return nil
+	return failed
 }
 
 func (s *CompetitionSynchronization) fanOutNewPolls(ctx context.Context, incoming competition.Match, pendingTeamMatches []common.RequestID) error {

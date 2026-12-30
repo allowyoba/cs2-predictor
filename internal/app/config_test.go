@@ -305,13 +305,14 @@ func TestDataConfig(t *testing.T) {
 		}
 		t.Setenv("PANDASCORE_TOKEN", "fixture")
 		t.Setenv("PANDASCORE_PAGE_SIZE", "")
+		t.Setenv("SYNC_EVENTS_DELAY_MS", "")
 		t.Setenv("WATCHDOG_INTERVAL", "")
 		if _, err := LoadDataConfig(); err == nil {
 			t.Fatal("missing connection for roster work")
 		}
 		t.Setenv("DATABASE_POOL_SIZE", "")
 		cfg, err = LoadDataConfig()
-		if err != nil || cfg.PandaScore.Token == "" || cfg.WatchdogInterval.String() != "5m0s" || cfg.PandaScore.PageSize != 100 {
+		if err != nil || cfg.PandaScore.Token == "" || cfg.SyncEventsDelay.String() != "1h0m0s" || cfg.WatchdogInterval.String() != "5m0s" || cfg.PandaScore.PageSize != 100 {
 			t.Fatal("roster settings", err)
 		}
 		t.Setenv("HTTP_RESPONSE_TIMEOUT", "bad")

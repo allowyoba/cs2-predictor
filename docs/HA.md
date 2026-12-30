@@ -14,7 +14,7 @@ Never combine an all-in-one process and split roles on the same database.
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
 | `worker` | Operations only | Outbox delivery and result acknowledgement |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
-| `data` | Operations only | Rankings and startup cache refresh, PandaScore roster sync, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
+| `data` | Operations only | Rankings and startup cache refresh, PandaScore event discovery and roster sync, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
 | `intelligence` | Operations only | AI forecasts when OPENROUTER_API_KEY is set |
 | `maintenance` | Operations only | Retention and search key backfill |
 | `migrate` | None | Apply migrations and exit |
@@ -57,11 +57,27 @@ multi-process quota and freshness comparisons pass.
 
 Pass the same PANDASCORE_TOKEN to data and the existing match collector.
 Share their PostgreSQL database and keep PandaScore settings consistent.
-Omitting the token on data disables roster sync. During a split upgrade,
+Omitting the token on data disables both event discovery and roster sync. During a split upgrade,
 apply migration 171, replace the scheduler and verify roster-sync on data.
 For rollback stop data first and restore the old scheduler. The previous
 image ignores the cursor, so allow one WATCHDOG_INTERVAL before restarting
 the old roster timer.
+
+For event discovery migrate through 173. Stop the old scheduler, start the
+new scheduler and verify event-reactions before enabling discover-events
+on data. Keep SYNC_EVENTS_DELAY_MS and provider routing consistent. Match
+sync still runs on the scheduler. Only the scheduled discovery owner checks
+provider freshness for readiness. All roles still check database writability. In compact mode all owns both timers.
+
+Discovery saves an event and its pending reaction together. A completion
+supersedes a pending announcement. The consumer reads the current event
+and uses existing per-chat offer and completion safeguards. Claims expire
+after two minutes. Eight failed acknowledgements park a job. Monitor
+`SELECT dead,count(*) FROM event_reaction GROUP BY dead` and investigate
+sync failures before requeuing a reviewed row by setting dead=false,
+attempts=0 and due_at=now() with a matching event_id, revision and dead=true.
+Before rollback stop discovery, drain reactions and check for parked rows.
+Keep migration 173 in place. Older schedulers ignore the queue.
 
 For split rankings, migrate through 172 and stop the old scheduler before
 starting the new data role. Keep VALVE_VRS_ENABLED, VALVE_VRS_SYNC_INTERVAL,

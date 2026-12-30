@@ -807,3 +807,65 @@ func TestDiscoverEventsPersistsPartialProviderResults(t *testing.T) {
 		t.Fatal("event from a successful part of the catalog was not persisted")
 	}
 }
+
+type testEventReactions struct {
+	id      common.EventID
+	closing bool
+	claimed bool
+}
+
+func (q *testEventReactions) QueueEventReaction(_ context.Context, id common.EventID, closing bool) error {
+	q.id, q.closing = id, closing
+	return nil
+}
+func (q *testEventReactions) ClaimEventReaction(context.Context) (common.EventID, bool, int64, error) {
+	if q.claimed || q.id == (common.EventID{}) {
+		return common.EventID{}, false, 0, nil
+	}
+	q.claimed = true
+	return q.id, q.closing, 1, nil
+}
+func (q *testEventReactions) FinishEventReaction(_ context.Context, _ common.EventID, _ int64, success bool) error {
+	if success {
+		q.id = common.EventID{}
+	}
+	return nil
+}
+
+func TestEventReactionAfterDiscoveryRestart(t *testing.T) {
+	ctx := context.Background()
+	event := topTierEvent("fixture")
+	provider := &fixedProvider{name: "PANDASCORE", events: []competition.Event{event}}
+	catalog := newFakeSyncCatalog()
+	chats := &fakeSyncChats{active: []chat.Settings{{ChatID: common.ChatID{Value: -1}, Active: true, EnabledGames: []competition.GameCode{competition.GameCS2}}}}
+	out := &fakeSyncOutbox{}
+	q := &testEventReactions{}
+	data := newTestSync(t, provider, catalog, &fakeSyncSubs{}, chats, out)
+	data.Reactions = q
+	data.DiscoverEvents(ctx)
+	data.DiscoverEvents(ctx)
+	if q.id != event.ID || q.closing || len(out.enqueued) != 0 {
+		t.Fatal("discovery must only queue the offer")
+	}
+	consumer := newTestSync(t, provider, catalog, &fakeSyncSubs{}, chats, out)
+	consumer.Gateway = nil
+	consumer.Reactions = q
+	consumer.ProcessEventReactions(ctx)
+	if len(out.enqueued) != 1 || q.id != (common.EventID{}) {
+		t.Fatal("missing offer or acknowledgement")
+	}
+	q.id, q.claimed = event.ID, false
+	consumer.ProcessEventReactions(ctx)
+	if len(out.enqueued) != 1 {
+		t.Fatal("duplicate offer")
+	}
+	event.Status = competition.EventFinished
+	catalog.events[event.ID] = event
+	q.id, q.claimed = event.ID, false
+	fresh := newTestSync(t, provider, catalog, &fakeSyncSubs{}, chats, out)
+	fresh.Reactions = q
+	fresh.ProcessEventReactions(ctx)
+	if len(out.enqueued) != 1 || q.id != (common.EventID{}) {
+		t.Fatal("obsolete offer was not discarded")
+	}
+}
