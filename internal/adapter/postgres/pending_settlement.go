@@ -95,7 +95,7 @@ const unsettledPublishedPolls = `
  LEFT JOIN match_settlement s ON s.poll_id=p.id
  WHERE p.status<>'CANCELLED' AND p.telegram_message_id IS NOT NULL AND m.status='FINISHED'
    AND (s.poll_id IS NULL OR s.needs_vote_recount OR p.status='OPEN' OR
-        EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id))`
+        p.telegram_poll_id IN (SELECT telegram_poll_id FROM early_telegram_vote))`
 
 // RecoverMissingSettlements only restores lost work. A live lease and its
 // generation must survive a concurrent sweep or vote recount.

@@ -25,13 +25,28 @@ func TestDatabaseStateMetrics(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
+	stats := pool.Stat()
+	want := map[string]float64{
+		"database_pool_acquires_total":                   float64(stats.AcquireCount()),
+		"database_pool_empty_acquires_total":             float64(stats.EmptyAcquireCount()),
+		"database_pool_empty_acquire_wait_seconds_total": stats.EmptyAcquireWaitTime().Seconds(),
+	}
 	for _, f := range families {
+		if val, ok := want[f.GetName()]; ok {
+			if got := f.Metric[0].GetCounter().GetValue(); got != val {
+				t.Errorf("%s = %v, want %v", f.GetName(), got, val)
+			}
+			delete(want, f.GetName())
+		}
 		if f.GetName() == "bot_database_sampler_up" {
 			found = true
 			if f.Metric[0].GetGauge().GetValue() != 1 {
 				t.Fatal("snapshot query failed")
 			}
 		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing pool counters: %v", want)
 	}
 	if !found {
 		t.Fatal("missing sampler health")

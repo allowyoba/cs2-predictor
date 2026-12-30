@@ -28,16 +28,16 @@ func NewDatabaseTracer(reg *prometheus.Registry) *DatabaseTracer {
 	return t
 }
 func sqlOperation(sql string) string {
-	fields := strings.Fields(sql)
-	if len(fields) == 0 {
-		return "OTHER"
+	// Only inspect the leading word and return a static label, never a slice of the query.
+	for first := range strings.FieldsSeq(sql) {
+		for _, op := range [...]string{"SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "BEGIN", "COMMIT", "ROLLBACK", "COPY"} {
+			if strings.EqualFold(first, op) {
+				return op
+			}
+		}
+		break
 	}
-	switch op := strings.ToUpper(fields[0]); op {
-	case "SELECT", "INSERT", "UPDATE", "DELETE", "WITH", "BEGIN", "COMMIT", "ROLLBACK", "COPY":
-		return op
-	default:
-		return "OTHER"
-	}
+	return "OTHER"
 }
 func (t *DatabaseTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	return context.WithValue(ctx, queryMeasurementKey{}, queryMeasurement{time.Now(), sqlOperation(data.SQL)})

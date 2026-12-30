@@ -21,6 +21,8 @@ func RegisterRuntimeMetrics(reg *prometheus.Registry, pool *pgxpool.Pool) {
 		{"database_pool_connections", "Current pool connections.", func() float64 { return float64(pool.Stat().TotalConns()) }},
 		{"database_pool_acquired_connections", "Connections currently in use.", func() float64 { return float64(pool.Stat().AcquiredConns()) }},
 		{"database_pool_max_connections", "Configured pool capacity.", func() float64 { return float64(pool.Stat().MaxConns()) }},
+		{"database_pool_acquires_total", "Successful connection acquisitions.", func() float64 { return float64(pool.Stat().AcquireCount()) }},
+		{"database_pool_empty_acquire_wait_seconds_total", "Cumulative wait for successful acquisitions when the pool was empty.", func() float64 { return pool.Stat().EmptyAcquireWaitTime().Seconds() }},
 		{"database_pool_acquire_wait_seconds_total", "Cumulative connection acquisition duration.", func() float64 { return pool.Stat().AcquireDuration().Seconds() }},
 		{"database_pool_canceled_acquires_total", "Canceled connection acquisitions.", func() float64 { return float64(pool.Stat().CanceledAcquireCount()) }},
 		{"database_pool_empty_acquires_total", "Acquisitions that waited for a connection.", func() float64 { return float64(pool.Stat().EmptyAcquireCount()) }},
