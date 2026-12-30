@@ -302,6 +302,9 @@ func run() error {
 	var readinessGateway *app.CompetitionProviderGateway
 	if role.runs("discover-events") && cfg.SchedulingEnabled {
 		readinessGateway = gateway
+		if gateway != nil {
+			gateway.TrackFreshness(catalog)
+		}
 	}
 	startData := func(httpClient *http.Client, ready func(context.Context)) {
 		if !role.runs("market-previews") || !cfg.SchedulingEnabled {

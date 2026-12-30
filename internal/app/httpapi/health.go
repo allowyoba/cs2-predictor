@@ -46,7 +46,7 @@ func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, en
 		components := map[string]any{}
 		overall := "UP"
 		if gateway != nil {
-			status, details := gateway.Health()
+			status, details := gateway.Readiness(ctx)
 			components["competitionProviders"] = map[string]any{"status": string(status), "details": map[string]any{
 				"configured": details["configured"], "lastSuccess": details["lastSuccess"], "openCircuits": details["openCircuits"],
 			}}
