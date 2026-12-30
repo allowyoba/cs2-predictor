@@ -481,40 +481,7 @@ func LoadConfig() (Config, error) {
 	if cfg.PollReminderParticipantWindow, err = envDuration("POLL_REMINDER_PARTICIPANT_WINDOW", 60*24*time.Hour); err != nil {
 		return Config{}, err
 	}
-	// Sweep interval and the two traffic-driven TTLs (dedup ledger, published
-	// outbox) were tightened from their original 6h/48h/14d defaults as part
-	// of a deliberate size-stabilization pass: at higher chat counts, a
-	// time-window retention policy's steady-state size scales with traffic
-	// volume, not just with time, so a shorter window directly caps how big
-	// that steady state gets. Neither value has any correctness cost — a
-	// dedup row only has to outlive Telegram's own webhook retry window (well
-	// under 24h in practice), and a published outbox row past its first few
-	// days is pure debugging convenience, not something anything reads back.
-	if cfg.Retention.Interval, err = envDuration("RETENTION_SWEEP_INTERVAL", 2*time.Hour); err != nil {
-		return Config{}, err
-	}
-	if cfg.Retention.ProcessedUpdatesTTL, err = envDuration("RETENTION_PROCESSED_UPDATES_TTL", 24*time.Hour); err != nil {
-		return Config{}, err
-	}
-	if cfg.Retention.PublishedOutboxTTL, err = envDuration("RETENTION_PUBLISHED_OUTBOX_TTL", 5*24*time.Hour); err != nil {
-		return Config{}, err
-	}
-	if cfg.Retention.ResolvedRequestsTTL, err = envDuration("RETENTION_RESOLVED_REQUESTS_TTL", 30*24*time.Hour); err != nil {
-		return Config{}, err
-	}
-	if cfg.Retention.AdminActionsTTL, err = envDuration("RETENTION_ADMIN_ACTIONS_TTL", 90*24*time.Hour); err != nil {
-		return Config{}, err
-	}
-	// MaxRows are a hard backstop under the TTL above, not the primary
-	// control: whichever of "older than the TTL" or "beyond the row cap"
-	// triggers first wins, so a genuine traffic surge (well beyond the ×100
-	// chat-count growth these were sized for) still can't grow either table
-	// without bound between sweeps. Generous on purpose — sized to comfortably
-	// exceed realistic steady-state volume, not to actively trim it.
-	if cfg.Retention.ProcessedUpdatesMaxRows, err = envInt("RETENTION_PROCESSED_UPDATES_MAX_ROWS", 500_000); err != nil {
-		return Config{}, err
-	}
-	if cfg.Retention.PublishedOutboxMaxRows, err = envInt("RETENTION_PUBLISHED_OUTBOX_MAX_ROWS", 200_000); err != nil {
+	if err := loadRetention(&cfg); err != nil {
 		return Config{}, err
 	}
 
@@ -609,4 +576,72 @@ func loadHostLimits() (HostLimits, error) {
 			limits.Memory, limits.Disk)
 	}
 	return limits, nil
+}
+
+// LoadMaintenanceConfig reads only database, process and retention settings.
+func LoadMaintenanceConfig() (Config, error) {
+	var cfg Config
+	cfg.Port = envString("PORT", "8080")
+	cfg.LogLevel = envString("APP_LOG_LEVEL", "INFO")
+	cfg.DatabaseURL, cfg.DatabaseUser, cfg.DatabasePassword = DatabaseCredentials()
+	cfg.SchedulingEnabled = envBool("APP_SCHEDULING_ENABLED", true)
+	var err error
+	if cfg.DatabasePoolSize, err = envInt("DATABASE_POOL_SIZE", 4); err != nil {
+		return Config{}, err
+	}
+	if cfg.DatabasePoolSize < 3 || cfg.DatabasePoolSize > 65535 {
+		return Config{}, fmt.Errorf("maintenance DATABASE_POOL_SIZE must be between 3 and 65535")
+	}
+	if cfg.JobTimeout, err = envDuration("APP_JOB_TIMEOUT", 2*time.Minute); err != nil {
+		return Config{}, err
+	}
+	if cfg.JobTimeout <= 0 {
+		return Config{}, fmt.Errorf("maintenance APP_JOB_TIMEOUT must be positive")
+	}
+	if err := loadRetention(&cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func loadRetention(cfg *Config) error {
+	var err error
+	// Sweep interval and the two traffic-driven TTLs (dedup ledger, published
+	// outbox) were tightened from their original 6h/48h/14d defaults as part
+	// of a deliberate size-stabilization pass: at higher chat counts, a
+	// time-window retention policy's steady-state size scales with traffic
+	// volume, not just with time, so a shorter window directly caps how big
+	// that steady state gets. Neither value has any correctness cost — a
+	// dedup row only has to outlive Telegram's own webhook retry window (well
+	// under 24h in practice), and a published outbox row past its first few
+	// days is pure debugging convenience, not something anything reads back.
+	if cfg.Retention.Interval, err = envDuration("RETENTION_SWEEP_INTERVAL", 2*time.Hour); err != nil {
+		return err
+	}
+	if cfg.Retention.ProcessedUpdatesTTL, err = envDuration("RETENTION_PROCESSED_UPDATES_TTL", 24*time.Hour); err != nil {
+		return err
+	}
+	if cfg.Retention.PublishedOutboxTTL, err = envDuration("RETENTION_PUBLISHED_OUTBOX_TTL", 5*24*time.Hour); err != nil {
+		return err
+	}
+	if cfg.Retention.ResolvedRequestsTTL, err = envDuration("RETENTION_RESOLVED_REQUESTS_TTL", 30*24*time.Hour); err != nil {
+		return err
+	}
+	if cfg.Retention.AdminActionsTTL, err = envDuration("RETENTION_ADMIN_ACTIONS_TTL", 90*24*time.Hour); err != nil {
+		return err
+	}
+	// MaxRows are a hard backstop under the TTL above, not the primary
+	// control: whichever of "older than the TTL" or "beyond the row cap"
+	// triggers first wins, so a genuine traffic surge (well beyond the ×100
+	// chat-count growth these were sized for) still can't grow either table
+	// without bound between sweeps. Generous on purpose — sized to comfortably
+	// exceed realistic steady-state volume, not to actively trim it.
+	if cfg.Retention.ProcessedUpdatesMaxRows, err = envInt("RETENTION_PROCESSED_UPDATES_MAX_ROWS", 500_000); err != nil {
+		return err
+	}
+	if cfg.Retention.PublishedOutboxMaxRows, err = envInt("RETENTION_PUBLISHED_OUTBOX_MAX_ROWS", 200_000); err != nil {
+		return err
+	}
+
+	return nil
 }
