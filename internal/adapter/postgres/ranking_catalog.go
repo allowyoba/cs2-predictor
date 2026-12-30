@@ -38,13 +38,18 @@ func (r *EnrichmentRepository) ImportRankedTeam(ctx context.Context, source enri
 // Adopt a ranking-only catalogue entry when the match provider first reports it.
 func (r *CompetitionRepository) canonicalTeam(ctx context.Context, gameID, providerID int16, t competition.Team) (competition.Team, error) {
 	ex := executor(ctx, r.pool)
-	rows, err := ex.Query(ctx, `SELECT id FROM team WHERE provider_id=$1 AND external_id=$2`, providerID, t.ExternalID)
+	rows, err := ex.Query(ctx, `SELECT id,game_id FROM team WHERE (provider_id=$1 AND external_id=$2 AND game_id=$3)
+ OR (id=$4 AND game_id<>$3) ORDER BY (game_id=$3) LIMIT 1`, providerID, t.ExternalID, gameID, t.ID.Value)
 	if err != nil {
 		return t, err
 	}
 	if rows.Next() {
-		err = rows.Scan(&t.ID.Value)
+		var ownerGame int16
+		err = rows.Scan(&t.ID.Value, &ownerGame)
 		rows.Close()
+		if err == nil && ownerGame != gameID {
+			return t, errors.New("team belongs to another game")
+		}
 		return t, err
 	}
 	rows.Close()

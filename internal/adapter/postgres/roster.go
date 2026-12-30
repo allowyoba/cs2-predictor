@@ -30,7 +30,7 @@ const playerSelect = `SELECT p.id, g.code, p.nickname, p.full_name, p.nationalit
 // SavePlayer resolves the source's own key to a canonical player, inserting
 // one the first time and updating the details after.
 //
-// Keyed on (source, external_id) rather than on the nickname: a player who
+// Keyed on (game, source, external_id) rather than on the nickname: a player who
 // changes nickname is the same person, and every subscription pointed at them
 // has to survive that. The reverse — two people sharing a nickname — is why
 // the nickname was never allowed to be the key in the first place.
@@ -42,7 +42,8 @@ func (r *RosterRepository) SavePlayer(ctx context.Context, game competition.Game
 	// Return the identity even when the update skips an unchanged profile.
 	err := ex.QueryRow(ctx,
 		`WITH existing AS (
-		  SELECT player_id FROM player_identity WHERE source=$1 AND external_id=$2
+		  SELECT i.player_id FROM player_identity i JOIN player owner ON owner.id=i.player_id
+ JOIN game g ON g.id=owner.game_id WHERE i.source=$1 AND i.external_id=$2 AND g.code=$8
 		), changed AS (
 		  UPDATE player p SET nickname=$3, full_name=$4, nationality=$5, image_url=$6,
 		    search_key=$7, updated_at=now()
@@ -51,22 +52,19 @@ func (r *RosterRepository) SavePlayer(ctx context.Context, game competition.Game
 		    IS DISTINCT FROM ($3::text,$4::text,$5::text,$6::text,$7::text)
 		)
 		SELECT player_id FROM existing`,
-		source, externalID, player.Nickname, player.FullName, player.Nationality, player.ImageURL, key).Scan(&id.Value)
+		source, externalID, player.Nickname, player.FullName, player.Nationality, player.ImageURL, key, string(game)).Scan(&id.Value)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		id = common.NewPlayerID()
-		if _, err := ex.Exec(ctx,
-			`INSERT INTO player(id, game_id, nickname, full_name, nationality, image_url, search_key)
-			 VALUES ($1, (SELECT id FROM game WHERE code = $2), $3, $4, $5, $6, $7)`,
-			id.Value, string(game), player.Nickname, player.FullName, player.Nationality, player.ImageURL,
-			key); err != nil {
-			return competition.Player{}, err
-		}
-		if _, err := ex.Exec(ctx,
-			`INSERT INTO player_identity(player_id, source, external_id, external_name, confidence)
-			 VALUES ($1, $2, $3, $4, 'exact_id')
-			 ON CONFLICT (source, external_id) DO NOTHING`,
-			id.Value, source, externalID, player.Nickname); err != nil {
+		// A competing claim must roll back the new profile as well as its identity.
+		_, err = ex.Exec(ctx, `WITH created AS (
+ INSERT INTO player(id,game_id,nickname,full_name,nationality,image_url,search_key)
+ VALUES ($1,(SELECT id FROM game WHERE code=$2),$3,$4,$5,$6,$7) RETURNING id,nickname
+ )
+ INSERT INTO player_identity(player_id,source,external_id,external_name,confidence)
+ SELECT id,$8,$9,nickname,'exact_id' FROM created`,
+			id.Value, string(game), player.Nickname, player.FullName, player.Nationality, player.ImageURL, key, source, externalID)
+		if err != nil {
 			return competition.Player{}, err
 		}
 	case err != nil:
@@ -89,8 +87,9 @@ func (r *RosterRepository) SavePlayerIdentity(ctx context.Context, id common.Pla
 	externalName, confidence string) (claimed bool, err error) {
 	ex := executor(ctx, r.pool)
 	var owner common.PlayerID
-	err = ex.QueryRow(ctx, `SELECT player_id FROM player_identity WHERE source = $1 AND external_id = $2`,
-		source, externalID).Scan(&owner.Value)
+	err = ex.QueryRow(ctx, `SELECT i.player_id FROM player_identity i JOIN player p ON p.id=i.player_id
+ WHERE i.source=$1 AND i.external_id=$2 AND p.game_id=(SELECT game_id FROM player WHERE id=$3)`,
+		source, externalID, id.Value).Scan(&owner.Value)
 	switch {
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		return false, err
@@ -116,9 +115,7 @@ func (r *RosterRepository) SavePlayerIdentity(ctx context.Context, id common.Pla
 func (r *RosterRepository) ReplaceRoster(ctx context.Context, teamID common.TeamID, members []competition.RosterMember) error {
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
-		if _, err := ex.Exec(ctx, `SELECT id FROM team WHERE id=$1 FOR UPDATE`, teamID.Value); err != nil {
-			return err
-		}
+
 		last := map[common.PlayerID]int{}
 		for i, member := range members {
 			last[member.Player.ID] = i
@@ -133,6 +130,14 @@ func (r *RosterRepository) ReplaceRoster(ctx context.Context, teamID common.Team
 			ids = append(ids, member.Player.ID.Value)
 			positions = append(positions, int32(i+1))
 			roles = append(roles, member.Role)
+		}
+		var valid bool
+		if err := ex.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM player p WHERE p.id=ANY($2::uuid[]) AND p.game_id<>t.game_id)
+ FROM team t WHERE t.id=$1 FOR UPDATE OF t`, teamID.Value, ids).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return errors.New("roster contains a player from another game")
 		}
 		if _, err := ex.Exec(ctx, `DELETE FROM team_roster WHERE team_id=$1 AND NOT(player_id=ANY($2::uuid[]))`, teamID.Value, ids); err != nil {
 			return err
