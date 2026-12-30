@@ -60,3 +60,16 @@ func TestPollAuditRejectsInvalidWindowOrMode(t *testing.T) {
 		}
 	}
 }
+
+func TestObservedOnlyWindow(t *testing.T) {
+	for _, cmd := range []string{"audit-internal-odds", "audit-prematch-features", "export-odds-training"} {
+		args := []string{"2024-01-16", "2024-01-18", "DOTA2"}
+		if cmd == "audit-prematch-features" {
+			args = append(args, "--at-poll")
+		}
+		w, err := parseOddsWindow(cmd, append(args, "--observed-only"))
+		if err != nil || !w.observedOnly || w.game != competition.GameDota2 || w.atPoll != (cmd == "audit-prematch-features") {
+			t.Fatal("invalid observed window", err)
+		}
+	}
+}

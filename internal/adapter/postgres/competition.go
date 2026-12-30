@@ -841,7 +841,12 @@ func (r *CompetitionRepository) SaveMatch(ctx context.Context, m competition.Mat
  result_observed_at=CASE WHEN status='FINISHED' AND first_score IS NOT NULL THEN now() ELSE result_observed_at END
  WHERE id=$1 AND ($2 OR result_observed_at IS DISTINCT FROM now())`,
 				m.ID.Value, detailsOnly)
-			return err
+			if err != nil {
+				return err
+			}
+		}
+		if !detailsOnly || teamsChanged {
+			return r.recordResult(ctx, m)
 		}
 		return nil
 	})

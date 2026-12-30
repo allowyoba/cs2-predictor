@@ -95,20 +95,26 @@ func replayEventRecap(ctx context.Context, completion *app.EventCompletionServic
 }
 
 type oddsWindow struct {
-	game        competition.GameCode
-	from, until time.Time
-	atPoll      bool
+	game         competition.GameCode
+	from, until  time.Time
+	atPoll       bool
+	observedOnly bool
+}
+
+func trailingFlag(args []string, name string) ([]string, bool) {
+	if len(args) == 0 || args[len(args)-1] != name {
+		return args, false
+	}
+	return args[:len(args)-1], true
 }
 
 func parseOddsWindow(command string, args []string) (oddsWindow, error) {
 	var q oddsWindow
-	extra := ""
+	extra := " [--observed-only]"
+	args, q.observedOnly = trailingFlag(args, "--observed-only")
 	if command == "audit-prematch-features" {
-		extra = " [--at-poll]"
-		if len(args) > 0 && args[len(args)-1] == "--at-poll" {
-			q.atPoll = true
-			args = args[:len(args)-1]
-		}
+		extra = " [--at-poll]" + extra
+		args, q.atPoll = trailingFlag(args, "--at-poll")
 	}
 	if len(args) < 2 || len(args) > 3 {
 		return q, fmt.Errorf("usage: bot %s FROM UNTIL [CS2|DOTA2]%s (YYYY-MM-DD UTC)", command, extra)
@@ -159,7 +165,11 @@ func auditInternalOdds(ctx context.Context, odds *pg.OddsRepository, command str
 		}
 	}
 	start := q.trainingStart(polls)
-	history, err := odds.OddsModelHistory(ctx, q.game, start, q.until, command != "audit-prematch-features")
+	loadHistory := odds.OddsModelHistory
+	if q.observedOnly {
+		loadHistory = odds.ObservedModelHistory
+	}
+	history, err := loadHistory(ctx, q.game, start, q.until, command != "audit-prematch-features")
 	if err != nil {
 		return err
 	}
