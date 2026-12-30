@@ -749,3 +749,28 @@ rate(database_pool_empty_acquire_wait_seconds_total[5m]) / (rate(database_pool_e
 `MINIAPP_CHROMIUM` позволяет указать путь к готовому Chromium. Проверка
 использует синтетические ответы API и проверяет фильтры, повтор после ошибки,
 отказ в доступе, расписание, плей-офф и скачивание календаря.
+
+### Result observations and historical cutoffs
+
+Use the trailing `--observed-only` switch for strict receipt-time filtering
+with `audit-internal-odds`, `audit-prematch-features` or `export-odds-training`.
+For example, run
+`cybersport-predictor audit-prematch-features 2026-12-01 2026-12-22 DOTA2 --at-poll --observed-only`.
+An empty window indicates insufficient observations. Never fill missing receipt
+times from scheduled or finished timestamps. Existing live model training
+keeps its previous result eligibility. Only CS2 round scores can imply map
+winners. Dota needs independent winner evidence.
+
+Migration 165 starts a prospective journal in `match_result_observation`.
+A result, changed score, format, pairing or withdrawal is stored in the
+same transaction as the match. Null scores withdraw the previous revision.
+The journal uses database observation time. No historical rows are seeded.
+Revision one is the first journal entry, which can be a correction for a
+pre-existing match. Repeated identical results do not advance the revision.
+The strict query requires result_observed_at and delays the current version
+until its latest observed revision. It conservatively omits corrected matches
+before that revision instead of reconstructing superseded scores. Map details
+require a separate observed timestamp before the cutoff.
+
+Keep migration 165 during binary rollback. Earlier writers cannot maintain
+this journal. Record the gap before resuming historical comparisons.

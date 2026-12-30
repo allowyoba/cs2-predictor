@@ -89,3 +89,25 @@ func queueMatchTeams(batch *pgx.Batch, m competition.Match, recordChange func(pg
 	batch.Queue(`INSERT INTO match_team(match_id,position,team_id)
  SELECT $1,position,team_id FROM unnest($2::integer[],$3::uuid[]) AS n(position,team_id) ON CONFLICT(match_id,position) DO NOTHING`, m.ID.Value, positions, ids).Exec(recordChange)
 }
+
+// SaveMatch holds the fixture row lock. Null scores withdraw a previously observed result.
+func (r *CompetitionRepository) recordResult(ctx context.Context, m competition.Match) error {
+	_, err := executor(ctx, r.pool).Exec(ctx, `WITH previous AS (
+ SELECT * FROM match_result_observation WHERE match_id=$1 ORDER BY revision DESC LIMIT 1
+ ), current_result AS (
+ SELECT m.id,e.game_id,m.provider_id,m.event_id,a.team_id AS first_team_id,b.team_id AS second_team_id,
+ m.series_kind,m.series_size,
+ CASE WHEN m.status='FINISHED' AND m.result_observed_at IS NOT NULL THEN m.first_score END AS first_score,
+ CASE WHEN m.status='FINISHED' AND m.result_observed_at IS NOT NULL THEN m.second_score END AS second_score
+ FROM esport_match m JOIN tournament_event e ON e.id=m.event_id
+ LEFT JOIN match_team a ON a.match_id=m.id AND a.position=1
+ LEFT JOIN match_team b ON b.match_id=m.id AND b.position=2 WHERE m.id=$1
+ )
+ INSERT INTO match_result_observation(match_id,revision,game_id,provider_id,event_id,first_team_id,second_team_id,series_kind,series_size,first_score,second_score)
+ SELECT c.id,COALESCE(p.revision,0)+1,c.game_id,c.provider_id,c.event_id,c.first_team_id,c.second_team_id,c.series_kind,c.series_size,c.first_score,c.second_score
+ FROM current_result c LEFT JOIN previous p ON true
+ WHERE (c.first_score IS NOT NULL OR p.first_score IS NOT NULL)
+ AND (c.game_id,c.provider_id,c.event_id,c.first_team_id,c.second_team_id,c.series_kind,c.series_size,c.first_score,c.second_score)
+ IS DISTINCT FROM (p.game_id,p.provider_id,p.event_id,p.first_team_id,p.second_team_id,p.series_kind,p.series_size,p.first_score,p.second_score)`, m.ID.Value)
+	return err
+}

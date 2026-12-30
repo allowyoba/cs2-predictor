@@ -10,6 +10,15 @@ import (
 )
 
 func (r *OddsRepository) OddsModelHistory(ctx context.Context, game competition.GameCode, from, until time.Time, includeMarket bool) ([]oddsmodel.Match, error) {
+	return r.modelHistory(ctx, game, from, until, includeMarket, false)
+}
+
+// ObservedModelHistory excludes results with no recorded receipt time.
+func (r *OddsRepository) ObservedModelHistory(ctx context.Context, game competition.GameCode, from, until time.Time, includeMarket bool) ([]oddsmodel.Match, error) {
+	return r.modelHistory(ctx, game, from, until, includeMarket, true)
+}
+
+func (r *OddsRepository) modelHistory(ctx context.Context, game competition.GameCode, from, until time.Time, includeMarket, observedOnly bool) ([]oddsmodel.Match, error) {
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 SELECT m.id,t1.team_id,t2.team_id,COALESCE(m.actual_started_at,m.scheduled_at),availability.at,
        m.series_kind,m.series_size,m.first_score,m.second_score,
@@ -46,15 +55,18 @@ LEFT JOIN LATERAL (
         JOIN poll_option_odds price ON price.poll_id=opt.poll_id AND price.option_index=opt.option_index
 ) legacy ON true
 LEFT JOIN LATERAL (
-    SELECT GREATEST(m.result_observed_at, COALESCE(m.finished_at, (SELECT min(s.settled_at) FROM match_poll p
+    SELECT GREATEST(m.result_observed_at, CASE WHEN $7 THEN
+      (SELECT o.observed_at FROM match_result_observation o WHERE o.match_id=m.id ORDER BY revision DESC LIMIT 1)
+      END, COALESCE(m.finished_at, (SELECT min(s.settled_at) FROM match_poll p
       JOIN match_settlement s ON s.poll_id=p.id WHERE p.match_id=m.id))) AS at
 ) availability ON true
-LEFT JOIN match_map_score ms ON ms.match_id=m.id
-WHERE g.code=$1 AND m.status='FINISHED' AND m.first_score IS NOT NULL
+LEFT JOIN match_map_score ms ON ms.match_id=m.id AND g.code='CS2'
+ AND (NOT $7 OR (ms.observed_at IS NOT NULL AND ms.observed_at<$3))
+WHERE g.code=$1 AND (NOT $7 OR m.result_observed_at IS NOT NULL) AND m.status='FINISHED' AND m.first_score IS NOT NULL
   AND availability.at>COALESCE(m.actual_started_at,m.scheduled_at)
   AND COALESCE(m.actual_started_at,m.scheduled_at)>=$2 AND availability.at<$3
 ORDER BY availability.at,m.id,ms.position`,
-		game, from, until, oddsmodel.PrematchHorizon.Seconds(), includeMarket, prediction.InternalOddsSourcePrefix+"%")
+		game, from, until, oddsmodel.PrematchHorizon.Seconds(), includeMarket, prediction.InternalOddsSourcePrefix+"%", observedOnly)
 	if err != nil {
 		return nil, err
 	}
