@@ -302,7 +302,15 @@ type MapScore struct {
 	Second   int    `json:"second"`
 }
 
+// GameResult keeps provider identities until team canonicalization.
+type GameResult struct {
+	ExternalID       string
+	WinnerExternalID string
+	DurationSeconds  int
+}
+
 type Match struct {
+	GameResults            []GameResult `json:"-"`
 	TournamentVenue        string       `json:"-"`
 	Round                  PlayoffRound `json:"-"`
 	Maps                   []MapScore
@@ -415,4 +423,26 @@ type MatchDeadlineCheck struct {
 	ExternalID string
 	Game       GameCode
 	Deadline   time.Time
+}
+
+// ConfirmGames checks the whole series before accepting any individual winner.
+func (m Match) ConfirmGames(games []GameResult) bool {
+	if m.Status != MatchFinished || m.Score == nil || !m.ParticipantsKnown() || !m.Format.IsFinalScore(*m.Score) || len(games) != m.Score.First+m.Score.Second {
+		return false
+	}
+	var wins MatchScore
+	for _, g := range games {
+		if g.ExternalID == "" || g.WinnerExternalID == "" || m.Format.IsFinalScore(wins) {
+			return false
+		}
+		switch g.WinnerExternalID {
+		case m.FirstTeam.ExternalID:
+			wins.First++
+		case m.SecondTeam.ExternalID:
+			wins.Second++
+		default:
+			return false
+		}
+	}
+	return wins == *m.Score
 }
