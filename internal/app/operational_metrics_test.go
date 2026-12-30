@@ -140,8 +140,18 @@ func TestSQLLabelsNeverContainSQL(t *testing.T) {
 			t.Fatal(sql)
 		}
 	}
-	if sqlOperation(" select secret from users") != "SELECT" {
-		t.Fatal("select classification")
+	for _, op := range []string{"SELECT", "INSERT", "UPDATE", "DELETE", "BEGIN", "COMMIT", "ROLLBACK", "COPY", "WITH"} {
+		if sqlOperation("\u2003"+strings.ToLower(op)+"\t fixture") != op || sqlOperation(op+"_other") != "OTHER" {
+			t.Fatal("incorrect SQL label", op)
+		}
+	}
+	longSQL := "  select " + strings.Repeat("field,", 4096) + " field from sample"
+	if n := testing.AllocsPerRun(100, func() {
+		if sqlOperation(longSQL) != "SELECT" {
+			t.Fatal("select classification")
+		}
+	}); n != 0 {
+		t.Fatalf("SQL label allocated %v times", n)
 	}
 }
 
@@ -157,5 +167,19 @@ func TestBusinessMetricLabelsBounded(t *testing.T) {
 	}
 	if testutil.ToFloat64(m.BusinessItems.WithLabelValues("other")) != 2 {
 		t.Fatal("missing handled items")
+	}
+}
+
+func BenchmarkSQLLabel(b *testing.B) {
+	for _, n := range []int{1, 32, 512} {
+		sql := " WITH fixture AS (SELECT value FROM items WHERE active) SELECT * FROM fixture" + strings.Repeat(" UNION ALL SELECT * FROM fixture", n)
+		b.Run(fmt.Sprintf("bytes_%d", len(sql)), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if sqlOperation(sql) != "WITH" {
+					b.Fatal("unexpected label")
+				}
+			}
+		})
 	}
 }
