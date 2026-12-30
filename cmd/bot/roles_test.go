@@ -4,6 +4,8 @@ import (
 	"os"
 	"regexp"
 	"testing"
+
+	"cybersport-predictor/internal/app"
 )
 
 func TestRoleOwnership(t *testing.T) {
@@ -11,9 +13,9 @@ func TestRoleOwnership(t *testing.T) {
 		"database-state": roleAPI, "player-activity": roleAPI,
 		"retention": roleMaintenance, "search-key-backfill": roleMaintenance, "outbox": roleWorker, "confirm-results": roleWorker,
 		"odds-lifecycle": roleScheduler, "check-poll-deadlines": roleScheduler,
-		"ai-predictions": roleIntelligence, "shadow-example": roleScheduler,
+		"ai-predictions": roleIntelligence, "market-previews": roleData, "shadow-PROPLINE": roleData, "shadow-MOVIODDS": roleData, "shadow-ODDSLINK": roleData,
 	} {
-		for _, role := range []runtimeRole{roleAll, roleAPI, roleWorker, roleScheduler, roleMaintenance, roleIntelligence} {
+		for _, role := range []runtimeRole{roleAll, roleAPI, roleWorker, roleScheduler, roleMaintenance, roleIntelligence, roleData} {
 			if role.runs(name) != (role == roleAll || role == owner) {
 				t.Errorf("unexpected ownership %s %s", role, name)
 			}
@@ -27,19 +29,45 @@ func TestEveryTimerHasOneSplitOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := regexp.MustCompile(`runBackground(?:After)?\("([^"]+)"`).FindAllSubmatch(src, -1)
-	if len(names) == 0 || roleAll.runs("unassigned") {
+	if len(names) == 0 || roleAll.runs("unassigned") || roleAll.runs("shadow-new") || roleAll.runs("enrichment-new") {
 		t.Fatal("timer registry is not enforced")
 	}
 	for _, m := range names {
 		name := string(m[1])
+		if name == "shadow-" || name == "enrichment-" {
+			continue
+		}
 		owners := 0
-		for _, role := range []runtimeRole{roleAPI, roleWorker, roleScheduler, roleMaintenance, roleIntelligence} {
+		for _, role := range []runtimeRole{roleAPI, roleWorker, roleScheduler, roleMaintenance, roleIntelligence, roleData} {
 			if role.runs(name) {
 				owners++
 			}
 		}
 		if owners != 1 || !roleAll.runs(name) {
 			t.Errorf("%s has %d split owners", name, owners)
+		}
+	}
+}
+
+func TestDeclaredProviderJobs(t *testing.T) {
+	for _, source := range app.ShadowSources() {
+		name := "shadow-" + source
+		if !roleData.runs(name) || !roleAll.runs(name) || roleScheduler.runs(name) {
+			t.Error("wrong market owner", name)
+		}
+	}
+	src, err := os.ReadFile("enrichment.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := regexp.MustCompile(`backgroundJob\{"([^"]+)"`).FindAllSubmatch(src, -1)
+	if len(names) == 0 {
+		t.Fatal("no registered enrichment jobs")
+	}
+	for _, match := range names {
+		name := "enrichment-" + string(match[1])
+		if !roleScheduler.runs(name) || !roleAll.runs(name) {
+			t.Error("missing provider owner", name)
 		}
 	}
 }

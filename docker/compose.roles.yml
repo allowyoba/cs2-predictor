@@ -56,6 +56,18 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  data:
+    <<: *runtime
+    command: ["data"]
+    environment:
+      <<: *database
+      ODDSPAPI_KEY: local-fixture
+      PROPLINE_KEY: local-fixture
+      MOVIODDS_KEY: local-fixture
+      ODDSLINK_KEY: local-fixture
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
   intelligence:
     <<: *runtime
     command: ["intelligence"]

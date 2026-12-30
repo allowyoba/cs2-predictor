@@ -14,6 +14,7 @@ Never combine an all-in-one process and split roles on the same database.
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
 | `worker` | Operations only | Outbox delivery and result acknowledgement |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
+| `data` | Operations only | OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
 | `intelligence` | Operations only | AI forecasts when OPENROUTER_API_KEY is set |
 | `maintenance` | Operations only | Retention and search key backfill |
 | `migrate` | None | Apply migrations and exit |
@@ -45,6 +46,23 @@ for up to one hour from the original lookup. Bump the policy when changing
 validation. Dispatch keeps the cluster lock and checks remaining quota afresh
 for each eligible batch. Price and quota failures block inference.
 
+In split deployments, replace the scheduler before starting data. Move
+ODDSPAPI_KEY, PROPLINE_KEY, MOVIODDS_KEY and ODDSLINK_KEY to data only.
+Keep ODDSPAPI_BOOKMAKER consistent across processes. Empty or absent keys
+disable their respective collectors. Each shadow source still requires
+its existing quota checks. Data uses database, process and HTTP settings,
+without Telegram, PandaScore or AI credentials. Reserve six pool connections
+by default, at least three and at least one more than the enabled collectors
+because each lock occupies a dedicated session. Keep one data replica until
+multi-process quota and freshness comparisons pass.
+
+Split poll publishers use the existing PostgreSQL market cache without
+needing registry or provider credentials for odds. Stop data before restoring
+a scheduler that owns these timers and return the keys to that scheduler.
+The compact all process retains the same four optional jobs. Event discovery,
+match sync, roster sync and rankings still run in the scheduler. Moving these
+requires separating their game and notification effects from data collection.
+
 Each runtime role checks all required migration versions before starting
 without applying changes. A newer additive migration is allowed. Check
 compatibility separately. Budget connections across all pools. Use one
@@ -55,7 +73,7 @@ For a disposable local exercise, set `ROLE_TEST_IMAGE` to the candidate image
 and run `ansible-playbook -i localhost, ansible/roles_lab.yml` at the repository
 root. The playbook creates a unique Compose project with an internal network,
 fixture credentials, a mock server and PostgreSQL. It waits for the migration
-and five ready roles, checks receipt expiry and timer ownership and removes the project.
+and six ready roles, checks receipt expiry and timer ownership and removes the project.
 The release smoke also checks HTTP isolation with scheduling disabled.
 These tests do not exercise provider availability or multi-host failover.
 

@@ -124,7 +124,7 @@ func (s *OddsLifecycle) RefreshPreviews(ctx context.Context) {
 		return refreshErr
 	})
 	if err != nil {
-		s.Log.Warn("market preview unavailable", "error", err)
+		s.Log.Warn("market preview unavailable", "reason", common.OperationalFailure(err))
 	}
 }
 

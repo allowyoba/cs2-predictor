@@ -59,7 +59,7 @@ func run() error {
 	args := os.Args[1:]
 	if len(args) > 0 {
 		switch runtimeRole(args[0]) {
-		case roleAll, roleAPI, roleWorker, roleScheduler, roleMaintenance, roleIntelligence:
+		case roleAll, roleAPI, roleWorker, roleScheduler, roleMaintenance, roleIntelligence, roleData:
 			if len(args) != 1 {
 				return errors.New("runtime role takes no arguments")
 			}
@@ -84,6 +84,8 @@ func run() error {
 	}
 	load := app.LoadConfig
 	switch role {
+	case roleData:
+		load = app.LoadDataConfig
 	case roleIntelligence:
 		load = app.LoadIntelligenceConfig
 	case roleMaintenance:
@@ -207,13 +209,33 @@ func run() error {
 		client.Transport = metrics.InstrumentTransport(client.Transport)
 		return client
 	}
-	if role == roleMaintenance || role == roleIntelligence {
-
+	market := pg.NewMarketPreviews(pool, cfg.Enrichment.OddsBookmaker)
+	catalog := pg.NewCompetitionRepository(pool)
+	startData := func(httpClient *http.Client) {
+		if !role.runs("market-previews") || !cfg.SchedulingEnabled {
+			return
+		}
+		for source, key := range cfg.Enrichment.ShadowKeys {
+			sampler := shadow.Observer{Store: market, Lock: clusterLock, Log: log, Catalog: shadow.Catalog{Source: source, Key: key, Client: shadow.Client{Budget: market, Transport: httpClient.Transport}}}
+			runBackgroundAfter("shadow-"+source, sampler.Interval(), 90*time.Second, sampler.Dispatch)
+		}
+		if cfg.Enrichment.OddsPAPIKey != "" {
+			client := newHTTPClient(cfg.HTTP, false)
+			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			provider := &oddspapi.Provider{Metrics: metrics, BaseURL: "https://api.oddspapi.io/v4", Key: cfg.Enrichment.OddsPAPIKey, Bookmaker: cfg.Enrichment.OddsBookmaker, Client: client, Cache: market, Clock: clock}
+			previews := &app.OddsLifecycle{Store: market, Catalog: catalog, Provider: provider, Lock: clusterLock, Clock: clock, Log: log}
+			runBackgroundAfter("market-previews", time.Minute, 0, previews.RefreshPreviews)
+		}
+	}
+	if role == roleMaintenance || role == roleIntelligence || role == roleData {
 		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
 		return serveRole(ctx, role, cfg.Port, mux, log, func() {
-			if role == roleIntelligence {
+			switch role {
+			case roleData:
+				startData(newClient())
+			case roleIntelligence:
 				startIntelligence(newClient())
-			} else {
+			default:
 				startMaintenance()
 			}
 		})
@@ -222,7 +244,6 @@ func run() error {
 
 	// --- persistence adapters ---
 	chats := pg.NewChatRepository(pool)
-	catalog := pg.NewCompetitionRepository(pool)
 	subscriptions := pg.NewSubscriptionRepository(pool)
 	targetSubscriptions := pg.NewTargetSubscriptionRepository(pool)
 	crossSellOffers := pg.NewTargetCrossSellRepository(pool)
@@ -246,7 +267,6 @@ func run() error {
 	oddsRepo := pg.NewOddsRepository(pool)
 	oddsRepo.Bookmaker = app.InternalOddsSource
 	internalOdds := app.NewInternalOdds(oddsRepo, clock)
-	market := pg.NewMarketPreviews(pool, cfg.Enrichment.OddsBookmaker)
 	completion := app.NewEventCompletionService(catalog, subscriptions, chats, scoringRepo, scoringRepo, outbox, clock, runTx, log).
 		WithPersonalRecaps(chats).WithSwitches(chats)
 	completion.Odds = oddsRepo
@@ -326,7 +346,7 @@ func run() error {
 	}
 	pollGateway := telegram.NewPollGateway(telegramClient, catalog, chats, texts, log, pollEnrichment)
 	pollGateway.InternalOdds = internalOdds
-	if cfg.Enrichment.OddsPAPIKey != "" {
+	if role != roleAll || cfg.Enrichment.OddsPAPIKey != "" {
 		pollGateway.Market = market
 	}
 	pollGateway.MediaBaseURL = cfg.MiniAppURL
@@ -602,17 +622,7 @@ func run() error {
 		runBackgroundAfter("roster-sync", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 75*time.Second), rosters.Dispatch)
 		oddsLifecycle := &app.OddsLifecycle{BotID: botUser.ID, Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
-		for source, key := range cfg.Enrichment.ShadowKeys {
-			sampler := shadow.Observer{Store: market, Lock: clusterLock, Log: log, Catalog: shadow.Catalog{Source: source, Key: key, Client: shadow.Client{Budget: market, Transport: httpClient.Transport}}}
-			runBackgroundAfter("shadow-"+source, sampler.Interval(), 90*time.Second, sampler.Dispatch)
-		}
-		if cfg.Enrichment.OddsPAPIKey != "" {
-			client := newHTTPClient(cfg.HTTP, false)
-			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-			provider := &oddspapi.Provider{Metrics: metrics, BaseURL: "https://api.oddspapi.io/v4", Key: cfg.Enrichment.OddsPAPIKey, Bookmaker: cfg.Enrichment.OddsBookmaker, Client: client, Cache: market, Clock: clock}
-			previews := &app.OddsLifecycle{Store: market, Catalog: catalog, Provider: provider, Lock: clusterLock, Clock: clock, Log: log}
-			runBackground("market-previews", time.Minute, previews.RefreshPreviews)
-		}
+		startData(httpClient)
 		runBackgroundAfter("topic-schedules", 30*time.Second, 10*time.Second, updateHandler.RefreshSchedules)
 		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
 		runBackground("check-poll-deadlines", 5*time.Second, synchronizer.CheckPollDeadlines)

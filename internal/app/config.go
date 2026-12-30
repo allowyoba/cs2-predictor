@@ -481,14 +481,7 @@ func LoadConfig() (Config, error) {
 	}
 
 	cfg.OpenRouterAPIKey = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
-	cfg.Enrichment.ShadowKeys = make(map[string]string)
-	for _, source := range []string{"PROPLINE", "MOVIODDS", "ODDSLINK"} {
-		if key := strings.TrimSpace(os.Getenv(source + "_KEY")); key != "" {
-			cfg.Enrichment.ShadowKeys[source] = key
-		}
-	}
-	cfg.Enrichment.OddsPAPIKey = strings.TrimSpace(os.Getenv("ODDSPAPI_KEY"))
-	cfg.Enrichment.OddsBookmaker = envString("ODDSPAPI_BOOKMAKER", "unibet")
+	loadMarketConfig(&cfg)
 	cfg.Enrichment.OpenDotaEnabled = envBool("OPENDOTA_ENABLED", false)
 	cfg.Enrichment.HLTVEnabled = envBool("HLTV_ENABLED", false)
 	cfg.Enrichment.HLTVAPIToken = os.Getenv("APIFY_TOKEN")
@@ -576,6 +569,44 @@ func LoadMaintenanceConfig() (Config, error) {
 	}
 	if err := loadRetention(&cfg); err != nil {
 		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func ShadowSources() []string {
+	return []string{"PROPLINE", "MOVIODDS", "ODDSLINK"}
+}
+
+func loadMarketConfig(cfg *Config) {
+	cfg.Enrichment.ShadowKeys = make(map[string]string)
+	for _, source := range ShadowSources() {
+		if key := strings.TrimSpace(os.Getenv(source + "_KEY")); key != "" {
+			cfg.Enrichment.ShadowKeys[source] = key
+		}
+	}
+	cfg.Enrichment.OddsPAPIKey = strings.TrimSpace(os.Getenv("ODDSPAPI_KEY"))
+	cfg.Enrichment.OddsBookmaker = envString("ODDSPAPI_BOOKMAKER", "unibet")
+}
+
+func LoadDataConfig() (Config, error) {
+	cfg, err := loadBackgroundConfig()
+	if err != nil {
+		return Config{}, err
+	}
+	if err = loadHTTP(&cfg); err != nil {
+		return Config{}, err
+	}
+	loadMarketConfig(&cfg)
+	// Each concurrent source holds a lock session and needs a free connection for work.
+	sources := len(cfg.Enrichment.ShadowKeys)
+	if cfg.Enrichment.OddsPAPIKey != "" {
+		sources++
+	}
+	if os.Getenv("DATABASE_POOL_SIZE") == "" {
+		cfg.DatabasePoolSize = 6
+	}
+	if cfg.DatabasePoolSize <= sources {
+		return Config{}, fmt.Errorf("data pool needs at least %d connections", sources+1)
 	}
 	return cfg, nil
 }

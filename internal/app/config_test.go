@@ -20,7 +20,7 @@ var configEnvVars = []string{
 	"OUTBOX_DELAY_MS", "OUTBOX_BATCH_SIZE", "APP_SCHEDULING_ENABLED", "APP_JOB_TIMEOUT",
 	"WEBHOOK_RATE_LIMIT_RPS", "WEBHOOK_RATE_LIMIT_BURST", "APP_LOG_LEVEL",
 	"VALVE_VRS_ENABLED", "VALVE_VRS_SYNC_INTERVAL",
-	"ODDSPAPI_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED",
+	"PROPLINE_KEY", "MOVIODDS_KEY", "ODDSLINK_KEY", "ODDSPAPI_KEY", "ODDSPAPI_BOOKMAKER", "OPENDOTA_ENABLED", "PANDASCORE_MAP_SCORES_ENABLED",
 	"RETENTION_SWEEP_INTERVAL", "RETENTION_PROCESSED_UPDATES_TTL",
 	"RETENTION_PUBLISHED_OUTBOX_TTL", "RETENTION_RESOLVED_REQUESTS_TTL",
 }
@@ -281,6 +281,31 @@ func TestIntelligenceConfig(t *testing.T) {
 		t.Setenv("HTTP_CONNECT_TIMEOUT", "invalid")
 		if _, err := LoadIntelligenceConfig(); err == nil {
 			t.Fatal("invalid HTTP config")
+		}
+	})
+}
+
+func TestDataConfig(t *testing.T) {
+	withEnv(t, map[string]string{"PANDASCORE_PAGE_SIZE": "invalid", "RETENTION_ADMIN_ACTIONS_TTL": "invalid", "OPENROUTER_API_KEY": "unused", "TELEGRAM_BOT_TOKEN": "unused", "PANDASCORE_TOKEN": "unused"}, func() {
+		cfg, err := LoadDataConfig()
+		if err != nil || cfg.DatabasePoolSize != 6 || cfg.Enrichment.OddsPAPIKey != "" || len(cfg.Enrichment.ShadowKeys) != 0 || cfg.Enrichment.OddsBookmaker != "unibet" || cfg.Telegram.Token != "" || cfg.PandaScore.Token != "" || cfg.OpenRouterAPIKey != "" {
+			t.Fatal("data defaults", err)
+		}
+		for _, key := range []string{"ODDSPAPI_KEY", "MOVIODDS_KEY", "PROPLINE_KEY", "ODDSLINK_KEY"} {
+			t.Setenv(key, " fixture ")
+		}
+		t.Setenv("DATABASE_POOL_SIZE", "4")
+		if _, err := LoadDataConfig(); err == nil {
+			t.Fatal("pool starvation")
+		}
+		t.Setenv("DATABASE_POOL_SIZE", "5")
+		cfg, err = LoadDataConfig()
+		if err != nil || len(cfg.Enrichment.ShadowKeys) != 3 || cfg.Enrichment.OddsPAPIKey != "fixture" || cfg.DatabasePoolSize != 5 {
+			t.Fatal("data sources", err)
+		}
+		t.Setenv("HTTP_RESPONSE_TIMEOUT", "bad")
+		if _, err := LoadDataConfig(); err == nil {
+			t.Fatal("accepted invalid HTTP timeout")
 		}
 	})
 }
