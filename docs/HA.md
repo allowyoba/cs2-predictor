@@ -296,3 +296,26 @@ implementation, in milliseconds except the last column.
 
 The test uses synthetic data and one database host. Repeat on the target
 hardware with production-sized history before using these figures for sizing.
+
+### Concurrent replay across matches
+
+Two matches can have the same voters in reverse arrival order. The poll
+locks are independent, but the profile upserts contend on telegram_user.
+Replay therefore orders by user ID, then receipt time and update ID within
+each user. Profile and vote writes use one SQL statement.
+
+```sh
+go test -race -tags integration ./internal/adapter/postgres -run '^TestOppositeVoteBatches$' -count=10
+```
+
+With 48 players voting and changing their choice in both polls, plus one
+extra change per match, the original replay left 97 updates queued in
+three of three runs. PostgreSQL reported a deadlock in a separate reproduction.
+Ten local runs after ordering preserved 194 revisions, 96 final choices
+and an empty queue without a second sweep.
+
+A separate comparison of BenchmarkVoteInbox alternated builds based on
+aca52a5, eight samples each. Median p95 in milliseconds fell from 3.84
+to 3.65 serially and 50.69 to 46.50 with 16 workers. Median SQL counts
+per update fell from 9.67 to 9.00 and 7.30 to 6.64 respectively. These
+are single-poll lab measurements. They do not measure production latency.

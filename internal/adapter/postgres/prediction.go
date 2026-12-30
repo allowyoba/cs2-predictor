@@ -501,16 +501,16 @@ func (r *PredictionRepository) AcceptTelegramVote(ctx context.Context, pollID co
 func (r *PredictionRepository) SaveVote(ctx context.Context, v prediction.Vote) error {
 	ex := executor(ctx, r.pool)
 	_, err := ex.Exec(ctx,
-		`INSERT INTO telegram_user(id, username, display_name, created_at, updated_at) VALUES ($1, $2, $3, now(), now())
-		 ON CONFLICT (id) DO UPDATE SET username = excluded.username, display_name = excluded.display_name, updated_at = now()`,
-		v.UserID.Value, v.Username, v.DisplayName)
-	if err != nil {
-		return err
-	}
-	_, err = ex.Exec(ctx,
-		`INSERT INTO prediction_vote(poll_id, user_id, option_index, voted_at) VALUES ($1, $2, $3, $4)
-		 ON CONFLICT (poll_id, user_id) DO UPDATE SET option_index = excluded.option_index, voted_at = excluded.voted_at`,
-		v.PollID.Value, v.UserID.Value, v.OptionIndex, v.VotedAt)
+		`WITH voter AS (
+    INSERT INTO telegram_user(id, username, display_name, created_at, updated_at)
+    VALUES ($2, $5, $6, now(), now())
+    ON CONFLICT (id) DO UPDATE SET username=excluded.username, display_name=excluded.display_name, updated_at=now()
+    RETURNING id
+ )
+ INSERT INTO prediction_vote(poll_id, user_id, option_index, voted_at)
+ SELECT $1,id,$3,$4 FROM voter
+ ON CONFLICT (poll_id,user_id) DO UPDATE SET option_index=excluded.option_index, voted_at=excluded.voted_at`,
+		v.PollID.Value, v.UserID.Value, v.OptionIndex, v.VotedAt, v.Username, v.DisplayName)
 	return err
 }
 

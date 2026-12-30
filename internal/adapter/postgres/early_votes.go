@@ -141,7 +141,8 @@ func (r *PredictionRepository) takeEarlyVotes(ctx context.Context, telegramPollI
 			RETURNING update_id, user_id, option_index, username, display_name, received_at, telegram_persistent_id
 		)
 		SELECT update_id, user_id, option_index, username, display_name, received_at, telegram_persistent_id
-		FROM taken ORDER BY received_at, update_id`, telegramPollID)
+		-- Concurrent polls upsert shared profiles. Lock them in the same order.
+        FROM taken ORDER BY user_id, received_at, update_id`, telegramPollID)
 	if err != nil {
 		return nil, err
 	}
