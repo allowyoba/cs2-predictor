@@ -21,6 +21,10 @@ import (
 // react to state changes. Every run is guarded by ClusterLock so only one
 // instance in a multi-instance deployment executes it at a time.
 type CompetitionSynchronization struct {
+	PollClosures interface {
+		QueuePollClosures(context.Context, competition.Match) error
+		DeliverPollClosures(context.Context, time.Time, func(context.Context, common.PollID, prediction.PollStatus) error) (int, error)
+	}
 	DeadlineResponses DeadlineResponses
 	DeadlineReady     func(context.Context)
 	Snapshots         MatchSnapshots
@@ -622,7 +626,16 @@ func (s *CompetitionSynchronization) CloseDuePolls(ctx context.Context) {
 		if err := s.Predictions.RecoverEarlyVotes(ctx); err != nil {
 			s.Log.Warn("early Telegram vote recovery failed", "error", err)
 		}
-		count, err := s.Predictions.CloseDue(ctx, s.Clock.Now())
+		var count int
+		var err error
+		if s.PollClosures != nil {
+			count, err = s.PollClosures.DeliverPollClosures(ctx, s.Clock.Now(), s.Predictions.DeliverClosure)
+			if err != nil {
+				err = errors.New("poll closure pending retry")
+			}
+		} else {
+			count, err = s.Predictions.CloseDue(ctx, s.Clock.Now())
+		}
 		if err != nil {
 			if count == 0 {
 				return err
@@ -800,19 +813,27 @@ func (s *CompetitionSynchronization) processMatchWithPrevious(ctx context.Contex
 		return err
 	}
 
-	switch {
-	case incoming.ShouldCancelPrediction():
-		if _, err := s.Predictions.CancelForMatch(ctx, incoming.ID); err != nil {
-			return err
+	return s.reactToSavedMatch(ctx, incoming, previous, games)
+}
+
+func (s *CompetitionSynchronization) reactToSavedMatch(ctx context.Context, incoming competition.Match, previous *competition.Match, games []competition.GameResult) error {
+	var err error
+	if incoming.Status == competition.MatchFinished {
+		if s.PollClosures == nil {
+			err = s.closeAndSettleMatch(ctx, incoming)
 		}
-	case incoming.Status == competition.MatchRunning:
-		if _, err := s.Predictions.CloseForRunningMatch(ctx, incoming.ID); err != nil {
-			return err
-		}
-	case incoming.Status == competition.MatchFinished:
-		err := s.closeAndSettleMatch(ctx, incoming)
 		s.observeGames(ctx, incoming, games)
 		return err
+	}
+	if s.PollClosures == nil {
+		if incoming.ShouldCancelPrediction() {
+			_, err = s.Predictions.CancelForMatch(ctx, incoming.ID)
+			return err
+		}
+		if incoming.Status == competition.MatchRunning {
+			_, err = s.Predictions.CloseForRunningMatch(ctx, incoming.ID)
+			return err
+		}
 	}
 
 	if incoming.Status == competition.MatchNotStarted && incoming.ParticipantsKnown() &&
@@ -861,6 +882,11 @@ func (s *CompetitionSynchronization) saveMatchSnapshot(ctx context.Context, prev
 				return err
 			}
 			incoming = saved
+		}
+		if s.PollClosures != nil {
+			if err := s.PollClosures.QueuePollClosures(ctx, incoming); err != nil {
+				return err
+			}
 		}
 		if store, ok := s.Catalog.(pendingSettlementStore); ok && incoming.Status == competition.MatchFinished && incoming.Score != nil {
 			return store.QueueMatchSettlement(ctx, incoming.ID, settlementChanged(previous, incoming))

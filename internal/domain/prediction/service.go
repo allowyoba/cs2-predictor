@@ -467,6 +467,16 @@ func (s *Service) closeAs(ctx context.Context, poll Poll, status PollStatus) err
 	return err
 }
 
+// DeliverClosure runs inside the delivery transaction after its ownership check.
+func (s *Service) DeliverClosure(ctx context.Context, id common.PollID, target PollStatus) error {
+	return s.withCurrentPoll(ctx, id, func(ctx context.Context, current Poll) error {
+		if current.Status == PollCancelled || current.Status == target {
+			return nil
+		}
+		return s.closeAs(ctx, current, target)
+	})
+}
+
 func (s *Service) CloseForRunningMatch(ctx context.Context, matchID common.MatchID) (int, error) {
 	return s.closeMatching(ctx, matchID, PollClosed)
 }

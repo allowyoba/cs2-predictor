@@ -21,7 +21,7 @@ func (r runtimeRole) runs(name string) bool {
 	switch name {
 	case "database-state", "player-activity":
 		return r.servesAPI()
-	case "outbox", "repair-poll-publications":
+	case "outbox", "repair-poll-publications", "close-due-polls":
 		return r == roleAll || r == roleDelivery
 	case "confirm-results":
 		return r == roleAll || r == roleWorker
@@ -35,7 +35,7 @@ func (r runtimeRole) runs(name string) bool {
 		return r == roleAll || r == roleMaintenance
 	case "apply-poll-deadlines", "event-reactions", "apply-match-snapshots", "repair-match-settlements",
 		"retry-match-settlements", "reconcile-event-completions", "reconcile-event-offers",
-		"odds-lifecycle", "close-due-polls":
+		"odds-lifecycle":
 		return r == roleGame || r == roleAll
 	case "schedule-result-confirmation", "menu-cleanup", "topic-schedules",
 		"digests", "holiday-greetings", "annual-election", "event-eve",
