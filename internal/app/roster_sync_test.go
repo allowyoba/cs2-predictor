@@ -1,7 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+
 	"log/slog"
 	"testing"
 	"time"
@@ -429,4 +432,28 @@ func TestRosterSyncRefreshesPlayerFollowWithoutTournamentSubscription(t *testing
 
 func (f *fakeRosterCatalog) FindEvents(context.Context, []common.EventID) ([]competition.Event, error) {
 	return f.events, nil
+}
+
+type coverageProvider struct{}
+
+func (coverageProvider) Rosters(context.Context, competition.GameCode, []string) ([]competition.ProviderRoster, error) {
+	return []competition.ProviderRoster{{ExternalTeamID: "a"}, {ExternalTeamID: "b", FilteredPlayers: 1}, {ExternalTeamID: "c"}, {ExternalTeamID: "c"}}, nil
+}
+
+func TestRosterCoverageBreakdown(t *testing.T) {
+	var buf bytes.Buffer
+	s := RosterSync{Provider: coverageProvider{}, Log: slog.New(slog.NewJSONHandler(&buf, nil))}
+	teams := []competition.Team{{ExternalID: "a"}, {ExternalID: "b"}, {ExternalID: "c"}, {ExternalID: "d"}}
+	if err := s.syncGame(t.Context(), competition.GameCS2, teams); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"rostersEmpty", "rostersFiltered", "rostersDuplicate", "rostersMissing"} {
+		if got[key] != float64(1) {
+			t.Fatal("missing roster category", key)
+		}
+	}
 }

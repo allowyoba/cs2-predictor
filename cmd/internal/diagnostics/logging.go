@@ -68,6 +68,8 @@ func (h operationalHandler) operationalAttr(a slog.Attr) (slog.Attr, bool) {
 		if ok {
 			return slog.String(a.Key, common.OperationalFailure(err)), true
 		}
+	case "rostersEmpty", "rostersFiltered", "rostersDuplicate", "rostersMissing":
+		return a, a.Value.Kind() == slog.KindInt64 && a.Value.Int64() >= 0
 	case "dryRun":
 		return a, a.Value.Kind() == slog.KindBool
 	case "polls", "count", "pending", "matches", "teams", "succeeded", "attempted", "failed", "events",

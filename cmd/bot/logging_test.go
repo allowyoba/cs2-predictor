@@ -59,3 +59,25 @@ func TestOperationalFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestRosterCounterPrivacy(t *testing.T) {
+	previous, writer, flags := slog.Default(), log.Writer(), log.Flags()
+	t.Cleanup(func() { slog.SetDefault(previous); log.SetOutput(writer); log.SetFlags(flags) })
+	var buf bytes.Buffer
+	logger := installLogger(&buf, slog.LevelInfo)
+	for _, key := range []string{"rostersEmpty", "rostersFiltered", "rostersDuplicate", "rostersMissing"} {
+		for _, v := range []any{0, 7, -1, "private", true} {
+			buf.Reset()
+			logger.Info("rosters stored", key, v, "teamId", 1234567)
+			var got map[string]any
+			if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			value, present := got[key]
+			n, isInt := v.(int)
+			if present != (isInt && n >= 0) || present && value != float64(n) || got["teamId"] != nil {
+				t.Fatal("unexpected counter filter", key)
+			}
+		}
+	}
+}
