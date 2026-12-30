@@ -50,6 +50,19 @@
           - '{{ "{{json .Manifest}}" }}'
       register: prepare_deploy_manifest
       changed_when: false
+      no_log: true
+      retries: 2
+      delay: 5
+      until: >-
+        prepare_deploy_manifest.rc | default(-1) == 0 or
+        prepare_deploy_manifest.stderr | default('') is search('(?i)unauthorized|denied|forbidden|HTTP (401|403)') or
+        prepare_deploy_manifest.stderr | default('') is not search('(?i)httpReadSeeker.*not found|timed? out|timeout|connection reset|unexpected EOF|bad gateway|service unavailable|gateway timeout|status( code)?[: ]+(502|503|504)')
+
+    - name: Validate the registry manifest digest
+      ansible.builtin.assert:
+        that:
+          - (prepare_deploy_manifest.stdout | from_json).digest is match('^sha256:[a-f0-9]{64}$')
+        fail_msg: GHCR did not return a valid immutable digest.
 
     - name: Verify the image was signed by this project's own release workflow
       # Keyless Sigstore verification against release.yml's own OIDC
@@ -69,12 +82,6 @@
       ansible.builtin.file:
         path: "{{ prepare_deploy_registry_config.path }}"
         state: absent
-
-- name: Validate the registry manifest digest
-  ansible.builtin.assert:
-    that:
-      - (prepare_deploy_manifest.stdout | from_json).digest is match('^sha256:[a-f0-9]{64}$')
-    fail_msg: GHCR did not return a valid immutable digest.
 
 - name: Prepare the SSH transport and add the target to the in-memory inventory
   ansible.builtin.include_role:

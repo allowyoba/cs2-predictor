@@ -217,7 +217,10 @@ applies above.
 - `RUNNER_TEMP` — temporary directory for controller-only SSH files.
 
 `prepare_deploy` validates these values before writing the private key or known hosts file. It resolves
-`ghcr.io/<repository>:<tag>` to a digest and adds the VM to an in-memory `production` inventory. The target therefore
+`ghcr.io/<repository>:<tag>` to a digest and adds the VM to an in-memory `production` inventory. The controller makes at most three manifest reads, five seconds apart,
+for temporary network, gateway and blob availability errors. Access denials stop immediately.
+It validates the digest before invoking cosign once. Failure stops before SSH setup and
+the temporary registry credentials are removed on every exit. The target therefore
 receives an image reference of the form `ghcr.io/owner/repo@sha256:...`, never a mutable tag.
 `webhook.yml` does the same SSH-transport preparation on its own — it needs no release information, so it skips
 `prepare_deploy` entirely.
