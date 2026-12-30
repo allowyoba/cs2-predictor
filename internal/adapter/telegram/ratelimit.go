@@ -53,6 +53,7 @@ type chatLimiter struct {
 	perSecond *rate.Limiter
 	perMinute *rate.Limiter
 	lastUsed  time.Time
+	cooldown  time.Time
 }
 
 // newRateLimiter returns nil — meaning "no pacing" — when either rate is
@@ -98,6 +99,10 @@ func (l *rateLimiter) forChat(chatID int64) *chatLimiter {
 	now := l.now()
 	l.gcLocked(now)
 
+	return l.forChatLocked(chatID, now)
+}
+
+func (l *rateLimiter) forChatLocked(chatID int64, now time.Time) *chatLimiter {
 	entry, ok := l.perChat[chatID]
 	if !ok {
 		entry = &chatLimiter{
@@ -118,7 +123,7 @@ func (l *rateLimiter) gcLocked(now time.Time) {
 	}
 	l.lastGC = now
 	for id, entry := range l.perChat {
-		if now.Sub(entry.lastUsed) > perChatLimiterTTL {
+		if now.Sub(entry.lastUsed) > perChatLimiterTTL && !entry.cooldown.After(now) {
 			delete(l.perChat, id)
 		}
 	}
@@ -161,10 +166,53 @@ type SharedPacing interface {
 	Cooldown(context.Context, int64, time.Duration) error
 }
 
+func (l *rateLimiter) hold(dest int64, delay time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.gcLocked(now)
+	entry := l.forChatLocked(dest, now)
+	if until := now.Add(delay); until.After(entry.cooldown) {
+		entry.cooldown = until
+	}
+}
+
+func (l *rateLimiter) remaining(dest int64) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	var remaining time.Duration
+	for _, id := range []int64{0, dest} {
+		if entry := l.perChat[id]; entry != nil {
+			remaining = max(remaining, entry.cooldown.Sub(now))
+		}
+	}
+	return remaining
+}
+
+func pacingError(ctx context.Context, dest int64, delay time.Duration) error {
+	if common.IsQueuedDelivery(ctx) {
+		return &common.DeferredError{Until: time.Now().Add(delay), Reason: "Telegram rate limit", HoldRecipient: dest != 0}
+	}
+	return &APIError{Method: "pacing", Message: "telegram cooldown active", ErrorCode: 429, RetryAfter: int((delay-1)/time.Second) + 1}
+}
+
 func (c *Client) pace(ctx context.Context, dest int64) error {
 	gate := c.config.SharedPacing
 	if gate == nil {
-		return c.limiter.wait(ctx, dest)
+		if c.limiter == nil {
+			return nil
+		}
+		if delay := c.limiter.remaining(dest); delay > 0 {
+			return pacingError(ctx, dest, delay)
+		}
+		if err := c.limiter.wait(ctx, dest); err != nil {
+			return err
+		}
+		if delay := c.limiter.remaining(dest); delay > 0 {
+			return pacingError(ctx, dest, delay)
+		}
+		return nil
 	}
 	until := time.Now().Add(maxRetryWait)
 	for {
@@ -178,10 +226,7 @@ func (c *Client) pace(ctx context.Context, dest int64) error {
 			return nil
 		}
 		if time.Now().Add(delay).After(until) {
-			if common.IsQueuedDelivery(ctx) {
-				return &common.DeferredError{Until: time.Now().Add(delay), Reason: "Telegram rate limit", HoldRecipient: dest != 0}
-			}
-			return &APIError{Method: "pacing", ErrorCode: 429, RetryAfter: int((delay-1)/time.Second) + 1}
+			return pacingError(ctx, dest, delay)
 		}
 		if err := sleepContext(ctx, delay); err != nil {
 			return err
@@ -190,7 +235,13 @@ func (c *Client) pace(ctx context.Context, dest int64) error {
 }
 
 func (c *Client) throttle(ctx context.Context, dest int64, e *APIError) {
-	if !e.IsRateLimited() || c.config.SharedPacing == nil {
+	if !e.IsRateLimited() {
+		return
+	}
+	if c.config.SharedPacing == nil {
+		if c.limiter != nil {
+			c.limiter.hold(dest, e.retryAfterDuration())
+		}
 		return
 	}
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)

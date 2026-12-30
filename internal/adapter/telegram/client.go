@@ -322,7 +322,7 @@ func (c *Client) callPresented(ctx context.Context, method string, payload any) 
 			return nil, err
 		}
 		if sleepErr := c.sleep(ctx, wait); sleepErr != nil {
-			return nil, sleepErr
+			return nil, &notSentError{sleepErr}
 		}
 	}
 	return nil, lastErr
@@ -371,18 +371,26 @@ func (e *APIError) retryAfterDuration() time.Duration {
 // out a 15s stall.
 var doCallTimeout = 15 * time.Second
 
+// This marker is only valid before transport, or after a definite refusal.
+type notSentError struct{ error }
+
+func (e *notSentError) Unwrap() error { return e.error }
+
 func (c *Client) doCall(ctx context.Context, method string, payload any) (json.RawMessage, error) {
 	dest := messageDestination(method, payload)
 	if err := c.pace(ctx, dest); err != nil {
-		return nil, err
+		if _, ok := err.(*APIError); ok {
+			return nil, err
+		}
+		return nil, &notSentError{err}
 	}
 	if strings.TrimSpace(c.config.Token) == "" {
-		return nil, &APIError{Method: method, Message: "telegram token is not configured"}
+		return nil, &notSentError{&APIError{Method: method, Message: "telegram token is not configured"}}
 	}
 
 	body, contentType, err := encodeCallPayload(payload)
 	if err != nil {
-		return nil, &APIError{Method: method, Message: fmt.Sprintf("encode %s payload failed", method)}
+		return nil, &notSentError{&APIError{Method: method, Message: fmt.Sprintf("encode %s payload failed", method)}}
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, doCallTimeout)
@@ -391,10 +399,13 @@ func (c *Client) doCall(ctx context.Context, method string, payload any) (json.R
 	url := fmt.Sprintf("%s/bot%s/%s", c.config.BaseURL, c.config.Token, method)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
 	if err != nil {
-		return nil, &APIError{Method: method, Message: fmt.Sprintf("build %s request failed", method)}
+		return nil, &notSentError{&APIError{Method: method, Message: fmt.Sprintf("build %s request failed", method)}}
 	}
 	req.Header.Set("Content-Type", contentType)
 
+	if err := ctx.Err(); err != nil {
+		return nil, &notSentError{err}
+	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		// Never include err.Error() here — it can contain the request URL,
