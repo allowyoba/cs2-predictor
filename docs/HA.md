@@ -462,6 +462,13 @@ reservation by token. On success, removal commits with the poll IDs, option
 bindings and odds. A process crash, malformed receipt, network failure or
 lost commit can leave a reservation. The scheduler skips these drafts.
 
+Delivery retires an uncertain outbox request as `poll_unconfirmed`
+without marking it published. The separate reservation and any receipt
+remain intact for reconciliation. Explicit Telegram refusals can still
+retry. The roles lab drops a mock response, replaces delivery and requeues
+the same request alongside another destination. The mock must see only
+one send per destination and the original reservation must survive.
+
 Monitor `bot_business_operations_total{operation="poll_ensure",result="unconfirmed"}`
 and check the database for interrupted attempts, including process crashes
 that could not record a metric.

@@ -180,6 +180,8 @@
           changed_when: false
         - name: Exercise result recovery after abrupt worker loss
           ansible.builtin.import_tasks: tests/worker_recovery.yml
+        - name: Replay an uncertain match poll after replacing delivery
+          ansible.builtin.import_tasks: tests/delivery_recovery.yml
       always:
         - name: Remove only this disposable project
           ansible.builtin.command:

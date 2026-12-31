@@ -225,7 +225,7 @@ func (d *OutboxDispatcher) publishOne(ctx context.Context, message common.Outbox
 					return nil
 				}
 				d.Metrics.OutboxEvents.WithLabelValues("discarded", message.Type).Inc()
-				d.Log.Info("outbox destination unavailable", "eventId", message.ID, "reason", common.FailureCategory(discarded.Reason))
+				d.Log.Info("outbox request discarded", "eventId", message.ID, "reason", common.FailureCategory(discarded.Reason))
 				return nil
 			}
 		}
