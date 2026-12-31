@@ -39,6 +39,7 @@ services:
   mock:
     image: python:3.12-alpine
     volumes:
+      - ../scripts/role-webhook-smoke.py:/vote.py:ro
       - ../scripts/release-image-smoke.py:/fixture.py:ro
     command: ["python", "-c", "import runpy; exec(runpy.run_path('/fixture.py')['MOCK'])"]
     healthcheck:

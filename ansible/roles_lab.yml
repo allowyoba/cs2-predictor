@@ -11,6 +11,16 @@
       - "{{ lab_project }}"
       - -f
       - "{{ playbook_dir }}/../docker/compose.roles.yml"
+    pool_sizes: {api: 10, worker: 4, delivery: 20, game: 12, scheduler: 18, maintenance: 4, intelligence: 4, data: 12, media: 0}
+    lab_roles: "{{ pool_sizes.keys() | list }}"
+    pool_headroom: 3
+    pool_psql_argv: "{{ compose_args + ['exec', '-T', 'db', 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', '-U', 'fixture'] }}"
+    vote_check: |
+      SELECT count(*), min(u.received_at)
+      FROM telegram_vote_receipt u JOIN early_telegram_vote v USING (update_id)
+      WHERE update_id=990010
+        AND v.telegram_poll_id='lab-pending' AND v.option_index=1
+        AND v.received_at=u.received_at;
   tasks:
     - name: Allocate a unique Compose project
       ansible.builtin.set_fact:
@@ -18,9 +28,42 @@
 
     - name: Verify the isolated stack
       block:
+        - name: Start only the disposable database
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['up', '--wait', 'db'] }}"
+          changed_when: true
+
+        - name: Check that three API replicas exceed the lab budget
+          block:
+            - name: Attempt an oversized plan without starting containers
+              ansible.builtin.include_role:
+                name: pool_budget
+              vars:
+                pool_instances: "{{ lab_roles + ['api', 'api'] }}"
+          rescue:
+            - name: Require a capacity rejection
+              ansible.builtin.assert:
+                that:
+                  - ansible_failed_result.msg is match('^Pool budget exceeded')
+                  - pool_available | int > 0
+                  - pool_requested | int > pool_available | int
+            - name: Record rejection
+              ansible.builtin.set_fact:
+                oversized_rejected: true
+
+        - name: Require rejection before the positive case
+          ansible.builtin.assert:
+            that: oversized_rejected | default(false)
+
+        - name: Check the peak including the second API
+          ansible.builtin.include_role:
+            name: pool_budget
+          vars:
+            pool_instances: "{{ lab_roles + ['api'] }}"
+
         - name: Wait for migrations and all roles
           ansible.builtin.command:
-            argv: "{{ compose_args + ['up', '--wait', '--wait-timeout', '120'] }}"
+            argv: "{{ compose_args + ['up', '--wait', '--wait-timeout', '120', '--scale', 'api=2'] }}"
           changed_when: true
 
         - name: Seed expired and fresh receipts in the disposable database
@@ -54,9 +97,23 @@
         - name: Read job registrations
           ansible.builtin.command:
             argv: "{{ compose_args + ['exec', '-T', item, 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
-          loop: [api, worker, delivery, game, scheduler, maintenance, intelligence, data, media]
+          loop: "{{ lab_roles }}"
           register: job_metrics
           changed_when: false
+          no_log: true
+
+        - name: Read the second API capacity
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', '--index', '2', 'api', 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
+          register: second_api
+          changed_when: false
+          no_log: true
+
+        - name: Match live pool limits against the admitted plan
+          ansible.builtin.assert:
+            that:
+              - (item.stdout | regex_findall('(?m)^database_pool_max_connections ([0-9]+)$')) == ([] if item.item == 'media' else [pool_sizes[item.item] | string])
+          loop: "{{ job_metrics.results + [{'item': 'api', 'stdout': second_api.stdout}] }}"
           no_log: true
 
         - name: Verify exclusive timer ownership
@@ -91,6 +148,36 @@
               - "('job=\"player-activity\"' in item.stdout) == (item.item == 'api')"
           loop: "{{ job_metrics.results }}"
           no_log: true
+        - name: Send the same early vote concurrently to both APIs
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '2'] }}"
+          changed_when: true
+
+        - name: Require a single committed vote with its original receipt time
+          ansible.builtin.command:
+            argv: "{{ pool_psql_argv }}"
+            stdin: "{{ vote_check }}"
+          register: first_vote
+          failed_when: first_vote.rc != 0 or not first_vote.stdout.startswith('1|')
+          changed_when: false
+
+        - name: Remove one API replica without restarting its peer
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['up', '--no-deps', '--no-recreate', '--wait', '--scale', 'api=1', 'api'] }}"
+          changed_when: true
+
+        - name: Replay the completed update on the remaining API
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '1'] }}"
+          changed_when: false
+
+        - name: Confirm replay did not duplicate or retime the vote
+          ansible.builtin.command:
+            argv: "{{ pool_psql_argv }}"
+            stdin: "{{ vote_check }}"
+          register: replay_vote
+          failed_when: replay_vote.rc != 0 or replay_vote.stdout != first_vote.stdout
+          changed_when: false
       always:
         - name: Remove only this disposable project
           ansible.builtin.command:

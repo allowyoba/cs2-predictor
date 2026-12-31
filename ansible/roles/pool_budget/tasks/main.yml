@@ -1,0 +1,40 @@
+---
+- name: Validate the complete process inventory
+  ansible.builtin.assert:
+    that:
+      - pool_instances | length > 0
+      - pool_sizes is mapping
+      - pool_instances | difference(pool_sizes.keys() | list) | length == 0
+      - "'all' not in pool_instances or pool_instances == ['all']"
+      - pool_instances | select('equalto', 'scheduler') | list | length <= 1
+      - pool_headroom is integer and pool_headroom > 0
+
+- name: Validate the connection cap for each role
+  ansible.builtin.assert:
+    that:
+      - pool_sizes[item] is integer
+      - (item == 'media' and pool_sizes[item] == 0) or (item != 'media' and 0 < pool_sizes[item] <= 1000)
+  loop: "{{ pool_instances | unique }}"
+
+- name: Read ordinary connection capacity on the writable database
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT current_setting('max_connections')::int
+           - current_setting('superuser_reserved_connections')::int
+           - current_setting('reserved_connections')::int
+      WHERE NOT pg_is_in_recovery() AND NOT current_setting('transaction_read_only')::boolean;
+  register: pool_capacity
+  changed_when: false
+
+- name: Account for every replica and preserve operational connections
+  ansible.builtin.set_fact:
+    pool_requested: "{{ pool_instances | map('extract', pool_sizes) | sum }}"
+    pool_available: "{{ pool_capacity.stdout | int - pool_headroom }}"
+
+- name: Stop before starting roles if the database cannot support their peak
+  ansible.builtin.assert:
+    that:
+      - pool_capacity.stdout is match('^[0-9]+$')
+      - pool_requested | int <= pool_available | int
+    fail_msg: "Pool budget exceeded or primary unavailable. Requested {{ pool_requested }}, available {{ pool_available }}."
