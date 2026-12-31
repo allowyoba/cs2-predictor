@@ -109,3 +109,10 @@ jobs:
         # pulls the image — see ansible/README.md's "Image signing".
         if: steps.release.outputs.new_release_published == 'true'
         run: cosign sign --yes "${{ steps.image.outputs.ref }}@${{ steps.build.outputs.digest }}"
+
+      - name: Verify the published signature through GHCR
+        if: steps.release.outputs.new_release_published == 'true'
+        timeout-minutes: 3
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: bash scripts/verify-release-image.sh "$DIGEST"
