@@ -15,11 +15,45 @@ import (
 // pg_advisory_unlock, keyed by AdvisoryLockKey(name)
 // (see platform/common/javacompat.go).
 type ClusterLock struct {
-	pool *pgxpool.Pool
+	pool      *pgxpool.Pool
+	scheduled bool
 }
 
 func NewClusterLock(pool *pgxpool.Pool) *ClusterLock {
 	return &ClusterLock{pool: pool}
+}
+
+// NewScheduledLock skips empty queue handlers without changing their polling interval.
+func NewScheduledLock(pool *pgxpool.Pool) *ClusterLock {
+	return &ClusterLock{pool: pool, scheduled: true}
+}
+
+func (l *ClusterLock) acquisitionSQL(name string) string {
+	const acquire = "pg_try_advisory_lock($1)"
+	const prefix = "SELECT " + writableSQL + ", "
+	if !l.scheduled {
+		return prefix + acquire
+	}
+	var ready string
+	switch name {
+	case "cs2predictor:apply-match-snapshots":
+		ready = "EXISTS(SELECT FROM match_snapshot WHERE payload IS NOT NULL)"
+	case "cs2predictor:event-reactions":
+		ready = "EXISTS(SELECT FROM event_reaction WHERE NOT dead AND due_at<=now())"
+	case "cs2predictor:outbox":
+		// Include deferred and exhausted deliveries so inactive recipients still get cleaned up.
+		ready = `EXISTS(SELECT FROM outbox_event WHERE published_at IS NULL AND discarded_at IS NULL)
+ OR EXISTS(SELECT FROM outbox_recipient_hold WHERE until_at<=now())`
+	case "cs2predictor:close-due-polls":
+		ready = `EXISTS(SELECT FROM match_poll WHERE status='OPEN')
+ OR EXISTS(SELECT FROM pending_poll_closure WHERE retry_at<=now())
+ OR EXISTS(SELECT FROM early_telegram_vote v JOIN match_poll p ON p.telegram_poll_id=v.telegram_poll_id
+ WHERE p.status IN ('OPEN','CLOSED'))`
+	default:
+		return prefix + acquire
+	}
+	// CASE keeps the session lock out of the empty path. The owner still rechecks the queue.
+	return prefix + "CASE WHEN " + ready + " THEN " + acquire + " ELSE false END"
 }
 
 func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx context.Context) error) (held bool, result error) {
@@ -44,7 +78,7 @@ func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx 
 	}
 
 	var acquired, primary bool
-	if err := conn.QueryRow(ctx, "SELECT "+writableSQL+", pg_try_advisory_lock($1)", key).Scan(&primary, &acquired); err != nil {
+	if err := conn.QueryRow(ctx, l.acquisitionSQL(name), key).Scan(&primary, &acquired); err != nil {
 		discard()
 		return false, err
 	}

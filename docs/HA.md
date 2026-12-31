@@ -92,6 +92,17 @@ attempts=0 and due_at=now() with a matching event_id, revision and dead=true.
 Before rollback stop discovery, drain reactions and check for parked rows.
 Keep migration 173 in place. Older schedulers ignore the queue.
 
+The scheduled Outbox, match snapshot, event reaction and poll closure
+consumers check for work in the statement that acquires the session lock.
+An empty queue takes one query and leaves no lock held. The same lock keys
+and owner checks apply when work exists. New arrivals after the statement
+snapshot are visible on the next normal tick. Deferred Outbox entries,
+expired recipient holds, pending cancellations and buffered votes linked
+to an open or closed poll still wake the corresponding handler.
+`TestScheduledLockIdleMinute` compares the four consumers at their default
+intervals over 84 accelerated ticks with an unlinked vote. This measures
+database calls and pool acquisitions, not end-to-end delivery latency.
+
 For match transfer migrate through 175. Stop the previous scheduler first.
 Start game (apply-match-snapshots) and the new scheduler before data
 (synchronize-matches). Keep SYNC_MATCHES_DELAY_MS and
