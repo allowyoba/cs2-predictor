@@ -77,6 +77,8 @@ freshness window count. Checks never trigger an external request. Stale
 or missing evidence uses the original startup grace and failure thresholds.
 A failed read cannot extend freshness. Attempts, quota responses and timer
 ticks do not refresh it. Apply the migration before replacing collectors.
+Failed writes retry on the next match sync tick with the original time.
+Only the latest unexpired observation per provider is retained in memory.
 The first upgraded collector needs a successful scheduled fetch to seed
 the table. Older versions ignore it on rollback.
 
