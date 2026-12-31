@@ -387,3 +387,43 @@ func TestEnrichmentRepository_SaveAndFindTournamentMetadataRoundTrips(t *testing
 		t.Fatalf("expected the upsert to update Stage to Playoffs, got %+v", got2)
 	}
 }
+
+func TestReadinessStatesSingleAcquire(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	repo := pg.NewEnrichmentRepository(pool)
+	a, b, c := enrichment.SourceValveVRS, enrichment.SourceHLTV, enrichment.Source("missing")
+	if err := repo.RecordSuccess(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RecordFailure(ctx, b, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	for _, channel := range []string{"second", "first"} {
+		if err := repo.RecordRankingChannel(ctx, a, channel, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := pool.Stat().AcquireCount()
+	for _, source := range []enrichment.Source{a, b, c} {
+		if _, err := repo.State(ctx, source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := pool.Stat().AcquireCount() - before; got != 3 {
+		t.Fatalf("sequential acquires = %d", got)
+	}
+	before = pool.Stat().AcquireCount()
+	states, err := repo.States(ctx, []enrichment.Source{a, b, c, a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pool.Stat().AcquireCount() - before; got != 1 {
+		t.Fatalf("acquires = %d", got)
+	}
+	if len(states) != 3 || states[a].LastSuccessAt == nil || states[b].ConsecutiveFailures != 1 || states[c].LastSuccessAt != nil || states[c].Channels == nil {
+		t.Fatal("mixed source states")
+	}
+	if ch := states[a].Channels; len(ch) != 2 || ch[0].Channel != "first" || ch[1].Channel != "second" || len(states[b].Channels) != 0 {
+		t.Fatal("channel order or isolation")
+	}
+}

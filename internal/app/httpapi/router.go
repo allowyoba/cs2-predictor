@@ -33,7 +33,7 @@ type RouterDeps struct {
 	// sync status on /healthz/ready for observability only — nil/empty
 	// skips that section entirely (used by tests and when no enrichment
 	// provider is configured).
-	EnrichmentState   enrichment.SyncStateRepository
+	EnrichmentState   EnrichmentStates
 	EnrichmentSources []enrichment.Source
 
 	// Metrics/Log, when both set, wrap the webhook route with panic

@@ -173,8 +173,8 @@ type readinessSyncState struct {
 	state enrichment.SyncState
 }
 
-func (s readinessSyncState) State(context.Context, enrichment.Source) (*enrichment.SyncState, error) {
-	return &s.state, nil
+func (s readinessSyncState) States(context.Context, []enrichment.Source) (map[enrichment.Source]*enrichment.SyncState, error) {
+	return map[enrichment.Source]*enrichment.SyncState{enrichment.SourceHLTV: &s.state}, nil
 }
 
 func TestReadinessOmitsRawDependencyErrors(t *testing.T) {
@@ -211,7 +211,7 @@ type canceledHealthState struct {
 	calls  int
 }
 
-func (s *canceledHealthState) State(context.Context, enrichment.Source) (*enrichment.SyncState, error) {
+func (s *canceledHealthState) States(context.Context, []enrichment.Source) (map[enrichment.Source]*enrichment.SyncState, error) {
 	s.calls++
 	s.cancel()
 	return nil, context.Canceled
