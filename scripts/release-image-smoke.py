@@ -41,13 +41,18 @@ class API(BaseHTTPRequestHandler):
                 poll["options"] = json.loads(poll["options"])
             else:
                 poll = json.loads(request)
-            lost = str(poll["chat_id"]) == "90123"
+            destination = str(poll["chat_id"])
+            marker = {"90123": b"L", "-90124": b"C", "-90125": b"R"}[destination]
             with open("/tmp/lab-polls", "ab") as calls:
-                calls.write(b"L" if lost else b"C")
-            if lost:
+                calls.write(marker)
+            if marker == b"L":
                 self.close_connection = True
                 return
-            result = {"message_id": 991, "poll": {"id": "lab-control", "options": poll["options"]}}
+            recover = marker == b"R"
+            for index, option in enumerate(poll["options"]):
+                option["persistent_id"] = "choice-" + str(index)
+            result = {"message_id": 992 if recover else 991, "poll": {
+                "id": "lab-receipt" if recover else "lab-control", "options": poll["options"]}}
         body = json.dumps({"ok": True, "result": result}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
