@@ -408,6 +408,23 @@ acquisition. Optional enrichment reads share a five-second request budget.
 Liveness does not query the database. Read-only research and archive dry
 runs remain usable on a replica.
 
+A runtime pool admits normal connections concurrently. After a dial,
+authentication or writable-session check failure, new connections use
+one probe at a time per pool with a 100 ms delay doubling to one second.
+Waiting for admission is capped at five seconds. This does not extend
+the caller deadline. A successful writable probe restores concurrency.
+A failed attempt from an earlier generation cannot reset the gate.
+Existing sessions remain independent of admission.
+
+CI runs `scripts/release-image-smoke.py --promote-replica` on a disposable
+internal Docker network. It takes a physical backup, starts PostgreSQL 17
+streaming replication, verifies the vote on the standby, removes the old
+writer and moves the database alias. Readiness must fail while liveness
+succeeds. The test promotes the standby, verifies recovery without a bot
+restart and checks duplicate delivery, revoting and application rollback.
+It waits for replay before the cutover. It does not measure RPO or RTO,
+exercise quorum or verify infrastructure fencing.
+
 One sampled session cannot prove that every pooled session is current.
 The proxy must close old sessions on demotion and fencing must prevent
 split brain. A read-only session test does not simulate a primary election.

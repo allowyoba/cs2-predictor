@@ -340,15 +340,71 @@ def smoke(args):
             after = calendar()
             assert before["UID"] == after["UID"] == "00000000-0000-0000-0000-000000000122@cs2predictor", (before, after)
             assert before["DTSTART"] < after["DTSTART"] and int(after["SEQUENCE"]) == int(before["SEQUENCE"])+1, (before, after)
+        if args.promote_replica:
+            with stage("start isolated replica"):
+                replica = prefix + "-replica"
+                docker("exec", "-u", "postgres", db, "sh", "-ec",
+                       """echo 'host replication fixture all scram-sha-256' >> "$PGDATA/pg_hba.conf" """)
+                assert sql("SELECT pg_reload_conf()") == "t"
+                start(replica, "standby", "--user", "postgres", "-e", "PGPASSWORD=fixture-password",
+                      "postgres:17-alpine", "sh", "-ec",
+                      f'chmod 700 "$PGDATA" && pg_basebackup -h {db} -U fixture -D "$PGDATA" -R -X stream -c fast && exec postgres -D "$PGDATA"')
+                wait_for("exec", replica, "pg_isready", "-h", "127.0.0.1", "-U", "fixture", "-d", "fixture")
+
         with stage("webhook replay"):
             payload = json.dumps({"update_id": 1001, "poll_answer": {
                 "poll_id": "fixture-open", "user": {"id": USER_ID, "first_name": "Fixture"}, "option_ids": [1],
             }})
-            for _ in range(2):
+
+            def replay(update=payload):
                 docker("exec", bot, "curl", "-fsS", "--max-time", "8",
                        "-H", f"X-Telegram-Bot-Api-Secret-Token: {WEBHOOK_SECRET}", "-H", "Content-Type: application/json",
-                       "--data", payload, "http://localhost:8080/telegram/webhook")
+                       "--data", update, "http://localhost:8080/telegram/webhook")
+
+            replay()
+            replay()
             assert sql(f"SELECT count(*) FROM prediction_vote_revision WHERE poll_id='{OPEN_POLL}' AND option_index=1;") == "1"
+
+        if args.promote_replica:
+            with stage("replicated vote"):
+                for _ in range(60):
+                    vote = docker("exec", replica, "psql", "-XAt", "-U", "fixture", "-c",
+                                  f"SELECT pg_is_in_recovery(),count(*) FROM prediction_vote_revision WHERE poll_id='{OPEN_POLL}'").stdout
+                    if vote.strip() == "t|1":
+                        break
+                    time.sleep(0.5)
+                else:
+                    raise TimeoutError
+
+            with stage("remove old writer and reject standby"):
+                stop(db)
+                docker("network", "disconnect", network, replica)
+                docker("network", "connect", "--alias", "db", network, replica)
+                db = replica
+                assert sql("SELECT pg_is_in_recovery()") == "t"
+                for endpoint, status in (("ready", "503"), ("live", "200")):
+                    code = docker("exec", bot, "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}",
+                                  f"http://localhost:8080/healthz/{endpoint}").stdout
+                    assert code == status
+
+            with stage("promote and replay without restarting"):
+                assert sql("SELECT pg_promote(true,30)") == "t"
+                wait_for("exec", bot, "curl", "-fsS", "--max-time", "5", "http://localhost:8080/healthz/ready")
+                assert docker("inspect", "-f", "{{.RestartCount}}", bot).stdout.strip() == "0"
+                replay()
+                assert sql(f"SELECT count(*) FROM prediction_vote_revision WHERE poll_id='{OPEN_POLL}'") == "1"
+                check_award()
+                requests(1)
+                change = json.loads(payload)
+                change["update_id"] += 1
+                change["poll_answer"]["option_ids"] = [0]
+                replay(json.dumps(change))
+                replay()
+                assert sql(f"SELECT count(*) FROM prediction_vote_revision WHERE poll_id='{OPEN_POLL}'") == "2"
+                assert sql(f"SELECT option_index FROM prediction_vote WHERE poll_id='{OPEN_POLL}' AND user_id={USER_ID}") == "0"
+                print("Replica promotion, readiness, replay and revote passed.")
+
+        with stage("stop candidate"):
             stop(bot)
 
         with stage("rollback"):
@@ -356,7 +412,8 @@ def smoke(args):
             assert_schema(expected)
             check_award()
             requests(1)
-            assert sql(f"SELECT option_index FROM prediction_vote WHERE poll_id='{OPEN_POLL}' AND user_id={USER_ID};") == "1"
+            expected_vote = "0" if args.promote_replica else "1"
+            assert sql(f"SELECT option_index FROM prediction_vote WHERE poll_id='{OPEN_POLL}' AND user_id={USER_ID};") == expected_vote
         print(f"Schema {max(baseline_versions)} → {max(expected)}; "
               f"{args.requests} authenticated requests, history pagination, calendar revisions, webhook deduplication and application rollback passed.")
     finally:
@@ -372,6 +429,7 @@ if __name__ == "__main__":
     parser.add_argument("--baseline-commit", required=True)
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--commit", required=True, help="expected candidate commit reported by /version")
+    parser.add_argument("--promote-replica", action="store_true", help="promote a disposable streaming standby before rollback")
     parser.add_argument("--requests", type=int, default=600)
     with stage("environment setup or cleanup"):
         smoke(parser.parse_args())
