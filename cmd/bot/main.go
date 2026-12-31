@@ -157,6 +157,7 @@ func run() error {
 			return
 		}
 		metrics.RegisterJob(name)
+		initialDelay = startupDelay(name, delay, initialDelay)
 		backgroundJobs.Add(1)
 		go func() {
 			defer backgroundJobs.Done()

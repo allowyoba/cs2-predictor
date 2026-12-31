@@ -264,6 +264,20 @@ Drain before switching modes. Measure contention and callback latency on a
 representative workload before enabling multiple replicas. Inbound abuse
 limits and provider caches still need separate coordination.
 
+## Startup load
+
+Compact and split processes share the first-run offsets in
+`cmd/bot/startup.go`. Scheduled deadlines, closures, vote recovery, match
+sync, AI and outbox work start immediately. Non-urgent jobs wait at most
+half their configured interval, up to 41 seconds for activity. Explicit
+delays take precedence. Periodic runs still wait a full interval after
+completion. Job registration precedes the first run.
+
+During rollout compare connection acquisition time, canceled acquisitions,
+readiness and deadline completion with the previous image under equal load.
+Check actual vote revisions and closure status before accepting a pilot.
+Offsets do not guarantee isolation across simultaneous replicas.
+
 ## Migration job
 
 Run the candidate image with the single argument `migrate`. Inject only
