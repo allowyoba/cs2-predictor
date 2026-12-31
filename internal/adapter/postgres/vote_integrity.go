@@ -57,12 +57,16 @@ WITH settled AS (
 ), stored AS (
  SELECT v.poll_id,v.user_id,v.option_index,v.voted_at
  FROM settled s JOIN prediction_vote v ON v.poll_id=s.id
+), votes_by_award AS (
+ -- Resolve each option once per distinct award while retaining voter counts.
+ SELECT v.poll_id,v.option_index,a.points,a.kind,count(*) AS n
+ FROM stored v LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
+ GROUP BY 1,2,3,4
 ), checked AS (
  SELECT s.series_kind kind,s.series_size size,s.points_mode mode,s.exact_points exact,coalesce(s.side,0) side,
         s.first_score home,s.second_score away,o.first_score AS "first",o.second_score AS "second",
-        a.points,a.kind award,count(*) total
- FROM stored v JOIN settled s ON s.id=v.poll_id
- LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
+        v.points,v.kind award,sum(v.n)::bigint total
+ FROM votes_by_award v JOIN settled s ON s.id=v.poll_id
  LEFT JOIN poll_option o ON o.poll_id=v.poll_id AND o.option_index=v.option_index
  WHERE s.exact_points>0
  GROUP BY 1,2,3,4,5,6,7,8,9,10,11

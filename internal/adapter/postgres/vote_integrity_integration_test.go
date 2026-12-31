@@ -120,6 +120,18 @@ func TestVoteIntegrityAndIdempotentRestore(t *testing.T) {
 	if restore() != first {
 		t.Fatal("replay rewrote unchanged votes")
 	}
+	run(`INSERT INTO telegram_user(id,display_name) SELECT u,'Voter ' || u FROM generate_series(201,208) u`)
+	run(`INSERT INTO prediction_vote_revision(poll_id,user_id,option_index,recorded_at)
+	 SELECT $1,u,0,$2 FROM generate_series(201,208) u`, poll.Value, cutoff.Add(-time.Minute))
+	restore()
+	check(10, 0, 0, 8, 0)
+	run(`INSERT INTO score_award(poll_id,user_id,points,kind,awarded_at)
+	 SELECT $1,u,CASE WHEN u<=203 THEN 1 ELSE 2 END,
+	        CASE WHEN u=204 THEN 'OUTCOME' ELSE 'EXACT_SCORE' END,now()
+	 FROM generate_series(201,206) u`, poll.Value)
+	check(10, 0, 0, 6, 0)
+	run("UPDATE score_award SET points=2,kind='EXACT_SCORE' WHERE poll_id=$1 AND user_id BETWEEN 201 AND 204", poll.Value)
+	check(10, 0, 0, 2, 0)
 	run("UPDATE match_settlement SET settled_at=now()-interval '31 days'")
 	check(0, 0, 0, 0, 0)
 }
