@@ -67,9 +67,12 @@ func readinessHandler(gateway *app.CompetitionProviderGateway, pool DBPinger, en
 			components["database"] = map[string]any{"status": dbStatus, "details": dbDetails}
 		}
 
-		if ctx.Err() == nil && enrichmentState != nil && len(enrichmentSources) > 0 {
+		if enrichmentState != nil && len(enrichmentSources) > 0 {
 			enrichmentComponents := map[string]any{}
 			for _, source := range enrichmentSources {
+				if ctx.Err() != nil {
+					break
+				}
 				st, err := enrichmentState.State(ctx, source)
 				if err != nil {
 					enrichmentComponents[string(source)] = map[string]any{"status": "UNKNOWN", "details": map[string]any{}}
