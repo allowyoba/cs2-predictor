@@ -54,7 +54,7 @@
         - name: Read job registrations
           ansible.builtin.command:
             argv: "{{ compose_args + ['exec', '-T', item, 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
-          loop: [api, worker, delivery, game, scheduler, maintenance, intelligence, data]
+          loop: [api, worker, delivery, game, scheduler, maintenance, intelligence, data, media]
           register: job_metrics
           changed_when: false
           no_log: true

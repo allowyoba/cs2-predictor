@@ -90,9 +90,19 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+  media:
+    <<: *runtime
+    command: ["media"]
+    networks: [render]
+    environment: {}
+    depends_on: {}
+    mem_limit: 384m
+    cpus: 1
+    read_only: true
   api:
     <<: *runtime
-    command: ["api"]
+    command: ["api", "--media"]
+    networks: [default, render]
   game:
     <<: *runtime
     command: ["game"]
@@ -104,10 +114,12 @@ services:
       VALVE_VRS_ENABLED: "false"
   scheduler:
     <<: *runtime
-    command: ["scheduler"]
+    command: ["scheduler", "--media"]
+    networks: [default, render]
   delivery:
     <<: *runtime
-    command: ["delivery"]
+    command: ["delivery", "--media"]
+    networks: [default, render]
     environment:
       <<: *database
       TELEGRAM_BOT_TOKEN: "100001:fixture-token"
@@ -119,5 +131,7 @@ services:
     environment: *database
 
 networks:
+  render:
+    internal: true
   default:
     internal: true

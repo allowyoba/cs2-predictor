@@ -57,13 +57,15 @@ func main() {
 func run() error {
 	role := roleAll
 	args := os.Args[1:]
+	remoteMedia := false
 	if len(args) > 0 {
 		switch runtimeRole(args[0]) {
-		case roleAll, roleAPI, roleDelivery, roleGame, roleWorker, roleScheduler, roleMaintenance, roleIntelligence, roleData:
-			if len(args) != 1 {
-				return errors.New("runtime role takes no arguments")
-			}
+		case roleMedia, roleAll, roleAPI, roleDelivery, roleGame, roleWorker, roleScheduler, roleMaintenance, roleIntelligence, roleData:
 			role = runtimeRole(args[0])
+			remoteMedia = len(args) == 2 && args[1] == "--media" && (role == roleAPI || role == roleDelivery || role == roleScheduler)
+			if len(args) != 1 && !remoteMedia {
+				return errors.New("invalid runtime role arguments")
+			}
 			args = nil
 		}
 	}
@@ -81,6 +83,9 @@ func run() error {
 			return fmt.Errorf("schema migration failed (%T)", err)
 		}
 		return nil
+	}
+	if role == roleMedia {
+		return serveMedia()
 	}
 	load := app.LoadConfig
 	switch role {
@@ -378,6 +383,9 @@ func run() error {
 	scoringRepo := pg.NewScoringRepository(pool)
 	settlementRepo := pg.NewSettlementRepository(pool)
 	reportStore := pg.NewScheduledReportRepository(pool)
+	if remoteMedia {
+		matchcard.DefaultRenderer = matchcard.NewRemoteRenderer("http://media:8080", commit)
+	}
 	matchcard.DefaultRenderer.Store = pg.NewRenderedCards(pool)
 	dedup := pg.NewUpdateDeduplicator(pool)
 	pendingApprovals := pg.NewPendingApprovalRepository(pool)
@@ -836,6 +844,11 @@ func serveRole(ctx context.Context, role runtimeRole, port string, mux http.Hand
 		Addr:              ":" + port,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second, // guards against a slow/malicious client trickling headers (Slowloris)
+	}
+	if role == roleMedia {
+		server.ReadTimeout = 8 * time.Second
+		server.WriteTimeout = 10 * time.Second
+		server.IdleTimeout = 30 * time.Second
 	}
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", server.Addr)
 	if err != nil {
