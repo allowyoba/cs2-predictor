@@ -340,32 +340,50 @@ func (r *EnrichmentRepository) RecordFailure(ctx context.Context, provider enric
 }
 
 func (r *EnrichmentRepository) State(ctx context.Context, provider enrichment.Source) (*enrichment.SyncState, error) {
-	st := &enrichment.SyncState{Provider: provider, Channels: []enrichment.RankingChannel{}}
+	states, err := r.States(ctx, []enrichment.Source{provider})
+	return states[provider], err
+}
+
+func (r *EnrichmentRepository) States(ctx context.Context, providers []enrichment.Source) (map[enrichment.Source]*enrichment.SyncState, error) {
+	states := make(map[enrichment.Source]*enrichment.SyncState, len(providers))
+	names := make([]string, 0, len(providers))
+	for _, source := range providers {
+		if states[source] == nil {
+			names = append(names, string(source))
+			states[source] = &enrichment.SyncState{Provider: source, Channels: []enrichment.RankingChannel{}}
+		}
+	}
+	if len(names) == 0 {
+		return states, nil
+	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT p.last_success_at, p.last_error_at, COALESCE(p.last_error, ''),
+		SELECT requested.source, p.last_success_at, p.last_error_at, COALESCE(p.last_error, ''),
 		       COALESCE(p.consecutive_failures, 0), COALESCE(s.channel, ''),
 		       s.applied_published_at, c.channel, c.last_success_at, c.last_error_at,
 		       COALESCE(c.last_error, ''), COALESCE(c.consecutive_failures, 0), c.published_at
-		FROM (VALUES ($1::text)) AS requested(source)
+		FROM unnest($1::text[]) AS requested(source)
 		LEFT JOIN provider_sync_state p ON p.provider = requested.source
 		LEFT JOIN ranking_source_channel s USING (source)
 		LEFT JOIN ranking_channel_state c USING (source)
-		ORDER BY c.channel`, string(provider))
+		ORDER BY requested.source, c.channel`, names)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
 	for rows.Next() {
+		var st enrichment.SyncState
 		var channelName *string
 		var channel enrichment.RankingChannel
-		err := rows.Scan(&st.LastSuccessAt, &st.LastErrorAt, &st.LastError,
+		err := rows.Scan(&st.Provider, &st.LastSuccessAt, &st.LastErrorAt, &st.LastError,
 			&st.ConsecutiveFailures, &st.ActiveChannel, &st.AppliedPublishedAt,
 			&channelName, &channel.LastSuccessAt, &channel.LastErrorAt,
 			&channel.LastError, &channel.Failures, &channel.PublishedAt)
 		if err != nil {
 			return nil, err
 		}
+		st.Channels = states[st.Provider].Channels
+		states[st.Provider] = &st
 		if channelName != nil {
 			channel.Channel = *channelName
 			st.Channels = append(st.Channels, channel)
@@ -374,7 +392,7 @@ func (r *EnrichmentRepository) State(ctx context.Context, provider enrichment.So
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return st, nil
+	return states, nil
 }
 
 // --- enrichment.FormRepository ---
