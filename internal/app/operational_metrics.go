@@ -77,7 +77,7 @@ func (m *Metrics) ObserveJob(ctx context.Context, name string, fn func(context.C
 		m.JobDuration.WithLabelValues(name).Observe(time.Since(start).Seconds())
 		m.RecordJobRun(name, time.Now())
 	}()
-	fn(ctx)
+	fn(context.WithValue(ctx, databaseWorkloadKey{}, name))
 }
 
 type measuredTransport struct {

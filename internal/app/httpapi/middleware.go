@@ -42,6 +42,7 @@ func (w *statusRecorder) Write(b []byte) (int, error) {
 // plus Prometheus request-count/duration metrics labeled by route.
 func withObservability(route string, next http.Handler, metrics *app.Metrics, log *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(app.WithDatabaseRoute(r.Context(), route))
 		method := r.Method
 		switch method {
 		case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS":
