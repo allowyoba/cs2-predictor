@@ -521,3 +521,57 @@ func TestMatchSweepRouting(t *testing.T) {
 		t.Fatalf("full=%d regular=%d", p.full, p.matchCalls)
 	}
 }
+
+type retryFreshnessStore struct {
+	attempts int
+	fail     bool
+	at       time.Time
+}
+
+func (s *retryFreshnessStore) RecordProviderSuccess(_ context.Context, _ string, at time.Time) error {
+	s.at = at
+	s.attempts++
+	if s.fail {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+func (*retryFreshnessStore) LastProviderSuccess(context.Context, []string, time.Time, time.Time) (time.Time, error) {
+	return time.Time{}, nil
+}
+
+func TestFreshnessRetriesWithoutRefetchOrRenewal(t *testing.T) {
+	clock := &mutableClock{t: time.Now()}
+	src := &fixedProvider{name: "PANDASCORE"}
+	cfg := DefaultProviderRoutingConfig()
+	g, err := NewCompetitionProviderGateway([]competition.DataProvider{src}, cfg, nil, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &retryFreshnessStore{fail: true}
+	g.TrackFreshness(store)
+	fetch := func() {
+		t.Helper()
+		if _, err := g.UpcomingEvents(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fetch()
+	clock.t = clock.t.Add(time.Second)
+	fetch()
+	latest := clock.Now()
+	clock.t = clock.t.Add(time.Minute)
+	store.fail = false
+	g.retryFreshness(t.Context())
+	g.retryFreshness(t.Context())
+	if store.attempts != 3 || src.calls != 2 || !store.at.Equal(latest) {
+		t.Fatal("retry changed observation or repeated a request")
+	}
+	store.fail = true
+	fetch()
+	clock.t = clock.t.Add(cfg.HealthMaxStaleness + time.Second)
+	g.retryFreshness(t.Context())
+	if store.attempts != 4 || len(g.pendingSuccess) != 0 {
+		t.Fatal("expired observation retained")
+	}
+}

@@ -180,6 +180,7 @@ func (s *CompetitionSynchronization) subscribedEvents(ctx context.Context) ([]co
 // subscriptions and outstanding poll results — fan-out to chats happens
 // only after persistence, never a second external call per chat.
 func (s *CompetitionSynchronization) SynchronizeMatches(ctx context.Context) {
+	s.Gateway.retryFreshness(ctx)
 	ctx = withPublicationReads(ctx)
 	s.guarded(ctx, "fetch-match-snapshots", func(ctx context.Context) error {
 		rev, err := s.beginScheduledSnapshot(ctx)

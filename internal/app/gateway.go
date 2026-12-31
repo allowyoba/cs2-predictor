@@ -74,6 +74,7 @@ type CompetitionProviderGateway struct {
 
 	mu               sync.Mutex
 	lastSuccess      map[string]time.Time
+	pendingSuccess   map[string]time.Time
 	lastFailure      string
 	failureStreak    map[string]int
 	circuitOpenUntil map[string]time.Time
