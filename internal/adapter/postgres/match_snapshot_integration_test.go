@@ -82,6 +82,12 @@ func TestGlobalSnapshotOwnership(t *testing.T) {
 		t.Fatal("missing snapshot", err)
 	}
 	repo = pg.NewCompetitionRepository(pool)
+	if rev, _, _, err := repo.ReadSnapshot(ctx); err != nil || rev != 0 {
+		t.Fatal("restart bypassed retry delay", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_snapshot SET retry_at=now()"); err != nil {
+		t.Fatal(err)
+	}
 	second, payload, n, err := repo.ReadSnapshot(ctx)
 	if err != nil || string(payload) != "fixture" || n != 2 || first >= second {
 		t.Fatal("missing replay", err)

@@ -37,7 +37,7 @@ func (l *ClusterLock) acquisitionSQL(name string) string {
 	var ready string
 	switch name {
 	case "cs2predictor:apply-match-snapshots":
-		ready = "EXISTS(SELECT FROM match_snapshot WHERE payload IS NOT NULL)"
+		ready = "EXISTS(SELECT FROM match_snapshot WHERE " + snapshotReady + ")"
 	case "cs2predictor:event-reactions":
 		ready = "EXISTS(SELECT FROM event_reaction WHERE NOT dead AND due_at<=now())"
 	case "cs2predictor:outbox":
