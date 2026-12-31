@@ -1,0 +1,24 @@
+package main
+
+import "time"
+
+// Spread non-urgent first runs across the shared database, including split roles.
+var startupOffsets = map[string]time.Duration{
+	"discover-events":   3 * time.Second,
+	"digests":           6 * time.Second,
+	"webhook-watchdog":  9 * time.Second,
+	"event-eve":         12 * time.Second,
+	"market-previews":   16 * time.Second,
+	"dead-letter-watch": 19 * time.Second,
+	"annual-election":   24 * time.Second,
+	"holiday-greetings": 29 * time.Second,
+	"host-monitor":      34 * time.Second,
+	"player-activity":   41 * time.Second,
+}
+
+func startupDelay(name string, interval, initial time.Duration) time.Duration {
+	if initial != 0 || interval <= 0 {
+		return initial
+	}
+	return min(interval/2, startupOffsets[name])
+}
