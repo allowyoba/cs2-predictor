@@ -243,7 +243,27 @@ For a disposable local exercise, set `ROLE_TEST_IMAGE` to the candidate image
 and run `ansible-playbook -i localhost, ansible/roles_lab.yml` at the repository
 root. The playbook creates a unique Compose project with an internal network,
 fixture credentials, a mock server and PostgreSQL. It waits for the migration
-and nine ready roles, checks receipt expiry and timer ownership and removes the project.
+and ten ready processes across nine roles, checks receipt expiry and timer
+ownership and removes the project. Both API replicas must acknowledge the
+same synthetic early vote. PostgreSQL must retain one receipt and one
+buffered vote with identical timestamps, unchanged after scaling down to
+one API and replaying the update.
+
+Before starting any application container, the lab invokes the Ansible
+`pool_budget` role on the disposable writable PostgreSQL 17 database.
+Provide `pool_psql_argv` as a list ending in a quiet, tuples-only psql
+command with ON_ERROR_STOP enabled. Use a protected credentials file.
+Set `pool_sizes` to effective per-role connection limits and `pool_instances`
+to one entry per process at peak, including overlapping replacements.
+Count media as zero. Reserve `pool_headroom` for operations, migrations
+and other clients in addition to PostgreSQL reserved slots. The check
+does not allocate slots or discover unrelated clients. Recheck before
+scaling and compare each running pool metric against the plan.
+
+The fixture permits 94 connections after PostgreSQL reservations and
+three operational slots. One copy of each role requires 84. A second API
+fits exactly and a third is rejected before startup. These figures apply
+only to the fixture settings. Production remains compact.
 The release smoke also checks HTTP isolation with scheduling disabled.
 These tests do not exercise provider availability or multi-host failover.
 
