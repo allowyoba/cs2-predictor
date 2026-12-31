@@ -501,6 +501,13 @@ Recovery never invokes sendPoll or fetches odds. Missing snapshots,
 inconsistent fixtures, inactive chats and expired deadlines remain for
 review. Check these before reverting to a worker without recovery.
 
+The roles lab forces a binding rollback after the mock accepts a BO3 poll.
+It stops delivery, accepts an early vote by persistent option ID, changes
+the default scoring mode and starts a replacement. Recovery must preserve
+the original publication time, points mode, options and vote time. A replay,
+a changed vote and a delayed older update must leave two revisions and
+the latest choice without another poll.
+
 Pause publishers before reviewing unresolved deliveries. Verify the actual
 Telegram message, deadline, teams, options and frozen line. Do not retry
 on elapsed time alone. If delivery cannot be determined, keep the hold.

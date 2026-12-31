@@ -6,9 +6,15 @@ import socket
 import sys
 import threading
 
-payload = json.dumps({"update_id": 990010, "poll_answer": {
-    "poll_id": "lab-pending", "user": {"id": 990011, "first_name": "Fixture"},
-    "option_ids": [1],
+scenario = sys.argv[2] if len(sys.argv) > 2 else "pending"
+update, poll, choice = {
+    "pending": (990010, "lab-pending", {"option_ids": [1]}),
+    "receipt": (990012, "lab-receipt", {"option_persistent_ids": ["choice-2"]}),
+    "revote": (990014, "lab-receipt", {"option_persistent_ids": ["choice-0"]}),
+    "late": (990013, "lab-receipt", {"option_persistent_ids": ["choice-3"]}),
+}[scenario]
+payload = json.dumps({"update_id": update, "poll_answer": {
+    "poll_id": poll, "user": {"id": 990011, "first_name": "Fixture"}, **choice,
 }})
 hosts = sorted(set(socket.gethostbyname_ex("api")[2]))
 if len(hosts) != int(sys.argv[1]):

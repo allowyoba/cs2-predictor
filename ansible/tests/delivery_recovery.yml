@@ -84,3 +84,126 @@
   register: calls
   failed_when: calls.rc != 0 or calls.stdout != 'LC'
   changed_when: false
+
+- name: Reject only the final poll binding after a valid Telegram receipt
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      BEGIN;
+      ALTER TABLE match_poll ADD CONSTRAINT lab_binding_fault
+        CHECK (telegram_poll_id IS DISTINCT FROM 'lab-receipt') NOT VALID;
+      INSERT INTO telegram_chat(id,title,points_mode) VALUES(-90125,'Receipt','series');
+      INSERT INTO chat_enabled_game(chat_id,game_id) SELECT -90125,id FROM game WHERE code='CS2'
+        ON CONFLICT DO NOTHING;
+      INSERT INTO event_subscription(chat_id,event_id,subscribed_at)
+        SELECT -90125,id,now() FROM tournament_event WHERE external_id='audit-series';
+      SELECT lab_request(-90125);
+      COMMIT;
+  changed_when: true
+
+- name: Verify the independent receipt survived the failed transaction
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT count(*) FROM match_poll_attempt a JOIN match_poll p ON p.id=a.poll_id
+      WHERE a.telegram_poll_id='lab-receipt' AND a.telegram_message_id=992
+        AND a.publication IS NOT NULL AND p.telegram_poll_id IS NULL AND p.chat_id=-90125;
+  register: retained
+  until: retained.stdout == '1'
+  retries: 20
+  delay: 1
+  changed_when: false
+
+- name: Stop delivery before accepting an early vote
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['kill', '-s', 'SIGKILL', 'delivery'] }}"
+  changed_when: true
+
+- name: Bring back only one API to accept the vote
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['up', '--no-deps', '--wait', '--scale', 'api=1', 'api'] }}"
+  changed_when: true
+
+- name: Submit a persistent option before binding
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '1', 'receipt'] }}"
+  changed_when: true
+
+- name: Remove the fault and change the default for future polls
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      ALTER TABLE match_poll DROP CONSTRAINT lab_binding_fault;
+      UPDATE telegram_chat SET points_mode='exact' WHERE id=-90125;
+      CREATE TABLE lab_early AS SELECT v.received_at,a.acknowledged_at,a.poll_id
+        FROM early_telegram_vote v JOIN match_poll_attempt a USING(telegram_poll_id)
+        WHERE v.telegram_poll_id='lab-receipt' AND v.update_id=990012 AND v.telegram_persistent_id='choice-2';
+      SELECT count(*) FROM lab_early;
+  register: buffered
+  failed_when: buffered.rc != 0 or buffered.stdout != '1'
+  changed_when: true
+
+- name: Restore publication using the regular reconciliation job
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['up', '--no-deps', '--force-recreate', '--wait', 'delivery'] }}"
+  changed_when: true
+
+- name: Wait for the original vote and publication terms
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT count(*) FROM lab_early l JOIN match_poll p ON p.id=l.poll_id
+      JOIN prediction_vote v ON v.poll_id=p.id
+      WHERE p.telegram_poll_id='lab-receipt' AND p.telegram_message_id=992 AND p.points_mode='series'
+        AND p.published_at=l.acknowledged_at AND v.option_index=2 AND v.voted_at=l.received_at
+        AND NOT EXISTS (SELECT FROM match_poll_attempt WHERE poll_id=p.id)
+        AND NOT EXISTS (SELECT FROM early_telegram_vote WHERE telegram_poll_id='lab-receipt')
+        AND (SELECT count(*) FROM poll_option WHERE poll_id=p.id AND telegram_persistent_id='choice-'||option_index)=4;
+  register: bound
+  until: bound.stdout == '1'
+  retries: 30
+  delay: 1
+  changed_when: false
+
+- name: Replay the same update after binding
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '1', 'receipt'] }}"
+  changed_when: false
+
+- name: Require exactly one vote revision
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: SELECT count(*) FROM prediction_vote_revision WHERE poll_id=(SELECT poll_id FROM lab_early);
+  register: revisions
+  failed_when: revisions.rc != 0 or revisions.stdout != '1'
+  changed_when: false
+
+- name: Require one send per destination across all restarts
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', 'mock', 'cat', '/tmp/lab-polls'] }}"
+  register: total_calls
+  failed_when: total_calls.rc != 0 or total_calls.stdout != 'LCR'
+  changed_when: false
+
+- name: Submit a changed vote followed by a previously unseen older update
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '1', item] }}"
+  loop: [revote, late]
+  changed_when: true
+
+- name: Check that the stale update was consumed without replacing the new choice
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT count(*) FROM lab_early l JOIN prediction_vote v USING(poll_id)
+      JOIN telegram_vote_watermark w USING(poll_id,user_id)
+      JOIN telegram_vote_receipt r ON r.update_id=w.update_id
+      WHERE w.update_id=990014 AND v.option_index=0 AND v.voted_at=r.received_at
+        AND (SELECT count(*) FROM prediction_vote_revision WHERE poll_id=l.poll_id)=2
+        AND (SELECT count(*) FROM telegram_vote_receipt WHERE update_id BETWEEN 990012 AND 990014)=3
+        AND NOT EXISTS (SELECT FROM early_telegram_vote WHERE telegram_poll_id='lab-receipt');
+  register: latest_vote
+  until: latest_vote.stdout == '1'
+  retries: 15
+  delay: 1
+  changed_when: false
