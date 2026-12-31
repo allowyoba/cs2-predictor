@@ -2,6 +2,7 @@ package oddspapi
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func TestHistoricalScoreQuoteReplaysTheLatestStateOfEachRequiredOutcome(t *testi
 "1763":{"players":{"0":[%s]}}
 }}}}}}`, test.state, entry(1, -2*time.Minute, true, 2.10), entry(4, -10*time.Minute, true, 3),
 				entry(5, -5*time.Minute, true, 4), entry(6, -7*time.Minute, true, 5))
-			got, err := HistoricalCS2ScoreQuote([]byte(raw), "f", "pinnacle", format, cutoff)
+			got, err := HistoricalScoreQuote(competition.GameCS2, []byte(raw), "f", "pinnacle", format, cutoff)
 			if err != nil || (got != nil) != test.quoted {
 				t.Fatalf("quote=%+v, error=%v", got, err)
 			}
@@ -40,5 +41,61 @@ func TestHistoricalScoreQuoteReplaysTheLatestStateOfEachRequiredOutcome(t *testi
 				t.Fatalf("wrong price or freshness: %+v", got)
 			}
 		})
+	}
+}
+
+func TestArchiveSelectionConflict(t *testing.T) {
+	now := time.Now()
+	a := historicalSelection{ID: 1, Active: true, CreatedAt: now, Price: 2}
+	b := a
+	b.Price = 3
+	for _, pair := range [][]historicalSelection{{a, b}, {b, a}, {b, a, b}} {
+		if historicalAt(pair, now).Active {
+			t.Fatal("ambiguous selection")
+		}
+		newer := a
+		newer.ID++
+		if historicalAt(append(pair, newer), now) != newer {
+			t.Fatal("later revision ignored")
+		}
+	}
+}
+
+func TestHistoricalSeriesMarketsByDiscipline(t *testing.T) {
+	cutoff := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, game := range []competition.GameCode{competition.GameCS2, competition.GameDota2} {
+		prefix, bo2 := 17, 178077
+		if game == competition.GameDota2 {
+			prefix, bo2 = 16, 167601
+		}
+		for _, tc := range []struct {
+			size, market int
+			offsets      []int
+			scores       []string
+		}{
+			{1, prefix*10 + 1, []int{0, 1}, []string{"1:0", "0:1"}},
+			{2, bo2, []int{0, 1, 2}, []string{"2:0", "1:1", "0:2"}},
+			{3, prefix*100 + 57, []int{0, 1, 5, 6}, []string{"2:0", "2:1", "0:2", "1:2"}},
+			{5, prefix*100 + 57, []int{2, 3, 4, 7, 8, 9}, []string{"3:0", "3:1", "3:2", "0:3", "1:3", "2:3"}},
+		} {
+			format := competition.SeriesFormat{Kind: competition.BestOf, Size: tc.size}
+			if tc.size == 2 {
+				format.Kind = competition.FixedMaps
+			}
+			var entries []string
+			for i, offset := range tc.offsets {
+				entries = append(entries, fmt.Sprintf(`"%d":{"players":{"0":[{"id":1,"createdAt":"2026-01-01T11:59:00Z","active":true,"price":%d}]}}`, tc.market+offset, i+2))
+			}
+			raw := fmt.Sprintf(`{"fixtureId":"f","bookmakers":{"book":{"markets":{"%d":{"outcomes":{%s}}}}}}`, tc.market, strings.Join(entries, ","))
+			got, err := HistoricalScoreQuote(game, []byte(raw), "f", "book", format, cutoff)
+			if err != nil || got == nil || len(got.Prices) != len(tc.scores) {
+				t.Fatalf("%s BO%d incomplete: %v", game, tc.size, err)
+			}
+			for i, key := range tc.scores {
+				if got.Prices[key] != (i+2)*100 {
+					t.Fatalf("%s BO%d orientation %s", game, tc.size, key)
+				}
+			}
+		}
 	}
 }

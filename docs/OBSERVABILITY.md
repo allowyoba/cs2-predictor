@@ -702,6 +702,15 @@ go run ./cmd/backtest-odds-archive -since 2026-02-01 -bookmaker pinnacle \
   < fixtures.jsonl > training.jsonl
 ```
 
+Use a separate input and output for each game. The default is CS2 for
+legacy files without a game field. For Dota 2 pass `-game DOTA2` and set
+`"game":"DOTA2"` on every record. A mismatched game stops the import
+before output. Team IDs are scoped by game. Both final scores must be
+explicit, including a zero. For BO2 use `FIXED_MAPS` with size 2.
+The three prices must include 1:1. A two-way winner market cannot fill
+in the missing draw. The offline reader uses the same market mapping as
+the live adapter. Check actual provider coverage separately.
+
 The command reserves stdout for training rows. Diagnostics on stderr identify
 the one-based record number and validation step without echoing input or
 rejected arguments. Discard the output file if the command fails.
@@ -714,7 +723,8 @@ RFC 3339, along with the actual match start. Include records before `-since`
 so the rating can warm up. The optional `odds_history` field contains the
 original [OddsPapi historical-odds response](https://oddspapi.io/en/docs/get-historical-odds).
 The tool preserves the most recent state of each required outcome at T−15.
-A suspended or missing outcome excludes the market. The oldest active
+A suspended or missing outcome excludes the market. Conflicting prices
+with the same timestamp and selection ID also invalidate that outcome. The oldest active
 outcome supplies the freshness timestamp for the reconstructed board.
 
 ## Сравнение производительности перед релизом

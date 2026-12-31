@@ -29,8 +29,12 @@ type historicalResponse struct {
 	} `json:"bookmakers"`
 }
 
-// HistoricalCS2ScoreQuote reconstructs the complete active market at a cutoff.
-func HistoricalCS2ScoreQuote(raw []byte, fixtureID, book string, format competition.SeriesFormat, cutoff time.Time) (*prediction.OddsSnapshot, error) {
+// HistoricalScoreQuote reconstructs the complete active market at a cutoff.
+func HistoricalScoreQuote(game competition.GameCode, raw []byte, fixtureID, book string, format competition.SeriesFormat, cutoff time.Time) (*prediction.OddsSnapshot, error) {
+	sport := oddsSport(game)
+	if sport == 0 {
+		return nil, fmt.Errorf("unsupported archive discipline")
+	}
 	var response historicalResponse
 	if err := json.Unmarshal(raw, &response); err != nil {
 		return nil, fmt.Errorf("decode historical odds: %w", err)
@@ -38,7 +42,7 @@ func HistoricalCS2ScoreQuote(raw []byte, fixtureID, book string, format competit
 	if fixtureID == "" || response.FixtureID != fixtureID {
 		return nil, fmt.Errorf("historical odds fixture mismatch")
 	}
-	marketID, mapping := scoreMarket(oddsSport(competition.GameCS2), format)
+	marketID, mapping := scoreMarket(sport, format)
 	outcomes := response.Bookmakers[book].Markets[marketID].Outcomes
 	result := &prediction.OddsSnapshot{
 		FixtureID: fixtureID, Bookmaker: book, FormatKind: format.Kind, FormatSize: format.Size,
@@ -75,8 +79,11 @@ func historicalAt(history []historicalSelection, cutoff time.Time) historicalSel
 			continue
 		}
 		if item.CreatedAt.After(best.CreatedAt) || item.CreatedAt.Equal(best.CreatedAt) &&
-			(item.ID > best.ID || item.ID == best.ID && !item.Active) {
+			item.ID > best.ID {
 			best = item
+		} else if item.CreatedAt.Equal(best.CreatedAt) && item.ID == best.ID && (!item.Active || item.Price != best.Price) {
+			// Conflicting records have no reliable ordering.
+			best.Active = false
 		}
 	}
 	return best
