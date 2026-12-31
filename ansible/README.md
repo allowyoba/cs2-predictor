@@ -417,7 +417,10 @@ environment" above.
 
 `release.yml` signs the image it just pushed, keyless: `cosign sign` exchanges the job's own GitHub Actions OIDC token
 for a short-lived Sigstore/Fulcio certificate and signs with that — no signing key is generated, stored, or exists
-anywhere as a secret that could leak.
+anywhere as a secret that could leak. Release then reads the signature back from GHCR by digest
+using the same identity and issuer as deployment. It retries verification after 5, 15 and 30 seconds.
+If verification still fails, stop and inspect the signature index before retrying. This check never
+rebuilds, retags or signs the image again.
 
 `prepare_deploy` verifies that signature before ever telling the target to pull the image, checking both the signing
 identity and the issuer:

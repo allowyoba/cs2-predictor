@@ -122,7 +122,8 @@ ANSIBLE_PLAYBOOKS := roles_lab.yml site.yml bootstrap.yml deploy.yml webhook.yml
 .PHONY: deploy-check
 deploy-check: ## Syntax-check the Ansible playbooks and shellcheck scripts/ — what CI runs (needs: pip install ansible-core)
 	cd ansible && ansible-playbook -i inventory.example.yml $(ANSIBLE_PLAYBOOKS) --syntax-check
-	shellcheck scripts/configure-repository.sh ansible/roles/host_firewall/files/cs2predictor-firewall
+	bash scripts/test-verify-release-image.sh
+	shellcheck scripts/verify-release-image.sh scripts/test-verify-release-image.sh scripts/configure-repository.sh ansible/roles/host_firewall/files/cs2predictor-firewall
 
 .PHONY: ansible-lint
 ansible-lint: ## Lint the Ansible roles (not run in CI — see ansible/README.md for known pre-existing findings)
