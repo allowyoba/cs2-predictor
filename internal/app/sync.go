@@ -89,7 +89,7 @@ func (s *CompetitionSynchronization) guarded(ctx context.Context, name string, a
 		return
 	}
 	if !acquired {
-		s.Log.Debug("scheduled job skipped, lock held elsewhere", "job", name)
+		s.Log.Debug("scheduled job skipped, idle or already owned", "job", name)
 	}
 }
 

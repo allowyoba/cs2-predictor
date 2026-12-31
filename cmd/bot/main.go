@@ -522,12 +522,13 @@ func run() error {
 	if role == roleGame || role == roleAPI || role == roleScheduler {
 		predictionService.RequestPublication = outbox.RequestMatchPoll
 	}
+	scheduledLock := pg.NewScheduledLock(pool)
 	synchronizer := &app.CompetitionSynchronization{
 		Snapshots: catalog, Reactions: catalog, Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
 		RunTx: runTx, DeadlineChecks: catalog, DeadlineResponses: catalog, PollSchedules: pollMessages,
 		Predictions: predictionService, Settlement: settlement, EventCompletion: completion, TeamMatch: teamMatch,
 		FollowFeed: targetSubscriptions, TargetCrossSell: targetCrossSell, EventOffers: eventOffers,
-		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, Metrics: metrics, Log: log,
+		Outbox: outbox, Switches: chats, Lock: scheduledLock, Clock: clock, Metrics: metrics, Log: log,
 		MatchSyncColdInterval: cfg.SyncMatchesColdInterval, MatchSyncInterval: cfg.SyncMatchesDelay,
 	}
 	if role == roleGame || role == roleDelivery {
@@ -608,7 +609,7 @@ func run() error {
 	monthly.Cards, annual.Cards = cards, cards
 
 	dispatcher := &app.OutboxDispatcher{
-		Outbox: outbox, Lock: clusterLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
+		Outbox: outbox, Lock: scheduledLock, BatchSize: cfg.OutboxBatchSize, Metrics: metrics, Log: log,
 		Publishers: []common.OutboxPublisher{publication,
 			telegram.WithQuietHours(&telegram.HolidayPublisher{Client: telegramClient, Chats: chats, Switches: chats, Texts: texts, Clock: clock}, chats, clock),
 			&telegram.OddsNoticePublisher{Market: market, Catalog: catalog, Client: telegramClient, Chats: chats, Polls: predictionsRepo, Store: oddsRepo, Texts: texts, Clock: clock},
