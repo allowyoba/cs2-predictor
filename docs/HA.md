@@ -130,8 +130,11 @@ Regular and full sweep times, pending retries and interrupted full sweeps
 follow the producer revision in PostgreSQL. Retain one collector until
 provider usage and freshness have been measured under failover.
 
-Game requires Telegram credentials for bot identity.
-Omit webhook secrets, provider tokens and AI keys. Match the compact settings
+Game runs without Telegram, provider or AI credentials. API owns
+recover-odds-votes under a shared lock with the verified bot ID. Verify
+this timer before replacing game. Compact recovers votes inline before
+advancing odds. On rollback restore the previous game credentials and
+verify its odds lifecycle before stopping the new API timer. Match the compact settings
 for rankings, polls, timeouts, operator notifications and Mini App links.
 Reserve at least 12 database connections for game (the default). Add this
 pool to the total before split deployment. Verify all eight game jobs and

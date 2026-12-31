@@ -19,8 +19,8 @@ func (r runtimeRole) schedules() bool { return r == roleAll || r == roleSchedule
 
 func (r runtimeRole) runs(name string) bool {
 	switch name {
-	case "database-state", "player-activity":
-		return r.servesAPI()
+	case "recover-odds-votes", "database-state", "player-activity":
+		return r.runsAPIJob(name)
 	case "outbox", "repair-poll-publications", "close-due-polls":
 		return r == roleAll || r == roleDelivery
 	case "confirm-results":
@@ -44,4 +44,9 @@ func (r runtimeRole) runs(name string) bool {
 	default:
 		return false
 	}
+}
+
+func (r runtimeRole) runsAPIJob(name string) bool {
+	// Compact recovers inline before advancing the odds lifecycle.
+	return r == roleAPI || (r == roleAll && name != "recover-odds-votes")
 }

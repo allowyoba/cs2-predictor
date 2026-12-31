@@ -345,8 +345,15 @@ func TestRankingCollectorCredentials(t *testing.T) {
 func TestGameRoleCredentials(t *testing.T) {
 	withEnv(t, map[string]string{"TELEGRAM_BOT_TOKEN": "fixture", "PANDASCORE_TOKEN": "unused", "OPENROUTER_API_KEY": "unused", "TELEGRAM_WEBHOOK_SECRET": "unused", "ODDSPAPI_KEY": "unused", "DATABASE_POOL_SIZE": ""}, func() {
 		cfg, err := LoadGameConfig()
-		if err != nil || cfg.Telegram.Token == "" || cfg.Telegram.WebhookSecret != "" || cfg.PandaScore.Token != "" || cfg.OpenRouterAPIKey != "" || cfg.Enrichment.OddsPAPIKey != "" || cfg.DatabasePoolSize != 12 {
+		if err != nil || cfg.Telegram.Token != "" || cfg.Telegram.WebhookSecret != "" || cfg.PandaScore.Token != "" || cfg.OpenRouterAPIKey != "" || cfg.Enrichment.OddsPAPIKey != "" || cfg.DatabasePoolSize != 12 {
 			t.Fatal("unexpected game role configuration", err)
+		}
+		t.Setenv("TELEGRAM_BOT_TOKEN", "")
+		if _, err := LoadGameConfig(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadDeliveryConfig(); err == nil {
+			t.Fatal("delivery requires bot credentials")
 		}
 		t.Setenv("DATABASE_POOL_SIZE", "5")
 		if _, err := LoadGameConfig(); err == nil {

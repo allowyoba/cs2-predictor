@@ -834,10 +834,19 @@ func loadTelegramClient(cfg *Config) error {
 	return nil
 }
 
-func LoadWorkerConfig() (Config, error)   { return loadBackgroundConfig() }
-func LoadDeliveryConfig() (Config, error) { return loadTelegramBackground("delivery", 20) }
-func LoadGameConfig() (Config, error)     { return loadTelegramBackground("game", 12) }
-func loadTelegramBackground(role string, minimum int) (Config, error) {
+func LoadWorkerConfig() (Config, error) { return loadBackgroundConfig() }
+func LoadDeliveryConfig() (Config, error) {
+	cfg, err := loadMatchBackground("delivery", 20)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := loadTelegramClient(&cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+func LoadGameConfig() (Config, error) { return loadMatchBackground("game", 12) }
+func loadMatchBackground(role string, minimum int) (Config, error) {
 	cfg, err := loadBackgroundConfig()
 	if err != nil {
 		return Config{}, err
@@ -848,7 +857,7 @@ func loadTelegramBackground(role string, minimum int) (Config, error) {
 	if cfg.DatabasePoolSize < minimum {
 		return Config{}, fmt.Errorf("%s pool needs at least %d connections", role, minimum)
 	}
-	for _, load := range []func(*Config) error{loadTelegramClient, loadSyncIntervals, loadInteractionSettings} {
+	for _, load := range []func(*Config) error{loadSyncIntervals, loadInteractionSettings} {
 		if err := load(&cfg); err != nil {
 			return Config{}, err
 		}
