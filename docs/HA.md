@@ -640,6 +640,14 @@ lease for takeover. After three attempts the next claim marks the run failed.
 The last failure timestamp and cumulative count survive the next scan.
 No Telegram payload or raw error is stored here.
 
+The isolated roles lab stops the scheduler and delivery, seeds a result
+with its delivery receipt and pauses the worker transaction after it
+writes the acknowledgement and unpin. It kills the disposable worker and
+starts two replacements. The test checks rollback, original lease expiry,
+one new claim, one committed acknowledgement, one queued unpin and unchanged
+award rows. The barrier and audit triggers exist only in the disposable
+database. No real Telegram delivery or production failover is exercised.
+
 Check `recurring_jobs_stale` for jobs older than five minutes and
 `recurring_jobs_failed_15m` for exhausted runs. Both require a healthy
 sampler. Verify initial registration separately after rollout. Stop old

@@ -178,6 +178,8 @@
           register: replay_vote
           failed_when: replay_vote.rc != 0 or replay_vote.stdout != first_vote.stdout
           changed_when: false
+        - name: Exercise result recovery after abrupt worker loss
+          ansible.builtin.import_tasks: tests/worker_recovery.yml
       always:
         - name: Remove only this disposable project
           ansible.builtin.command:
