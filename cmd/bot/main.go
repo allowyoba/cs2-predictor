@@ -914,7 +914,7 @@ func connectDatabase(ctx context.Context, dsn string, maxConns int, access pgx.T
 	poolConfig.ConnConfig.Tracer = tracer
 	poolConfig.MaxConns = int32(maxConns)
 	if access == pgx.ReadWrite {
-		poolConfig.AfterConnect = pg.RequirePrimary
+		pg.ConfigurePrimaryRecovery(poolConfig)
 	}
 	if poolConfig.ConnConfig.ConnectTimeout == 0 {
 		poolConfig.ConnConfig.ConnectTimeout = 5 * time.Second

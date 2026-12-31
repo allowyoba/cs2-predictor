@@ -144,7 +144,7 @@ jobs:
         run: |
           test "$(uname -m)" = x86_64
           test "$(docker info --format '{{.Architecture}}')" = x86_64
-          python3 scripts/release-image-smoke.py \
+          python3 scripts/release-image-smoke.py --promote-replica \
             --baseline cybersport-predictor:ci-predecessor --baseline-commit "$BASELINE_COMMIT" \
             --candidate cybersport-predictor:ci-scan --commit "$CANDIDATE_COMMIT"
 
