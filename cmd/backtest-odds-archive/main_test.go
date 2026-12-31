@@ -58,3 +58,53 @@ func TestArchiveStreamErrors(t *testing.T) {
 		t.Fatal("stream error reached diagnostics")
 	}
 }
+
+func TestArchiveDisciplineIsolation(t *testing.T) {
+	if archiveTeamID("DOTA2", "one") == archiveTeamID("CS2", "one") {
+		t.Fatal("cross-game team collision")
+	}
+	dota := strings.Replace(fixture, `"fixture_id"`, `"game":"DOTA2","fixture_id"`, 1)
+	for _, tc := range []struct{ game, input string }{
+		{"unknown", fixture}, {"DOTA2", fixture}, {"CS2", dota}, {"DOTA2", dota + fixture},
+		{"CS2", strings.Replace(fixture, `,"second":1`, "", 1)},
+		{"DOTA2", strings.Replace(dota, `"second":1`, `"second":null`, 1)},
+	} {
+		var out, diag bytes.Buffer
+		if execute([]string{"-since", "2026-01-01", "-game", tc.game}, strings.NewReader(tc.input), &out, &diag) == 0 || out.Len() != 0 || strings.Contains(diag.String(), "PRIVATE_CLI_MARKER") {
+			t.Fatal("accepted ambiguous result or mixed disciplines")
+		}
+	}
+}
+
+func TestDotaFixedTwoArchive(t *testing.T) {
+	const draw = `{"game":"DOTA2","fixture_id":"f","first_team_id":"one","second_team_id":"two","starts_at":"2026-01-02T00:00:00Z","available_at":"2026-01-02T01:00:00Z","format":"FIXED_MAPS","size":2,"first":1,"second":1,"odds_history":{"fixtureId":"f","bookmakers":{"pinnacle":{"markets":{"167601":{"outcomes":{
+    "167601":{"players":{"0":[{"id":1,"createdAt":"2026-01-01T23:40:00Z","active":true,"price":3}]}},
+    "167602":{"players":{"0":[{"id":2,"createdAt":"2026-01-01T23:40:00Z","active":true,"price":2}]}},
+    "167603":{"players":{"0":[{"id":3,"createdAt":"2026-01-01T23:40:00Z","active":true,"price":4}]}}
+    }}}}}}}`
+	for _, tc := range []struct {
+		input    string
+		complete bool
+	}{
+		{draw, true},
+		{strings.Replace(draw, `"167602":`, `"missing":`, 1), false},
+		{strings.Replace(draw, `"167601":`, `"178077":`, 1), false},
+		{strings.Replace(draw, "23:40", "23:46", 1), false},
+	} {
+		var out, diag bytes.Buffer
+		if execute([]string{"-since", "2026-01-01", "-game", "DOTA2"}, strings.NewReader(tc.input), &out, &diag) != 0 {
+			t.Fatal(diag.String())
+		}
+		var row struct {
+			First, Second int
+			Prices        map[string]int `json:"market_prices"`
+			Fresh         bool           `json:"fresh_market"`
+		}
+		if json.Unmarshal(out.Bytes(), &row) != nil || row.First != 1 || row.Second != 1 || row.Fresh != tc.complete {
+			t.Fatal("invalid BO2 export")
+		}
+		if tc.complete && (row.Prices["1:1"] != 200 || row.Prices["2:0"] != 300 || row.Prices["0:2"] != 400) || !tc.complete && len(row.Prices) != 0 {
+			t.Fatal("invalid draw market")
+		}
+	}
+}
