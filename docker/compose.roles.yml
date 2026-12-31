@@ -96,10 +96,11 @@ services:
   game:
     <<: *runtime
     command: ["game"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     environment:
       <<: *database
-      TELEGRAM_BOT_TOKEN: "100001:fixture-token"
-      TELEGRAM_BASE_URL: http://mock:8090
       VALVE_VRS_ENABLED: "false"
   scheduler:
     <<: *runtime

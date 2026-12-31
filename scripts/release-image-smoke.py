@@ -239,12 +239,12 @@ def smoke(args):
 
     def launch(image, commit, role=None):
         name = bot if role in (None, "api") else f"{prefix}-{role}"
-        integrations = () if role in ("worker", "maintenance", "intelligence", "data") else (
+        integrations = () if role in ("worker", "maintenance", "intelligence", "data", "game") else (
             "-e", f"TELEGRAM_BOT_TOKEN={TOKEN}", "-e", f"TELEGRAM_WEBHOOK_SECRET={WEBHOOK_SECRET}",
             "-e", "TELEGRAM_BASE_URL=http://mock:8090", "-e", "PANDASCORE_TOKEN=fixture-token",
             "-e", "PANDASCORE_BASE_URL=http://mock:8090", "-e", "VALVE_VRS_ENABLED=false",
         )
-        if role in ("game", "delivery"):
+        if role == "delivery":
             integrations = ("-e", f"TELEGRAM_BOT_TOKEN={TOKEN}", "-e", "TELEGRAM_BASE_URL=http://mock:8090")
         start(name, "bot" if name == bot else role, *database_env, *integrations,
               "-e", "APP_SCHEDULING_ENABLED=false", image, *([role] if role else []))

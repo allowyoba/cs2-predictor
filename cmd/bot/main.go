@@ -399,51 +399,59 @@ func run() error {
 	teamMatchSources := enrichmentBuilt.TeamMatchSources
 
 	// --- telegram adapter ---
-	texts, err := telegram.LoadTexts()
-	if err != nil {
-		return fmt.Errorf("load i18n texts: %w", err)
+	var telegramConfig telegram.Config
+	var telegramClient *telegram.Client
+	var botUser telegram.User
+	var texts *telegram.Texts
+	var pollGateway *telegram.PollGateway
+	var crests *telegram.CrestEmojis
+	var deliveryGateway prediction.Gateway = queuedOnlyGateway{}
+	if role != roleGame {
+		texts, err = telegram.LoadTexts()
+		if err != nil {
+			return fmt.Errorf("load i18n texts: %w", err)
+		}
+		telegramConfig = telegram.Config{
+			BaseURL: cfg.Telegram.BaseURL, Token: cfg.Telegram.Token, WebhookSecret: cfg.Telegram.WebhookSecret,
+			GlobalMessagesPerSecond:  telegram.DefaultGlobalMessagesPerSecond,
+			PerChatMessagesPerSecond: telegram.DefaultPerChatMessagesPerSecond,
+		}
+		if role != roleAll {
+			telegramConfig.SharedPacing = pg.TelegramPacing{Pool: pool}
+		}
+		telegramClient = telegram.NewClient(telegramConfig, httpClient)
+		// Deep links need a verified identity before we serve requests.
+		botUser, err = telegramClient.GetMe(ctx)
+		if err != nil {
+			return fmt.Errorf("get bot identity: %w", err)
+		}
+		if botUser.Username == nil || *botUser.Username == "" {
+			return fmt.Errorf("bot account has no username set")
+		}
+		var pollEnrichment telegram.PollEnrichmentSources
+		if cfg.Enrichment.ValveVRSEnabled || cfg.Enrichment.HLTVEnabled || cfg.Enrichment.OpenDotaEnabled {
+			pollEnrichment.Rankings = enrichmentRepo
+		}
+		pollGateway = telegram.NewPollGateway(telegramClient, catalog, chats, texts, log, pollEnrichment)
+		pollGateway.InternalOdds = internalOdds
+		if role != roleAll || cfg.Enrichment.OddsPAPIKey != "" {
+			pollGateway.Market = market
+		}
+		pollGateway.MediaBaseURL = cfg.MiniAppURL
+		pollGateway.StreamRecorder = predictionsRepo
+		pollGateway.Attempts = predictionsRepo
+		pollGateway.SerialReads = pg.InTransaction
+		pollGateway.StreamsQueued = true
+		pollGateway.PinsQueued = true
+		// Team crests as custom emoji; stays empty, and names keep their
+		// flags, unless CREST_EMOJI_OWNER_ID is set.
+		crests = telegram.NewCrestEmojis()
+		pollGateway.Crests = crests
+		deliveryGateway = pollGateway
 	}
-	telegramConfig := telegram.Config{
-		BaseURL: cfg.Telegram.BaseURL, Token: cfg.Telegram.Token, WebhookSecret: cfg.Telegram.WebhookSecret,
-		GlobalMessagesPerSecond:  telegram.DefaultGlobalMessagesPerSecond,
-		PerChatMessagesPerSecond: telegram.DefaultPerChatMessagesPerSecond,
-	}
-	if role != roleAll {
-		telegramConfig.SharedPacing = pg.TelegramPacing{Pool: pool}
-	}
-	telegramClient := telegram.NewClient(telegramConfig, httpClient)
-	// Deep links need a verified identity before we serve requests.
-	botUser, err := telegramClient.GetMe(ctx)
-	if err != nil {
-		return fmt.Errorf("get bot identity: %w", err)
-	}
-	if botUser.Username == nil || *botUser.Username == "" {
-		return fmt.Errorf("bot account has no username set")
-	}
-	membership := telegram.NewMembershipAdapter(telegramClient)
-	authorization := chat.NewAuthorizationService(chats, membership)
-	var pollEnrichment telegram.PollEnrichmentSources
-	if cfg.Enrichment.ValveVRSEnabled || cfg.Enrichment.HLTVEnabled || cfg.Enrichment.OpenDotaEnabled {
-		pollEnrichment.Rankings = enrichmentRepo
-	}
-	pollGateway := telegram.NewPollGateway(telegramClient, catalog, chats, texts, log, pollEnrichment)
-	pollGateway.InternalOdds = internalOdds
-	if role != roleAll || cfg.Enrichment.OddsPAPIKey != "" {
-		pollGateway.Market = market
-	}
-	pollGateway.MediaBaseURL = cfg.MiniAppURL
-	pollGateway.StreamRecorder = predictionsRepo
-	pollGateway.Attempts = predictionsRepo
-	pollGateway.SerialReads = pg.InTransaction
-	pollGateway.StreamsQueued = true
-	pollGateway.PinsQueued = true
-	// Team crests as custom emoji; stays empty, and names keep their
-	// flags, unless CREST_EMOJI_OWNER_ID is set.
-	crests := telegram.NewCrestEmojis()
-	pollGateway.Crests = crests
 
 	// --- domain services ---
-	predictionService := prediction.NewService(predictionsRepo, pollGateway, clock)
+	predictionService := prediction.NewService(predictionsRepo, deliveryGateway, clock)
 	predictionService.Metrics = metrics
 	predictionService.Odds = &app.OddsPreparation{Clock: clock, Metrics: metrics, Settings: oddsRepo, Local: internalOdds, Catalog: catalog}
 	scoringService := scoring.NewService(predictionsRepo, scoringRepo, clock)
@@ -496,17 +504,6 @@ func run() error {
 		}
 	}
 
-	// The Ideas channel. Its limits live in feedback.Policy; a deployment
-	// can loosen or tighten them, but never to nothing — see LoadConfig.
-	feedbackService := &app.FeedbackService{
-		Repo: pg.NewFeedbackRepository(pool), Outbox: outbox, Policy: cfg.Feedback,
-		Clock: clock, Metrics: metrics, Log: log, AdminChatIDs: cfg.TeamMatchOperatorChatIDs,
-	}
-
-	donations := &donation.Service{Store: pg.NewDonationRepository(pool), Gateway: telegramClient, Clock: clock}
-	mediaFiles := pg.NewTelegramMedia(pool)
-	cards := &telegram.CardManager{Files: mediaFiles, Client: telegramClient, Switches: chats, Logos: enrichmentRepo, Log: log}
-	pollGateway.Cards = cards
 	// Runs on the digest job's own cadence: both are "is anything due for
 	// this chat right now?" sweeps, and neither needs a schedule of its own.
 	eve := &app.EventEveScheduler{
@@ -534,16 +531,6 @@ func run() error {
 	if role == roleGame || role == roleDelivery {
 		synchronizer.PollClosures = catalog
 	}
-	if cfg.CrestEmojiOwnerID != 0 {
-		// Emoji made on an earlier run are usable at once; the sync below
-		// only adds what is missing.
-		if ids, err := enrichmentRepo.EmojiIDs(ctx); err != nil {
-			log.Warn("crest emoji table not loaded", "error", err)
-		} else {
-			crests.Set(ids)
-		}
-	}
-
 	runBackground := func(name string, delay time.Duration, job func(context.Context)) {
 		runBackgroundAfter(name, delay, 0, job)
 	}
@@ -572,6 +559,29 @@ func run() error {
 		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
 		return serveRole(ctx, role, cfg.Port, mux, log, startGame)
 	}
+	membership := telegram.NewMembershipAdapter(telegramClient)
+	authorization := chat.NewAuthorizationService(chats, membership)
+	// The Ideas channel. Its limits live in feedback.Policy; a deployment
+	// can loosen or tighten them, but never to nothing — see LoadConfig.
+	feedbackService := &app.FeedbackService{
+		Repo: pg.NewFeedbackRepository(pool), Outbox: outbox, Policy: cfg.Feedback,
+		Clock: clock, Metrics: metrics, Log: log, AdminChatIDs: cfg.TeamMatchOperatorChatIDs,
+	}
+
+	donations := &donation.Service{Store: pg.NewDonationRepository(pool), Gateway: telegramClient, Clock: clock}
+	mediaFiles := pg.NewTelegramMedia(pool)
+	cards := &telegram.CardManager{Files: mediaFiles, Client: telegramClient, Switches: chats, Logos: enrichmentRepo, Log: log}
+	pollGateway.Cards = cards
+	if cfg.CrestEmojiOwnerID != 0 {
+		// Emoji made on an earlier run are usable at once; the sync below
+		// only adds what is missing.
+		if ids, err := enrichmentRepo.EmojiIDs(ctx); err != nil {
+			log.Warn("crest emoji table not loaded", "error", err)
+		} else {
+			crests.Set(ids)
+		}
+	}
+
 	widgets := &telegram.WidgetManager{Client: telegramClient, Store: pg.NewWidgetRepository(pool), Chats: chats, Switches: chats, Authorization: authorization, Scoring: scoringRepo, Clock: clock, Log: log}
 	electionRepo := pg.NewElectionRepository(pool)
 	electionGateway := &telegram.ElectionGateway{Cards: cards, Widgets: widgets, Client: telegramClient, Chats: chats, Texts: texts}
@@ -723,6 +733,14 @@ func run() error {
 	runBackground("player-activity", 15*time.Minute, activity.Sample)
 	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
 	if cfg.SchedulingEnabled {
+		runBackground("recover-odds-votes", time.Minute, func(ctx context.Context) {
+			_, err := clusterLock.Execute(ctx, "cs2predictor:recover-odds-votes", func(ctx context.Context) error {
+				return oddsRepo.RecoverOddsVotes(ctx, botUser.ID)
+			})
+			if err != nil {
+				log.Warn("odds vote recovery failed", "reason", common.OperationalFailure(err))
+			}
+		})
 		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
 		runBackgroundAfter("topic-schedules", 30*time.Second, 10*time.Second, updateHandler.RefreshSchedules)
 
@@ -907,3 +925,14 @@ func parseLogLevel(level string) slog.Level {
 		return slog.LevelInfo
 	}
 }
+
+// Game must route every poll operation through delivery.
+type queuedOnlyGateway struct{}
+
+var errDirectDelivery = errors.New("direct poll delivery disabled")
+
+func (queuedOnlyGateway) Send(context.Context, prediction.Poll) (prediction.SentPoll, error) {
+	return prediction.SentPoll{}, errDirectDelivery
+}
+func (queuedOnlyGateway) Close(context.Context, prediction.Poll) error  { return errDirectDelivery }
+func (queuedOnlyGateway) Cancel(context.Context, prediction.Poll) error { return errDirectDelivery }

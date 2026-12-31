@@ -74,6 +74,7 @@
               - "('job=\"reconcile-event-completions\"' in item.stdout) == (item.item == 'game')"
               - "('job=\"reconcile-event-offers\"' in item.stdout) == (item.item == 'game')"
               - "('job=\"odds-lifecycle\"' in item.stdout) == (item.item == 'game')"
+              - "('job=\"recover-odds-votes\"' in item.stdout) == (item.item == 'api')"
               - "('job=\"close-due-polls\"' in item.stdout) == (item.item == 'delivery')"
               - "('job=\"apply-match-snapshots\"' in item.stdout) == (item.item == 'game')"
               - "('job=\"shadow-PROPLINE\"' in item.stdout) == (item.item == 'data')"
