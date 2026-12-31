@@ -764,3 +764,40 @@ func TestRankingFallbackDeterminesAvailability(t *testing.T) {
 		})
 	}
 }
+
+type canceledRankingLookup struct {
+	*fakeEnrichmentStore
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (c *canceledRankingLookup) FindTeamByExternalID(context.Context, enrichment.Source, string) (*common.TeamID, error) {
+	c.calls++
+	c.cancel()
+	return nil, context.Canceled
+}
+
+func TestRankingCancellationStopsCachedAndNewFeeds(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		store := newFakeEnrichmentStore()
+		lookup := &canceledRankingLookup{fakeEnrichmentStore: store, cancel: cancel}
+		ranked := make([]enrichment.RankedTeam, 300)
+		for i := range ranked {
+			ranked[i] = enrichment.RankedTeam{Identity: enrichment.TeamIdentity{Name: "Spirit", Country: "Russia"}, Source: enrichment.SourceHLTV, GlobalRank: intPtr(i + 1)}
+		}
+		sync := newCachedSync(store, &cachedProvider{cached: ranked}, common.NewTeamID())
+		sync.Identity = lookup
+		appearance := &recordingAppearance{}
+		sync.TeamLogos = appearance
+		if cached {
+			sync.RefreshFromCache(ctx)
+		} else if sync.apply(ctx, ranked, "fixture") {
+			t.Fatal("canceled ranking recorded as success")
+		}
+		cancel()
+		if lookup.calls != 1 || len(store.identities) != 0 || len(store.rankings) != 0 || len(appearance.calls) != 0 || store.state[enrichment.SourceHLTV].LastSuccessAt != nil {
+			t.Fatalf("cached=%v lookups=%d", cached, lookup.calls)
+		}
+	}
+}

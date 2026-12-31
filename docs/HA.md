@@ -305,6 +305,11 @@ half their configured interval, up to 41 seconds for activity. Explicit
 delays take precedence. Periodic runs still wait a full interval after
 completion. Job registration precedes the first run.
 
+The two one-time ranking cache reads start after 52 and 82 seconds.
+Their timeouts start after the wait. Shutdown cancels pending starts.
+Interrupted updates stop matching teams and leave the last successful
+ranking timestamp unchanged. The next refresh may repeat completed rows.
+
 During rollout compare connection acquisition time, canceled acquisitions,
 readiness and deadline completion with the previous image under equal load.
 Check actual vote revisions and closure status before accepting a pilot.

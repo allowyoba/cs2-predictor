@@ -52,7 +52,8 @@ through the intended receiver. The local rule tests send no notifications.
 Inspect `database_failures_total` grouped by workload, stage, cause and
 pool. Use raw counters after a restart. Series appear on the first failure,
 so an increase over a short scrape window can miss the first event.
-Job labels come from scheduler registrations. HTTP requests are grouped
+Job labels come from scheduler registrations. One-time tasks use
+cache-hltv, cache-valve-apify, search-key-backfill or release-announcement. HTTP requests are grouped
 as health_ready, telegram_webhook, miniapp or http. Unattributed calls use
 other. Neither SQL nor paths, arguments or error messages become labels.
 
