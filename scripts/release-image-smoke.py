@@ -27,9 +27,27 @@ class API(BaseHTTPRequestHandler):
         self.do_POST()
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        request = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         bot = {"id": 100001, "is_bot": True, "first_name": "Fixture", "username": "fixture_bot"}
         result = bot if self.path.endswith("/getMe") else True
+        if self.path.endswith("/sendPoll"):
+            if self.headers.get_content_type() == "multipart/form-data":
+                from email.parser import BytesParser
+                from email.policy import default
+                header = "Content-Type: " + self.headers["Content-Type"] + chr(10) * 2
+                message = BytesParser(policy=default).parsebytes(header.encode() + request)
+                poll = {part.get_param("name", header="content-disposition"): part.get_payload(decode=True).decode()
+                        for part in message.iter_parts() if part.get_filename() is None}
+                poll["options"] = json.loads(poll["options"])
+            else:
+                poll = json.loads(request)
+            lost = str(poll["chat_id"]) == "90123"
+            with open("/tmp/lab-polls", "ab") as calls:
+                calls.write(b"L" if lost else b"C")
+            if lost:
+                self.close_connection = True
+                return
+            result = {"message_id": 991, "poll": {"id": "lab-control", "options": poll["options"]}}
         body = json.dumps({"ok": True, "result": result}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

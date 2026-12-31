@@ -1,0 +1,86 @@
+---
+- name: Add teams and a queued request to the release fixture
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      BEGIN;
+      INSERT INTO team(id,game_id,provider_id,external_id,name)
+      SELECT gen_random_uuid(),game_id,provider_id,'fixture-'||n,'Team '||n
+      FROM tournament_event CROSS JOIN generate_series(1,2) n WHERE external_id='audit-series';
+      INSERT INTO match_team(match_id,position,team_id)
+      SELECT m.id,right(t.external_id,1)::int,t.id FROM team t CROSS JOIN esport_match m
+      WHERE t.external_id IN ('fixture-1','fixture-2') AND m.external_id='audit-open';
+      CREATE FUNCTION lab_request(target bigint) RETURNS void LANGUAGE sql AS $$
+        INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at)
+        SELECT gen_random_uuid(),'match',id::text,'telegram.match-poll',
+          jsonb_build_object('version',1,'chatId',target),now()
+        FROM esport_match WHERE external_id='audit-open';
+      $$;
+      SELECT lab_request(90123);
+      COMMIT;
+  changed_when: true
+
+- name: Start delivery against the mock that drops the poll response
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['up', '--no-deps', '--wait', 'delivery'] }}"
+  changed_when: true
+
+- name: Wait for acceptance with a lost response
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', 'mock', 'cat', '/tmp/lab-polls'] }}"
+  register: accepted
+  until: accepted.stdout == 'L'
+  retries: 15
+  delay: 1
+  changed_when: false
+
+- name: Terminate the disposable delivery process
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['kill', '-s', 'SIGKILL', 'delivery'] }}"
+  changed_when: true
+
+- name: Save the uncertain attempt and enqueue a replay and an independent destination
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      BEGIN;
+      CREATE TABLE lab_uncertain AS SELECT a.poll_id,a.token FROM match_poll_attempt a
+        JOIN match_poll p ON p.id=a.poll_id WHERE p.chat_id=90123 AND a.acknowledged_at IS NULL;
+      INSERT INTO telegram_chat(id,title) VALUES(-90124,'Control');
+      INSERT INTO chat_enabled_game(chat_id,game_id) SELECT -90124,id FROM game WHERE code='CS2'
+        ON CONFLICT DO NOTHING;
+      INSERT INTO event_subscription(chat_id,event_id,subscribed_at)
+        SELECT -90124,id,now() FROM tournament_event WHERE external_id='audit-series';
+      SELECT lab_request(90123);
+      SELECT lab_request(-90124);
+      COMMIT;
+  changed_when: true
+
+- name: Replace delivery with a fresh process
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['up', '--no-deps', '--force-recreate', '--wait', 'delivery'] }}"
+  changed_when: true
+
+- name: Require replay processing, unchanged uncertainty and independent delivery
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT (SELECT count(*) FROM match_poll_attempt a JOIN lab_uncertain l USING(poll_id,token)
+        JOIN match_poll p ON p.id=a.poll_id WHERE a.acknowledged_at IS NULL
+          AND p.telegram_poll_id IS NULL AND p.telegram_message_id IS NULL)=1
+        AND (SELECT count(*) FROM outbox_event WHERE event_type='telegram.match-poll'
+          AND payload->>'chatId'='90123' AND discarded_at IS NOT NULL AND published_at IS NULL AND last_error='poll_unconfirmed')=2
+        AND (SELECT count(*) FROM match_poll WHERE chat_id=-90124
+          AND telegram_poll_id='lab-control' AND telegram_message_id=991)=1;
+  register: delivered
+  until: delivered.stdout == 't'
+  retries: 20
+  delay: 1
+  changed_when: false
+
+- name: Verify the mock accepted only one poll per destination
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', 'mock', 'cat', '/tmp/lab-polls'] }}"
+  register: calls
+  failed_when: calls.rc != 0 or calls.stdout != 'LC'
+  changed_when: false

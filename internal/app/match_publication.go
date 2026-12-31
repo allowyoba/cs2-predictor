@@ -525,6 +525,10 @@ func (p *MatchPublication) deliverRequest(ctx context.Context, id common.MatchID
 		topic = fallback
 	}
 	_, created, err := p.Predictions.Ensure(ctx, *match, chatID, topic)
+	// Only the receipt reconciler can recover an uncertain send.
+	if errors.Is(err, prediction.ErrPollUnconfirmed) {
+		return &common.DiscardedError{Reason: "poll_unconfirmed"}
+	}
 	if created && p.Metrics != nil {
 		p.Metrics.PredictionPolls.WithLabelValues("created").Inc()
 	}

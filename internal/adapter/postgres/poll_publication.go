@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"errors"
+	"github.com/jackc/pgx/v5"
 	"time"
 
 	"cybersport-predictor/internal/domain/competition"
@@ -91,6 +93,15 @@ func (r *PredictionRepository) RefreshPollDraft(ctx context.Context, id common.P
   AND p.status='OPEN' AND p.telegram_poll_id IS NULL AND p.telegram_message_id IS NULL
   AND NOT EXISTS (SELECT FROM match_poll_attempt a WHERE a.poll_id=p.id)
   RETURNING p.points_mode`, id.Value, closes, topic).Scan(&mode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var held bool
+		if checkErr := executor(ctx, r.pool).QueryRow(ctx, "SELECT EXISTS(SELECT FROM match_poll_attempt WHERE poll_id=$1)", id.Value).Scan(&held); checkErr != nil {
+			return mode, checkErr
+		}
+		if held {
+			return mode, prediction.ErrPollUnconfirmed
+		}
+	}
 	return mode, err
 }
 

@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -145,7 +146,7 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 				if err != nil || !created || calls.Load() != before+2 {
 					t.Fatal("refusal prevented recovery", err)
 				}
-			} else if created || calls.Load() != before+1 {
+			} else if !errors.Is(err, prediction.ErrPollUnconfirmed) || created || calls.Load() != before+1 {
 				t.Fatal("unsafe retry after restart")
 			}
 		})
