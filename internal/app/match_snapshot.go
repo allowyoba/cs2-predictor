@@ -67,9 +67,9 @@ func (s *CompetitionSynchronization) consumeMatches(ctx context.Context) error {
 	if err != nil || rev == 0 {
 		return err
 	}
-	var batch matchSnapshot
-	if err := json.Unmarshal(data, &batch); err != nil || batch.Version != 1 || batch.Started.IsZero() || len(batch.Events) == 0 {
-		return errors.New("unsupported match snapshot")
+	batch, err := s.decodeSnapshot(ctx, data, attempts)
+	if err != nil {
+		return err
 	}
 	if attempts > 3 {
 		err := inTransaction(ctx, s.RunTx, func(ctx context.Context) error {
@@ -93,6 +93,29 @@ func (s *CompetitionSynchronization) consumeMatches(ctx context.Context) error {
 		events[i].ID = id
 	}
 	return s.applyFetched(ctx, fetchedMatches{revision: rev, started: batch.Started, events: events, matches: matches, incomplete: batch.Incomplete, fetchErr: partial})
+}
+
+func (s *CompetitionSynchronization) decodeSnapshot(ctx context.Context, data []byte, attempts int) (matchSnapshot, error) {
+	var batch matchSnapshot
+	decodeErr := json.Unmarshal(data, &batch)
+	if decodeErr == nil && batch.Version > 1 {
+		return matchSnapshot{}, errors.New("newer match snapshot requires compatible consumer")
+	}
+	if decodeErr != nil || batch.Version != 1 || batch.Started.IsZero() || len(batch.Events) == 0 {
+		if attempts <= 3 {
+			return matchSnapshot{}, errors.New("invalid match snapshot")
+		}
+		// A partial decode cannot identify all affected subscriptions.
+		events, err := s.subscribedEvents(ctx)
+		if err != nil {
+			return matchSnapshot{}, err
+		}
+		batch.Events = nil
+		for _, event := range events {
+			batch.Events = append(batch.Events, event.ID)
+		}
+	}
+	return batch, nil
 }
 
 type fetchedMatches struct {

@@ -172,3 +172,26 @@ func (m *memorySnapshot) SaveSnapshotSchedule(_ context.Context, _ int64, state 
 	m.schedule = state
 	return nil
 }
+
+func TestMalformedSnapshotRecovery(t *testing.T) {
+	f := newMatchSyncFixture(t)
+	q := &memorySnapshot{payload: []byte("{")}
+	cat := &snapshotFlags{f.sync.Catalog.(*fakeSyncCatalog), map[common.EventID]bool{}}
+	f.sync.Snapshots, f.sync.Catalog = q, cat
+	for range 3 {
+		f.sync.ApplyPendingMatches(t.Context())
+		if q.payload == nil || q.abandoned {
+			t.Fatal("discarded before retry limit")
+		}
+	}
+	f.sync.ApplyPendingMatches(t.Context())
+	if !q.abandoned || q.payload != nil || !cat.flags[f.event.ID] {
+		t.Fatal("failed to unblock producer and request refresh")
+	}
+	q = &memorySnapshot{payload: []byte(`{"Version":2}`), attempts: 4}
+	f.sync.Snapshots = q
+	f.sync.ApplyPendingMatches(t.Context())
+	if q.abandoned || q.payload == nil {
+		t.Fatal("older consumer discarded newer data")
+	}
+}

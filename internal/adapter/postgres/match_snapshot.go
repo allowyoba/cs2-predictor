@@ -27,7 +27,7 @@ func (r *CompetitionRepository) BeginSnapshot(ctx context.Context, tick time.Dur
 }
 
 func (r *CompetitionRepository) PublishSnapshot(ctx context.Context, revision int64, payload []byte) error {
-	tag, err := executor(ctx, r.pool).Exec(ctx, `UPDATE match_snapshot SET payload=$2,queued_at=now(),attempts=0
+	tag, err := executor(ctx, r.pool).Exec(ctx, `UPDATE match_snapshot SET payload=$2,queued_at=now(),attempts=0,retry_at=NULL
  WHERE revision=$1 AND payload IS NULL`, revision, payload)
 	if err == nil && tag.RowsAffected() != 1 {
 		return errSnapshotSuperseded
@@ -35,13 +35,16 @@ func (r *CompetitionRepository) PublishSnapshot(ctx context.Context, revision in
 	return err
 }
 
+const snapshotReady = "payload IS NOT NULL AND (attempts=0 OR retry_at IS NULL OR retry_at<=now())"
+
 // The consumer holds the dedicated apply lock. Reclaiming invalidates an interrupted ACK.
 func (r *CompetitionRepository) ReadSnapshot(ctx context.Context) (int64, []byte, int, error) {
 	var revision int64
 	var data []byte
 	var attempts int
-	err := r.pool.QueryRow(ctx, `UPDATE match_snapshot SET revision=revision+1,attempts=attempts+1
- WHERE payload IS NOT NULL RETURNING revision,payload,attempts`).Scan(&revision, &data, &attempts)
+	err := r.pool.QueryRow(ctx, `UPDATE match_snapshot SET revision=revision+1,attempts=attempts+1,
+ retry_at=now()+CASE attempts WHEN 0 THEN interval '5 seconds' ELSE interval '15 seconds' END
+ WHERE `+snapshotReady+` RETURNING revision,payload,attempts`).Scan(&revision, &data, &attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil, 0, nil
 	}
@@ -49,7 +52,7 @@ func (r *CompetitionRepository) ReadSnapshot(ctx context.Context) (int64, []byte
 }
 
 func (r *CompetitionRepository) FinishSnapshot(ctx context.Context, revision int64, abandon bool) error {
-	tag, err := executor(ctx, r.pool).Exec(ctx, `UPDATE match_snapshot SET payload=NULL,queued_at=NULL,attempts=0,
+	tag, err := executor(ctx, r.pool).Exec(ctx, `UPDATE match_snapshot SET payload=NULL,queued_at=NULL,attempts=0,retry_at=NULL,
  abandoned=abandoned+CASE WHEN $2 THEN 1 ELSE 0 END,
  abandoned_at=CASE WHEN $2 THEN now() ELSE abandoned_at END
  WHERE revision=$1 AND payload IS NOT NULL`, revision, abandon)

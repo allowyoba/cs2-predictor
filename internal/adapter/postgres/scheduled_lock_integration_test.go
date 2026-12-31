@@ -99,6 +99,10 @@ func TestScheduledLockRechecksWorkAndPreservesOwnership(t *testing.T) {
 	check("synchronize-matches", true)
 	exec("INSERT INTO match_snapshot(payload) VALUES('batch')")
 	check("apply-match-snapshots", true)
+	exec("UPDATE match_snapshot SET attempts=1,retry_at=now()+interval '1 minute'")
+	check("apply-match-snapshots", false)
+	exec("UPDATE match_snapshot SET retry_at=now()")
+	check("apply-match-snapshots", true)
 	if err := pg.NewCompetitionRepository(pool).QueueEventReaction(ctx, m.EventID, false); err != nil {
 		t.Fatal(err)
 	}
