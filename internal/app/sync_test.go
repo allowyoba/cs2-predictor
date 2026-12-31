@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"testing"
@@ -867,5 +868,48 @@ func TestEventReactionAfterDiscoveryRestart(t *testing.T) {
 	fresh.ProcessEventReactions(ctx)
 	if len(out.enqueued) != 1 || q.id != (common.EventID{}) {
 		t.Fatal("obsolete offer was not discarded")
+	}
+}
+
+func TestDiscoverySkipsUnchangedEventsAndStopsOnCancellation(t *testing.T) {
+	catalog := newFakeSyncCatalog()
+	provider := &fixedProvider{name: "PANDASCORE"}
+	for i := range 32 {
+		e := topTierEvent("Fixture")
+		e.ExternalID = fmt.Sprint(i)
+		at := time.Now().UTC()
+		e.StartsAt = &at
+		catalog.events[e.ID] = e
+		local := at.In(time.FixedZone("MSK", 3*3600))
+		e.StartsAt = &local
+		provider.events = append(provider.events, e)
+	}
+	syncer := newTestSync(t, provider, catalog, &fakeSyncSubs{}, &fakeSyncChats{}, &fakeSyncOutbox{})
+	calls := 0
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	syncer.RunTx = func(ctx context.Context, fn func(context.Context) error) error {
+		calls++
+		if calls == 2 {
+			cancel()
+			return context.Canceled
+		}
+		return fn(ctx)
+	}
+	syncer.DiscoverEvents(ctx)
+	if calls != 0 {
+		t.Fatal("unchanged events opened transactions", calls)
+	}
+	provider.events[0].Name = "Changed"
+	for i := 1; i < len(provider.events); i++ {
+		provider.events[i].StartsAt = nil
+	}
+	syncer.DiscoverEvents(ctx)
+	if calls != 2 || catalog.events[provider.events[0].ID].Name != "Changed" {
+		t.Fatal("unexpected transaction count after cancellation", calls)
+	}
+	syncer.DiscoverEvents(t.Context())
+	if calls != 33 {
+		t.Fatal("retry did not resume incomplete events", calls)
 	}
 }

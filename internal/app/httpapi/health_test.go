@@ -204,3 +204,25 @@ func TestDatabaseOnlyReadiness(t *testing.T) {
 		}
 	}
 }
+
+type canceledHealthState struct {
+	readinessSyncState
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (s *canceledHealthState) State(context.Context, enrichment.Source) (*enrichment.SyncState, error) {
+	s.calls++
+	s.cancel()
+	return nil, context.Canceled
+}
+func TestReadinessStopsEnrichmentOnDisconnect(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	state := &canceledHealthState{cancel: cancel}
+	handler := readinessHandler(nil, fakePinger{}, state, []enrichment.Source{"a", "b", "c"})
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/healthz/ready", nil))
+	if state.calls != 1 {
+		t.Fatal("extra enrichment reads", state.calls)
+	}
+}

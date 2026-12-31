@@ -85,7 +85,7 @@ func (s *CompetitionSynchronization) guarded(ctx context.Context, name string, a
 	acquired, err := s.Lock.Execute(ctx, "cs2predictor:"+name, action)
 	if err != nil {
 		s.Metrics.SyncRuns.WithLabelValues(name, "failure").Inc()
-		s.Log.Error("scheduled job failed", "job", name, "error", err)
+		s.Log.Error("scheduled job failed", "job", name, "reason", common.OperationalFailure(err))
 		return
 	}
 	if !acquired {
@@ -104,10 +104,26 @@ func (s *CompetitionSynchronization) DiscoverEvents(ctx context.Context) {
 		// this batch from being discovered — same per-item resilience as
 		// announceBigEvent/fanOutNewPolls below. Each event is independent
 		// and a retried next run safely reprocesses whatever didn't finish.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		known := s.discoverySnapshot(ctx, loaded)
 		failed := 0
 		for _, event := range loaded {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			previous, exists := known[event.ID]
+			// A repeated ID may have changed earlier in this batch.
+			delete(known, event.ID)
+			if exists && sameDiscoveryEvent(previous, event) {
+				continue
+			}
 			if err := s.discoverOneEvent(ctx, event); err != nil {
-				s.Log.Error("event discovery failed for one event, continuing with the rest", "eventId", event.ID.Value, "error", err)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				s.Log.Error("event discovery failed for one event, continuing with the rest", "reason", common.OperationalFailure(err))
 				failed++
 				continue
 			}
@@ -123,9 +139,33 @@ func (s *CompetitionSynchronization) DiscoverEvents(ctx context.Context) {
 		}
 		s.Metrics.SyncRuns.WithLabelValues("events", result).Inc()
 		s.Metrics.SyncEntities.WithLabelValues("events").Observe(float64(len(loaded)))
-		s.Log.Info("event catalog synchronized", "count", len(loaded), "failed", failed, "fetchError", fetchErr)
+		s.Log.Info("event catalog synchronized", "count", len(loaded), "failed", failed, "fetchError", common.OperationalFailure(fetchErr))
 		return nil
 	})
+}
+
+func (s *CompetitionSynchronization) discoverySnapshot(ctx context.Context, events []competition.Event) map[common.EventID]competition.Event {
+	ids := make([]common.EventID, len(events))
+	for i, event := range events {
+		ids[i] = event.ID
+	}
+	stored, err := s.Catalog.FindEvents(ctx, ids)
+	if err != nil {
+		return nil
+	}
+	known := make(map[common.EventID]competition.Event, len(stored))
+	for _, event := range stored {
+		known[event.ID] = event
+	}
+	return known
+}
+
+func sameDiscoveryEvent(a, b competition.Event) bool {
+	if !sameOptionalTime(a.StartsAt, b.StartsAt) || !sameOptionalTime(a.EndsAt, b.EndsAt) {
+		return false
+	}
+	a.StartsAt, a.EndsAt = b.StartsAt, b.EndsAt
+	return a == b
 }
 
 func (s *CompetitionSynchronization) discoverOneEvent(ctx context.Context, event competition.Event) error {
