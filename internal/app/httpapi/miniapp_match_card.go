@@ -51,7 +51,11 @@ func matchCardHandler(catalog competition.Catalog, logosOpt ...MiniAppLogos) htt
 		scene := publicMatchScene(r, match, event, firstLogo, secondLogo)
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		media, err := matchcard.DefaultRenderer.Render(ctx, scene, r.URL.Query().Get("motion") == "1")
+		motion := r.URL.Query().Get("motion") == "1"
+		media, err := matchcard.DefaultRenderer.Render(ctx, scene, motion)
+		if err != nil && motion && ctx.Err() == nil {
+			media, err = matchcard.DefaultRenderer.Render(ctx, scene, false)
+		}
 		if err != nil {
 			http.Error(w, "card unavailable", http.StatusInternalServerError)
 			return

@@ -18,6 +18,7 @@ import (
 var cardFont = sync.OnceValues(func() (*opentype.Font, error) { return opentype.Parse(dejavusanscondensedbold.TTF) })
 
 type Logo struct {
+	source  []byte
 	Key     string
 	Image   image.Image
 	IsLight *bool

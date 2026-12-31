@@ -22,5 +22,5 @@ func DecodeLogo(data []byte, isLight *bool) Logo {
 	if err != nil {
 		return Logo{}
 	}
-	return Logo{Image: decoded, IsLight: isLight, Key: fmt.Sprintf("%x", sha256.Sum256(data))}
+	return Logo{source: data, Image: decoded, IsLight: isLight, Key: fmt.Sprintf("%x", sha256.Sum256(data))}
 }

@@ -239,15 +239,17 @@ def smoke(args):
 
     def launch(image, commit, role=None):
         name = bot if role in (None, "api") else f"{prefix}-{role}"
-        integrations = () if role in ("worker", "maintenance", "intelligence", "data", "game") else (
+        integrations = () if role in ("worker", "maintenance", "intelligence", "data", "game", "media") else (
             "-e", f"TELEGRAM_BOT_TOKEN={TOKEN}", "-e", f"TELEGRAM_WEBHOOK_SECRET={WEBHOOK_SECRET}",
             "-e", "TELEGRAM_BASE_URL=http://mock:8090", "-e", "PANDASCORE_TOKEN=fixture-token",
             "-e", "PANDASCORE_BASE_URL=http://mock:8090", "-e", "VALVE_VRS_ENABLED=false",
         )
         if role == "delivery":
             integrations = ("-e", f"TELEGRAM_BOT_TOKEN={TOKEN}", "-e", "TELEGRAM_BASE_URL=http://mock:8090")
-        start(name, "bot" if name == bot else role, *database_env, *integrations,
-              "-e", "APP_SCHEDULING_ENABLED=false", image, *([role] if role else []))
+        credentials = () if role == "media" else database_env
+        flags = ["--media"] if role in ("api", "scheduler", "delivery") else []
+        start(name, "bot" if name == bot else role, *credentials, *integrations,
+              "-e", "APP_SCHEDULING_ENABLED=false", image, *([role] if role else []), *flags)
         wait_for("exec", name, "curl", "-fsS", "--max-time", "2", "http://localhost:8080/healthz/ready")
         version = json.loads(docker("exec", name, "curl", "-fsS", "http://localhost:8080/version").stdout)
         assert version["commit"] == commit, version
@@ -286,8 +288,30 @@ def smoke(args):
             check_award()
 
         with stage("split roles"):
+            media = launch(args.candidate, args.commit, "media")
             launch(args.candidate, args.commit, "api")
+            sql("""
+                INSERT INTO team(id,game_id,provider_id,external_id,name)
+                SELECT gen_random_uuid(),game_id,provider_id,'fixture-'||n,'Team '||n
+                FROM tournament_event CROSS JOIN generate_series(1,2) n WHERE external_id='audit-series';
+                INSERT INTO match_team(match_id,position,team_id)
+                SELECT '00000000-0000-0000-0000-000000000122',right(external_id,1)::int,id
+                FROM team WHERE external_id IN ('fixture-1','fixture-2');
+            """)
+            card_url = "http://localhost:8080/api/miniapp/v1/matches/00000000-0000-0000-0000-000000000122/card"
+
+            def render(query, expected_mime):
+                mime = docker("exec", bot, "curl", "-fsS", "-o", "/dev/null", "-w", "%{content_type}",
+                              card_url + query).stdout
+                assert mime == expected_mime
+
+            render("", "image/png")
+            render("?motion=1", "image/gif")
+            render("", "image/png")
+            metrics = docker("exec", media, "curl", "-fsS", "http://localhost:8080/metrics").stdout
+            assert 'media_render_requests_total{code="200"} 2' in metrics.splitlines()
             peers = [launch(args.candidate, args.commit, role) for role in ("worker", "delivery", "game", "scheduler", "maintenance", "intelligence", "data")]
+            peers.append(media)
             requests(1)
             for peer in peers:
                 for method, path in (("GET", "api/miniapp/v1/teams"), ("POST", "telegram/webhook")):
@@ -295,6 +319,9 @@ def smoke(args):
                                   "-X", method, f"http://localhost:8080/{path}").stdout
                     assert code == "404", (method, path, code)
             assert_schema(expected)
+            stop(media)
+            peers.remove(media)
+            render("?lang=en", "image/png")
             for peer in [*peers, bot]:
                 stop(peer)
 

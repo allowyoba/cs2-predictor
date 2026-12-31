@@ -3,6 +3,7 @@ package main
 type runtimeRole string
 
 const (
+	roleMedia        runtimeRole = "media"
 	roleDelivery     runtimeRole = "delivery"
 	roleGame         runtimeRole = "game"
 	roleData         runtimeRole = "data"

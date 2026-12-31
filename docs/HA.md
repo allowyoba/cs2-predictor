@@ -5,7 +5,7 @@ No production failover or second writer is required for these checks.
 
 ## Process roles
 
-Choose one command argument on the same image. Leave production unchanged.
+Choose one role on the same image. Leave production unchanged.
 Never combine an all-in-one process and split roles on the same database.
 
 | Argument | HTTP | Jobs |
@@ -18,6 +18,7 @@ Never combine an all-in-one process and split roles on the same database.
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
 | `data` | Operations only | Rankings and startup cache refresh, PandaScore events, match snapshots and rosters, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
 | `intelligence` | Operations only | AI forecasts when OPENROUTER_API_KEY is set |
+| `media` | Private renderer and operations | Static and animated card encoding, no timers or credentials |
 | `maintenance` | Operations only | Retention and search key backfill |
 | `migrate` | None | Apply migrations and exit |
 
@@ -228,7 +229,7 @@ a scheduler that owns these timers and return the keys to that scheduler.
 The compact all process retains the same four optional jobs. Event discovery and
 match fetching run in data. Game consumes both queues.
 
-Each runtime role checks all required migration versions before starting
+Each database-backed runtime role checks all required migration versions before starting
 without applying changes. A newer additive migration is allowed. Check
 compatibility separately. Budget connections across all pools. Use one
 scheduler until startup effects and writes are fenced. Keep webhook registration
@@ -238,7 +239,7 @@ For a disposable local exercise, set `ROLE_TEST_IMAGE` to the candidate image
 and run `ansible-playbook -i localhost, ansible/roles_lab.yml` at the repository
 root. The playbook creates a unique Compose project with an internal network,
 fixture credentials, a mock server and PostgreSQL. It waits for the migration
-and eight ready roles, checks receipt expiry and timer ownership and removes the project.
+and nine ready roles, checks receipt expiry and timer ownership and removes the project.
 The release smoke also checks HTTP isolation with scheduling disabled.
 These tests do not exercise provider availability or multi-host failover.
 
@@ -263,6 +264,37 @@ interactive retries and return long rate limits without retrying early.
 Drain before switching modes. Measure contention and callback latency on a
 representative workload before enabling multiple replicas. Inbound abuse
 limits and provider caches still need separate coordination.
+
+## Isolated card rendering
+
+Use the same image digest for media and its clients. The optional
+`--media` argument on api, scheduler and delivery enables a private HTTP
+client for matchcard scenes. Compact keeps local rendering. Start media
+first and verify its readiness after the startup PNG check. Media has no
+database, Telegram or provider configuration. In the roles lab only the
+three callers and media share the internal render network. Never publish
+port 8080 of media, forward requests through the public gateway or attach
+untrusted services to this network. The protocol is unauthenticated and
+carries display names and image bytes. Keep it on one trusted host.
+Cross-host transport requires authenticated encryption before use.
+
+The client sends a scene, original logo bytes and its build revision.
+A different revision fails closed. Requests are capped at 12 MiB, scene
+JSON at 128 KiB and output at 8 MiB. Media admits two renders at once.
+Inspect `media_render_requests_total` by HTTP code, especially 503 for
+saturation. The image cache retains up to 16 outputs and 24 MiB for
+five minutes of reuse. Public animation caching in PostgreSQL and
+Telegram file reuse stay on the caller. The local encoder gate is acquired
+before entering the PostgreSQL cache transaction. Deadlines still apply.
+If media fails, still images can render locally. Mini App retries a failed
+animation as a still within its request deadline. Telegram delivery retains
+its existing per-surface fallback rules. To roll back, remove `--media`
+and restart the callers before stopping media. No schema change is needed.
+
+The release smoke requests a PNG and GIF through the Mini App endpoint,
+checks the media counter for cache reuse, then stops media and requests
+a different language to force the still fallback. This does not measure
+multi-host capacity or qualify the split profile for production.
 
 ## Startup load
 

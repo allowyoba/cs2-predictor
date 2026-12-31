@@ -82,6 +82,7 @@ type Renderer struct {
 	mu            sync.RWMutex
 	flights       singleflight.Group
 	Store         MediaStore
+	remote        *remoteEncoder
 	retainedBytes int
 	gate          chan struct{}
 	cache         map[[32]byte]cachedMedia
@@ -98,6 +99,9 @@ func (r *Renderer) Render(ctx context.Context, s Scene, motion bool) (Media, err
 	if err := ctx.Err(); err != nil {
 		return Media{}, err
 	}
+	if version := s.FirstLogo.Key + ":" + s.SecondLogo.Key; version != ":" && version != s.LogoVersion {
+		s.LogoVersion = version + ":" + s.LogoVersion
+	}
 	keyData, err := json.Marshal(struct {
 		Scene
 		Motion bool
@@ -113,21 +117,7 @@ func (r *Renderer) Render(ctx context.Context, s Scene, motion bool) (Media, err
 		return cached.media, nil
 	}
 	result := r.flights.DoChan(fmt.Sprintf("%x", key), func() (any, error) {
-		render := func() (Media, error) {
-			select {
-			case r.gate <- struct{}{}:
-				defer func() { <-r.gate }()
-			case <-ctx.Done():
-				return Media{}, ctx.Err()
-			}
-			return encodeScene(ctx, s, motion)
-		}
-		var media Media
-		if motion && r.Store != nil && (s.Kind == "match" || s.Kind == "result") {
-			media, err = r.Store.LoadOrRender(ctx, fmt.Sprintf("v5:%x", key), render)
-		} else {
-			media, err = render()
-		}
+		media, err := r.load(ctx, s, motion, key)
 		if err != nil {
 			return Media{}, err
 		}
@@ -390,4 +380,32 @@ func sceneHeight(s Scene) int {
 	default:
 		return 600
 	}
+}
+
+func (r *Renderer) load(ctx context.Context, s Scene, motion bool, key [32]byte) (Media, error) {
+	// Never queue behind encoders while holding a cache transaction.
+	select {
+	case r.gate <- struct{}{}:
+		defer func() { <-r.gate }()
+	case <-ctx.Done():
+		return Media{}, ctx.Err()
+	}
+	render := func() (Media, error) {
+		return r.encode(ctx, s, motion)
+	}
+	if motion && r.Store != nil && (s.Kind == "match" || s.Kind == "result") {
+		return r.Store.LoadOrRender(ctx, fmt.Sprintf("v5:%x", key), render)
+	}
+	return render()
+}
+
+func (r *Renderer) encode(ctx context.Context, s Scene, motion bool) (Media, error) {
+	if r.remote != nil {
+		media, err := r.remote.encode(ctx, s, motion)
+		if err == nil || motion || ctx.Err() != nil {
+			return media, err
+		}
+		// Keep still cards available when the sidecar is down.
+	}
+	return encodeScene(ctx, s, motion)
 }
