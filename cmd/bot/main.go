@@ -239,7 +239,7 @@ func run() error {
 		backgroundJobs.Go(func() {
 			taskCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
 			defer cancel()
-			(&app.SearchKeyBackfill{Store: pg.NewRosterRepository(pool), Lock: clusterLock, Log: log}).Run(taskCtx)
+			(&app.SearchKeyBackfill{Store: pg.NewRosterRepository(pool), Lock: clusterLock, Log: log}).Run(app.WithStartupTask(taskCtx, "search-key-backfill"))
 		})
 	}
 	startIntelligence := func(client *http.Client) {
@@ -324,12 +324,15 @@ func run() error {
 				runRankingTask(ctx, enrichmentRepo, job.name, job.interval, job.dispatch, log)
 			})
 		}
-		for _, task := range built.StartupTasks {
+		for i, task := range built.StartupTasks {
 			if !role.runs("enrichment-" + task.name) {
 				continue
 			}
 			backgroundJobs.Go(func() {
-				work, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
+				if !waitForRankingCache(ctx, i) {
+					return
+				}
+				work, cancel := context.WithTimeout(app.WithStartupTask(ctx, task.name), cfg.JobTimeout)
 				defer cancel()
 				runRankingTask(work, enrichmentRepo, task.name, task.interval, task.dispatch, log)
 			})
@@ -832,7 +835,7 @@ func run() error {
 			}
 
 			backgroundJobs.Go(func() {
-				adminAlerter.RunReleaseAnnouncement(ctx, version, commit, cfg.JobTimeout)
+				adminAlerter.RunReleaseAnnouncement(app.WithStartupTask(ctx, "release-announcement"), version, commit, cfg.JobTimeout)
 			})
 
 		}

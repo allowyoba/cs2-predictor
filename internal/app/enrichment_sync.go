@@ -96,8 +96,14 @@ func (s *RankingSync) Dispatch(ctx context.Context) {
 }
 
 func (s *RankingSync) sync(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	provider := s.Provider
 	ranked, err := provider.FetchRankings(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	s.recordChannel(ctx, s.Channel, ranked, err)
 	used := s.Channel
 	if errors.Is(err, enrichment.ErrFetchPending) {
@@ -109,11 +115,17 @@ func (s *RankingSync) sync(ctx context.Context) {
 		s.Log.Info("ranking sync waiting on the provider's remote job", "source", s.Source)
 		return
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil && s.Fallback != nil {
-		s.Log.WarnContext(ctx, "ranking primary failed, fetching fallback", "source", s.Source, "error", err)
+		s.Log.WarnContext(ctx, "ranking primary failed, fetching fallback", "source", s.Source, "reason", common.OperationalFailure(err))
 		var fallbackErr error
 		provider = s.Fallback
 		ranked, fallbackErr = provider.FetchRankings(ctx)
+		if ctx.Err() != nil {
+			return
+		}
 		s.recordChannel(ctx, s.FallbackChannel, ranked, fallbackErr)
 		used = s.FallbackChannel
 		if fallbackErr != nil {
@@ -148,56 +160,37 @@ func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam,
 	// — this is the raw material app.TeamMatchService searches against
 	// when a team with no ranking of its own shows up in a new poll, so it
 	// needs the full feed, not just the teams that happened to match here.
+	if ctx.Err() != nil {
+		return false
+	}
 	if s.Snapshots != nil {
 		if err := s.Snapshots.SaveSnapshot(ctx, ranked); err != nil {
-			s.Log.Error("ranking snapshot save failed", "source", s.Source, "error", err)
+			s.Log.Error("ranking snapshot save failed", "source", s.Source, "reason", common.OperationalFailure(err))
 		}
 	}
 
+	if ctx.Err() != nil {
+		return false
+	}
 	candidates, err := s.buildCandidates(ctx)
 	if err != nil {
-		s.recordFailure(ctx, err)
+		if ctx.Err() == nil {
+			s.recordFailure(ctx, err)
+		}
 		return false
 	}
 
-	matched, unmatched, failed := 0, 0, 0
-	for _, rt := range ranked {
-		teamID, ok := s.resolveTeam(ctx, candidates, rt)
-		if !ok && s.Catalog != nil {
-			var err error
-			teamID, err = s.Catalog.ImportRankedTeam(ctx, s.Source, rt.Identity)
-			if err != nil {
-				s.Log.Error("ranking team import failed", "error", err)
-				failed++
-				continue
-			}
-			ok = true
-		}
-		if !ok {
-			unmatched++
-			continue
-		}
-		matched++
-		if err := s.Rankings.SaveRanking(ctx, enrichment.NewTeamRanking(teamID, rt)); err != nil {
-			s.Log.Error("ranking save failed", "source", s.Source, "team", rt.Identity.Name, "error", err)
-			failed++
-		}
-		if s.Rosters != nil {
-			if err := s.Rosters.ImportRankingRoster(ctx, s.Source, enrichment.NewTeamRanking(teamID, rt)); err != nil {
-				s.Log.Error("ranking roster import failed", "error", err)
-				failed++
-			}
-		}
-		s.saveAppearance(ctx, teamID, rt)
+	matched, unmatched, failed := s.writeRankings(ctx, candidates, ranked)
+	if ctx.Err() != nil {
+		return false
 	}
-
 	s.observeItems(len(ranked), matched, unmatched, failed)
 	if failed > 0 {
 		s.recordFailure(ctx, fmt.Errorf("failed to save %d ranking rows", failed))
 		return false
 	}
 	if err := s.State.RecordSuccess(ctx, s.Source); err != nil {
-		s.Log.Error("ranking sync state record-success failed", "source", s.Source, "error", err)
+		s.Log.Error("ranking sync state record-success failed", "source", s.Source, "reason", common.OperationalFailure(err))
 		s.observe("state_error")
 		return false
 	}
@@ -218,11 +211,11 @@ func (s *RankingSync) apply(ctx context.Context, ranked []enrichment.RankedTeam,
 // provider's own answer in place.
 func (s *RankingSync) saveAppearance(ctx context.Context, teamID common.TeamID, rt enrichment.RankedTeam) {
 	country := enrichment.CountryCode(rt.Identity.Country)
-	if s.TeamLogos == nil || (rt.Identity.LogoURL == "" && country == "") {
+	if ctx.Err() != nil || s.TeamLogos == nil || (rt.Identity.LogoURL == "" && country == "") {
 		return
 	}
 	if err := s.TeamLogos.SetRankingAppearance(ctx, teamID, s.Source, rt.Identity.LogoURL, country); err != nil {
-		s.Log.Warn("team appearance save failed", "source", s.Source, "team", rt.Identity.Name, "error", err)
+		s.Log.Warn("team appearance save failed", "source", s.Source, "reason", common.OperationalFailure(err))
 	}
 }
 
@@ -232,25 +225,31 @@ func (s *RankingSync) saveAppearance(ctx context.Context, teamID common.TeamID, 
 //
 // Run once at startup, bounded by MaxTeams; matching stored values aren't rewritten.
 func (s *RankingSync) backfillAppearance(ctx context.Context, ranked []enrichment.RankedTeam) {
-	if s.TeamLogos == nil {
+	if ctx.Err() != nil || s.TeamLogos == nil {
 		return
 	}
 	candidates, err := s.buildCandidates(ctx)
 	if err != nil {
-		s.Log.Warn("appearance backfill skipped", "source", s.Source, "error", err)
+		s.Log.Warn("appearance backfill skipped", "source", s.Source, "reason", common.OperationalFailure(err))
 		return
 	}
 	for _, rt := range ranked {
+		if ctx.Err() != nil {
+			return
+		}
 		teamID, ok := s.resolveTeam(ctx, candidates, rt)
+		if ctx.Err() != nil {
+			return
+		}
 		if !ok && s.Catalog != nil {
 			var err error
 			teamID, err = s.Catalog.ImportRankedTeam(ctx, s.Source, rt.Identity)
 			if err != nil {
-				s.Log.Warn("catalogue backfill failed", "error", err)
+				s.Log.Warn("catalogue backfill failed", "reason", common.OperationalFailure(err))
 				continue
 			}
 			if err := s.Rankings.SaveRanking(ctx, enrichment.NewTeamRanking(teamID, rt)); err != nil {
-				s.Log.Warn("ranking backfill failed", "error", err)
+				s.Log.Warn("ranking backfill failed", "reason", common.OperationalFailure(err))
 				continue
 			}
 			ok = true
@@ -260,7 +259,7 @@ func (s *RankingSync) backfillAppearance(ctx context.Context, ranked []enrichmen
 		}
 		if s.Rosters != nil {
 			if err := s.Rosters.ImportRankingRoster(ctx, s.Source, enrichment.NewTeamRanking(teamID, rt)); err != nil {
-				s.Log.Warn("roster backfill failed", "error", err)
+				s.Log.Warn("roster backfill failed", "reason", common.OperationalFailure(err))
 			}
 		}
 		s.saveAppearance(ctx, teamID, rt)
@@ -280,10 +279,10 @@ func (s *RankingSync) RefreshFromCache(ctx context.Context) {
 	}
 	ranked, err := cached.FetchLatestCached(ctx)
 	if err != nil {
-		s.Log.Warn("startup ranking refresh failed, leaving the scheduled sync to it", "source", s.Source, "error", err)
+		s.Log.Warn("startup ranking refresh failed, leaving the scheduled sync to it", "source", s.Source, "reason", common.OperationalFailure(err))
 		return
 	}
-	if len(ranked) == 0 {
+	if ctx.Err() != nil || len(ranked) == 0 {
 		return
 	}
 	_, err = s.Lock.Execute(ctx, s.lockKey(), func(ctx context.Context) error {
@@ -304,7 +303,7 @@ func (s *RankingSync) RefreshFromCache(ctx context.Context) {
 		return nil
 	})
 	if err != nil {
-		s.Log.Error("startup ranking refresh failed", "source", s.Source, "error", err)
+		s.Log.Error("startup ranking refresh failed", "source", s.Source, "reason", common.OperationalFailure(err))
 	}
 }
 
@@ -406,7 +405,10 @@ func (s *RankingSync) resolveTeam(ctx context.Context, candidates []enrichment.T
 		id, err = s.Identity.FindTeamByExternalID(ctx, s.Source, externalID)
 	}
 	if err != nil {
-		s.Log.Warn("ranking identity lookup failed", "source", s.Source, "team", identity.Name, "error", err)
+		if ctx.Err() != nil {
+			return common.TeamID{}, false
+		}
+		s.Log.Warn("ranking identity lookup failed", "source", s.Source, "reason", common.OperationalFailure(err))
 	}
 	if id != nil {
 		return *id, true
@@ -417,7 +419,7 @@ func (s *RankingSync) resolveTeam(ctx context.Context, candidates []enrichment.T
 		return common.TeamID{}, false
 	}
 	if err := s.Identity.SaveIdentity(ctx, teamID, s.Source, externalID, identity.Name, confidence); err != nil {
-		s.Log.Warn("ranking identity save failed", "source", s.Source, "team", identity.Name, "error", err)
+		s.Log.Warn("ranking identity save failed", "source", s.Source, "reason", common.OperationalFailure(err))
 	}
 	return teamID, true
 }
@@ -452,7 +454,7 @@ func (s *RankingSync) recordChannel(ctx context.Context, channel string, teams [
 	}
 
 	if err := s.ChannelState.RecordRankingChannel(ctx, s.Source, channel, latestRankingPublication(teams), detail); err != nil {
-		s.Log.Warn("ranking channel state unavailable", "error", err)
+		s.Log.Warn("ranking channel state unavailable", "reason", common.OperationalFailure(err))
 	}
 }
 func latestRankingPublication(teams []enrichment.RankedTeam) *time.Time {
@@ -474,6 +476,50 @@ func (s *RankingSync) useChannel(ctx context.Context, channel string, teams []en
 		return
 	}
 	if err := s.ChannelState.UseRankingChannel(ctx, s.Source, channel, latestRankingPublication(teams)); err != nil {
-		s.Log.Warn("ranking active channel unavailable", "error", err)
+		s.Log.Warn("ranking active channel unavailable", "reason", common.OperationalFailure(err))
 	}
+}
+
+func (s *RankingSync) writeRankings(ctx context.Context, candidates []enrichment.TeamCandidate, ranked []enrichment.RankedTeam) (matched, unmatched, failed int) {
+
+	for _, rt := range ranked {
+		if ctx.Err() != nil {
+			return
+		}
+		teamID, ok := s.resolveTeam(ctx, candidates, rt)
+		if ctx.Err() != nil {
+			return
+		}
+		if !ok && s.Catalog != nil {
+			var err error
+			teamID, err = s.Catalog.ImportRankedTeam(ctx, s.Source, rt.Identity)
+			if err != nil {
+				s.Log.Error("ranking team import failed", "reason", common.OperationalFailure(err))
+				failed++
+				continue
+			}
+			ok = true
+		}
+		if !ok {
+			unmatched++
+			continue
+		}
+		matched++
+		if err := s.Rankings.SaveRanking(ctx, enrichment.NewTeamRanking(teamID, rt)); err != nil {
+			s.Log.Error("ranking save failed", "source", s.Source, "reason", common.OperationalFailure(err))
+			failed++
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if s.Rosters != nil {
+			if err := s.Rosters.ImportRankingRoster(ctx, s.Source, enrichment.NewTeamRanking(teamID, rt)); err != nil {
+				s.Log.Error("ranking roster import failed", "reason", common.OperationalFailure(err))
+				failed++
+			}
+		}
+		s.saveAppearance(ctx, teamID, rt)
+	}
+
+	return
 }

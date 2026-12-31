@@ -1,6 +1,9 @@
 package main
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // Spread non-urgent first runs across the shared database, including split roles.
 var startupOffsets = map[string]time.Duration{
@@ -21,4 +24,13 @@ func startupDelay(name string, interval, initial time.Duration) time.Duration {
 		return initial
 	}
 	return min(interval/2, startupOffsets[name])
+}
+
+func waitForRankingCache(ctx context.Context, index int) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After((52 + time.Duration(index)*30) * time.Second):
+		return ctx.Err() == nil
+	}
 }

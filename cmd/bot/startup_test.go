@@ -53,3 +53,25 @@ func TestStartupSpacingAndShutdown(t *testing.T) {
 		}
 	})
 }
+
+func TestRankingCacheStartupCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan bool, 2)
+		for i := range 2 {
+			go func() { done <- waitForRankingCache(ctx, i) }()
+		}
+		synctest.Wait()
+		time.Sleep(52 * time.Second)
+		synctest.Wait()
+		if len(done) != 1 || !<-done {
+			t.Fatal("expected only first cache task")
+		}
+		cancel()
+		synctest.Wait()
+		if len(done) != 1 || <-done {
+			t.Fatal("second cache task survived shutdown")
+		}
+	})
+}

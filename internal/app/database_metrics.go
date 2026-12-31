@@ -124,3 +124,13 @@ func (t *DatabaseTracer) failure(ctx context.Context, stage string, err error, s
 	}
 	t.failures.WithLabelValues(workload, stage, cause, state).Inc()
 }
+
+// Startup tasks run once and have no periodic scheduler registration.
+func WithStartupTask(ctx context.Context, name string) context.Context {
+	switch name {
+	case "cache-hltv", "cache-valve-apify", "search-key-backfill", "release-announcement":
+		return context.WithValue(ctx, databaseWorkloadKey{}, name)
+	default:
+		return ctx
+	}
+}
