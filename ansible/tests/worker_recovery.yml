@@ -1,0 +1,118 @@
+---
+- name: Stop competing producers and delivery in the disposable project
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['stop'] + (lab_roles | difference(['worker'])) }}"
+  changed_when: true
+
+- name: Check capacity for two replacement workers
+  ansible.builtin.include_role:
+    name: pool_budget
+  vars:
+    pool_instances: "{{ lab_roles + ['worker'] }}"
+
+- name: Read the release smoke fixture from the private mock
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '-c', load_fixture] }}"
+  vars:
+    load_fixture: "import runpy; print(runpy.run_path('/fixture.py')['FIXTURE'])"
+  register: lab_fixture
+  changed_when: false
+
+- name: Pause the first owner after both result writes and before commit
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      BEGIN;
+      {{ lab_fixture.stdout }}
+      INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at)
+      SELECT gen_random_uuid(),'MATCH_POLL',id::text,'telegram.match-result',
+             jsonb_build_object('chatId',chat_id,'replyToMessageId',telegram_message_id),now()-interval '3 minutes'
+      FROM match_poll WHERE telegram_poll_id='fixture-finished';
+      INSERT INTO telegram_delivery_receipt(delivery_key,response,created_at)
+      SELECT id::text,'{}',now()-interval '2 minutes' FROM outbox_event WHERE event_type='telegram.match-result';
+      CREATE TABLE lab_awards AS TABLE score_award;
+      CREATE TABLE lab_claim AS SELECT revision, lease_until, NULL::timestamptz AS takeover_at
+      FROM recurring_job WHERE name='confirm-results';
+      CREATE FUNCTION lab_record_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.attempts=1 THEN
+          UPDATE lab_claim SET lease_until=NEW.lease_until;
+        ELSIF NEW.attempts=2 THEN
+          UPDATE lab_claim SET takeover_at=clock_timestamp();
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER lab_record AFTER UPDATE ON recurring_job FOR EACH ROW
+      WHEN (NEW.name='confirm-results' AND NEW.revision>OLD.revision)
+      EXECUTE FUNCTION lab_record_claim();
+      CREATE FUNCTION lab_pause_ack() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NOT EXISTS (SELECT FROM outbox_event WHERE event_type='telegram.match-result' AND published_at IS NOT NULL)
+           OR NOT EXISTS (SELECT FROM outbox_event WHERE event_type='telegram.poll-unpin') THEN
+          RAISE EXCEPTION 'missing transaction effects';
+        END IF;
+        PERFORM pg_advisory_xact_lock(398,399);
+        PERFORM pg_sleep(15);
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER lab_pause BEFORE UPDATE ON recurring_job FOR EACH ROW
+      WHEN (NEW.name='confirm-results' AND NEW.attempts=1 AND NEW.finished_at IS NOT NULL)
+      EXECUTE FUNCTION lab_pause_ack();
+      UPDATE recurring_job SET attempts=0,finished_at=NULL,available_at=now(),lease_until=NULL
+      WHERE name='confirm-results';
+      COMMIT;
+  changed_when: true
+
+- name: Wait for the worker transaction to reach the precommit barrier
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: SELECT NOT pg_try_advisory_xact_lock(398,399);
+  register: barrier
+  until: barrier.stdout == 't'
+  retries: 20
+  delay: 1
+  changed_when: false
+
+- name: Kill only the disposable worker
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['kill', '-s', 'SIGKILL', 'worker'] }}"
+  changed_when: true
+
+- name: Start two competing replacement workers
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['up', '--no-deps', '--force-recreate', '--wait', '--wait-timeout', '60', '--scale', 'worker=2', 'worker'] }}"
+  changed_when: true
+
+- name: Verify the abandoned transaction rolled back with its lease intact
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT pg_try_advisory_xact_lock(398,399)
+        AND attempts=1 AND finished_at IS NULL AND lease_until>now()
+        AND revision=(SELECT revision+1 FROM lab_claim)
+        AND EXISTS (SELECT FROM outbox_event WHERE event_type='telegram.match-result' AND published_at IS NULL)
+        AND NOT EXISTS (SELECT FROM outbox_event WHERE event_type='telegram.poll-unpin')
+      FROM recurring_job WHERE name='confirm-results';
+  register: rolled_back
+  until: rolled_back.stdout == 't'
+  retries: 20
+  delay: 1
+  changed_when: false
+
+- name: Require exactly one successful takeover and one unpin after natural expiry
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT attempts=2 AND finished_at IS NOT NULL AND lease_until IS NULL AND failed_runs=0
+        AND revision=(SELECT revision+2 FROM lab_claim)
+        AND (SELECT count(*) FROM outbox_event WHERE event_type='telegram.match-result' AND published_at IS NOT NULL)=1
+        AND (SELECT count(*) FROM outbox_event WHERE event_type='telegram.poll-unpin')=1
+        AND (SELECT takeover_at>=lease_until FROM lab_claim)
+        AND NOT EXISTS (TABLE score_award EXCEPT ALL TABLE lab_awards)
+        AND NOT EXISTS (TABLE lab_awards EXCEPT ALL TABLE score_award)
+      FROM recurring_job WHERE name='confirm-results';
+  register: recovered
+  until: recovered.stdout == 't'
+  retries: 55
+  delay: 1
+  changed_when: false
