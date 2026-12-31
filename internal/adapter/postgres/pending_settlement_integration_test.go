@@ -225,3 +225,34 @@ func checkRecoveryLatency(t *testing.T, bySize bool) {
 	recoverCount(1)
 	recoverCount(0)
 }
+
+func TestIdleSettlementRetrySkipsMatchLock(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	catalog := pg.NewCompetitionRepository(pool)
+	// A nil lock also catches any attempt to acquire it on an idle queue.
+	syncer := app.CompetitionSynchronization{Catalog: catalog, Log: slog.Default()}
+	idle := func() {
+		t.Helper()
+		before := pool.Stat().AcquireCount()
+		syncer.RetryPendingSettlements(ctx)
+		if n := pool.Stat().AcquireCount() - before; n != 1 {
+			t.Fatalf("idle retry acquired %d connections", n)
+		}
+	}
+	idle()
+	if _, err := pool.Exec(ctx, `INSERT INTO pending_match_settlement(match_id,retry_at) VALUES($1,now()+interval '1 hour')`, m.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	idle()
+	if _, err := pool.Exec(ctx, `UPDATE pending_match_settlement SET retry_at=now()`); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := catalog.SettlementDue(ctx); err != nil || !due {
+		t.Fatal("missed due retry", err)
+	}
+	items, err := catalog.ClaimPendingSettlements(ctx, 1)
+	if err != nil || len(items) != 1 || items[0].MatchID != m.ID {
+		t.Fatal("claim failed", err)
+	}
+	idle()
+}

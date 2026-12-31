@@ -47,6 +47,29 @@ in the private monitoring environment after an update. Check that the recording
 rule and all alerts evaluate successfully, then verify firing and recovery
 through the intended receiver. The local rule tests send no notifications.
 
+## PostgreSQL failure attribution
+
+Inspect `database_failures_total` grouped by workload, stage, cause and
+pool. Use raw counters after a restart. Series appear on the first failure,
+so an increase over a short scrape window can miss the first event.
+Job labels come from scheduler registrations. HTTP requests are grouped
+as health_ready, telegram_webhook, miniapp or http. Unattributed calls use
+other. Neither SQL nor paths, arguments or error messages become labels.
+
+- `before_acquire` means the context was already done on entry. Look for
+  work continuing after a deadline, including cleanup and batch loops.
+- `acquire` means pgx failed while obtaining a connection. Pool state is
+  sampled at return only. Compare full, connecting, idle and spare against
+  acquired connections, configured capacity and wait time. A snapshot
+  alone cannot prove saturation throughout the wait.
+- `query` counts failed traced queries. Inspect stage and cause alongside
+  operation counters. Unchecked means the pool was not sampled.
+- Deadline and canceled are classified by the returned error. Other
+  failures use error. Pool cancellation statistics track the underlying
+  pool and can differ from pgx failures, including connection setup.
+  Neither counter measures lost votes. Verify the inbox, revisions,
+  deadlines and settlement health before intervention.
+
 ## Match write contention
 
 Compare `bot_business_operation_duration_seconds` for `match_snapshot_lock`, `poll_deadline_lock`

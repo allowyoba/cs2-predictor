@@ -30,6 +30,12 @@ func (r *CompetitionRepository) QueueMatchSettlement(ctx context.Context, id com
 	return err
 }
 
+func (r *CompetitionRepository) SettlementDue(ctx context.Context) (bool, error) {
+	var due bool
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT EXISTS(SELECT FROM pending_match_settlement WHERE retry_at<=now())`).Scan(&due)
+	return due, err
+}
+
 func (r *CompetitionRepository) ClaimPendingSettlements(ctx context.Context, limit int) ([]scoring.PendingSettlement, error) {
 	return r.claimSettlements(ctx, limit, false)
 }

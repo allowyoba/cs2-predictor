@@ -11,6 +11,7 @@ import (
 )
 
 type pendingSettlementStore interface {
+	SettlementDue(context.Context) (bool, error)
 	QueueMatchSettlement(context.Context, common.MatchID, bool) error
 	ClaimPendingSettlements(context.Context, int) ([]scoring.PendingSettlement, error)
 	ClearPendingSettlement(context.Context, scoring.PendingSettlement) error
@@ -62,6 +63,18 @@ func (s *CompetitionSynchronization) RecoverMissingSettlements(ctx context.Conte
 func (s *CompetitionSynchronization) RetryPendingSettlements(ctx context.Context) {
 	store, ok := s.Catalog.(pendingSettlementStore)
 	if !ok {
+		return
+	}
+	// Only contend with deadline processing when a retry is due.
+	start := time.Now()
+	due, err := store.SettlementDue(ctx)
+	if err != nil {
+		s.observeSettlementWork("settlement_retry", "error", start, 0)
+		s.Log.Warn("settlement queue check failed", "reason", common.OperationalFailure(err))
+		return
+	}
+	if !due {
+		s.observeSettlementWork("settlement_retry", "empty", start, 0)
 		return
 	}
 	for i := 0; i < pendingSettlementBatch && ctx.Err() == nil; i++ {
