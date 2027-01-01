@@ -4,11 +4,17 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/app"
 	"cybersport-predictor/internal/domain/competition"
 	"cybersport-predictor/internal/platform/common"
 )
@@ -113,5 +119,65 @@ func TestGlobalSnapshotOwnership(t *testing.T) {
 	}
 	if rev, err := repo.BeginSnapshot(ctx, time.Minute); rev == 0 || err != nil {
 		t.Fatal("producer still blocked", err)
+	}
+}
+
+func TestSnapshotContendedWriterPreservesAttempts(t *testing.T) {
+	pool, ctx, match := normalizationFixture(t)
+	repo := pg.NewCompetitionRepository(pool)
+	rev, err := repo.BeginSnapshot(ctx, 0)
+	if err != nil || rev == 0 {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "UPDATE esport_match SET poll_schedule_observed_at=now() WHERE id=$1", match.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	event := match.EventID
+	batch, err := json.Marshal(map[string]any{"Version": 1, "Started": time.Now().Add(-time.Hour), "Matches": []competition.Match{match}, "Events": []common.EventID{event}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.PublishSnapshot(ctx, rev, batch); err != nil {
+		t.Fatal(err)
+	}
+	consumer := func() *app.CompetitionSynchronization {
+		return &app.CompetitionSynchronization{
+			Catalog: repo, Snapshots: repo, Lock: pg.NewScheduledLock(pool),
+			Metrics: app.NewMetrics(prometheus.NewRegistry()), Log: slog.Default(),
+			RunTx: func(ctx context.Context, fn func(context.Context) error) error { return pg.RunInTx(ctx, pool, fn) },
+		}
+	}
+	raceConsumers := func(ctx context.Context) {
+		var wg sync.WaitGroup
+		for range 3 {
+			wg.Go(func() { consumer().ApplyPendingMatches(ctx) })
+		}
+		wg.Wait()
+	}
+	held, err := pg.NewClusterLock(pool).Execute(ctx, "cs2predictor:synchronize-matches", func(owner context.Context) error {
+		for range 4 {
+			// Advance the retry clock without waiting for real backoff.
+			if _, err := pool.Exec(owner, "UPDATE match_snapshot SET retry_at=now() WHERE attempts>0"); err != nil {
+				return err
+			}
+			tick, cancel := context.WithTimeout(owner, 200*time.Millisecond)
+			raceConsumers(tick)
+			cancel()
+			if next, err := repo.BeginSnapshot(owner, 0); err != nil || next != 0 {
+				return errors.New("producer admitted during contention")
+			}
+		}
+		return nil
+	})
+	if !held || err != nil {
+		t.Fatal("writer contention", err)
+	}
+	var ok bool
+	if err = pool.QueryRow(ctx, "SELECT payload=$1 AND revision=$2 AND attempts=0 AND abandoned=0 FROM match_snapshot", batch, rev).Scan(&ok); err != nil || !ok {
+		t.Fatal("busy writer consumed snapshot", err)
+	}
+	raceConsumers(ctx)
+	if err = pool.QueryRow(ctx, "SELECT payload IS NULL AND revision=$1 AND attempts=0 AND abandoned=0 FROM match_snapshot", rev+1).Scan(&ok); err != nil || !ok {
+		t.Fatal("snapshot did not drain", err)
 	}
 }

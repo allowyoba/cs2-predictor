@@ -59,7 +59,11 @@ func (s *CompetitionSynchronization) publishMatches(ctx context.Context, rev int
 }
 
 func (s *CompetitionSynchronization) ApplyPendingMatches(ctx context.Context) {
-	s.guarded(withPublicationReads(ctx), "apply-match-snapshots", s.consumeMatches)
+	s.guarded(withPublicationReads(ctx), "apply-match-snapshots", func(ctx context.Context) error {
+		// Contention is not an application attempt. Retry on the next queue tick.
+		_, err := s.withMatchLock(ctx, "match_snapshot_lock", 0, 250*time.Millisecond, s.consumeMatches)
+		return err
+	})
 }
 
 func (s *CompetitionSynchronization) consumeMatches(ctx context.Context) error {
@@ -151,7 +155,7 @@ func (s *CompetitionSynchronization) finishFetched(ctx context.Context, b fetche
 func (s *CompetitionSynchronization) applyFetched(ctx context.Context, b fetchedMatches) error {
 	ctx = context.WithValue(ctx, matchSnapshotStartKey{}, b.started)
 	start := time.Now()
-	report, err := s.applyMatchSnapshot(ctx, b.matches, b.fetchErr)
+	report, err := s.applyMatchSnapshot(ctx, b)
 	duration := time.Since(start)
 	s.Metrics.RecordBusiness("match_snapshot_apply", matchSyncStageResult(err, err == nil && report.failed > 0), duration, report.processed)
 	if err != nil {

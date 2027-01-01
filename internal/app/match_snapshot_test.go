@@ -45,6 +45,15 @@ func (m *memorySnapshot) FinishSnapshot(_ context.Context, _ int64, abandon bool
 	return nil
 }
 
+type occupiedMatchWriter struct{}
+
+func (occupiedMatchWriter) Execute(ctx context.Context, name string, run func(context.Context) error) (bool, error) {
+	if name == "cs2predictor:"+matchSyncLock {
+		return false, nil
+	}
+	return true, run(ctx)
+}
+
 func TestSnapshotHandoffReplay(t *testing.T) {
 	f := newMatchSyncFixture(t)
 	q := &memorySnapshot{fail: true}
@@ -70,7 +79,15 @@ func TestSnapshotHandoffReplay(t *testing.T) {
 		t.Fatal("lost match details")
 	}
 	f.sync.Gateway = nil
-	f.sync.SynchronizeMatches(t.Context())
+	f.sync.Lock = occupiedMatchWriter{}
+	for range 10 {
+		f.sync.ApplyPendingMatches(t.Context())
+		f.sync.SynchronizeMatches(t.Context())
+	}
+	if q.attempts != 0 || q.payload == nil || f.gateway.sent != 0 {
+		t.Fatal("writer contention spent an attempt or lost a batch")
+	}
+	f.sync.Lock = fakeClusterLock{}
 	f.sync.ApplyPendingMatches(t.Context())
 	if f.gateway.sent != 1 || q.payload == nil {
 		t.Fatal("interrupted acknowledgement did not retain batch")
