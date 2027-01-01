@@ -25,8 +25,7 @@ func (r *EnrichmentRepository) PendingEmoji(ctx context.Context, limit int) ([]e
 		               c.team_id, c.source, c.digest, c.content_type, c.bytes,
 		               COALESCE(NULLIF(t.location, ''), NULLIF(t.hltv_location, ''), '') AS country,
 		               t.updated_at
-		          FROM team_logo_cache c
-		          JOIN team t ON t.id = c.team_id
+		          `+currentCrest+`
 		         ORDER BY c.team_id, (c.source = 'PANDASCORE') DESC
 		       ) p
 		  LEFT JOIN team_emoji e ON e.team_id = p.team_id
@@ -79,7 +78,9 @@ func (r *EnrichmentRepository) LatestSet(ctx context.Context) (string, int, erro
 }
 
 func (r *EnrichmentRepository) EmojiIDs(ctx context.Context) (map[common.TeamID]string, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT team_id, custom_emoji_id FROM team_emoji WHERE custom_emoji_id <> ''`)
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT e.team_id, e.custom_emoji_id `+currentCrest+`
+ JOIN team_emoji e ON e.team_id=c.team_id AND e.source=c.source AND e.logo_digest=c.digest
+ WHERE e.custom_emoji_id <> ''`)
 	if err != nil {
 		return nil, err
 	}

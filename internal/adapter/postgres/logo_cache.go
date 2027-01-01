@@ -18,6 +18,10 @@ import (
 
 var _ enrichment.TeamLogoCache = (*EnrichmentRepository)(nil)
 
+// A removed or replaced catalog URL immediately retires its cached derivatives.
+const currentCrest = ` FROM team_logo_cache c JOIN team t ON t.id=c.team_id
+ AND c.source_url<>'' AND c.source_url=CASE c.source WHEN 'HLTV' THEN t.hltv_logo_url WHEN 'PANDASCORE' THEN t.logo_url END `
+
 // PendingLogos lists the crests the mirror doesn't have, or has from a
 // URL the catalogue has since replaced.
 //
@@ -96,9 +100,7 @@ func (r *EnrichmentRepository) StaleLogos(ctx context.Context, notBefore time.Ti
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT c.team_id, c.source, c.source_url, COALESCE(c.etag, ''), COALESCE(c.last_modified, '')
-		  FROM team_logo_cache c JOIN team t ON t.id=c.team_id
-		 WHERE c.checked_at < $1
-		   AND c.source_url=CASE c.source WHEN 'HLTV' THEN t.hltv_logo_url WHEN 'PANDASCORE' THEN t.logo_url END
+		  `+currentCrest+` WHERE c.checked_at < $1
 		   AND EXISTS (
 		       SELECT 1
 		         FROM match_team mt
@@ -139,7 +141,7 @@ func (r *EnrichmentRepository) FindLogo(ctx context.Context, teamID common.TeamI
 	logo.TeamID, logo.Source = teamID, source
 	err := executor(ctx, r.pool).QueryRow(ctx,
 		`SELECT source_url, content_type, bytes, digest, is_light, fetched_at
-		   FROM team_logo_cache WHERE team_id = $1 AND source = $2`,
+		   `+currentCrest+` WHERE c.team_id = $1 AND c.source = $2`,
 		teamID.Value, string(source)).
 		Scan(&logo.SourceURL, &logo.ContentType, &logo.Bytes, &logo.Digest, &logo.IsLight, &logo.FetchedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -158,7 +160,7 @@ func (r *EnrichmentRepository) UnmeasuredLogos(ctx context.Context, limit int) (
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx,
 		`SELECT team_id, source, content_type, bytes
-		   FROM team_logo_cache WHERE is_light IS NULL LIMIT $1`, limit)
+		   `+currentCrest+` WHERE is_light IS NULL LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +198,7 @@ func (r *EnrichmentRepository) LogoMetadata(ctx context.Context, ids []common.Te
 		keys[i] = id.Value
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
-		SELECT team_id, source, digest, is_light FROM team_logo_cache WHERE team_id = ANY($1)`, keys)
+		SELECT team_id, source, digest, is_light `+currentCrest+` WHERE c.team_id = ANY($1)`, keys)
 	if err != nil {
 		return nil, err
 	}

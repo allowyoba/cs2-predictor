@@ -6431,3 +6431,54 @@ func TestDotaAppearanceOnlyFillsMissingCrest(t *testing.T) {
 		t.Fatal("cross-game or replacement appearance")
 	}
 }
+
+func TestRetiredCrestHiddenFromLogoAndEmojiReads(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	repo := pg.NewEnrichmentRepository(pool)
+	id := m.FirstTeam.ID
+	if err := repo.SetRankingAppearance(ctx, id, enrichment.SourceHLTV, "initial", ""); err != nil {
+		t.Fatal(err)
+	}
+	logo := enrichment.TeamLogo{TeamID: id, Source: enrichment.SourceHLTV, SourceURL: "initial", Bytes: []byte("crest"), Digest: "initial", FetchedAt: time.Now()}
+	if err := repo.SaveLogo(ctx, logo); err != nil {
+		t.Fatal(err)
+	}
+	check := func(visible bool) {
+		t.Helper()
+		got, err := repo.FindLogo(ctx, id, logo.Source)
+		if err != nil || (got != nil) != visible {
+			t.Fatalf("logo visibility %t: %v", visible, err)
+		}
+		meta, err := repo.LogoMetadata(ctx, []common.TeamID{id})
+		if err != nil || (len(meta[id]) > 0) != visible {
+			t.Fatalf("metadata visibility %t: %v", visible, err)
+		}
+		ids, err := repo.EmojiIDs(ctx)
+		if err != nil || (ids[id] != "") != visible {
+			t.Fatalf("emoji visibility %t: %v", visible, err)
+		}
+	}
+	pending, err := repo.PendingEmoji(ctx, 1)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("initial emoji: %v", err)
+	}
+	if err := repo.SaveEmoji(ctx, enrichment.TeamEmoji{TeamID: id, Source: logo.Source, LogoDigest: logo.Digest, CustomEmojiID: "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if _, err := pool.Exec(ctx, "UPDATE team SET hltv_logo_url=NULL WHERE id=$1", id.Value); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := repo.SetRankingAppearance(ctx, id, enrichment.SourceHLTV, "replacement", ""); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if _, err := pool.Exec(ctx, "DELETE FROM team_emoji WHERE team_id=$1", id.Value); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = repo.PendingEmoji(ctx, 1)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("obsolete emoji queued: %v", err)
+	}
+}
