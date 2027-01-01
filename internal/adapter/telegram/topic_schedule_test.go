@@ -28,7 +28,9 @@ func (s *scheduleStub) SaveTopicSchedule(_ context.Context, b common.TopicSchedu
 	s.board = b
 	return nil
 }
-func (s *scheduleStub) DueTopicSchedules(context.Context, time.Time) ([]common.TopicSchedule, error) {
+func (s *scheduleStub) DueTopicSchedules(_ context.Context, now time.Time) ([]common.TopicSchedule, error) {
+	until := now.Add(time.Minute)
+	s.board.LeaseUntil = &until
 	return []common.TopicSchedule{s.board}, nil
 }
 func (s *scheduleStub) Execute(ctx context.Context, _ string, action func(context.Context) error) (bool, error) {
@@ -117,5 +119,28 @@ func TestScheduleDoesNotRecreateDeletedMessageInBackground(t *testing.T) {
 	h.RefreshSchedules(t.Context())
 	if count != 1 || stub.board.Enabled {
 		t.Fatal("deleted schedule still active")
+	}
+}
+
+func TestScheduleRejectsStaleLeaseBeforeTelegram(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, chats := newTestHandler(t, server)
+	now := time.Now()
+	h.Clock = common.FixedClock(now)
+	id := common.ChatID{Value: -8}
+	chats.settings[id.Value] = chat.Settings{ChatID: id, Active: true, Locale: common.LocaleEN}
+	due := now.Add(time.Minute)
+	board := common.TopicSchedule{PublishedPost: common.PublishedPost{ChatID: id.Value, MessageID: 7}, Enabled: true, LeaseUntil: &due}
+	stub := &scheduleStub{board: board}
+	h.Scoring, h.Schedules, h.ScheduleLock = stub, stub, stub
+	for _, until := range []time.Time{now, due.Add(-time.Second)} {
+		board.LeaseUntil = &until
+		if err := h.updateSchedule(t.Context(), board, false, false); !errors.Is(err, errScheduleExpired) {
+			t.Fatal("stale lease allowed", err)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Fatal("stale worker edited Telegram")
 	}
 }

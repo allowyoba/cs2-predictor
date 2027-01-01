@@ -12,8 +12,9 @@ import (
 func (r *TelegramMedia) TopicSchedule(ctx context.Context, chatID, topic int64) (common.TopicSchedule, error) {
 	var b common.TopicSchedule
 	b.ChatID, b.TopicID, b.Key = chatID, topic, "topic-schedule"
-	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT message_id,media,schedule_digest,schedule_due_at IS NOT NULL
- FROM telegram_published_post WHERE chat_id=$1 AND topic_id=$2 AND post_key='topic-schedule'`, chatID, topic).Scan(&b.MessageID, &b.Media, &b.Digest, &b.Enabled)
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT message_id,media,schedule_digest,schedule_due_at
+ FROM telegram_published_post WHERE chat_id=$1 AND topic_id=$2 AND post_key='topic-schedule'`, chatID, topic).Scan(&b.MessageID, &b.Media, &b.Digest, &b.LeaseUntil)
+	b.Enabled = b.LeaseUntil != nil
 	if errors.Is(err, pgx.ErrNoRows) {
 		return b, nil
 	}
@@ -25,6 +26,15 @@ func (r *TelegramMedia) SaveTopicSchedule(ctx context.Context, b common.TopicSch
 	if b.Enabled {
 		next := now.Add(time.Minute)
 		due = &next
+	}
+	if b.LeaseUntil != nil {
+		// A delayed refresh cannot recreate a deleted board or supersede a newer lease.
+		_, err := executor(ctx, r.pool).Exec(ctx, `UPDATE telegram_published_post
+ SET media=$4,schedule_digest=$5,schedule_due_at=$6,updated_at=now()
+ WHERE chat_id=$1 AND topic_id=$2 AND post_key='topic-schedule'
+ AND message_id=$3 AND schedule_due_at=$7 AND schedule_due_at>$8 AND schedule_due_at>statement_timestamp()`,
+			b.ChatID, b.TopicID, b.MessageID, b.Media, b.Digest, due, b.LeaseUntil, now)
+		return err
 	}
 	_, err := executor(ctx, r.pool).Exec(ctx, `INSERT INTO telegram_published_post
  (chat_id,topic_id,post_key,message_id,media,schedule_digest,schedule_due_at)
@@ -44,13 +54,13 @@ func (r *TelegramMedia) DueTopicSchedules(ctx context.Context, now time.Time) ([
  )
  UPDATE telegram_published_post p SET schedule_due_at=$1::timestamptz+interval '1 minute'
  FROM work w WHERE p.chat_id=w.chat_id AND p.topic_id=w.topic_id AND p.post_key='topic-schedule'
- RETURNING p.chat_id,p.topic_id,p.message_id`, now)
+ RETURNING p.chat_id,p.topic_id,p.message_id,p.schedule_due_at`, now)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (common.TopicSchedule, error) {
 		var s common.TopicSchedule
-		err := row.Scan(&s.ChatID, &s.TopicID, &s.MessageID)
+		err := row.Scan(&s.ChatID, &s.TopicID, &s.MessageID, &s.LeaseUntil)
 		return s, err
 	})
 }

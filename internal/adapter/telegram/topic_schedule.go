@@ -39,7 +39,7 @@ func (h *UpdateHandler) manageSchedule(ctx context.Context, msg *Message, s chat
 		return h.sendText(ctx, s.ChatID, h.Texts.Get("schedule.usage", s.Locale), msg.MessageThreadID)
 	}
 	key := postTarget(s.ChatID.Value, msg.MessageThreadID, "topic-schedule")
-	err := h.updateSchedule(ctx, key, true, off)
+	err := h.updateSchedule(ctx, common.TopicSchedule{PublishedPost: key}, true, off)
 	if errors.Is(err, errScheduleBusy) {
 		return h.sendText(ctx, s.ChatID, h.Texts.Get("schedule.busy", s.Locale), msg.MessageThreadID)
 	}
@@ -55,7 +55,7 @@ func (h *UpdateHandler) refreshSchedule(ctx context.Context, cb *CallbackQuery, 
 	}
 	key := postTarget(s.ChatID.Value, cb.Message.MessageThreadID, "topic-schedule")
 	key.MessageID = cb.Message.MessageID
-	err := h.updateSchedule(ctx, key, false, false)
+	err := h.updateSchedule(ctx, common.TopicSchedule{PublishedPost: key}, false, false)
 	if errors.Is(err, errScheduleBusy) {
 		return true, h.toast(ctx, cb.ID, h.Texts.Get("schedule.busy", s.Locale))
 	}
@@ -77,22 +77,34 @@ func (h *UpdateHandler) RefreshSchedules(ctx context.Context) {
 	}
 	due, err := h.Schedules.DueTopicSchedules(ctx, h.Clock.Now())
 	if err != nil {
-		h.Log.WarnContext(ctx, "schedule check failed", "error", err)
+		h.Log.WarnContext(ctx, "schedule check failed", "reason", common.OperationalFailure(err))
 		return
 	}
 	for _, b := range due {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := h.updateSchedule(ctx, b.PublishedPost, false, false); err != nil && !errors.Is(err, errScheduleExpired) && !errors.Is(err, errScheduleBusy) {
-			h.Log.WarnContext(ctx, "schedule refresh failed", "error", err)
+		if b.LeaseUntil == nil {
+			continue
+		}
+		if err := h.updateSchedule(ctx, b, false, false); err != nil && !errors.Is(err, errScheduleExpired) && !errors.Is(err, errScheduleBusy) {
+			h.Log.WarnContext(ctx, "schedule refresh failed", "reason", common.OperationalFailure(err))
 		}
 	}
 }
 
-func (h *UpdateHandler) updateSchedule(ctx context.Context, key common.PublishedPost, manage, off bool) error {
+func (h *UpdateHandler) updateSchedule(ctx context.Context, key common.TopicSchedule, manage, off bool) error {
 	if h.Schedules == nil || h.ScheduleLock == nil || key.ChatID >= 0 || key.TopicID < 0 {
 		return chat.ErrAccessDenied
+	}
+	if key.LeaseUntil != nil {
+		remaining := key.LeaseUntil.Sub(h.Clock.Now())
+		if remaining <= 0 {
+			return errScheduleExpired
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, remaining)
+		defer cancel()
 	}
 	name := fmt.Sprintf("cs2predictor:topic-schedule:%d:%d", key.ChatID, key.TopicID)
 	acquired, err := h.ScheduleLock.Execute(ctx, name, func(ctx context.Context) error { return h.applySchedule(ctx, key, manage, off) })
@@ -102,7 +114,14 @@ func (h *UpdateHandler) updateSchedule(ctx context.Context, key common.Published
 	return err
 }
 
-func (h *UpdateHandler) applySchedule(ctx context.Context, key common.PublishedPost, manage, off bool) error {
+func currentSchedule(board, key common.TopicSchedule) bool {
+	if !board.Enabled || key.MessageID <= 0 || board.MessageID != key.MessageID {
+		return false
+	}
+	return key.LeaseUntil == nil || (board.LeaseUntil != nil && board.LeaseUntil.Equal(*key.LeaseUntil))
+}
+
+func (h *UpdateHandler) applySchedule(ctx context.Context, key common.TopicSchedule, manage, off bool) error {
 	b, err := h.Schedules.TopicSchedule(ctx, key.ChatID, key.TopicID)
 	if err != nil {
 		return err
@@ -110,9 +129,11 @@ func (h *UpdateHandler) applySchedule(ctx context.Context, key common.PublishedP
 	if b.ChatID != key.ChatID || b.TopicID != key.TopicID {
 		return chat.ErrAccessDenied
 	}
-	if !manage && (!b.Enabled || key.MessageID <= 0 || b.MessageID != key.MessageID) {
+	if !manage && !currentSchedule(b, key) {
 		return errScheduleExpired
 	}
+	// Explicit admin commands and callbacks do not borrow the background lease.
+	b.LeaseUntil = key.LeaseUntil
 	if off && !b.Enabled {
 		return nil
 	}

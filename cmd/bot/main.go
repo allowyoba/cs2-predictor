@@ -671,10 +671,12 @@ func run() error {
 		},
 	}
 
-	startDelivery := func() {
+	startDelivery := func(refreshSchedules func(context.Context)) {
 		if !cfg.SchedulingEnabled {
 			return
 		}
+		runBackgroundAfter("topic-schedules", 30*time.Second, 10*time.Second, refreshSchedules)
+		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)
 		menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
 		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
 		emojiSync := *crestCache
@@ -687,7 +689,11 @@ func run() error {
 	}
 	if role == roleDelivery {
 		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
-		return serveRole(ctx, role, cfg.Port, mux, log, startDelivery)
+		boards := &telegram.UpdateHandler{
+			Schedules: mediaFiles, ScheduleLock: clusterLock, Cards: cards, Chats: chats, Scoring: scoringRepo,
+			Client: telegramClient, Clock: clock, Log: log, BotUsername: *botUser.Username, Texts: texts,
+		}
+		return serveRole(ctx, role, cfg.Port, mux, log, func() { startDelivery(boards.RefreshSchedules) })
 	}
 	activity := pg.NewActivitySampler(registry, pool, clock)
 	stateSampler := pg.NewStateSampler(registry, pool)
@@ -756,14 +762,11 @@ func run() error {
 			}
 		})
 
-		runBackgroundAfter("topic-schedules", 30*time.Second, 10*time.Second, updateHandler.RefreshSchedules)
-
 		digestJob := digests.Schedule
 		if role == roleAll {
 			digestJob = digests.Dispatch
 		}
 		runBackground("digests", cfg.DigestCheckDelay, digestJob)
-		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)
 		startIntelligence(httpClient)
 
 		runBackgroundAfter("schedule-result-confirmation", time.Minute, 21*time.Second, func(ctx context.Context) {
@@ -804,7 +807,7 @@ func run() error {
 		startData(httpClient, synchronizer.ApplyDeadlineResponses)
 		startGame()
 		startWorker()
-		startDelivery()
+		startDelivery(updateHandler.RefreshSchedules)
 		if role.schedules() {
 			// Keep catch-up work off the HTTP startup path.
 			var startupTasks []func(context.Context)
