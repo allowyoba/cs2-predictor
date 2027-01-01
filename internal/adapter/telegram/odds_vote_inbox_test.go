@@ -47,8 +47,9 @@ func TestIndependentOddsCallbackReceipt(t *testing.T) {
 	data := "odds:vote:" + store.poll.ID.Value.String() + ":0"
 	cb := &CallbackQuery{ID: "test", From: User{ID: 8, FirstName: "Test"}, Data: &data, Message: &Message{Chat: Chat{ID: group.Value, Type: "group"}}}
 	u := Update{UpdateID: 1, CallbackQuery: cb}
-	h.InboundLimiter = NewInboundLimiter(1, 1)
-	h.InboundLimiter.Allow(8)
+	limiter := NewInboundLimiter(1, 1)
+	h.InboundLimiter = limiter
+	limiter.Allow(8)
 	if err := h.Handle(context.Background(), u); err == nil || store.queued != 0 {
 		t.Fatal("overloaded callback lost")
 	}

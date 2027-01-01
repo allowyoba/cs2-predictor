@@ -137,9 +137,10 @@ func TestPollAnswersReachPredictionServiceWithEmptyInteractionBucket(t *testing.
 	defer server.Close()
 	handler, _ := newTestHandler(t, server)
 	now := time.Now()
-	handler.InboundLimiter = NewInboundLimiter(1, 1)
-	handler.InboundLimiter.now = func() time.Time { return now }
-	if !handler.InboundLimiter.Allow(9) {
+	limiter := NewInboundLimiter(1, 1)
+	handler.InboundLimiter = limiter
+	limiter.now = func() time.Time { return now }
+	if !limiter.Allow(9) {
 		t.Fatal("could not consume the interaction token")
 	}
 	probe := &inboundVoteProbe{}
@@ -175,5 +176,49 @@ func TestPollAnswersReachPredictionServiceWithEmptyInteractionBucket(t *testing.
 	}
 	if len(probe.pollIDs) != 4 {
 		t.Fatalf("prediction service received %d updates, want vote, change, withdrawal and persistent choice", len(probe.pollIDs))
+	}
+}
+
+type interactionProbe struct{ calls int }
+
+func (p *interactionProbe) Admit(_ context.Context, bot, user int64) (bool, error) {
+	p.calls++
+	if bot != 7 || user != 8 || p.calls == 1 {
+		return false, context.DeadlineExceeded
+	}
+	return true, nil
+}
+
+func TestInteractionAdmissionRetry(t *testing.T) {
+	server, calls := newRecordingServer(t)
+	defer server.Close()
+	h, _ := newTestHandler(t, server)
+	probe := &interactionProbe{}
+	h.InboundLimiter = probe
+	h.BotID = 7
+	text := "/help"
+	u := Update{UpdateID: 9, Message: &Message{From: &User{ID: 8}, Chat: Chat{ID: 8, Type: "private"}, Text: &text}}
+	if err := h.Handle(t.Context(), u); err == nil || len(*calls) != 0 {
+		t.Fatal("failure acknowledged or dispatched")
+	}
+	for range 2 {
+		if err := h.Handle(t.Context(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if probe.calls != 2 || len(*calls) == 0 {
+		t.Fatal("retry not dispatched or duplicate charged")
+	}
+	for _, v := range []Update{
+		{PollAnswer: &PollAnswer{User: User{ID: 8}}},
+		{Message: &Message{From: &User{ID: 8}, SuccessfulPayment: &SuccessfulPayment{}}},
+		{PreCheckoutQuery: &PreCheckoutQuery{}},
+	} {
+		if ok, err := h.admitInteraction(t.Context(), v); !ok || err != nil {
+			t.Fatal("exemption lost")
+		}
+	}
+	if probe.calls != 2 {
+		t.Fatal("exempt update charged")
 	}
 }

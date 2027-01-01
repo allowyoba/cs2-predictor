@@ -1,4 +1,4 @@
-"""Replay a synthetic early vote inside the isolated roles network."""
+"""Exercise synthetic interactions and votes inside the isolated roles network."""
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import json
@@ -8,6 +8,7 @@ import threading
 
 scenario = sys.argv[2] if len(sys.argv) > 2 else "pending"
 update, poll, choice = {
+    "limited": (990020, None, {}),
     "pending": (990010, "lab-pending", {"option_ids": [1]}),
     "receipt": (990012, "lab-receipt", {"option_persistent_ids": ["choice-2"]}),
     "revote": (990014, "lab-receipt", {"option_persistent_ids": ["choice-0"]}),
@@ -27,7 +28,13 @@ def send(host):
     try:
         conn.connect()
         barrier.wait(timeout=10)
-        conn.request("POST", "/telegram/webhook", body=payload, headers={
+        body = payload
+        if scenario == "limited":
+            body = json.dumps({"update_id": update + hosts.index(host), "message": {
+                "message_id": update, "chat": {"id": 990011, "type": "private"},
+                "from": {"id": 990011, "first_name": "Fixture"}, "text": "/help",
+            }})
+        conn.request("POST", "/telegram/webhook", body=body, headers={
             "X-Telegram-Bot-Api-Secret-Token": "local-release-smoke-secret",
             "Content-Type": "application/json",
         })

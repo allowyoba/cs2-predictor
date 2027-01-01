@@ -150,8 +150,8 @@ type UpdateHandler struct {
 	// InboundLimiter caps how often a single Telegram user may trigger
 	// interactive commands — a lightweight defense against one account
 	// flooding the bot with commands or callback taps. Nil disables
-	// throttling entirely (every test today).
-	InboundLimiter *InboundLimiter
+	// throttling.
+	InboundLimiter InteractionLimiter
 	// BotUsername (without the leading "@") is resolved once at startup via
 	// getMe, and builds the t.me/<username>?start=... deep links that hand
 	// a group's admin panel off to a DM. Left empty, deep-link buttons
@@ -436,7 +436,11 @@ func (h *UpdateHandler) handleLeasedUpdate(ctx context.Context, update Update) e
 func (h *UpdateHandler) handleClaimedUpdate(ctx context.Context, update Update, receivedAt time.Time) error {
 	log := loggerFrom(ctx, h.Log)
 
-	if actor, ok := updateActor(update); ok && update.PreCheckoutQuery == nil && (update.Message == nil || update.Message.SuccessfulPayment == nil) && !h.InboundLimiter.Allow(actor) {
+	allowed, err := h.admitInteraction(ctx, update)
+	if err != nil {
+		return errors.New("interaction admission unavailable")
+	}
+	if !allowed {
 		if oddsVoteCallback(update.CallbackQuery) {
 			return errors.New("odds vote temporarily rate limited")
 		}

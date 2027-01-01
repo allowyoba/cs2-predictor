@@ -220,6 +220,28 @@
           changed_when: false
           no_log: true
 
+        - name: Exhaust the fixture user's shared interaction budget
+          ansible.builtin.command:
+            argv: "{{ pool_psql_argv }}"
+            stdin: "INSERT INTO telegram_interaction VALUES (100001,990011,now()+interval '5 minutes');"
+          changed_when: true
+
+        - name: Send distinct commands from the same user to both gateways
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '2', 'limited'] }}"
+          changed_when: true
+
+        - name: Require each gateway to enforce the shared budget
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', '--index', item, 'api', 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
+          register: limited_gateway
+          failed_when: >-
+            limited_gateway.rc != 0 or
+            'admin_actions_total{action="inbound_rate_limit",result="dropped"} 1' not in limited_gateway.stdout_lines
+          loop: ['1', '2']
+          changed_when: false
+          no_log: true
+
         - name: Send the same early vote concurrently to both APIs
           ansible.builtin.command:
             argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '2'] }}"

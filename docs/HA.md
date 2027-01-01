@@ -340,8 +340,20 @@ definite refusal releases the poll reservation. Once transport starts, a
 disconnect or ambiguous timeout still requires reconciliation. Both paths charge
 interactive retries and return long rate limits without retrying early.
 Drain before switching modes. Measure contention and callback latency on a
-representative workload before enabling multiple replicas. Inbound abuse
-limits and provider caches still need separate coordination.
+representative workload before enabling multiple replicas. The HTTP webhook
+flood guard remains local to each process. Provider caches still need
+separate coordination.
+
+In split mode Gateway uses one PostgreSQL token bucket per bot and actor
+for commands and callbacks after update deduplication. The default burst
+is four actions with two tokens replenished per second. A rejected action
+does not extend the wait. Only numeric keys and the next full time are
+stored. Admissions prune up to eight buckets idle for ten minutes after
+refill. Maintenance sweeps the remainder. Compact keeps its local bucket.
+Payment updates and native poll answers bypass this guard. A limited odds
+vote or an unavailable admission store returns an error for redelivery.
+A limited ordinary callback receives the existing empty acknowledgement.
+Migration 186 is additive. Retain the table on rollback.
 
 ## Isolated card rendering
 
