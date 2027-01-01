@@ -142,6 +142,8 @@
               - "('job=\"shadow-MOVIODDS\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"shadow-ODDSLINK\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"confirm-results\"' in item.stdout) == (item.item == 'worker')"
+              - "('job=\"prepare-digests\"' in item.stdout) == (item.item == 'worker')"
+              - "('job=\"digests\"' in item.stdout) == (item.item == 'scheduler')"
               - "('job=\"schedule-result-confirmation\"' in item.stdout) == (item.item == 'scheduler')"
               - "('job=\"ai-predictions\"' in item.stdout) == (item.item == 'intelligence')"
               - "('job=\"retention\"' in item.stdout) == (item.item == 'maintenance')"

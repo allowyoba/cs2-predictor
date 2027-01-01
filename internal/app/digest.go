@@ -57,17 +57,32 @@ type DigestScheduler struct {
 	Log      *slog.Logger
 }
 
+const digestLock = "cs2predictor:scheduled-digests"
+
 func (d *DigestScheduler) Dispatch(ctx context.Context) {
-	_, err := d.Lock.Execute(ctx, "cs2predictor:scheduled-digests", func(ctx context.Context) error {
-		return d.dispatch(ctx)
+	d.run(ctx, digestLock, func(ctx context.Context, now time.Time) error {
+		return errors.Join(d.schedule(ctx, now), d.preparePending(ctx, now))
+	})
+}
+
+func (d *DigestScheduler) Schedule(ctx context.Context) {
+	d.run(ctx, "cs2predictor:plan-digests", d.schedule)
+}
+
+func (d *DigestScheduler) PreparePending(ctx context.Context) {
+	d.run(ctx, digestLock, d.preparePending)
+}
+
+func (d *DigestScheduler) run(ctx context.Context, key string, fn func(context.Context, time.Time) error) {
+	_, err := d.Lock.Execute(ctx, key, func(ctx context.Context) error {
+		return fn(ctx, d.Clock.Now())
 	})
 	if err != nil {
-		d.Log.Error("scheduled digest dispatch failed", "error", err)
+		d.Log.Error("scheduled digest failed", "reason", common.OperationalFailure(err))
 	}
 }
 
-func (d *DigestScheduler) dispatch(ctx context.Context) error {
-	now := d.Clock.Now()
+func (d *DigestScheduler) schedule(ctx context.Context, now time.Time) error {
 	chats, err := d.Store.DigestChats(ctx)
 	if err != nil {
 		return err
@@ -80,9 +95,14 @@ func (d *DigestScheduler) dispatch(ctx context.Context) error {
 			}
 		}
 	}
+	return errors.Join(failures...)
+}
+
+func (d *DigestScheduler) preparePending(ctx context.Context, now time.Time) error {
+	var failures []error
 	pending, err := d.Store.PendingDigests(ctx, now)
 	if err != nil {
-		return errors.Join(err, errors.Join(failures...))
+		return err
 	}
 	for _, job := range pending {
 		if err := d.prepare(ctx, job); err != nil {

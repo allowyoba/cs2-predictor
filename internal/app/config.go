@@ -395,7 +395,7 @@ func loadSyncIntervals(cfg *Config) error {
 	if cfg.SyncPollCloseDelay, err = envDurationMillis("SYNC_POLL_CLOSE_DELAY_MS", 5000); err != nil {
 		return err
 	}
-	if cfg.DigestCheckDelay, err = envDurationMillis("DIGEST_CHECK_DELAY_MS", 60000); err != nil {
+	if cfg.DigestCheckDelay, err = digestInterval(); err != nil {
 		return err
 	}
 	if cfg.OutboxDelay, err = envDurationMillis("OUTBOX_DELAY_MS", 2000); err != nil {
@@ -842,7 +842,19 @@ func loadTelegramClient(cfg *Config) error {
 	return nil
 }
 
-func LoadWorkerConfig() (Config, error) { return loadBackgroundConfig() }
+func digestInterval() (time.Duration, error) {
+	return envDurationMillis("DIGEST_CHECK_DELAY_MS", 60000)
+}
+
+func LoadWorkerConfig() (Config, error) {
+	cfg, err := loadBackgroundConfig()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.DigestCheckDelay, err = digestInterval()
+	return cfg, err
+}
+
 func LoadDeliveryConfig() (Config, error) {
 	cfg, err := loadMatchBackground("delivery", 20)
 	if err != nil {

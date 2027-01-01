@@ -186,11 +186,28 @@ func run() error {
 
 	clusterLock := pg.NewClusterLock(pool)
 	outbox := pg.NewOutbox(pool)
+	chats := pg.NewChatRepository(pool)
+	runTx := app.TxRunner(func(ctx context.Context, fn func(context.Context) error) error {
+		return pg.RunInTx(ctx, pool, fn)
+	})
+	scoringRepo := pg.NewScoringRepository(pool)
+	reportStore := pg.NewScheduledReportRepository(pool)
+	oddsRepo := pg.NewOddsRepository(pool)
+	oddsRepo.Bookmaker = app.InternalOddsSource
+	digests := &app.DigestScheduler{
+		Odds:    oddsRepo,
+		Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
+		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
+	}
+	runBackground := func(name string, delay time.Duration, job func(context.Context)) {
+		runBackgroundAfter(name, delay, 0, job)
+	}
 	confirmation := pg.NewRecurringJob(pool, "confirm-results", 1)
 	startWorker := func() {
 		if !cfg.SchedulingEnabled {
 			return
 		}
+		runBackground("prepare-digests", cfg.DigestCheckDelay, digests.PreparePending)
 		runBackgroundAfter("confirm-results", 10*time.Second, 22*time.Second, func(ctx context.Context) {
 			start := time.Now()
 			claimed, n, err := confirmation.Run(ctx, func(tx context.Context) (int, error) {
@@ -275,13 +292,8 @@ func run() error {
 		pandaProvider = pandascore.NewProvider(pandaConfig, pandaHTTP)
 		pandaProvider.Budget = pg.NewPandaScoreBudget(pool)
 	}
-	chats := pg.NewChatRepository(pool)
 	subscriptions := pg.NewSubscriptionRepository(pool)
 	targetSubscriptions := pg.NewTargetSubscriptionRepository(pool)
-
-	runTx := app.TxRunner(func(ctx context.Context, fn func(context.Context) error) error {
-		return pg.RunInTx(ctx, pool, fn)
-	})
 
 	// --- enrichment (optional; PandaScore remains the sole source of truth
 	// for events/matches/schedule/results — this only ever adds cached,
@@ -388,9 +400,7 @@ func run() error {
 	predictionsRepo := pg.NewPredictionRepository(pool)
 	predictionsRepo.ReminderLead = cfg.PollReminderLead
 	predictionsRepo.OnSaved = pollMessages.PollSaved
-	scoringRepo := pg.NewScoringRepository(pool)
 	settlementRepo := pg.NewSettlementRepository(pool)
-	reportStore := pg.NewScheduledReportRepository(pool)
 	if remoteMedia {
 		matchcard.DefaultRenderer = matchcard.NewRemoteRenderer("http://media:8080", commit)
 	}
@@ -399,8 +409,6 @@ func run() error {
 	pendingApprovals := pg.NewPendingApprovalRepository(pool)
 	adminActions := pg.NewAdminActionRepository(pool)
 	invitations := pg.NewInvitationRepository(pool)
-	oddsRepo := pg.NewOddsRepository(pool)
-	oddsRepo.Bookmaker = app.InternalOddsSource
 	internalOdds := app.NewInternalOdds(oddsRepo, clock)
 	completion := app.NewEventCompletionService(catalog, subscriptions, chats, scoringRepo, scoringRepo, outbox, clock, runTx, log).
 		WithPersonalRecaps(chats).WithSwitches(chats)
@@ -548,9 +556,6 @@ func run() error {
 	if role == roleGame || role == roleDelivery {
 		synchronizer.PollClosures = catalog
 	}
-	runBackground := func(name string, delay time.Duration, job func(context.Context)) {
-		runBackgroundAfter(name, delay, 0, job)
-	}
 
 	startGame := func() {
 		if !cfg.SchedulingEnabled || !role.runs("apply-match-snapshots") {
@@ -599,11 +604,6 @@ func run() error {
 	electionRepo := pg.NewElectionRepository(pool)
 	electionGateway := &telegram.ElectionGateway{Cards: cards, Widgets: widgets, Client: telegramClient, Chats: chats, Texts: texts}
 	elections := &app.ElectionService{Chats: chats, Active: chats, Scoring: scoringRepo, Store: electionRepo, Switches: chats, Gateway: electionGateway, Clock: clock, Lock: clusterLock, Outbox: outbox, RunTx: runTx, Log: log}
-	digests := &app.DigestScheduler{
-		Odds:    oddsRepo,
-		Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
-		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
-	}
 	holidays := &app.HolidayScheduler{
 		Chats: chats, Store: reportStore, Outbox: outbox, Switches: chats,
 		Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
@@ -754,7 +754,11 @@ func run() error {
 
 		runBackgroundAfter("topic-schedules", 30*time.Second, 10*time.Second, updateHandler.RefreshSchedules)
 
-		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
+		digestJob := digests.Schedule
+		if role == roleAll {
+			digestJob = digests.Dispatch
+		}
+		runBackground("digests", cfg.DigestCheckDelay, digestJob)
 		runBackground("holiday-greetings", cfg.DigestCheckDelay, holidays.Dispatch)
 		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)
 		startIntelligence(httpClient)

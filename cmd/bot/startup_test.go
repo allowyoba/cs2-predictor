@@ -17,7 +17,11 @@ func TestStartupPriorities(t *testing.T) {
 	}
 	seen := map[time.Duration]string{}
 	for name, offset := range startupOffsets {
-		if !roleAll.runs(name) || offset <= 0 || offset >= time.Minute || seen[offset] != "" {
+		owner := roleAll
+		if name == "prepare-digests" {
+			owner = roleWorker
+		}
+		if !owner.runs(name) || offset <= 0 || offset >= time.Minute || seen[offset] != "" {
 			t.Fatalf("invalid startup slot for %s", name)
 		}
 		seen[offset] = name

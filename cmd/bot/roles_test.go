@@ -50,6 +50,12 @@ func TestEveryTimerHasOneSplitOwner(t *testing.T) {
 			}
 			continue
 		}
+		if name == "prepare-digests" {
+			if owners != 1 || !roleWorker.runs(name) || roleAll.runs(name) {
+				t.Fatal("only split worker prepares digests separately")
+			}
+			continue
+		}
 		if name == "recover-odds-votes" {
 			if owners != 1 || !roleAPI.runs(name) || roleAll.runs(name) {
 				t.Fatal("only split API may schedule odds vote recovery")

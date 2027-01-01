@@ -28,6 +28,8 @@ func (r runtimeRole) runs(name string) bool {
 		return r == roleAPI || r == roleScheduler
 	case "menu-cleanup", "crest-emoji", "outbox", "repair-poll-publications", "close-due-polls":
 		return r.owns(roleDelivery)
+	case "prepare-digests":
+		return r == roleWorker
 	case "confirm-results":
 		return r.owns(roleWorker)
 	case "logo-mirror", "enrichment-cache-hltv", "enrichment-cache-valve-apify",
