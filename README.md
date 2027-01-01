@@ -215,6 +215,11 @@ Search replies retain their selected group across tabs. Moderator assignment, su
 and tournament topic bindings are accessible here; topic bindings accept a topic ID (zero clears it).
 Personal name/timezone, quiet hours, publication timing and all chat notification switches are also
 editable directly in the native settings screen.
+Dota 2 forecast history uses confirmed game winners by team ID and optional
+durations from the complete series revision available before the prediction.
+Kills are never a substitute for game wins. Missing game details leave the
+series result available and do not trigger extra requests.
+
 Personal points efficiency divides awarded points by the sum of exact-score awards
 for the same settled picks in the selected sample (up to 500 latest predictions).
 Each poll uses its own points scale. A miss contributes zero points and its full

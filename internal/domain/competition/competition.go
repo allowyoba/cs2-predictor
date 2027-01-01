@@ -435,14 +435,16 @@ type MatchDeadlineCheck struct {
 
 // ConfirmGames checks the whole series before accepting any individual winner.
 func (m Match) ConfirmGames(games []GameResult) bool {
-	if m.Status != MatchFinished || m.Score == nil || !m.ParticipantsKnown() || !m.Format.IsFinalScore(*m.Score) || len(games) != m.Score.First+m.Score.Second {
+	if m.Status != MatchFinished || m.Score == nil || !m.distinctExternalTeams() || !m.Format.IsFinalScore(*m.Score) || len(games) != m.Score.First+m.Score.Second {
 		return false
 	}
+	seen := make(map[string]bool, len(games))
 	var wins MatchScore
 	for _, g := range games {
-		if g.ExternalID == "" || g.WinnerExternalID == "" || m.Format.IsFinalScore(wins) {
+		if seen[g.ExternalID] || g.ExternalID == "" || g.WinnerExternalID == "" || m.Format.IsFinalScore(wins) {
 			return false
 		}
+		seen[g.ExternalID] = true
 		switch g.WinnerExternalID {
 		case m.FirstTeam.ExternalID:
 			wins.First++
@@ -453,6 +455,10 @@ func (m Match) ConfirmGames(games []GameResult) bool {
 		}
 	}
 	return wins == *m.Score
+}
+
+func (m Match) distinctExternalTeams() bool {
+	return m.ParticipantsKnown() && m.FirstTeam.ExternalID != "" && m.SecondTeam.ExternalID != "" && m.FirstTeam.ExternalID != m.SecondTeam.ExternalID
 }
 
 // SnapshotSchedule follows the active collector across restarts.
