@@ -354,32 +354,5 @@ func (r *AIPredictionRepository) contextRankings(ctx context.Context, m competit
 	if event == nil {
 		return rankings, nil
 	}
-	var sources []string
-	for _, source := range []enrichment.Source{enrichment.SourceValveVRS, enrichment.SourceHLTV, enrichment.SourceOpenDota} {
-		if enrichment.RanksGame(source, event.Game) {
-			sources = append(sources, string(source))
-		}
-	}
-	if len(sources) == 0 {
-		return rankings, nil
-	}
-	rows, err := executor(ctx, r.pool).Query(ctx, `
- SELECT team_id,source,global_rank,regional_rank,COALESCE(region,''),points,previous_global_rank,published_at,fetched_at
- FROM team_ranking WHERE team_id IN ($1,$2) AND source=ANY($3::text[])
- ORDER BY array_position($3::text[],source::text),team_id=$1 DESC`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, sources)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var ranking enrichment.TeamRanking
-		var fetched time.Time
-		if err := rows.Scan(&ranking.TeamID.Value, &ranking.Source, &ranking.GlobalRank, &ranking.RegionalRank, &ranking.Region, &ranking.Points, &ranking.PreviousGlobalRank, &ranking.PublishedAt, &fetched); err != nil {
-			return nil, err
-		}
-		if enrichment.RankingAvailable(ranking.PublishedAt, fetched, now) {
-			rankings = append(rankings, ranking)
-		}
-	}
-	return rankings, rows.Err()
+	return NewEnrichmentRepository(r.pool).matchRankings(ctx, m.FirstTeam.ID, m.SecondTeam.ID, event.Game, &now)
 }

@@ -311,39 +311,28 @@ func TestPollHistoryUsesLocalResultsPerSide(t *testing.T) {
 
 // --- Send() integration tests: exercise the real HTTP payload ---
 
-// fakeRankingRepository is a minimal enrichment.RankingRepository — only
-// FindRankings is exercised by PollGateway.Send. Send now queries this
-// repository once per configured ranking source (VRS, HLTV): a test that
-// only sets rankings gets that same data back regardless of which source
-// asked (fine for tests that don't care about per-source scoping); a test
-// that needs the two sources to differ sets bySource instead.
 type fakeRankingRepository struct {
 	rankings map[common.TeamID]enrichment.TeamRanking
 	bySource map[enrichment.Source]map[common.TeamID]enrichment.TeamRanking
 	err      error
 }
 
-func (f *fakeRankingRepository) SaveRanking(context.Context, enrichment.TeamRanking) error {
-	return nil
-}
-func (f *fakeRankingRepository) FindRanking(context.Context, common.TeamID, enrichment.Source) (*enrichment.TeamRanking, error) {
-	return nil, nil
-}
-func (f *fakeRankingRepository) FindRankings(_ context.Context, teamIDs []common.TeamID, source enrichment.Source) (map[common.TeamID]enrichment.TeamRanking, error) {
-	if f.err != nil {
-		return nil, f.err
+func (f *fakeRankingRepository) PollRankings(_ context.Context, first, second common.TeamID) ([]enrichment.TeamRanking, error) {
+	var out []enrichment.TeamRanking
+	sources := f.bySource
+	if sources == nil {
+		sources = map[enrichment.Source]map[common.TeamID]enrichment.TeamRanking{enrichment.SourceValveVRS: f.rankings, enrichment.SourceHLTV: f.rankings}
 	}
-	src := f.rankings
-	if f.bySource != nil {
-		src = f.bySource[source]
-	}
-	out := map[common.TeamID]enrichment.TeamRanking{}
-	for _, id := range teamIDs {
-		if r, ok := src[id]; ok {
-			out[id] = r
+	for source, rows := range sources {
+		for _, id := range []common.TeamID{first, second} {
+			if row, ok := rows[id]; ok {
+				row.TeamID = id
+				row.Source = source
+				out = append(out, row)
+			}
 		}
 	}
-	return out, nil
+	return out, f.err
 }
 
 // factsCatalog wraps dataCatalog to additionally implement
