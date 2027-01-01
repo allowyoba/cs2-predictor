@@ -92,6 +92,9 @@ func (l *ClusterLock) Execute(ctx context.Context, name string, action func(ctx 
 
 	work, cancel := context.WithCancelCause(ctx)
 	owner := &lockOwner{session: conn, cancel: cancel}
+	if name == menuSetupLock {
+		work = context.WithValue(work, menuOwnerKey{}, owner)
+	}
 	if name == "cs2predictor:outbox" {
 		work = context.WithValue(work, outboxOwnerKey{}, owner)
 	}
@@ -173,6 +176,10 @@ func (o *Outbox) deliveryWrite(ctx context.Context, query string, args ...any) e
 		_, err := executor(ctx, o.pool).Exec(ctx, query, args...)
 		return err
 	}
+	return owner.write(ctx, query, args...)
+}
+
+func (owner *lockOwner) write(ctx context.Context, query string, args ...any) error {
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
 	if owner.session == nil || InTransaction(ctx) {

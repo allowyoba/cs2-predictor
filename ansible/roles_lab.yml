@@ -108,6 +108,23 @@
           delay: 2
           changed_when: false
 
+        - name: Restart only the scheduler after receipt persistence
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['restart', 'scheduler'] }}"
+          changed_when: true
+
+        - name: Require a new watchdog check with no repeated menu writes
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', 'mock', 'cat', '/tmp/lab-scheduler'] }}"
+          register: scheduler_restart
+          until: >-
+            scheduler_restart.rc == 0 and
+            scheduler_restart.stdout.count('W') > scheduler_calls.stdout.count('W') and
+            scheduler_restart.stdout | replace('W', '') == scheduler_calls.stdout | replace('W', '')
+          retries: 12
+          delay: 2
+          changed_when: false
+
         - name: Read job registrations
           ansible.builtin.command:
             argv: "{{ compose_args + ['exec', '-T', item, 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"

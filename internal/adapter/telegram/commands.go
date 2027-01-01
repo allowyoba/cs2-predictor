@@ -109,18 +109,13 @@ func privateCommands(locale common.LocaleCode) []BotCommand {
 	}
 }
 
-// RegisterCommands pushes the "/" command hints to Telegram for both chat
-// kinds (group/private) and both client languages this bot understands.
-// The empty language_code call is the fallback Telegram shows to a client
-// in any language with no explicit entry — set to Russian, this project's
-// primary locale (see README) — and is deliberately overwritten by neither
-// a group's nor a user's own in-bot locale choice: Telegram only lets this
-// vary by the *client's* language, which the bot doesn't control.
-//
-// Best-effort by design: called once at startup, a failure here means
-// people briefly miss the autocomplete hints, not that the bot can't serve
-// requests — callers should log a failure rather than treat it as fatal.
-func RegisterCommands(ctx context.Context, client *Client) error {
+type menuWrite struct {
+	slot, method string
+	body         map[string]any
+}
+
+func commandWrites() []menuWrite {
+	var writes []menuWrite
 	scopes := []struct {
 		scope    botCommandScope
 		commands func(common.LocaleCode) []BotCommand
@@ -138,17 +133,22 @@ func RegisterCommands(ctx context.Context, client *Client) error {
 		{"en", common.LocaleEN},
 	}
 	for _, lang := range languages {
-		if _, err := client.Call(ctx, "deleteMyCommands", map[string]any{
+		writes = append(writes, menuWrite{"default:" + lang.code, "deleteMyCommands", map[string]any{
 			"scope": botCommandScope{Type: "default"}, "language_code": lang.code,
-		}); err != nil {
-			return err
-		}
+		}})
 	}
 	for _, s := range scopes {
 		for _, lang := range languages {
-			if err := client.SetMyCommands(ctx, s.commands(lang.locale), s.scope, lang.code); err != nil {
-				return err
-			}
+			writes = append(writes, menuWrite{s.scope.Type + ":" + lang.code, "setMyCommands", commandPayload(s.commands(lang.locale), s.scope, lang.code)})
+		}
+	}
+	return writes
+}
+
+func RegisterCommands(ctx context.Context, client *Client) error {
+	for _, w := range commandWrites() {
+		if _, err := client.Call(ctx, w.method, w.body); err != nil {
+			return err
 		}
 	}
 	return nil

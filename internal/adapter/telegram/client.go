@@ -232,17 +232,12 @@ var (
 	scopeAllChatAdministrators = botCommandScope{Type: "all_chat_administrators"}
 )
 
-// SetMyCommands registers the "/" command hints Telegram shows while typing,
-// scoped to either private or group chats and optionally to one client
-// language (empty languageCode is the fallback shown to every language that
-// has no explicit entry of its own).
-func (c *Client) SetMyCommands(ctx context.Context, commands []BotCommand, scope botCommandScope, languageCode string) error {
+func commandPayload(commands []BotCommand, scope botCommandScope, languageCode string) map[string]any {
 	payload := map[string]any{"commands": commands, "scope": scope}
 	if languageCode != "" {
 		payload["language_code"] = languageCode
 	}
-	_, err := c.Call(ctx, "setMyCommands", payload)
-	return err
+	return payload
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {

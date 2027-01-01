@@ -33,7 +33,10 @@ func (m *CardManager) mediaFile(ctx context.Context, media matchcard.Media, kind
 	return key, id
 }
 func (m *CardManager) botID() int64 {
-	id, _ := strconv.ParseInt(strings.SplitN(m.Client.config.Token, ":", 2)[0], 10, 64)
+	return m.Client.botID()
+}
+func (c *Client) botID() int64 {
+	id, _ := strconv.ParseInt(strings.SplitN(c.config.Token, ":", 2)[0], 10, 64)
 	return id
 }
 func (m *CardManager) rememberMedia(ctx context.Context, key, kind string, raw json.RawMessage) {

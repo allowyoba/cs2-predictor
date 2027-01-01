@@ -251,14 +251,7 @@ func run() error {
 
 		}
 		backgroundJobs.Go(func() {
-			taskCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
-			defer cancel()
-			if err := telegram.RegisterCommands(taskCtx, telegramClient); err != nil && taskCtx.Err() == nil {
-				log.Warn("registering telegram command hints failed", "reason", common.OperationalFailure(err))
-			}
-			if err := telegramClient.SetChatMenuButton(taskCtx, cfg.MiniAppURL); err != nil && taskCtx.Err() == nil {
-				log.Warn("registering telegram private menu failed", "reason", common.OperationalFailure(err))
-			}
+			telegramClient.SyncMenu(ctx, pg.NewTelegramMedia(pool), cfg.MiniAppURL, cfg.JobTimeout, log)
 		})
 		backgroundJobs.Go(func() {
 			adminAlerter.RunReleaseAnnouncement(app.WithStartupTask(ctx, "release-announcement"), version, commit, cfg.JobTimeout)
