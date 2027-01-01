@@ -175,14 +175,10 @@ type UpdateHandler struct {
 
 	// --- provider health (see /provider_status, provider_status.go) ---
 
-	// ProviderGateway backs the PandaScore/competition-provider section of
-	// /provider_status. Nil (e.g. in tests that don't wire one) simply
-	// omits that section.
-	ProviderGateway *app.CompetitionProviderGateway
-	// EnrichmentState and EnrichmentSources back the per-source sections —
-	// the same provider_sync_state data /healthz/ready already
-	// exposes, just human-readable inside a DM. Nil/empty omits them.
-	EnrichmentState   enrichment.SyncStateRepository
+	ProviderHealth  func(context.Context) (app.HealthStatus, map[string]any, error)
+	EnrichmentState interface {
+		States(context.Context, []enrichment.Source) (map[enrichment.Source]*enrichment.SyncState, error)
+	}
 	EnrichmentSources []enrichment.Source
 	// EnrichmentIntervals is how often each source is expected to run, so
 	// the status screen can say whether a timestamp is late rather than

@@ -84,3 +84,56 @@ func TestReadinessRestoresOnlyFreshSuccessfulCollection(t *testing.T) {
 	}
 	check(start(), app.HealthDown)
 }
+
+func TestOperatorHealthWithoutProviderRequests(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	clock := &oddsTestClock{now: now}
+	cfg := app.DefaultProviderRoutingConfig()
+	repo := pg.NewCompetitionRepository(pool)
+	src := &freshnessProvider{fail: true}
+	g, err := app.NewCompetitionProviderGateway([]competition.DataProvider{src}, cfg, nil, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	split := app.OperatorHealth(nil, repo, cfg, clock)
+	compact := app.OperatorHealth(g, repo, cfg, clock)
+	check := func(want app.HealthStatus, last string) {
+		t.Helper()
+		before := src.calls
+		for _, read := range []func(context.Context) (app.HealthStatus, map[string]any, error){split, compact} {
+			status, details, err := read(ctx)
+			if err != nil || status != want || details["lastSuccess"] != last || src.calls != before {
+				t.Fatalf("status=%s want %s, calls=%d, error=%v", status, want, src.calls-before, err)
+			}
+		}
+	}
+	check(app.HealthUnknown, "never")
+	if err := repo.RecordProviderSuccess(ctx, "OTHER", now); err != nil {
+		t.Fatal(err)
+	}
+	clock.now = now.Add(cfg.HealthStartupGrace)
+	check(app.HealthDown, "never")
+	if err := repo.RecordProviderSuccess(ctx, "PANDASCORE", now); err != nil {
+		t.Fatal(err)
+	}
+	check(app.HealthUp, now.Format(time.RFC3339))
+	clock.now = now.Add(cfg.HealthMaxStaleness)
+	check(app.HealthDown, now.Format(time.RFC3339))
+	if _, err := g.UpcomingEvents(ctx); err == nil {
+		t.Fatal("expected quota failure")
+	}
+	_, details, err := compact(ctx)
+	if err != nil || details["lastFailure"] != clock.now.Format(time.RFC3339) {
+		t.Fatal("expected only the failure time")
+	}
+	if err := repo.RecordProviderSuccess(ctx, "PANDASCORE", clock.now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	check(app.HealthDown, "never")
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, _, err := split(canceled); err == nil {
+		t.Fatal("cancelled lookup reported success")
+	}
+}

@@ -38,6 +38,14 @@ class API(BaseHTTPRequestHandler):
                 calls.write(marker)
             if marker == b"W":
                 result = {"url": "https://example.test", "allowed_updates": ["poll", "poll_answer"]}
+        if self.path.endswith("/sendMessage") and self.headers.get_content_type() == "application/json":
+            msg = json.loads(request)
+            marker = {"990031": b"A", "990032": b"B"}.get(str(msg.get("chat_id")))
+            if marker:
+                text = msg.get("text", "")
+                with open("/tmp/lab-status", "ab") as calls:
+                    calls.write(marker if "PandaScore" in text and "🟢" in text else b"X")
+                result = {"message_id": 990040}
         if self.path.endswith("/sendPoll"):
             if self.headers.get_content_type() == "multipart/form-data":
                 from email.parser import BytesParser

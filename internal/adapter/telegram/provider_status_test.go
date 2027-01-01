@@ -11,25 +11,22 @@ import (
 	"cybersport-predictor/internal/platform/common"
 )
 
-// fakeSyncStateRepo is a minimal enrichment.SyncStateRepository — only
-// State is exercised by providerStatusView.
 type fakeSyncStateRepo struct {
 	states map[enrichment.Source]*enrichment.SyncState
 	err    error
+	calls  int
 }
 
-func (f *fakeSyncStateRepo) RecordSuccess(context.Context, enrichment.Source) error { return nil }
-func (f *fakeSyncStateRepo) RecordFailure(context.Context, enrichment.Source, string) error {
-	return nil
-}
-func (f *fakeSyncStateRepo) State(_ context.Context, provider enrichment.Source) (*enrichment.SyncState, error) {
-	if f.err != nil {
-		return nil, f.err
+func (f *fakeSyncStateRepo) States(_ context.Context, sources []enrichment.Source) (map[enrichment.Source]*enrichment.SyncState, error) {
+	f.calls++
+	states := map[enrichment.Source]*enrichment.SyncState{}
+	for _, source := range sources {
+		states[source] = f.states[source]
+		if states[source] == nil {
+			states[source] = &enrichment.SyncState{Provider: source}
+		}
 	}
-	if st, ok := f.states[provider]; ok {
-		return st, nil
-	}
-	return &enrichment.SyncState{Provider: provider}, nil
+	return states, f.err
 }
 
 func providerStatusMsg(userID int64) *Message {
@@ -42,13 +39,18 @@ func TestProviderStatus_DeniedForNonRootOperator(t *testing.T) {
 	defer srv.Close()
 	handler, _ := newTestHandler(t, srv)
 	handler.TeamMatchOperatorChatIDs = []int64{1}
-	handler.EnrichmentState = &fakeSyncStateRepo{}
+	handler.ProviderHealth = func(context.Context) (app.HealthStatus, map[string]any, error) {
+		t.Fatal("unauthorized provider read")
+		return "", nil, nil
+	}
+	states := &fakeSyncStateRepo{}
+	handler.EnrichmentState = states
 	handler.EnrichmentSources = []enrichment.Source{enrichment.SourceValveVRS}
 
 	if err := handler.handlePrivateMessage(context.Background(), providerStatusMsg(2)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(findSendMessageText(t, *calls), ru(t, "error.forbidden")) {
+	if states.calls != 0 || !strings.Contains(findSendMessageText(t, *calls), ru(t, "error.forbidden")) {
 		t.Fatalf("expected forbidden reply for a non-root user, got %q", findSendMessageText(t, *calls))
 	}
 }
@@ -228,5 +230,29 @@ func TestProviderStatus_MarksAnErrorTheSourceRecoveredFromAsPast(t *testing.T) {
 	}
 	if strings.Contains(failing.text, ru(t, "providers.last_error_resolved")) {
 		t.Fatalf("a live failure must not be labelled resolved: %q", failing.text)
+	}
+}
+
+func TestProviderStatusBatchedAcrossGames(t *testing.T) {
+	srv, _ := newRecordingServer(t)
+	defer srv.Close()
+	h, _ := newTestHandler(t, srv)
+	states := &fakeSyncStateRepo{}
+	h.EnrichmentState = states
+	h.EnrichmentSources = []enrichment.Source{enrichment.SourceHLTV, enrichment.SourceValveVRS, enrichment.SourceOpenDota}
+	h.ProviderHealth = func(context.Context) (app.HealthStatus, map[string]any, error) {
+		return app.HealthUnknown, nil, context.DeadlineExceeded
+	}
+	for i, locale := range []common.LocaleCode{common.LocaleRU, common.LocaleEN} {
+		rows := h.collectProviderRows(t.Context(), locale)
+		if len(rows) != 4 || states.calls != i+1 {
+			t.Fatal("expected a single ranking query and all sources")
+		}
+		if !strings.Contains(rows[0].text, "PandaScore") || !strings.Contains(rows[0].text, h.Texts.Get("providers.status_error", locale)) || strings.Contains(rows[0].text, "deadline") {
+			t.Fatal("missing or unsafe error")
+		}
+		if !strings.Contains(rows[3].text, "OpenDota") || rows[3].severity != severityUnknown {
+			t.Fatal("missing Dota status")
+		}
 	}
 }

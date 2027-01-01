@@ -7,7 +7,7 @@ x-database: &database
 
 x-runtime: &runtime
   image: ${ROLE_TEST_IMAGE:?set the local test image}
-  environment:
+  environment: &runtime_env
     <<: *database
     TELEGRAM_BOT_TOKEN: "100001:fixture-token"
     CREST_EMOJI_OWNER_ID: "100002"
@@ -104,6 +104,9 @@ services:
   api:
     <<: *runtime
     command: ["api", "--media"]
+    environment:
+      <<: *runtime_env
+      DEPLOY_NOTIFY_CHAT_IDS: "990031,990032"
     networks: [default, render]
   game:
     <<: *runtime

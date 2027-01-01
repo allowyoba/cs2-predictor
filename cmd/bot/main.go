@@ -774,7 +774,7 @@ func run() error {
 		TeamSnapshots:      enrichmentRepo,
 
 		TeamMatchOperatorChatIDs: cfg.TeamMatchOperatorChatIDs,
-		ProviderGateway:          gateway,
+		ProviderHealth:           app.OperatorHealth(gateway, catalog, cfg.Providers, clock),
 		EnrichmentState:          enrichmentRepo,
 		EnrichmentSources:        enrichmentSources,
 		EnrichmentIntervals:      enrichmentBuilt.Intervals,
