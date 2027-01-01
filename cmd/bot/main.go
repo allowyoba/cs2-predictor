@@ -780,8 +780,12 @@ func run() error {
 	}
 	webhookHandler := telegram.NewWebhookHandler(telegramConfig, updateHandler)
 
-	runBackground("database-state", time.Minute, stateSampler.Sample)
-	runBackground("player-activity", 15*time.Minute, activity.Sample)
+	sampleState, sampleActivity := stateSampler.Sample, activity.Sample
+	if role == roleAPI {
+		sampleState, sampleActivity = stateSampler.SampleShared, activity.SampleShared
+	}
+	runBackground("database-state", time.Minute, sampleState)
+	runBackground("player-activity", 15*time.Minute, sampleActivity)
 
 	if cfg.SchedulingEnabled {
 		runBackground("recover-odds-votes", time.Minute, func(ctx context.Context) {

@@ -165,10 +165,13 @@ var databaseStateSQL = strings.ReplaceAll(`WITH unavailable AS (`+unavailableOut
  (SELECT count(*) FROM (`+urgentPublicationSQL+`) due WHERE scheduled_at<=now()+interval '10 minutes')
  FROM queue CROSS JOIN deliveries`, "$1", strconv.Itoa(common.OutboxMaxAttempts))
 
-func (s *StateSampler) Sample(ctx context.Context) {
+type stateSnapshot struct {
+	Health common.DeliveryHealth
+	Values map[string]float64
+}
+
+func (s *StateSampler) read(ctx context.Context, now time.Time) (stateSnapshot, error) {
 	var health common.DeliveryHealth
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
 	var checks []awardCheck
 	var weekSamples, weekP95, monthSamples, monthP95 float64
 	var urgent, published, late float64
@@ -178,8 +181,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge float64
 	var matchAttempts, electionAttempts, unlinkedPolls, staleJobs, failedJobs float64
 	var surveyOverdue, summaryOverdue, electionOverdue float64
-	now := time.Now().UTC()
-	err := s.pool.QueryRow(ctx, databaseStateSQL).Scan(
+	err := executor(ctx, s.pool).QueryRow(ctx, databaseStateSQL).Scan(
 		&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge,
 		&settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore,
 		&health.Ready, &health.Held, &health.Retry, &health.Deferred, &health.Confirmed, &health.Uncertain,
@@ -188,9 +190,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		&regularToday, &deadlineToday, &regularYesterday, &deadlineYesterday,
 		&delivered, &deliveryP95, &weekSamples, &weekP95, &monthSamples, &monthP95, &surveyOverdue, &summaryOverdue, &electionOverdue, &matchAttempts, &electionAttempts, &unlinkedPolls, &staleJobs, &failedJobs, &urgent)
 	if err != nil {
-		s.health.Store(nil)
-		s.up.Set(0)
-		return
+		return stateSnapshot{}, err
 	}
 	for _, check := range checks {
 		if check.inconsistent() {
@@ -203,8 +203,7 @@ func (s *StateSampler) Sample(ctx context.Context) {
 	health.OldestSeconds = settlementAge
 	health.DetectionSamples, health.DetectionP95 = int(discoverySamples), discoveryP95
 	health.DeliverySamples, health.DeliveryP95 = int(delivered), deliveryP95
-	s.health.Store(&health)
-	for name, value := range map[string]float64{
+	values := map[string]float64{
 		"result_delivery_ready": float64(health.Ready), "result_delivery_held": float64(health.Held),
 		"result_delivery_retry": float64(health.Retry), "result_delivery_deferred": float64(health.Deferred),
 		"result_delivery_confirmed_pending": float64(health.Confirmed), "result_delivery_uncertain": float64(health.Uncertain),
@@ -226,9 +225,31 @@ func (s *StateSampler) Sample(ctx context.Context) {
 		"match_poll_unconfirmed": matchAttempts, "annual_poll_reserved": electionAttempts,
 		"poll_overdue_close": overdueClose, "finished_event_missing_result": missingScore,
 		"survey_overdue": surveyOverdue, "survey_summary_overdue": summaryOverdue, "annual_election_overdue": electionOverdue,
-		"outbox_due": due, "outbox_deferred": deferred, "outbox_exhausted": dead, "outbox_oldest_due_age_seconds": age, "odds_priced_polls": priced, "odds_enabled_event_chat_pairs": modes, "odds_requests_today": budgetDay, "odds_requests_month": budgetMonth, "menu_oldest_age_seconds": menuAge, "settlement_pending": settlementCount, "settlement_oldest_age_seconds": settlementAge} {
+		"outbox_due": due, "outbox_deferred": deferred, "outbox_exhausted": dead, "outbox_oldest_due_age_seconds": age, "odds_priced_polls": priced, "odds_enabled_event_chat_pairs": modes, "odds_requests_today": budgetDay, "odds_requests_month": budgetMonth, "menu_oldest_age_seconds": menuAge, "settlement_pending": settlementCount, "settlement_oldest_age_seconds": settlementAge}
+	return stateSnapshot{Health: health, Values: values}, nil
+}
+
+func (s *StateSampler) Sample(ctx context.Context)       { s.sample(ctx, false) }
+func (s *StateSampler) SampleShared(ctx context.Context) { s.sample(ctx, true) }
+func (s *StateSampler) sample(ctx context.Context, shared bool) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	var snap stateSnapshot
+	var err error
+	if shared {
+		snap, err = gatewaySnapshot(ctx, s.pool, "database-state:v1", time.Minute, s.read)
+	} else {
+		snap, err = s.read(ctx, time.Now().UTC())
+	}
+	if err != nil || snap.Health.At.IsZero() || len(snap.Values) == 0 {
+		s.health.Store(nil)
+		s.up.Set(0)
+		return
+	}
+	s.health.Store(&snap.Health)
+	for name, value := range snap.Values {
 		s.values.WithLabelValues(name).Set(value)
 	}
 	s.up.Set(1)
-	s.last.Set(float64(time.Now().Unix()))
+	s.last.Set(float64(snap.Health.At.Unix()))
 }

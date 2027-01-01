@@ -821,3 +821,22 @@ require a separate observed timestamp before the cutoff.
 
 Keep migration 165 during binary rollback. Earlier writers cannot maintain
 this journal. Record the gap before resuming historical comparisons.
+
+### Shared Gateway snapshots
+
+In split mode each API replica still exports both sets of gauges. Gateways
+sharing the database reuse one committed aggregate per UTC minute for
+database state and per UTC quarter-hour for player activity. The first
+request in a window computes it under a transaction advisory lock. A
+waiting replica reads after the commit or takes over after a rollback.
+Only the aggregate and its original sample time are stored. No user IDs,
+chat IDs or individual predictions are copied to `gateway_snapshot`.
+Use the original timestamp to assess freshness. Staggered replicas can
+expose different windows until their next timer tick. Do not sum these
+counts across replicas.
+
+The compact role reads directly. Migration 185 is additive. On application
+rollback leave the two versioned rows in place. Change the key version
+before changing the payload contract or the interpretation of a gauge.
+To exercise concurrent sampling and owner loss on disposable PostgreSQL,
+run `go test -tags integration ./internal/adapter/postgres -run TestGatewaySnapshots`.

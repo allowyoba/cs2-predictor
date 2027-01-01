@@ -82,9 +82,9 @@ func (a *ActivitySampler) Activity() (scoring.Activity, bool) {
 	return scoring.Activity{}, false
 }
 
-func (a *ActivitySampler) read(ctx context.Context) (scoring.Activity, error) {
-	snapshot := scoring.Activity{At: a.clock.Now().UTC()}
-	rows, err := a.pool.Query(ctx, activitySQL, snapshot.At)
+func (a *ActivitySampler) read(ctx context.Context, at time.Time) (scoring.Activity, error) {
+	snapshot := scoring.Activity{At: at}
+	rows, err := executor(ctx, a.pool).Query(ctx, activitySQL, snapshot.At)
 	if err != nil {
 		return snapshot, err
 	}
@@ -106,11 +106,19 @@ func (a *ActivitySampler) read(ctx context.Context) (scoring.Activity, error) {
 	return snapshot, nil
 }
 
-func (a *ActivitySampler) Sample(ctx context.Context) {
+func (a *ActivitySampler) Sample(ctx context.Context)       { a.sample(ctx, false) }
+func (a *ActivitySampler) SampleShared(ctx context.Context) { a.sample(ctx, true) }
+func (a *ActivitySampler) sample(ctx context.Context, shared bool) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	snapshot, err := a.read(ctx)
-	if err != nil {
+	var snapshot scoring.Activity
+	var err error
+	if shared {
+		snapshot, err = gatewaySnapshot(ctx, a.pool, "player-activity:v1", 15*time.Minute, a.read)
+	} else {
+		snapshot, err = a.read(ctx, a.clock.Now().UTC())
+	}
+	if err != nil || snapshot.At.IsZero() {
 		a.up.Set(0)
 		return
 	}
