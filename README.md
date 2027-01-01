@@ -24,7 +24,7 @@ run unattended for months.
   From a group tournament ranking, **My matches** and the participant picker open in private chat. The bot checks membership again. Match history shows five completed matches per page, up to 200 per participant and tournament.
   Tournaments shows group subscriptions. From a tournament leaderboard, Back returns to the tournament card and then to the original list page.
   Confirming a moderator invitation twice returns the same link with its original expiry. A used, revoked or expired invitation requires a fresh confirmation.
-  In private group management, the CS2 Major card previews changes to final stage standings. Disabling them resets their layout. Layout changes affect future posts and leave points intact.
+  In private group management, tournament administrators can enable separate final standings for CS2 and Dota 2 before the first scoring match. The local schedule must identify a single final and a known start for each scoring match. The preview shows the deadline, match count and stage scope. Playoffs include both brackets. CS2 also includes Stage 3 if present. Group matches and qualifiers stay outside this table. Disabling them resets their layout. Layout changes affect future posts and leave points intact.
   Results shows the latest five settled matches from that group. Profile opens a private conversation.
 
 - **Message-editing UI.** Tapping through a menu rewrites the same message instead of spamming new ones; a Back
@@ -110,9 +110,9 @@ infrastructure)</summary>
   Saving the grant and claiming the link succeed or roll back together.
 
 - **Moderator permissions** apply to bot commands, buttons and the Mini App. Tournament managers
-  handle subscriptions, event topics and Major finals. Match managers control group follows for
+  handle subscriptions, event topics and final standings. Match managers control group follows for
   teams and players. Group settings cover the default topic and games. Administrative statistics
-  include the change log and Major diagnostics. Telegram administrators manage moderator grants
+  include the change log and final standings diagnostics. Telegram administrators manage moderator grants
   and run initial setup polls.
 - **Unsubscribing or turning off a game** requires approval from another manager with the same
   permission. The bot contacts eligible managers by DM. If none are reachable, the requester can

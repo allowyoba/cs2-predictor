@@ -2,6 +2,9 @@ package postgres
 
 import (
 	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
 
 	"cybersport-predictor/internal/domain/scoring"
 	"cybersport-predictor/internal/platform/common"
@@ -12,12 +15,16 @@ const majorQualifyingStageKeys = "'stage1','stage01','stagei','stage2','stage02'
 const majorStage3Keys = "'stage3','stage03','stageiii'"
 const majorPlayoffStageKeys = "'playoffs','playoff','quarterfinals','quarterfinal','semifinals','semifinal','final','grandfinal','thirdplace','thirdplacedecider'"
 const majorFinalStageKeys = majorStage3Keys + "," + majorPlayoffStageKeys
-const majorFinalStages = "(" + majorStageName + " IN (" + majorFinalStageKeys + "))"
+const majorPlayoffs = "(" + majorStageName + " IN (" + majorPlayoffStageKeys + "))"
+const majorStageThree = "(" + majorStageName + " IN (" + majorStage3Keys + `) AND EXISTS (
+ SELECT FROM tournament_event ev JOIN game gm ON gm.id=ev.game_id WHERE ev.id=m.event_id AND gm.code='CS2'))`
+const majorFinalStages = "(" + majorPlayoffs + " OR " + majorStageThree + ")"
 
-const majorStageUnmapped = "(es.id IS NULL OR " + majorStageName + " NOT IN (" + majorQualifyingStageKeys + "," + majorFinalStageKeys + "))"
+const majorStageUnmapped = "(es.id IS NULL OR (" + majorStageName + " NOT IN (" + majorQualifyingStageKeys + "," + majorFinalStageKeys + `)
+ AND lower(btrim(es.name)) !~ '^(group( stage| [a-z0-9])?|swiss stage|.*qualifiers?|.*qualification|.*rmr)$'))`
 const majorPollPending = "(" + majorFinalStages + " AND p.id IS NOT NULL AND m.status='FINISHED' AND ms.poll_id IS NULL)"
 const majorFinalBlockerFrom = `
- FROM esport_match m LEFT JOIN event_stage es ON es.id=m.stage_id
+ FROM esport_match m LEFT JOIN event_stage es ON es.id=m.stage_id AND es.event_id=m.event_id
  LEFT JOIN match_poll p ON p.match_id=m.id AND p.chat_id=$1 AND p.status <> 'CANCELLED'
  LEFT JOIN match_settlement ms ON ms.poll_id=p.id
  WHERE m.event_id=$2 AND m.status NOT IN ('CANCELLED','POSTPONED') AND (` + majorStageUnmapped + " OR " + majorPollPending + ")"
@@ -55,7 +62,7 @@ func (r *ChatRepository) MajorFinalReady(ctx context.Context, chatID common.Chat
 	var ready bool
 	err := executor(ctx, r.pool).QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM esport_match m JOIN event_stage es ON es.id=m.stage_id
+			SELECT 1 FROM esport_match m JOIN event_stage es ON es.id=m.stage_id AND es.event_id=m.event_id
 			 WHERE m.event_id=$2 AND `+majorStageName+` IN (`+majorPlayoffStageKeys+`)
 			 AND m.status='FINISHED')
 		AND NOT EXISTS (SELECT 1 `+majorFinalBlockerFrom+`)`, chatID.Value, eventID.Value).Scan(&ready)
@@ -113,4 +120,29 @@ func (r *ChatRepository) FinalMVPs(ctx context.Context, id common.UserID) ([]sco
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// New contests require an explicit final and a known start for every scoring match.
+func (r *ChatRepository) FinalStageWindow(ctx context.Context, id common.EventID) (scoring.FinalStageWindow, error) {
+	var w scoring.FinalStageWindow
+	err := executor(ctx, r.pool).QueryRow(ctx, `
+    WITH stages AS (
+        SELECT m.scheduled_at,m.status,m.actual_started_at,m.playoff_round,
+            `+majorPlayoffs+` AS playoffs, `+majorStageThree+` AS third,
+            `+majorStageUnmapped+` AS unknown
+        FROM esport_match m LEFT JOIN event_stage es ON es.id=m.stage_id AND es.event_id=m.event_id
+        WHERE m.event_id=$1 AND m.status<>'CANCELLED'
+    )
+    SELECT min(scheduled_at) FILTER(WHERE playoffs OR third),
+           count(*) FILTER(WHERE playoffs OR third), bool_or(third)
+    FROM stages
+    HAVING NOT bool_or(unknown)
+       AND bool_and(NOT playoffs OR playoff_round<>'')
+       AND count(*) FILTER(WHERE playoffs AND playoff_round IN ('grand_final','final'))=1
+       AND bool_and(status='NOT_STARTED' AND actual_started_at IS NULL AND scheduled_at IS NOT NULL
+           AND scheduled_at>clock_timestamp()) FILTER(WHERE playoffs OR third)`, id.Value).Scan(&w.Deadline, &w.Matches, &w.StageThree)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return scoring.FinalStageWindow{}, nil
+	}
+	return w, err
 }

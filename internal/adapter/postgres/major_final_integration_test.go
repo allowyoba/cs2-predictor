@@ -20,6 +20,11 @@ import (
 )
 
 func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
+	for _, game := range []competition.GameCode{competition.GameCS2, competition.GameDota2} {
+		t.Run(string(game), func(t *testing.T) { checkFinalStandings(t, game) })
+	}
+}
+func checkFinalStandings(t *testing.T, game competition.GameCode) {
 	pool, ctx := newTestPool(t)
 	chats := pg.NewChatRepository(pool)
 	catalog := pg.NewCompetitionRepository(pool)
@@ -32,7 +37,7 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 	}
 	event, err := catalog.SaveEvent(ctx, competition.Event{
 		ID: common.NewEventID(), ExternalID: "final-scope-event", Name: "Test Major",
-		Game: competition.GameCS2, Provider: "PANDASCORE", Status: competition.EventFinished,
+		Game: game, Provider: "PANDASCORE", Status: competition.EventFinished,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -68,10 +73,21 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 	}
 	var last common.PollID
 	var pollIDs []common.PollID
-	for i, stage := range []string{"Stage 1", "Stage 2", "Stage 3", "Playoffs"} {
+	stages := []string{"Stage 1", "Stage 2", "Stage 3", "Playoffs"}
+	if game == competition.GameDota2 {
+		stages = []string{"Last Chance Qualifier", "Group A", "Playoffs", "Playoffs"}
+	}
+	for i, stage := range stages {
+		round := competition.PlayoffRound{}
+		if stage == "Playoffs" {
+			round.Code = "grand_final"
+			if i == 2 {
+				round.Code = "lower_final"
+			}
+		}
 		key := fmt.Sprintf("final-scope-%d", i)
 		match, err := catalog.SaveMatch(ctx, competition.Match{
-			ID: common.NewMatchID(), EventID: event.ID, ExternalID: key, Stage: &stage, StageExternalID: &key,
+			ID: common.NewMatchID(), EventID: event.ID, ExternalID: key, Stage: &stage, StageExternalID: &key, Round: round,
 			FirstTeam:   &competition.Team{ID: common.NewTeamID(), Name: "A", ExternalID: key + "-a"},
 			SecondTeam:  &competition.Team{ID: common.NewTeamID(), Name: "B", ExternalID: key + "-b"},
 			ScheduledAt: &now, Status: competition.MatchFinished, Format: format, Score: &competition.MatchScore{First: 2},
@@ -94,7 +110,7 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		}
 		last = poll.ID
 		pollIDs = append(pollIDs, poll.ID)
-		if stage != "Playoffs" {
+		if i != len(stages)-1 {
 			if err := settlements.MarkSettled(ctx, poll.ID, scoring.SettlementResult{Hash: "settled"}, now); err != nil {
 				t.Fatal(err)
 			}
@@ -219,6 +235,9 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		t.Fatalf("correction moved the medal to a different award date: %v, %v", awardedAt, err)
 	}
 
+	if game == competition.GameDota2 {
+		return
+	}
 	if err := pg.MigrateDownTo(ctx, sharedDSN, 114); err != nil {
 		t.Fatal(err)
 	}
@@ -383,5 +402,65 @@ func TestMajorFinalStandingsScopeAndAwardReplacement(t *testing.T) {
 		count(*) FILTER(WHERE event_type='telegram.event-recap-personal') FROM outbox_event`).Scan(&roomRecaps, &personalRecaps)
 	if err != nil || roomRecaps != 4 || personalRecaps != 1 {
 		t.Fatalf("retry should publish each recap once: room=%d, personal=%d, error=%v", roomRecaps, personalRecaps, err)
+	}
+}
+
+func TestFinalStageWindow(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	chats := pg.NewChatRepository(pool)
+	catalog := pg.NewCompetitionRepository(pool)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	for _, game := range []competition.GameCode{competition.GameCS2, competition.GameDota2} {
+		event, err := catalog.SaveEvent(ctx, competition.Event{ID: common.NewEventID(), ExternalID: "window-" + string(game), Name: "Cup", Game: game, Provider: "PANDASCORE", Status: competition.EventRunning})
+		if err != nil {
+			t.Fatal(err)
+		}
+		add := func(stage, round string, offset int) {
+			t.Helper()
+			at := now.Add(time.Duration(offset) * time.Hour)
+			key := fmt.Sprintf("%s-%d", game, offset)
+			_, err := catalog.SaveMatch(ctx, competition.Match{ID: common.NewMatchID(), EventID: event.ID, ExternalID: key, Stage: &stage, StageExternalID: &key,
+				Round: competition.PlayoffRound{Code: round}, ScheduledAt: &at, Status: competition.MatchNotStarted, Format: competition.SeriesFormat{Kind: competition.BestOf, Size: 3}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(count int, offset int) {
+			t.Helper()
+			w, err := chats.FinalStageWindow(ctx, event.ID)
+			if err != nil || w.Matches != count || (count == 0) != w.Deadline.IsZero() || count > 0 && (!w.Deadline.Equal(now.Add(time.Duration(offset)*time.Hour)) || w.StageThree != (game == competition.GameCS2)) {
+				t.Fatalf("%s window %+v: %v", game, w, err)
+			}
+		}
+		add("Last Chance Qualifier", "grand_final", -2)
+		add("Group A", "", -1)
+		add("Stage 3", "", 1)
+		add("Playoffs", "lower_final", 2)
+		add("Playoffs", "upper_final", 3)
+		check(0, 0)
+		add("Playoffs", "grand_final", 4)
+		if game == competition.GameDota2 {
+			check(3, 2)
+		} else {
+			check(4, 1)
+		}
+		add("Playoffs", "", 6)
+		check(0, 0)
+		if _, err := pool.Exec(ctx, "UPDATE esport_match SET status='POSTPONED',scheduled_at=NULL,playoff_round='lower_round_1' WHERE event_id=$1 AND scheduled_at=$2", event.ID.Value, now.Add(6*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		check(0, 0)
+		if _, err := pool.Exec(ctx, "UPDATE esport_match SET status='CANCELLED' WHERE event_id=$1 AND status='POSTPONED'", event.ID.Value); err != nil {
+			t.Fatal(err)
+		}
+		add("Unknown", "", 5)
+		check(0, 0)
+		if _, err := pool.Exec(ctx, "UPDATE esport_match SET status='CANCELLED' WHERE event_id=$1 AND scheduled_at=$2", event.ID.Value, now.Add(5*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "UPDATE esport_match SET status='RUNNING' WHERE event_id=$1 AND playoff_round='lower_final'", event.ID.Value); err != nil {
+			t.Fatal(err)
+		}
+		check(0, 0)
 	}
 }
