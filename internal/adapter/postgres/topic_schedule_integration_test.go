@@ -108,3 +108,75 @@ func TestTopicScheduleTracksOnlyOriginalOpenPolls(t *testing.T) {
 	}
 	due(now.Add(2*time.Minute), 0)
 }
+
+func TestTopicScheduleLeaseAcrossDeliveries(t *testing.T) {
+	pool, ctx, _ := normalizationFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	media := pg.NewTelegramMedia(pool)
+	b, err := media.TopicSchedule(ctx, -883, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Enabled, b.MessageID, b.Media, b.Digest = true, 16, "rich_photo", "original"
+	save := func(board common.TopicSchedule, at time.Time) {
+		t.Helper()
+		if err := media.SaveTopicSchedule(ctx, board, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() common.TopicSchedule {
+		t.Helper()
+		board, err := media.TopicSchedule(ctx, -883, 17)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return board
+	}
+	save(b, now)
+	type claim struct {
+		rows []common.TopicSchedule
+		err  error
+	}
+	race := func(at time.Time) common.TopicSchedule {
+		t.Helper()
+		results := make(chan claim, 3)
+		for range 3 {
+			go func() {
+				rows, err := pg.NewTelegramMedia(pool).DueTopicSchedules(ctx, at)
+				results <- claim{rows, err}
+			}()
+		}
+		var all []common.TopicSchedule
+		for range 3 {
+			r := <-results
+			if r.err != nil {
+				t.Fatal(r.err)
+			}
+			all = append(all, r.rows...)
+		}
+		if len(all) != 1 || all[0].LeaseUntil == nil || !all[0].LeaseUntil.Equal(at.Add(time.Minute)) {
+			t.Fatal("expected one dated lease")
+		}
+		return all[0]
+	}
+	first := race(now.Add(time.Minute))
+	second := race(now.Add(2 * time.Minute))
+	first.Digest, first.Enabled = "late", false
+	save(first, now.Add(90*time.Second))
+	if current := read(); !current.Enabled || current.Digest != "original" {
+		t.Fatal("old lease disabled replacement")
+	}
+	second.Enabled, second.Digest, second.Media = true, "fresh", b.Media
+	save(second, now.Add(121*time.Second))
+	if current := read(); !current.Enabled || current.Digest != "fresh" {
+		t.Fatal("current lease did not commit")
+	}
+	third := race(now.Add(181 * time.Second))
+	b.Enabled = false
+	save(b, now.Add(182*time.Second))
+	third.Enabled = true
+	save(third, now.Add(183*time.Second))
+	if read().Enabled {
+		t.Fatal("stale worker reactivated a stopped board")
+	}
+}

@@ -10,7 +10,7 @@ import (
 
 func TestRoleOwnership(t *testing.T) {
 	for name, owner := range map[string]runtimeRole{
-		"menu-cleanup": roleDelivery, "crest-emoji": roleDelivery, "logo-mirror": roleData,
+		"topic-schedules": roleDelivery, "annual-election": roleDelivery, "menu-cleanup": roleDelivery, "crest-emoji": roleDelivery, "logo-mirror": roleData,
 		"database-state": roleAPI, "player-activity": roleAPI,
 		"retention": roleMaintenance, "search-key-backfill": roleMaintenance, "close-due-polls": roleDelivery, "outbox": roleDelivery, "repair-poll-publications": roleDelivery, "confirm-results": roleWorker, "event-eve": roleWorker, "holiday-greetings": roleWorker,
 		"synchronize-matches": roleData, "apply-match-snapshots": roleGame, "discover-events": roleData, "event-reactions": roleGame, "poll-reminders": roleGame, "odds-lifecycle": roleGame, "check-poll-deadlines": roleData, "apply-poll-deadlines": roleGame,

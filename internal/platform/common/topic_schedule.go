@@ -7,8 +7,9 @@ import (
 
 type TopicSchedule struct {
 	PublishedPost
-	Digest  string
-	Enabled bool
+	Digest     string
+	Enabled    bool
+	LeaseUntil *time.Time
 }
 
 type TopicScheduleStore interface {

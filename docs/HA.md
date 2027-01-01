@@ -12,7 +12,7 @@ Never combine an all-in-one process and split roles on the same database.
 |---|---|---|
 | omitted or `all` | All routes | Apply migrations and run every enabled job |
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
-| `delivery` | Operations only | Outbox, poll publication, closure, cancellation, recovery, menu cleanup and crest emoji upload |
+| `delivery` | Operations only | Outbox, poll publication, closure, cancellation, recovery, menu cleanup, topic schedules, annual elections and crest emoji upload |
 | `worker` | Operations only | Result acknowledgement, digests, holiday greetings and tournament previews |
 | `game` | Operations only | Apply match snapshots, handle tournament reactions, queue closures, manage internal odds and reconcile settlements |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
@@ -21,6 +21,16 @@ Never combine an all-in-one process and split roles on the same database.
 | `media` | Private renderer and operations | Static and animated card encoding, no timers or credentials |
 | `maintenance` | Operations only | Retention and search key backfill |
 | `migrate` | None | Apply migrations and exit |
+
+When moving topic-schedules and annual-election to delivery, stop the old
+scheduler before starting the new delivery process. Reverse the order on
+rollback. Verify both jobs only on delivery. Keep DIGEST_CHECK_DELAY_MS
+consistent for the election timer. The API still authorizes /schedule and
+manual refreshes. Background edits must match the topic, message and
+one-minute lease. A superseded worker cannot save its result or reactivate
+a disabled schedule. Telegram can still accept an edit before cancellation.
+Refresh never sends a replacement post. Preserve pending election claims
+across upgrades and reconcile uncertain poll sends before any retry.
 
 In split mode stop the previous scheduler before switching logo-mirror to
 data and menu-cleanup and crest-emoji to delivery. Check their job metrics
