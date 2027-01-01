@@ -743,6 +743,12 @@ func run() error {
 	}
 	activity := pg.NewActivitySampler(registry, pool, clock)
 	stateSampler := pg.NewStateSampler(registry, pool)
+	var interactions telegram.InteractionLimiter
+	if role == roleAPI {
+		interactions = pg.TelegramInteraction{Pool: pool, Step: time.Second / telegram.DefaultInboundPerSecond, Burst: telegram.DefaultInboundBurst}
+	} else {
+		interactions = telegram.NewInboundLimiter(telegram.DefaultInboundPerSecond, telegram.DefaultInboundBurst)
+	}
 	updateHandler := &telegram.UpdateHandler{
 		Activity:       activity,
 		DeliveryHealth: stateSampler,
@@ -760,7 +766,7 @@ func run() error {
 		AdminActions: adminActions, Invitations: invitations, CrossSell: crossSellOffers, Targets: targetSubscriptions,
 		Rosters:            rosterRepo,
 		Milestones:         milestoneRepo,
-		InboundLimiter:     telegram.NewInboundLimiter(telegram.DefaultInboundPerSecond, telegram.DefaultInboundBurst),
+		InboundLimiter:     interactions,
 		TeamMatches:        enrichmentRepo,
 		TeamMatchHelpers:   enrichmentRepo,
 		TeamMatchOperators: enrichmentRepo,

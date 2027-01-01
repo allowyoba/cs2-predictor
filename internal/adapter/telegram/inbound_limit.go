@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -101,4 +102,20 @@ func updateActor(update Update) (userID int64, ok bool) {
 	default:
 		return 0, false
 	}
+}
+
+type InteractionLimiter interface {
+	Admit(ctx context.Context, botID, actorID int64) (bool, error)
+}
+
+func (l *InboundLimiter) Admit(_ context.Context, _ int64, actorID int64) (bool, error) {
+	return l.Allow(actorID), nil
+}
+
+func (h *UpdateHandler) admitInteraction(ctx context.Context, u Update) (bool, error) {
+	actor, ok := updateActor(u)
+	if !ok || h.InboundLimiter == nil || u.PreCheckoutQuery != nil || (u.Message != nil && u.Message.SuccessfulPayment != nil) {
+		return true, nil
+	}
+	return h.InboundLimiter.Admit(ctx, h.BotID, actor)
 }

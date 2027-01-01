@@ -26,7 +26,9 @@ var _ common.RetentionRepository = (*RetentionRepository)(nil)
 // suppress anything.
 func (r *RetentionRepository) DeleteProcessedUpdatesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	tag, err := executor(ctx, r.pool).Exec(ctx,
-		`WITH old_receipts AS (
+		`WITH expired_interactions AS (
+ DELETE FROM telegram_interaction WHERE full_at<now()-interval '10 minutes'
+ ), old_receipts AS (
  DELETE FROM telegram_vote_receipt r WHERE r.received_at<$1
  AND NOT EXISTS (SELECT FROM early_telegram_vote v WHERE v.update_id=r.update_id)
  ), expired_attempts AS (
