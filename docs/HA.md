@@ -12,15 +12,27 @@ Never combine an all-in-one process and split roles on the same database.
 |---|---|---|
 | omitted or `all` | All routes | Apply migrations and run every enabled job |
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
-| `delivery` | Operations only | Outbox, poll publication, closure, cancellation and recovery |
+| `delivery` | Operations only | Outbox, poll publication, closure, cancellation, recovery, menu cleanup and crest emoji upload |
 | `worker` | Operations only | Result acknowledgement |
 | `game` | Operations only | Apply match snapshots, handle tournament reactions, queue closures, manage internal odds and reconcile settlements |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
-| `data` | Operations only | Rankings and startup cache refresh, PandaScore events, match snapshots and rosters, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
+| `data` | Operations only | Logo mirroring, rankings and startup cache refresh, PandaScore events, match snapshots and rosters, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
 | `intelligence` | Operations only | AI forecasts when OPENROUTER_API_KEY is set |
 | `media` | Private renderer and operations | Static and animated card encoding, no timers or credentials |
 | `maintenance` | Operations only | Retention and search key backfill |
 | `migrate` | None | Apply migrations and exit |
+
+In split mode stop the previous scheduler before switching logo-mirror to
+data and menu-cleanup and crest-emoji to delivery. Check their job metrics
+before starting the new scheduler. Reverse the order on rollback. Keep the
+same cluster lock names. The data pool budget includes a logo mirror session
+even without a sports token. Media remains a private renderer without database
+credentials. Set CREST_EMOJI_OWNER_ID consistently on API, scheduler and
+delivery when enabled. Empty or absent disables the feature.
+API and scheduler refresh local emoji IDs from PostgreSQL every
+WATCHDOG_INTERVAL (default five minutes). Each delivery process refreshes
+after its upload pass even if a different replica held the lock. Compact mode
+uses the same delivery pass. Only the lock holder uploads emoji.
 
 Operations include liveness, readiness, metrics and version. Keep them private.
 API and scheduler use normal runtime configuration and perform
@@ -171,8 +183,8 @@ Keep migration 178 in place. Compact still closes directly.
 
 Delivery uses the Telegram token, no webhook or sports keys. Worker only
 needs process and database settings. Default pool limits are 10 for API,
-18 for scheduler, 20 for delivery and 4 for worker. Including game,
-maintenance and intelligence this totals 72 plus the data pool. Budget
+15 for scheduler, 22 for delivery and 4 for worker. Including game,
+maintenance and intelligence this totals 71 plus the data pool. Budget
 extra connections for operations and migrations. Explicit per-role
 DATABASE_POOL_SIZE overrides defaults.
 

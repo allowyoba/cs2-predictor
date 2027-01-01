@@ -316,6 +316,11 @@ func run() error {
 		if !role.runs("market-previews") || !cfg.SchedulingEnabled {
 			return
 		}
+		logoMirror := &app.LogoMirror{
+			Cache: enrichmentRepo, Games: enrichmentRepo, Client: httpClient, Clock: clock, Lock: clusterLock, Log: log,
+		}
+
+		runBackgroundAfter("logo-mirror", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 100*time.Second), logoMirror.Dispatch)
 		state := &app.ObservedSyncState{SyncStateRepository: enrichmentRepo, Observer: adminAlerter}
 		built := buildEnrichment(cfg.Enrichment, enrichmentRepo, state, catalog, subscriptions, targetSubscriptions, httpClient, clock, clusterLock, log, metrics)
 		for i, job := range built.Jobs {
@@ -584,14 +589,10 @@ func run() error {
 	mediaFiles := pg.NewTelegramMedia(pool)
 	cards := &telegram.CardManager{Files: mediaFiles, Client: telegramClient, Switches: chats, Logos: enrichmentRepo, Log: log}
 	pollGateway.Cards = cards
-	if cfg.CrestEmojiOwnerID != 0 {
-		// Emoji made on an earlier run are usable at once; the sync below
-		// only adds what is missing.
-		if ids, err := enrichmentRepo.EmojiIDs(ctx); err != nil {
-			log.Warn("crest emoji table not loaded", "error", err)
-		} else {
-			crests.Set(ids)
-		}
+	crestCache := &app.EmojiSync{Store: enrichmentRepo, Log: log, OwnerUserID: cfg.CrestEmojiOwnerID, Publish: crests.Set}
+	crestCache.Refresh(ctx)
+	if cfg.SchedulingEnabled && cfg.CrestEmojiOwnerID != 0 {
+		runBackgroundAfter("crest-cache", cfg.WatchdogInterval, cfg.WatchdogInterval, crestCache.Refresh)
 	}
 
 	widgets := &telegram.WidgetManager{Client: telegramClient, Store: pg.NewWidgetRepository(pool), Chats: chats, Switches: chats, Authorization: authorization, Scoring: scoringRepo, Clock: clock, Log: log}
@@ -670,6 +671,12 @@ func run() error {
 		if !cfg.SchedulingEnabled {
 			return
 		}
+		menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
+		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
+		emojiSync := *crestCache
+		emojiSync.Sets = telegram.EmojiSetAPI{Client: telegramClient, OwnerUserID: cfg.CrestEmojiOwnerID}
+		emojiSync.BotUsername = *botUser.Username
+		runBackgroundAfter("crest-emoji", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 125*time.Second), emojiSync.Dispatch)
 		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
 		runBackground("outbox", cfg.OutboxDelay, dispatcher.Dispatch)
@@ -732,18 +739,9 @@ func run() error {
 
 	deadLetters := &app.DeadLetterWatch{Store: outbox, Alerter: adminAlerter, Metrics: metrics, Log: log}
 
-	logoMirror := &app.LogoMirror{
-		Cache: enrichmentRepo, Games: enrichmentRepo, Client: httpClient, Clock: clock, Lock: clusterLock, Log: log,
-	}
-
-	emojiSync := &app.EmojiSync{
-		Store: enrichmentRepo, Sets: telegram.EmojiSetAPI{Client: telegramClient, OwnerUserID: cfg.CrestEmojiOwnerID},
-		Lock: clusterLock, Log: log, OwnerUserID: cfg.CrestEmojiOwnerID, BotUsername: *botUser.Username,
-		Publish: crests.Set,
-	}
 	runBackground("database-state", time.Minute, stateSampler.Sample)
 	runBackground("player-activity", 15*time.Minute, activity.Sample)
-	menuCleanup := &telegram.MenuCleanup{Store: chats, Client: telegramClient, Texts: texts, Clock: clock, Lock: clusterLock, Log: log}
+
 	if cfg.SchedulingEnabled {
 		runBackground("recover-odds-votes", time.Minute, func(ctx context.Context) {
 			_, err := clusterLock.Execute(ctx, "cs2predictor:recover-odds-votes", func(ctx context.Context) error {
@@ -753,7 +751,7 @@ func run() error {
 				log.Warn("odds vote recovery failed", "reason", common.OperationalFailure(err))
 			}
 		})
-		runBackgroundAfter("menu-cleanup", 10*time.Minute, 50*time.Second, menuCleanup.Dispatch)
+
 		runBackgroundAfter("topic-schedules", 30*time.Second, 10*time.Second, updateHandler.RefreshSchedules)
 
 		runBackground("digests", cfg.DigestCheckDelay, digests.Dispatch)
@@ -779,13 +777,7 @@ func run() error {
 		runBackground("webhook-watchdog", cfg.WatchdogInterval, webhookWatchdog.Check)
 		runBackground("dead-letter-watch", cfg.WatchdogInterval, deadLetters.Check)
 		runBackground("host-monitor", cfg.WatchdogInterval, hostMonitor.Check)
-		// Copies team crests here so no viewer's browser ever fetches one
-		// from HLTV or PandaScore. Runs on the slow watchdog cadence and
-		// does nothing at all once it has them — see app.LogoMirror.
-		runBackgroundAfter("logo-mirror", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 100*time.Second), logoMirror.Dispatch)
-		// Turns those mirrored crests into custom emoji, a few per pass.
-		// Off unless an owner for the emoji sets is configured.
-		runBackgroundAfter("crest-emoji", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 125*time.Second), emojiSync.Dispatch)
+
 	}
 	mux := httpapi.NewRouter(httpapi.RouterDeps{
 		InternalOnly: !role.servesAPI(),

@@ -164,8 +164,8 @@ func TestEmojiSyncRemembersACrestItCannotDraw(t *testing.T) {
 	if len(store.saved) != 1 || store.saved[0].CustomEmojiID != "" || store.saved[0].LogoDigest != "svg" {
 		t.Fatalf("saved = %+v", store.saved)
 	}
-	if *published != nil {
-		t.Fatalf("nothing changed for viewers, nothing to publish: %v", *published)
+	if *published == nil || len(*published) != 0 {
+		t.Fatal("unusable image should leave an empty local cache")
 	}
 }
 
@@ -235,5 +235,21 @@ func TestNextSetNumber(t *testing.T) {
 		if got := nextSetNumber(in); got != want {
 			t.Fatalf("nextSetNumber(%q) = %d, want %d", in, got, want)
 		}
+	}
+}
+
+func TestLocalCrestRefreshTracksOtherInstances(t *testing.T) {
+	id := common.NewTeamID()
+	store := &fakeEmojiStore{saved: []enrichment.TeamEmoji{{TeamID: id, CustomEmojiID: "other"}}}
+	sync, view := newTestEmojiSync(store, &fakeEmojiSets{})
+	sync.Dispatch(context.Background())
+	if (*view)[id] != "other" {
+		t.Fatal("idle uploader did not refresh")
+	}
+	sync.Sets = nil
+	store.saved = nil
+	sync.Refresh(context.Background())
+	if *view == nil || len(*view) > 0 {
+		t.Fatal("retired emoji retained by read-only replica")
 	}
 }

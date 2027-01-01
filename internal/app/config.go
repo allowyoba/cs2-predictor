@@ -285,7 +285,7 @@ func LoadConfig() (Config, error) { return loadConfig(true) }
 func LoadConsumerConfig() (Config, error) { return loadConfig(false) }
 
 func LoadAPIConfig() (Config, error)       { return splitConsumerConfig(10) }
-func LoadSchedulerConfig() (Config, error) { return splitConsumerConfig(18) }
+func LoadSchedulerConfig() (Config, error) { return splitConsumerConfig(15) }
 func splitConsumerConfig(size int) (Config, error) {
 	cfg, err := LoadConsumerConfig()
 	if err == nil && os.Getenv("DATABASE_POOL_SIZE") == "" {
@@ -454,7 +454,7 @@ func loadInteractionSettings(cfg *Config) error {
 
 func loadOperationalSettings(cfg *Config) error {
 	var err error
-	if cfg.WatchdogInterval, err = envDuration("WATCHDOG_INTERVAL", 5*time.Minute); err != nil {
+	if err = loadWatchdogInterval(cfg); err != nil {
 		return err
 	}
 	if cfg.HostLimits, err = loadHostLimits(); err != nil {
@@ -676,9 +676,14 @@ func loadDataPanda(cfg *Config) error {
 	if err != nil || cfg.SyncEventsDelay <= 0 {
 		return fmt.Errorf("invalid event discovery interval")
 	}
+	return nil
+}
+
+func loadWatchdogInterval(cfg *Config) error {
+	var err error
 	cfg.WatchdogInterval, err = envDuration("WATCHDOG_INTERVAL", 5*time.Minute)
 	if err != nil || cfg.WatchdogInterval <= 0 {
-		return fmt.Errorf("invalid roster refresh interval")
+		return fmt.Errorf("invalid watchdog interval")
 	}
 	return nil
 }
@@ -691,6 +696,9 @@ func LoadDataConfig() (Config, error) {
 	if err = loadHTTP(&cfg); err != nil {
 		return Config{}, err
 	}
+	if err = loadWatchdogInterval(&cfg); err != nil {
+		return Config{}, err
+	}
 	loadMarketConfig(&cfg)
 	if err := loadRankings(&cfg, true); err != nil {
 		return Config{}, err
@@ -700,7 +708,7 @@ func LoadDataConfig() (Config, error) {
 		return Config{}, err
 	}
 	// Each concurrent source holds a lock session and needs a free connection for work.
-	sources := len(cfg.Enrichment.ShadowKeys)
+	sources := 1 + len(cfg.Enrichment.ShadowKeys) // Logo mirror holds its own session.
 	if strings.TrimSpace(os.Getenv("PANDASCORE_TOKEN")) != "" {
 		if err := loadDataPanda(&cfg); err != nil {
 			return Config{}, err
@@ -838,6 +846,12 @@ func LoadWorkerConfig() (Config, error) { return loadBackgroundConfig() }
 func LoadDeliveryConfig() (Config, error) {
 	cfg, err := loadMatchBackground("delivery", 20)
 	if err != nil {
+		return Config{}, err
+	}
+	if os.Getenv("DATABASE_POOL_SIZE") == "" {
+		cfg.DatabasePoolSize = 22
+	}
+	if err = loadWatchdogInterval(&cfg); err != nil {
 		return Config{}, err
 	}
 	if err := loadTelegramClient(&cfg); err != nil {
