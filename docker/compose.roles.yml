@@ -124,6 +124,7 @@ services:
     networks: [default, render]
     environment:
       <<: *database
+      WATCHDOG_INTERVAL: "3s"
       CREST_EMOJI_OWNER_ID: "100002"
       TELEGRAM_BOT_TOKEN: "100001:fixture-token"
       TELEGRAM_BASE_URL: http://mock:8090

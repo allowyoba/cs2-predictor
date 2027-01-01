@@ -100,7 +100,7 @@ func testCrestPNG(t *testing.T, w, h int) []byte {
 func newTestEmojiSync(store *fakeEmojiStore, sets *fakeEmojiSets) (*EmojiSync, *map[common.TeamID]string) {
 	var published map[common.TeamID]string
 	return &EmojiSync{
-		Store: store, Sets: sets, Lock: fakeClusterLock{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Store: store, Sets: sets, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		OwnerUserID: 42, BotUsername: "test_bot",
 		Publish: func(m map[common.TeamID]string) { published = m },
 		Sleep:   func(context.Context, time.Duration) error { return nil },
@@ -116,7 +116,7 @@ func TestEmojiSyncCreatesFirstSetThenAddsToIt(t *testing.T) {
 	sets := &fakeEmojiSets{}
 	sync, published := newTestEmojiSync(store, sets)
 
-	sync.Dispatch(context.Background())
+	sync.Dispatch(t.Context(), fakeClusterLock{})
 
 	if len(sets.created) != 1 || sets.created[0] != "crests_001_by_test_bot" {
 		t.Fatalf("created = %v", sets.created)
@@ -140,7 +140,7 @@ func TestEmojiSyncOpensNextSetWhenTelegramSaysFull(t *testing.T) {
 	sets := &fakeEmojiSets{sets: map[string][]string{"crests_001_by_test_bot": {"x"}}, full: map[string]bool{"crests_001_by_test_bot": true}}
 	sync, _ := newTestEmojiSync(store, sets)
 
-	sync.Dispatch(context.Background())
+	sync.Dispatch(t.Context(), fakeClusterLock{})
 
 	if len(sets.created) != 1 || sets.created[0] != "crests_002_by_test_bot" {
 		t.Fatalf("created = %v", sets.created)
@@ -156,7 +156,7 @@ func TestEmojiSyncRemembersACrestItCannotDraw(t *testing.T) {
 	sets := &fakeEmojiSets{}
 	sync, published := newTestEmojiSync(store, sets)
 
-	sync.Dispatch(context.Background())
+	sync.Dispatch(t.Context(), fakeClusterLock{})
 
 	if len(sets.created) != 0 {
 		t.Fatalf("nothing should be uploaded: %v", sets.created)
@@ -177,7 +177,7 @@ func TestEmojiSyncStopsOnTelegramRefusalWithoutSaving(t *testing.T) {
 	sets := &fakeEmojiSets{createErr: errors.New("boom")}
 	sync, _ := newTestEmojiSync(store, sets)
 
-	sync.Dispatch(context.Background())
+	sync.Dispatch(t.Context(), fakeClusterLock{})
 
 	if len(store.saved) != 0 {
 		t.Fatalf("a failed upload must leave the team pending: %+v", store.saved)
@@ -189,7 +189,7 @@ func TestEmojiSyncIsOffWithoutAnOwner(t *testing.T) {
 	sync, _ := newTestEmojiSync(store, &fakeEmojiSets{})
 	sync.OwnerUserID = 0
 
-	sync.Dispatch(context.Background())
+	sync.Dispatch(t.Context(), fakeClusterLock{})
 
 	if len(store.saved) != 0 {
 		t.Fatal("no owner, no work")
@@ -242,7 +242,7 @@ func TestLocalCrestRefreshTracksOtherInstances(t *testing.T) {
 	id := common.NewTeamID()
 	store := &fakeEmojiStore{saved: []enrichment.TeamEmoji{{TeamID: id, CustomEmojiID: "other"}}}
 	sync, view := newTestEmojiSync(store, &fakeEmojiSets{})
-	sync.Dispatch(context.Background())
+	sync.Dispatch(t.Context(), fakeClusterLock{})
 	if (*view)[id] != "other" {
 		t.Fatal("idle uploader did not refresh")
 	}
@@ -251,5 +251,15 @@ func TestLocalCrestRefreshTracksOtherInstances(t *testing.T) {
 	sync.Refresh(context.Background())
 	if *view == nil || len(*view) > 0 {
 		t.Fatal("retired emoji retained by read-only replica")
+	}
+}
+
+func TestEmojiSyncMissingLockOnlyRefreshes(t *testing.T) {
+	id := common.NewTeamID()
+	store := &fakeEmojiStore{saved: []enrichment.TeamEmoji{{TeamID: id, CustomEmojiID: "cached"}}}
+	sync, view := newTestEmojiSync(store, &fakeEmojiSets{})
+	sync.Dispatch(t.Context(), nil)
+	if (*view)[id] != "cached" {
+		t.Fatal("missing lock prevented local refresh")
 	}
 }

@@ -678,7 +678,7 @@ func run() error {
 		emojiSync := *crestCache
 		emojiSync.Sets = telegram.EmojiSetAPI{Client: telegramClient, OwnerUserID: cfg.CrestEmojiOwnerID}
 		emojiSync.BotUsername = *botUser.Username
-		runBackgroundAfter("crest-emoji", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 125*time.Second), emojiSync.Dispatch)
+		runBackgroundAfter("crest-emoji", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 125*time.Second), func(ctx context.Context) { emojiSync.Dispatch(ctx, clusterLock) })
 		runBackground("close-due-polls", cfg.SyncPollCloseDelay, synchronizer.CloseDuePolls)
 		runBackgroundAfter("repair-poll-publications", time.Minute, 15*time.Second, publication.Reconcile)
 		runBackground("outbox", cfg.OutboxDelay, dispatcher.Dispatch)
