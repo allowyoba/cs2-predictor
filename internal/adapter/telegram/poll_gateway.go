@@ -22,7 +22,9 @@ import (
 
 // PollEnrichmentSources holds optional rankings. Form and meetings use local results.
 type PollEnrichmentSources struct {
-	Rankings enrichment.RankingRepository
+	Rankings interface {
+		PollRankings(context.Context, common.TeamID, common.TeamID) ([]enrichment.TeamRanking, error)
+	}
 }
 
 // PollGateway implements prediction.Gateway with an automatic fallback:
@@ -82,7 +84,7 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	var prefs map[string]bool
 	var facts competition.MatchFacts
 	var haveFacts bool
-	var rankings, hltvRankings map[common.TeamID]enrichment.TeamRanking
+	var snapshots []enrichment.TeamRanking
 
 	group, gctx := errgroup.WithContext(ctx)
 	// PostgreSQL transactions use one connection for all repository reads.
@@ -115,23 +117,14 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 			return nil
 		})
 	}
-	if g.enrichment.Rankings != nil && match.FirstTeam != nil && match.SecondTeam != nil {
+	if g.enrichment.Rankings != nil && match.ParticipantsKnown() {
 		group.Go(func() error {
-			r, rankErr := g.enrichment.Rankings.FindRankings(gctx, []common.TeamID{match.FirstTeam.ID, match.SecondTeam.ID}, enrichment.SourceValveVRS)
-			if rankErr != nil {
-				g.log.Warn("team ranking lookup failed, sending poll without VRS line", "matchId", match.ID.Value, "error", rankErr)
+			rows, err := g.enrichment.Rankings.PollRankings(gctx, match.FirstTeam.ID, match.SecondTeam.ID)
+			if err != nil {
+				g.log.Warn("poll ranking lookup failed", "reason", common.OperationalFailure(err))
 				return nil
 			}
-			rankings = r
-			return nil
-		})
-		group.Go(func() error {
-			r, rankErr := g.enrichment.Rankings.FindRankings(gctx, []common.TeamID{match.FirstTeam.ID, match.SecondTeam.ID}, enrichment.SourceHLTV)
-			if rankErr != nil {
-				g.log.Warn("team ranking lookup failed, sending poll without HLTV line", "matchId", match.ID.Value, "error", rankErr)
-				return nil
-			}
-			hltvRankings = r
+			snapshots = rows
 			return nil
 		})
 	}
@@ -142,20 +135,17 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 		return prediction.SentPoll{}, fmt.Errorf("%w: %s", competition.ErrEventNotFound, match.EventID.Value)
 	}
 
-	// The rankings are fetched above without knowing the game, because the
-	// event that carries it is loaded in the same batch of concurrent
-	// reads. Dropping them here is what keeps a Counter-Strike ranking out
-	// of a Dota 2 poll — the two rosters behind "BetBoom Team" share a
-	// sponsor and nothing else. The sync no longer writes such a row at
-	// all (see enrichment.RanksGame), and this makes sure the ones written
-	// before it learned better are never shown either.
-	if !enrichment.RanksGame(enrichment.SourceValveVRS, event.Game) {
-		rankings = nil
+	bySource := make(map[enrichment.Source]map[common.TeamID]enrichment.TeamRanking)
+	for _, row := range snapshots {
+		if !enrichment.RanksGame(row.Source, event.Game) {
+			continue
+		}
+		if bySource[row.Source] == nil {
+			bySource[row.Source] = make(map[common.TeamID]enrichment.TeamRanking, 2)
+		}
+		bySource[row.Source][row.TeamID] = row
 	}
-	if !enrichment.RanksGame(enrichment.SourceHLTV, event.Game) {
-		hltvRankings = nil
-	}
-
+	rankings, hltvRankings := bySource[enrichment.SourceValveVRS], bySource[enrichment.SourceHLTV]
 	locale, zoneName := common.LocaleRU, chat.DefaultTimezone
 	preferHLTV := false
 	if settings != nil {
@@ -220,22 +210,12 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 	description := composePollDescription(g.texts, locale, eventName, stage, match.Format.Label(), "", timeWhen,
 		vrsLine, vrsUpdated, hltvLine, hltvUpdated, formLine, h2hLine)
 
-	if event.Game == competition.GameDota2 && g.enrichment.Rankings != nil && match.ParticipantsKnown() {
-		dota, err := g.enrichment.Rankings.FindRankings(ctx, []common.TeamID{match.FirstTeam.ID, match.SecondTeam.ID}, enrichment.SourceOpenDota)
-		if err != nil {
-			g.log.Warn("opendota ranking lookup failed", "error", err)
-		} else {
-			for id, ranking := range dota {
-				if ranking.Source != enrichment.SourceOpenDota {
-					delete(dota, id)
-				}
-			}
-			if line := formatRankingCombined(g.texts, locale, dota, match.FirstTeam, match.SecondTeam); line != "" {
-				description += "\n" + g.texts.Get("poll.opendota", locale, line)
-				// OpenDota stamps snapshots at retrieval.
-				if dates := rankingUpdatedLabel(dota, match.FirstTeam.ID, match.SecondTeam.ID, loc); dates != "" {
-					description += "\n" + g.texts.Get("poll.rankings_received", locale, dates)
-				}
+	if dota := bySource[enrichment.SourceOpenDota]; len(dota) > 0 {
+		if line := formatRankingCombined(g.texts, locale, dota, match.FirstTeam, match.SecondTeam); line != "" {
+			description += "\n" + g.texts.Get("poll.opendota", locale, line)
+			// OpenDota stamps snapshots at retrieval.
+			if dates := rankingUpdatedLabel(dota, match.FirstTeam.ID, match.SecondTeam.ID, loc); dates != "" {
+				description += "\n" + g.texts.Get("poll.rankings_received", locale, dates)
 			}
 		}
 	}

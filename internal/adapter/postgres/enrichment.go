@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -507,4 +508,41 @@ func (r *EnrichmentRepository) FindTournamentMetadata(ctx context.Context, event
 		meta.Stage = *stage
 	}
 	return &meta, nil
+}
+
+// PollRankings runs alongside the event lookup. The caller filters by game.
+func (r *EnrichmentRepository) PollRankings(ctx context.Context, first, second common.TeamID) ([]enrichment.TeamRanking, error) {
+	return r.matchRankings(ctx, first, second, "", nil)
+}
+
+func (r *EnrichmentRepository) matchRankings(ctx context.Context, first, second common.TeamID, game competition.GameCode, cutoff *time.Time) ([]enrichment.TeamRanking, error) {
+	rankings := []enrichment.TeamRanking{}
+	var sources []string
+	for _, source := range []enrichment.Source{enrichment.SourceValveVRS, enrichment.SourceHLTV, enrichment.SourceOpenDota} {
+		if cutoff == nil || enrichment.RanksGame(source, game) {
+			sources = append(sources, string(source))
+		}
+	}
+	if len(sources) == 0 {
+		return rankings, nil
+	}
+	rows, err := executor(ctx, r.pool).Query(ctx, `
+ SELECT team_id,source,global_rank,regional_rank,COALESCE(region,''),points,previous_global_rank,published_at,fetched_at
+ FROM team_ranking WHERE team_id IN ($1,$2) AND source=ANY($3::text[])
+ ORDER BY array_position($3::text[],source::text),team_id=$1 DESC`, first.Value, second.Value, sources)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ranking enrichment.TeamRanking
+		var fetched time.Time
+		if err := rows.Scan(&ranking.TeamID.Value, &ranking.Source, &ranking.GlobalRank, &ranking.RegionalRank, &ranking.Region, &ranking.Points, &ranking.PreviousGlobalRank, &ranking.PublishedAt, &fetched); err != nil {
+			return nil, err
+		}
+		if cutoff == nil || enrichment.RankingAvailable(ranking.PublishedAt, fetched, *cutoff) {
+			rankings = append(rankings, ranking)
+		}
+	}
+	return rankings, rows.Err()
 }
