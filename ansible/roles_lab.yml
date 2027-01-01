@@ -220,6 +220,26 @@
           changed_when: false
           no_log: true
 
+        - name: Seed a recent competition observation without provider credentials on Gateway
+          ansible.builtin.command:
+            argv: "{{ pool_psql_argv }}"
+            stdin: >-
+              INSERT INTO competition_provider_success(provider,observed_at) VALUES ('PANDASCORE',now())
+              ON CONFLICT(provider) DO UPDATE SET observed_at=excluded.observed_at;
+          changed_when: true
+
+        - name: Request operator status on both gateways
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '2', 'status'] }}"
+          changed_when: true
+
+        - name: Verify both operators see the healthy competition source
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', 'mock', 'cat', '/tmp/lab-status'] }}"
+          register: status_replies
+          failed_when: status_replies.rc != 0 or status_replies.stdout not in ['AB', 'BA']
+          changed_when: false
+
         - name: Exhaust the fixture user's shared interaction budget
           ansible.builtin.command:
             argv: "{{ pool_psql_argv }}"

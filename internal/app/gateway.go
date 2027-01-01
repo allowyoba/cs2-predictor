@@ -75,7 +75,7 @@ type CompetitionProviderGateway struct {
 	mu               sync.Mutex
 	lastSuccess      map[string]time.Time
 	pendingSuccess   map[string]time.Time
-	lastFailure      string
+	lastFailure      time.Time
 	failureStreak    map[string]int
 	circuitOpenUntil map[string]time.Time
 	circuitProbes    map[string]bool
@@ -325,7 +325,7 @@ func (g *CompetitionProviderGateway) recordSuccess(ctx context.Context, provider
 	_, wasOpen := g.circuitOpenUntil[provider]
 	at := g.clock.Now()
 	g.lastSuccess[provider] = at
-	g.lastFailure = ""
+	g.lastFailure = time.Time{}
 	g.failureStreak[provider] = 0
 	delete(g.circuitOpenUntil, provider)
 	g.mu.Unlock()
@@ -351,7 +351,7 @@ func (g *CompetitionProviderGateway) recordProviderError(ctx context.Context, pr
 		g.mu.Unlock()
 		return
 	}
-	g.lastFailure = fmt.Sprintf("%s: %v", provider, err)
+	g.lastFailure = g.clock.Now()
 	if !countFailure || g.config.CircuitBreakerThreshold <= 0 {
 		g.mu.Unlock()
 		return
@@ -374,7 +374,7 @@ func (g *CompetitionProviderGateway) recordProviderError(ctx context.Context, pr
 	_, alreadyOpen := g.circuitOpenUntil[provider]
 	g.circuitOpenUntil[provider] = g.clock.Now().Add(delay)
 	g.circuitEpoch[provider]++
-	lastFailure := g.lastFailure
+	lastFailure := fmt.Sprintf("%s: %v", provider, err)
 	g.mu.Unlock()
 
 	// Only the transition, and only outside the lock: an already-open
@@ -412,9 +412,9 @@ func (g *CompetitionProviderGateway) Health() (HealthStatus, map[string]any) {
 			newestSuccess = t
 		}
 	}
-	lastFailure := g.lastFailure
-	if lastFailure == "" {
-		lastFailure = "none"
+	lastFailure := "none"
+	if !g.lastFailure.IsZero() {
+		lastFailure = g.lastFailure.UTC().Format(time.RFC3339)
 	}
 	openCircuits := make(map[string]string, len(g.circuitOpenUntil))
 	for provider, until := range g.circuitOpenUntil {
@@ -422,16 +422,20 @@ func (g *CompetitionProviderGateway) Health() (HealthStatus, map[string]any) {
 	}
 	details := map[string]any{"configured": g.config.Order, "lastFailure": lastFailure, "openCircuits": openCircuits}
 
+	return g.config.freshnessStatus(now, g.startedAt, newestSuccess, details), details
+}
+
+func (cfg ProviderRoutingConfig) freshnessStatus(now, startedAt, newestSuccess time.Time, details map[string]any) HealthStatus {
 	if newestSuccess.IsZero() {
 		details["lastSuccess"] = "never"
-		if now.Before(g.startedAt.Add(g.config.HealthStartupGrace)) {
-			return HealthUnknown, details
+		if now.Before(startedAt.Add(cfg.HealthStartupGrace)) {
+			return HealthUnknown
 		}
-		return HealthDown, details
+		return HealthDown
 	}
-	details["lastSuccess"] = newestSuccess.Format(time.RFC3339)
-	if newestSuccess.Add(g.config.HealthMaxStaleness).After(now) {
-		return HealthUp, details
+	details["lastSuccess"] = newestSuccess.UTC().Format(time.RFC3339)
+	if newestSuccess.Add(cfg.HealthMaxStaleness).After(now) {
+		return HealthUp
 	}
-	return HealthDown, details
+	return HealthDown
 }

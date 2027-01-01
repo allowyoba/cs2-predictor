@@ -840,3 +840,14 @@ rollback leave the two versioned rows in place. Change the key version
 before changing the payload contract or the interpretation of a gauge.
 To exercise concurrent sampling and owner loss on disposable PostgreSQL,
 run `go test -tags integration ./internal/adapter/postgres -run TestGatewaySnapshots`.
+
+### Telegram operator view
+
+Root operators can open `/provider_status` in a private chat. Gateway reads
+the last successful competition sync recorded by Data, even when it is
+stale. Use the same provider order, freshness thresholds and enabled
+ranking sources on both roles. Gateway needs no sports API key. Compact
+uses local observations first and consults the database before its first
+success. Only compact can display the time of a local provider failure.
+No failure body is included. Ranking sources share one database lookup.
+A failed lookup is distinct from a source with no observations.

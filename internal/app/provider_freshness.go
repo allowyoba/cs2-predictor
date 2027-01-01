@@ -5,6 +5,8 @@ import (
 	"maps"
 	"strings"
 	"time"
+
+	"cybersport-predictor/internal/platform/common"
 )
 
 type ProviderFreshness interface {
@@ -75,10 +77,7 @@ func (g *CompetitionProviderGateway) Readiness(ctx context.Context) (HealthStatu
 	}
 	g.nextFreshnessCheck = now.Add(15 * time.Second)
 	g.mu.Unlock()
-	providers := make([]string, 0, len(g.config.Order))
-	for _, name := range g.config.Order {
-		providers = append(providers, strings.ToUpper(name))
-	}
+	providers := g.config.providerNames()
 	read, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	at, err := g.freshness.LastProviderSuccess(read, providers, now.Add(-g.config.HealthMaxStaleness), now)
@@ -90,4 +89,36 @@ func (g *CompetitionProviderGateway) Readiness(ctx context.Context) (HealthStatu
 		g.mu.Unlock()
 	}
 	return g.Health()
+}
+
+func (cfg ProviderRoutingConfig) providerNames() []string {
+	providers := make([]string, 0, len(cfg.Order))
+	for _, name := range cfg.Order {
+		providers = append(providers, strings.ToUpper(name))
+	}
+	return providers
+}
+
+// OperatorHealth never contacts a provider. Stale observations still have a useful age.
+func OperatorHealth(g *CompetitionProviderGateway, store ProviderFreshness, cfg ProviderRoutingConfig, clock common.Clock) func(context.Context) (HealthStatus, map[string]any, error) {
+	started := clock.Now()
+	providers := cfg.providerNames()
+	return func(ctx context.Context) (HealthStatus, map[string]any, error) {
+		details := map[string]any{}
+		if g != nil {
+			status, local := g.Health()
+			if local["lastSuccess"] != "never" || store == nil {
+				return status, local, nil
+			}
+			details = local
+		}
+		now := clock.Now()
+		read, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		at, err := store.LastProviderSuccess(read, providers, time.Time{}, now)
+		if err != nil {
+			return HealthUnknown, nil, err
+		}
+		return cfg.freshnessStatus(now, started, at, details), details, nil
+	}
 }

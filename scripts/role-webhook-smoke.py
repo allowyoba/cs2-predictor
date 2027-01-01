@@ -8,6 +8,7 @@ import threading
 
 scenario = sys.argv[2] if len(sys.argv) > 2 else "pending"
 update, poll, choice = {
+    "status": (990030, None, {}),
     "limited": (990020, None, {}),
     "pending": (990010, "lab-pending", {"option_ids": [1]}),
     "receipt": (990012, "lab-receipt", {"option_persistent_ids": ["choice-2"]}),
@@ -29,10 +30,12 @@ def send(host):
         conn.connect()
         barrier.wait(timeout=10)
         body = payload
-        if scenario == "limited":
+        if scenario in ("limited", "status"):
+            actor = 990031 + hosts.index(host) if scenario == "status" else 990011
             body = json.dumps({"update_id": update + hosts.index(host), "message": {
-                "message_id": update, "chat": {"id": 990011, "type": "private"},
-                "from": {"id": 990011, "first_name": "Fixture"}, "text": "/help",
+                "message_id": update, "chat": {"id": actor, "type": "private"},
+                "from": {"id": actor, "first_name": "Fixture"},
+                "text": "/provider_status" if scenario == "status" else "/help",
             }})
         conn.request("POST", "/telegram/webhook", body=body, headers={
             "X-Telegram-Bot-Api-Secret-Token": "local-release-smoke-secret",

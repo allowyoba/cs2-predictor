@@ -76,26 +76,31 @@ type providerRow struct {
 // collectProviderRows gathers one row per external dependency.
 func (h *UpdateHandler) collectProviderRows(ctx context.Context, locale common.LocaleCode) []providerRow {
 	var rows []providerRow
-	if h.ProviderGateway != nil {
-		status, details := h.ProviderGateway.Health()
-		severity := severityDown
-		switch status {
-		case app.HealthUp:
-			severity = severityOK
-		case app.HealthUnknown:
-			severity = severityUnknown
-		}
-		rows = append(rows, providerRow{
-			severity: severity,
-			text:     formatCompetitionProviderStatus(h.Texts, locale, status, details, h.Clock.Now()),
-		})
-	}
-	for _, source := range h.EnrichmentSources {
-		if h.EnrichmentState == nil {
-			continue
-		}
-		st, err := h.EnrichmentState.State(ctx, source)
+	if h.ProviderHealth != nil {
+		status, details, err := h.ProviderHealth(ctx)
 		if err != nil {
+			rows = append(rows, providerRow{severity: severityDown, text: "🔴 " + bold("PandaScore") + "\n" + h.Texts.Get("providers.status_error", locale)})
+		} else {
+			severity := severityDown
+			switch status {
+			case app.HealthUp:
+				severity = severityOK
+			case app.HealthUnknown:
+				severity = severityUnknown
+			}
+			rows = append(rows, providerRow{
+				severity: severity,
+				text:     formatCompetitionProviderStatus(h.Texts, locale, status, details, h.Clock.Now()),
+			})
+		}
+	}
+	if h.EnrichmentState == nil || len(h.EnrichmentSources) == 0 {
+		return rows
+	}
+	states, err := h.EnrichmentState.States(ctx, h.EnrichmentSources)
+	for _, source := range h.EnrichmentSources {
+		st := states[source]
+		if err != nil || st == nil {
 			rows = append(rows, providerRow{severity: severityDown,
 				text: "🔴 " + bold(providerName(source)) + "\n" + h.Texts.Get("providers.status_error", locale)})
 			continue
@@ -147,6 +152,9 @@ func (h *UpdateHandler) enrichmentRow(locale common.LocaleCode, source enrichmen
 	lines := []string{icon + " " + bold(providerName(source))}
 	for _, channel := range st.Channels {
 		mark := "🟢"
+		if channel.LastSuccessAt == nil {
+			mark = "⚪"
+		}
 		if channel.Failures > 0 {
 			mark = "🔴"
 		}
@@ -203,6 +211,8 @@ func providerName(source enrichment.Source) string {
 		return "Valve VRS"
 	case enrichment.SourceHLTV:
 		return "HLTV"
+	case enrichment.SourceOpenDota:
+		return "OpenDota"
 
 	default:
 		return string(source)
