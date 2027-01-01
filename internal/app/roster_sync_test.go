@@ -457,3 +457,15 @@ func TestRosterCoverageBreakdown(t *testing.T) {
 		}
 	}
 }
+
+func TestRosterRejectsAmbiguousPlayers(t *testing.T) {
+	p := competition.ProviderPlayer{ExternalID: "10", Nickname: "one"}
+	if !validRosterPlayers([]competition.ProviderPlayer{p}) {
+		t.Fatal("valid player rejected")
+	}
+	for _, other := range []competition.ProviderPlayer{p, {ExternalID: " 10 ", Nickname: "two"}, {ExternalID: "11"}, {Nickname: "two"}} {
+		if validRosterPlayers([]competition.ProviderPlayer{p, other}) {
+			t.Fatal("invalid roster accepted")
+		}
+	}
+}

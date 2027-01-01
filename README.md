@@ -358,6 +358,10 @@ For independent predictions, open **Profile → Odds contests**. The selected gr
 
 - In a **group**, open `/menu → Matches` and choose a game if prompted. The menu and
   Mini App calendar include tournament, team and player follows for the selected group.
+  Membership history starts with the first observed roster after migration 182.
+  It records player IDs when the set changes, independently for each team and game.
+  A declaration does not prove that a player took part in a particular match.
+  Missing, filtered or duplicate provider responses leave the roster intact.
   A player follows their current roster. A match appears once even when several follows
   match it. Telegram also shows games in progress. Up to three buttons below the schedule
   link to open polls among the displayed matches, ordered by closing
