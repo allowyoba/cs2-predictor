@@ -196,6 +196,30 @@
               - "('job=\"player-activity\"' in item.stdout) == (item.item == 'api')"
           loop: "{{ job_metrics.results }}"
           no_log: true
+        - name: Wait for both aggregate snapshots on the shared database
+          ansible.builtin.command:
+            argv: >-
+              {{ pool_psql_argv + ['-c', "SELECT count(*) FROM gateway_snapshot
+                 WHERE name IN ('database-state:v1','player-activity:v1') AND sampled_at > now()-interval '16 minutes'"] }}
+          register: shared_snapshots
+          until: shared_snapshots.stdout == '2'
+          retries: 25
+          delay: 2
+          changed_when: false
+
+        - name: Check both gateways expose healthy aggregate snapshots
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', '--index', item, 'api', 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
+          register: gateway_health
+          until: >-
+            'bot_database_sampler_up 1' in gateway_health.stdout_lines and
+            'bot_activity_sampler_up 1' in gateway_health.stdout_lines
+          retries: 10
+          delay: 2
+          loop: ['1', '2']
+          changed_when: false
+          no_log: true
+
         - name: Send the same early vote concurrently to both APIs
           ansible.builtin.command:
             argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '2'] }}"
