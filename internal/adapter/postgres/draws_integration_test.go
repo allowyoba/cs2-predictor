@@ -91,4 +91,23 @@ func TestDrawsCountInPersonalHistoryWithoutBackingEitherTeam(t *testing.T) {
 	if bets, err := repo.ScopedUserBets(ctx, user, &group, game, "correct", 10); err != nil || len(bets) != 5 {
 		t.Fatalf("history: %v", err)
 	}
+
+	checkEfficiency := func(points, possible, count int) {
+		t.Helper()
+		picks, err := repo.ScopedUserPredictions(ctx, user, game, &group, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := scoring.BuildPersonalInsights(picks, now).Efficiency
+		if e == nil || e.Points != points || e.Possible != possible || e.Predictions != count {
+			t.Fatalf("efficiency %+v", e)
+		}
+	}
+	checkEfficiency(0, 14, 7)
+	exec("INSERT INTO score_award(poll_id,user_id,points,kind,awarded_at) VALUES($1,101,2,'EXACT_SCORE',now())", predictions[0].PollID.Value)
+	checkEfficiency(2, 14, 7)
+	exec("UPDATE match_settlement SET needs_vote_recount=true WHERE poll_id=$1", predictions[0].PollID.Value)
+	checkEfficiency(0, 12, 6)
+	exec("DELETE FROM match_settlement WHERE poll_id=$1", predictions[1].PollID.Value)
+	checkEfficiency(0, 10, 5)
 }

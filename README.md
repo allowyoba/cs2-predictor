@@ -215,6 +215,12 @@ Search replies retain their selected group across tabs. Moderator assignment, su
 and tournament topic bindings are accessible here; topic bindings accept a topic ID (zero clears it).
 Personal name/timezone, quiet hours, publication timing and all chat notification switches are also
 editable directly in the native settings screen.
+Personal points efficiency divides awarded points by the sum of exact-score awards
+for the same settled picks in the selected sample (up to 500 latest predictions).
+Each poll uses its own points scale. A miss contributes zero points and its full
+possible award. Pending settlements and recounts do not contribute. The percentage
+is separate from outcome accuracy, odds balance and official standings.
+
 The four main tabs are Matches, Results, Insights and Menu. Open Profile in the header.
 Choose a game or chat where applicable. Period selection belongs to Results. Back dismisses
 an open sheet first. In embedded menus it follows the return action supplied by the server.

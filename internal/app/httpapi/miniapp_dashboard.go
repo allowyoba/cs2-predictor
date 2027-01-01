@@ -119,11 +119,26 @@ type summaryDTO struct {
 	Tournaments int                  `json:"tournaments"`
 }
 
+type efficiencyDTO struct {
+	Percent     int `json:"percent"`
+	Points      int `json:"points"`
+	Possible    int `json:"possible"`
+	Predictions int `json:"predictions"`
+}
+
+func efficiencyOf(e *scoring.PointEfficiency) *efficiencyDTO {
+	if e == nil || e.Possible <= 0 {
+		return nil
+	}
+	return &efficiencyDTO{Percent: e.Percent(), Points: e.Points, Possible: e.Possible, Predictions: e.Predictions}
+}
+
 // formDTO is the recent-results strip and the streaks around it.
 type formDTO struct {
-	CurrentStreak int    `json:"current_streak"`
-	BestStreak    int    `json:"best_streak"`
-	Recent        []bool `json:"recent"`
+	Efficiency    *efficiencyDTO `json:"efficiency,omitempty"`
+	CurrentStreak int            `json:"current_streak"`
+	BestStreak    int            `json:"best_streak"`
+	Recent        []bool         `json:"recent"`
 }
 
 // trendDTO compares two adjacent windows. Absent — not zeroed — when there
@@ -139,7 +154,8 @@ type trendDTO struct {
 
 // gameDTO is one game's own record, for somebody who plays more than one.
 type gameDTO struct {
-	Game string `json:"game"`
+	Efficiency *efficiencyDTO `json:"efficiency,omitempty"`
+	Game       string         `json:"game"`
 	// Logo is the publisher's own logo, mirrored here; empty until it has
 	// been, and the app names the game in words instead.
 	Logo          string    `json:"logo,omitempty"`
@@ -280,6 +296,7 @@ func dashboardHandler(deps MiniAppDeps, active MiniAppActive) http.Handler {
 			}
 		}
 		body.Form = formDTO{
+			Efficiency:    efficiencyOf(insights.Efficiency),
 			CurrentStreak: insights.CurrentStreak, BestStreak: insights.LongestStreak,
 			Recent: insights.RecentForm,
 		}
@@ -365,6 +382,7 @@ func gameBreakdown(all []scoring.UserPrediction, selected scope, now time.Time) 
 	out := make([]gameDTO, 0, 4)
 	for _, entry := range scoring.SplitByGame(byChat, now) {
 		game := gameDTO{
+			Efficiency:    efficiencyOf(entry.Insights.Efficiency),
 			Game:          string(entry.Game),
 			CurrentStreak: entry.Insights.CurrentStreak,
 			Recent:        entry.Insights.RecentForm,

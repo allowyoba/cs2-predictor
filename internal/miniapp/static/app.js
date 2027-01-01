@@ -1977,6 +1977,11 @@
     const formBlock = document.querySelector('#profileFormBlock');
     if (formBlock) formBlock.hidden = !(form.recent || []).length;
     renderFormStrip(form.recent || [], '#profileFormStrip');
+    const efficiency = document.querySelector('#profileEfficiency');
+    if (efficiency) {
+      efficiency.textContent = efficiencyText(form.efficiency);
+      efficiency.hidden = !efficiency.textContent;
+    }
     const trend = data.trend;
     const trendEl = document.querySelector('#profileTrend');
     if (trendEl) {
@@ -2551,6 +2556,10 @@
    * compact preview of it both use, so a game looks the same wherever its
    * record turns up.
    */
+  function efficiencyText(value) {
+    return value?.possible > 0 ? t('ui.efficiency', value.percent, value.points, value.possible, value.predictions) : '';
+  }
+
   function gameSegmentRow(entry) {
     const row = el('div', 'segment-row' + (entry.accuracy < 50 ? ' is-warning' : ''));
     const copy = el('div', 'segment-copy');
@@ -2560,6 +2569,12 @@
     fill.style.width = `${Math.max(0, Math.min(100, entry.accuracy))}%`;
     meter.append(fill);
     row.append(copy, meter, el('b', null, percentText(entry.accuracy)));
+    const efficiency = efficiencyText(entry.efficiency);
+    if (efficiency) {
+      const note = el('small', 'muted', efficiency);
+      note.style.gridColumn = '1 / -1';
+      row.append(note);
+    }
     return row;
   }
 

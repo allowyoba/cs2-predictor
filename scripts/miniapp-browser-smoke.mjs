@@ -178,8 +178,8 @@ try {
       return route.fulfill({ json: {
         user: { display_name: 'Tester', locale },
         summary: { predictions: 1, accuracy: 100, correct: 1, exact: 1, points: 2, tournaments: 1 },
-        form: { recent: [true], current_streak: 1, best_streak: 1 },
-        games: [{ game: 'CS2', predictions: 2, accuracy: 50, recent: [true, false] },
+        form: { recent: [true], current_streak: 1, best_streak: 1, efficiency: { percent: 100, points: 2, possible: 2, predictions: 1 } },
+        games: [{ game: 'CS2', predictions: 2, accuracy: 50, recent: [true, false], efficiency: { percent: 0, points: 0, possible: 5, predictions: 2 } },
           { game: 'DOTA2', predictions: url.searchParams.has('game') ? 2 : 0, accuracy: 50, recent: [false, true] }],
         chats: [{ id: -555, title: 'Test Chat', chat: 'Test Chat', predictions: 3 },
           { id: -556, title: 'Other Chat', chat: 'Other Chat', predictions: 2 }],
@@ -1486,6 +1486,7 @@ try {
     assert.equal(await page.locator('#profileSubtitle').textContent(), language === 'RU' ? '1 прогноз · 1 турнир' : '1 prediction · 1 tournament');
     assert.equal(await page.locator('#profileKpis article:last-child span').textContent(), language === 'RU' ? 'верный исход' : 'correct outcome');
     assert.equal(await page.locator('#profileFormScore').textContent(), language === 'RU' ? 'Верно 1 из 1' : '1 of 1 correct');
+    assert.equal(await page.locator('#profileEfficiency').textContent(), language === 'RU' ? 'Эффективность 100% · Очки 2/2 · Прогнозы 1' : 'Efficiency 100% · Points 2/2 · Picks 1');
     assert.equal(await page.locator('#profileFormStrip').textContent(), '✓');
     assert.ok(await page.locator('#profileFormStrip .form-mark').evaluate((mark) => mark.clientWidth <= 32));
     await page.locator('[data-target="dashboard"]').click();

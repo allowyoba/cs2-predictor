@@ -15,11 +15,13 @@ import (
 // Group team accuracy by TeamID, not display name: names can change or be shared by
 // unrelated teams.
 type UserPrediction struct {
-	PlayedAt time.Time
-	PollID   common.PollID
-	TeamID   common.TeamID // Zero for a predicted draw.
-	TeamName string
-	Correct  bool
+	Points         int
+	PossiblePoints int
+	PlayedAt       time.Time
+	PollID         common.PollID
+	TeamID         common.TeamID // Zero for a predicted draw.
+	TeamName       string
+	Correct        bool
 	// Game is which discipline this prediction was made in. Somebody who
 	// follows two games is keeping two separate records — being good at
 	// reading Dota 2 says nothing about reading Counter-Strike — and one
@@ -29,6 +31,15 @@ type UserPrediction struct {
 	// that narrows a leaderboard can narrow somebody's own form.
 	ChatID common.ChatID
 }
+
+// PointEfficiency weights each settled prediction by its own exact award.
+type PointEfficiency struct {
+	Points      int
+	Possible    int
+	Predictions int
+}
+
+func (e PointEfficiency) Percent() int { return accuracyPercent(e.Points, e.Possible) }
 
 // GameInsights is one game's slice of a person's form, with the game it
 // belongs to attached so a screen can label it.
@@ -125,6 +136,7 @@ func (p PeriodSummary) AccuracyPercent() int {
 // totals people already get elsewhere answer "how much", these answer
 // "how well, lately, and at what".
 type PersonalInsights struct {
+	Efficiency *PointEfficiency
 	// CurrentStreak counts consecutive correct predictions ending at the
 	// most recent one; zero when the latest prediction was wrong.
 	CurrentStreak int
@@ -197,6 +209,15 @@ func BuildPersonalInsights(predictions []UserPrediction, now time.Time) Personal
 	recentFrom := now.Add(-InsightsWindow)
 	previousFrom := now.Add(-2 * InsightsWindow)
 	for _, p := range ordered {
+		if p.PossiblePoints > 0 {
+			if insights.Efficiency == nil {
+				insights.Efficiency = &PointEfficiency{}
+			}
+			e := insights.Efficiency
+			e.Points += p.Points
+			e.Possible += p.PossiblePoints
+			e.Predictions++
+		}
 		switch {
 		case !p.PlayedAt.Before(recentFrom):
 			insights.Recent.Predictions++

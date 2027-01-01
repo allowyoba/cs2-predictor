@@ -202,7 +202,7 @@ const personalPredictionPicks = `
 WITH votes AS (
  SELECT COALESCE(m.actual_started_at,m.scheduled_at,p.closes_at) AS played_at,
         g.code AS game,p.chat_id,p.id AS poll_id, COALESCE(e.tier,'') AS tier,
-        COALESCE(es.name,'') AS stage,m.series_kind,m.series_size,
+        COALESCE(es.name,'') AS stage,m.series_kind,m.series_size,p.points_mode,
         mt1.team_id AS first_id,mt2.team_id AS second_id,
         ` + predictedWinnerTeamSQL + ` AS picked,
         ` + actualWinnerTeamSQL + ` AS winner
@@ -232,11 +232,13 @@ SELECT p.played_at,
        p.chat_id,
        p.picked,
        COALESCE(t.name, ''),
-       p.correct
-  FROM picks p
+       p.correct,p.points_mode,p.series_kind,p.series_size,
+       s.poll_id IS NOT NULL,COALESCE(a.points,0)
+  FROM (SELECT * FROM picks ORDER BY played_at DESC,poll_id DESC LIMIT $4) p
   LEFT JOIN team t ON t.id=p.picked
- ORDER BY p.played_at DESC, p.poll_id DESC
- LIMIT $4`, userID.Value, string(game), chatFilter, limit)
+  LEFT JOIN match_settlement s ON s.poll_id=p.poll_id
+  LEFT JOIN score_award a ON a.poll_id=p.poll_id AND a.user_id=$1
+ ORDER BY p.played_at DESC, p.poll_id DESC`, userID.Value, string(game), chatFilter, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -245,9 +247,15 @@ SELECT p.played_at,
 	var out []scoring.UserPrediction
 	for rows.Next() {
 		var p scoring.UserPrediction
+		var mode competition.PointsMode
+		var format competition.SeriesFormat
+		var settled bool
 		var team *uuid.UUID
-		if err := rows.Scan(&p.PlayedAt, &p.PollID.Value, &p.Game, &p.ChatID.Value, &team, &p.TeamName, &p.Correct); err != nil {
+		if err := rows.Scan(&p.PlayedAt, &p.PollID.Value, &p.Game, &p.ChatID.Value, &team, &p.TeamName, &p.Correct, &mode, &format.Kind, &format.Size, &settled, &p.Points); err != nil {
 			return nil, err
+		}
+		if settled && mode.Valid() && format.Size > 0 {
+			p.PossiblePoints = mode.ExactAward(format)
 		}
 		if team != nil {
 			p.TeamID.Value = *team
