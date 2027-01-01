@@ -50,19 +50,26 @@ func (h *UpdateHandler) renderPersonalInsights(ctx context.Context, target reply
 	if err != nil {
 		return err
 	}
-	perGame := scoring.SplitByGame(predictions, h.Clock.Now())
+	selected := predictions
+	if chatID != nil {
+		selected, err = insightSlice(ctx, repo, userID, predictions, "", chatID)
+		if err != nil {
+			return err
+		}
+	}
+	perGame := scoring.SplitByGame(selected, h.Clock.Now())
 	perChat := scoring.SplitByChat(predictions, h.Clock.Now())
 	if game != "" && !hasGame(perGame, game) {
 		game = ""
 	}
 
-	selected := predictions
 	if game != "" {
-		selected = filterByGame(selected, game)
+		selected, err = insightSlice(ctx, repo, userID, selected, game, chatID)
+		if err != nil {
+			return err
+		}
 	}
-	if chatID != nil {
-		selected = filterByChat(selected, *chatID)
-	}
+
 	insights := scoring.BuildPersonalInsights(selected, h.Clock.Now())
 	keyboard := h.insightsKeyboard(ctx, locale, perGame, perChat, game, chatID)
 	if !insights.HasData() {
@@ -218,6 +225,9 @@ func (h *UpdateHandler) insightsText(insights scoring.PersonalInsights, locale c
 	b.WriteString("\n\n" + h.Texts.Get("insights.accuracy_heading", locale, len(insights.RecentForm), percent))
 	b.WriteString("\n" + accuracyBar(percent) + "\n" + formGuide(insights.RecentForm))
 
+	if game != "" || len(perGame) < 2 {
+		b.WriteString(h.efficiencyLine(locale, insights.Efficiency))
+	}
 	b.WriteString("\n\n" + streakLine(h.Texts, locale, insights.CurrentStreak))
 	if insights.LongestStreak > 0 {
 		b.WriteString("\n" + h.Texts.Get("insights.streak_best", locale, insights.LongestStreak))
@@ -276,8 +286,16 @@ func (h *UpdateHandler) perGameBreakdown(locale common.LocaleCode, perGame []sco
 		fmt.Fprintf(&b, "\n%s — <b>%d%%</b> (%d)",
 			escapeHTML(h.Texts.Get(gameShortLabelKey(entry.Game), locale)),
 			summary.AccuracyPercent(), summary.Predictions)
+		b.WriteString(h.efficiencyLine(locale, entry.Insights.Efficiency))
 	}
 	return b.String()
+}
+
+func (h *UpdateHandler) efficiencyLine(locale common.LocaleCode, e *scoring.PointEfficiency) string {
+	if e == nil || e.Possible <= 0 {
+		return ""
+	}
+	return "\n" + h.Texts.Get("insights.efficiency", locale, e.Percent(), e.Points, e.Possible, e.Predictions)
 }
 
 // accuracyBarSlots is how many cells the visual accuracy bar renders —
@@ -325,4 +343,19 @@ func streakLine(texts *Texts, locale common.LocaleCode, streak int) string {
 	default:
 		return texts.Get("insights.streak_broken", locale)
 	}
+}
+
+func insightSlice(ctx context.Context, repo scoring.PersonalInsightsRepository, user common.UserID, rows []scoring.UserPrediction, game competition.GameCode, chatID *common.ChatID) ([]scoring.UserPrediction, error) {
+	if scoped, ok := repo.(interface {
+		ScopedUserPredictions(context.Context, common.UserID, competition.GameCode, *common.ChatID, int) ([]scoring.UserPrediction, error)
+	}); ok && len(rows) == scoring.InsightsMaxPredictions {
+		return scoped.ScopedUserPredictions(ctx, user, game, chatID, scoring.InsightsMaxPredictions)
+	}
+	if game != "" {
+		return filterByGame(rows, game), nil
+	}
+	if chatID != nil {
+		return filterByChat(rows, *chatID), nil
+	}
+	return rows, nil
 }

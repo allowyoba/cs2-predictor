@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"cybersport-predictor/internal/domain/competition"
 	"cybersport-predictor/internal/domain/scoring"
 	"cybersport-predictor/internal/platform/common"
 )
@@ -82,5 +83,24 @@ func TestPersonalInsights_MissingChatStaysEmpty(t *testing.T) {
 
 	if !strings.Contains(text, ru(t, "insights.empty")) {
 		t.Fatalf("unrelated group shown: %q", text)
+	}
+}
+
+func TestPersonalEfficiencyUsesOnlySelectedChat(t *testing.T) {
+	id := common.ChatID{Value: 1}
+	now := time.Now()
+	rows := []scoring.UserPrediction{
+		{Game: competition.GameCS2, ChatID: id, PlayedAt: now, Points: 3, PossiblePoints: 3},
+		{Game: competition.GameCS2, ChatID: id, PlayedAt: now, Points: 0, PossiblePoints: 5},
+		{Game: competition.GameDota2, ChatID: id, PlayedAt: now, Points: 0, PossiblePoints: 2},
+		{Game: competition.GameDota2, ChatID: common.ChatID{Value: 2}, PlayedAt: now, Points: 2, PossiblePoints: 2},
+	}
+	text, _ := renderInsightsWithChat(t, rows, &id)
+	if !strings.Contains(text, "Эффективность 38% · Очки 3/8") || !strings.Contains(text, "Эффективность 0% · Очки 0/2") {
+		t.Fatal("incorrect chat scope or points weighting")
+	}
+	text, _ = renderInsightsWithChat(t, []scoring.UserPrediction{{PlayedAt: now, ChatID: id}}, &id)
+	if strings.Contains(text, "Эффективность") {
+		t.Fatal("missing denominator shown")
 	}
 }

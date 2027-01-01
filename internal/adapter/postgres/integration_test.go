@@ -2683,6 +2683,25 @@ func TestScoringRepository_UserPredictionsReportsTheTeamBackedAndWhetherItWon(t 
 	if len(form) != 2 || form[1] != latest[0].Correct {
 		t.Fatalf("form ended on a different prediction than the newest row: %v, latest=%+v", form, latest)
 	}
+	if insights.Efficiency != nil {
+		t.Fatal("unsettled polls included in efficiency")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE match_poll SET points_mode='series' WHERE id=$1`, got[0].PollID.Value); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO match_settlement(poll_id,result_hash,settled_at) SELECT id,'result',now() FROM match_poll WHERE chat_id=$1`, chatID.Value); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO score_award(poll_id,user_id,points,kind,awarded_at) VALUES($1,$2,3,'EXACT_SCORE',now())`, got[0].PollID.Value, voter.Value); err != nil {
+		t.Fatal(err)
+	}
+	mixed, err := scoringRepo.ScopedUserPredictions(ctx, voter, competition.GameCS2, &chatID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := scoring.BuildPersonalInsights(mixed, now).Efficiency; e == nil || e.Percent() != 60 || e.Possible != 5 || e.Points != 3 {
+		t.Fatalf("mixed BO3 scales: %+v", e)
+	}
 }
 
 // UserBets backs the "my bets" DM screen: it must report the exact
