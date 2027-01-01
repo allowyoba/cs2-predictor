@@ -28,7 +28,7 @@ type EmojiSync struct {
 	// BotUsername ends every set name: Telegram only lets a bot create
 	// sets named "..._by_<its username>".
 	BotUsername string
-	// Publish receives the full id table after a pass that changed it.
+	// Publish receives the full id table even when another process did the upload.
 	Publish func(map[common.TeamID]string)
 
 	// MaxPerRun bounds one pass; zero uses EmojiSyncMaxPerRun.
@@ -60,8 +60,22 @@ func (s *EmojiSync) Dispatch(ctx context.Context) {
 		return
 	}
 	if _, err := s.Lock.Execute(ctx, "cs2predictor:emoji-sync", s.run); err != nil {
-		s.Log.Error("crest emoji pass failed", "error", err)
+		s.Log.Error("crest emoji pass failed", "reason", common.OperationalFailure(err))
 	}
+	s.Refresh(ctx)
+}
+
+// Refresh is local to each reader. Only Dispatch can call Telegram.
+func (s *EmojiSync) Refresh(ctx context.Context) {
+	if s.OwnerUserID == 0 || s.Publish == nil || s.Store == nil || ctx.Err() != nil {
+		return
+	}
+	ids, err := s.Store.EmojiIDs(ctx)
+	if err != nil {
+		s.Log.Warn("crest emoji table not loaded", "reason", common.OperationalFailure(err))
+		return
+	}
+	s.Publish(ids)
 }
 
 func (s *EmojiSync) run(ctx context.Context) error {
@@ -100,7 +114,7 @@ func (s *EmojiSync) run(ctx context.Context) error {
 		if err != nil {
 			// Stop the pass on the first Telegram refusal: the next one is
 			// likely to meet the same wall, and the pass runs again soon.
-			s.Log.Warn("crest emoji upload failed", "team", need.TeamID.Value, "error", err)
+			s.Log.Warn("crest emoji upload failed", "reason", common.OperationalFailure(err))
 			break
 		}
 		if usedSet != set {
@@ -116,12 +130,7 @@ func (s *EmojiSync) run(ctx context.Context) error {
 		made++
 	}
 
-	if made > 0 && s.Publish != nil {
-		ids, err := s.Store.EmojiIDs(ctx)
-		if err != nil {
-			return err
-		}
-		s.Publish(ids)
+	if made > 0 {
 		s.Log.Info("crest emoji created", "count", made)
 	}
 	return nil

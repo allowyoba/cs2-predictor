@@ -10,6 +10,7 @@ import (
 
 func TestRoleOwnership(t *testing.T) {
 	for name, owner := range map[string]runtimeRole{
+		"menu-cleanup": roleDelivery, "crest-emoji": roleDelivery, "logo-mirror": roleData,
 		"database-state": roleAPI, "player-activity": roleAPI,
 		"retention": roleMaintenance, "search-key-backfill": roleMaintenance, "close-due-polls": roleDelivery, "outbox": roleDelivery, "repair-poll-publications": roleDelivery, "confirm-results": roleWorker,
 		"synchronize-matches": roleData, "apply-match-snapshots": roleGame, "discover-events": roleData, "event-reactions": roleGame, "odds-lifecycle": roleGame, "check-poll-deadlines": roleData, "apply-poll-deadlines": roleGame,
@@ -42,6 +43,12 @@ func TestEveryTimerHasOneSplitOwner(t *testing.T) {
 			if role.runs(name) {
 				owners++
 			}
+		}
+		if name == "crest-cache" {
+			if owners != 2 || !roleAPI.runs(name) || !roleScheduler.runs(name) || roleAll.runs(name) {
+				t.Fatal("only split readers refresh local crest caches separately")
+			}
+			continue
 		}
 		if name == "recover-odds-votes" {
 			if owners != 1 || !roleAPI.runs(name) || roleAll.runs(name) {

@@ -299,8 +299,12 @@ func TestDataConfig(t *testing.T) {
 			t.Fatal("pool starvation")
 		}
 		t.Setenv("DATABASE_POOL_SIZE", "6")
+		if _, err := LoadDataConfig(); err == nil {
+			t.Fatal("missing connection for logo mirror")
+		}
+		t.Setenv("DATABASE_POOL_SIZE", "7")
 		cfg, err = LoadDataConfig()
-		if err != nil || len(cfg.Enrichment.ShadowKeys) != 3 || cfg.Enrichment.OddsPAPIKey != "fixture" || cfg.DatabasePoolSize != 6 {
+		if err != nil || len(cfg.Enrichment.ShadowKeys) != 3 || cfg.Enrichment.OddsPAPIKey != "fixture" || cfg.DatabasePoolSize != 7 {
 			t.Fatal("data sources", err)
 		}
 		t.Setenv("PANDASCORE_TOKEN", "fixture")
@@ -393,7 +397,7 @@ func TestConsumerOmitsProviderClient(t *testing.T) {
 func TestDeliveryAndWorkerCredentials(t *testing.T) {
 	withEnv(t, map[string]string{"TELEGRAM_BOT_TOKEN": "fixture", "TELEGRAM_WEBHOOK_SECRET": "unused", "PANDASCORE_TOKEN": "unused", "OPENROUTER_API_KEY": "unused", "DATABASE_POOL_SIZE": ""}, func() {
 		delivery, err := LoadDeliveryConfig()
-		if err != nil || delivery.Telegram.Token == "" || delivery.Telegram.WebhookSecret != "" || delivery.PandaScore.Token != "" || delivery.OpenRouterAPIKey != "" || delivery.DatabasePoolSize != 20 || delivery.OutboxDelay <= 0 {
+		if err != nil || delivery.Telegram.Token == "" || delivery.Telegram.WebhookSecret != "" || delivery.PandaScore.Token != "" || delivery.OpenRouterAPIKey != "" || delivery.DatabasePoolSize != 22 || delivery.OutboxDelay <= 0 {
 			t.Fatal("delivery credentials", err)
 		}
 		worker, err := LoadWorkerConfig()
@@ -407,7 +411,7 @@ func TestSplitPoolDefaults(t *testing.T) {
 	withEnv(t, validEnv(), func() {
 		for _, size := range []string{"", "31"} {
 			t.Setenv("DATABASE_POOL_SIZE", size)
-			for expected, load := range map[int]func() (Config, error){10: LoadAPIConfig, 18: LoadSchedulerConfig, 20: LoadDeliveryConfig, 4: LoadWorkerConfig} {
+			for expected, load := range map[int]func() (Config, error){10: LoadAPIConfig, 15: LoadSchedulerConfig, 22: LoadDeliveryConfig, 4: LoadWorkerConfig} {
 				cfg, err := load()
 				if size != "" {
 					expected = 31
@@ -415,6 +419,25 @@ func TestSplitPoolDefaults(t *testing.T) {
 				if err != nil || cfg.DatabasePoolSize != expected {
 					t.Fatal("split database pool", expected, err)
 				}
+			}
+		}
+	})
+}
+
+func TestCrestJobIntervalsWithoutSportsCredentials(t *testing.T) {
+	withEnv(t, validEnv(), func() {
+		t.Setenv("PANDASCORE_TOKEN", "")
+		for _, load := range []func() (Config, error){LoadDataConfig, LoadDeliveryConfig} {
+			for raw, want := range map[string]string{"": "5m0s", "3m": "3m0s"} {
+				t.Setenv("WATCHDOG_INTERVAL", raw)
+				cfg, err := load()
+				if err != nil || cfg.WatchdogInterval.String() != want {
+					t.Fatal("crest interval", err)
+				}
+			}
+			t.Setenv("WATCHDOG_INTERVAL", "0s")
+			if _, err := load(); err == nil {
+				t.Fatal("zero crest interval")
 			}
 		}
 	})

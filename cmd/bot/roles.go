@@ -15,32 +15,36 @@ const (
 	roleIntelligence runtimeRole = "intelligence"
 )
 
-func (r runtimeRole) servesAPI() bool { return r == roleAll || r == roleAPI }
-func (r runtimeRole) schedules() bool { return r == roleAll || r == roleScheduler }
+func (r runtimeRole) servesAPI() bool { return r.owns(roleAPI) }
+func (r runtimeRole) schedules() bool { return r.owns(roleScheduler) }
+
+func (r runtimeRole) owns(owner runtimeRole) bool { return r == roleAll || r == owner }
 
 func (r runtimeRole) runs(name string) bool {
 	switch name {
 	case "recover-odds-votes", "database-state", "player-activity":
 		return r.runsAPIJob(name)
-	case "outbox", "repair-poll-publications", "close-due-polls":
-		return r == roleAll || r == roleDelivery
+	case "crest-cache":
+		return r == roleAPI || r == roleScheduler
+	case "menu-cleanup", "crest-emoji", "outbox", "repair-poll-publications", "close-due-polls":
+		return r.owns(roleDelivery)
 	case "confirm-results":
-		return r == roleAll || r == roleWorker
-	case "enrichment-cache-hltv", "enrichment-cache-valve-apify",
+		return r.owns(roleWorker)
+	case "logo-mirror", "enrichment-cache-hltv", "enrichment-cache-valve-apify",
 		"enrichment-hltv-rankings", "enrichment-valve-vrs", "enrichment-valve-vrs-apify", "enrichment-opendota-rankings",
 		"check-poll-deadlines", "synchronize-matches", "discover-events", "roster-sync", "market-previews", "shadow-PROPLINE", "shadow-MOVIODDS", "shadow-ODDSLINK":
-		return r == roleAll || r == roleData
+		return r.owns(roleData)
 	case "ai-predictions":
-		return r == roleAll || r == roleIntelligence
+		return r.owns(roleIntelligence)
 	case "retention", "search-key-backfill":
-		return r == roleAll || r == roleMaintenance
+		return r.owns(roleMaintenance)
 	case "apply-poll-deadlines", "event-reactions", "apply-match-snapshots", "repair-match-settlements",
 		"retry-match-settlements", "reconcile-event-completions", "reconcile-event-offers",
 		"odds-lifecycle":
-		return r == roleGame || r == roleAll
-	case "schedule-result-confirmation", "menu-cleanup", "topic-schedules",
+		return r.owns(roleGame)
+	case "schedule-result-confirmation", "topic-schedules",
 		"digests", "holiday-greetings", "annual-election", "event-eve",
-		"poll-reminders", "webhook-watchdog", "dead-letter-watch", "host-monitor", "logo-mirror", "crest-emoji":
+		"poll-reminders", "webhook-watchdog", "dead-letter-watch", "host-monitor":
 		return r.schedules()
 	default:
 		return false
