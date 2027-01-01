@@ -232,6 +232,10 @@ func (g *PollGateway) Send(ctx context.Context, poll prediction.Poll) (predictio
 			}
 			if line := formatRankingCombined(g.texts, locale, dota, match.FirstTeam, match.SecondTeam); line != "" {
 				description += "\n" + g.texts.Get("poll.opendota", locale, line)
+				// OpenDota stamps snapshots at retrieval.
+				if dates := rankingUpdatedLabel(dota, match.FirstTeam.ID, match.SecondTeam.ID, loc); dates != "" {
+					description += "\n" + g.texts.Get("poll.rankings_received", locale, dates)
+				}
 			}
 		}
 	}
@@ -461,19 +465,29 @@ func rankingUpdatedFooter(texts *Texts, locale common.LocaleCode, vrsUpdated, hl
 	}
 }
 
-// rankingUpdatedLabel renders whichever side has a cached ranking's
-// PublishedAt as "DD.MM" in loc — the two sides sync together in practice,
-// so either one answers "how fresh is this source's data" for the whole
-// line; "" when neither side has one (formatRankingCombined already
-// omitted the line in that case).
+// Keep different snapshot dates in the same order as the ranking values.
 func rankingUpdatedLabel(rankings map[common.TeamID]enrichment.TeamRanking, first, second common.TeamID, loc *time.Location) string {
-	if r, ok := rankings[first]; ok && !r.PublishedAt.IsZero() {
+	date := func(id common.TeamID) string {
+		r := rankings[id]
+		if r.GlobalRank == nil && r.Points == nil {
+			return ""
+		}
+		if r.PublishedAt.IsZero() {
+			return "—"
+		}
 		return r.PublishedAt.In(loc).Format("02.01")
 	}
-	if r, ok := rankings[second]; ok && !r.PublishedAt.IsZero() {
-		return r.PublishedAt.In(loc).Format("02.01")
+	left, right := date(first), date(second)
+	if (left == "" || left == "—") && (right == "" || right == "—") {
+		return ""
 	}
-	return ""
+	if left == right || right == "" {
+		return left
+	}
+	if left == "" {
+		return right
+	}
+	return left + " / " + right
 }
 
 // joinNonEmpty joins only the non-empty values in parts with " · " — "" if

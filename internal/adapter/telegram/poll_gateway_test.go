@@ -1058,3 +1058,27 @@ func TestStopMissingMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenDotaSnapshotDates(t *testing.T) {
+	first := competition.Team{ID: common.NewTeamID(), Name: "A"}
+	second := competition.Team{ID: common.NewTeamID(), Name: "B"}
+	now := time.Date(2026, 8, 30, 10, 0, 0, 0, time.UTC)
+	rank := 2
+	rows := map[common.TeamID]enrichment.TeamRanking{
+		first.ID:  {Source: enrichment.SourceOpenDota, GlobalRank: &rank, PublishedAt: now},
+		second.ID: {Source: enrichment.SourceOpenDota, GlobalRank: &rank, PublishedAt: now.Add(-24 * time.Hour)},
+	}
+	repo := &fakeRankingRepository{bySource: map[enrichment.Source]map[common.TeamID]enrichment.TeamRanking{enrichment.SourceOpenDota: rows}}
+	sent := sendTestPollForGame(t, &dataCatalog{}, PollEnrichmentSources{Rankings: repo}, first, second, competition.GameDota2)
+	if !strings.Contains(sent.description, "Данные получены: 30.08 / 29.08") || strings.Contains(sent.description, "Обновлено:") {
+		t.Error("missing or misleading OpenDota retrieval dates")
+	}
+	rows[first.ID] = enrichment.TeamRanking{GlobalRank: &rank}
+	if got := rankingUpdatedLabel(rows, first.ID, second.ID, time.FixedZone("local", -11*3600)); got != "— / 28.08" {
+		t.Errorf("unknown date and timezone: %q", got)
+	}
+	rows[second.ID] = enrichment.TeamRanking{PublishedAt: now}
+	if got := rankingUpdatedLabel(rows, first.ID, second.ID, time.UTC); got != "" {
+		t.Errorf("date without visible value: %q", got)
+	}
+}
