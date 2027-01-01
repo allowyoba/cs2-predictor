@@ -362,6 +362,9 @@ For independent predictions, open **Profile → Odds contests**. The selected gr
   It records player IDs when the set changes, independently for each team and game.
   A declaration does not prove that a player took part in a particular match.
   Missing, filtered or duplicate provider responses leave the roster intact.
+  A shorter PandaScore roster must appear twice with the same player IDs,
+  at least one minute and at most 24 hours apart. Regular sync supplies
+  both observations. A full roster clears any pending reduction.
   A player follows their current roster. A match appears once even when several follows
   match it. Telegram also shows games in progress. Up to three buttons below the schedule
   link to open polls among the displayed matches, ordered by closing

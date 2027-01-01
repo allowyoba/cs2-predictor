@@ -469,3 +469,7 @@ func TestRosterRejectsAmbiguousPlayers(t *testing.T) {
 		}
 	}
 }
+
+func (f *fakePlayerStore) ObserveProviderRoster(ctx context.Context, id common.TeamID, members []competition.RosterMember) (bool, error) {
+	return true, f.ReplaceRoster(ctx, id, members)
+}
