@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"testing"
+	"time"
 )
 
 // configEnvVars lists every env var LoadConfig reads. Tests must not rely on
@@ -439,6 +440,30 @@ func TestCrestJobIntervalsWithoutSportsCredentials(t *testing.T) {
 			if _, err := load(); err == nil {
 				t.Fatal("zero crest interval")
 			}
+		}
+	})
+}
+
+func TestGameReminderSettings(t *testing.T) {
+	withEnv(t, map[string]string{"POLL_REMINDER_LEAD": "", "POLL_REMINDER_CHECK_DELAY": "", "POLL_REMINDER_PARTICIPANT_WINDOW": ""}, func() {
+		cfg, err := LoadGameConfig()
+		if err != nil || cfg.PollReminderLead != DefaultReminderLead || cfg.PollReminderCheckDelay != time.Minute || cfg.PollReminderParticipantWindow != DefaultParticipantWindow {
+			t.Fatal("missing reminder defaults", err)
+		}
+		t.Setenv("POLL_REMINDER_PARTICIPANT_WINDOW", "72h")
+		t.Setenv("POLL_REMINDER_CHECK_DELAY", "15s")
+		t.Setenv("POLL_REMINDER_LEAD", "8m")
+		cfg, err = LoadGameConfig()
+		if err != nil || cfg.PollReminderParticipantWindow != 72*time.Hour || cfg.PollReminderCheckDelay != 15*time.Second || cfg.PollReminderLead != 8*time.Minute {
+			t.Fatal("lost split reminder settings", err)
+		}
+		t.Setenv("POLL_REMINDER_CHECK_DELAY", "0s")
+		if _, err = LoadGameConfig(); err == nil {
+			t.Fatal("allowed busy loop")
+		}
+		t.Setenv("POLL_REMINDER_LEAD", "0s")
+		if _, err = LoadGameConfig(); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

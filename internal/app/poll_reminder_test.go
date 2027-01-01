@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -212,5 +214,16 @@ func TestPollReminder_SkipsStaleCandidate(t *testing.T) {
 	scheduler.Dispatch(t.Context())
 	if len(outbox.enqueued) != 0 || len(predictions.marked) != 0 {
 		t.Fatal("stale candidate was marked or enqueued")
+	}
+}
+
+func TestPollReminderRedactsFailedTransaction(t *testing.T) {
+	s, p, _ := setupReminderTest(t, nil, nil, nil)
+	var buf bytes.Buffer
+	s.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+	s.RunTx = func(context.Context, func(context.Context) error) error { return errors.New("private-detail") }
+	s.Dispatch(t.Context())
+	if !bytes.Contains(buf.Bytes(), []byte("reason")) || bytes.Contains(buf.Bytes(), []byte("private-detail")) || bytes.Contains(buf.Bytes(), []byte(p.polls[0].ID.Value.String())) {
+		t.Fatal("expected only a categorized failure")
 	}
 }

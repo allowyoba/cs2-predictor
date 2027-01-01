@@ -154,10 +154,17 @@ advancing odds. On rollback restore the previous game credentials and
 verify its odds lifecycle before stopping the new API timer. Match the compact settings
 for rankings, polls, timeouts, operator notifications and Mini App links.
 Reserve at least 12 database connections for game (the default). Add this
-pool to the total before split deployment. Verify all eight game jobs and
+pool to the total before split deployment. Verify all nine game jobs with reminders enabled and
 absence of public routes. Stop game before restoring an older scheduler
 that owns these timers. Publication repair runs in delivery.
 Vote intake still runs in API.
+
+Move poll-reminders to game before retiring the previous scheduler.
+Keep POLL_REMINDER_LEAD identical on game and delivery, and carry over
+POLL_REMINDER_CHECK_DELAY and POLL_REMINDER_PARTICIPANT_WINDOW to game.
+Zero lead disables the timer. Old and new owners share the advisory lock
+and transactional claim. Delivery rechecks the vote and deadline.
+On rollback restore scheduler ownership before reverting game.
 
 For split delivery apply migrations 177 and 178 first. Stop the old scheduler and
 worker before starting delivery. Verify outbox, close-due-polls and repair-poll-publications

@@ -425,10 +425,6 @@ func loadInteractionSettings(cfg *Config) error {
 
 	cfg.LogLevel = envString("APP_LOG_LEVEL", "INFO")
 
-	// Defaults: dedup rows only need to outlive Telegram's retry window
-	// (hours), published outbox rows are worth a fortnight for debugging, and
-	// a resolved confirmation about a month for "what happened to my
-	// request".
 	// Opt-in pre-close voting reminders. A zero lead disables the job.
 	if cfg.PollReminderLead, err = envDuration("POLL_REMINDER_LEAD", 30*time.Minute); err != nil {
 		return err
@@ -436,8 +432,12 @@ func loadInteractionSettings(cfg *Config) error {
 	if cfg.PollReminderCheckDelay, err = envDuration("POLL_REMINDER_CHECK_DELAY", time.Minute); err != nil {
 		return err
 	}
-	// The day-before tournament nudge. Unset means DefaultEventEveLead; a
-	// negative value turns it off.
+	if cfg.PollReminderLead > 0 && cfg.PollReminderCheckDelay <= 0 {
+		return fmt.Errorf("POLL_REMINDER_CHECK_DELAY must be positive when reminders are enabled")
+	}
+	if cfg.PollReminderParticipantWindow, err = envDuration("POLL_REMINDER_PARTICIPANT_WINDOW", 60*24*time.Hour); err != nil {
+		return err
+	}
 	cfg.MiniAppURL = strings.TrimSpace(envString("MINIAPP_URL", ""))
 	if cfg.MiniAppURL != "" && !strings.HasPrefix(cfg.MiniAppURL, "https://") {
 		// Telegram refuses anything else outright, and the failure shows
@@ -469,9 +469,7 @@ func loadOperationalSettings(cfg *Config) error {
 	if cfg.EventEveLead, err = envDuration("EVENT_EVE_LEAD", DefaultEventEveLead); err != nil {
 		return err
 	}
-	if cfg.PollReminderParticipantWindow, err = envDuration("POLL_REMINDER_PARTICIPANT_WINDOW", 60*24*time.Hour); err != nil {
-		return err
-	}
+
 	if err := loadRetention(cfg); err != nil {
 		return err
 	}
