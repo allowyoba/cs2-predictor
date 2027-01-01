@@ -236,13 +236,32 @@ func (r *AIPredictionRepository) enroll(ctx context.Context, now time.Time, matc
  ON CONFLICT(poll_id) DO NOTHING`, now, matchID)
 	return err
 }
+
+// Keep only a complete set from the current series revision known before the forecast.
+const dotaHistoryGames = `COALESCE((
+ SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('position',d.position,
+   'winner_team_id',d.winner_team_id,'duration_seconds',d.duration_seconds)) ORDER BY d.position)
+ FROM (SELECT * FROM match_result_observation WHERE match_id=mm.id ORDER BY revision DESC LIMIT 1) o
+ CROSS JOIN LATERAL (
+   SELECT DISTINCT ON (position) position,external_id,winner_team_id,duration_seconds
+   FROM match_game_observation WHERE match_id=o.match_id AND result_revision=o.revision AND observed_at<$3
+   ORDER BY position,revision DESC
+ ) d
+ WHERE o.observed_at<$3 AND (o.event_id,o.game_id,o.first_team_id,o.second_team_id,o.series_kind,o.series_size,o.first_score,o.second_score)
+   =(mm.event_id,g.id,ma.team_id,mb.team_id,mm.series_kind,mm.series_size,mm.first_score,mm.second_score)
+ HAVING min(d.position)=1 AND max(d.position)=count(*) AND count(DISTINCT d.external_id)=count(*)
+ AND count(*)=mm.first_score+mm.second_score
+ AND count(*) FILTER(WHERE d.winner_team_id=ma.team_id)=mm.first_score
+ AND count(*) FILTER(WHERE d.winner_team_id=mb.team_id)=mm.second_score
+),'[]'::jsonb)`
+
 func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Match, now time.Time) (json.RawMessage, error) {
 	// Public match history is bounded independently for each side and H2H.
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT h.id,h.played_at,h.event_name,h.first_name,h.second_name,h.first_score,h.second_score,h.series_kind,h.series_size,h.map_scores,h.first_team_id,h.second_team_id FROM (
  SELECT hist.* FROM (VALUES ($1::uuid,NULL::uuid),($2::uuid,NULL::uuid),($1::uuid,$2::uuid)) sides(team_id,opponent_id)
  CROSS JOIN LATERAL (SELECT mm.id,COALESCE(mm.actual_started_at,mm.scheduled_at) played_at,e.name event_name,
  a.name first_name,b.name second_name,mm.first_score,mm.second_score,mm.series_kind,mm.series_size,ma.team_id first_team_id,mb.team_id second_team_id,
- (SELECT COALESCE(jsonb_agg(to_jsonb(ms)-'match_id' ORDER BY ms.position),'[]'::jsonb) FROM match_map_score ms WHERE ms.match_id=mm.id AND g.code='CS2' AND ms.observed_at<=$3) map_scores
+ CASE WHEN g.code='DOTA2' THEN `+dotaHistoryGames+` ELSE (SELECT COALESCE(jsonb_agg(to_jsonb(ms)-'match_id' ORDER BY ms.position),'[]'::jsonb) FROM match_map_score ms WHERE ms.match_id=mm.id AND g.code='CS2' AND ms.observed_at<$3) END map_scores
  FROM esport_match mm JOIN match_team ma ON ma.match_id=mm.id AND ma.position=1 JOIN match_team mb ON mb.match_id=mm.id AND mb.position=2
  JOIN team a ON a.id=ma.team_id JOIN team b ON b.id=mb.team_id JOIN tournament_event e ON e.id=mm.event_id JOIN game g ON g.id=e.game_id
  WHERE mm.status='FINISHED' AND mm.first_score IS NOT NULL AND COALESCE(mm.actual_started_at,mm.scheduled_at)<$3 AND mm.updated_at<=$3
