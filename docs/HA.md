@@ -732,3 +732,19 @@ callback within five minutes. Failure enters the existing rollback path.
 The callback metric verifies process survival. Check upload errors separately
 before claiming new Telegram emoji were created. For emergency rollback to
 v1.126.0 disable CREST_EMOJI_OWNER_ID until a fixed image is running.
+
+### Telegram command and menu setup
+
+Apply migration 184 before starting the scheduler or compact bot. Startup
+serializes menu setup on a dedicated PostgreSQL session. Each confirmed
+operation records the bot ID, scope/language slot, payload digest and expiry.
+No command body, token or Mini App URL is stored. The next startup skips
+unchanged receipts younger than 24 hours. Changing MINIAPP_URL updates just
+the menu button. This is a startup check, not a daily polling job.
+
+A partial failure retries up to twice after one and two minutes, respecting
+a longer Telegram cooldown across restarts. A lost acknowledgement can cause
+an idempotent setting to be applied again. The lock does not fence Telegram.
+On rollback keep migration 184. If an older binary or an operator changed
+settings outside this mechanism, expire only the affected bot's non-cooldown
+rows before restarting the current scheduler. Preserve any active cooldown.
