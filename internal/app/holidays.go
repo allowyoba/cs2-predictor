@@ -27,7 +27,7 @@ type HolidayScheduler struct {
 func (s *HolidayScheduler) Dispatch(ctx context.Context) {
 	_, err := s.Lock.Execute(ctx, "cs2predictor:holiday-greetings", s.dispatch)
 	if err != nil {
-		s.Log.Error("holiday greeting scheduling failed", "error", err)
+		s.Log.Error("holiday greeting scheduling failed", "reason", common.OperationalFailure(err))
 	}
 }
 
@@ -38,6 +38,9 @@ func (s *HolidayScheduler) dispatch(ctx context.Context) error {
 	}
 	var failures []error
 	for _, settings := range chats {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !settings.Active {
 			continue
 		}

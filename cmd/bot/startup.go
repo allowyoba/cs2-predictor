@@ -35,3 +35,23 @@ func waitForRankingCache(ctx context.Context, index int) bool {
 		return ctx.Err() == nil
 	}
 }
+
+// Leave a connection for result acknowledgements even at the minimum worker pool size.
+type reportSlot chan struct{}
+
+func (s reportSlot) wrap(role runtimeRole, fn func(context.Context)) func(context.Context) {
+	if role != roleWorker {
+		return fn
+	}
+	return func(ctx context.Context) {
+		select {
+		case <-ctx.Done():
+			return
+		case s <- struct{}{}:
+			defer func() { <-s }()
+			if ctx.Err() == nil {
+				fn(ctx)
+			}
+		}
+	}
+}

@@ -84,7 +84,7 @@ func (s *EventEveScheduler) Dispatch(ctx context.Context) {
 		return s.dispatch(ctx)
 	})
 	if err != nil {
-		s.Log.Error("event eve dispatch failed", "error", err)
+		s.Log.Error("event eve dispatch failed", "reason", common.OperationalFailure(err))
 	}
 }
 
@@ -94,9 +94,12 @@ func (s *EventEveScheduler) dispatch(ctx context.Context) error {
 		return err
 	}
 	for _, settings := range chats {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := s.dispatchChat(ctx, settings); err != nil {
 			// One chat's failure must not cost every other chat its nudge.
-			s.Log.Error("event eve failed for chat", "chatId", settings.ChatID.Value, "error", err)
+			s.Log.Error("event eve failed for chat", "reason", common.OperationalFailure(err))
 		}
 	}
 	return nil
@@ -259,7 +262,7 @@ func (s *EventEveScheduler) build(ctx context.Context, settings chat.Settings, e
 	champion, err := s.previousChampion(ctx, settings.ChatID, event.ID)
 	if err != nil {
 		// A missing champion is a missing line, not a missing message.
-		s.Log.Error("event eve champion lookup failed", "chatId", settings.ChatID.Value, "error", err)
+		s.Log.Error("event eve champion lookup failed", "reason", common.OperationalFailure(err))
 		return notification, nil
 	}
 	notification.Champion = champion

@@ -17,7 +17,7 @@ var configEnvVars = []string{
 	"COMPETITION_PROVIDERS_ORDER", "COMPETITION_PROVIDERS_HEALTH_STARTUP_GRACE", "COMPETITION_PROVIDERS_HEALTH_MAX_STALENESS",
 	"COMPETITION_PROVIDERS_CIRCUIT_BREAKER_THRESHOLD", "COMPETITION_PROVIDERS_CIRCUIT_BREAKER_BASE_DELAY", "COMPETITION_PROVIDERS_CIRCUIT_BREAKER_MAX_DELAY",
 	"HTTP_CONNECT_TIMEOUT", "HTTP_READ_TIMEOUT", "HTTP_RESPONSE_TIMEOUT",
-	"SYNC_EVENTS_DELAY_MS", "SYNC_MATCHES_DELAY_MS", "SYNC_POLL_CLOSE_DELAY_MS", "DIGEST_CHECK_DELAY_MS",
+	"SYNC_EVENTS_DELAY_MS", "SYNC_MATCHES_DELAY_MS", "SYNC_POLL_CLOSE_DELAY_MS", "DIGEST_CHECK_DELAY_MS", "EVENT_EVE_LEAD",
 	"OUTBOX_DELAY_MS", "OUTBOX_BATCH_SIZE", "APP_SCHEDULING_ENABLED", "APP_JOB_TIMEOUT",
 	"WEBHOOK_RATE_LIMIT_RPS", "WEBHOOK_RATE_LIMIT_BURST", "APP_LOG_LEVEL",
 	"VALVE_VRS_ENABLED", "VALVE_VRS_SYNC_INTERVAL", "APIFY_TOKEN", "HLTV_ENABLED", "APIFY_RANKING_CHECK_INTERVAL", "APIFY_MAX_TEAMS", "DEPLOY_NOTIFY_CHAT_IDS",
@@ -464,6 +464,20 @@ func TestGameReminderSettings(t *testing.T) {
 		t.Setenv("POLL_REMINDER_LEAD", "0s")
 		if _, err = LoadGameConfig(); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+func TestReportLeadAcrossRoles(t *testing.T) {
+	withEnv(t, validEnv(), func() {
+		for raw, want := range map[string]time.Duration{"": DefaultEventEveLead, "-1h": -time.Hour, "9h": 9 * time.Hour} {
+			t.Setenv("EVENT_EVE_LEAD", raw)
+			for _, load := range []func() (Config, error){LoadConfig, LoadWorkerConfig, LoadDeliveryConfig, LoadGameConfig, LoadSchedulerConfig, LoadAPIConfig} {
+				cfg, err := load()
+				if err != nil || cfg.EventEveLead != want {
+					t.Fatalf("inconsistent lead %q: %v %v", raw, cfg.EventEveLead, err)
+				}
+			}
 		}
 	})
 }

@@ -30,7 +30,7 @@ func (r runtimeRole) runs(name string) bool {
 		return r.owns(roleDelivery)
 	case "prepare-digests":
 		return r == roleWorker
-	case "confirm-results":
+	case "confirm-results", "event-eve", "holiday-greetings":
 		return r.owns(roleWorker)
 	case "logo-mirror", "enrichment-cache-hltv", "enrichment-cache-valve-apify",
 		"enrichment-hltv-rankings", "enrichment-valve-vrs", "enrichment-valve-vrs-apify", "enrichment-opendota-rankings",
@@ -45,7 +45,7 @@ func (r runtimeRole) runs(name string) bool {
 		"poll-reminders", "odds-lifecycle":
 		return r.owns(roleGame)
 	case "schedule-result-confirmation", "topic-schedules",
-		"digests", "holiday-greetings", "annual-election", "event-eve",
+		"digests", "annual-election",
 		"webhook-watchdog", "dead-letter-watch", "host-monitor":
 		return r.schedules()
 	default:
