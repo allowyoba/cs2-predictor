@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 
 	"strconv"
 	"strings"
@@ -20,7 +21,7 @@ type majorAction struct {
 }
 
 func (a majorAction) route(prefix string) string {
-	return "mf:" + prefix + ":" + a.choice + ":" + compactUUID(a.event.Value) + ":" + strconv.FormatInt(int64(a.page), 36)
+	return "mf:" + prefix + ":" + a.choice + ":" + base64.RawURLEncoding.EncodeToString(a.event.Value[:]) + ":" + strconv.FormatInt(int64(a.page), 36)
 }
 
 func parseMajorAction(data string) (majorAction, error) {
@@ -29,7 +30,11 @@ func parseMajorAction(data string) (majorAction, error) {
 	if len(parts) != 5 {
 		return majorAction{}, invalid
 	}
-	id, err := uuid.Parse(parts[3])
+	raw, err := base64.RawURLEncoding.DecodeString(parts[3])
+	if err != nil {
+		return majorAction{}, invalid
+	}
+	id, err := uuid.FromBytes(raw)
 	page, parseErr := strconv.ParseUint(parts[4], 36, 20)
 	if err != nil || id == uuid.Nil || parseErr != nil {
 		return majorAction{}, invalid
@@ -43,7 +48,8 @@ var majorChoices = map[string]string{
 }
 
 func routeMajorChange(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, s chat.Settings, data string) (bool, error) {
-	a, err := parseMajorAction(data)
+	route, stamp, _ := strings.Cut(data, ".")
+	a, err := parseMajorAction(route)
 	if err != nil {
 		return false, err
 	}
@@ -59,22 +65,54 @@ func routeMajorChange(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, 
 		return true, h.expiredButton(ctx, cb.ID, s.Locale)
 	}
 	if strings.HasPrefix(data, "mf:p:") {
-		note := "major.layout_note"
-		if a.choice == "on" || a.choice == "off" {
-			note = key + "_note"
-		}
-		text := bold(escapeHTML(event.Name)) + "\n" + h.Texts.Get(key, s.Locale) + "\n\n" + h.Texts.Get(note, s.Locale)
-		rows := [][]InlineButton{{button(h.Texts.Get("odds.apply", s.Locale), a.route("a"))}, {h.backButton(s.Locale, tournamentDetailsRoute(a.event, true, a.page))}}
-		return false, h.respond(ctx, target, managedScreenContext(target, s, text), &InlineKeyboard{InlineKeyboard: rows})
+		return h.previewFinalStage(ctx, cb.ID, target, s, a, key, event.Name)
 	}
-	err = chat.WithSettingsTransaction(ctx, h.Chats, s.ChatID, func(tx context.Context) error { return h.applyMajorChoice(tx, s.ChatID, a) })
+	err = chat.WithSettingsTransaction(ctx, h.Chats, s.ChatID, func(tx context.Context) error { return h.applyMajorChoice(tx, s.ChatID, a, stamp) })
+	if errors.Is(err, errFinalWindowChanged) {
+		return h.previewFinalStage(ctx, cb.ID, target, s, a, key, event.Name)
+	}
 	if err != nil {
 		return false, err
 	}
 	return false, h.eventDetailsPage(ctx, target, s, a.event, true, a.page)
 }
 
-func (h *UpdateHandler) applyMajorChoice(ctx context.Context, id common.ChatID, a majorAction) error {
+var errFinalWindowChanged = errors.New("final stage window changed")
+
+func windowStamp(w scoring.FinalStageWindow) string {
+	// Pack the displayed scope and deadline within Telegram's callback limit.
+	scope := int64(w.Matches) * 2
+	if w.StageThree {
+		scope++
+	}
+	return strconv.FormatInt(w.Deadline.Unix()<<20|scope, 36)
+}
+
+func (h *UpdateHandler) previewFinalStage(ctx context.Context, callback string, target replyTarget, s chat.Settings, a majorAction, key, name string) (bool, error) {
+	confirm := a.route("a")
+	note := "major.layout_note"
+	if a.choice == "on" || a.choice == "off" {
+		note = key + "_note"
+	}
+	description := h.Texts.Get(note, s.Locale)
+	if a.choice == "on" {
+		window, err := h.finalStageWindow(ctx, a.event)
+		if err != nil {
+			return false, err
+		}
+		if !window.Deadline.After(h.Clock.Now()) {
+			return true, h.expiredButton(ctx, callback, s.Locale)
+		}
+		confirm += "." + windowStamp(window)
+		scope := ternary(window.StageThree, "major.scope_three", "major.scope_playoffs")
+		description = h.Texts.Get("major.enable_note", s.Locale, h.Texts.Get(scope, s.Locale), window.Matches, window.Deadline.In(chatZone(s)).Format("02.01.2006 15:04 MST"))
+	}
+	text := bold(escapeHTML(name)) + "\n" + h.Texts.Get(key, s.Locale) + "\n\n" + description
+	rows := [][]InlineButton{{button(h.Texts.Get("odds.apply", s.Locale), confirm)}, {h.backButton(s.Locale, tournamentDetailsRoute(a.event, true, a.page))}}
+	return false, h.respond(ctx, target, managedScreenContext(target, s, text), &InlineKeyboard{InlineKeyboard: rows})
+}
+
+func (h *UpdateHandler) applyMajorChoice(ctx context.Context, id common.ChatID, a majorAction, stamp string) error {
 	store, ok := h.Chats.(scoring.MajorFinalStore)
 	if !ok {
 		return chat.ErrAccessDenied
@@ -88,8 +126,21 @@ func (h *UpdateHandler) applyMajorChoice(ctx context.Context, id common.ChatID, 
 		if enabled == on {
 			return nil
 		}
+		if enabled {
+			window, err := h.finalStageWindow(ctx, a.event)
+			if err != nil {
+				return err
+			}
+			if !window.Deadline.After(h.Clock.Now()) || stamp != windowStamp(window) {
+				return errFinalWindowChanged
+			}
+		}
 		return store.SetMajorFinalEnabled(ctx, id, a.event, enabled)
 	}
+	return h.applyFinalLayout(ctx, id, a, on)
+}
+
+func (h *UpdateHandler) applyFinalLayout(ctx context.Context, id common.ChatID, a majorAction, on bool) error {
 	layouts, ok := h.Chats.(scoring.MajorFinalFormatStore)
 	if !ok || !on {
 		return chat.ErrAccessDenied

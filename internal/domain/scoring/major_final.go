@@ -2,9 +2,20 @@ package scoring
 
 import (
 	"context"
+	"time"
 
 	"cybersport-predictor/internal/platform/common"
 )
+
+type FinalStageWindow struct {
+	Deadline   time.Time
+	Matches    int
+	StageThree bool
+}
+
+type FinalStageCatalog interface {
+	FinalStageWindow(context.Context, common.EventID) (FinalStageWindow, error)
+}
 
 type MajorFinalStore interface {
 	MajorFinalEnabled(context.Context, common.ChatID, common.EventID) (bool, error)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"cybersport-predictor/internal/domain/chat"
 	"cybersport-predictor/internal/domain/competition"
@@ -14,22 +15,28 @@ import (
 )
 
 func majorFinalEligible(event *competition.Event) bool {
-	if event == nil || event.Game != competition.GameCS2 {
+	if event == nil || (event.Game != competition.GameCS2 && event.Game != competition.GameDota2) {
 		return false
 	}
 	name := strings.FieldsFunc(strings.ToLower(event.Name), func(r rune) bool {
-		return r < 'a' || r > 'z'
+		return !unicode.IsLetter(r)
 	})
-	major := false
+
 	for _, word := range name {
 		switch word {
-		case "major":
-			major = true
-		case "qualifier", "qualifiers", "rmr", "minor":
+		case "qualifier", "qualifiers", "qualification", "qualifications", "qualifying", "rmr", "квалификация", "квалификации", "отборочные":
 			return false
 		}
 	}
-	return major
+	return true
+}
+
+func (h *UpdateHandler) finalStageWindow(ctx context.Context, id common.EventID) (scoring.FinalStageWindow, error) {
+	store, ok := h.Chats.(scoring.FinalStageCatalog)
+	if !ok {
+		return scoring.FinalStageWindow{}, nil
+	}
+	return store.FinalStageWindow(ctx, id)
 }
 
 func (h *UpdateHandler) majorFinalEnabled(ctx context.Context, chatID common.ChatID, eventID common.EventID) (bool, error) {
@@ -114,6 +121,12 @@ func (h *UpdateHandler) majorEventButtons(ctx context.Context, settings chat.Set
 	}
 	if _, supported := h.Chats.(scoring.MajorFinalStore); !supported {
 		return rows, nil
+	}
+	if !on {
+		window, err := h.finalStageWindow(ctx, event.ID)
+		if err != nil || !window.Deadline.After(h.Clock.Now()) {
+			return rows, err
+		}
 	}
 	change := majorAction{event.ID, page, ternary(on, "off", "on")}
 	rows = append(rows, h.switchRow(settings.Locale, "major.setting", change.route("p"), on))
