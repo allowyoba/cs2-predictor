@@ -574,3 +574,19 @@ deployment locking, successful release installation and failure handling, webhoo
 separately, against a real `sshd` and real `sudo` inside the test container: it reproduces a host still on the old
 `ForceCommand`-restricted access model, runs the migration, and then runs a full `site.yml` deploy over the resulting
 SSH connection. Nothing in any of this connects to a production server.
+
+### CPU availability during deployment
+
+Before acquiring the deployment lock and immediately before Compose startup,
+the application role samples the aggregate Linux CPU counters three times
+at one-second intervals. Two intervals with at least 50% steal defer the
+release. This operational threshold tolerates one short spike. Missing or
+invalid counters also stop the release. The check measures hypervisor
+contention and cannot guarantee uninterrupted service.
+
+If the second check fails, the role restores previously captured files,
+leaves the running containers alone and fails the workflow. Verify the
+restore result, especially on first install where newly created files may
+remain. Check host contention with `vmstat 1 4` (ignore the first row),
+readiness, active polls and the deployed version before retrying. Do not
+restart a healthy instance to clear host contention.

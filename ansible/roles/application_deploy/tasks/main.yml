@@ -54,6 +54,12 @@
     argv: [docker, compose, version]
   changed_when: false
 
+- name: Check CPU availability before preparing a release
+  ansible.builtin.script:
+    cmd: check_cpu.py
+    executable: python3
+  changed_when: false
+
 - name: Acquire host deployment lock
   ansible.builtin.command:
     argv: [mkdir, --mode=0700, "{{ deploy_lock }}"]
@@ -224,6 +230,13 @@
             argv: "{{ compose_argv + ['config', '--quiet'] }}"
           changed_when: false
 
+        - name: Recheck CPU availability before replacing containers
+          ansible.builtin.script:
+            cmd: check_cpu.py
+            executable: python3
+          register: application_deploy_cpu
+          changed_when: false
+
         - name: Start production services and wait for health checks
           # 'missing' (Compose's own default), not 'never': the bot's
           # image was just pulled above by exact digest, so Compose
@@ -271,7 +284,9 @@
         # Compose uses the cached rollback image when present. Its fallback
         # pull reuses the registry credentials from this block.
         - name: Attempt to roll back to the previously running release
-          when: application_deploy_previous_image is defined
+          when: >-
+            application_deploy_previous_image is defined
+            or (application_deploy_cpu is defined and application_deploy_cpu is failed)
           block:
             - name: Restore the previous deployment files
               ansible.builtin.copy:
@@ -285,6 +300,7 @@
               no_log: true
 
             - name: Bring the previously running release back up
+              when: application_deploy_cpu is not defined or application_deploy_cpu is succeeded
               ansible.builtin.command:
                 argv: "{{ compose_argv + ['up', '-d', '--pull', 'missing', '--remove-orphans', '--wait', '--wait-timeout', compose_wait_timeout | string] }}"
               environment:
@@ -300,6 +316,7 @@
                     APP_IMAGE: "{{ application_deploy_previous_image }}"
 
             - name: Restore the previous release record
+              when: application_deploy_cpu is not defined or application_deploy_cpu is succeeded
               ansible.builtin.copy:
                 dest: "{{ app_dir }}/deployment.json"
                 content: "{{ application_deploy_previous_raw.content | b64decode }}"
@@ -314,6 +331,13 @@
             - name: Note that the rollback also failed
               ansible.builtin.set_fact:
                 application_deploy_rolled_back: false
+
+        - name: Report a deferred replacement
+          ansible.builtin.fail:
+            msg: >-
+              CPU check failed before Compose startup. No containers replaced.
+              Previous configuration restored: {{ application_deploy_rolled_back | default(false) }}.
+          when: application_deploy_cpu is defined and application_deploy_cpu is failed
 
         - name: Fail, reporting whether the rollback recovered the service
           ansible.builtin.fail:
@@ -341,7 +365,7 @@
     - name: Retain the active and rollback bot images
       when: >-
         (application_deploy_recorded is defined and application_deploy_recorded is succeeded)
-        or application_deploy_rolled_back | default(false)
+        or (application_deploy_rolled_back | default(false) and application_deploy_previous_image is defined)
       block:
         - name: Drop unused bot digests after confirming the active container
           ansible.builtin.script:
