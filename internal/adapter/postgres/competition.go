@@ -402,12 +402,12 @@ func (r *CompetitionRepository) FillTeamAppearance(ctx context.Context, teamID c
 	}
 	_, err := executor(ctx, r.pool).Exec(ctx,
 		`UPDATE team
-		    SET logo_url = COALESCE(logo_url, NULLIF($2, '')),
-		        location = COALESCE(location, NULLIF($3, '')),
+		    SET logo_url = COALESCE(NULLIF(logo_url,''), NULLIF($2, '')),
+		        location = COALESCE(NULLIF(location,''), NULLIF($3, '')),
 		        updated_at = now()
 		  WHERE id = $1
-		    AND (logo_url IS NULL AND NULLIF($2, '') IS NOT NULL
-		      OR location IS NULL AND NULLIF($3, '') IS NOT NULL)`,
+		    AND (COALESCE(logo_url,'')='' AND NULLIF($2, '') IS NOT NULL
+		      OR COALESCE(location,'')='' AND NULLIF($3, '') IS NOT NULL)`,
 		teamID.Value, logoURL, location)
 	return err
 }

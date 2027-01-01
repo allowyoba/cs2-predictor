@@ -41,7 +41,11 @@ func (r *EnrichmentRepository) PendingLogos(ctx context.Context, limit int) ([]e
 		  FROM wanted w
 		  LEFT JOIN team_logo_cache c ON c.team_id = w.team_id AND c.source = w.source
 		 WHERE c.team_id IS NULL OR c.source_url IS DISTINCT FROM w.url
-		 ORDER BY w.updated_at DESC
+		 ORDER BY EXISTS (
+		       SELECT 1 FROM match_team mt JOIN esport_match m ON m.id=mt.match_id
+		       WHERE mt.team_id=w.team_id AND (m.status='RUNNING' OR
+		         (m.status='NOT_STARTED' AND m.scheduled_at BETWEEN now() AND now()+interval '48 hours'))
+		   ) DESC, w.updated_at DESC, w.team_id, w.source
 		 LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
@@ -62,17 +66,22 @@ func (r *EnrichmentRepository) PendingLogos(ctx context.Context, limit int) ([]e
 }
 
 func (r *EnrichmentRepository) SaveLogo(ctx context.Context, logo enrichment.TeamLogo) error {
-	_, err := executor(ctx, r.pool).Exec(ctx, `
+	tag, err := executor(ctx, r.pool).Exec(ctx, `
 		INSERT INTO team_logo_cache (team_id, source, source_url, content_type, bytes, digest, etag, last_modified, is_light, fetched_at, checked_at)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9, $10, $10)
+		SELECT id, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9, $10, $10
+		FROM team WHERE id=$1 AND $3<>'' AND $3=CASE $2::text WHEN 'HLTV' THEN hltv_logo_url WHEN 'PANDASCORE' THEN logo_url END
+		FOR SHARE
 		ON CONFLICT (team_id, source) DO UPDATE SET
 		  source_url = excluded.source_url, content_type = excluded.content_type,
 		  bytes = excluded.bytes, digest = excluded.digest,
 		  etag = excluded.etag, last_modified = excluded.last_modified,
 		  is_light = excluded.is_light,
-		  fetched_at = excluded.fetched_at, checked_at = excluded.checked_at`,
+		  fetched_at = excluded.fetched_at, checked_at = excluded.checked_at WHERE team_logo_cache.fetched_at <= excluded.fetched_at`,
 		logo.TeamID.Value, string(logo.Source), logo.SourceURL, logo.ContentType,
 		logo.Bytes, logo.Digest, logo.ETag, logo.LastModified, logo.IsLight, logo.FetchedAt)
+	if err == nil && tag.RowsAffected() == 0 {
+		return errors.New("crest changed during fetch")
+	}
 	return err
 }
 
@@ -87,16 +96,16 @@ func (r *EnrichmentRepository) StaleLogos(ctx context.Context, notBefore time.Ti
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `
 		SELECT c.team_id, c.source, c.source_url, COALESCE(c.etag, ''), COALESCE(c.last_modified, '')
-		  FROM team_logo_cache c
+		  FROM team_logo_cache c JOIN team t ON t.id=c.team_id
 		 WHERE c.checked_at < $1
+		   AND c.source_url=CASE c.source WHEN 'HLTV' THEN t.hltv_logo_url WHEN 'PANDASCORE' THEN t.logo_url END
 		   AND EXISTS (
 		       SELECT 1
 		         FROM match_team mt
 		         JOIN esport_match m ON m.id = mt.match_id
 		        WHERE mt.team_id = c.team_id
-		          AND m.status IN ('NOT_STARTED', 'RUNNING')
-		          AND m.scheduled_at IS NOT NULL
-		          AND m.scheduled_at <= now() + $2::interval)
+		          AND (m.status='RUNNING' OR (m.status='NOT_STARTED'
+		          AND m.scheduled_at BETWEEN now() AND now() + $2::interval)))
 		 ORDER BY c.checked_at
 		 LIMIT $3`, notBefore, within.String(), limit)
 	if err != nil {
