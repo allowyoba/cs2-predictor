@@ -41,7 +41,7 @@ func (e PrematchEvidence) rank(team common.TeamID, source enrichment.Source, at 
 		}
 		last = r
 	}
-	if last.Published.After(last.Observed) || last.Published.Before(at.AddDate(0, 0, -30)) || last.Rank < 1 {
+	if !enrichment.RankingAvailable(last.Published, last.Observed, at) || last.Rank < 1 {
 		return 0
 	}
 	return last.Rank

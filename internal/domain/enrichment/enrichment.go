@@ -175,3 +175,8 @@ type TournamentMetadata struct {
 	Region   string
 	Stage    string
 }
+
+// RankingAvailable applies the same snapshot cutoff to forecasts and replay.
+func RankingAvailable(published, observed, at time.Time) bool {
+	return !published.IsZero() && !published.After(observed) && observed.Before(at) && !published.Before(at.AddDate(0, 0, -30))
+}
