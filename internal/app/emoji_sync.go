@@ -19,7 +19,6 @@ import (
 type EmojiSync struct {
 	Store enrichment.TeamEmojiStore
 	Sets  enrichment.EmojiSets
-	Lock  common.ClusterLock
 	Log   *slog.Logger
 
 	// OwnerUserID owns the sets. Telegram requires a real user, and a
@@ -55,11 +54,16 @@ const (
 )
 
 // Dispatch runs one pass under the cluster lock.
-func (s *EmojiSync) Dispatch(ctx context.Context) {
+func (s *EmojiSync) Dispatch(ctx context.Context, lock common.ClusterLock) {
 	if s.Store == nil || s.Sets == nil || s.OwnerUserID == 0 {
 		return
 	}
-	if _, err := s.Lock.Execute(ctx, "cs2predictor:emoji-sync", s.run); err != nil {
+	if lock == nil {
+		s.Log.Error("crest emoji upload skipped without cluster lock")
+		s.Refresh(ctx)
+		return
+	}
+	if _, err := lock.Execute(ctx, "cs2predictor:emoji-sync", s.run); err != nil {
 		s.Log.Error("crest emoji pass failed", "reason", common.OperationalFailure(err))
 	}
 	s.Refresh(ctx)

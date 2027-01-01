@@ -125,6 +125,9 @@
               - "('job=\"roster-sync\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"logo-mirror\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"crest-emoji\"' in item.stdout) == (item.item == 'delivery')"
+              - >-
+                item.item != 'delivery' or
+                item.stdout is search('scheduled_job_runs_total[{]job="crest-emoji",result="returned"[}] [1-9]')
               - "('job=\"menu-cleanup\"' in item.stdout) == (item.item == 'delivery')"
               - "('job=\"crest-cache\"' in item.stdout) == (item.item in ['api', 'scheduler'])"
               - "('job=\"discover-events\"' in item.stdout) == (item.item == 'data')"
