@@ -25,6 +25,15 @@ class DeploymentTest(unittest.TestCase):
         self.lock = self.root / "lock"
         self.bin = self.root / "bin"
         self.bin.mkdir()
+        # Exercise the real sampler separately, independent of CI host contention.
+        wrapper = self.bin / "python3"
+        wrapper.write_text("""#!/bin/sh
+case "$1" in
+  *check_cpu.py) exit 0 ;;
+esac
+exec /usr/local/bin/python3 "$@"
+""")
+        wrapper.chmod(0o755)
         docker = self.bin / "docker"
         # MOCK_FAIL_UP_IMAGE: "up" fails only when APP_IMAGE matches it, so
         # a rollback to a different image can still succeed.
@@ -186,6 +195,32 @@ esac
             prefix = str(self.app).lstrip("/")
             self.assertEqual(backup.extractfile(prefix + "/docker/Caddyfile").read(), b"previous config\n")
             self.assertEqual(backup.extractfile(prefix + "/.env").read(), b"SECRET=do-not-log-this\n")
+
+    def test_cpu_pressure_prevents_replacement(self):
+        self.write_previous_deployment()
+        wrapper = self.bin / "python3"
+        wrapper.write_text("""#!/bin/sh
+case "$1" in
+  *check_cpu.py)
+    if [ -f "$MOCK_DOCKER_LOG.cpu" ]; then exit 1; fi
+    touch "$MOCK_DOCKER_LOG.cpu"
+    exit 0 ;;
+esac
+exec /usr/local/bin/python3 "$@"
+""")
+        wrapper.chmod(0o755)
+        result = self.run_deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No containers replaced", result.stdout)
+        self.assertNotIn(" up ", (self.root / "docker.log").read_text())
+        self.assertEqual((self.app / ".env").read_text(), "SECRET=do-not-log-this\n")
+        self.assertEqual((self.app / "docker/compose.prod.yml").read_text(), "previous compose\n")
+        self.assertEqual((self.app / "docker/Caddyfile").read_text(), "previous config\n")
+        self.assertFalse(self.lock.exists())
+        result = self.run_deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Check CPU availability before preparing", result.stdout)
+        self.assertFalse(self.lock.exists())
 
     def test_success_backs_up_old_configuration(self):
         result = self.run_deploy()
