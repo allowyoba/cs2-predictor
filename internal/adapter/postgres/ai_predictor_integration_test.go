@@ -17,6 +17,7 @@ import (
 	"cybersport-predictor/internal/domain/aipredictor"
 	"cybersport-predictor/internal/domain/chat"
 	"cybersport-predictor/internal/domain/competition"
+	"cybersport-predictor/internal/domain/enrichment"
 	"cybersport-predictor/internal/domain/prediction"
 	"cybersport-predictor/internal/domain/scoring"
 	"cybersport-predictor/internal/platform/common"
@@ -926,5 +927,38 @@ func TestAIRegistrationIsSpecificToEachPoll(t *testing.T) {
 	var attempts, entries int
 	if err := pool.QueryRow(ctx, "SELECT (SELECT attempts FROM ai_prediction_attempt WHERE match_id=$1),count(*) FROM ai_poll_entry WHERE match_id=$1", m.ID.Value).Scan(&attempts, &entries); err != nil || attempts != 1 || entries != 2 {
 		t.Fatalf("attempts=%d entries=%d err=%v", attempts, entries, err)
+	}
+}
+
+func TestAIContextRankingCutoff(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	at := m.ScheduledAt.Add(-10 * time.Minute).UTC().Truncate(time.Microsecond)
+	ai := pg.NewAIPredictionRepository(pool)
+	for _, tc := range []struct {
+		published, fetched time.Duration
+		want               int
+	}{
+		{-30 * 24 * time.Hour, -time.Minute, 1},
+		{-30*24*time.Hour - time.Microsecond, -time.Minute, 0},
+		{-time.Hour, 0, 0},
+		{-time.Hour, time.Minute, 0},
+		{-time.Minute, -time.Hour, 0},
+	} {
+		_, err := pool.Exec(ctx, `INSERT INTO team_ranking(team_id,source,global_rank,published_at,fetched_at)
+ VALUES($1,'HLTV',5,$2,$3) ON CONFLICT(team_id,source) DO UPDATE SET published_at=$2,fetched_at=$3`, m.FirstTeam.ID.Value, at.Add(tc.published), at.Add(tc.fetched))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := ai.Context(ctx, m, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct{ Rankings []enrichment.TeamRanking }
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Rankings) != tc.want {
+			t.Fatalf("cutoff %+v got %d", tc, len(result.Rankings))
+		}
 	}
 }
