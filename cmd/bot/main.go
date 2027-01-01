@@ -3,8 +3,11 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
+	stdlog "log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -460,7 +463,15 @@ func run() error {
 	predictionsRepo.OnSaved = pollMessages.PollSaved
 	settlementRepo := pg.NewSettlementRepository(pool)
 	if remoteMedia {
-		matchcard.DefaultRenderer = matchcard.NewRemoteRenderer("http://media:8080", commit)
+		config, err := mediaTLS(os.Getenv("MEDIA_TLS_DIR"), role)
+		if err != nil {
+			return err
+		}
+		endpoint := "http://media:8080"
+		if config != nil {
+			endpoint = "https://media:8080"
+		}
+		matchcard.DefaultRenderer = matchcard.NewRemoteRenderer(endpoint, commit, config)
 	}
 	matchcard.DefaultRenderer.Store = pg.NewRenderedCards(pool)
 	dedup := pg.NewUpdateDeduplicator(pool)
@@ -820,6 +831,15 @@ func serveRole(ctx context.Context, role runtimeRole, port string, mux http.Hand
 		ReadHeaderTimeout: 10 * time.Second, // guards against a slow/malicious client trickling headers (Slowloris)
 	}
 	if role == roleMedia {
+		config, err := mediaTLS(os.Getenv("MEDIA_TLS_DIR"), role)
+		if err != nil {
+			return err
+		}
+		if config != nil {
+			server.TLSConfig = config
+			server.ErrorLog = stdlog.New(io.Discard, "", 0)
+			server.Handler = authorizeMedia(mux)
+		}
 		server.ReadTimeout = 8 * time.Second
 		server.WriteTimeout = 10 * time.Second
 		server.IdleTimeout = 30 * time.Second
@@ -832,6 +852,9 @@ func serveRole(ctx context.Context, role runtimeRole, port string, mux http.Hand
 		return fmt.Errorf("http server: %w", err)
 	}
 
+	if server.TLSConfig != nil {
+		listener = tls.NewListener(listener, server.TLSConfig)
+	}
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)

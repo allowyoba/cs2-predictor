@@ -4,7 +4,10 @@
   connection: local
   gather_facts: false
   vars:
-    compose_args:
+    media_tls: "{{ lookup('env', 'MEDIA_PKI') | length > 0 }}"
+    compose_args: "{{ base_args + (['-f', playbook_dir + '/../docker/compose.media-tls.yml'] if media_tls | bool else []) }}"
+    media_metrics: ['--noproxy', '*', '--resolve', 'media:8080:127.0.0.1', '--cacert', '/run/probe/ca.pem', '--cert', '/run/probe/cert.pem', '--key', '/run/probe/key.pem', 'https://media:8080/metrics']
+    base_args:
       - docker
       - compose
       - -p
@@ -127,7 +130,7 @@
 
         - name: Read job registrations
           ansible.builtin.command:
-            argv: "{{ compose_args + ['exec', '-T', item, 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
+            argv: "{{ compose_args + ['exec', '-T', item, 'curl', '-fsS'] + (media_metrics if item == 'media' and media_tls | bool else ['http://localhost:8080/metrics']) }}"
           loop: "{{ lab_roles }}"
           register: job_metrics
           changed_when: false

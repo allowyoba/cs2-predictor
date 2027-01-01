@@ -1,0 +1,20 @@
+# Optional overlay for compose.roles.yml. Mount credentials outside the build context.
+services:
+  media:
+    environment:
+      MEDIA_TLS_DIR: /run/media
+    volumes:
+      - ${MEDIA_PKI:?set absolute credential directory}/media:/run/media:ro
+      - ${MEDIA_PKI:?set absolute credential directory}/probe:/run/probe:ro
+    healthcheck:
+      test: ["CMD", "curl", "--noproxy", "*", "--resolve", "media:8080:127.0.0.1", "--cacert", "/run/probe/ca.pem", "--cert", "/run/probe/cert.pem", "--key", "/run/probe/key.pem", "-fsS", "https://media:8080/healthz/ready"]
+  api:
+    environment:
+      MEDIA_TLS_DIR: /run/media
+    volumes:
+      - ${MEDIA_PKI:?set absolute credential directory}/api:/run/media:ro
+  delivery:
+    environment:
+      MEDIA_TLS_DIR: /run/media
+    volumes:
+      - ${MEDIA_PKI:?set absolute credential directory}/delivery:/run/media:ro

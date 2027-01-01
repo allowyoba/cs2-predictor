@@ -21,7 +21,7 @@ func TestRemoteCardsMatchLocal(t *testing.T) {
 		h.ServeHTTP(w, r)
 	}))
 	defer server.Close()
-	client := NewRemoteRenderer(server.URL, "a")
+	client := NewRemoteRenderer(server.URL, "a", nil)
 	local := NewRenderer()
 	logo := func(c color.Color) Logo {
 		im := image.NewRGBA(image.Rect(0, 0, 1, 1))
@@ -55,7 +55,7 @@ func TestRemoteCardsMatchLocal(t *testing.T) {
 
 func TestRemoteRevisionAndFailure(t *testing.T) {
 	server := httptest.NewServer(RenderHandler("new"))
-	client := NewRemoteRenderer(server.URL, "old")
+	client := NewRemoteRenderer(server.URL, "old", nil)
 	s := Scene{Kind: "match", First: "A"}
 	if _, err := client.Render(t.Context(), s, true); err == nil {
 		t.Fatal("accepted different renderer revision")
