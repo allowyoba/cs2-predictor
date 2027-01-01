@@ -578,15 +578,16 @@ SSH connection. Nothing in any of this connects to a production server.
 ### CPU availability during deployment
 
 Before acquiring the deployment lock and immediately before Compose startup,
-the application role samples the aggregate Linux CPU counters three times
-at one-second intervals. Two intervals with at least 50% steal defer the
-release. This operational threshold tolerates one short spike. Missing or
+the application role samples aggregate Linux CPU counters for 15 one-second
+intervals. It defers immediately when steal reaches 50% in two out of any
+three consecutive intervals or five intervals across the window. This
+allows an isolated spike while detecting brief lulls between bursts. Missing or
 invalid counters also stop the release. The check measures hypervisor
 contention and cannot guarantee uninterrupted service.
 
 If the second check fails, the role restores previously captured files,
 leaves the running containers alone and fails the workflow. Verify the
 restore result, especially on first install where newly created files may
-remain. Check host contention with `vmstat 1 4` (ignore the first row),
+remain. Check host contention with `vmstat 1 16` (ignore the first row),
 readiness, active polls and the deployed version before retrying. Do not
 restart a healthy instance to clear host contention.
