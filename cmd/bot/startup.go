@@ -8,6 +8,7 @@ import (
 // Spread non-urgent first runs across the shared database, including split roles.
 var startupOffsets = map[string]time.Duration{
 	"discover-events":   3 * time.Second,
+	"prepare-digests":   8 * time.Second,
 	"digests":           6 * time.Second,
 	"webhook-watchdog":  9 * time.Second,
 	"event-eve":         12 * time.Second,

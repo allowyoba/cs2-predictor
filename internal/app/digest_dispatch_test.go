@@ -161,3 +161,40 @@ func TestDigestDispatch_RecoversTheReportInTheGraceWindow(t *testing.T) {
 		t.Fatalf("expected March's digest to still go out in the grace window, got %+v", outbox.enqueued)
 	}
 }
+
+func TestSplitDigestConsumption(t *testing.T) {
+	ctx := context.Background()
+	for _, month := range []time.Month{time.January, time.April} {
+		planner, outbox, store := newDigestScheduler(t, atLocal(t, month, 1, 21), digestStandings())
+		worker := *planner
+		planner.Scoring = nil
+		planner.Outbox = nil
+		planner.Schedule(ctx)
+		planner.Schedule(ctx)
+		if len(store.pending) != 1 || len(outbox.enqueued) != 0 {
+			t.Fatalf("%v: expected one outstanding report", month)
+		}
+		worker.PreparePending(ctx)
+		planner.Schedule(ctx)
+		worker.PreparePending(ctx)
+		if len(store.pending) != 0 || len(outbox.enqueued) != 1 {
+			t.Fatalf("%v: expected one prepared report", month)
+		}
+	}
+}
+
+type unavailableDigestPlanning struct{ *fakeReportStore }
+
+func (unavailableDigestPlanning) DigestChats(context.Context) ([]chat.Settings, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func TestDigestPlanningFailureDoesNotBlockOutstandingPeriod(t *testing.T) {
+	scheduler, outbox, store := newDigestScheduler(t, atLocal(t, time.April, 1, 21), digestStandings())
+	scheduler.Schedule(t.Context())
+	scheduler.Store = unavailableDigestPlanning{store}
+	scheduler.Dispatch(t.Context())
+	if len(outbox.enqueued) != 1 || len(store.pending) != 0 {
+		t.Fatal("pending period blocked by planning failure")
+	}
+}

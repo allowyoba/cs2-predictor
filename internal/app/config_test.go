@@ -401,7 +401,7 @@ func TestDeliveryAndWorkerCredentials(t *testing.T) {
 			t.Fatal("delivery credentials", err)
 		}
 		worker, err := LoadWorkerConfig()
-		if err != nil || worker.Telegram.Token != "" || worker.PandaScore.Token != "" || worker.OpenRouterAPIKey != "" || worker.DatabasePoolSize != 4 {
+		if err != nil || worker.Telegram.Token != "" || worker.PandaScore.Token != "" || worker.OpenRouterAPIKey != "" || worker.DatabasePoolSize != 4 || worker.DigestCheckDelay <= 0 {
 			t.Fatal("worker credentials", err)
 		}
 	})

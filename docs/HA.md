@@ -13,7 +13,7 @@ Never combine an all-in-one process and split roles on the same database.
 | omitted or `all` | All routes | Apply migrations and run every enabled job |
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
 | `delivery` | Operations only | Outbox, poll publication, closure, cancellation, recovery, menu cleanup and crest emoji upload |
-| `worker` | Operations only | Result acknowledgement |
+| `worker` | Operations only | Result acknowledgement and monthly/yearly digest preparation |
 | `game` | Operations only | Apply match snapshots, handle tournament reactions, queue closures, manage internal odds and reconcile settlements |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
 | `data` | Operations only | Logo mirroring, rankings and startup cache refresh, PandaScore events, match snapshots and rosters, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
@@ -162,6 +162,14 @@ Vote intake still runs in API.
 For split delivery apply migrations 177 and 178 first. Stop the old scheduler and
 worker before starting delivery. Verify outbox, close-due-polls and repair-poll-publications
 on delivery only. Start the new worker and verify confirm-results there.
+
+Upgrade worker before scheduler. Verify prepare-digests on worker and digests
+on scheduler. Both use DIGEST_CHECK_DELAY_MS. Scheduler records due periods
+in scheduled_report. Worker claims each revision together with its outbox
+write. Delivery checks preferences and revision again before sending.
+Compact runs both phases under the original digests timer. Roll back scheduler
+first. Its combined timer shares the preparation lock with the new worker.
+Keep scheduled_report intact throughout.
 Replace producers only after the new consumer is ready. API and game
 enqueue a versioned telegram.match-poll request per match and chat under
 the publication lock. Delivery reloads the match, current audience, topic
