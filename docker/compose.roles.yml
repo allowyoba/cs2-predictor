@@ -116,8 +116,11 @@ services:
       VALVE_VRS_ENABLED: "false"
   scheduler:
     <<: *runtime
-    command: ["scheduler", "--media"]
-    networks: [default, render]
+    command: ["scheduler"]
+    environment:
+      <<: *database
+      TELEGRAM_BOT_TOKEN: "100001:fixture-token"
+      TELEGRAM_BASE_URL: http://mock:8090/scheduler
   delivery:
     <<: *runtime
     command: ["delivery", "--media"]

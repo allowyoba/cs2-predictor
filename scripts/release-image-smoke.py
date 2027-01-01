@@ -30,6 +30,14 @@ class API(BaseHTTPRequestHandler):
         request = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         bot = {"id": 100001, "is_bot": True, "first_name": "Fixture", "username": "fixture_bot"}
         result = bot if self.path.endswith("/getMe") else True
+        if self.path.startswith("/scheduler/"):
+            method = self.path.rsplit("/", 1)[-1]
+            marker = {"getWebhookInfo": b"W", "setChatMenuButton": b"M",
+                      "setMyCommands": b"C", "deleteMyCommands": b"D"}.get(method, b"X")
+            with open("/tmp/lab-scheduler", "ab") as calls:
+                calls.write(marker)
+            if marker == b"W":
+                result = {"url": "https://example.test", "allowed_updates": ["poll", "poll_answer"]}
         if self.path.endswith("/sendPoll"):
             if self.headers.get_content_type() == "multipart/form-data":
                 from email.parser import BytesParser
@@ -267,10 +275,10 @@ def smoke(args):
             "-e", "TELEGRAM_BASE_URL=http://mock:8090", "-e", "PANDASCORE_TOKEN=fixture-token",
             "-e", "PANDASCORE_BASE_URL=http://mock:8090", "-e", "VALVE_VRS_ENABLED=false",
         )
-        if role == "delivery":
+        if role in ("delivery", "scheduler"):
             integrations = ("-e", f"TELEGRAM_BOT_TOKEN={TOKEN}", "-e", "TELEGRAM_BASE_URL=http://mock:8090")
         credentials = () if role == "media" else database_env
-        flags = ["--media"] if role in ("api", "scheduler", "delivery") else []
+        flags = ["--media"] if role in ("api", "delivery") else []
         start(name, "bot" if name == bot else role, *credentials, *integrations,
               "-e", "APP_SCHEDULING_ENABLED=false", image, *([role] if role else []), *flags)
         wait_for("exec", name, "curl", "-fsS", "--max-time", "2", "http://localhost:8080/healthz/ready")

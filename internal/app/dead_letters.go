@@ -32,7 +32,7 @@ type DeadLetterWatch struct {
 func (w *DeadLetterWatch) Check(ctx context.Context) {
 	groups, err := w.Store.DeadLetters(ctx)
 	if err != nil {
-		w.Log.Error("dead letter check failed", "error", err)
+		w.Log.Error("dead letter check failed", "reason", common.OperationalFailure(err))
 		return
 	}
 	if w.Metrics != nil {

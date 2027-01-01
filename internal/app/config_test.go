@@ -412,7 +412,7 @@ func TestSplitPoolDefaults(t *testing.T) {
 	withEnv(t, validEnv(), func() {
 		for _, size := range []string{"", "31"} {
 			t.Setenv("DATABASE_POOL_SIZE", size)
-			for expected, load := range map[int]func() (Config, error){10: LoadAPIConfig, 15: LoadSchedulerConfig, 22: LoadDeliveryConfig, 4: LoadWorkerConfig} {
+			for expected, load := range map[int]func() (Config, error){10: LoadAPIConfig, 8: LoadSchedulerConfig, 22: LoadDeliveryConfig, 4: LoadWorkerConfig} {
 				cfg, err := load()
 				if size != "" {
 					expected = 31
@@ -472,12 +472,44 @@ func TestReportLeadAcrossRoles(t *testing.T) {
 	withEnv(t, validEnv(), func() {
 		for raw, want := range map[string]time.Duration{"": DefaultEventEveLead, "-1h": -time.Hour, "9h": 9 * time.Hour} {
 			t.Setenv("EVENT_EVE_LEAD", raw)
-			for _, load := range []func() (Config, error){LoadConfig, LoadWorkerConfig, LoadDeliveryConfig, LoadGameConfig, LoadSchedulerConfig, LoadAPIConfig} {
+			for _, load := range []func() (Config, error){LoadConfig, LoadWorkerConfig, LoadDeliveryConfig, LoadGameConfig, LoadAPIConfig} {
 				cfg, err := load()
 				if err != nil || cfg.EventEveLead != want {
 					t.Fatalf("inconsistent lead %q: %v %v", raw, cfg.EventEveLead, err)
 				}
 			}
+		}
+	})
+}
+
+func TestSchedulerUsesOnlyOperationalSettings(t *testing.T) {
+	withEnv(t, map[string]string{
+		"TELEGRAM_BOT_TOKEN": "fixture", "TELEGRAM_WEBHOOK_SECRET": "unused",
+		"PANDASCORE_TOKEN": "unused", "OPENROUTER_API_KEY": "unused", "APIFY_TOKEN": "unused",
+		"ODDSPAPI_KEY": "unused", "VALVE_VRS_SYNC_INTERVAL": "invalid", "EVENT_EVE_LEAD": "invalid",
+		"CREST_EMOJI_OWNER_ID": "invalid", "POLL_REMINDER_LEAD": "invalid",
+		"MINIAPP_URL": "https://example.test/", "WATCHDOG_INTERVAL": "3m", "DIGEST_CHECK_DELAY_MS": "90000",
+		"DEPLOY_NOTIFY_CHAT_IDS": "123", "WEBHOOK_BACKLOG_ALERT": "77",
+	}, func() {
+		cfg, err := LoadSchedulerConfig()
+		if err != nil || cfg.Telegram.Token == "" || cfg.Telegram.WebhookSecret != "" || cfg.PandaScore.Token != "" || cfg.OpenRouterAPIKey != "" || cfg.Enrichment.OddsPAPIKey != "" || cfg.Enrichment.HLTVAPIToken != "" || cfg.CrestEmojiOwnerID != 0 {
+			t.Fatal("scheduler credential isolation", err)
+		}
+		if cfg.WatchdogInterval != 3*time.Minute || cfg.DigestCheckDelay != 90*time.Second || cfg.DeliveryBacklogAlert != 77 || len(cfg.TeamMatchOperatorChatIDs) != 1 || cfg.MiniAppURL != "https://example.test/" {
+			t.Fatal("missing scheduler settings")
+		}
+		t.Setenv("TELEGRAM_WEBHOOK_SECRET", "")
+		if _, err := LoadSchedulerConfig(); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("DIGEST_CHECK_DELAY_MS", "0")
+		if _, err := LoadSchedulerConfig(); err == nil {
+			t.Fatal("accepted busy loop")
+		}
+		t.Setenv("DIGEST_CHECK_DELAY_MS", "")
+		t.Setenv("TELEGRAM_BOT_TOKEN", "")
+		if _, err := LoadSchedulerConfig(); err == nil {
+			t.Fatal("scheduler needs Telegram for commands and webhook checks")
 		}
 	})
 }

@@ -25,7 +25,7 @@ func (r runtimeRole) runs(name string) bool {
 	case "recover-odds-votes", "database-state", "player-activity":
 		return r.runsAPIJob(name)
 	case "crest-cache":
-		return r == roleAPI || r == roleScheduler
+		return r == roleAPI
 	case "topic-schedules", "annual-election", "menu-cleanup", "crest-emoji", "outbox", "repair-poll-publications", "close-due-polls":
 		return r.owns(roleDelivery)
 	case "prepare-digests":

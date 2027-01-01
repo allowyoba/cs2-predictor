@@ -190,8 +190,85 @@ func run() error {
 	runTx := app.TxRunner(func(ctx context.Context, fn func(context.Context) error) error {
 		return pg.RunInTx(ctx, pool, fn)
 	})
-	scoringRepo := pg.NewScoringRepository(pool)
 	reportStore := pg.NewScheduledReportRepository(pool)
+	runBackground := func(name string, delay time.Duration, job func(context.Context)) {
+		runBackgroundAfter(name, delay, 0, job)
+	}
+	confirmation := pg.NewRecurringJob(pool, "confirm-results", 1)
+	newClient := func() *http.Client {
+		client := newHTTPClient(cfg.HTTP, false)
+		client.Transport = metrics.InstrumentTransport(client.Transport)
+		return client
+	}
+	enrichmentRepo := pg.NewEnrichmentRepository(pool)
+	adminAlerter := &app.AdminAlerter{
+		Outbox: outbox, Releases: enrichmentRepo, RunTx: runTx, ChatIDs: cfg.TeamMatchOperatorChatIDs,
+		Switches: chats, Locales: chats, Log: log,
+	}
+
+	telegramConfig := telegram.Config{
+		BaseURL: cfg.Telegram.BaseURL, Token: cfg.Telegram.Token, WebhookSecret: cfg.Telegram.WebhookSecret,
+		GlobalMessagesPerSecond:  telegram.DefaultGlobalMessagesPerSecond,
+		PerChatMessagesPerSecond: telegram.DefaultPerChatMessagesPerSecond,
+	}
+	if role != roleAll {
+		telegramConfig.SharedPacing = pg.TelegramPacing{Pool: pool}
+	}
+
+	digests := &app.DigestScheduler{Store: reportStore, Lock: clusterLock, Clock: clock, Log: log}
+	startScheduler := func(telegramClient *telegram.Client) {
+		if cfg.SchedulingEnabled {
+			// The two watchdogs. Neither can be satisfied by the readiness probe:
+			// a bot whose webhook Telegram can't reach, and a message the outbox
+			// has given up on, both leave a perfectly healthy process behind.
+			webhookWatchdog := &app.WebhookWatchdog{
+				Inspector: telegramClient, Alerter: adminAlerter, Metrics: metrics, Clock: clock, Log: log,
+				PendingThreshold: cfg.DeliveryBacklogAlert,
+			}
+			// The machine itself: the only failure that takes every job down at
+			// once, and the only one nothing else here would notice.
+			hostMonitor := &app.HostMonitor{
+				Metrics: metrics, Alerter: adminAlerter, Limits: cfg.HostLimits, Log: log, Root: "/",
+			}
+
+			deadLetters := &app.DeadLetterWatch{Store: outbox, Alerter: adminAlerter, Metrics: metrics, Log: log}
+
+			digestJob := digests.Schedule
+			if role == roleAll {
+				digestJob = digests.Dispatch
+			}
+			runBackground("digests", cfg.DigestCheckDelay, digestJob)
+
+			runBackgroundAfter("schedule-result-confirmation", time.Minute, 21*time.Second, func(ctx context.Context) {
+				if err := confirmation.Schedule(ctx); err != nil {
+					log.Warn("result confirmation scheduling failed")
+				}
+			})
+
+			runBackground("webhook-watchdog", cfg.WatchdogInterval, webhookWatchdog.Check)
+			runBackground("dead-letter-watch", cfg.WatchdogInterval, deadLetters.Check)
+			runBackground("host-monitor", cfg.WatchdogInterval, hostMonitor.Check)
+
+		}
+		backgroundJobs.Go(func() {
+			taskCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
+			defer cancel()
+			if err := telegram.RegisterCommands(taskCtx, telegramClient); err != nil && taskCtx.Err() == nil {
+				log.Warn("registering telegram command hints failed", "reason", common.OperationalFailure(err))
+			}
+			if err := telegramClient.SetChatMenuButton(taskCtx, cfg.MiniAppURL); err != nil && taskCtx.Err() == nil {
+				log.Warn("registering telegram private menu failed", "reason", common.OperationalFailure(err))
+			}
+		})
+		backgroundJobs.Go(func() {
+			adminAlerter.RunReleaseAnnouncement(app.WithStartupTask(ctx, "release-announcement"), version, commit, cfg.JobTimeout)
+		})
+	}
+	if role == roleScheduler {
+		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
+		return serveRole(ctx, role, cfg.Port, mux, log, func() { startScheduler(telegram.NewClient(telegramConfig, newClient())) })
+	}
+	scoringRepo := pg.NewScoringRepository(pool)
 	oddsRepo := pg.NewOddsRepository(pool)
 	oddsRepo.Bookmaker = app.InternalOddsSource
 	catalog := pg.NewCompetitionRepository(pool)
@@ -205,15 +282,8 @@ func run() error {
 		Chats: reportStore.Audience(common.ChatHolidayNewYear, common.ChatHolidayChristmas, common.ChatHolidayVictoryDay), Store: reportStore, Outbox: outbox, Switches: chats,
 		Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
 	}
-	digests := &app.DigestScheduler{
-		Odds:    oddsRepo,
-		Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
-		Outbox: outbox, Switches: chats, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
-	}
-	runBackground := func(name string, delay time.Duration, job func(context.Context)) {
-		runBackgroundAfter(name, delay, 0, job)
-	}
-	confirmation := pg.NewRecurringJob(pool, "confirm-results", 1)
+	digests.Odds, digests.Scoring, digests.Insights = oddsRepo, scoringRepo, scoringRepo
+	digests.Outbox, digests.Switches, digests.RunTx = outbox, chats, runTx
 	startWorker := func() {
 		if !cfg.SchedulingEnabled {
 			return
@@ -286,11 +356,6 @@ func run() error {
 		}
 		runBackgroundAfter("ai-predictions", time.Minute, 0, ai.Dispatch)
 	}
-	newClient := func() *http.Client {
-		client := newHTTPClient(cfg.HTTP, false)
-		client.Transport = metrics.InstrumentTransport(client.Transport)
-		return client
-	}
 	market := pg.NewMarketPreviews(pool, cfg.Enrichment.OddsBookmaker)
 	var pandaProvider *pandascore.Provider
 	if cfg.PandaScore.Token != "" {
@@ -308,20 +373,6 @@ func run() error {
 		pandaProvider.Budget = pg.NewPandaScoreBudget(pool)
 	}
 	targetSubscriptions := pg.NewTargetSubscriptionRepository(pool)
-
-	// --- enrichment (optional; PandaScore remains the sole source of truth
-	// for events/matches/schedule/results — this only ever adds cached,
-	// best-effort context like a Valve VRS rank line to an outgoing poll) ---
-	enrichmentRepo := pg.NewEnrichmentRepository(pool)
-
-	// Operational notices to the administrator chats. Wired here, between
-	// the gateway and the sync jobs, because both report their health
-	// through it: the gateway via ObserveHealth, every enrichment sync via
-	// the ObservedSyncState decorator below.
-	adminAlerter := &app.AdminAlerter{
-		Outbox: outbox, Releases: enrichmentRepo, RunTx: runTx, ChatIDs: cfg.TeamMatchOperatorChatIDs,
-		Switches: chats, Locales: chats, Log: log,
-	}
 
 	var gateway *app.CompetitionProviderGateway
 	if pandaProvider != nil {
@@ -438,7 +489,6 @@ func run() error {
 	teamMatchSources := enrichmentBuilt.TeamMatchSources
 
 	// --- telegram adapter ---
-	var telegramConfig telegram.Config
 	var telegramClient *telegram.Client
 	var botUser telegram.User
 	var texts *telegram.Texts
@@ -449,14 +499,6 @@ func run() error {
 		texts, err = telegram.LoadTexts()
 		if err != nil {
 			return fmt.Errorf("load i18n texts: %w", err)
-		}
-		telegramConfig = telegram.Config{
-			BaseURL: cfg.Telegram.BaseURL, Token: cfg.Telegram.Token, WebhookSecret: cfg.Telegram.WebhookSecret,
-			GlobalMessagesPerSecond:  telegram.DefaultGlobalMessagesPerSecond,
-			PerChatMessagesPerSecond: telegram.DefaultPerChatMessagesPerSecond,
-		}
-		if role != roleAll {
-			telegramConfig.SharedPacing = pg.TelegramPacing{Pool: pool}
 		}
 		telegramClient = telegram.NewClient(telegramConfig, httpClient)
 		// Deep links need a verified identity before we serve requests.
@@ -547,7 +589,7 @@ func run() error {
 	predictionService.PublicationAllowed = publication.Allowed
 	predictionService.DeliveryLock = clusterLock
 
-	if role == roleGame || role == roleAPI || role == roleScheduler {
+	if role == roleGame || role == roleAPI {
 		predictionService.RequestPublication = outbox.RequestMatchPoll
 	}
 	scheduledLock := pg.NewScheduledLock(pool)
@@ -734,21 +776,6 @@ func run() error {
 	}
 	webhookHandler := telegram.NewWebhookHandler(telegramConfig, updateHandler)
 
-	// The two watchdogs. Neither can be satisfied by the readiness probe:
-	// a bot whose webhook Telegram can't reach, and a message the outbox
-	// has given up on, both leave a perfectly healthy process behind.
-	webhookWatchdog := &app.WebhookWatchdog{
-		Inspector: telegramClient, Alerter: adminAlerter, Metrics: metrics, Clock: clock, Log: log,
-		PendingThreshold: cfg.DeliveryBacklogAlert,
-	}
-	// The machine itself: the only failure that takes every job down at
-	// once, and the only one nothing else here would notice.
-	hostMonitor := &app.HostMonitor{
-		Metrics: metrics, Alerter: adminAlerter, Limits: cfg.HostLimits, Log: log, Root: "/",
-	}
-
-	deadLetters := &app.DeadLetterWatch{Store: outbox, Alerter: adminAlerter, Metrics: metrics, Log: log}
-
 	runBackground("database-state", time.Minute, stateSampler.Sample)
 	runBackground("player-activity", 15*time.Minute, activity.Sample)
 
@@ -761,28 +788,7 @@ func run() error {
 				log.Warn("odds vote recovery failed", "reason", common.OperationalFailure(err))
 			}
 		})
-
-		digestJob := digests.Schedule
-		if role == roleAll {
-			digestJob = digests.Dispatch
-		}
-		runBackground("digests", cfg.DigestCheckDelay, digestJob)
 		startIntelligence(httpClient)
-
-		runBackgroundAfter("schedule-result-confirmation", time.Minute, 21*time.Second, func(ctx context.Context) {
-			if err := confirmation.Schedule(ctx); err != nil {
-				log.Warn("result confirmation scheduling failed")
-			}
-		})
-
-		// The two watchdogs: one asks Telegram whether it can still reach
-		// this bot, the other reports messages the outbox has given up on.
-		// Both exist because their failures are otherwise completely
-		// silent — see app.WebhookWatchdog and app.DeadLetterWatch.
-		runBackground("webhook-watchdog", cfg.WatchdogInterval, webhookWatchdog.Check)
-		runBackground("dead-letter-watch", cfg.WatchdogInterval, deadLetters.Check)
-		runBackground("host-monitor", cfg.WatchdogInterval, hostMonitor.Check)
-
 	}
 	mux := httpapi.NewRouter(httpapi.RouterDeps{
 		InternalOnly: !role.servesAPI(),
@@ -809,32 +815,7 @@ func run() error {
 		startWorker()
 		startDelivery(updateHandler.RefreshSchedules)
 		if role.schedules() {
-			// Keep catch-up work off the HTTP startup path.
-			var startupTasks []func(context.Context)
-			startupTasks = append(startupTasks,
-				func(ctx context.Context) {
-					if err := telegram.RegisterCommands(ctx, telegramClient); err != nil && ctx.Err() == nil {
-						log.Warn("registering telegram command hints failed", "error", err)
-					}
-					if err := telegramClient.SetChatMenuButton(ctx, cfg.MiniAppURL); err != nil && ctx.Err() == nil {
-						log.Warn("registering telegram private menu failed", "error", err)
-					}
-				},
-			)
-			for _, task := range startupTasks {
-				backgroundJobs.Add(1)
-				go func(task func(ctx context.Context)) {
-					defer backgroundJobs.Done()
-					taskCtx, cancel := context.WithTimeout(ctx, cfg.JobTimeout)
-					defer cancel()
-					task(taskCtx)
-				}(task)
-			}
-
-			backgroundJobs.Go(func() {
-				adminAlerter.RunReleaseAnnouncement(app.WithStartupTask(ctx, "release-announcement"), version, commit, cfg.JobTimeout)
-			})
-
+			startScheduler(telegramClient)
 		}
 	})
 }

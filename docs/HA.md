@@ -15,7 +15,7 @@ Never combine an all-in-one process and split roles on the same database.
 | `delivery` | Operations only | Outbox, poll publication, closure, cancellation, recovery, menu cleanup, topic schedules, annual elections and crest emoji upload |
 | `worker` | Operations only | Result acknowledgement, digests, holiday greetings and tournament previews |
 | `game` | Operations only | Apply match snapshots, handle tournament reactions, queue closures, manage internal odds and reconcile settlements |
-| `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
+| `scheduler` | Operations only | Plan digests and confirmations, monitor health, register commands, configure the menu and announce releases |
 | `data` | Operations only | Logo mirroring, rankings and startup cache refresh, PandaScore events, match snapshots and rosters, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
 | `intelligence` | Operations only | AI forecasts when OPENROUTER_API_KEY is set |
 | `media` | Private renderer and operations | Static and animated card encoding, no timers or credentials |
@@ -37,16 +37,22 @@ data and menu-cleanup and crest-emoji to delivery. Check their job metrics
 before starting the new scheduler. Reverse the order on rollback. Keep the
 same cluster lock names. The data pool budget includes a logo mirror session
 even without a sports token. Media remains a private renderer without database
-credentials. Set CREST_EMOJI_OWNER_ID consistently on API, scheduler and
+credentials. Set CREST_EMOJI_OWNER_ID consistently on API and
 delivery when enabled. Empty or absent disables the feature.
-API and scheduler refresh local emoji IDs from PostgreSQL every
+API refreshes local emoji IDs from PostgreSQL every
 WATCHDOG_INTERVAL (default five minutes). Each delivery process refreshes
 after its upload pass even if a different replica held the lock. Compact mode
 uses the same delivery pass. Only the lock holder uploads emoji.
 
 Operations include liveness, readiness, metrics and version. Keep them private.
-API and scheduler use normal runtime configuration and perform
-Telegram identity lookup. Maintenance reads only database credentials,
+API verifies the bot identity and authenticates webhook requests. The single
+scheduler needs database access and the Telegram token for commands, menu
+setup and webhook inspection. Omit the webhook secret, media network,
+crest configuration and provider credentials. Keep MINIAPP_URL, operator
+destinations, alert thresholds, HTTP timeouts, DIGEST_CHECK_DELAY_MS and
+WATCHDOG_INTERVAL consistent with compact. Scheduler skips identity lookup.
+Stop the old scheduler first. Restore its webhook secret, media network,
+crest configuration and original pool allowance before binary rollback. Maintenance reads only database credentials,
 PORT, APP_LOG_LEVEL, APP_JOB_TIMEOUT, APP_SCHEDULING_ENABLED and retention
 settings. Its pool defaults to four connections with a minimum of three
 for two concurrent advisory locks and database work. Reserve these in the
@@ -186,7 +192,7 @@ on delivery only. Start the new worker and verify confirm-results there.
 Start worker with event-eve and holiday-greetings before retiring the old
 scheduler. On rollback restore scheduler first. The same advisory locks and
 transactional claims protect overlapping versions. Keep EVENT_EVE_LEAD
-consistent across worker, game, delivery, scheduler and API. Empty uses 24h,
+consistent across worker, game, delivery and API. Empty uses 24h,
 negative disables previews. Worker serializes the three report jobs within
 its existing pool so confirmation can proceed independently. Compact keeps
 its separate timers. Only active chats with matching opt-ins enter each scan.
@@ -219,8 +225,8 @@ Keep migration 178 in place. Compact still closes directly.
 
 Delivery uses the Telegram token, no webhook or sports keys. Worker only
 needs process and database settings. Default pool limits are 10 for API,
-15 for scheduler, 22 for delivery and 4 for worker. Including game,
-maintenance and intelligence this totals 71 plus the data pool. Budget
+8 for scheduler, 22 for delivery and 4 for worker. Including game,
+maintenance and intelligence this totals 64 plus the data pool. Budget
 extra connections for operations and migrations. Explicit per-role
 DATABASE_POOL_SIZE overrides defaults.
 
@@ -309,8 +315,8 @@ does not allocate slots or discover unrelated clients. Recheck before
 scaling and compare each running pool metric against the plan.
 
 The fixture permits 94 connections after PostgreSQL reservations and
-three operational slots. One copy of each role requires 84. A second API
-fits exactly and a third is rejected before startup. These figures apply
+three operational slots. One copy of each role requires 77. A second API
+brings this to 87 and a third is rejected before startup. These figures apply
 only to the fixture settings. Production remains compact.
 The release smoke also checks HTTP isolation with scheduling disabled.
 These tests do not exercise provider availability or multi-host failover.
@@ -340,11 +346,11 @@ limits and provider caches still need separate coordination.
 ## Isolated card rendering
 
 Use the same image digest for media and its clients. The optional
-`--media` argument on api, scheduler and delivery enables a private HTTP
+`--media` argument on api and delivery enables a private HTTP
 client for matchcard scenes. Compact keeps local rendering. Start media
 first and verify its readiness after the startup PNG check. Media has no
 database, Telegram or provider configuration. In the roles lab only the
-three callers and media share the internal render network. Never publish
+two callers and media share the internal render network. Never publish
 port 8080 of media, forward requests through the public gateway or attach
 untrusted services to this network. The protocol is unauthenticated and
 carries display names and image bytes. Keep it on one trusted host.

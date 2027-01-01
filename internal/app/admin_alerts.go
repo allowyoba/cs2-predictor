@@ -55,7 +55,7 @@ func (a *AdminAlerter) RunReleaseAnnouncement(ctx context.Context, version, comm
 		if err == nil || ctx.Err() != nil {
 			return
 		}
-		a.Log.Error("release announcement failed", "version", version, "error", err)
+		a.Log.Error("release announcement failed", "version", version, "reason", common.OperationalFailure(err))
 		select {
 		case <-ctx.Done():
 			return
@@ -164,7 +164,7 @@ func (a *AdminAlerter) HostRecovered(ctx context.Context, resource, value string
 
 func (a *AdminAlerter) fanOut(ctx context.Context, aggregateType, aggregateID string, build func(chatID int64) common.AdminAlertNotification) {
 	if err := a.enqueueAlerts(ctx, aggregateType, aggregateID, build); err != nil {
-		a.Log.Error("admin alert failed", "type", aggregateType, "error", err)
+		a.Log.Error("admin alert failed", "type", aggregateType, "reason", common.OperationalFailure(err))
 	}
 }
 
