@@ -45,8 +45,8 @@ func TestEveryTimerHasOneSplitOwner(t *testing.T) {
 			}
 		}
 		if name == "crest-cache" {
-			if owners != 2 || !roleAPI.runs(name) || !roleScheduler.runs(name) || roleAll.runs(name) {
-				t.Fatal("only split readers refresh local crest caches separately")
+			if owners != 1 || !roleAPI.runs(name) || roleAll.runs(name) {
+				t.Fatal("only split API refreshes its local crest cache separately")
 			}
 			continue
 		}

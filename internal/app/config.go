@@ -229,11 +229,9 @@ func envDurationMillis(key string, defMillis int64) (time.Duration, error) {
 	return time.Duration(ms) * time.Millisecond, nil
 }
 
-// envInt64List parses a comma-separated list of integers (blank entries and
-// surrounding whitespace ignored), or nil if the variable is unset/empty —
-// the same convention ansible/roles/notify_admins already applies to this
-// exact variable on the deploy side.
-func envInt64List(key string) ([]int64, error) {
+// Match the deploy notifier's treatment of blank list entries.
+func operatorChatIDs() ([]int64, error) {
+	const key = "DEPLOY_NOTIFY_CHAT_IDS"
 	v := strings.TrimSpace(os.Getenv(key))
 	if v == "" {
 		return nil, nil
@@ -246,7 +244,7 @@ func envInt64List(key string) ([]int64, error) {
 		}
 		n, err := strconv.ParseInt(part, 10, 64)
 		if err != nil {
-			return nil, fmt.Errorf("%s: invalid integer %q: %w", key, part, err)
+			return nil, fmt.Errorf("%s: invalid chat ID", key)
 		}
 		out = append(out, n)
 	}
@@ -284,13 +282,31 @@ func LoadConfig() (Config, error) { return loadConfig(true) }
 
 func LoadConsumerConfig() (Config, error) { return loadConfig(false) }
 
-func LoadAPIConfig() (Config, error)       { return splitConsumerConfig(10) }
-func LoadSchedulerConfig() (Config, error) { return splitConsumerConfig(15) }
-func splitConsumerConfig(size int) (Config, error) {
+func LoadAPIConfig() (Config, error) {
 	cfg, err := LoadConsumerConfig()
 	if err == nil && os.Getenv("DATABASE_POOL_SIZE") == "" {
-		cfg.DatabasePoolSize = size
+		cfg.DatabasePoolSize = 10
 	}
+	return cfg, err
+}
+
+func LoadSchedulerConfig() (Config, error) {
+	cfg, err := loadBackgroundConfig()
+	if err != nil {
+		return Config{}, err
+	}
+	if os.Getenv("DATABASE_POOL_SIZE") == "" {
+		cfg.DatabasePoolSize = 8
+	}
+	for _, load := range []func(*Config) error{loadHTTP, loadTelegramClient, loadMiniAppURL, loadMonitors} {
+		if err := load(&cfg); err != nil {
+			return Config{}, err
+		}
+	}
+	if err = loadDigestInterval(&cfg); err != nil {
+		return Config{}, err
+	}
+	cfg.TeamMatchOperatorChatIDs, err = operatorChatIDs()
 	return cfg, err
 }
 
@@ -327,7 +343,7 @@ func loadProviderRouting(cfg *Config) error {
 		order[i] = strings.TrimSpace(order[i])
 	}
 
-	operatorIDs, err := envInt64List("DEPLOY_NOTIFY_CHAT_IDS")
+	operatorIDs, err := operatorChatIDs()
 	if err != nil {
 		return err
 	}
@@ -438,11 +454,8 @@ func loadInteractionSettings(cfg *Config) error {
 	if cfg.PollReminderParticipantWindow, err = envDuration("POLL_REMINDER_PARTICIPANT_WINDOW", 60*24*time.Hour); err != nil {
 		return err
 	}
-	cfg.MiniAppURL = strings.TrimSpace(envString("MINIAPP_URL", ""))
-	if cfg.MiniAppURL != "" && !strings.HasPrefix(cfg.MiniAppURL, "https://") {
-		// Telegram refuses anything else outright, and the failure shows
-		// up as a button that does nothing rather than as an error.
-		return fmt.Errorf("MINIAPP_URL must be an https:// address, got %q", cfg.MiniAppURL)
+	if err = loadMiniAppURL(cfg); err != nil {
+		return err
 	}
 	if raw := strings.TrimSpace(envString("CREST_EMOJI_OWNER_ID", "")); raw != "" {
 		if cfg.CrestEmojiOwnerID, err = strconv.ParseInt(raw, 10, 64); err != nil || cfg.CrestEmojiOwnerID <= 0 {
@@ -452,7 +465,17 @@ func loadInteractionSettings(cfg *Config) error {
 	return nil
 }
 
-func loadOperationalSettings(cfg *Config) error {
+func loadMiniAppURL(cfg *Config) error {
+	cfg.MiniAppURL = strings.TrimSpace(envString("MINIAPP_URL", ""))
+	if cfg.MiniAppURL != "" && !strings.HasPrefix(cfg.MiniAppURL, "https://") {
+		// Telegram refuses anything else outright, and the failure shows
+		// up as a button that does nothing rather than as an error.
+		return fmt.Errorf("MINIAPP_URL must be an https:// address")
+	}
+	return nil
+}
+
+func loadMonitors(cfg *Config) error {
 	var err error
 	if err = loadWatchdogInterval(cfg); err != nil {
 		return err
@@ -460,10 +483,18 @@ func loadOperationalSettings(cfg *Config) error {
 	if cfg.HostLimits, err = loadHostLimits(); err != nil {
 		return err
 	}
-	if cfg.Feedback, err = loadFeedbackPolicy(); err != nil {
+	if cfg.DeliveryBacklogAlert, err = envInt("WEBHOOK_BACKLOG_ALERT", 100); err != nil {
 		return err
 	}
-	if cfg.DeliveryBacklogAlert, err = envInt("WEBHOOK_BACKLOG_ALERT", 100); err != nil {
+	return nil
+}
+
+func loadOperationalSettings(cfg *Config) error {
+	if err := loadMonitors(cfg); err != nil {
+		return err
+	}
+	var err error
+	if cfg.Feedback, err = loadFeedbackPolicy(); err != nil {
 		return err
 	}
 	if err := loadRetention(cfg); err != nil {
@@ -697,7 +728,7 @@ func LoadDataConfig() (Config, error) {
 	if err := loadRankings(&cfg, true); err != nil {
 		return Config{}, err
 	}
-	cfg.TeamMatchOperatorChatIDs, err = envInt64List("DEPLOY_NOTIFY_CHAT_IDS")
+	cfg.TeamMatchOperatorChatIDs, err = operatorChatIDs()
 	if err != nil {
 		return Config{}, err
 	}
@@ -836,11 +867,22 @@ func loadTelegramClient(cfg *Config) error {
 	return nil
 }
 
-func loadReportIntervals(cfg *Config) error {
+func loadDigestInterval(cfg *Config) error {
 	var err error
 	if cfg.DigestCheckDelay, err = envDurationMillis("DIGEST_CHECK_DELAY_MS", 60000); err != nil {
 		return err
 	}
+	if cfg.DigestCheckDelay <= 0 {
+		return fmt.Errorf("DIGEST_CHECK_DELAY_MS must be positive")
+	}
+	return nil
+}
+
+func loadReportIntervals(cfg *Config) error {
+	if err := loadDigestInterval(cfg); err != nil {
+		return err
+	}
+	var err error
 	cfg.EventEveLead, err = envDuration("EVENT_EVE_LEAD", DefaultEventEveLead)
 	return err
 }
@@ -891,6 +933,6 @@ func loadMatchBackground(role string, minimum int) (Config, error) {
 		return Config{}, err
 	}
 	cfg.Enrichment.OddsBookmaker = envString("ODDSPAPI_BOOKMAKER", "unibet")
-	cfg.TeamMatchOperatorChatIDs, err = envInt64List("DEPLOY_NOTIFY_CHAT_IDS")
+	cfg.TeamMatchOperatorChatIDs, err = operatorChatIDs()
 	return cfg, err
 }

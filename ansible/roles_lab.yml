@@ -11,7 +11,7 @@
       - "{{ lab_project }}"
       - -f
       - "{{ playbook_dir }}/../docker/compose.roles.yml"
-    pool_sizes: {api: 10, worker: 4, delivery: 22, game: 12, scheduler: 15, maintenance: 4, intelligence: 4, data: 13, media: 0}
+    pool_sizes: {api: 10, worker: 4, delivery: 22, game: 12, scheduler: 8, maintenance: 4, intelligence: 4, data: 13, media: 0}
     lab_roles: "{{ pool_sizes.keys() | list }}"
     pool_headroom: 3
     pool_psql_argv: "{{ compose_args + ['exec', '-T', 'db', 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', '-U', 'fixture'] }}"
@@ -94,6 +94,20 @@
           delay: 2
           changed_when: false
 
+        - name: Verify scheduler command setup and watchdog without identity requests
+          ansible.builtin.command:
+            argv: "{{ compose_args + ['exec', '-T', 'mock', 'cat', '/tmp/lab-scheduler'] }}"
+          register: scheduler_calls
+          until: >-
+            scheduler_calls.rc == 0 and
+            scheduler_calls.stdout.count('M') == 1 and
+            scheduler_calls.stdout.count('C') == 9 and
+            scheduler_calls.stdout.count('D') == 3 and
+            'W' in scheduler_calls.stdout and 'X' not in scheduler_calls.stdout
+          retries: 5
+          delay: 2
+          changed_when: false
+
         - name: Read job registrations
           ansible.builtin.command:
             argv: "{{ compose_args + ['exec', '-T', item, 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
@@ -131,7 +145,7 @@
               - "('job=\"menu-cleanup\"' in item.stdout) == (item.item == 'delivery')"
               - "('job=\"topic-schedules\"' in item.stdout) == (item.item == 'delivery')"
               - "('job=\"annual-election\"' in item.stdout) == (item.item == 'delivery')"
-              - "('job=\"crest-cache\"' in item.stdout) == (item.item in ['api', 'scheduler'])"
+              - "('job=\"crest-cache\"' in item.stdout) == (item.item == 'api')"
               - "('job=\"discover-events\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"synchronize-matches\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"event-reactions\"' in item.stdout) == (item.item == 'game')"

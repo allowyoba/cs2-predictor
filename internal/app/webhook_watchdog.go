@@ -44,7 +44,7 @@ func (w *WebhookWatchdog) Check(ctx context.Context) {
 	if err != nil {
 		// Telegram itself being unreachable is a different problem, and
 		// one the provider health path already reports on.
-		w.Log.Warn("webhook status check failed", "error", err)
+		w.Log.Warn("webhook status check failed", "reason", common.OperationalFailure(err))
 		return
 	}
 	missingPollUpdates := w.recordSubscription(info)

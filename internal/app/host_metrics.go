@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"cybersport-predictor/internal/platform/common"
 )
 
 // What the machine itself is doing.
@@ -71,7 +73,7 @@ type HostMonitor struct {
 func (m *HostMonitor) Check(ctx context.Context) {
 	usage, err := ReadHostUsage(m.Root)
 	if err != nil {
-		m.Log.Warn("host usage unavailable", "error", err)
+		m.Log.Warn("host usage unavailable", "reason", common.OperationalFailure(err))
 		return
 	}
 	if m.Metrics != nil {
@@ -85,7 +87,7 @@ func (m *HostMonitor) Check(ctx context.Context) {
 	if Breached(usage.LoadPerCPU, m.Limits.Load) && !m.breached["load"] {
 		value, err := sampleCPUSteal(ctx)
 		if err != nil {
-			m.Log.Warn("CPU steal sample unavailable", "error", err)
+			m.Log.Warn("CPU steal sample unavailable", "reason", common.OperationalFailure(err))
 		} else {
 			steal = []float64{value}
 			m.Log.Info("CPU steal sampled during host pressure", "fraction", value)
