@@ -352,9 +352,28 @@ first and verify its readiness after the startup PNG check. Media has no
 database, Telegram or provider configuration. In the roles lab only the
 two callers and media share the internal render network. Never publish
 port 8080 of media, forward requests through the public gateway or attach
-untrusted services to this network. The protocol is unauthenticated and
-carries display names and image bytes. Keep it on one trusted host.
-Cross-host transport requires authenticated encryption before use.
+untrusted services to this network. With MEDIA_TLS_DIR absent or empty the protocol carries
+display names and images in plaintext. Keep that mode on one trusted host.
+
+For encrypted transport add `-f docker/compose.media-tls.yml` after the
+roles file. Only that overlay requires MEDIA_PKI, an absolute directory
+outside the checkout with api, delivery, media and probe subdirectories.
+Mount each credential set read-only. Each contains ca.pem (dedicated trust
+bundle), cert.pem (leaf followed by intermediates) and key.pem readable
+only by the service account. Never mount the signing key. Use a single
+DNS SAN equal to the directory name, serverAuth for media and clientAuth
+for the others. Resolve media privately. Allow only the callers to reach
+port 8080. The probe can read readiness and metrics. API and Delivery
+can call the render path. TLS 1.3 is required. Invalid local credentials
+stop startup and failed connections never retry over HTTP.
+
+Credentials load at startup. Rotate by distributing overlapping trust
+bundles first, restarting peers, replacing leaves and restarting again.
+Verify readiness, metrics and a rendered card from each client before
+retiring old trust. Roll back with the previous matching image set and
+still-valid credentials. Never remove the overlay across hosts.
+For disposable CI credentials run `bash scripts/media-tls-lab.sh` with
+ROLE_TEST_IMAGE set. Do not reuse the lab keys or fixture configuration.
 
 The client sends a scene, original logo bytes and its build revision.
 A different revision fails closed. Requests are capped at 12 MiB, scene

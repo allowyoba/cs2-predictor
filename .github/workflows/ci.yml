@@ -156,7 +156,7 @@ jobs:
           ROLE_TEST_IMAGE: cybersport-predictor:ci-scan
         run: |
           python -m pip install -r ansible/requirements.txt
-          ansible-playbook -i localhost, ansible/roles_lab.yml
+          bash scripts/media-tls-lab.sh
 
       - name: Scan the image for known vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0

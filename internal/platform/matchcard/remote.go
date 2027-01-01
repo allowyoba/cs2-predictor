@@ -3,6 +3,7 @@ package matchcard
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,11 +30,11 @@ type remoteEncoder struct {
 	client        http.Client
 }
 
-func NewRemoteRenderer(url, revision string) *Renderer {
+func NewRemoteRenderer(url, revision string, config *tls.Config) *Renderer {
 	r := NewRenderer()
 	r.remote = &remoteEncoder{url: url + RenderPath, revision: revision, client: http.Client{
 		Timeout:       6 * time.Second,
-		Transport:     &http.Transport{MaxConnsPerHost: 2, IdleConnTimeout: time.Minute, DisableCompression: true},
+		Transport:     &http.Transport{TLSClientConfig: config, MaxConnsPerHost: 2, IdleConnTimeout: time.Minute, DisableCompression: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 	return r
