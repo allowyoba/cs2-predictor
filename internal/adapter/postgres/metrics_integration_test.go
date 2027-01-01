@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"testing"
+	"time"
 )
 
 func TestDatabaseStateMetrics(t *testing.T) {
@@ -312,4 +313,55 @@ func TestUnlinkedVotePolls(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPollDeliveryState(t, ctx, pool, "unlinked_vote_polls", 0)
+}
+
+func TestStatePlanReuse(t *testing.T) {
+	pool, ctx := newTestPool(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO outbox_event(id,aggregate_type,aggregate_id,event_type,payload,occurred_at,next_attempt_at,attempts)
+ SELECT gen_random_uuid(),'TEST',i::text,'telegram.test','{}',now(),now(),$1 FROM generate_series(1,500) i`, common.OutboxMaxAttempts-1); err != nil {
+		t.Fatal(err)
+	}
+	reg := prometheus.NewRegistry()
+	sampler := pg.NewStateSampler(reg, pool)
+	for i := range 7 {
+		if i == 3 {
+			if _, err := pool.Exec(ctx, `UPDATE outbox_event SET attempts=attempts+1`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		start := time.Now()
+		sampler.Sample(ctx)
+		elapsed := time.Since(start)
+		families, err := reg.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]float64{"outbox_exhausted": 0, "outbox_due": 500}
+		if i >= 3 {
+			want["outbox_exhausted"], want["outbox_due"] = 500, 0
+		}
+		for _, f := range families {
+			if f.GetName() != "bot_database_state" {
+				continue
+			}
+			for _, m := range f.Metric {
+				name := m.Label[0].GetValue()
+				if v, ok := want[name]; ok && m.GetGauge().GetValue() == v {
+					delete(want, name)
+				}
+			}
+		}
+		if len(want) != 0 {
+			t.Fatalf("sample %d missing expected values %v", i, want)
+		}
+		var generic, custom int
+		err = pool.QueryRow(ctx, `SELECT generic_plans,custom_plans FROM pg_prepared_statements WHERE statement LIKE 'WITH unavailable AS (%' AND statement LIKE '%settlement_backlog%'`).Scan(&generic, &custom)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("plans=%d/%d elapsed=%v", generic, custom, elapsed)
+		if generic != i+1 || custom != 0 {
+			t.Errorf("unexpected plans=%d/%d", generic, custom)
+		}
+	}
 }

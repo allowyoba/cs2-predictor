@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -39,21 +40,9 @@ func (s *StateSampler) DeliveryHealth() (common.DeliveryHealth, bool) {
 // Keep the scheduler's audience rules, with the same snapshot time as the other gauges.
 var urgentPublicationSQL = strings.NewReplacer("$1", "now()", "$2", "(now()+interval '10 minutes')").Replace(duePollPublications)
 
-func (s *StateSampler) Sample(ctx context.Context) {
-	var health common.DeliveryHealth
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	var checks []awardCheck
-	var weekSamples, weekP95, monthSamples, monthP95 float64
-	var urgent, published, late float64
-	var remainingRequests, discoverySamples, discoveryP95, regularRequests, deadlineRequests float64
-	var regularToday, deadlineToday, regularYesterday, deadlineYesterday float64
-	var lost, review, overdueClose, missingScore, delivered, deliveryP95 float64
-	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge float64
-	var matchAttempts, electionAttempts, unlinkedPolls, staleJobs, failedJobs float64
-	var surveyOverdue, summaryOverdue, electionOverdue float64
-	now := time.Now().UTC()
-	err := s.pool.QueryRow(ctx, `WITH unavailable AS (`+unavailableOutboxRecipients+`), backlog AS (
+// Only the compile-time retry limit varies across builds. With no parameters
+// PostgreSQL can reuse the prepared plan from the first sample on each connection.
+var databaseStateSQL = strings.ReplaceAll(`WITH unavailable AS (`+unavailableOutboxRecipients+`), backlog AS (
  SELECT attempts, occurred_at, CASE WHEN attempts<$1 THEN
    next_attempt_at<=now() AND `+outboxRecipientReadySQL+` END AS ready
  FROM outbox_event o WHERE published_at IS NULL AND discarded_at IS NULL
@@ -174,7 +163,23 @@ func (s *StateSampler) Sample(ctx context.Context) {
  (SELECT count(*) FROM recurring_job WHERE scheduled_at<now()-interval '5 minutes'),
  (SELECT count(*) FROM recurring_job WHERE failed_at>=now()-interval '15 minutes'),
  (SELECT count(*) FROM (`+urgentPublicationSQL+`) due WHERE scheduled_at<=now()+interval '10 minutes')
- FROM queue CROSS JOIN deliveries`, common.OutboxMaxAttempts).Scan(
+ FROM queue CROSS JOIN deliveries`, "$1", strconv.Itoa(common.OutboxMaxAttempts))
+
+func (s *StateSampler) Sample(ctx context.Context) {
+	var health common.DeliveryHealth
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	var checks []awardCheck
+	var weekSamples, weekP95, monthSamples, monthP95 float64
+	var urgent, published, late float64
+	var remainingRequests, discoverySamples, discoveryP95, regularRequests, deadlineRequests float64
+	var regularToday, deadlineToday, regularYesterday, deadlineYesterday float64
+	var lost, review, overdueClose, missingScore, delivered, deliveryP95 float64
+	var due, deferred, dead, age, priced, modes, budgetDay, budgetMonth, menuAge, settlementCount, settlementAge float64
+	var matchAttempts, electionAttempts, unlinkedPolls, staleJobs, failedJobs float64
+	var surveyOverdue, summaryOverdue, electionOverdue float64
+	now := time.Now().UTC()
+	err := s.pool.QueryRow(ctx, databaseStateSQL).Scan(
 		&due, &deferred, &dead, &age, &priced, &modes, &budgetDay, &budgetMonth, &menuAge,
 		&settlementCount, &settlementAge, &lost, &review, &overdueClose, &missingScore,
 		&health.Ready, &health.Held, &health.Retry, &health.Deferred, &health.Confirmed, &health.Uncertain,
