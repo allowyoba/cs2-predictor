@@ -54,20 +54,21 @@ WITH settled AS (
  SELECT DISTINCT ON (r.poll_id,r.user_id) r.poll_id,r.user_id,r.option_index,r.recorded_at
  FROM settled s JOIN prediction_vote_revision r ON r.poll_id=s.id AND r.recorded_at<s.cutoff
  ORDER BY r.poll_id,r.user_id,r.revision_id DESC
+), awards AS MATERIALIZED (
+ -- Read the audit window by poll instead of probing both indexes per voter.
+ SELECT a.poll_id,a.user_id,a.points,a.kind FROM settled s JOIN score_award a ON a.poll_id=s.id WHERE s.exact_points>0
+), options AS MATERIALIZED (
+ SELECT o.poll_id,o.option_index,o.first_score,o.second_score FROM settled s JOIN poll_option o ON o.poll_id=s.id WHERE s.exact_points>0
 ), stored AS (
  SELECT v.poll_id,v.user_id,v.option_index,v.voted_at
  FROM settled s JOIN prediction_vote v ON v.poll_id=s.id
-), votes_by_award AS (
- -- Resolve each option once per distinct award while retaining voter counts.
- SELECT v.poll_id,v.option_index,a.points,a.kind,count(*) AS n
- FROM stored v LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
- GROUP BY 1,2,3,4
 ), checked AS (
  SELECT s.series_kind kind,s.series_size size,s.points_mode mode,s.exact_points exact,coalesce(s.side,0) side,
         s.first_score home,s.second_score away,o.first_score AS "first",o.second_score AS "second",
-        v.points,v.kind award,sum(v.n)::bigint total
- FROM votes_by_award v JOIN settled s ON s.id=v.poll_id
- LEFT JOIN poll_option o ON o.poll_id=v.poll_id AND o.option_index=v.option_index
+        a.points,a.kind award,count(*) total
+ FROM stored v JOIN settled s ON s.id=v.poll_id
+ LEFT JOIN awards a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
+ LEFT JOIN options o ON o.poll_id=v.poll_id AND o.option_index=v.option_index
  WHERE s.exact_points>0
  GROUP BY 1,2,3,4,5,6,7,8,9,10,11
 )
