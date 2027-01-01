@@ -695,3 +695,13 @@ sampler. Verify initial registration separately after rollout. Stop old
 workers before replacing the split pair. For binary rollback leave the
 additive table in place. The previous worker directly scans the same outbox.
 The existing receipt requirement and row locks still protect delivery.
+
+### Compact startup verification
+
+With custom crests enabled, production deployment checks the bot container
+after Compose readiness and before recording the release. The same container
+must stay healthy with zero restarts and complete the delayed crest-emoji
+callback within five minutes. Failure enters the existing rollback path.
+The callback metric verifies process survival. Check upload errors separately
+before claiming new Telegram emoji were created. For emergency rollback to
+v1.126.0 disable CREST_EMOJI_OWNER_ID until a fixed image is running.

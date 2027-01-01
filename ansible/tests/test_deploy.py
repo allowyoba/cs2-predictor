@@ -51,6 +51,13 @@ case "$*" in
     ;;
 esac
 case "$*" in
+  *" ps -q bot") echo aaaaaaaaaaaa ;;
+  "inspect --format "*)
+    echo "healthy ${MOCK_BOT_RESTARTS:-0}"
+    ;;
+  "exec aaaaaaaaaaaa curl "*)
+    echo 'scheduled_job_runs_total{job="crest-emoji",result="returned"} 1'
+    ;;
   login*) cat >/dev/null ;;
   pull*)
     if [ -n "${MOCK_UNAVAILABLE_PULL_IMAGE:-}" ] && [ "$2" = "$MOCK_UNAVAILABLE_PULL_IMAGE" ]; then
@@ -249,6 +256,16 @@ esac
         self.assertEqual(json.loads((self.app / "deployment.json").read_text())["tag"], "v1.0.0")
         self.assertFalse(self.lock.exists())
 
+    def test_delayed_bot_restart_rolls_back(self):
+        (self.app / "deployment.json").write_text(json.dumps({"tag": "v1.0.0", "image": self.previous_image}))
+        self.env["CREST_EMOJI_OWNER_ID"] = "100002"
+        self.env["MOCK_BOT_RESTARTS"] = "1"
+        result = self.run_deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Bot failed the delayed startup check", result.stdout)
+        self.assertIn("Rolled back to the previously running release", result.stdout)
+        self.assertEqual(json.loads((self.app / "deployment.json").read_text())["image"], self.previous_image)
+
     def test_failed_health_check_rolls_back_to_previous_release(self):
         (self.app / "deployment.json").write_text(json.dumps({"tag": "v1.0.0", "image": self.previous_image}))
         self.env["MOCK_FAIL_UP_IMAGE"] = self.new_image
@@ -307,6 +324,13 @@ esac
         docker.write_text('''#!/bin/sh
 printf '%s\\n' "$*" >> "$MOCK_DOCKER_LOG"
 case "$*" in
+  *" ps -q bot") echo aaaaaaaaaaaa ;;
+  "inspect --format "*)
+    echo "healthy ${MOCK_BOT_RESTARTS:-0}"
+    ;;
+  "exec aaaaaaaaaaaa curl "*)
+    echo 'scheduled_job_runs_total{job="crest-emoji",result="returned"} 1'
+    ;;
   login*) cat >/dev/null ;;
   *" up "*) exit 1 ;;
 esac

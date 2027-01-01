@@ -244,6 +244,21 @@
           when: application_deploy_config is changed
           ansible.builtin.include_tasks: reload_caddy.yml
 
+        - name: Verify delayed startup with custom crests enabled
+          when: lookup('env', 'CREST_EMOJI_OWNER_ID') | trim | length > 0
+          block:
+            - name: Identify the running bot
+              ansible.builtin.command:
+                argv: "{{ compose_argv + ['ps', '-q', 'bot'] }}"
+              register: application_deploy_bot
+              changed_when: false
+
+            - name: Check that the first crest callback completes without restart
+              ansible.builtin.script:
+                cmd: "check_bot_startup.py {{ application_deploy_bot.stdout | trim | quote }}"
+                executable: python3
+              changed_when: false
+
         - name: Record the successfully installed release
           ansible.builtin.template:
             src: deployment.json.j2
