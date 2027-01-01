@@ -13,7 +13,7 @@ Never combine an all-in-one process and split roles on the same database.
 | omitted or `all` | All routes | Apply migrations and run every enabled job |
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
 | `delivery` | Operations only | Outbox, poll publication, closure, cancellation, recovery, menu cleanup and crest emoji upload |
-| `worker` | Operations only | Result acknowledgement and monthly/yearly digest preparation |
+| `worker` | Operations only | Result acknowledgement, digests, holiday greetings and tournament previews |
 | `game` | Operations only | Apply match snapshots, handle tournament reactions, queue closures, manage internal odds and reconcile settlements |
 | `scheduler` | Operations only | Remaining timers, catch-up, command registration, menu setup and release announcements |
 | `data` | Operations only | Logo mirroring, rankings and startup cache refresh, PandaScore events, match snapshots and rosters, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
@@ -172,6 +172,14 @@ On rollback restore scheduler ownership before reverting game.
 For split delivery apply migrations 177 and 178 first. Stop the old scheduler and
 worker before starting delivery. Verify outbox, close-due-polls and repair-poll-publications
 on delivery only. Start the new worker and verify confirm-results there.
+
+Start worker with event-eve and holiday-greetings before retiring the old
+scheduler. On rollback restore scheduler first. The same advisory locks and
+transactional claims protect overlapping versions. Keep EVENT_EVE_LEAD
+consistent across worker, game, delivery, scheduler and API. Empty uses 24h,
+negative disables previews. Worker serializes the three report jobs within
+its existing pool so confirmation can proceed independently. Compact keeps
+its separate timers. Only active chats with matching opt-ins enter each scan.
 
 Upgrade worker before scheduler. Verify prepare-digests on worker and digests
 on scheduler. Both use DIGEST_CHECK_DELAY_MS. Scheduler records due periods

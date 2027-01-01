@@ -146,6 +146,8 @@
               - "('job=\"shadow-ODDSLINK\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"confirm-results\"' in item.stdout) == (item.item == 'worker')"
               - "('job=\"prepare-digests\"' in item.stdout) == (item.item == 'worker')"
+              - "('job=\"holiday-greetings\"' in item.stdout) == (item.item == 'worker')"
+              - "('job=\"event-eve\"' in item.stdout) == (item.item == 'worker')"
               - "('job=\"poll-reminders\"' in item.stdout) == (item.item == 'game')"
               - "('job=\"digests\"' in item.stdout) == (item.item == 'scheduler')"
               - "('job=\"schedule-result-confirmation\"' in item.stdout) == (item.item == 'scheduler')"

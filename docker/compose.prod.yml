@@ -54,6 +54,7 @@ services:
       MINIAPP_URL: ${MINIAPP_URL:-}
       # Telegram user (with Premium) that owns the team-crest emoji sets.
       # Empty keeps country flags beside team names.
+      EVENT_EVE_LEAD: ${EVENT_EVE_LEAD:-}
       CREST_EMOJI_OWNER_ID: ${CREST_EMOJI_OWNER_ID:-}
       # Machine-resource alert levels; see .env.example for the units.
       HOST_ALERT_MEMORY: ${HOST_ALERT_MEMORY:-}

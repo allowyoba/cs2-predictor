@@ -79,3 +79,30 @@ func TestRankingCacheStartupCancellation(t *testing.T) {
 		}
 	})
 }
+
+func TestReportSlotCancellationAndCompact(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slot := make(reportSlot, 1)
+		slot <- struct{}{}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ran := make(chan bool, 3)
+		job := func(context.Context) { ran <- true }
+		go slot.wrap(roleWorker, job)(ctx)
+		synctest.Wait()
+		if len(ran) != 0 {
+			t.Fatal("worker exceeded report budget")
+		}
+		slot.wrap(roleAll, job)(ctx)
+		cancel()
+		synctest.Wait()
+		if len(ran) != 1 {
+			t.Fatal("compact delayed or canceled worker ran")
+		}
+		<-slot
+		slot.wrap(roleWorker, job)(t.Context())
+		if len(ran) != 2 || len(slot) != 0 {
+			t.Fatal("report capacity not restored")
+		}
+	})
+}

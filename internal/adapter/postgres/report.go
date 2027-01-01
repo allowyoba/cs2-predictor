@@ -42,18 +42,38 @@ func (r *ScheduledReportRepository) Claim(ctx context.Context, chatID common.Cha
 		chatID.Value, reportType, periodKey)
 }
 
+type reportAudience struct {
+	repo  *ScheduledReportRepository
+	kinds []string
+}
+
+// Only for opt-in reports. The sender still checks the individual preference.
+func (r *ScheduledReportRepository) Audience(kinds ...common.ChatNotificationKind) chat.ActiveChatLister {
+	a := reportAudience{repo: r}
+	for _, kind := range kinds {
+		a.kinds = append(a.kinds, string(kind))
+	}
+	return a
+}
+
 func (r *ScheduledReportRepository) DigestChats(ctx context.Context) ([]chat.Settings, error) {
-	rows, err := executor(ctx, r.pool).Query(ctx, `
-  SELECT c.id,c.timezone,c.default_topic_id
-  FROM notification_preference n JOIN telegram_chat c ON c.id=n.subject_id
-  WHERE c.active AND n.scope='chat' AND n.kind='digests' AND n.enabled ORDER BY c.id`)
+	return r.Audience(common.ChatNotifyDigests).ListActive(ctx)
+}
+
+func (a reportAudience) ListActive(ctx context.Context) ([]chat.Settings, error) {
+	rows, err := executor(ctx, a.repo.pool).Query(ctx, `
+ SELECT c.id,c.timezone,c.default_topic_id
+ FROM telegram_chat c WHERE c.active AND EXISTS (
+ SELECT FROM notification_preference n WHERE n.subject_id=c.id AND n.scope='chat'
+ AND n.kind=ANY($1::text[]) AND n.enabled)
+ ORDER BY c.id`, a.kinds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []chat.Settings
 	for rows.Next() {
-		var destination chat.Settings
+		destination := chat.Settings{Active: true}
 		if err := rows.Scan(&destination.ChatID.Value, &destination.Timezone, &destination.DefaultTopicID); err != nil {
 			return nil, err
 		}

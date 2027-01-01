@@ -111,3 +111,44 @@ func TestDigestRevisionFollowsSettlementsAndSubscription(t *testing.T) {
 	settle("after opt out")
 	pending(now, 0)
 }
+
+func TestReportAudienceOnlyIncludesActiveOptIns(t *testing.T) {
+	pool, ctx, _ := normalizationFixture(t)
+	repo := pg.NewScheduledReportRepository(pool)
+	chats := pg.NewChatRepository(pool)
+	holidays := repo.Audience(common.ChatHolidayChristmas, common.ChatHolidayNewYear, common.ChatHolidayVictoryDay)
+	eve := repo.Audience(common.ChatNotifyEventEve)
+	if rows, err := holidays.ListActive(ctx); err != nil || len(rows) != 0 {
+		t.Fatal("unexpected default greeting", err)
+	}
+	for _, kind := range []common.ChatNotificationKind{common.ChatHolidayChristmas, common.ChatHolidayVictoryDay} {
+		if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, -883, string(kind), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, -883, string(common.ChatNotifyEventEve), false); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := eve.ListActive(ctx); err != nil || len(rows) != 0 {
+		t.Fatal("disabled eve included", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE telegram_chat SET default_topic_id=42 WHERE id=-883"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := holidays.ListActive(ctx)
+	if err != nil || len(rows) != 1 || !rows[0].Active || rows[0].Timezone != "UTC" || rows[0].DefaultTopicID == nil || *rows[0].DefaultTopicID != 42 {
+		t.Fatal("lost destination or duplicate", err)
+	}
+	if err := chats.SetNotifyEnabled(ctx, common.ScopeChat, -883, string(common.ChatNotifyEventEve), true); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := eve.ListActive(ctx); err != nil || len(rows) != 1 {
+		t.Fatal("missing eve", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE telegram_chat SET active=false WHERE id=-883"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := holidays.ListActive(ctx); err != nil || len(rows) != 0 {
+		t.Fatal("inactive chat included", err)
+	}
+}

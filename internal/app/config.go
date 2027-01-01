@@ -395,7 +395,7 @@ func loadSyncIntervals(cfg *Config) error {
 	if cfg.SyncPollCloseDelay, err = envDurationMillis("SYNC_POLL_CLOSE_DELAY_MS", 5000); err != nil {
 		return err
 	}
-	if cfg.DigestCheckDelay, err = digestInterval(); err != nil {
+	if err = loadReportIntervals(cfg); err != nil {
 		return err
 	}
 	if cfg.OutboxDelay, err = envDurationMillis("OUTBOX_DELAY_MS", 2000); err != nil {
@@ -466,10 +466,6 @@ func loadOperationalSettings(cfg *Config) error {
 	if cfg.DeliveryBacklogAlert, err = envInt("WEBHOOK_BACKLOG_ALERT", 100); err != nil {
 		return err
 	}
-	if cfg.EventEveLead, err = envDuration("EVENT_EVE_LEAD", DefaultEventEveLead); err != nil {
-		return err
-	}
-
 	if err := loadRetention(cfg); err != nil {
 		return err
 	}
@@ -840,8 +836,13 @@ func loadTelegramClient(cfg *Config) error {
 	return nil
 }
 
-func digestInterval() (time.Duration, error) {
-	return envDurationMillis("DIGEST_CHECK_DELAY_MS", 60000)
+func loadReportIntervals(cfg *Config) error {
+	var err error
+	if cfg.DigestCheckDelay, err = envDurationMillis("DIGEST_CHECK_DELAY_MS", 60000); err != nil {
+		return err
+	}
+	cfg.EventEveLead, err = envDuration("EVENT_EVE_LEAD", DefaultEventEveLead)
+	return err
 }
 
 func LoadWorkerConfig() (Config, error) {
@@ -849,7 +850,7 @@ func LoadWorkerConfig() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	cfg.DigestCheckDelay, err = digestInterval()
+	err = loadReportIntervals(&cfg)
 	return cfg, err
 }
 

@@ -194,6 +194,17 @@ func run() error {
 	reportStore := pg.NewScheduledReportRepository(pool)
 	oddsRepo := pg.NewOddsRepository(pool)
 	oddsRepo.Bookmaker = app.InternalOddsSource
+	catalog := pg.NewCompetitionRepository(pool)
+	subscriptions := pg.NewSubscriptionRepository(pool)
+	eve := &app.EventEveScheduler{
+		Chats: reportStore.Audience(common.ChatNotifyEventEve), ChatSettings: chats, Subscriptions: subscriptions, Catalog: catalog,
+		Scoring: scoringRepo, Store: reportStore, Outbox: outbox, Switches: chats, Lock: clusterLock,
+		Clock: clock, Log: log, Lead: cfg.EventEveLead, RunTx: runTx,
+	}
+	holidays := &app.HolidayScheduler{
+		Chats: reportStore.Audience(common.ChatHolidayNewYear, common.ChatHolidayChristmas, common.ChatHolidayVictoryDay), Store: reportStore, Outbox: outbox, Switches: chats,
+		Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
+	}
 	digests := &app.DigestScheduler{
 		Odds:    oddsRepo,
 		Scoring: scoringRepo, Insights: scoringRepo, Store: reportStore,
@@ -207,7 +218,12 @@ func run() error {
 		if !cfg.SchedulingEnabled {
 			return
 		}
-		runBackground("prepare-digests", cfg.DigestCheckDelay, digests.PreparePending)
+		reports := make(reportSlot, 1)
+		runBackground("prepare-digests", cfg.DigestCheckDelay, reports.wrap(role, digests.PreparePending))
+		runBackground("holiday-greetings", cfg.DigestCheckDelay, reports.wrap(role, holidays.Dispatch))
+		if cfg.EventEveLead >= 0 {
+			runBackground("event-eve", cfg.DigestCheckDelay, reports.wrap(role, eve.Dispatch))
+		}
 		runBackgroundAfter("confirm-results", 10*time.Second, 22*time.Second, func(ctx context.Context) {
 			start := time.Now()
 			claimed, n, err := confirmation.Run(ctx, func(tx context.Context) (int, error) {
@@ -276,7 +292,6 @@ func run() error {
 		return client
 	}
 	market := pg.NewMarketPreviews(pool, cfg.Enrichment.OddsBookmaker)
-	catalog := pg.NewCompetitionRepository(pool)
 	var pandaProvider *pandascore.Provider
 	if cfg.PandaScore.Token != "" {
 		pandaConfig := pandascore.Config{
@@ -292,7 +307,6 @@ func run() error {
 		pandaProvider = pandascore.NewProvider(pandaConfig, pandaHTTP)
 		pandaProvider.Budget = pg.NewPandaScoreBudget(pool)
 	}
-	subscriptions := pg.NewSubscriptionRepository(pool)
 	targetSubscriptions := pg.NewTargetSubscriptionRepository(pool)
 
 	// --- enrichment (optional; PandaScore remains the sole source of truth
@@ -529,14 +543,6 @@ func run() error {
 		}
 	}
 
-	// Runs on the digest job's own cadence: both are "is anything due for
-	// this chat right now?" sweeps, and neither needs a schedule of its own.
-	eve := &app.EventEveScheduler{
-		Chats: chats, ChatSettings: chats, Subscriptions: subscriptions, Catalog: catalog,
-		Scoring: scoringRepo, Store: reportStore, Outbox: outbox, Switches: chats, Lock: clusterLock,
-		Clock: clock, Log: log, Lead: cfg.EventEveLead, RunTx: runTx,
-	}
-
 	publication := &app.MatchPublication{Eve: eve, Predictions: predictionService, Metrics: metrics}
 	predictionService.PublicationAllowed = publication.Allowed
 	predictionService.DeliveryLock = clusterLock
@@ -612,10 +618,6 @@ func run() error {
 	electionRepo := pg.NewElectionRepository(pool)
 	electionGateway := &telegram.ElectionGateway{Cards: cards, Widgets: widgets, Client: telegramClient, Chats: chats, Texts: texts}
 	elections := &app.ElectionService{Chats: chats, Active: chats, Scoring: scoringRepo, Store: electionRepo, Switches: chats, Gateway: electionGateway, Clock: clock, Lock: clusterLock, Outbox: outbox, RunTx: runTx, Log: log}
-	holidays := &app.HolidayScheduler{
-		Chats: chats, Store: reportStore, Outbox: outbox, Switches: chats,
-		Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
-	}
 
 	resultPublisher := telegram.NewMatchResultPublisher(telegramClient, chats, texts, *botUser.Username)
 	resultPublisher.Crests = crests
@@ -761,12 +763,8 @@ func run() error {
 			digestJob = digests.Dispatch
 		}
 		runBackground("digests", cfg.DigestCheckDelay, digestJob)
-		runBackground("holiday-greetings", cfg.DigestCheckDelay, holidays.Dispatch)
 		runBackground("annual-election", cfg.DigestCheckDelay, elections.Dispatch)
 		startIntelligence(httpClient)
-		if cfg.EventEveLead >= 0 {
-			runBackground("event-eve", cfg.DigestCheckDelay, eve.Dispatch)
-		}
 
 		runBackgroundAfter("schedule-result-confirmation", time.Minute, 21*time.Second, func(ctx context.Context) {
 			if err := confirmation.Schedule(ctx); err != nil {
