@@ -22,6 +22,7 @@ const defaultRosterTeamsPerRun = 60
 // each feed's own key for a player, and who is on a team now.
 type PlayerStore interface {
 	competition.RosterRepository
+	ObserveProviderRoster(context.Context, common.TeamID, []competition.RosterMember) (bool, error)
 	// SavePlayerIdentity records another feed's name for a player already on
 	// record, reporting false when that feed's key belongs to somebody else.
 	SavePlayerIdentity(ctx context.Context, id common.PlayerID, source, externalID, externalName, confidence string) (bool, error)
@@ -133,20 +134,8 @@ func (s *RosterSync) syncGame(ctx context.Context, game competition.GameCode, te
 	}
 
 	stored := make([]common.TeamID, 0, len(rosters))
-	counts := map[string]int{}
-	for _, roster := range rosters {
-		counts[roster.ExternalTeamID]++
-	}
-	var empty, filtered, duplicate, missing, failed int
-	for id := range byExternalID {
-		switch counts[id] {
-		case 0:
-			missing++
-		case 1:
-		default:
-			duplicate++
-		}
-	}
+	counts, duplicate, missing := rosterResponseCounts(byExternalID, rosters)
+	var empty, filtered, failed, pending int
 	for _, roster := range rosters {
 		team, ok := byExternalID[roster.ExternalTeamID]
 		if !ok || counts[roster.ExternalTeamID] != 1 {
@@ -166,15 +155,20 @@ func (s *RosterSync) syncGame(ctx context.Context, game competition.GameCode, te
 			// replacing a stored roster with an empty one would wipe it.
 			continue
 		}
-		if err := s.storeRoster(ctx, game, team, roster); err != nil {
+		applied, err := s.storeRoster(ctx, game, team, roster)
+		if err != nil {
 			failed++
 			s.Log.Error("roster store failed for one team, continuing with the rest",
 				"game", game, "reason", common.OperationalFailure(err))
 			continue
 		}
+		if !applied {
+			pending++
+			continue
+		}
 		stored = append(stored, team.ID)
 	}
-	s.Log.Info("rosters stored", "game", game, "asked", len(teams), "stored", len(stored), "rostersEmpty", empty, "rostersFiltered", filtered, "rostersDuplicate", duplicate, "rostersMissing", missing, "failed", failed)
+	s.Log.Info("rosters stored", "game", game, "asked", len(teams), "stored", len(stored), "rostersEmpty", empty, "rostersFiltered", filtered, "rostersDuplicate", duplicate, "rostersMissing", missing, "failed", failed, "awaitingConfirmation", pending)
 	return s.pairWithHLTV(ctx, game, stored)
 }
 
@@ -191,12 +185,12 @@ func (s *RosterSync) fillAppearance(ctx context.Context, team competition.Team, 
 }
 
 func (s *RosterSync) storeRoster(ctx context.Context, game competition.GameCode, team competition.Team,
-	roster competition.ProviderRoster) (resultErr error) {
+	roster competition.ProviderRoster) (applied bool, resultErr error) {
 	start := time.Now()
-	defer s.observeStore(start, &resultErr, len(roster.Players))
+	defer s.observeStore(start, &resultErr, &applied, len(roster.Players))
 	existing, err := s.Players.Roster(ctx, team.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	candidates := make([]enrichment.RosterCandidate, 0, len(existing))
 	for _, m := range existing {
@@ -211,7 +205,7 @@ func (s *RosterSync) storeRoster(ctx context.Context, game competition.GameCode,
 		for _, p := range roster.Players {
 			if p.Nickname == pair.ExternalName {
 				if _, err := s.Players.SavePlayerIdentity(ctx, pair.PlayerID, providerSourcePandaScore, p.ExternalID, p.Nickname, string(pair.Confidence)); err != nil {
-					return err
+					return false, err
 				}
 			}
 		}
@@ -223,11 +217,11 @@ func (s *RosterSync) storeRoster(ctx context.Context, game competition.GameCode,
 			Nationality: reported.Nationality, ImageURL: reported.ImageURL,
 		})
 		if err != nil {
-			return err
+			return false, err
 		}
 		members = append(members, competition.RosterMember{Player: saved, Position: i + 1, Role: reported.Role})
 	}
-	return s.Players.ReplaceRoster(ctx, team.ID, members)
+	return s.Players.ObserveProviderRoster(ctx, team.ID, members)
 }
 
 // providerSourcePandaScore is the feed key players are first created under.
@@ -285,11 +279,15 @@ func (s *RosterSync) pairWithHLTV(ctx context.Context, game competition.GameCode
 	return nil
 }
 
-func (s *RosterSync) observeStore(start time.Time, resultErr *error, count int) {
+func (s *RosterSync) observeStore(start time.Time, resultErr *error, applied *bool, count int) {
 	if s.Metrics == nil {
 		return
 	}
 	result := "success"
+	if !*applied {
+		result = "deferred"
+		count = 0
+	}
 	if *resultErr != nil {
 		result = "error"
 		count = 0
@@ -307,4 +305,22 @@ func validRosterPlayers(players []competition.ProviderPlayer) bool {
 		seen[id] = true
 	}
 	return true
+}
+
+func rosterResponseCounts(byExternalID map[string]competition.Team, rosters []competition.ProviderRoster) (counts map[string]int, duplicate, missing int) {
+	counts = map[string]int{}
+	for _, roster := range rosters {
+		counts[roster.ExternalTeamID]++
+	}
+
+	for id := range byExternalID {
+		switch counts[id] {
+		case 0:
+			missing++
+		case 1:
+		default:
+			duplicate++
+		}
+	}
+	return counts, duplicate, missing
 }

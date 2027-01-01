@@ -117,7 +117,21 @@ func (r *RosterRepository) ReplaceRoster(ctx context.Context, teamID common.Team
 }
 
 func (r *RosterRepository) replaceRoster(ctx context.Context, teamID common.TeamID, members []competition.RosterMember, source string) error {
-	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
+	_, err := r.applyRoster(ctx, teamID, members, source, false)
+	return err
+}
+
+// ObserveProviderRoster waits for a second observation before removing players from a shortened feed.
+func (r *RosterRepository) ObserveProviderRoster(ctx context.Context, teamID common.TeamID, members []competition.RosterMember) (bool, error) {
+	if len(members) == 0 {
+		return false, nil
+	}
+	return r.applyRoster(ctx, teamID, members, "PANDASCORE", true)
+}
+
+func (r *RosterRepository) applyRoster(ctx context.Context, teamID common.TeamID, members []competition.RosterMember, source string, confirmReduction bool) (bool, error) {
+	applied := false
+	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
 
 		last := map[common.PlayerID]int{}
@@ -143,6 +157,15 @@ func (r *RosterRepository) replaceRoster(ctx context.Context, teamID common.Team
 		if !valid {
 			return errors.New("roster contains a player from another game")
 		}
+		if confirmReduction {
+			if len(ids) != len(members) {
+				return errors.New("duplicate canonical roster member")
+			}
+			ready, err := r.confirmReduction(ctx, teamID, ids)
+			if err != nil || !ready {
+				return err
+			}
+		}
 		if _, err := ex.Exec(ctx, `DELETE FROM team_roster WHERE team_id=$1 AND NOT(player_id=ANY($2::uuid[]))`, teamID.Value, ids); err != nil {
 			return err
 		}
@@ -152,7 +175,7 @@ func (r *RosterRepository) replaceRoster(ctx context.Context, teamID common.Team
 			return err
 		}
 		// Compare sets under the team lock. A reordered feed is not a substitution.
-		_, err := ex.Exec(ctx, `WITH previous AS (
+		_, err := ex.Exec(ctx, `WITH cleared AS (DELETE FROM pending_roster_member WHERE team_id=$1), previous AS (
  SELECT id FROM roster_revision WHERE team_id=$1 ORDER BY observed_at DESC,id DESC LIMIT 1
  ), revision AS (
  INSERT INTO roster_revision(team_id,source)
@@ -163,8 +186,34 @@ func (r *RosterRepository) replaceRoster(ctx context.Context, teamID common.Team
  )
  INSERT INTO roster_revision_member(revision_id,player_id)
  SELECT r.id,u.id FROM revision r CROSS JOIN unnest($2::uuid[]) AS u(id)`, teamID.Value, ids, source)
+		applied = err == nil
 		return err
 	})
+	return applied && err == nil, err
+}
+
+// Called after acquiring the team lock, so the read sees the preceding writer's commit.
+func (r *RosterRepository) confirmReduction(ctx context.Context, team common.TeamID, ids []uuid.UUID) (bool, error) {
+	ex := executor(ctx, r.pool)
+	var shorter, same, mature bool
+	err := ex.QueryRow(ctx, `WITH pending AS (
+ SELECT player_id,observed_at FROM pending_roster_member WHERE team_id=$1
+ AND observed_at BETWEEN statement_timestamp()-interval '24 hours' AND statement_timestamp()
+ )
+ SELECT (SELECT count(*) FROM team_roster WHERE team_id=$1)>cardinality($2::uuid[]),
+ ARRAY(SELECT player_id FROM pending ORDER BY player_id)=ARRAY(SELECT id FROM unnest($2::uuid[]) AS u(id) ORDER BY id),
+ COALESCE((SELECT max(observed_at) FROM pending)<=statement_timestamp()-interval '1 minute',false)`, team.Value, ids).Scan(&shorter, &same, &mature)
+	if err != nil {
+		return false, err
+	}
+	if !shorter || same {
+		return !shorter || mature, nil
+	}
+	if _, err = ex.Exec(ctx, `DELETE FROM pending_roster_member WHERE team_id=$1`, team.Value); err != nil {
+		return false, err
+	}
+	_, err = ex.Exec(ctx, `INSERT INTO pending_roster_member(team_id,player_id) SELECT $1,id FROM unnest($2::uuid[]) AS u(id)`, team.Value, ids)
+	return false, err
 }
 
 func (r *RosterRepository) Roster(ctx context.Context, teamID common.TeamID) ([]competition.RosterMember, error) {

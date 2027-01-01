@@ -85,3 +85,61 @@ func TestDeclaredRosterRevisions(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderRosterReductionRequiresIndependentConfirmation(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	team := m.FirstTeam.ID
+	player := func(name string) competition.RosterMember {
+		p, err := pg.NewRosterRepository(pool).SavePlayer(ctx, competition.GameCS2, "PANDASCORE", name, competition.Player{Nickname: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return competition.RosterMember{Player: p}
+	}
+	a, b, c := player("a"), player("b"), player("c")
+	observe := func(want bool, members ...competition.RosterMember) {
+		t.Helper()
+		applied, err := pg.NewRosterRepository(pool).ObserveProviderRoster(ctx, team, members)
+		if err != nil || applied != want {
+			t.Fatalf("applied=%v want=%v err=%v", applied, want, err)
+		}
+	}
+	age := func(interval string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, "UPDATE pending_roster_member SET observed_at=now()-$2::interval WHERE team_id=$1", team.Value, interval); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertState := func(current, pending, revisions int) {
+		t.Helper()
+		var n, p, r int
+		err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM team_roster WHERE team_id=$1),
+ (SELECT count(*) FROM pending_roster_member WHERE team_id=$1),
+ (SELECT count(*) FROM roster_revision WHERE team_id=$1)`, team.Value).Scan(&n, &p, &r)
+		if err != nil || n != current || p != pending || r != revisions {
+			t.Fatalf("state=%d/%d/%d err=%v", n, p, r, err)
+		}
+	}
+	observe(true, a, b, c)
+	observe(false, a, b)
+	observe(false, b, a)
+	assertState(3, 2, 1)
+	age("2 minutes")
+	observe(true, b, a, c)
+	assertState(3, 0, 1)
+	observe(false, a, b)
+	age("2 minutes")
+	observe(false, a, c)
+	age("25 hours")
+	observe(false, c, a)
+	assertState(3, 2, 1)
+	age("2 minutes")
+	observe(true, a, c)
+	assertState(2, 0, 2)
+	observe(false)
+	observe(false, c)
+	if err := pg.NewRosterRepository(pool).ReplaceRoster(ctx, team, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertState(0, 0, 3)
+}
