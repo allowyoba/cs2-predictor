@@ -347,7 +347,8 @@ func (s *CompetitionSynchronization) clearCompleteMatchSnapshots(ctx context.Con
 	return s.setMatchSnapshotsIncomplete(ctx, complete, false)
 }
 
-func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, matches []competition.Match, fetchErr error) (matchSyncReport, error) {
+func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, b fetchedMatches) (matchSyncReport, error) {
+	matches, fetchErr := b.matches, b.fetchErr
 	var report matchSyncReport
 	if len(matches) == 0 {
 		return report, ctx.Err()
@@ -357,6 +358,10 @@ func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, mat
 		for _, id := range partial.FailedEventIDs {
 			incomplete[id] = true
 		}
+	}
+	// Queued snapshots already own the writer lock from before ReadSnapshot.
+	if b.revision != 0 {
+		return s.processMatches(ctx, matches, incomplete)
 	}
 	_, err := s.withMatchLock(ctx, "match_snapshot_lock", -1, 250*time.Millisecond, func(ctx context.Context) error {
 		var processErr error
@@ -522,7 +527,7 @@ func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches
 				err = s.processMatch(ctx, m)
 			}
 			if err != nil {
-				s.Log.Error("match processing failed for one match, continuing with the rest", "matchId", m.ID.Value, "error", err)
+				s.Log.Error("match processing failed for one match, continuing with the rest", "reason", common.OperationalFailure(err))
 				report.addFailure(m.EventID)
 				continue
 			}
@@ -544,7 +549,7 @@ func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches
 			return report, err
 		}
 		if err := s.EventCompletion.Complete(ctx, event); err != nil {
-			s.Log.Error("event completion failed after match synchronization", "eventId", event.ID.Value, "error", err)
+			s.Log.Error("event completion failed after match synchronization", "reason", common.OperationalFailure(err))
 			report.addFailure(event.ID)
 		}
 	}
@@ -1000,7 +1005,7 @@ func (s *CompetitionSynchronization) ensureTeamsMatched(ctx context.Context, m c
 	event, err := s.Catalog.FindEvent(ctx, m.EventID)
 	if err != nil || event == nil {
 		if err != nil {
-			s.Log.Error("event lookup failed, skipping team identity resolution", "matchId", m.ID.Value, "error", err)
+			s.Log.Error("event lookup failed, skipping team identity resolution", "reason", common.OperationalFailure(err))
 		}
 		return nil
 	}

@@ -125,8 +125,11 @@ on data for the fetch lock. Both jobs run in compact mode too.
 The single match_snapshot row holds one versioned batch across all chats.
 Admission precedes provider access. While a batch is pending, the producer
 skips fetching. A revision check rejects old publishers and old acknowledgements.
-The consumer polls every two seconds, takes the match write lock only for
-application, and clears the payload with the completeness flags in one
+The consumer polls every two seconds. For a ready batch it tries the match
+write lock before claiming the payload. Busy ticks increment the
+match_snapshot_lock / lock_busy metric without spending an attempt or
+allowing a fresh provider request. The consumer holds the lock through
+application and clears the payload with the completeness flags in one
 transaction. Migration 181 persists the earliest retry time across restarts.
 The first claim is immediate. Further claims wait at least 5 seconds after
 the first claim and 15 seconds after subsequent claims. Successful completion
