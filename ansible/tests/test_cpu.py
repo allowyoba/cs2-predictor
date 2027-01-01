@@ -21,8 +21,14 @@ class CpuTest(unittest.TestCase):
     def test_pressure(self):
         self.assertFalse(self.probe(91, 88, 77))
         self.assertFalse(self.probe(50, 0, 50))
-        self.assertTrue(self.probe(0, 90, 0))
-        self.assertTrue(self.probe(49, 49, 49))
+        self.assertTrue(self.probe(0, 90, *([0] * 13)))
+        self.assertTrue(self.probe(*([49] * 15)))
+
+    def test_transient_recovery(self):
+        self.assertFalse(self.probe(1, 1, 26, 92, 46, 19, 1, 22, 92, 92, 93, 90, 90, 59, 90))
+        self.assertFalse(self.probe(*([90, 0, 0] * 5)))
+        self.assertFalse(self.probe(*([0] * 12), 90, 0, 90))
+        self.assertTrue(self.probe(*([0] * 15)))
 
     def test_invalid(self):
         with self.assertRaises(ValueError):
