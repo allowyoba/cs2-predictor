@@ -42,11 +42,11 @@ func (r runtimeRole) runs(name string) bool {
 		return r.owns(roleMaintenance)
 	case "apply-poll-deadlines", "event-reactions", "apply-match-snapshots", "repair-match-settlements",
 		"retry-match-settlements", "reconcile-event-completions", "reconcile-event-offers",
-		"odds-lifecycle":
+		"poll-reminders", "odds-lifecycle":
 		return r.owns(roleGame)
 	case "schedule-result-confirmation", "topic-schedules",
 		"digests", "holiday-greetings", "annual-election", "event-eve",
-		"poll-reminders", "webhook-watchdog", "dead-letter-watch", "host-monitor":
+		"webhook-watchdog", "dead-letter-watch", "host-monitor":
 		return r.schedules()
 	default:
 		return false

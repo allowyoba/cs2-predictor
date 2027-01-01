@@ -557,6 +557,11 @@ func run() error {
 		synchronizer.PollClosures = catalog
 	}
 
+	reminders := &app.PollReminderScheduler{
+		Predictions: predictionsRepo, Catalog: catalog, Audience: chats, ChatTitles: chatTitle,
+		Outbox: outbox, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
+		Lead: cfg.PollReminderLead, ParticipantWindow: cfg.PollReminderParticipantWindow,
+	}
 	startGame := func() {
 		if !cfg.SchedulingEnabled || !role.runs("apply-match-snapshots") {
 			return
@@ -575,6 +580,9 @@ func run() error {
 		runBackgroundAfter("reconcile-event-offers", cfg.SyncEventsDelay, min(cfg.SyncEventsDelay, 35*time.Second), eventOffers.Dispatch)
 		oddsLifecycle := &app.OddsLifecycle{BotID: botUser.ID, Store: oddsRepo, Catalog: catalog, Provider: internalOdds, Lock: clusterLock, Clock: clock, Log: log}
 		runBackground("odds-lifecycle", time.Minute, oddsLifecycle.Dispatch)
+		if cfg.PollReminderLead > 0 {
+			runBackground("poll-reminders", cfg.PollReminderCheckDelay, reminders.Dispatch)
+		}
 
 	}
 	if role == roleGame {
@@ -607,12 +615,6 @@ func run() error {
 	holidays := &app.HolidayScheduler{
 		Chats: chats, Store: reportStore, Outbox: outbox, Switches: chats,
 		Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
-	}
-
-	reminders := &app.PollReminderScheduler{
-		Predictions: predictionsRepo, Catalog: catalog, Audience: chats, ChatTitles: chatTitle,
-		Outbox: outbox, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
-		Lead: cfg.PollReminderLead, ParticipantWindow: cfg.PollReminderParticipantWindow,
 	}
 
 	resultPublisher := telegram.NewMatchResultPublisher(telegramClient, chats, texts, *botUser.Username)
@@ -771,9 +773,7 @@ func run() error {
 				log.Warn("result confirmation scheduling failed")
 			}
 		})
-		if cfg.PollReminderLead > 0 {
-			runBackground("poll-reminders", cfg.PollReminderCheckDelay, reminders.Dispatch)
-		}
+
 		// The two watchdogs: one asks Telegram whether it can still reach
 		// this bot, the other reports messages the outbox has given up on.
 		// Both exist because their failures are otherwise completely

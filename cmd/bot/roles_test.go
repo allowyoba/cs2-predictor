@@ -13,7 +13,7 @@ func TestRoleOwnership(t *testing.T) {
 		"menu-cleanup": roleDelivery, "crest-emoji": roleDelivery, "logo-mirror": roleData,
 		"database-state": roleAPI, "player-activity": roleAPI,
 		"retention": roleMaintenance, "search-key-backfill": roleMaintenance, "close-due-polls": roleDelivery, "outbox": roleDelivery, "repair-poll-publications": roleDelivery, "confirm-results": roleWorker,
-		"synchronize-matches": roleData, "apply-match-snapshots": roleGame, "discover-events": roleData, "event-reactions": roleGame, "odds-lifecycle": roleGame, "check-poll-deadlines": roleData, "apply-poll-deadlines": roleGame,
+		"synchronize-matches": roleData, "apply-match-snapshots": roleGame, "discover-events": roleData, "event-reactions": roleGame, "poll-reminders": roleGame, "odds-lifecycle": roleGame, "check-poll-deadlines": roleData, "apply-poll-deadlines": roleGame,
 		"ai-predictions": roleIntelligence, "market-previews": roleData, "shadow-PROPLINE": roleData, "shadow-MOVIODDS": roleData, "shadow-ODDSLINK": roleData,
 	} {
 		for _, role := range []runtimeRole{roleAll, roleAPI, roleWorker, roleDelivery, roleGame, roleScheduler, roleMaintenance, roleIntelligence, roleData, roleMedia} {

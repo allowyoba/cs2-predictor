@@ -70,7 +70,7 @@ func (s *PollReminderScheduler) Dispatch(ctx context.Context) {
 		return s.run(ctx)
 	})
 	if err != nil {
-		s.Log.Error("poll reminder dispatch failed", "error", err)
+		s.Log.Error("poll reminder dispatch failed", "reason", common.OperationalFailure(err))
 	}
 }
 
@@ -85,13 +85,16 @@ func (s *PollReminderScheduler) run(ctx context.Context) error {
 		return err
 	}
 	for _, poll := range polls {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// One transaction per poll: a failure on one chat's reminder must
 		// not undo another's, and marking must commit with the enqueue that
 		// justifies it, or the next run would send it twice.
 		if err := s.RunTx(ctx, func(txCtx context.Context) error {
 			return s.remind(txCtx, poll, s.Clock.Now())
 		}); err != nil {
-			s.Log.Warn("poll reminder failed", "pollId", poll.ID.Value, "error", err)
+			s.Log.Warn("poll reminder failed", "reason", common.OperationalFailure(err))
 		}
 	}
 	return nil
