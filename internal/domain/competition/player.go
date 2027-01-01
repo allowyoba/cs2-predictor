@@ -2,6 +2,7 @@ package competition
 
 import (
 	"context"
+	"time"
 
 	"cybersport-predictor/internal/platform/common"
 )
@@ -103,4 +104,11 @@ type RosterRepository interface {
 	// fan-out question behind "a player you follow is playing here", asked
 	// of the roster rather than of the subscription.
 	TeamsOfPlayer(ctx context.Context, id common.PlayerID) ([]common.TeamID, error)
+}
+
+// RosterRevision records declared membership, not participation in a match.
+type RosterRevision struct {
+	ObservedAt time.Time
+	Source     string
+	Players    []common.PlayerID
 }

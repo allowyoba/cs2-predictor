@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"cybersport-predictor/internal/domain/competition"
@@ -155,7 +156,7 @@ func (s *RosterSync) syncGame(ctx context.Context, game competition.GameCode, te
 		// the two are independent answers, and this one is the whole reason
 		// most teams in play had no picture.
 		s.fillAppearance(ctx, team, roster)
-		if roster.FilteredPlayers > 0 {
+		if roster.FilteredPlayers > 0 || !validRosterPlayers(roster.Players) {
 			filtered++
 			continue
 		}
@@ -294,4 +295,16 @@ func (s *RosterSync) observeStore(start time.Time, resultErr *error, count int) 
 		count = 0
 	}
 	s.Metrics.RecordBusiness("roster_store", result, time.Since(start), count)
+}
+
+func validRosterPlayers(players []competition.ProviderPlayer) bool {
+	seen := make(map[string]bool, len(players))
+	for _, player := range players {
+		id := strings.TrimSpace(player.ExternalID)
+		if id == "" || seen[id] || strings.TrimSpace(player.Nickname) == "" {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
 }

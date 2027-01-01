@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -112,6 +113,10 @@ func (r *RosterRepository) SavePlayerIdentity(ctx context.Context, id common.Pla
 // not on it any more, and a row nothing overwrote isn't the same as a row
 // that is true.
 func (r *RosterRepository) ReplaceRoster(ctx context.Context, teamID common.TeamID, members []competition.RosterMember) error {
+	return r.replaceRoster(ctx, teamID, members, "PANDASCORE")
+}
+
+func (r *RosterRepository) replaceRoster(ctx context.Context, teamID common.TeamID, members []competition.RosterMember, source string) error {
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
 
@@ -141,9 +146,23 @@ func (r *RosterRepository) ReplaceRoster(ctx context.Context, teamID common.Team
 		if _, err := ex.Exec(ctx, `DELETE FROM team_roster WHERE team_id=$1 AND NOT(player_id=ANY($2::uuid[]))`, teamID.Value, ids); err != nil {
 			return err
 		}
-		_, err := ex.Exec(ctx, `INSERT INTO team_roster(team_id,player_id,position,role,seen_at)
+		if _, err := ex.Exec(ctx, `INSERT INTO team_roster(team_id,player_id,position,role,seen_at)
  SELECT $1,id,position,role,now() FROM unnest($2::uuid[],$3::integer[],$4::text[]) AS p(id,position,role)
- ON CONFLICT(team_id,player_id) DO UPDATE SET position=excluded.position,role=excluded.role,seen_at=excluded.seen_at`, teamID.Value, ids, positions, roles)
+ ON CONFLICT(team_id,player_id) DO UPDATE SET position=excluded.position,role=excluded.role,seen_at=excluded.seen_at`, teamID.Value, ids, positions, roles); err != nil {
+			return err
+		}
+		// Compare sets under the team lock. A reordered feed is not a substitution.
+		_, err := ex.Exec(ctx, `WITH previous AS (
+ SELECT id FROM roster_revision WHERE team_id=$1 ORDER BY observed_at DESC,id DESC LIMIT 1
+ ), revision AS (
+ INSERT INTO roster_revision(team_id,source)
+ SELECT $1,$3 WHERE NOT EXISTS (SELECT FROM previous) OR
+ ARRAY(SELECT player_id FROM roster_revision_member WHERE revision_id=(SELECT id FROM previous) ORDER BY player_id)
+ <> ARRAY(SELECT id FROM unnest($2::uuid[]) AS u(id) ORDER BY id)
+ RETURNING id
+ )
+ INSERT INTO roster_revision_member(revision_id,player_id)
+ SELECT r.id,u.id FROM revision r CROSS JOIN unnest($2::uuid[]) AS u(id)`, teamID.Value, ids, source)
 		return err
 	})
 }
@@ -388,4 +407,24 @@ func (r *RosterRepository) backfillPlayers(ctx context.Context, limit int) (int,
 		}
 	}
 	return len(pending), nil
+}
+
+// DeclaredRosterBefore returns nil before the first observation. An observed
+// empty roster is distinct from missing evidence of a lineup.
+func (r *RosterRepository) DeclaredRosterBefore(ctx context.Context, teamID common.TeamID, cutoff time.Time) (*competition.RosterRevision, error) {
+	var result competition.RosterRevision
+	var ids []uuid.UUID
+	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT observed_at,source,
+ ARRAY(SELECT player_id FROM roster_revision_member WHERE revision_id=r.id ORDER BY player_id)
+ FROM roster_revision r WHERE team_id=$1 AND observed_at<$2 ORDER BY observed_at DESC,id DESC LIMIT 1`, teamID.Value, cutoff).Scan(&result.ObservedAt, &result.Source, &ids)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		result.Players = append(result.Players, common.PlayerID{Value: id})
+	}
+	return &result, nil
 }

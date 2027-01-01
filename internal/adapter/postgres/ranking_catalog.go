@@ -131,7 +131,7 @@ func (r *RosterRepository) ImportRankingRoster(ctx context.Context, source enric
 			}
 			members = append(members, competition.RosterMember{Player: competition.Player{ID: id, Game: competition.GameCS2, Nickname: nick}, Position: i + 1})
 		}
-		return r.ReplaceRoster(ctx, ranking.TeamID, members)
+		return r.replaceRoster(ctx, ranking.TeamID, members, string(source))
 	})
 }
 
