@@ -6152,11 +6152,18 @@ func TestLogoMetadataLoadsOnlyRequestedTeams(t *testing.T) {
 	pool, ctx, match := normalizationFixture(t)
 	repo := pg.NewEnrichmentRepository(pool)
 	light := true
+	if _, err := pool.Exec(ctx, `UPDATE team SET logo_url='provider',hltv_logo_url='hltv' WHERE id IN ($1,$2)`, match.FirstTeam.ID.Value, match.SecondTeam.ID.Value); err != nil {
+		t.Fatal(err)
+	}
 	for _, logo := range []enrichment.TeamLogo{
 		{TeamID: match.FirstTeam.ID, Source: "PANDASCORE", Digest: "provider"},
 		{TeamID: match.FirstTeam.ID, Source: enrichment.SourceHLTV, Digest: "hltv", IsLight: &light},
 		{TeamID: match.SecondTeam.ID, Source: "PANDASCORE", Digest: "other"},
 	} {
+		logo.SourceURL = "provider"
+		if logo.Source == enrichment.SourceHLTV {
+			logo.SourceURL = "hltv"
+		}
 		logo.Bytes = []byte("fixture")
 		logo.FetchedAt = time.Now()
 		if err := repo.SaveLogo(ctx, logo); err != nil {
@@ -6344,5 +6351,83 @@ func TestOutboxRejectsStaleOwner(t *testing.T) {
 	})
 	if !held || err != nil {
 		t.Fatal("session reuse failed")
+	}
+}
+
+func TestLogoRefreshHonorsCurrentURLAndMatchPriority(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	repo := pg.NewEnrichmentRepository(pool)
+	catalog := pg.NewCompetitionRepository(pool)
+	first := m.FirstTeam.ID
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("UPDATE esport_match SET scheduled_at=now()+interval '1 hour' WHERE id=$1", m.ID.Value)
+	run("UPDATE team SET logo_url='',location='' WHERE id=$1", first.Value)
+	if err := repo.SetRankingAppearance(ctx, first, enrichment.SourceOpenDota, "wrong", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.FillTeamAppearance(ctx, first, "initial", "DK"); err != nil {
+		t.Fatal(err)
+	}
+	old := enrichment.TeamLogo{TeamID: first, Source: "PANDASCORE", SourceURL: "initial", Bytes: []byte("old"), Digest: "old", FetchedAt: time.Now().Add(-40 * 24 * time.Hour)}
+	if err := repo.SaveLogo(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	stale := func(want int) {
+		t.Helper()
+		rows, err := repo.StaleLogos(ctx, time.Now().Add(-30*24*time.Hour), 48*time.Hour, 5)
+		if err != nil || len(rows) != want {
+			t.Fatalf("stale=%d want %d err=%v", len(rows), want, err)
+		}
+	}
+	stale(1)
+	run("UPDATE team SET logo_url='chosen' WHERE id=$1", first.Value)
+	stale(0)
+	run(`INSERT INTO team(id,game_id,provider_id,external_id,name,logo_url,updated_at)
+ SELECT gen_random_uuid(),game_id,provider_id,'inactive-team','inactive','other',now()+interval '1 minute' FROM team WHERE id=$1`, first.Value)
+	needs, err := repo.PendingLogos(ctx, 1)
+	if err != nil || len(needs) != 1 || needs[0].TeamID != first || needs[0].SourceURL != "chosen" {
+		t.Fatalf("missing active team priority: %v", err)
+	}
+	current := old
+	current.SourceURL = "chosen"
+	current.Digest = "new"
+	current.FetchedAt = time.Now()
+	if err := repo.SaveLogo(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+	old.FetchedAt = current.FetchedAt.Add(time.Minute)
+	if err := repo.SaveLogo(ctx, old); err == nil {
+		t.Fatal("obsolete response accepted")
+	}
+	saved, err := repo.FindLogo(ctx, first, current.Source)
+	if err != nil || saved == nil || saved.Digest != "new" {
+		t.Fatal("replacement lost")
+	}
+}
+
+func TestDotaAppearanceOnlyFillsMissingCrest(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	repo := pg.NewEnrichmentRepository(pool)
+	id := common.NewTeamID()
+	if _, err := pool.Exec(ctx, `INSERT INTO team(id,game_id,provider_id,external_id,name)
+ SELECT $1,g.id,t.provider_id,'dota-crest',t.name FROM team t CROSS JOIN game g WHERE t.id=$2 AND g.code='DOTA2'`, id.Value, m.FirstTeam.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetRankingAppearance(ctx, id, enrichment.SourceHLTV, "wrong", "DE"); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"initial", "replacement"} {
+		if err := repo.SetRankingAppearance(ctx, id, enrichment.SourceOpenDota, value, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	team, err := pg.NewCompetitionRepository(pool).FindTeam(ctx, id)
+	if err != nil || team == nil || team.LogoURL != "initial" || team.HLTVLogoURL != "" || team.HLTVLocation != "" {
+		t.Fatal("cross-game or replacement appearance")
 	}
 }

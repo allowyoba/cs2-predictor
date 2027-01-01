@@ -102,7 +102,7 @@ func (m *LogoMirror) Dispatch(ctx context.Context) {
 		return
 	}
 	if _, err := m.Lock.Execute(ctx, "cs2predictor:logo-mirror", m.run); err != nil {
-		m.Log.Error("logo mirror pass failed", "error", err)
+		m.Log.Error("logo mirror pass failed", "reason", common.OperationalFailure(err))
 	}
 }
 
@@ -126,7 +126,7 @@ func (m *LogoMirror) run(ctx context.Context) error {
 	// is a 304 with no image attached.
 	stale, err := m.Cache.StaleLogos(ctx, m.Clock.Now().Add(-m.recheckAfter()), LogoMirrorMatchWindow, LogoMirrorRecheckPerRun)
 	if err != nil {
-		m.Log.Warn("crest revalidation skipped", "error", err)
+		m.Log.Warn("crest revalidation skipped", "reason", common.OperationalFailure(err))
 	}
 	pending = append(pending, stale...)
 	if len(pending) == 0 {
@@ -146,7 +146,7 @@ func (m *LogoMirror) run(ctx context.Context) error {
 		}
 		logo, err := m.fetch(ctx, need)
 		if err != nil {
-			m.Log.Warn("crest fetch skipped", "team", need.TeamID.Value, "source", need.Source, "error", err)
+			m.Log.Warn("crest fetch skipped", "source", need.Source, "reason", common.OperationalFailure(err))
 			continue
 		}
 		if logo == nil {
@@ -154,12 +154,12 @@ func (m *LogoMirror) run(ctx context.Context) error {
 			// all that is recorded is that we asked.
 			unchanged++
 			if err := m.Cache.TouchLogo(ctx, need.TeamID, need.Source, m.Clock.Now().UTC()); err != nil {
-				m.Log.Warn("crest check timestamp not recorded", "team", need.TeamID.Value, "error", err)
+				m.Log.Warn("crest check timestamp not recorded", "reason", common.OperationalFailure(err))
 			}
 			continue
 		}
 		if err := m.Cache.SaveLogo(ctx, *logo); err != nil {
-			m.Log.Error("crest save failed", "team", need.TeamID.Value, "error", err)
+			m.Log.Error("crest save failed", "reason", common.OperationalFailure(err))
 			continue
 		}
 		stored++
@@ -179,7 +179,7 @@ func (m *LogoMirror) mirrorGames(ctx context.Context) {
 	}
 	pending, err := m.Games.PendingGameLogos(ctx)
 	if err != nil {
-		m.Log.Warn("game logo mirror skipped", "error", err)
+		m.Log.Warn("game logo mirror skipped", "reason", common.OperationalFailure(err))
 		return
 	}
 	for i, need := range pending {
@@ -193,7 +193,7 @@ func (m *LogoMirror) mirrorGames(ctx context.Context) {
 		fetched, err := m.fetch(ctx, enrichment.TeamLogoNeed{SourceURL: need.SourceURL})
 		if err != nil || fetched == nil {
 			if err != nil {
-				m.Log.Warn("game logo fetch skipped", "game", need.Game, "error", err)
+				m.Log.Warn("game logo fetch skipped", "game", need.Game, "reason", common.OperationalFailure(err))
 			}
 			continue
 		}
@@ -206,7 +206,7 @@ func (m *LogoMirror) mirrorGames(ctx context.Context) {
 			Bytes: fetched.Bytes, Digest: fetched.Digest, ETag: fetched.ETag,
 			LastModified: fetched.LastModified, IsLight: isLight, FetchedAt: fetched.FetchedAt,
 		}); err != nil {
-			m.Log.Error("game logo save failed", "game", need.Game, "error", err)
+			m.Log.Error("game logo save failed", "game", need.Game, "reason", common.OperationalFailure(err))
 			continue
 		}
 		m.Log.Info("game logo mirrored", "game", need.Game)
@@ -219,7 +219,7 @@ func (m *LogoMirror) mirrorGames(ctx context.Context) {
 func (m *LogoMirror) measureStored(ctx context.Context) {
 	stored, err := m.Cache.UnmeasuredLogos(ctx, LogoMirrorMeasurePerRun)
 	if err != nil {
-		m.Log.Warn("crest measurement skipped", "error", err)
+		m.Log.Warn("crest measurement skipped", "reason", common.OperationalFailure(err))
 		return
 	}
 	var measured int
@@ -231,7 +231,7 @@ func (m *LogoMirror) measureStored(ctx context.Context) {
 			continue
 		}
 		if err := m.Cache.SetLogoLightness(ctx, logo.TeamID, logo.Source, light); err != nil {
-			m.Log.Warn("crest measurement not recorded", "team", logo.TeamID.Value, "error", err)
+			m.Log.Warn("crest measurement not recorded", "reason", common.OperationalFailure(err))
 			continue
 		}
 		measured++
