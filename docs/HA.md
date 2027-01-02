@@ -211,6 +211,12 @@ and announcement window. It uses the same poll lock, attempt tracking
 and receipt recovery as direct compact publication. An ambiguous send
 stays reserved. Do not clear the attempt to retry. Interactive responses remain in API.
 
+Upgrade Game first and verify recover-poll-votes before upgrading Delivery.
+Reverse that sequence on rollback. Game replays buffered votes for bound
+open and closed polls independently of Delivery at SYNC_POLL_CLOSE_DELAY_MS.
+Compact runs the same two independent timers. Each closing poll still
+drains its own inbox under its row lock before stopPoll.
+
 Stop the old game timer before transferring close-due-polls to delivery.
 Game queues closures with the match snapshot. Delivery also discovers
 expired deadlines. It locks the match and poll, checks the claim revision,

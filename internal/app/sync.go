@@ -667,11 +667,12 @@ func (s *CompetitionSynchronization) ReconcileEventCompletions(ctx context.Conte
 	})
 }
 
+func (s *CompetitionSynchronization) RecoverPollVotes(ctx context.Context) {
+	s.guarded(ctx, "recover-poll-votes", s.Predictions.RecoverEarlyVotes)
+}
+
 func (s *CompetitionSynchronization) CloseDuePolls(ctx context.Context) {
 	s.guarded(ctx, "close-due-polls", func(ctx context.Context) error {
-		if err := s.Predictions.RecoverEarlyVotes(ctx); err != nil {
-			s.Log.Warn("early Telegram vote recovery failed", "error", err)
-		}
 		var count int
 		var err error
 		if s.PollClosures != nil {

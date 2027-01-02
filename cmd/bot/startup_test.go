@@ -10,7 +10,7 @@ import (
 )
 
 func TestStartupPriorities(t *testing.T) {
-	for _, name := range []string{"database-state", "check-poll-deadlines", "apply-poll-deadlines", "close-due-polls", "outbox", "recover-odds-votes", "synchronize-matches", "apply-match-snapshots", "event-reactions", "retry-match-settlements", "odds-lifecycle", "ai-predictions", "poll-reminders"} {
+	for _, name := range []string{"database-state", "check-poll-deadlines", "apply-poll-deadlines", "close-due-polls", "outbox", "recover-poll-votes", "recover-odds-votes", "synchronize-matches", "apply-match-snapshots", "event-reactions", "retry-match-settlements", "odds-lifecycle", "ai-predictions", "poll-reminders"} {
 		if startupDelay(name, time.Minute, 0) != 0 {
 			t.Errorf("urgent job delayed: %s", name)
 		}

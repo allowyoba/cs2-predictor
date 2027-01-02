@@ -40,7 +40,7 @@ func (r runtimeRole) runs(name string) bool {
 		return r.owns(roleIntelligence)
 	case "retention", "search-key-backfill":
 		return r.owns(roleMaintenance)
-	case "apply-poll-deadlines", "event-reactions", "apply-match-snapshots", "repair-match-settlements",
+	case "recover-poll-votes", "apply-poll-deadlines", "event-reactions", "apply-match-snapshots", "repair-match-settlements",
 		"retry-match-settlements", "reconcile-event-completions", "reconcile-event-offers",
 		"poll-reminders", "odds-lifecycle":
 		return r.owns(roleGame)

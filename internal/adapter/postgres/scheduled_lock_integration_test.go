@@ -47,6 +47,7 @@ func TestScheduledLockIdleMinute(t *testing.T) {
 			}
 			if second%5 == 0 {
 				syncer.ProcessEventReactions(ctx)
+				syncer.RecoverPollVotes(ctx)
 				syncer.CloseDuePolls(ctx)
 			}
 		}
@@ -58,12 +59,12 @@ func TestScheduledLockIdleMinute(t *testing.T) {
 			tick(second)
 		}
 		queries, acquires := trace.queries.Load(), pool.Stat().AcquireCount()-before
-		t.Logf("%s ticks=84 queries=%d acquires=%d elapsed=%s", name, queries, acquires, time.Since(start))
+		t.Logf("%s ticks=96 queries=%d acquires=%d elapsed=%s", name, queries, acquires, time.Since(start))
 		return queries, acquires
 	}
 	fullQ, fullA := run("baseline", pg.NewClusterLock(pool))
 	idleQ, idleA := run("scheduled", pg.NewScheduledLock(pool))
-	if idleQ != 84 || idleA != 84 || fullQ <= idleQ || fullA <= idleA {
+	if idleQ != 96 || idleA != 96 || fullQ <= idleQ || fullA <= idleA {
 		t.Fatal("empty queues should use one query and one session per tick")
 	}
 }
@@ -93,7 +94,7 @@ func TestScheduledLockRechecksWorkAndPreservesOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"event-reactions", "apply-match-snapshots", "outbox", "close-due-polls"} {
+	for _, name := range []string{"event-reactions", "apply-match-snapshots", "outbox", "recover-poll-votes", "close-due-polls"} {
 		check(name, false)
 	}
 	check("synchronize-matches", true)
@@ -121,10 +122,12 @@ func TestScheduledLockRechecksWorkAndPreservesOwnership(t *testing.T) {
 	}
 	check("outbox", true)
 	polls := pg.NewPredictionRepository(pool)
-	p := prediction.Poll{ID: common.NewPollID(), MatchID: m.ID, ChatID: common.ChatID{Value: -883}, Status: prediction.PollOpen, ClosesAt: *m.ScheduledAt}
+	p := prediction.Poll{ID: common.NewPollID(), MatchID: m.ID, ChatID: common.ChatID{Value: -883}, Status: prediction.PollOpen, ClosesAt: time.Now().Add(time.Hour)}
 	if _, err := polls.SavePoll(ctx, p); err != nil {
 		t.Fatal(err)
 	}
+	check("close-due-polls", false)
+	exec("UPDATE match_poll SET closes_at=now()-interval '1 second'")
 	check("close-due-polls", true)
 	exec("UPDATE match_poll SET status='CLOSED'")
 	check("close-due-polls", false)
@@ -135,6 +138,10 @@ func TestScheduledLockRechecksWorkAndPreservesOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("close-due-polls", false)
+	check("recover-poll-votes", false)
 	exec("UPDATE match_poll SET telegram_poll_id='early'")
-	check("close-due-polls", true)
+	check("close-due-polls", false)
+	check("recover-poll-votes", true)
+	exec("UPDATE match_poll SET status='CANCELLED'")
+	check("recover-poll-votes", false)
 }

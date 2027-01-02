@@ -194,6 +194,7 @@
               - "('job=\"repair-poll-publications\"' in item.stdout) == (item.item == 'delivery')"
               - "('job=\"check-poll-deadlines\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"apply-poll-deadlines\"' in item.stdout) == (item.item == 'game')"
+              - "('job=\"recover-poll-votes\"' in item.stdout) == (item.item == 'game')"
               - "('job=\"player-activity\"' in item.stdout) == (item.item == 'api')"
           loop: "{{ job_metrics.results }}"
           no_log: true

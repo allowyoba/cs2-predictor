@@ -622,6 +622,7 @@ func run() error {
 		if !cfg.SchedulingEnabled || !role.runs("apply-match-snapshots") {
 			return
 		}
+		runBackground("recover-poll-votes", cfg.SyncPollCloseDelay, synchronizer.RecoverPollVotes)
 		runBackground("event-reactions", 5*time.Second, synchronizer.ProcessEventReactions)
 		runBackground("apply-poll-deadlines", time.Second, synchronizer.ApplyDeadlineResponses)
 		runBackground("apply-match-snapshots", 2*time.Second, synchronizer.ApplyPendingMatches)

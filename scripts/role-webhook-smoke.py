@@ -14,6 +14,7 @@ update, poll, choice = {
     "receipt": (990012, "lab-receipt", {"option_persistent_ids": ["choice-2"]}),
     "revote": (990014, "lab-receipt", {"option_persistent_ids": ["choice-0"]}),
     "late": (990013, "lab-receipt", {"option_persistent_ids": ["choice-3"]}),
+    "withdraw": (990015, "lab-receipt", {"option_ids": []}),
 }[scenario]
 payload = json.dumps({"update_id": update, "poll_answer": {
     "poll_id": poll, "user": {"id": 990011, "first_name": "Fixture"}, **choice,
