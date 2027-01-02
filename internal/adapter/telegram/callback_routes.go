@@ -268,6 +268,7 @@ var callbackRoutes = []callbackRoute{
 	{match: prefixed("ask:"), guard: guardTelegramAdmin, handle: (*UpdateHandler).setupSurvey},
 	{match: exact("cfg:survey"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).surveyMenu)},
 	{match: prefixed("cfg:survey:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: (*UpdateHandler).surveyQuestion},
+	{match: prefixed("cfg:pts:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: routePointsOverride},
 	{match: exact("cfg:scoring"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: simple((*UpdateHandler).pointsModeView)},
 	{match: prefixed("cfg:scoring:"), guard: guardPermission(chat.PermissionManageGroupSettings), handle: func(h *UpdateHandler, ctx context.Context, cb *CallbackQuery, target replyTarget, settings chat.Settings, data string) (bool, error) {
 		return h.setPointsMode(ctx, cb, target, settings, competition.PointsMode(strings.TrimPrefix(data, "cfg:scoring:")))
