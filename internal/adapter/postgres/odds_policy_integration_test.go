@@ -230,6 +230,54 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 			t.Fatal("original choice not restored", err)
 		}
 	})
+	t.Run("equal timestamps follow update order even after archival", func(t *testing.T) {
+		dedup := pg.NewUpdateDeduplicator(pool)
+		apply := func(id int64, option int, stale bool) {
+			t.Helper()
+			choice := v
+			choice.OptionIndex = option
+			if stale {
+				choice.DisplayName = "Outdated"
+			}
+			receipt, err := dedup.Begin(ctx, id, &choice.VotedAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = odds.EnqueueOddsVote(ctx, 1, id, receipt.Token, separate.ChatID, choice); err != nil {
+				t.Fatal(err)
+			}
+			err = odds.ApplyOddsVote(ctx, 1, id)
+			if stale && !errors.Is(err, prediction.ErrOddsVoteSuperseded) || !stale && err != nil {
+				t.Fatalf("unexpected replay outcome %v", err)
+			}
+		}
+		apply(101, 1, false)
+		apply(100, 2, true)
+		apply(103, 0, false)
+		next := v
+		next.VotedAt = next.VotedAt.Add(2 * time.Minute)
+		next.OptionIndex = 1
+		if err := odds.SaveOddsVote(ctx, separate.ChatID, next); err != nil {
+			t.Fatal(err)
+		}
+		checkArchived := func(want int) {
+			t.Helper()
+			var option int
+			if err := pool.QueryRow(ctx, "SELECT option_index FROM odds_vote_revision WHERE poll_id=$1 AND user_id=$2 AND voted_at=$3", v.PollID.Value, v.UserID.Value, v.VotedAt).Scan(&option); err != nil || option != want {
+				t.Fatal("wrong archived choice", err)
+			}
+		}
+		apply(102, 2, true)
+		checkArchived(0)
+		apply(104, 1, true)
+		checkArchived(1)
+		apply(105, 0, true)
+		checkArchived(0)
+		var name string
+		if err := pool.QueryRow(ctx, "SELECT display_name FROM telegram_user WHERE id=$1", v.UserID.Value).Scan(&name); err != nil || name != v.DisplayName {
+			t.Fatal("stale replay changed profile", err)
+		}
+	})
 	if votes, err := polls.Votes(ctx, separate.ID); err != nil || len(votes) != 0 {
 		t.Fatalf("separate vote changed native poll: %v %v", votes, err)
 	}
