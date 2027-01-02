@@ -191,6 +191,11 @@ reads local data and does not change published forecasts or settlement.
 
 ## Personal comparisons with AI
 
+The forecast and its registration in each chat must both precede poll
+closure and actual kickoff. Until kickoff is known, comparisons use the
+current scheduled start. If both start times are missing, the AI comparison
+stays unavailable. Schedule corrections never rewrite the saved forecast.
+
 Personal results compare a player's points with AI on shared polls. The AI
 total includes eligible polls the player skipped within each qualifying chat.
 The query groups by chat before merging results. A match published in two
