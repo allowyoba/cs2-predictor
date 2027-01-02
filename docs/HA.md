@@ -882,3 +882,28 @@ both groups before restoring the four original roles and check readiness,
 timer ownership and caps again. Never overlap this layout with compact
 mode or run a second scheduler. A grouped process restart affects both
 owners. The production default remains compact.
+
+### Vote workload across grouping and rollback
+
+The roles lab sends 32 distinct webhook updates over four concurrent streams
+before binding a bot-managed poll. Game must drain the buffer without another
+webhook. The lab then replays all 32 updates. Each final option, watermark,
+first receipt time and single revision must agree. Each phase has a separate
+poll, update range and set of players on the same disposable database.
+
+One local run with a single Gateway and mock providers measured the following
+immediately after intake. The last column covers intake through replay.
+
+| Phase | Intake p95 ms | Replay p95 ms | RSS MiB | Pool connections | Pool wait ms during intake | Budget attempts / PandaScore row delta |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Independent | 8.4 | 1.4 | 231.2 | 25 | 11.5 | 0 / 0 |
+| Grouped | 2.3 | 1.3 | 173.6 | 23 | 0 | 0 / 0 |
+| Restored | 1.6 | 1.5 | 229.2 | 25 | 0 | 0 / 0 |
+
+RSS sums the database-backed Go processes and can double count shared pages.
+Media, PostgreSQL and the mock are excluded. Pool wait sums successful
+acquisitions that waited on an empty pool. Ledger deltas include background
+activity and can reflect expiry. HTTP timings end at acknowledgement.
+Process age and warmed caches differ between phases. Repeat on the target
+hardware with representative matches and provider traffic before sizing pools
+or drawing conclusions about latency, throughput or quota savings.
