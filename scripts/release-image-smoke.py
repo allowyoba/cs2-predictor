@@ -97,6 +97,50 @@ for _ in range(int(sys.argv[2])):
         assert summary["points"] == 3 and summary["predictions"] == 2, summary
 """
 
+PRESSURE_REQUESTS = """
+import concurrent.futures
+import json
+import sys
+import threading
+import time
+import urllib.request
+
+read = urllib.request.Request(
+    "http://bot:8080/api/miniapp/v1/me/results?period=all",
+    headers={"Authorization": sys.argv[1]},
+)
+vote = urllib.request.Request(
+    "http://bot:8080/telegram/webhook", data=sys.argv[3].encode(),
+    headers={"X-Telegram-Bot-Api-Secret-Token": sys.argv[2], "Content-Type": "application/json"},
+)
+ready = urllib.request.Request("http://bot:8080/healthz/ready")
+barrier = threading.Barrier(4, timeout=12)
+
+def measure(template):
+    times = []
+    for index in range(64):
+        req = urllib.request.Request(template.full_url, data=template.data, headers=template.headers)
+        barrier.wait()
+        # Leave room for the later replay checks in the default 40-request burst.
+        if template is vote and index % 4:
+            continue
+        start = time.monotonic()
+        with urllib.request.urlopen(req, timeout=8) as response:
+            assert response.status == (204 if template is vote else 200)
+            if template is read:
+                summary = json.load(response)["summary"]
+                assert summary["points"] == 3 and summary["predictions"] == 2
+            else:
+                response.read()
+        times.append((time.monotonic() - start) * 1000)
+    return times
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+    first, second, deliveries, health = pool.map(measure, (read, read, vote, ready))
+print(json.dumps([first + second, deliveries, health]))
+"""
+
+
 HISTORY_REQUESTS = """
 import json
 import sys
@@ -297,6 +341,35 @@ def smoke(args):
     def requests(count):
         docker("exec", mock, "python", "-c", REQUESTS, init_data(), str(count))
 
+    def pressure(payload):
+        def throttled():
+            stats = docker("exec", bot, "cat", "/sys/fs/cgroup/cpu.stat").stdout
+            return int(dict(line.split() for line in stats.splitlines())["nr_throttled"])
+
+        def limit():
+            return docker("exec", bot, "cat", "/sys/fs/cgroup/cpu.max").stdout.split()
+
+        assert limit()[0] == "max"
+        for quota in ("0.10", None):
+            if quota:
+                docker("update", "--cpu-period", "100000", "--cpu-quota", "10000", bot)
+                assert limit() == ["10000", "100000"]
+                before = throttled()
+            run = docker("exec", mock, "python", "-c", PRESSURE_REQUESTS, init_data(), WEBHOOK_SECRET, payload)
+            samples = json.loads(run.stdout)
+            assert [len(series) for series in samples] == [128, 16, 64]
+            assert sql(f"SELECT count(*) FROM prediction_vote_revision WHERE poll_id='{OPEN_POLL}'") == "1"
+            assert docker("inspect", "-f", "{{.RestartCount}}", bot).stdout.strip() == "0"
+            if quota:
+                periods = throttled() - before
+                assert periods > 0
+                print(f"CPU throttled periods: {periods}")
+                docker("update", "--cpu-quota", "-1", bot)
+                assert limit()[0] == "max"
+            for label, series in zip(("results", "webhook", "ready"), samples):
+                p95 = sorted(series)[len(series) * 95 // 100]
+                print(f"CPU {quota or 'default'} {label}: n={len(series)} p95={p95:.1f}ms max={max(series):.1f}ms")
+
     migrations = Path(__file__).resolve().parents[1] / "internal/adapter/postgres/migrations"
     expected = {int(path.name.split("_", 1)[0]) for path in migrations.glob("[0-9]*_*.sql")}
     assert expected, f"No migrations found in {migrations}"
@@ -400,6 +473,9 @@ def smoke(args):
                        "-H", f"X-Telegram-Bot-Api-Secret-Token: {WEBHOOK_SECRET}", "-H", "Content-Type: application/json",
                        "--data", update, "http://localhost:8080/telegram/webhook")
 
+            if args.cpu_pressure:
+                with stage("concurrent CPU pressure and vote replay"):
+                    pressure(payload)
             replay()
             replay()
             assert sql(f"SELECT count(*) FROM prediction_vote_revision WHERE poll_id='{OPEN_POLL}' AND option_index=1;") == "1"
@@ -469,6 +545,7 @@ if __name__ == "__main__":
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--commit", required=True, help="expected candidate commit reported by /version")
     parser.add_argument("--promote-replica", action="store_true", help="promote a disposable streaming standby before rollback")
+    parser.add_argument("--cpu-pressure", action="store_true", help="compare concurrent traffic with a 0.1 CPU limit on cgroup v2")
     parser.add_argument("--requests", type=int, default=600)
     with stage("environment setup or cleanup"):
         smoke(parser.parse_args())

@@ -546,7 +546,7 @@ the caller deadline. A successful writable probe restores concurrency.
 A failed attempt from an earlier generation cannot reset the gate.
 Existing sessions remain independent of admission.
 
-CI runs `scripts/release-image-smoke.py --promote-replica` on a disposable
+CI runs `scripts/release-image-smoke.py --promote-replica --cpu-pressure` on a disposable
 internal Docker network. It takes a physical backup, starts PostgreSQL 17
 streaming replication, verifies the vote on the standby, removes the old
 writer and moves the database alias. Readiness must fail while liveness
@@ -554,6 +554,17 @@ succeeds. The test promotes the standby, verifies recovery without a bot
 restart and checks duplicate delivery, revoting and application rollback.
 It waits for replay before the cutover. It does not measure RPO or RTO,
 exercise quorum or verify infrastructure fencing.
+
+The CPU check limits only the disposable candidate to 10 ms per 100 ms.
+It checks cgroup v2 `cpu.max` and an increase in throttled periods, then
+verifies the quota is removed before repeating the same traffic. Each run
+pairs two authenticated results reads and a readiness probe in 64 rounds,
+adding a webhook every fourth round to respect the default burst limit. The first vote arrives under pressure. All subsequent deliveries
+replay it. The database must contain one revision and the bot must stay up.
+The output reports p95 and maximum latency by endpoint. The two samples
+include different cache warmup and first-write costs. Use these results
+for regression checks only. Host CPU steal and database contention still
+require separate production measurements.
 
 One sampled session cannot prove that every pooled session is current.
 The proxy must close old sessions on demotion and fencing must prevent
