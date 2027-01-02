@@ -128,9 +128,16 @@ and owner checks apply when work exists. New arrivals after the statement
 snapshot are visible on the next normal tick. Deferred Outbox entries,
 expired recipient holds, pending cancellations and buffered votes linked
 to an open or closed poll still wake the corresponding handler.
-`TestScheduledLockIdleMinute` compares the four consumers at their default
-intervals over 84 accelerated ticks with an unlinked vote. This measures
-database calls and pool acquisitions, not end-to-end delivery latency.
+Reminders require an open unreminded poll with a Telegram poll ID.
+AI also wakes for outstanding requests after closure so interrupted attempts
+can be reconciled. Market previews and shadow sampling require an active
+chat with market updates and an active event or target subscription.
+The handler rechecks match scope, games, deadlines and provider budgets.
+`TestScheduledLockIdleMinute` runs 96 queue ticks with an unlinked vote
+plus one tick each for reminders, AI and market previews. On local PostgreSQL,
+adding the three guards reduced statements from 111 to 99 and pool acquisitions
+from 106 to 99. The sample excludes shadow sampling and measures database
+calls only. It cannot predict production latency.
 
 For match transfer migrate through 175. Stop the previous scheduler first.
 Start game (apply-match-snapshots) and the new scheduler before data

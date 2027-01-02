@@ -36,11 +36,20 @@ func TestScheduledLockIdleMinute(t *testing.T) {
 	if ok, err := polls.BufferEarlyVote(ctx, "unlinked", prediction.TelegramVote{UserID: common.UserID{Value: 1}, UpdateID: 1, ReceivedAt: clock.Now()}); !ok || err != nil {
 		t.Fatal(err)
 	}
-	run := func(name string, lock common.ClusterLock) (int64, int64) {
+	run := func(name string, forecasts common.ClusterLock) (int64, int64) {
 		t.Helper()
+		lock := pg.NewScheduledLock(pool)
 		syncer := app.CompetitionSynchronization{Lock: lock, Clock: clock, Log: slog.Default(), Metrics: app.NewMetrics(prometheus.NewRegistry()), Reactions: catalog, Snapshots: catalog, Predictions: prediction.NewService(polls, earlyVoteGateway{}, clock)}
 		delivery := app.OutboxDispatcher{Lock: lock, Outbox: pg.NewOutbox(pool), BatchSize: 20, Log: slog.Default()}
+		ai := app.AIPredictor{Lock: forecasts, Store: pg.NewAIPredictionRepository(pool), Clock: clock, Log: slog.Default()}
+		reminders := app.PollReminderScheduler{Lock: forecasts, Predictions: polls, Clock: clock, Lead: time.Minute, Log: slog.Default()}
+		market := app.OddsLifecycle{Lock: forecasts, Store: pg.NewMarketPreviews(pool, "book"), Provider: &oddsTestProvider{}, Catalog: catalog, Clock: clock, Log: slog.Default()}
 		tick := func(second int) {
+			if second == 0 {
+				ai.Dispatch(ctx)
+				reminders.Dispatch(ctx)
+				market.RefreshPreviews(ctx)
+			}
 			if second%2 == 0 {
 				syncer.ApplyPendingMatches(ctx)
 				delivery.Dispatch(ctx)
@@ -59,12 +68,12 @@ func TestScheduledLockIdleMinute(t *testing.T) {
 			tick(second)
 		}
 		queries, acquires := trace.queries.Load(), pool.Stat().AcquireCount()-before
-		t.Logf("%s ticks=96 queries=%d acquires=%d elapsed=%s", name, queries, acquires, time.Since(start))
+		t.Logf("%s ticks=99 queries=%d acquires=%d elapsed=%s", name, queries, acquires, time.Since(start))
 		return queries, acquires
 	}
 	fullQ, fullA := run("baseline", pg.NewClusterLock(pool))
 	idleQ, idleA := run("scheduled", pg.NewScheduledLock(pool))
-	if idleQ != 96 || idleA != 96 || fullQ <= idleQ || fullA <= idleA {
+	if idleQ != 99 || idleA != 99 || fullQ <= idleQ || fullA <= idleA {
 		t.Fatal("empty queues should use one query and one session per tick")
 	}
 }
@@ -94,7 +103,7 @@ func TestScheduledLockRechecksWorkAndPreservesOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"event-reactions", "apply-match-snapshots", "outbox", "recover-poll-votes", "close-due-polls"} {
+	for _, name := range []string{"event-reactions", "apply-match-snapshots", "outbox", "recover-poll-votes", "close-due-polls", "ai-predictor", "market-previews", "poll-reminders"} {
 		check(name, false)
 	}
 	check("synchronize-matches", true)
@@ -127,10 +136,20 @@ func TestScheduledLockRechecksWorkAndPreservesOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("close-due-polls", false)
+	exec("UPDATE match_poll SET telegram_poll_id='live', telegram_message_id=42")
+	check("poll-reminders", true)
+	exec("UPDATE match_poll SET reminded_at=now()")
+	check("poll-reminders", false)
+	check("ai-predictor", false)
+	exec("INSERT INTO notification_preference(scope,subject_id,kind,enabled) SELECT 'chat',chat_id,'ai_participant',true FROM match_poll")
+	check("ai-predictor", true)
 	exec("UPDATE match_poll SET closes_at=now()-interval '1 second'")
 	check("close-due-polls", true)
 	exec("UPDATE match_poll SET status='CLOSED'")
 	check("close-due-polls", false)
+	check("ai-predictor", false)
+	exec("INSERT INTO ai_prediction_attempt(match_id,attempted_at,status) SELECT match_id,now(),'REQUESTED' FROM match_poll")
+	check("ai-predictor", true)
 	exec("INSERT INTO pending_poll_closure(poll_id) SELECT id FROM match_poll")
 	check("close-due-polls", true)
 	exec("DELETE FROM pending_poll_closure")

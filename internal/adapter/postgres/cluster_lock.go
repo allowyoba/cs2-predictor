@@ -47,6 +47,17 @@ func (l *ClusterLock) acquisitionSQL(name string) string {
 	case "cs2predictor:close-due-polls":
 		ready = `EXISTS(SELECT FROM match_poll WHERE status='OPEN' AND closes_at<=now())
  OR EXISTS(SELECT FROM pending_poll_closure WHERE retry_at<=now())`
+	case "cs2predictor:poll-reminders":
+		ready = `EXISTS(SELECT FROM match_poll WHERE status='OPEN' AND reminded_at IS NULL AND telegram_poll_id IS NOT NULL)`
+	case "cs2predictor:ai-predictor":
+		// Interrupted attempts need recovery even after the last poll closes.
+		ready = `EXISTS(SELECT FROM ai_prediction_attempt WHERE status='REQUESTED')
+ OR EXISTS(SELECT FROM match_poll p WHERE ` + aiDeliveredPoll + " AND " + aiOptedIn + ")"
+	case "cs2predictor:market-previews", "shadow-catalog:PROPLINE", "shadow-catalog:MOVIODDS", "shadow-catalog:ODDSLINK":
+		ready = `EXISTS(SELECT FROM notification_preference n JOIN telegram_chat c ON c.id=n.subject_id
+ WHERE n.scope='chat' AND n.kind='market_odds' AND n.enabled AND c.active AND
+ (EXISTS(SELECT FROM event_subscription s WHERE s.chat_id=c.id AND s.active)
+ OR EXISTS(SELECT FROM target_subscription ts WHERE ts.chat_id=c.id AND ts.active)))`
 	case "cs2predictor:recover-poll-votes":
 		ready = `EXISTS(SELECT FROM early_telegram_vote v JOIN match_poll p ON p.telegram_poll_id=v.telegram_poll_id
  WHERE p.status IN ('OPEN','CLOSED'))`

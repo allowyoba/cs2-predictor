@@ -32,9 +32,9 @@ const aiCandidateFrom = `FROM esport_match m JOIN match_poll p ON p.match_id=m.i
  JOIN match_team t1 ON t1.match_id=m.id AND t1.position=1
  JOIN match_team t2 ON t2.match_id=m.id AND t2.position=2`
 
-// The first parameter is the selection or claim time.
-const aiPollReady = `p.status='OPEN' AND p.telegram_message_id>0 AND NOT p.telegram_message_missing
- AND (NOT p.bot_managed_deadline OR p.closes_at=m.scheduled_at)`
+const aiDeliveredPoll = `p.status='OPEN' AND p.telegram_message_id>0 AND NOT p.telegram_message_missing`
+
+const aiPollReady = aiDeliveredPoll + ` AND (NOT p.bot_managed_deadline OR p.closes_at=m.scheduled_at)`
 
 const aiOpenPoll = `c.active AND ` + aiPollReady + `
  AND ((p.first_team_id=t1.team_id AND p.second_team_id=t2.team_id)

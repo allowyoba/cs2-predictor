@@ -81,7 +81,7 @@ func TestAIIncompleteResponseRetryAcrossWorkers(t *testing.T) {
 	defer server.Close()
 	dispatch := func(at time.Time) {
 		client := &openrouter.Client{BaseURL: server.URL, HTTP: server.Client(), Budget: pg.NewOddsRepository(pool)}
-		worker := app.AIPredictor{Catalog: catalog, Store: pg.NewAIPredictionRepository(pool), Provider: client, Lock: pg.NewClusterLock(pool), Clock: common.FixedClock(at), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		worker := app.AIPredictor{Catalog: catalog, Store: pg.NewAIPredictionRepository(pool), Provider: client, Lock: pg.NewScheduledLock(pool), Clock: common.FixedClock(at), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 		worker.Dispatch(ctx)
 	}
 	dispatch(now)
