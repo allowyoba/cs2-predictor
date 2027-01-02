@@ -158,8 +158,36 @@ func TestMatchFactsOmitUnavailableResults(t *testing.T) {
 		}
 	}
 	checkEmpty()
+	checkAI := func(at time.Time, want int) {
+		t.Helper()
+		raw, err := pg.NewAIPredictionRepository(pool).Context(ctx, m, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			History []json.RawMessage      `json:"recent_matches"`
+			Facts   competition.MatchFacts `json:"event_record"`
+		}
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		if len(result.History) != want || result.Facts.FirstEventBalance.Wins != want {
+			t.Fatalf("recent=%d event wins=%d want %d", len(result.History), result.Facts.FirstEventBalance.Wins, want)
+		}
+	}
+	checkAI(now.Add(time.Minute), 0)
 	history.ID, history.ExternalID = common.NewMatchID(), "late-result"
 	save(history)
+	var received time.Time
+	if err := pool.QueryRow(ctx, "SELECT result_observed_at FROM esport_match WHERE id=$1", history.ID.Value).Scan(&received); err != nil {
+		t.Fatal(err)
+	}
+	checkAI(received, 0)
+	checkAI(received.Add(time.Minute), 1)
+	if _, err := pool.Exec(ctx, "UPDATE esport_match SET result_observed_at=NULL WHERE id=$1", history.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	checkAI(received.Add(time.Minute), 0)
 	started := now.Add(-5 * time.Minute)
 	m.ActualStartedAt = &started
 	save(m)

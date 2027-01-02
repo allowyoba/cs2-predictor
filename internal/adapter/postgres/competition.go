@@ -877,31 +877,34 @@ func (r *CompetitionRepository) saveTeam(ctx context.Context, gameID, providerID
 	return err
 }
 
+const finalSeriesScoreSQL = `CASE mm.series_kind
+     WHEN 'FIXED_MAPS' THEN mm.first_score+mm.second_score=mm.series_size
+     WHEN 'BEST_OF' THEN greatest(mm.first_score,mm.second_score)=mm.series_size/2+1 AND mm.first_score<>mm.second_score
+     WHEN 'FIRST_TO' THEN greatest(mm.first_score,mm.second_score)=mm.series_size AND mm.first_score<>mm.second_score
+     ELSE false END`
+
 // The last ten meetings can fall outside both teams' last ten series.
 const matchFactsSQL = `
 WITH target AS (
- SELECT m.id, m.event_id, e.game_id, least(statement_timestamp(), m.scheduled_at, m.actual_started_at) AS cutoff
+ SELECT m.id, m.event_id, e.game_id, least($5::timestamptz,statement_timestamp(), m.scheduled_at, m.actual_started_at) AS cutoff
  FROM esport_match m JOIN tournament_event e ON e.id=m.event_id
  WHERE m.id=$1 AND m.event_id=$2
 ), played AS (
- SELECT s.side, m.id, m.event_id=t.event_id AS same_event, other.team_id=$4 AS against_second,
-        coalesce(m.actual_started_at,m.scheduled_at,m.finished_at) AS played_at,
-        CASE WHEN mt.position=1 THEN m.first_score-m.second_score ELSE m.second_score-m.first_score END AS margin
+ SELECT s.side, mm.id, mm.event_id=t.event_id AS same_event, other.team_id=$4 AS against_second,
+        coalesce(mm.actual_started_at,mm.scheduled_at,mm.finished_at) AS played_at,
+        CASE WHEN mt.position=1 THEN mm.first_score-mm.second_score ELSE mm.second_score-mm.first_score END AS margin
  FROM (VALUES (1,$3::uuid),(2,$4::uuid)) s(side,team_id)
  JOIN match_team mt ON mt.team_id=s.team_id
  JOIN match_team other ON other.match_id=mt.match_id AND other.position<>mt.position
- JOIN esport_match m ON m.id=mt.match_id
- JOIN tournament_event e ON e.id=m.event_id
- JOIN target t ON t.game_id=e.game_id AND t.id<>m.id
- WHERE m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
- AND coalesce(m.actual_started_at,m.scheduled_at,m.finished_at)<t.cutoff
- AND (m.finished_at IS NULL OR m.finished_at<t.cutoff)
- AND coalesce(m.result_observed_at,m.updated_at)<t.cutoff
- AND CASE m.series_kind
-     WHEN 'FIXED_MAPS' THEN m.first_score+m.second_score=m.series_size
-     WHEN 'BEST_OF' THEN greatest(m.first_score,m.second_score)=m.series_size/2+1 AND m.first_score<>m.second_score
-     WHEN 'FIRST_TO' THEN greatest(m.first_score,m.second_score)=m.series_size AND m.first_score<>m.second_score
-     ELSE false END
+ JOIN esport_match mm ON mm.id=mt.match_id
+ JOIN tournament_event e ON e.id=mm.event_id
+ JOIN target t ON t.game_id=e.game_id AND t.id<>mm.id
+ WHERE mm.status='FINISHED' AND mm.first_score IS NOT NULL AND mm.second_score IS NOT NULL
+ AND coalesce(mm.actual_started_at,mm.scheduled_at,mm.finished_at)<t.cutoff
+ AND (mm.finished_at IS NULL OR mm.finished_at<t.cutoff)
+ AND coalesce(mm.result_observed_at,mm.updated_at)<t.cutoff
+ AND ($5::timestamptz IS NULL OR (mm.updated_at<t.cutoff AND mm.result_observed_at<t.cutoff))
+ AND ` + finalSeriesScoreSQL + `
 ), samples AS (
  SELECT side AS slot, margin FROM played WHERE same_event
  UNION ALL (SELECT 3, margin FROM played WHERE side=1 ORDER BY played_at DESC,id LIMIT 10)
@@ -912,6 +915,10 @@ SELECT slot, count(*) FILTER (WHERE margin>0), count(*) FILTER (WHERE margin<0),
 FROM samples GROUP BY slot`
 
 func (r *CompetitionRepository) MatchFacts(ctx context.Context, m *competition.Match) (competition.MatchFacts, error) {
+	return r.matchFactsAt(ctx, m, nil)
+}
+
+func (r *CompetitionRepository) matchFactsAt(ctx context.Context, m *competition.Match, at *time.Time) (competition.MatchFacts, error) {
 	var facts competition.MatchFacts
 	var first, second *uuid.UUID
 	if m.FirstTeam != nil {
@@ -923,7 +930,7 @@ func (r *CompetitionRepository) MatchFacts(ctx context.Context, m *competition.M
 	if first == nil && second == nil {
 		return facts, nil
 	}
-	rows, err := executor(ctx, r.pool).Query(ctx, matchFactsSQL, m.ID.Value, m.EventID.Value, first, second)
+	rows, err := executor(ctx, r.pool).Query(ctx, matchFactsSQL, m.ID.Value, m.EventID.Value, first, second, at)
 	if err != nil {
 		return facts, err
 	}

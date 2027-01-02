@@ -476,13 +476,20 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 		t.Fatal(err)
 	}
 	var contextData struct {
-		History   []json.RawMessage `json:"recent_matches"`
+		History []struct {
+			ID string `json:"match_id"`
+		} `json:"recent_matches"`
 		AIHistory []struct {
 			Matches []json.RawMessage `json:"matches"`
 		} `json:"previous_ai_assessments"`
 	}
-	if err := json.Unmarshal(contextJSON, &contextData); err != nil || len(contextData.History) != 4 {
-		t.Fatalf("historical context: %s %v", contextJSON, err)
+	if err := json.Unmarshal(contextJSON, &contextData); err != nil || len(contextData.History) != 3 {
+		t.Fatalf("historical context count=%d err=%v", len(contextData.History), err)
+	}
+	for _, item := range contextData.History {
+		if item.ID == "" || item.ID == matches[0].ID.Value.String() {
+			t.Fatal("forecast target in history")
+		}
 	}
 	if len(contextData.AIHistory) != 2 || len(contextData.AIHistory[0].Matches) != 2 || len(contextData.AIHistory[1].Matches) != 2 {
 		t.Fatalf("settled assessments must exclude the current and human-only matches: %s", contextJSON)
