@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"cybersport-predictor/internal/domain/prediction"
@@ -103,5 +106,35 @@ func TestPollCancelledBeforeTransportReleasesClaim(t *testing.T) {
 	})
 	if err != nil || !store.confirmed {
 		t.Fatal("recovery failed")
+	}
+}
+
+func TestPollTransportDoesNotReplayUncertainSend(t *testing.T) {
+	for _, status := range []int{307, 308, 502, 503} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) > 1 {
+					_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":2,"poll":{"id":"duplicate"}}}`)
+					return
+				}
+				w.Header().Set("Location", "/second")
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, `{"ok":false,"error_code":400,"description":"CHAT_SEND_PHOTOS_FORBIDDEN"}`)
+			}))
+			defer server.Close()
+			client := NewClient(Config{BaseURL: server.URL, Token: "test"}, server.Client())
+			store := new(testMatchAttempts)
+			id := common.NewPollID()
+			ctx := context.Background()
+			for range 2 {
+				_, err := sendMatchPollOnce(ctx, store, id, prediction.Publication{}, func() (json.RawMessage, error) {
+					return callPoll(ctx, client, map[string]any{"chat_id": -1, "question": "A?", "media": map[string]any{"type": "photo", "media": "example"}})
+				})
+				if !errors.Is(err, prediction.ErrPollUnconfirmed) || calls.Load() != 1 || !store.held {
+					t.Fatalf("requests=%d reserved=%v", calls.Load(), store.held)
+				}
+			}
+		})
 	}
 }

@@ -261,7 +261,9 @@ enqueue a versioned telegram.match-poll request per match and chat under
 the publication lock. Delivery reloads the match, current audience, topic
 and announcement window. It uses the same poll lock, attempt tracking
 and receipt recovery as direct compact publication. An ambiguous send
-stays reserved. Do not clear the attempt to retry. Interactive responses remain in API.
+stays reserved. Telegram poll posts never follow redirects. An HTTP 3xx
+or 5xx keeps the claim even if the body suggests retrying without media.
+Do not clear the attempt to retry. Interactive responses remain in API.
 
 Upgrade Game first and verify recover-poll-votes before upgrading Delivery.
 Reverse that sequence on rollback. Game replays buffered votes for bound

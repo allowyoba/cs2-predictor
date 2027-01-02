@@ -371,6 +371,29 @@ type notSentError struct{ error }
 
 func (e *notSentError) Unwrap() error { return e.error }
 
+func (c *Client) postCall(method string, req *http.Request) (*http.Response, error) {
+	client := c.httpClient
+	if method == "sendPoll" {
+		// A redirect can replay the POST outside the publication claim.
+		direct := *client
+		direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &direct
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		// Never include err.Error() here — it can contain the request URL,
+		// which contains the bot token.
+		return nil, &APIError{Method: method, Message: fmt.Sprintf("telegram %s request failed", method), transientRead: true}
+	}
+
+	if method == "sendPoll" && (resp.StatusCode >= 500 || resp.StatusCode/100 == 3) {
+		// An intermediary error body cannot authorize a fallback send.
+		_ = resp.Body.Close()
+		return nil, &APIError{Method: method, Message: "unconfirmed Telegram poll response"}
+	}
+	return resp, nil
+}
+
 func (c *Client) doCall(ctx context.Context, method string, payload any) (json.RawMessage, error) {
 	dest := messageDestination(method, payload)
 	if err := c.pace(ctx, dest); err != nil {
@@ -401,14 +424,11 @@ func (c *Client) doCall(ctx context.Context, method string, payload any) (json.R
 	if err := ctx.Err(); err != nil {
 		return nil, &notSentError{err}
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.postCall(method, req)
 	if err != nil {
-		// Never include err.Error() here — it can contain the request URL,
-		// which contains the bot token.
-		return nil, &APIError{Method: method, Message: fmt.Sprintf("telegram %s request failed", method), transientRead: true}
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-
 	transient := resp.StatusCode < 400 || resp.StatusCode >= 500
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil || len(respBody) == 0 {
