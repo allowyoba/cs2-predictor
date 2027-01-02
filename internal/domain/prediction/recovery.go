@@ -25,6 +25,7 @@ type Publication struct {
 
 type receiptStore interface {
 	PendingPublications(context.Context) ([]common.PollID, error)
+	WithPendingPublication(context.Context, common.PollID, func(context.Context, Poll) error) error
 	RestorePublication(context.Context, Poll) (*Poll, error)
 }
 
@@ -44,7 +45,7 @@ func (s *Service) RecoverPublications(ctx context.Context) (int, error) {
 			return count, ctx.Err()
 		}
 		restored := false
-		err := s.withCurrentPoll(ctx, id, func(ctx context.Context, p Poll) error {
+		err := repo.WithPendingPublication(ctx, id, func(ctx context.Context, p Poll) error {
 			if p.Status != PollOpen || p.TelegramPollID != nil || p.TelegramMessageID != nil {
 				return nil
 			}

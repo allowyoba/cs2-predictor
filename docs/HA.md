@@ -643,7 +643,9 @@ when all option labels map to unique Telegram persistent IDs. It includes
 the chat, topic, fixture, ordered teams, deadline, scoring mode, options
 and original odds, excluding voter data, media and raw responses.
 The minute publication sweep checks the draft and current fixture before
-kickoff. Under the draft lock it restores the acknowledged timestamp,
+kickoff. Each recovery transaction skips a locked draft or receipt and
+leaves it for the next sweep. This keeps unrelated polls moving during
+concurrent delivery. Under the draft lock it restores the acknowledged timestamp,
 binds the options and original prices, queues the usual publication work,
 attempts early answer replay and clears the reservation in one transaction.
 Replay uses a savepoint. If a vote write fails the binding can still commit,

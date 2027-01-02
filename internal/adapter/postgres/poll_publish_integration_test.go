@@ -240,6 +240,28 @@ func TestPublishManagedPollWithPostgresEnrichment(t *testing.T) {
 	if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote ADD CONSTRAINT reject_recovered_vote CHECK (user_id <> 120)"); err != nil {
 		t.Fatal(err)
 	}
+	for _, lock := range []string{
+		"SELECT FROM match_poll WHERE id=$1 FOR UPDATE",
+		"SELECT FROM match_poll_attempt WHERE poll_id=$1 FOR UPDATE",
+	} {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, lock, held.Value); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatal(err)
+		}
+		short, cancel := context.WithTimeout(ctx, 2*time.Second)
+		count, err := service.RecoverPublications(short)
+		cancel()
+		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil {
+			t.Fatal(rollbackErr)
+		}
+		if err != nil || count != 0 || calls.Load() != before {
+			t.Fatal("busy publication must be skipped without redelivery", lock, count, err)
+		}
+	}
 	results := make(chan int, 2)
 	for range 2 {
 		go func() {
