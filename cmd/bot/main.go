@@ -800,10 +800,7 @@ func run() error {
 
 	if cfg.SchedulingEnabled {
 		runBackground("recover-odds-votes", time.Minute, func(ctx context.Context) {
-			_, err := clusterLock.Execute(ctx, "cs2predictor:recover-odds-votes", func(ctx context.Context) error {
-				return oddsRepo.RecoverOddsVotes(ctx, botUser.ID)
-			})
-			if err != nil {
+			if err := oddsRepo.RecoverOddsVotes(ctx, botUser.ID); err != nil {
 				log.Warn("odds vote recovery failed", "reason", common.OperationalFailure(err))
 			}
 		})

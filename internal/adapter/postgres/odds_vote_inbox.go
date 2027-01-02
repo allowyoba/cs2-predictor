@@ -29,13 +29,19 @@ func (r *OddsRepository) EnqueueOddsVote(ctx context.Context, botID, updateID in
 }
 
 func (r *OddsRepository) ApplyOddsVote(ctx context.Context, botID, updateID int64) error {
+	return r.applyOddsVote(ctx, botID, updateID, nil)
+}
+
+func (r *OddsRepository) applyOddsVote(ctx context.Context, botID, updateID int64, lease *time.Time) error {
 	var outcome error
 	err := RunInTx(ctx, r.pool, func(tx context.Context) error {
 		var v prediction.Vote
 		var chat common.ChatID
 		err := executor(tx, r.pool).QueryRow(tx, `DELETE FROM telegram_odds_vote_inbox
- WHERE bot_id=$1 AND update_id=$2 RETURNING poll_id,chat_id,user_id,option_index,username,display_name,received_at`,
-			botID, updateID).Scan(&v.PollID.Value, &chat.Value, &v.UserID.Value, &v.OptionIndex, &v.Username, &v.DisplayName, &v.VotedAt)
+ WHERE bot_id=$1 AND update_id=$2
+ AND ($3::timestamptz IS NULL OR (retry_at=$3 AND retry_at>clock_timestamp()))
+ RETURNING poll_id,chat_id,user_id,option_index,username,display_name,received_at`,
+			botID, updateID, lease).Scan(&v.PollID.Value, &chat.Value, &v.UserID.Value, &v.OptionIndex, &v.Username, &v.DisplayName, &v.VotedAt)
 		if err != nil {
 			return err
 		}
@@ -60,21 +66,25 @@ func (r *OddsRepository) RecoverOddsVotes(ctx context.Context, botID int64) erro
  ORDER BY retry_at,update_id LIMIT 32 FOR UPDATE SKIP LOCKED
  )
  UPDATE telegram_odds_vote_inbox v SET retry_at=now()+interval '30 seconds'
- FROM pending p WHERE v.bot_id=$1 AND v.update_id=p.update_id RETURNING v.update_id`, botID)
+ FROM pending p WHERE v.bot_id=$1 AND v.update_id=p.update_id RETURNING v.update_id,v.retry_at`, botID)
 	if err != nil {
 		return err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	type claim struct {
+		ID    int64
+		Until time.Time
+	}
+	claims, err := pgx.CollectRows(rows, pgx.RowToStructByPos[claim])
 	if err != nil {
 		return err
 	}
 	var failures []error
-	for _, id := range ids {
+	for _, c := range claims {
 		if work.Err() != nil {
 			return work.Err()
 		}
 		item, stop := context.WithTimeout(work, 2*time.Second)
-		err := r.ApplyOddsVote(item, botID, id)
+		err := r.applyOddsVote(item, botID, c.ID, &c.Until)
 		stop()
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, prediction.ErrOddsContestClosed) && !errors.Is(err, prediction.ErrOddsVoteSuperseded) {
 			failures = append(failures, err)
