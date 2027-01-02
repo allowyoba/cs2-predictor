@@ -9,11 +9,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	"golang.org/x/sync/singleflight"
 
 	"cybersport-predictor/internal/domain/competition"
 	"cybersport-predictor/internal/platform/common"
@@ -21,14 +19,11 @@ import (
 
 // Provider implements competition.DataProvider against the PandaScore API.
 type Provider struct {
-	Budget    RequestBudget
-	mapsMu    sync.Mutex
-	mapsFetch singleflight.Group
-	maps      map[string]mapsCacheEntry
-	config    Config
-	client    *http.Client
-	now       func() time.Time
-	log       *slog.Logger
+	Budget RequestBudget
+	config Config
+	client *http.Client
+	now    func() time.Time
+	log    *slog.Logger
 }
 
 func NewProvider(config Config, client *http.Client) *Provider {
@@ -260,7 +255,6 @@ func (p *Provider) matches(ctx context.Context, events []competition.Event, full
 			batchMatches := make([]competition.Match, 0, len(dtos))
 			for _, dto := range dtos {
 				mapped := mapMatch(dto, gb.game.code)
-				mapped.Maps = p.optionalMapScores(ctx, mapped, gb.game.code)
 				batchMatches = append(batchMatches, mapped)
 			}
 			results[i] = matchBatchResult{matches: batchMatches, complete: err == nil}

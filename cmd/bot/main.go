@@ -422,6 +422,10 @@ func run() error {
 			runBackgroundAfter("check-poll-deadlines", 5*time.Second, 0, discovery.CheckPollDeadlines)
 			runBackgroundAfter("synchronize-matches", discovery.MatchSyncTick(), 0, discovery.SynchronizeMatches)
 			runBackgroundAfter("discover-events", cfg.SyncEventsDelay, 0, discovery.DiscoverEvents)
+			if cfg.PandaScore.MapScoresEnabled {
+				maps := &app.MapRefresh{Store: catalog, Provider: pandaProvider, Window: cfg.PandaScore.MatchWindowPast, Lock: clusterLock, Metrics: metrics, Log: log}
+				runBackgroundAfter("cs2-map-refresh", time.Minute, time.Minute, maps.Dispatch)
+			}
 			players := pg.NewRosterRepository(pool)
 			rosters := &app.RosterSync{Metrics: metrics, Interval: cfg.WatchdogInterval,
 				Catalog: players, Subscriptions: subscriptions, Provider: pandaProvider, Players: players,

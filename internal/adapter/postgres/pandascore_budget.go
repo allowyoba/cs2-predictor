@@ -58,12 +58,16 @@ func (b *PandaScoreBudget) ReserveRequest(ctx context.Context, tokenHash, resour
 	}
 
 	var total, regular, outstanding int
-	var blocked bool
+	var blocked, observed bool
 	var remaining int
 	if err := tx.QueryRow(ctx, `SELECT regular+urgent, regular, outstanding,
         EXISTS(SELECT 1 FROM pandascore_cooldown WHERE token_hash IN ($1,$3,$4,'account') AND until_at>$2),
-        COALESCE(available,900) FROM (`+pandaScoreWindow+`) budget`, tokenHash, now, resourceKey, routeKey).Scan(&total, &regular, &outstanding, &blocked, &remaining); err != nil {
+        available IS NOT NULL,COALESCE(available,900) FROM (`+pandaScoreWindow+`) budget`, tokenHash, now, resourceKey, routeKey).Scan(&total, &regular, &outstanding, &blocked, &observed, &remaining); err != nil {
 		return 0, err
+	}
+	// Optional map pages yield to regular result checks and the deadline reserve.
+	if routeKey != "" && (!observed || regular >= liveRefreshCutoff || remaining <= 900-liveRefreshCutoff-(total-regular)) {
+		return 0, tx.Commit(ctx)
 	}
 	if blocked || !pandaScoreAllowed(total, regular, remaining, deadlineCheck) {
 		return 0, tx.Commit(ctx)

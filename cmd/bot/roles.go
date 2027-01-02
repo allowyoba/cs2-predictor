@@ -32,7 +32,7 @@ func (r runtimeRole) runs(name string) bool {
 		return r == roleWorker
 	case "confirm-results", "event-eve", "holiday-greetings":
 		return r.owns(roleWorker)
-	case "logo-mirror", "enrichment-cache-hltv", "enrichment-cache-valve-apify",
+	case "cs2-map-refresh", "logo-mirror", "enrichment-cache-hltv", "enrichment-cache-valve-apify",
 		"enrichment-hltv-rankings", "enrichment-valve-vrs", "enrichment-valve-vrs-apify", "enrichment-opendota-rankings",
 		"check-poll-deadlines", "synchronize-matches", "discover-events", "roster-sync", "market-previews", "shadow-PROPLINE", "shadow-MOVIODDS", "shadow-ODDSLINK":
 		return r.owns(roleData)
