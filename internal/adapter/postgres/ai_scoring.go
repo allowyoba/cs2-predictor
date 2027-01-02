@@ -2,7 +2,7 @@ package postgres
 
 import (
 	"context"
-	"strconv"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,12 +19,20 @@ func (r *ScoringRepository) AIComparisons(ctx context.Context, chatID common.Cha
 	if err != nil {
 		return nil, err
 	}
-	query, args := aiComparisonQuery(chatID, period, zone, nil)
-	rows, err := executor(ctx, r.pool).Query(ctx, query, args...)
+	clause, args := periodClause(period, zone)
+	query := aiComparisonSelect + " LEFT JOIN prediction_vote v ON v.poll_id=p.id AND v.voted_at<" + beforeStart + aiComparisonAwards + " AND p.chat_id=$1" + clause
+	rows, err := executor(ctx, r.pool).Query(ctx, query, append([]any{chatID.Value}, args...)...)
 	if err != nil {
 		return nil, err
 	}
-	return readAIComparisons(rows)
+	groups, err := readAIComparisons(rows)
+	if err != nil {
+		return nil, err
+	}
+	if groups[chatID] == nil {
+		return &common.AIStandings{Users: map[common.UserID]*common.AIComparison{}}, nil
+	}
+	return groups[chatID], nil
 }
 
 const pollTeamsMatch = `(p.first_team_id IS NULL OR p.second_team_id IS NULL OR
@@ -68,27 +76,18 @@ const aiComparisonEligible = aiSettledForecastEligible + `
  AND NOT EXISTS (SELECT 1 FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id)
  AND (ms.poll_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM pending_match_settlement pending WHERE pending.match_id=m.id))`
 
-func aiComparisonQuery(chatID common.ChatID, period scoring.StatsPeriod, zone *time.Location, userID *common.UserID) (string, []any) {
-	clause, args := periodClause(period, zone)
-	args = append([]any{chatID.Value}, args...)
-	voteJoin := "v.poll_id=p.id AND v.voted_at<" + beforeStart
-	if userID != nil {
-		args = append(args, userID.Value)
-		voteJoin += " AND v.user_id=$" + strconv.Itoa(len(args))
-	}
-	return `SELECT p.id,v.user_id,COALESCE(a.points,0),f.first_score,f.second_score,
- m.first_score,m.second_score,m.series_kind,m.series_size,` + aiTeamOrder + `=1,p.points_mode` + aiComparisonFrom + `
- LEFT JOIN prediction_vote v ON ` + voteJoin + `
- LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
- WHERE p.chat_id=$1 AND ` + aiComparisonEligible + clause, args
-}
+const aiComparisonSelect = `SELECT p.chat_id,p.id,v.user_id,COALESCE(a.points,0),f.first_score,f.second_score,
+ m.first_score,m.second_score,m.series_kind,m.series_size,` + aiTeamOrder + `=1,p.points_mode` + aiComparisonFrom
 
-func readAIComparisons(rows pgx.Rows) (*common.AIStandings, error) {
+const aiComparisonAwards = ` LEFT JOIN score_award a ON a.poll_id=v.poll_id AND a.user_id=v.user_id
+ WHERE ` + aiComparisonEligible
+
+func readAIComparisons(rows pgx.Rows) (map[common.ChatID]*common.AIStandings, error) {
 	defer rows.Close()
-	comparisons := map[common.UserID]*common.AIComparison{}
-	summary := common.AIComparison{}
+	groups := map[common.ChatID]*common.AIStandings{}
 	seen := map[uuid.UUID]bool{}
 	for rows.Next() {
+		var chatID common.ChatID
 		var poll uuid.UUID
 		var user *int64
 		var human int
@@ -96,13 +95,17 @@ func readAIComparisons(rows pgx.Rows) (*common.AIStandings, error) {
 		var format competition.SeriesFormat
 		var aligned bool
 		var mode competition.PointsMode
-		if err := rows.Scan(&poll, &user, &human, &predicted.First, &predicted.Second, &actual.First, &actual.Second, &format.Kind, &format.Size, &aligned, &mode); err != nil {
+		if err := rows.Scan(&chatID.Value, &poll, &user, &human, &predicted.First, &predicted.Second, &actual.First, &actual.Second, &format.Kind, &format.Size, &aligned, &mode); err != nil {
 			return nil, err
 		}
 		if !aligned {
 			predicted.First, predicted.Second = predicted.Second, predicted.First
 		}
 		points, kind, _ := scoring.CalculateWithMode(predicted, actual, format, mode)
+		if groups[chatID] == nil {
+			groups[chatID] = &common.AIStandings{Users: map[common.UserID]*common.AIComparison{}}
+		}
+		summary, comparisons := &groups[chatID].Summary, groups[chatID].Users
 		if !seen[poll] {
 			seen[poll] = true
 			summary.Points += points
@@ -126,13 +129,16 @@ func readAIComparisons(rows pgx.Rows) (*common.AIStandings, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for _, c := range comparisons {
-		c.Points = summary.Points
-		c.Exact = summary.Exact
-		c.Correct = summary.Correct
-		c.Predictions = summary.Predictions
+	for _, group := range groups {
+		summary := group.Summary
+		for _, c := range group.Users {
+			c.Points = summary.Points
+			c.Exact = summary.Exact
+			c.Correct = summary.Correct
+			c.Predictions = summary.Predictions
+		}
 	}
-	return &common.AIStandings{Summary: summary, Users: comparisons}, nil
+	return groups, nil
 }
 func (r *ScoringRepository) AIForecast(ctx context.Context, id common.PollID) (*common.AIForecast, error) {
 	found, err := r.AIForecasts(ctx, []common.PollID{id})
@@ -190,56 +196,78 @@ func (r *ScoringRepository) UserAIComparison(ctx context.Context, user common.Us
 }
 
 func (r *ScoringRepository) UserAIComparisonsByChat(ctx context.Context, user common.UserID, period scoring.StatsPeriod) (common.AIComparisonsByChat, error) {
-	ex := executor(ctx, r.pool)
-	rows, err := ex.Query(ctx, `SELECT DISTINCT p.chat_id, c.timezone`+aiComparisonFrom+`
- JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1 AND v.voted_at<`+beforeStart+`
- JOIN telegram_chat c ON c.id=p.chat_id
- WHERE ($2::bigint IS NULL OR p.chat_id=$2) AND `+aiComparisonEligible, user.Value, chatValue(period.ChatID))
-	if err != nil {
-		return nil, err
+	// Keep every AI entry in participating chats, including polls the player skipped.
+	filters := period
+	windowed := period.Kind == scoring.PeriodYear || period.Kind == scoring.PeriodMonth || period.Kind == scoring.PeriodDay
+	if windowed {
+		filters.Kind = scoring.PeriodAllTime
 	}
-	var chats []common.ChatID
-	batch := &pgx.Batch{}
-	for rows.Next() {
-		var chatID common.ChatID
-		var zone string
-		if err := rows.Scan(&chatID.Value, &zone); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		chats = append(chats, chatID)
-		query, args := aiComparisonQuery(chatID, period, chat.ZoneOrDefault(zone), &user)
-		batch.Queue(query, args...)
+	clause, extra := periodClause(filters, time.UTC)
+	args := append([]any{user.Value}, extra...)
+	audience := ` JOIN (SELECT DISTINCT mp.chat_id FROM prediction_vote pv JOIN match_poll mp ON mp.id=pv.poll_id WHERE pv.user_id=$1) audience ON audience.chat_id=p.chat_id `
+	if period.ChatID != nil && !windowed {
+		args = append(args, period.ChatID.Value)
+		clause += fmt.Sprintf(" AND p.chat_id=$%d", len(args))
 	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	byChat := make(common.AIComparisonsByChat, len(chats))
-	if len(chats) == 0 {
-		return byChat, nil
-	}
-	results := ex.SendBatch(ctx, batch)
-	defer func() { _ = results.Close() }()
-	for _, chatID := range chats {
-		rows, err := results.Query()
+	if windowed {
+		windows, err := r.aiChatWindows(ctx, user, period)
 		if err != nil {
 			return nil, err
 		}
-		comparisons, err := readAIComparisons(rows)
-		if err != nil {
-			return nil, err
+		if len(windows.ids) == 0 {
+			return common.AIComparisonsByChat{}, nil
 		}
-		if comparison := comparisons.Users[user]; comparison != nil {
-			byChat[chatID] = comparison
-		}
+		n := len(args)
+		audience = fmt.Sprintf(` JOIN unnest($%d::bigint[],$%d::timestamptz[],$%d::timestamptz[]) AS w(id,lo,hi)
+ ON w.id=p.chat_id AND COALESCE(m.actual_started_at,m.scheduled_at)>=w.lo AND COALESCE(m.actual_started_at,m.scheduled_at)<w.hi `, n+1, n+2, n+3)
+		args = append(args, windows.ids, windows.starts, windows.ends)
 	}
-	if err := results.Close(); err != nil {
+	query := aiComparisonSelect + audience + " LEFT JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=$1 AND v.voted_at<" + beforeStart + aiComparisonAwards + clause
+	rows, err := executor(ctx, r.pool).Query(ctx, query, args...)
+	if err != nil {
 		return nil, err
 	}
-	return byChat, nil
+	groups, err := readAIComparisons(rows)
+	if err != nil {
+		return nil, err
+	}
+	out := common.AIComparisonsByChat{}
+	for id, g := range groups {
+		if comparison := g.Users[user]; comparison != nil {
+			out[id] = comparison
+		}
+	}
+	return out, nil
 }
+
+type aiWindows struct {
+	ids          []int64
+	starts, ends []time.Time
+}
+
+func (r *ScoringRepository) aiChatWindows(ctx context.Context, user common.UserID, period scoring.StatsPeriod) (aiWindows, error) {
+	var windows aiWindows
+	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT c.id,c.timezone FROM prediction_vote v
+ JOIN match_poll p ON p.id=v.poll_id JOIN telegram_chat c ON c.id=p.chat_id
+ WHERE v.user_id=$1 AND ($2::bigint IS NULL OR c.id=$2)`, user.Value, chatValue(period.ChatID))
+	if err != nil {
+		return windows, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var zone string
+		if err := rows.Scan(&id, &zone); err != nil {
+			return windows, err
+		}
+		start, end := periodWindow(period, chat.ZoneOrDefault(zone))
+		windows.ids = append(windows.ids, id)
+		windows.starts = append(windows.starts, start)
+		windows.ends = append(windows.ends, end)
+	}
+	return windows, rows.Err()
+}
+
 func chatValue(id *common.ChatID) any {
 	if id == nil {
 		return nil

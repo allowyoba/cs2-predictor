@@ -154,19 +154,9 @@ func periodClause(period scoring.StatsPeriod, zone *time.Location) (string, []an
 	switch period.Kind {
 	case scoring.PeriodEvent:
 		clause = " AND m.event_id = " + next(period.EventID.Value)
-	case scoring.PeriodYear:
-		from := time.Date(period.Year, time.January, 1, 0, 0, 0, 0, zone)
-		months := 12
-		if period.Through >= time.January && period.Through <= time.December {
-			months = int(period.Through)
-		}
-		clause = betweenClause(from, from.AddDate(0, months, 0), next)
-	case scoring.PeriodMonth:
-		from := time.Date(period.Year, period.Month, 1, 0, 0, 0, 0, zone)
-		clause = betweenClause(from, from.AddDate(0, 1, 0), next)
-	case scoring.PeriodDay:
-		from := time.Date(period.Day.Year(), period.Day.Month(), period.Day.Day(), 0, 0, 0, 0, zone)
-		clause = betweenClause(from, from.AddDate(0, 0, 1), next)
+	case scoring.PeriodYear, scoring.PeriodMonth, scoring.PeriodDay:
+		from, until := periodWindow(period, zone)
+		clause = betweenClause(from, until, next)
 	}
 	if period.MajorFinal {
 		clause += " AND EXISTS (SELECT 1 FROM event_stage es WHERE es.id=m.stage_id AND es.event_id=m.event_id AND " + majorFinalStages + ")"
@@ -390,4 +380,23 @@ func followClause(period scoring.StatsPeriod, next func(any) string) string {
 	}
 	kind, id := next(period.FollowKind), next(period.FollowID)
 	return " AND EXISTS (SELECT 1 FROM target_follow_match fm JOIN target_subscription fs ON fs.id=fm.subscription_id WHERE fm.match_id=m.id AND fs.chat_id=p.chat_id AND ((" + kind + "='TEAM' AND fs.team_id=" + id + "::uuid) OR (" + kind + "='PLAYER' AND fs.player_id=" + id + "::uuid)))"
+}
+
+func periodWindow(period scoring.StatsPeriod, zone *time.Location) (time.Time, time.Time) {
+	switch period.Kind {
+	case scoring.PeriodYear:
+		from := time.Date(period.Year, time.January, 1, 0, 0, 0, 0, zone)
+		months := 12
+		if period.Through >= time.January && period.Through <= time.December {
+			months = int(period.Through)
+		}
+		return from, from.AddDate(0, months, 0)
+	case scoring.PeriodMonth:
+		from := time.Date(period.Year, period.Month, 1, 0, 0, 0, 0, zone)
+		return from, from.AddDate(0, 1, 0)
+	case scoring.PeriodDay:
+		from := time.Date(period.Day.Year(), period.Day.Month(), period.Day.Day(), 0, 0, 0, 0, zone)
+		return from, from.AddDate(0, 0, 1)
+	}
+	return time.Time{}, time.Time{}
 }
