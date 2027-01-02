@@ -380,7 +380,7 @@ func (r *PredictionRepository) savePoll(ctx context.Context, p *prediction.Poll)
 	}
 	err := ex.QueryRow(ctx,
 		`INSERT INTO match_poll(id, chat_id, match_id, topic_id, telegram_poll_id, telegram_message_id, status, closes_at, first_team_id, second_team_id, stream_url, points_mode, bot_managed_deadline, created_at, updated_at, published_at, telegram_message_missing)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, (SELECT points_mode FROM telegram_chat WHERE id=$2), $12, now(), now(), CASE WHEN $6::bigint IS NOT NULL THEN clock_timestamp() END,$14)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, (SELECT `+effectivePointsMode+` FROM telegram_chat c,esport_match m WHERE c.id=$2 AND m.id=$3), $12, now(), now(), CASE WHEN $6::bigint IS NOT NULL THEN clock_timestamp() END,$14)
 		 ON CONFLICT (id) DO UPDATE SET topic_id=excluded.topic_id, telegram_poll_id=excluded.telegram_poll_id,
 		   telegram_message_missing=excluded.telegram_message_missing OR (match_poll.telegram_message_missing AND match_poll.telegram_message_id IS NOT DISTINCT FROM excluded.telegram_message_id),
      telegram_message_id=excluded.telegram_message_id, status=excluded.status, closes_at=excluded.closes_at,

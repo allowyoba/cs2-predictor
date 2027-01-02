@@ -162,3 +162,15 @@ for that event and quote collection. The deadline blocks further publications.
 It does not close an existing poll or restore chat settings. Restore the original
 subscription and settings separately. Ordinary subscriptions have both fields
 unset. Explicitly subscribing again clears the limit.
+
+## Points scale overrides in Telegram
+
+In private group administration, open the points scale and select an enabled
+game, or open a subscribed tournament to set its scale. A tournament selection
+takes precedence over its game, then the group default. Choose inheritance to
+remove a selection. An explicit selection stays fixed even when it currently
+matches the parent. Changing the group preset preserves these selections.
+
+The bot refreshes unsent drafts before publication. Published polls and pending
+delivery confirmations retain their original scale. Overrides affect points
+only. Odds publication and ranking visibility remain group settings.

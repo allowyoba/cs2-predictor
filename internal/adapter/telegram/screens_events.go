@@ -484,6 +484,11 @@ func (h *UpdateHandler) eventDetailsPage(ctx context.Context, target replyTarget
 	if err != nil {
 		return err
 	}
+	extra, err := h.eventScaleRows(ctx, settings, event, page, controls.settings)
+	if err != nil {
+		return err
+	}
+	rows = append(rows, extra...)
 	if (controls.events || target.chatID.Value < 0 && target.topicID != nil) && event.IsSubscribable(h.Clock.Now()) {
 		rows = append(rows, h.eventManagementRows(ctx, target, settings.Locale, eventID, dmContext)...)
 	}

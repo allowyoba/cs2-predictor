@@ -28,9 +28,16 @@ func (h *UpdateHandler) pointsModeView(ctx context.Context, target replyTarget, 
 	}
 	locale := settings.Locale
 	var rows [][]InlineButton
-	for _, mode := range []competition.PointsMode{competition.PointsCurrent, competition.PointsDistance, competition.PointsExact, competition.PointsSeries} {
+	for _, mode := range scoringModes {
 		label := statsFilterLabel(current == mode, h.pointsModeLabel(mode, locale))
 		rows = append(rows, []InlineButton{button(label, "cfg:scoring:"+string(mode))})
+	}
+	if target.chatID.Value > 0 && settings.ChatID.Value < 0 {
+		extra, err := h.overrideRows(ctx, settings)
+		if err != nil {
+			return err
+		}
+		rows = append(rows, extra...)
 	}
 	rows = append(rows, []InlineButton{h.ruleButton("exact_tiebreak", settings.ExactTiebreak, locale)},
 		[]InlineButton{h.backButton(locale, "cfg:section:polls")})

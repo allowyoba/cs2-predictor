@@ -87,7 +87,7 @@ func (r *CompetitionRepository) PublicationCurrent(ctx context.Context, now, urg
 // A failed send is still a draft. Freeze the mode on the successful attempt.
 func (r *PredictionRepository) RefreshPollDraft(ctx context.Context, id common.PollID, closes time.Time, topic *int64) (competition.PointsMode, error) {
 	var mode competition.PointsMode
-	err := executor(ctx, r.pool).QueryRow(ctx, `UPDATE match_poll p SET points_mode=c.points_mode,
+	err := executor(ctx, r.pool).QueryRow(ctx, `UPDATE match_poll p SET points_mode=`+effectivePointsMode+`,
   topic_id=$3,closes_at=$2,updated_at=now() FROM telegram_chat c,esport_match m
   WHERE p.id=$1 AND c.id=p.chat_id AND c.active AND m.id=p.match_id AND m.scheduled_at=$2
   AND p.status='OPEN' AND p.telegram_poll_id IS NULL AND p.telegram_message_id IS NULL
