@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"context"
 	"cybersport-predictor/internal/domain/oddsmodel"
 	"strings"
 	"testing"
@@ -33,6 +34,15 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 	if _, err := subs.Subscribe(ctx, subscription.EventSubscription{ChatID: id, EventID: m.EventID, SubscribedAt: now, Active: true}); err != nil {
 		t.Fatal(err)
 	}
+	checkLocks := func(want bool) {
+		t.Helper()
+		for _, name := range []string{"cs2predictor:market-previews", "shadow-catalog:PROPLINE", "shadow-catalog:MOVIODDS", "shadow-catalog:ODDSLINK"} {
+			held, err := pg.NewScheduledLock(pool).Execute(ctx, name, func(context.Context) error { return nil })
+			if err != nil || held != want {
+				t.Fatalf("%s held=%t err=%v", name, held, err)
+			}
+		}
+	}
 	work := func(n, expectedTargets int) {
 		t.Helper()
 		targets, err := previews.ShadowTargets(ctx, now, "PROPLINE")
@@ -56,7 +66,9 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 		}
 	}
 	work(0, 0)
+	checkLocks(false)
 	toggle(common.ChatMarketOdds, true)
+	checkLocks(true)
 	work(0, 0)
 	if err := chats.SetEnabledGames(ctx, id, []competition.GameCode{competition.GameCS2}); err != nil {
 		t.Fatal(err)
@@ -85,7 +97,9 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 	}
 	toggle(common.ChatMarketOdds, false)
 	work(0, 0)
+	checkLocks(false)
 	toggle(common.ChatMarketOdds, true)
+	checkLocks(true)
 	toggle(common.ChatMarketLate, true)
 
 	quote := &prediction.OddsSnapshot{ObservedAt: now, FixtureID: "fixture", Bookmaker: scoring.Bookmaker, FormatKind: m.Format.Kind, FormatSize: m.Format.Size, Prices: map[string]int{"2:0": 250, "2:1": 350, "0:2": 450, "1:2": 550}}

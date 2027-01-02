@@ -192,6 +192,7 @@ func run() error {
 	}()
 
 	clusterLock := pg.NewClusterLock(pool)
+	scheduledLock := pg.NewScheduledLock(pool)
 	outbox := pg.NewOutbox(pool)
 	chats := pg.NewChatRepository(pool)
 	runTx := app.TxRunner(func(ctx context.Context, fn func(context.Context) error) error {
@@ -352,7 +353,7 @@ func run() error {
 		ai := &app.AIPredictor{
 			Store: pg.NewAIPredictionRepository(pool), Catalog: pg.NewCompetitionRepository(pool),
 			Provider: &openrouter.Client{Budget: pg.NewOddsRepository(pool), HTTP: &http.Client{Transport: client.Transport, Timeout: app.AIForecastTimeout}, Key: cfg.OpenRouterAPIKey},
-			Lock:     clusterLock, Clock: clock, Log: log,
+			Lock:     scheduledLock, Clock: clock, Log: log,
 		}
 		runBackgroundAfter("ai-predictions", time.Minute, 0, ai.Dispatch)
 	}
@@ -437,14 +438,14 @@ func run() error {
 			runBackgroundAfter("roster-sync", cfg.WatchdogInterval, min(cfg.WatchdogInterval, 75*time.Second), rosters.Dispatch)
 		}
 		for source, key := range cfg.Enrichment.ShadowKeys {
-			sampler := shadow.Observer{Store: market, Lock: clusterLock, Log: log, Catalog: shadow.Catalog{Source: source, Key: key, Client: shadow.Client{Budget: market, Transport: httpClient.Transport}}}
+			sampler := shadow.Observer{Store: market, Lock: scheduledLock, Log: log, Catalog: shadow.Catalog{Source: source, Key: key, Client: shadow.Client{Budget: market, Transport: httpClient.Transport}}}
 			runBackgroundAfter("shadow-"+source, sampler.Interval(), 90*time.Second, sampler.Dispatch)
 		}
 		if cfg.Enrichment.OddsPAPIKey != "" {
 			client := newHTTPClient(cfg.HTTP, false)
 			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 			provider := &oddspapi.Provider{Metrics: metrics, BaseURL: "https://api.oddspapi.io/v4", Key: cfg.Enrichment.OddsPAPIKey, Bookmaker: cfg.Enrichment.OddsBookmaker, Client: client, Cache: market, Clock: clock}
-			previews := &app.OddsLifecycle{Store: market, Catalog: catalog, Provider: provider, Lock: clusterLock, Clock: clock, Log: log}
+			previews := &app.OddsLifecycle{Store: market, Catalog: catalog, Provider: provider, Lock: scheduledLock, Clock: clock, Log: log}
 			runBackgroundAfter("market-previews", time.Minute, 0, previews.RefreshPreviews)
 		}
 	}
@@ -612,7 +613,6 @@ func run() error {
 	if role.splitGame() || role == roleAPI {
 		predictionService.RequestPublication = outbox.RequestMatchPoll
 	}
-	scheduledLock := pg.NewScheduledLock(pool)
 	synchronizer := &app.CompetitionSynchronization{
 		Snapshots: catalog, Reactions: catalog, Gateway: gateway, Catalog: catalog, Subscriptions: subscriptions, Chats: chats, ActiveChats: chats,
 		RunTx: runTx, DeadlineChecks: catalog, DeadlineResponses: catalog, PollSchedules: pollMessages,
@@ -627,7 +627,7 @@ func run() error {
 
 	reminders := &app.PollReminderScheduler{
 		Predictions: predictionsRepo, Catalog: catalog, Audience: chats, ChatTitles: chatTitle,
-		Outbox: outbox, Lock: clusterLock, Clock: clock, RunTx: runTx, Log: log,
+		Outbox: outbox, Lock: scheduledLock, Clock: clock, RunTx: runTx, Log: log,
 		Lead: cfg.PollReminderLead, ParticipantWindow: cfg.PollReminderParticipantWindow,
 	}
 	startGame := func() {
