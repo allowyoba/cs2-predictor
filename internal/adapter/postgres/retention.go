@@ -142,8 +142,13 @@ func (r *RetentionRepository) DeleteExpiredProviderState(ctx context.Context, no
 	var removed int64
 	err := executor(ctx, r.pool).QueryRow(ctx, `WITH expired AS(DELETE FROM provider_http_cache WHERE expires_at<=$1 RETURNING 1),
  paused AS(DELETE FROM pandascore_cooldown WHERE until_at<=$1 RETURNING 1),
+ stale_refresh AS(
+ DELETE FROM cs2_map_refresh WHERE match_id IN (
+ SELECT match_id FROM cs2_map_refresh WHERE claimed_at<$1::timestamptz-interval '7 days' AND next_at<=$1
+ ORDER BY claimed_at LIMIT 500 FOR UPDATE SKIP LOCKED
+ ) RETURNING 1),
  old_budget AS(DELETE FROM provider_request_budget WHERE day<(date_trunc('month',$1::timestamptz AT TIME ZONE 'UTC')-interval '1 month')::date RETURNING 1)
- SELECT (SELECT count(*) FROM expired)+(SELECT count(*) FROM old_budget)+(SELECT count(*) FROM paused)`, now).Scan(&removed)
+ SELECT (SELECT count(*) FROM expired)+(SELECT count(*) FROM old_budget)+(SELECT count(*) FROM paused)+(SELECT count(*) FROM stale_refresh)`, now).Scan(&removed)
 	return removed, err
 }
 
