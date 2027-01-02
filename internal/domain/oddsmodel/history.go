@@ -95,23 +95,32 @@ func (r Ratings) Estimate(first, second common.TeamID, format competition.Series
 }
 
 type Evaluation struct {
-	Version                  string           `json:"version"`
-	Eligible                 int              `json:"eligible"`
-	Predicted                int              `json:"predicted"`
-	ExactScoreLogLoss        *float64         `json:"exact_score_log_loss"`
-	UniformExactScoreLogLoss *float64         `json:"uniform_exact_score_log_loss"`
-	Market                   MarketEvaluation `json:"market_comparison"`
-	FreshMarket              MarketEvaluation `json:"fresh_market_comparison"`
-	OutcomeBrier             *float64         `json:"outcome_brier"`
+	ByFormat                 map[string]FormatComparison `json:"by_format"`
+	Version                  string                      `json:"version"`
+	Eligible                 int                         `json:"eligible"`
+	Predicted                int                         `json:"predicted"`
+	ExactScoreLogLoss        *float64                    `json:"exact_score_log_loss"`
+	UniformExactScoreLogLoss *float64                    `json:"uniform_exact_score_log_loss"`
+	Market                   MarketEvaluation            `json:"market_comparison"`
+	FreshMarket              MarketEvaluation            `json:"fresh_market_comparison"`
+	OutcomeBrier             *float64                    `json:"outcome_brier"`
 }
 
 // Evaluate replays the prematch forecast with a strict cutoff on when results were available.
 func Evaluate(history []Match, since time.Time, minMaps int) Evaluation {
 	out := Evaluation{Version: Version}
 	var loss, uniformLoss, outcomeBrier float64
-	var market, freshMarket marketScores
+	var totals comparisonTotals
+	formats := make(map[string]*comparisonTotals)
 	replayPrematch(history, since, func(match Match, m model) {
 		out.Eligible++
+		label := match.Format.Label()
+		group := formats[label]
+		if group == nil {
+			group = &comparisonTotals{}
+			formats[label] = group
+		}
+		group.eligible++
 		if m.teams[match.First].maps < minMaps || m.teams[match.Second].maps < minMaps {
 			return
 		}
@@ -120,24 +129,28 @@ func Evaluate(history []Match, since time.Time, minMaps int) Evaluation {
 		if observed <= 0 {
 			return
 		}
-		out.Predicted++
 		options := match.Format.PossibleScores()
 		scoreLoss, outcomeLoss := forecastLoss(options, distribution, match.Final)
 		loss += scoreLoss
 		uniformLoss += math.Log(float64(len(distribution)))
 		outcomeBrier += outcomeLoss
-		market.add(match, options, observed)
-		if match.hasFreshMarket() {
-			freshMarket.add(match, options, observed)
-		}
+		pair := pairedScores(match, options, scoreLoss, outcomeLoss)
+		fresh := match.hasFreshMarket()
+		totals.observe(pair, fresh)
+		group.observe(pair, fresh)
 	})
+	out.Predicted = totals.predicted
+	out.ByFormat = make(map[string]FormatComparison, len(formats))
+	for label, group := range formats {
+		out.ByFormat[label] = FormatComparison{Eligible: group.eligible, Predicted: group.predicted, Market: group.all.result(), FreshMarket: group.fresh.result()}
+	}
 	if out.Predicted > 0 {
 		count := float64(out.Predicted)
 		exact, uniform, outcome := loss/count, uniformLoss/count, outcomeBrier/count
 		out.ExactScoreLogLoss, out.UniformExactScoreLogLoss, out.OutcomeBrier = &exact, &uniform, &outcome
 	}
-	out.Market = market.result()
-	out.FreshMarket = freshMarket.result()
+	out.Market = totals.all.result()
+	out.FreshMarket = totals.fresh.result()
 	return out
 }
 

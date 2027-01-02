@@ -579,6 +579,14 @@ bot audit-internal-odds 2026-09-01 2026-11-24 CS2
 bot audit-internal-odds 2026-09-01 2026-11-24 DOTA2
 ```
 
+The audit reports coverage by series format in `by_format`. Compare
+`model_outcome_brier` and `market_outcome_brier` on the same `matched`
+fixtures as exact-score log loss. Brier groups scores by winner or draw.
+Each complete board is normalized by its sum of inverse prices. Missing
+pairs yield null metrics. Both the audit and training export exclude
+undated, post-cutoff and incomplete lines, including BO2 without a draw.
+Use `--observed-only` for strict result availability.
+
 For an offline CatBoost comparison, generate the training stream from an
 approved database. Install CatBoost in a dedicated Python environment.
 

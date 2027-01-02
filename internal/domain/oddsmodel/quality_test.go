@@ -3,6 +3,7 @@ package oddsmodel
 import (
 	"math"
 	"testing"
+	"time"
 
 	"cybersport-predictor/internal/domain/competition"
 )
@@ -48,7 +49,7 @@ func TestRepeatableForecastAndMarketMetrics(t *testing.T) {
 		scores := f.PossibleScores()
 		d := scoreDistribution(f, 0.417)
 		p := map[string]float64{}
-		match := Match{Format: f, Final: scores[0], MarketPrices: map[string]int{}}
+		match := Match{StartedAt: time.Unix(10000, 0), MarketObservedAt: time.Unix(8000, 0), Format: f, Final: scores[0], MarketPrices: map[string]int{}}
 		for i, s := range scores {
 			p[s.String()] = d[s]
 			match.MarketPrices[s.String()] = 151 + i*67
@@ -63,8 +64,7 @@ func TestRepeatableForecastAndMarketMetrics(t *testing.T) {
 			if got == nil || *got != *want {
 				t.Fatalf("%v: snapshot loss changed", f)
 			}
-			var market marketScores
-			market.add(match, scores, d[match.Final])
+			market := pairedScores(match, scores, got.LogLoss, got.Brier)
 			if market.matched != 1 || i > 0 && market != initial {
 				t.Fatalf("%v: market loss changed", f)
 			}
