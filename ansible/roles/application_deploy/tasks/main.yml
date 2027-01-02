@@ -56,7 +56,7 @@
 
 - name: Check CPU availability before preparing a release
   ansible.builtin.script:
-    cmd: check_cpu.py
+    cmd: check_cpu.py --wait
     executable: python3
   changed_when: false
 

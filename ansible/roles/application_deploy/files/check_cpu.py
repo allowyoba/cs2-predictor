@@ -29,9 +29,25 @@ def check(read=sample, sleep=time.sleep):
     return True
 
 
+def ready(wait, probe=check, sleep=time.sleep):
+    if probe():
+        return True
+    if not wait:
+        return False
+
+    # After contention, require two adjacent passing windows before taking the lock.
+    for delay in (15, 30, 60):
+        sleep(delay)
+        if probe() and probe():
+            return True
+    return False
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] not in ([], ["--wait"]):
+        sys.exit("Invalid CPU probe arguments")
     try:
-        if not check():
+        if not ready(wait=bool(sys.argv[1:])):
             sys.exit("Deployment deferred: CPU steal >= 50% in multiple samples")
     except (OSError, ValueError):
         sys.exit("Deployment deferred: unavailable CPU counters")
