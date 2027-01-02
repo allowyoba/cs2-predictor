@@ -60,15 +60,16 @@ func (r *CompetitionRepository) FinishMapRefresh(ctx context.Context, id common.
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		db := executor(ctx, r.pool)
 		var score competition.MatchScore
-		err := db.QueryRow(ctx, `SELECT m.first_score,m.second_score FROM esport_match m
+		var format competition.SeriesFormat
+		err := db.QueryRow(ctx, `SELECT m.first_score,m.second_score,m.series_kind,m.series_size FROM esport_match m
  JOIN cs2_map_refresh r ON r.match_id=m.id AND r.match_version=m.version
  WHERE m.id=$1 AND r.token=$2 AND r.claimed_at>now()-interval '2 minutes'
- AND m.status='FINISHED' FOR UPDATE OF m,r`, id.Value, token).Scan(&score.First, &score.Second)
+ AND m.status='FINISHED' FOR UPDATE OF m,r`, id.Value, token).Scan(&score.First, &score.Second, &format.Kind, &format.Size)
 		if err != nil {
 			return err
 		}
 		delay := 15 * time.Minute
-		if competition.CompleteMaps(maps, &score) {
+		if format.CompleteMaps(maps, &score) {
 			batch := &pgx.Batch{}
 			if err := queueMapScores(batch, competition.Match{ID: id, Maps: maps}); err != nil {
 				return err

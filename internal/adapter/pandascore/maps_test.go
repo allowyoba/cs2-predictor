@@ -50,14 +50,49 @@ func TestMapScoresTrackTeamOrder(t *testing.T) {
 }
 
 func TestOnlyCompleteMapSnapshotsCanReplaceResults(t *testing.T) {
+	format := competition.SeriesFormat{Kind: competition.BestOf, Size: 3}
 	score := &competition.MatchScore{First: 2, Second: 1}
 	good := []competition.MapScore{{Position: 1, First: 13, Second: 8}, {Position: 2, First: 9, Second: 13}, {Position: 3, First: 16, Second: 14}}
-	if !competition.CompleteMaps(good, score) {
+	if !format.CompleteMaps(good, score) {
 		t.Fatal("valid snapshot rejected")
 	}
-	for _, bad := range [][]competition.MapScore{nil, good[:2], {good[0], good[0], good[2]}, {good[0], good[1], {Position: 3, First: 10, Second: 13}}, {good[0], good[1], {Position: 3, First: 13, Second: -1}}} {
-		if competition.CompleteMaps(bad, score) {
+	for _, bad := range [][]competition.MapScore{nil, good[:2], {good[0], {Position: 2, First: 13, Second: 8}, {Position: 3, First: 9, Second: 13}}, {good[0], good[0], good[2]}, {good[0], good[1], {Position: 3, First: 10, Second: 13}}, {good[0], good[1], {Position: 3, First: 13, Second: -1}}} {
+		if format.CompleteMaps(bad, score) {
 			t.Fatal("invalid snapshot accepted")
+		}
+	}
+}
+
+func TestMapSeriesOrder(t *testing.T) {
+	for _, tc := range []struct {
+		format competition.SeriesFormat
+		order  string
+		valid  bool
+	}{
+		{competition.SeriesFormat{Kind: competition.BestOf, Size: 1}, "B", true},
+		{competition.SeriesFormat{Kind: competition.FixedMaps, Size: 2}, "BA", true},
+		{competition.SeriesFormat{Kind: competition.FixedMaps, Size: 2}, "BB", true},
+		{competition.SeriesFormat{Kind: competition.BestOf, Size: 3}, "BBA", false},
+		{competition.SeriesFormat{Kind: competition.BestOf, Size: 3}, "BAB", true},
+		{competition.SeriesFormat{Kind: competition.BestOf, Size: 5}, "AAABB", false},
+		{competition.SeriesFormat{Kind: competition.BestOf, Size: 5}, "ABABA", true},
+		{competition.SeriesFormat{Kind: competition.FirstTo, Size: 3}, "BBBA", false},
+	} {
+		var score competition.MatchScore
+		var maps []competition.MapScore
+		for i, winner := range tc.order {
+			m := competition.MapScore{Position: i + 1}
+			if winner == 'A' {
+				m.First = 13
+				score.First++
+			} else {
+				m.Second = 13
+				score.Second++
+			}
+			maps = append(maps, m)
+		}
+		if tc.format.CompleteMaps(maps, &score) != tc.valid {
+			t.Errorf("%v: %s", tc.format, tc.order)
 		}
 	}
 }
