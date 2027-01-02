@@ -149,8 +149,14 @@ application and clears the payload with the completeness flags in one
 transaction. Migration 181 persists the earliest retry time across restarts.
 The first claim is immediate. Further claims wait at least 5 seconds after
 the first claim and 15 seconds after subsequent claims. Successful completion
-clears the delay. Three interrupted applications trigger a refresh on the next
-claim. If the payload is corrupt, use the local subscription and outstanding
+clears the delay. After 16 seconds of processing, the consumer saves a
+checkpoint after a successful match if more remain. It never advances past
+a failure. Each checkpoint retains the complete version 1 batch, its original
+observation time, pending offers and tournament completion IDs. An older
+binary can replay the whole batch. A restart checks the last processed ID
+in result priority order before skipping the completed prefix. A checkpoint
+resets the attempt count to one for the current run. Three interruptions
+without further progress trigger a refresh on the next claim. If the payload is corrupt, use the local subscription and outstanding
 result catalog to request refresh. Newer versions require a compatible reader.
 Check age and interruptions without exposing the payload.
 

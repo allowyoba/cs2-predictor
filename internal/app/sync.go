@@ -361,7 +361,7 @@ func (s *CompetitionSynchronization) applyMatchSnapshot(ctx context.Context, b f
 	}
 	// Queued snapshots already own the writer lock from before ReadSnapshot.
 	if b.revision != 0 {
-		return s.processMatches(ctx, matches, incomplete)
+		return s.processMatchBatch(ctx, b, incomplete)
 	}
 	_, err := s.withMatchLock(ctx, "match_snapshot_lock", -1, 250*time.Millisecond, func(ctx context.Context) error {
 		var processErr error
@@ -501,15 +501,27 @@ func (r *matchSyncReport) addFailure(id common.EventID) {
 }
 
 func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches []competition.Match, incomplete map[common.EventID]bool) (matchSyncReport, error) {
+	return s.processMatchBatch(ctx, fetchedMatches{matches: matches}, incomplete)
+}
+
+func (s *CompetitionSynchronization) processMatchBatch(ctx context.Context, b fetchedMatches, incomplete map[common.EventID]bool) (matchSyncReport, error) {
 	completions := map[common.EventID]competition.Event{}
 	offers := map[common.EventID]struct{}{}
 	ctx = context.WithValue(ctx, completionBatchKey{}, completions)
 	ctx = context.WithValue(ctx, crossSellBatchKey{}, offers)
 	report := matchSyncReport{}
 	// Let completed matches reach settlement before a large snapshot exhausts the job deadline.
-	ordered := slices.Clone(matches)
+	ordered := slices.Clone(b.matches)
 	slices.SortStableFunc(ordered, compareMatchResultPriority)
-	for batch := range slices.Chunk(ordered, 32) {
+	offset, err := s.resumeSnapshot(ctx, b, ordered, offers, completions)
+	if err != nil {
+		return report, err
+	}
+	var nextCheckpoint time.Time
+	if b.snapshot != nil && s.Clock != nil {
+		nextCheckpoint = s.Clock.Now().Add(snapshotCheckpointInterval)
+	}
+	for batch := range slices.Chunk(ordered[offset:], 32) {
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
@@ -532,13 +544,26 @@ func (s *CompetitionSynchronization) processMatches(ctx context.Context, matches
 				continue
 			}
 			report.processed++
+			done := offset + report.processed
+			if !nextCheckpoint.IsZero() && report.failed == 0 && done < len(ordered) && !s.Clock.Now().Before(nextCheckpoint) {
+				if err := s.checkpointMatches(ctx, b, done, m.ID, offers, completions); err != nil {
+					return report, err
+				}
+				nextCheckpoint = s.Clock.Now().Add(snapshotCheckpointInterval)
+			}
 		}
 	}
+	return s.finishMatchBatch(ctx, report, incomplete, offers, completions)
+}
+
+func (s *CompetitionSynchronization) finishMatchBatch(ctx context.Context, report matchSyncReport, incomplete map[common.EventID]bool, offers map[common.EventID]struct{}, completions map[common.EventID]competition.Event) (matchSyncReport, error) {
 	for eventID := range offers {
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
-		s.offerTargetCrossSellForEvent(ctx, eventID)
+		if s.TargetCrossSell != nil {
+			s.offerTargetCrossSellForEvent(ctx, eventID)
+		}
 	}
 	for _, event := range completions {
 		_, failed := report.retries[event.ID]

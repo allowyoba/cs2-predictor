@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"cybersport-predictor/internal/domain/competition"
@@ -16,6 +18,7 @@ type MatchSnapshots interface {
 	BeginSnapshot(context.Context, time.Duration) (int64, error)
 	PublishSnapshot(context.Context, int64, []byte) error
 	ReadSnapshot(context.Context) (int64, []byte, int, error)
+	CheckpointSnapshot(context.Context, int64, []byte) error
 	FinishSnapshot(context.Context, int64, bool) error
 }
 
@@ -24,6 +27,49 @@ type matchSnapshot struct {
 	Started            time.Time
 	Events, Incomplete []common.EventID
 	Matches            []snapshotMatch
+	Progress           *snapshotProgress `json:",omitempty"`
+}
+
+const snapshotCheckpointInterval = 16 * time.Second
+
+// Keep the full batch for rollback to readers that ignore Progress.
+type snapshotProgress struct {
+	Done                int
+	Last                common.MatchID
+	Offers, Completions []common.EventID
+}
+
+func (s *CompetitionSynchronization) resumeSnapshot(ctx context.Context, b fetchedMatches, ordered []competition.Match, offers map[common.EventID]struct{}, completions map[common.EventID]competition.Event) (int, error) {
+	if b.snapshot == nil || b.snapshot.Progress == nil {
+		return 0, nil
+	}
+	p := b.snapshot.Progress
+	if p.Done <= 0 || p.Done >= len(ordered) || ordered[p.Done-1].ID != p.Last {
+		return 0, nil
+	}
+	for _, id := range p.Offers {
+		offers[id] = struct{}{}
+	}
+	for _, id := range p.Completions {
+		e, err := s.Catalog.FindEvent(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if e != nil {
+			completions[id] = *e
+		}
+	}
+	return p.Done, nil
+}
+
+func (s *CompetitionSynchronization) checkpointMatches(ctx context.Context, b fetchedMatches, done int, last common.MatchID, offers map[common.EventID]struct{}, completions map[common.EventID]competition.Event) error {
+	batch := *b.snapshot
+	batch.Progress = &snapshotProgress{Done: done, Last: last, Offers: slices.Collect(maps.Keys(offers)), Completions: slices.Collect(maps.Keys(completions))}
+	payload, err := json.Marshal(batch)
+	if err != nil {
+		return err
+	}
+	return s.Snapshots.CheckpointSnapshot(ctx, b.revision, payload)
 }
 
 // These fields are deliberately excluded from the public Match JSON.
@@ -96,7 +142,7 @@ func (s *CompetitionSynchronization) consumeMatches(ctx context.Context) error {
 	for i, id := range batch.Events {
 		events[i].ID = id
 	}
-	return s.applyFetched(ctx, fetchedMatches{revision: rev, started: batch.Started, events: events, matches: matches, incomplete: batch.Incomplete, fetchErr: partial})
+	return s.applyFetched(ctx, fetchedMatches{revision: rev, snapshot: &batch, started: batch.Started, events: events, matches: matches, incomplete: batch.Incomplete, fetchErr: partial})
 }
 
 func (s *CompetitionSynchronization) decodeSnapshot(ctx context.Context, data []byte, attempts int) (matchSnapshot, error) {
@@ -124,6 +170,7 @@ func (s *CompetitionSynchronization) decodeSnapshot(ctx context.Context, data []
 
 type fetchedMatches struct {
 	revision      int64
+	snapshot      *matchSnapshot
 	started       time.Time
 	events        []competition.Event
 	matches       []competition.Match

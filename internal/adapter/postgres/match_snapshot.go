@@ -51,6 +51,16 @@ func (r *CompetitionRepository) ReadSnapshot(ctx context.Context) (int64, []byte
 	return revision, data, attempts, err
 }
 
+// A committed prefix starts a new retry budget for the remaining work.
+func (r *CompetitionRepository) CheckpointSnapshot(ctx context.Context, revision int64, payload []byte) error {
+	tag, err := executor(ctx, r.pool).Exec(ctx, `UPDATE match_snapshot SET payload=$2,attempts=1,retry_at=now()+interval '5 seconds'
+ WHERE revision=$1 AND payload IS NOT NULL AND attempts>0`, revision, payload)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errSnapshotSuperseded
+	}
+	return err
+}
+
 func (r *CompetitionRepository) FinishSnapshot(ctx context.Context, revision int64, abandon bool) error {
 	tag, err := executor(ctx, r.pool).Exec(ctx, `UPDATE match_snapshot SET payload=NULL,queued_at=NULL,attempts=0,retry_at=NULL,
  abandoned=abandoned+CASE WHEN $2 THEN 1 ELSE 0 END,
