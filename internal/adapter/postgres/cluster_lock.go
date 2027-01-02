@@ -45,9 +45,10 @@ func (l *ClusterLock) acquisitionSQL(name string) string {
 		ready = `EXISTS(SELECT FROM outbox_event WHERE published_at IS NULL AND discarded_at IS NULL)
  OR EXISTS(SELECT FROM outbox_recipient_hold WHERE until_at<=now())`
 	case "cs2predictor:close-due-polls":
-		ready = `EXISTS(SELECT FROM match_poll WHERE status='OPEN')
- OR EXISTS(SELECT FROM pending_poll_closure WHERE retry_at<=now())
- OR EXISTS(SELECT FROM early_telegram_vote v JOIN match_poll p ON p.telegram_poll_id=v.telegram_poll_id
+		ready = `EXISTS(SELECT FROM match_poll WHERE status='OPEN' AND closes_at<=now())
+ OR EXISTS(SELECT FROM pending_poll_closure WHERE retry_at<=now())`
+	case "cs2predictor:recover-poll-votes":
+		ready = `EXISTS(SELECT FROM early_telegram_vote v JOIN match_poll p ON p.telegram_poll_id=v.telegram_poll_id
  WHERE p.status IN ('OPEN','CLOSED'))`
 	default:
 		return prefix + acquire

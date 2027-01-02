@@ -207,3 +207,57 @@
   retries: 15
   delay: 1
   changed_when: false
+
+- name: Stop Delivery and interrupt immediate withdrawal processing
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['stop', 'delivery'] }}"
+  changed_when: true
+
+- name: Reject withdrawal history until Game takes over
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: ALTER TABLE prediction_vote_revision ADD CONSTRAINT lab_withdraw_fault CHECK (option_index IS NOT NULL) NOT VALID;
+  changed_when: true
+
+- name: Acknowledge a withdrawal despite the interrupted write
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '1', 'withdraw'] }}"
+  changed_when: true
+
+- name: Stop the remaining Gateway
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['stop', 'api'] }}"
+  changed_when: true
+
+- name: Require durable withdrawal and previous choice before recovery
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      ALTER TABLE prediction_vote_revision DROP CONSTRAINT lab_withdraw_fault;
+      SELECT count(*) FROM early_telegram_vote e JOIN match_poll p USING(telegram_poll_id)
+      JOIN prediction_vote v ON v.poll_id=p.id AND v.user_id=e.user_id
+      WHERE e.update_id=990015 AND e.option_index IS NULL AND v.option_index=0;
+  register: withdrawal
+  failed_when: withdrawal.rc != 0 or withdrawal.stdout != '1'
+  changed_when: true
+
+- name: Start Game without Gateway and Delivery
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['up', '--no-deps', '--wait', 'game'] }}"
+  changed_when: true
+
+- name: Verify the withdrawal was applied once at first receipt time
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT count(*) FROM lab_early l JOIN prediction_vote_revision v USING(poll_id)
+      JOIN telegram_vote_receipt r ON r.update_id=990015 AND v.recorded_at=r.received_at
+      WHERE v.option_index IS NULL
+        AND (SELECT count(*) FROM prediction_vote_revision WHERE poll_id=l.poll_id)=3
+        AND NOT EXISTS (SELECT FROM prediction_vote WHERE poll_id=l.poll_id)
+        AND NOT EXISTS (SELECT FROM early_telegram_vote WHERE telegram_poll_id='lab-receipt');
+  register: restored_withdrawal
+  until: restored_withdrawal.stdout == '1'
+  retries: 20
+  delay: 1
+  changed_when: false
