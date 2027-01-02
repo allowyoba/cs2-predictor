@@ -202,6 +202,7 @@ esac
         wrapper.write_text("""#!/bin/sh
 case "$1" in
   *check_cpu.py)
+    echo "$2" >> "$MOCK_DOCKER_LOG.cpu-args"
     if [ -f "$MOCK_DOCKER_LOG.cpu" ]; then exit 1; fi
     touch "$MOCK_DOCKER_LOG.cpu"
     exit 0 ;;
@@ -212,6 +213,7 @@ exec /usr/local/bin/python3 "$@"
         result = self.run_deploy()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("No containers replaced", result.stdout)
+        self.assertEqual((self.root / "docker.log.cpu-args").read_text().splitlines(), ["--wait", ""])
         self.assertNotIn(" up ", (self.root / "docker.log").read_text())
         self.assertEqual((self.app / ".env").read_text(), "SECRET=do-not-log-this\n")
         self.assertEqual((self.app / "docker/compose.prod.yml").read_text(), "previous compose\n")

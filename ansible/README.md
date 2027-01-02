@@ -579,11 +579,16 @@ SSH connection. Nothing in any of this connects to a production server.
 
 Before acquiring the deployment lock and immediately before Compose startup,
 the application role samples aggregate Linux CPU counters for 15 one-second
-intervals. It defers immediately when steal reaches 50% in two out of any
+intervals. A window fails when steal reaches 50% in two out of any
 three consecutive intervals or five intervals across the window. This
 allows an isolated spike while detecting brief lulls between bursts. Missing or
 invalid counters also stop the release. The check measures hypervisor
 contention and cannot guarantee uninterrupted service.
+
+Only the initial check can wait for recovery from contention. Before the
+lock or backup, it retries after 15, 30 and 60 seconds. Each retry requires
+two consecutive passing windows. Invalid counters stop the deployment
+immediately. The final check never retries.
 
 If the second check fails, the role restores previously captured files,
 leaves the running containers alone and fails the workflow. Verify the
