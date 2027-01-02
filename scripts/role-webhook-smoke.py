@@ -8,6 +8,7 @@ import threading
 
 scenario = sys.argv[2] if len(sys.argv) > 2 else "pending"
 update, poll, choice = {
+    "odds": (990050, None, {}),
     "status": (990030, None, {}),
     "limited": (990020, None, {}),
     "pending": (990010, "lab-pending", {"option_ids": [1]}),
@@ -19,6 +20,12 @@ update, poll, choice = {
 payload = json.dumps({"update_id": update, "poll_answer": {
     "poll_id": poll, "user": {"id": 990011, "first_name": "Fixture"}, **choice,
 }})
+if scenario == "odds":
+    payload = json.dumps({"update_id": update, "callback_query": {
+        "id": "fixture-odds", "from": {"id": 990052, "first_name": "Fixture"},
+        "data": f"odds:vote:{sys.argv[3]}:1",
+        "message": {"message_id": 991, "chat": {"id": -90124, "type": "group"}},
+    }})
 hosts = sorted(set(socket.gethostbyname_ex("api")[2]))
 if len(hosts) != int(sys.argv[1]):
     raise RuntimeError("unexpected number of API endpoints")

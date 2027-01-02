@@ -190,6 +190,13 @@ closure and settlement mutually exclusive. Receipt time still determines
 eligibility. A queued receipt alone does not grant points. Deletion
 and the vote commit together, so only one transaction can win.
 
+The isolated roles lab submits the same separate contest callback twice
+through Gateway with a database constraint blocking the immediate write.
+It checks the original receipt before restarting Game with Gateway and
+Delivery stopped. Recovery must preserve the option and first receipt time,
+consume the inbox entry and leave no duplicate revision or native vote.
+Only the disposable lab installs the fault constraint.
+
 For a split upgrade apply migration 191, start the new Game and roll one
 Gateway. Check that game_bot_identity contains one row and verify the
 Game timer before retiring the last old Gateway. For a single Gateway,

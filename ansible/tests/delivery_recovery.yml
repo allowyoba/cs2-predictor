@@ -224,6 +224,33 @@
     argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '1', 'withdraw'] }}"
   changed_when: true
 
+- name: Prepare a separate contest and interrupt immediate odds vote processing
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      BEGIN;
+      CREATE TABLE lab_contest AS SELECT id AS poll_id, closes_at FROM match_poll
+        WHERE telegram_poll_id='lab-control' AND chat_id=-90124 AND status='OPEN';
+      INSERT INTO poll_odds_policy(poll_id,mode,state,lock_at)
+        SELECT poll_id,'SEPARATE','READY',closes_at FROM lab_contest
+        ON CONFLICT (poll_id) DO UPDATE SET mode='SEPARATE',state='READY';
+      INSERT INTO poll_odds_snapshot(poll_id,fixture_id,bookmaker,format_kind,format_size,observed_at)
+        SELECT poll_id,'lab','fixture','BEST_OF',3,now()-interval '1 minute' FROM lab_contest;
+      INSERT INTO poll_option_odds(poll_id,option_index,price_cents)
+        SELECT poll_id,option_index,300 FROM lab_contest JOIN poll_option USING(poll_id);
+      ALTER TABLE odds_prediction_vote ADD CONSTRAINT lab_odds_fault CHECK (user_id<>990052) NOT VALID;
+      SELECT poll_id FROM lab_contest;
+      COMMIT;
+  register: lab_contest
+  failed_when: lab_contest.rc != 0 or lab_contest.stdout | length != 36
+  changed_when: true
+
+- name: Deliver and replay the authorized odds callback before stopping Gateway
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '1', 'odds', lab_contest.stdout] }}"
+  loop: [first, duplicate]
+  changed_when: true
+
 - name: Stop the remaining Gateway
   ansible.builtin.command:
     argv: "{{ compose_args + ['stop', 'api'] }}"
@@ -239,6 +266,21 @@
       WHERE e.update_id=990015 AND e.option_index IS NULL AND v.option_index=0;
   register: withdrawal
   failed_when: withdrawal.rc != 0 or withdrawal.stdout != '1'
+  changed_when: true
+
+- name: Verify the original odds receipt survived the interrupted write
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      ALTER TABLE odds_prediction_vote DROP CONSTRAINT lab_odds_fault;
+      UPDATE telegram_odds_vote_inbox SET retry_at=now() WHERE update_id=990050;
+      SELECT count(*) FROM telegram_odds_vote_inbox i JOIN lab_contest USING(poll_id)
+      JOIN processed_telegram_update u USING(update_id)
+      WHERE i.bot_id=100001 AND i.update_id=990050 AND i.received_at=u.first_received_at
+        AND i.user_id=990052 AND i.option_index=1
+        AND NOT EXISTS (SELECT FROM odds_prediction_vote WHERE user_id=990052);
+  register: odds_pending
+  failed_when: odds_pending.rc != 0 or odds_pending.stdout != '1'
   changed_when: true
 
 - name: Start Game without Gateway and Delivery
@@ -258,6 +300,23 @@
         AND NOT EXISTS (SELECT FROM early_telegram_vote WHERE telegram_poll_id='lab-receipt');
   register: restored_withdrawal
   until: restored_withdrawal.stdout == '1'
+  retries: 20
+  delay: 1
+  changed_when: false
+
+- name: Confirm Game recovered the separate vote once without Gateway or Delivery
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT count(*) FROM odds_prediction_vote v JOIN lab_contest USING(poll_id)
+      JOIN processed_telegram_update u ON u.update_id=v.telegram_update_id
+      WHERE v.telegram_update_id=990050 AND v.voted_at=u.first_received_at
+        AND v.option_index=1 AND v.user_id=990052
+        AND NOT EXISTS (SELECT FROM telegram_odds_vote_inbox WHERE update_id=990050)
+        AND NOT EXISTS (SELECT FROM odds_vote_revision WHERE user_id=990052)
+        AND NOT EXISTS (SELECT FROM prediction_vote WHERE user_id=990052);
+  register: odds_recovered
+  until: odds_recovered.stdout == '1'
   retries: 20
   delay: 1
   changed_when: false

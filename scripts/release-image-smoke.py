@@ -30,6 +30,10 @@ class API(BaseHTTPRequestHandler):
         request = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         bot = {"id": 100001, "is_bot": True, "first_name": "Fixture", "username": "fixture_bot"}
         result = bot if self.path.endswith("/getMe") else True
+        if self.path.endswith("/getChatMember"):
+            lookup = json.loads(request)
+            allowed = str(lookup.get("chat_id")) == "-90124" and str(lookup.get("user_id")) == "990052"
+            result = {"status": "member" if allowed else "left"}
         if self.path.startswith("/scheduler/"):
             method = self.path.rsplit("/", 1)[-1]
             marker = {"getWebhookInfo": b"W", "setChatMenuButton": b"M",
