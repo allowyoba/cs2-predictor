@@ -129,16 +129,14 @@ func (r *OddsRepository) OddsLeaderboardPeriod(ctx context.Context, chat common.
 }
 
 // Scores are unique per poll. Validate the entire set before charging any player.
-const completeSeriesOptions = `(SELECT count(*)=CASE m.series_kind
+const completePricedOptions = `(SELECT count(pr.price_cents)=count(*) AND count(*)=CASE m.series_kind
  WHEN 'BEST_OF' THEN 2*(m.series_size/2+1) WHEN 'FIXED_MAPS' THEN m.series_size+1 WHEN 'FIRST_TO' THEN 2*m.series_size END
  AND bool_and(CASE m.series_kind
  WHEN 'BEST_OF' THEN greatest(po.first_score,po.second_score)=m.series_size/2+1 AND po.first_score<>po.second_score
  WHEN 'FIRST_TO' THEN greatest(po.first_score,po.second_score)=m.series_size AND po.first_score<>po.second_score
  WHEN 'FIXED_MAPS' THEN po.first_score=m.series_size-po.second_score
  ELSE false END)
- FROM poll_option po WHERE po.poll_id=p.id)`
-
-const completePricedOptions = completeSeriesOptions + ` AND NOT EXISTS(SELECT 1 FROM poll_option po WHERE po.poll_id=p.id AND NOT EXISTS(SELECT 1 FROM poll_option_odds pr WHERE pr.poll_id=p.id AND pr.option_index=po.option_index))`
+ FROM poll_option po LEFT JOIN poll_option_odds pr USING(poll_id,option_index) WHERE po.poll_id=p.id)`
 
 const pricedVotes = `WITH votes AS (
  SELECT v.poll_id,v.user_id,v.option_index,v.voted_at,false separate FROM prediction_vote v LEFT JOIN poll_odds_policy op ON op.poll_id=v.poll_id WHERE op.mode IS NULL OR op.mode IN ('WAIT','LATE') OR (op.mode='INSTANT' AND op.state='READY')
@@ -167,11 +165,11 @@ const pricedVotes = `WITH votes AS (
  JOIN telegram_chat c ON c.id=p.chat_id
  WHERE m.status='FINISHED' AND p.status<>'CANCELLED' AND os.format_kind=m.series_kind AND os.format_size=m.series_size
  AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL
- AND (NOT v.separate OR (os.observed_at<=v.voted_at AND ` + completeSeriesOptions + `))
+ AND ` + completePricedOptions + `
+ AND (NOT v.separate OR os.observed_at<=v.voted_at)
  AND (NOT EXISTS(SELECT 1 FROM poll_odds_policy pol WHERE pol.poll_id=p.id AND pol.mode='INSTANT')
  OR (os.bookmaker LIKE 'internal:%' AND os.fixture_id=m.id::text AND os.trained_before<=os.observed_at AND os.observed_at<=p.published_at
  AND p.telegram_message_id>0 AND p.telegram_poll_id<>'' AND p.status='CLOSED'
- AND p.published_at<LEAST(p.closes_at,m.actual_started_at) AND v.voted_at<LEAST(p.closes_at,m.actual_started_at)
- AND ` + completePricedOptions + `))
+ AND p.published_at<LEAST(p.closes_at,m.actual_started_at) AND v.voted_at<LEAST(p.closes_at,m.actual_started_at)))
  AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.first_team_id)
  AND EXISTS(SELECT 1 FROM match_team mt WHERE mt.match_id=m.id AND mt.team_id=p.second_team_id)`
