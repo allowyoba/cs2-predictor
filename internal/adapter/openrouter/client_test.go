@@ -323,3 +323,37 @@ func TestTransportTimeoutKeepsPauseAndHidesCause(t *testing.T) {
 		t.Fatal("transport timeout lost or leaked")
 	}
 }
+
+func TestForecastEnvelopeFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       error
+		pause      bool
+	}{
+		{"truncated", `{"choices":[{"message":{"content":"private-fixture"`, aipredictor.ErrIncompleteResponse, true},
+		{"trailing", `{"choices":[]} {"choices":[]}`, aipredictor.ErrIncompleteResponse, true},
+		{"missing finish", `{"choices":[{"message":{"content":"private-fixture"}}]}`, aipredictor.ErrIncompleteResponse, false},
+		{"filtered among alternatives", `{"choices":[{"finish_reason":"stop"},{"finish_reason":"content_filter"}]}`, aipredictor.ErrContentFiltered, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.body)) }))
+			defer server.Close()
+			b := &retryBudget{}
+			client := Client{BaseURL: server.URL, HTTP: server.Client(), Budget: b, checkedAt: time.Now()}
+			_, err := client.Predict(t.Context(), aipredictor.Input{})
+			if !errors.Is(err, tc.want) || strings.Contains(err.Error(), "private-fixture") || (!b.until.IsZero()) != tc.pause {
+				t.Fatal("incorrect failure classification, privacy or cooldown")
+			}
+		})
+	}
+}
+
+func TestEnvelopeSizeAndTrailingContent(t *testing.T) {
+	var envelope struct{}
+	if err := decodeEnvelope(strings.NewReader("{} \r\n"), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if err := decodeEnvelope(strings.NewReader("{}"+strings.Repeat(" ", 8<<20)), &envelope); !errors.Is(err, aipredictor.ErrIncompleteResponse) {
+		t.Fatal("oversized envelope accepted")
+	}
+}

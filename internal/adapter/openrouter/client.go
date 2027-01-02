@@ -80,8 +80,28 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte, 
 		}
 		return fmt.Errorf("inference HTTP %d", resp.StatusCode)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out); err != nil {
+	if err := decodeEnvelope(resp.Body, out); err != nil {
 		return c.transportFailure(ctx, err)
+	}
+	return nil
+}
+
+func decodeEnvelope(body io.Reader, out any) error {
+	const maxBody = 8 << 20
+	limited := &io.LimitedReader{R: body, N: maxBody + 1}
+	decoder := json.NewDecoder(limited)
+	if err := decoder.Decode(out); err != nil {
+		return err
+	}
+	// A complete first object does not validate the rest of the response.
+	if _, err := decoder.Token(); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return aipredictor.ErrIncompleteResponse
+	}
+	if limited.N == 0 {
+		return aipredictor.ErrIncompleteResponse
 	}
 	return nil
 }
@@ -99,6 +119,10 @@ func (c *Client) transportFailure(ctx context.Context, cause error) error {
 	var timeout net.Error
 	if errors.As(cause, &timeout) && timeout.Timeout() {
 		return context.DeadlineExceeded
+	}
+	var malformed *json.SyntaxError
+	if errors.Is(cause, aipredictor.ErrIncompleteResponse) || errors.Is(cause, io.EOF) || errors.Is(cause, io.ErrUnexpectedEOF) || errors.As(cause, &malformed) {
+		return aipredictor.ErrIncompleteResponse
 	}
 	return fmt.Errorf("inference transport failed")
 }
@@ -258,6 +282,11 @@ func (c *Client) Predict(ctx context.Context, in aipredictor.Input) (aipredictor
 	}
 	if err := c.request(ctx, http.MethodPost, "/chat/completions", body, &response); err != nil {
 		return aipredictor.Answer{}, err
+	}
+	for _, choice := range response.Choices {
+		if choice.Finish == "content_filter" {
+			return aipredictor.Answer{}, aipredictor.ErrContentFiltered
+		}
 	}
 	if len(response.Choices) != 1 {
 		return aipredictor.Answer{}, aipredictor.ErrChoiceCount

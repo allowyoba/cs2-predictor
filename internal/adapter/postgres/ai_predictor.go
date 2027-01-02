@@ -58,7 +58,7 @@ func (r *AIPredictionRepository) Candidates(ctx context.Context, now time.Time) 
 		return nil, err
 	}
 	rows, err := executor(ctx, r.pool).Query(ctx, `WITH eligible AS (
- SELECT m.id,m.scheduled_at,coalesce(bool_or(a.status='FAILED' AND a.error_code IN ('timeout','output_limit')),false) fast_retry,
+ SELECT m.id,m.scheduled_at,coalesce(bool_or(a.status='FAILED' AND a.error_code IN ('timeout','output_limit','incomplete_response','choice_count')),false) fast_retry,
  array_agg(DISTINCT p.points_mode::text ORDER BY p.points_mode::text) modes `+aiCandidateFrom+`
  LEFT JOIN ai_prediction_attempt a ON a.match_id=m.id
  WHERE `+aiCandidateEligible+` AND (a.match_id IS NULL OR (`+aiRetryEligible+` AND a.finished_at <= $1::timestamptz-interval '1 minute'))
