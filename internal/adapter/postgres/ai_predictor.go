@@ -255,6 +255,13 @@ const dotaHistoryGames = `COALESCE((
  AND count(*) FILTER(WHERE d.winner_team_id=mb.team_id)=mm.second_score
 ),'[]'::jsonb)`
 
+// Both history samples use the same event discipline and forecast cutoff.
+const aiPastResult = `mm.id<>$4 AND mm.status='FINISHED' AND mm.first_score IS NOT NULL AND mm.second_score IS NOT NULL
+ AND mm.result_observed_at<$3 AND mm.updated_at<$3 AND (mm.finished_at IS NULL OR mm.finished_at<$3)
+ AND COALESCE(mm.actual_started_at,mm.scheduled_at)<$3
+ AND e.game_id=(SELECT game_id FROM tournament_event WHERE id=$5)
+ AND ` + finalSeriesScoreSQL
+
 func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Match, now time.Time) (json.RawMessage, error) {
 	// Public match history is bounded independently for each side and H2H.
 	rows, err := executor(ctx, r.pool).Query(ctx, `SELECT DISTINCT h.id,h.played_at,h.event_name,h.first_name,h.second_name,h.first_score,h.second_score,h.series_kind,h.series_size,h.map_scores,h.first_team_id,h.second_team_id FROM (
@@ -264,11 +271,11 @@ func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Matc
  CASE WHEN g.code='DOTA2' THEN `+dotaHistoryGames+` ELSE (SELECT COALESCE(jsonb_agg(to_jsonb(ms)-'match_id' ORDER BY ms.position),'[]'::jsonb) FROM match_map_score ms WHERE ms.match_id=mm.id AND g.code='CS2' AND ms.observed_at<$3) END map_scores
  FROM esport_match mm JOIN match_team ma ON ma.match_id=mm.id AND ma.position=1 JOIN match_team mb ON mb.match_id=mm.id AND mb.position=2
  JOIN team a ON a.id=ma.team_id JOIN team b ON b.id=mb.team_id JOIN tournament_event e ON e.id=mm.event_id JOIN game g ON g.id=e.game_id
- WHERE mm.status='FINISHED' AND mm.first_score IS NOT NULL AND COALESCE(mm.actual_started_at,mm.scheduled_at)<$3 AND mm.updated_at<=$3
+ WHERE `+aiPastResult+`
  AND (ma.team_id=sides.team_id OR mb.team_id=sides.team_id)
  AND (sides.opponent_id IS NULL OR ma.team_id=sides.opponent_id OR mb.team_id=sides.opponent_id)
- ORDER BY COALESCE(mm.actual_started_at,mm.scheduled_at) DESC LIMIT 15) hist
- ) h ORDER BY h.played_at DESC`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now)
+ ORDER BY COALESCE(mm.actual_started_at,mm.scheduled_at) DESC,mm.id LIMIT 15) hist
+ ) h ORDER BY h.played_at DESC,h.id`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now, m.ID.Value, m.EventID.Value)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +305,7 @@ func (r *AIPredictionRepository) Context(ctx context.Context, m competition.Matc
 	if err != nil {
 		return nil, err
 	}
-	facts, err := NewCompetitionRepository(r.pool).MatchFacts(ctx, &m)
+	facts, err := NewCompetitionRepository(r.pool).matchFactsAt(ctx, &m, &now)
 	if err != nil {
 		return nil, err
 	}
@@ -355,16 +362,15 @@ func (r *AIPredictionRepository) previousAssessments(ctx context.Context, m comp
    FROM ai_prediction f JOIN esport_match mm ON mm.id=f.match_id
    JOIN match_team t1 ON t1.match_id=mm.id AND t1.position=1 JOIN match_team t2 ON t2.match_id=mm.id AND t2.position=2
    JOIN team a ON a.id=f.first_team_id JOIN team b ON b.id=f.second_team_id
-   WHERE mm.id<>$4 AND (f.first_team_id=s.team_id OR f.second_team_id=s.team_id)
-    AND mm.status='FINISHED' AND mm.first_score IS NOT NULL AND mm.second_score IS NOT NULL
+   JOIN tournament_event e ON e.id=mm.event_id
+   WHERE `+aiPastResult+` AND (f.first_team_id=s.team_id OR f.second_team_id=s.team_id)
     AND mm.series_kind=f.series_kind AND mm.series_size=f.series_size
     AND `+aiTeamOrder+`<>0
-    AND COALESCE(mm.actual_started_at,mm.scheduled_at)<$3
     AND COALESCE(mm.actual_started_at,mm.scheduled_at)>=$3::timestamptz-interval '90 days'
-    AND f.predicted_at<COALESCE(mm.actual_started_at,mm.scheduled_at) AND mm.updated_at<=$3
+    AND f.predicted_at<COALESCE(mm.actual_started_at,mm.scheduled_at)
    ORDER BY COALESCE(mm.actual_started_at,mm.scheduled_at) DESC,mm.id LIMIT 5
   ) x
- ) h`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now, m.ID.Value).Scan(&history)
+ ) h`, m.FirstTeam.ID.Value, m.SecondTeam.ID.Value, now, m.ID.Value, m.EventID.Value).Scan(&history)
 	return history, err
 }
 

@@ -180,6 +180,15 @@ scoring**. Each inherited value shows the effective parent scale. Only enabled
 games and active subscriptions for upcoming or running tournaments are editable.
 A change saves one selection at a time and leaves other groups untouched.
 
+## AI forecast history
+
+Recent results and previous AI assessments exclude the target match and
+other disciplines. A completed series must have a valid final score and
+a recorded result before the forecast cutoff. Results with a later update
+are omitted from that historical sample, even if the match started earlier.
+The tournament record uses the same forecast time limit. This selection
+reads local data and does not change published forecasts or settlement.
+
 ## Personal comparisons with AI
 
 Personal results compare a player's points with AI on shared polls. The AI

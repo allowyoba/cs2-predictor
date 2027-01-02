@@ -37,13 +37,20 @@ func TestMapEvidenceByGameTimeAndCorrection(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			forecast := func() (json.RawMessage, error) {
+				at := time.Now().UTC().Add(time.Minute)
+				future := at.Add(time.Hour)
+				next := competition.Match{ID: common.NewMatchID(), EventID: m.EventID, FirstTeam: m.FirstTeam, SecondTeam: m.SecondTeam,
+					Format: m.Format, ScheduledAt: &future, Status: competition.MatchNotStarted}
+				return ai.Context(ctx, next, at)
+			}
 			check := func(want int) {
 				t.Helper()
 				loaded, err := catalog.FindMatch(ctx, m.ID)
 				if err != nil || len(loaded.Maps) != want {
 					t.Fatal("visible maps", want, err)
 				}
-				raw, err := ai.Context(ctx, m, time.Now().UTC().Add(time.Minute))
+				raw, err := forecast()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -68,7 +75,7 @@ func TestMapEvidenceByGameTimeAndCorrection(t *testing.T) {
 			if _, err := pool.Exec(ctx, "UPDATE match_map_score SET observed_at=now()+interval '1 hour' WHERE match_id=$1", m.ID.Value); err != nil {
 				t.Fatal(err)
 			}
-			raw, err := ai.Context(ctx, m, time.Now().UTC().Add(time.Minute))
+			raw, err := forecast()
 			var data struct {
 				History []struct{ Maps []json.RawMessage } `json:"recent_matches"`
 			}
