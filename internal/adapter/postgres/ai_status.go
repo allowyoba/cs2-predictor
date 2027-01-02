@@ -15,7 +15,7 @@ func (r *ScoringRepository) AIStates(ctx context.Context, user common.UserID, id
  WHEN NOT `+aiOptedIn+` THEN 'DISABLED'
  WHEN p.status='CANCELLED' OR m.status IN ('CANCELLED','FORFEIT') THEN 'UNAVAILABLE'
  WHEN f.match_id IS NOT NULL AND (m.series_kind<>f.series_kind OR m.series_size<>f.series_size
- OR NOT COALESCE(f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at) AND f.predicted_at<p.closes_at,false)
+ OR NOT COALESCE(f.predicted_at<`+aiDeadline+`,false)
  OR (x.poll_id IS NOT NULL AND NOT (`+aiTimelyForecast+`))
  OR NOT EXISTS(SELECT 1 FROM match_team t1 JOIN match_team t2 ON t2.match_id=t1.match_id AND t2.position=2
  WHERE t1.match_id=m.id AND t1.position=1 AND `+aiTeamOrder+`<>0 AND `+aiPollOrder+`<>0)) THEN 'STALE'

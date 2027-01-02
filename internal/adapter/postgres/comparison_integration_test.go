@@ -100,6 +100,39 @@ func TestCompareForecastsFrozenSourcesAndCutoffs(t *testing.T) {
 	if s.Count != 1 || s.AI.Exact != 1 || s.Model.Exact != 1 || s.Mine.Correct != 1 || s.Mine.Exact != 0 || s.MajorityCorrect != 1 {
 		t.Fatal("wrong common match")
 	}
+	// A corrected schedule is the AI cutoff until actual kickoff is known.
+	exec(`UPDATE prediction_vote SET voted_at=$1 WHERE poll_id=$2 AND user_id=$3`, p.ClosesAt, p.ID.Value, viewer.Value+3)
+	checkAI := func(want int) {
+		t.Helper()
+		total := read(scoring.StatsPeriod{ChatID: &chatID, Game: competition.GameCS2}).Total
+		states, err := stats.AIStates(ctx, viewer, []common.PollID{p.ID})
+		status := "STALE"
+		if want == 1 {
+			status = "SAVED"
+		}
+		if err != nil || states[p.ID].Status != status {
+			t.Fatalf("state=%s want=%s err=%v", states[p.ID].Status, status, err)
+		}
+		forecast, err := stats.AIForecast(ctx, p.ID)
+		if err != nil || (forecast != nil) != (want == 1) || total.AI.Count != want || total.Shared.Count != want || total.Model.Count != 1 || total.Eligible != 1 {
+			t.Fatalf("forecast=%t AI=%d shared=%d eligible=%d want AI=%d err=%v", forecast != nil, total.AI.Count, total.Shared.Count, total.Eligible, want, err)
+		}
+	}
+	exec(`UPDATE esport_match SET scheduled_at=$1,actual_started_at=NULL WHERE id=$2`, start, m.ID.Value)
+	checkAI(1)
+	exec(`UPDATE esport_match SET scheduled_at=NULL WHERE id=$1`, m.ID.Value)
+	checkAI(0)
+	exec(`UPDATE esport_match SET scheduled_at=$1 WHERE id=$2`, start, m.ID.Value)
+	exec(`UPDATE ai_poll_entry SET enrolled_at=$1 WHERE poll_id=$2`, start, p.ID.Value)
+	checkAI(0)
+	exec(`UPDATE ai_poll_entry SET enrolled_at=$1 WHERE poll_id=$2`, observed, p.ID.Value)
+	exec(`UPDATE ai_prediction SET predicted_at=$1 WHERE match_id=$2`, start, m.ID.Value)
+	checkAI(0)
+	exec(`UPDATE esport_match SET actual_started_at=$1 WHERE id=$2`, start.Add(time.Minute), m.ID.Value)
+	checkAI(1)
+	exec(`UPDATE ai_prediction SET predicted_at=$1 WHERE match_id=$2`, observed, m.ID.Value)
+	exec(`UPDATE esport_match SET scheduled_at=$1,actual_started_at=$2 WHERE id=$3`, m.ScheduledAt, start, m.ID.Value)
+	exec(`UPDATE prediction_vote SET voted_at=$1 WHERE poll_id=$2 AND user_id=$3`, start, p.ID.Value, viewer.Value+3)
 	exec(`INSERT INTO team(id,game_id,provider_id,external_id,name)
 		SELECT gen_random_uuid(),game_id,provider_id,'comparison-alias','Alias' FROM team WHERE id=$1`, m.SecondTeam.ID.Value)
 	exec(`UPDATE match_poll SET first_team_id=(SELECT id FROM team WHERE external_id='comparison-alias') WHERE id=$1`, p.ID.Value)

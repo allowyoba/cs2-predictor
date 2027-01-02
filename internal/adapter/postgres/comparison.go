@@ -21,7 +21,7 @@ const comparisonOrder = `(CASE
 
 const comparisonPolls = `
  SELECT p.id,p.match_id,g.code AS game,m.series_kind,m.series_size,
- ` + beforeStart + ` AS deadline,v.option_index,po.first_score AS mine_a,po.second_score AS mine_b,
+ ` + beforeStart + ` AS deadline,` + aiDeadline + ` AS ai_deadline,v.option_index,po.first_score AS mine_a,po.second_score AS mine_b,
  CASE WHEN ` + comparisonOrder + `=1 THEN m.first_score ELSE m.second_score END AS actual_a,
  CASE WHEN ` + comparisonOrder + `=1 THEN m.second_score ELSE m.first_score END AS actual_b
  FROM prediction_vote v
@@ -63,8 +63,8 @@ const comparisonPicks = `
   count(*) FILTER(WHERE v.a>v.b) AS left_votes,count(*) FILTER(WHERE v.a<v.b) AS right_votes
   FROM votes v JOIN base b ON b.id=v.id GROUP BY v.id
  ) counts ON counts.id=b.id
- LEFT JOIN ai_poll_entry x ON x.poll_id=b.id AND x.match_id=b.match_id AND x.enrolled_at<b.deadline AND ` + aiOptedIn + `
- LEFT JOIN ai_prediction f ON f.match_id=x.match_id AND f.predicted_at<b.deadline
+ LEFT JOIN ai_poll_entry x ON x.poll_id=b.id AND x.match_id=b.match_id AND x.enrolled_at<b.ai_deadline AND ` + aiOptedIn + `
+ LEFT JOIN ai_prediction f ON f.match_id=x.match_id AND f.predicted_at<b.ai_deadline
  AND f.series_kind=b.series_kind AND f.series_size=b.series_size
  AND ` + aiPublishedOrder + `<>0
  LEFT JOIN poll_internal_odds_snapshot i ON i.poll_id=p.id AND i.recorded_at<b.deadline

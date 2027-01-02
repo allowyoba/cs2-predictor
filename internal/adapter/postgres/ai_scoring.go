@@ -60,10 +60,12 @@ const aiForecastMatchFrom = `
 
 const aiComparisonFrom = aiForecastMatchFrom + ` LEFT JOIN match_settlement ms ON ms.poll_id=p.id`
 
+// A missing kickoff must not turn a poll deadline into proof of timely AI participation.
+const aiDeadline = `CASE WHEN COALESCE(m.actual_started_at,m.scheduled_at) IS NOT NULL
+ THEN LEAST(p.closes_at,COALESCE(m.actual_started_at,m.scheduled_at)) END`
+
 const aiTimelyForecast = `p.match_id=x.match_id
- AND f.predicted_at<p.closes_at AND x.enrolled_at<p.closes_at
- AND f.predicted_at<COALESCE(m.actual_started_at,m.scheduled_at)
- AND x.enrolled_at<COALESCE(m.actual_started_at,m.scheduled_at)`
+ AND f.predicted_at<` + aiDeadline + ` AND x.enrolled_at<` + aiDeadline
 
 const aiSettledForecastEligible = `m.status='FINISHED' AND m.first_score IS NOT NULL AND m.second_score IS NOT NULL AND p.status='CLOSED'
  AND m.series_kind=f.series_kind AND m.series_size=f.series_size
