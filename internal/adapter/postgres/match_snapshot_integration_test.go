@@ -101,6 +101,20 @@ func TestGlobalSnapshotOwnership(t *testing.T) {
 	if err := repo.FinishSnapshot(ctx, first, false); err == nil {
 		t.Fatal("accepted stale acknowledgement")
 	}
+	if err := repo.CheckpointSnapshot(ctx, first, []byte("stale")); err == nil {
+		t.Fatal("accepted stale checkpoint")
+	}
+	if err := repo.CheckpointSnapshot(ctx, second, []byte("progress")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE match_snapshot SET retry_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	third, payload, n, err := repo.ReadSnapshot(ctx)
+	if err != nil || third <= second || n != 2 || string(payload) != "progress" {
+		t.Fatal("checkpoint not restored", err)
+	}
+	second = third
 	abort := errors.New("abort")
 	if err := pg.RunInTx(ctx, pool, func(tx context.Context) error {
 		if err := repo.FinishSnapshot(tx, second, false); err != nil {

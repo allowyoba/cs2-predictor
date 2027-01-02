@@ -36,6 +36,11 @@ func (m *memorySnapshot) ReadSnapshot(context.Context) (int64, []byte, int, erro
 	m.attempts++
 	return 2, m.payload, m.attempts, nil
 }
+func (m *memorySnapshot) CheckpointSnapshot(_ context.Context, _ int64, payload []byte) error {
+	m.payload = payload
+	m.attempts = 1
+	return nil
+}
 func (m *memorySnapshot) FinishSnapshot(_ context.Context, _ int64, abandon bool) error {
 	if m.fail {
 		return errors.New("lost ack")
@@ -210,5 +215,113 @@ func TestMalformedSnapshotRecovery(t *testing.T) {
 	f.sync.ApplyPendingMatches(t.Context())
 	if q.abandoned || q.payload == nil {
 		t.Fatal("older consumer discarded newer data")
+	}
+}
+
+type interruptionQueue struct {
+	*memorySnapshot
+	checkpoints int
+}
+
+func (q *interruptionQueue) CheckpointSnapshot(ctx context.Context, rev int64, data []byte) error {
+	q.checkpoints++
+	if q.checkpoints == 3 {
+		return context.Canceled
+	}
+	return q.memorySnapshot.CheckpointSnapshot(ctx, rev, data)
+}
+
+type countedMatchWrites struct {
+	*fakeSyncCatalog
+	writes int
+	clock  *mutableClock
+}
+
+func (c *countedMatchWrites) SaveMatch(ctx context.Context, m competition.Match) (competition.Match, error) {
+	c.writes++
+	c.clock.t = c.clock.t.Add(time.Second)
+	return c.fakeSyncCatalog.SaveMatch(ctx, m)
+}
+
+func TestSnapshotResumeAfterInterruptedCheckpoint(t *testing.T) {
+	f := newMatchSyncFixture(t)
+	q := &interruptionQueue{memorySnapshot: &memorySnapshot{}}
+	catalog := &countedMatchWrites{fakeSyncCatalog: f.sync.Catalog.(*fakeSyncCatalog), clock: &mutableClock{t: time.Now()}}
+	f.sync.Clock = catalog.clock
+	f.sync.Catalog, f.sync.Snapshots = catalog, q
+	soon := time.Now().UTC().Add(time.Hour)
+	matches := make([]competition.Match, 66)
+	for i := range matches {
+		matches[i] = syncMatch(f.event.ID, &soon)
+	}
+	if err := f.sync.publishMatches(t.Context(), 1, time.Now(), []competition.Event{f.event}, nil, matches); err != nil {
+		t.Fatal(err)
+	}
+	f.sync.ApplyPendingMatches(t.Context())
+	var batch matchSnapshot
+	if err := json.Unmarshal(q.payload, &batch); err != nil || batch.Progress == nil || batch.Progress.Done != 32 || len(batch.Matches) != 66 || catalog.writes != 48 {
+		t.Fatal("checkpoint missing", catalog.writes, err)
+	}
+	f.sync.Snapshots = &memorySnapshot{payload: q.payload}
+	f.sync.ApplyPendingMatches(t.Context())
+	if f.sync.Snapshots.(*memorySnapshot).payload != nil || catalog.writes != 82 || len(catalog.matches) != 66 || f.gateway.sent != 66 {
+		t.Fatal("incorrect replay", catalog.writes, len(catalog.matches), f.gateway.sent)
+	}
+}
+
+func TestSnapshotDoesNotCheckpointPastFailedMatch(t *testing.T) {
+	f := newMatchSyncFixture(t)
+	q := &memorySnapshot{fail: true}
+	f.sync.Snapshots = q
+	soon := time.Now().Add(time.Hour)
+	matches := make([]competition.Match, 34)
+	for i := range matches {
+		matches[i] = syncMatch(f.event.ID, &soon)
+	}
+	catalog := &countedMatchWrites{fakeSyncCatalog: f.sync.Catalog.(*fakeSyncCatalog), clock: &mutableClock{t: time.Now()}}
+	f.sync.Clock, f.sync.Catalog = catalog.clock, catalog
+	catalog.failSaveMatchFor = &matches[17].ID
+	if err := f.sync.publishMatches(t.Context(), 1, time.Now(), []competition.Event{f.event}, nil, matches); err != nil {
+		t.Fatal(err)
+	}
+	f.sync.ApplyPendingMatches(t.Context())
+	var batch matchSnapshot
+	if err := json.Unmarshal(q.payload, &batch); err != nil || batch.Progress == nil || batch.Progress.Done != 16 {
+		t.Fatal("failed match skipped", err)
+	}
+	catalog.failSaveMatchFor = nil
+	q.fail = false
+	f.sync.ApplyPendingMatches(t.Context())
+	if q.payload != nil || f.gateway.sent != 34 {
+		t.Fatal("missed or duplicated poll", f.gateway.sent)
+	}
+}
+
+func TestSnapshotCheckpointRestoresEventWork(t *testing.T) {
+	f := newMatchSyncFixture(t)
+	q := &memorySnapshot{}
+	f.sync.Snapshots = q
+	soon := time.Now().UTC().Add(time.Hour)
+	matches := []competition.Match{syncMatch(f.event.ID, &soon), syncMatch(f.event.ID, &soon)}
+	batch := matchSnapshot{Version: 1, Started: soon.Add(-time.Hour), Events: []common.EventID{f.event.ID}, Matches: []snapshotMatch{snapshotOf(matches[0]), snapshotOf(matches[1])}}
+	offers := map[common.EventID]struct{}{f.event.ID: {}}
+	completions := map[common.EventID]competition.Event{f.event.ID: f.event}
+	if err := f.sync.checkpointMatches(t.Context(), fetchedMatches{snapshot: &batch, revision: 1}, 1, matches[0].ID, offers, completions); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := f.sync.decodeSnapshot(t.Context(), q.payload, 1)
+	if err != nil || !restored.Started.Equal(batch.Started) {
+		t.Fatal("lost original observation", err)
+	}
+	clear(offers)
+	clear(completions)
+	b := fetchedMatches{snapshot: &restored, revision: 2}
+	offset, err := f.sync.resumeSnapshot(t.Context(), b, matches, offers, completions)
+	if err != nil || offset != 1 || len(offers) != 1 || completions[f.event.ID].ID != f.event.ID {
+		t.Fatal("lost pending event work", err)
+	}
+	restored.Progress.Last = common.NewMatchID()
+	if offset, err = f.sync.resumeSnapshot(t.Context(), b, matches, offers, completions); err != nil || offset != 0 {
+		t.Fatal("skipped mismatched prefix", err)
 	}
 }
