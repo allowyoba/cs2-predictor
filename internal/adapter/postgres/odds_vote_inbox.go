@@ -57,20 +57,48 @@ func (r *OddsRepository) applyOddsVote(ctx context.Context, botID, updateID int6
 	return outcome
 }
 
-// A failed or interrupted batch becomes available again without holding a session.
+// Split gateways must agree on the verified identity before accepting updates.
+func (r *OddsRepository) BindGameBot(ctx context.Context, botID int64) error {
+	if botID <= 0 {
+		return errors.New("invalid game bot identity")
+	}
+	var bound int64
+	err := r.pool.QueryRow(ctx, `INSERT INTO game_bot_identity (bot_id) VALUES ($1)
+ ON CONFLICT (singleton) DO UPDATE SET bot_id=game_bot_identity.bot_id
+ RETURNING bot_id`, botID).Scan(&bound)
+	if err != nil {
+		return err
+	}
+	if bound != botID {
+		return errors.New("game bot identity mismatch")
+	}
+	return nil
+}
+
+func (r *OddsRepository) RecoverGameOddsVotes(ctx context.Context) error {
+	return r.recoverOddsVotes(ctx, nil)
+}
+
 func (r *OddsRepository) RecoverOddsVotes(ctx context.Context, botID int64) error {
+	return r.recoverOddsVotes(ctx, &botID)
+}
+
+// A failed or interrupted batch becomes available again without holding a session.
+func (r *OddsRepository) recoverOddsVotes(ctx context.Context, botID *int64) error {
 	work, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	rows, err := r.pool.Query(work, `WITH pending AS (
- SELECT update_id FROM telegram_odds_vote_inbox WHERE bot_id=$1 AND retry_at<=now()
+ SELECT bot_id,update_id FROM telegram_odds_vote_inbox
+ WHERE bot_id=COALESCE($1::bigint,(SELECT bot_id FROM game_bot_identity)) AND retry_at<=now()
  ORDER BY retry_at,update_id LIMIT 32 FOR UPDATE SKIP LOCKED
  )
  UPDATE telegram_odds_vote_inbox v SET retry_at=now()+interval '30 seconds'
- FROM pending p WHERE v.bot_id=$1 AND v.update_id=p.update_id RETURNING v.update_id,v.retry_at`, botID)
+ FROM pending p WHERE v.bot_id=p.bot_id AND v.update_id=p.update_id RETURNING v.bot_id,v.update_id,v.retry_at`, botID)
 	if err != nil {
 		return err
 	}
 	type claim struct {
+		BotID int64
 		ID    int64
 		Until time.Time
 	}
@@ -84,7 +112,7 @@ func (r *OddsRepository) RecoverOddsVotes(ctx context.Context, botID int64) erro
 			return work.Err()
 		}
 		item, stop := context.WithTimeout(work, 2*time.Second)
-		err := r.applyOddsVote(item, botID, c.ID, &c.Until)
+		err := r.applyOddsVote(item, c.BotID, c.ID, &c.Until)
 		stop()
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, prediction.ErrOddsContestClosed) && !errors.Is(err, prediction.ErrOddsVoteSuperseded) {
 			failures = append(failures, err)
