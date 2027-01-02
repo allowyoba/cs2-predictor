@@ -23,7 +23,11 @@ overwritten before migration cannot be reconstructed. Personal returns include
 separate contests even without a native vote.
 
 INSTANT requires a complete internal line observed by publication and a poll
-published before the cutoff. Neither mode charges for a missing series option.
+published before the cutoff. Every scoring mode requires every valid series score and its price, including
+the BO2 draw. A missing outcome removes the whole line from standings and
+personal returns, even for players who picked another outcome. Ordinary points
+and saved selections are preserved. SEPARATE lists only active contests with
+a complete line, matching teams, format and schedule, before actual kickoff.
 Periods without eligible stakes are omitted from the odds filters.
 
 Selecting INSTANT in advanced settings does not change the points scale or ranking visibility.

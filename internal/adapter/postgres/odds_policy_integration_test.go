@@ -134,6 +134,30 @@ func TestOddsPoliciesLifecycleAndIndependentVotes(t *testing.T) {
 	if err != nil || len(allActive) != 1 || allActive[0].ID != separate.ID {
 		t.Fatal("all contests", err)
 	}
+	for _, change := range []string{
+		"DELETE FROM poll_option WHERE poll_id=$1 AND option_index=3",
+		"UPDATE esport_match SET actual_started_at=now()-interval '1 minute' WHERE id=(SELECT match_id FROM match_poll WHERE id=$1)",
+		"UPDATE match_poll SET first_team_id=second_team_id,second_team_id=first_team_id WHERE id=$1",
+		"UPDATE telegram_chat SET active=false WHERE id=(SELECT chat_id FROM match_poll WHERE id=$1)",
+	} {
+		t.Run("unavailable contest", func(t *testing.T) {
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, err = tx.Exec(ctx, change, separate.ID.Value); err != nil {
+				t.Fatal(err)
+			}
+			scoped := pg.WithTx(ctx, tx)
+			if got, err := odds.ActiveOddsContests(scoped, separate.ChatID); err != nil || len(got) != 0 {
+				t.Error("unavailable chat contest", err)
+			}
+			if got, err := odds.ActiveOddsContestsAll(scoped); err != nil || len(got) != 0 {
+				t.Error("unavailable global contest", err)
+			}
+		})
+	}
 	for _, mode := range []prediction.OddsMode{prediction.OddsInfo, prediction.OddsSeparate} {
 		p, err := polls.FindPoll(ctx, saved[mode].ID)
 		if err != nil || p.Odds == nil {
@@ -865,6 +889,31 @@ func TestDualStandingsCorrectResultWithoutChargingMissingOutcome(t *testing.T) {
 	check(2, 2, 1, 1, -1000)
 	check(3, 0, 2, 0, -1000)
 	check(4, 2, 0, 3, price*10-1000)
+	for _, mode := range []prediction.OddsMode{prediction.OddsWait, prediction.OddsLate, prediction.OddsInstant} {
+		t.Run(string(mode), func(t *testing.T) {
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, err = tx.Exec(ctx, "UPDATE poll_odds_policy SET mode=$2 WHERE poll_id=$1", p.ID.Value, mode); err != nil {
+				t.Fatal(err)
+			}
+			scoped := pg.WithTx(ctx, tx)
+			if board, err := odds.OddsLeaderboard(scoped, id, event.ID); err != nil || len(board) != 1 {
+				t.Fatal("complete line missing", err)
+			}
+			if _, err = tx.Exec(ctx, "DELETE FROM poll_option WHERE poll_id=$1 AND option_index=3", p.ID.Value); err != nil {
+				t.Fatal(err)
+			}
+			if board, err := odds.OddsLeaderboard(scoped, id, event.ID); err != nil || len(board) != 0 {
+				t.Fatal("missing outcome charged", err)
+			}
+			if history, err := scores.UserBets(scoped, user, &id, 10); err != nil || len(history) != 1 || history[0].Odds != nil || history[0].Points != 3 {
+				t.Fatal("incorrect history for incomplete line", err)
+			}
+		})
+	}
 	run("UPDATE poll_option SET first_score=5 WHERE poll_id=$1 AND option_index=1", p.ID.Value)
 	if board, err := odds.OddsLeaderboard(ctx, id, event.ID); err != nil || len(board) != 0 {
 		t.Fatal("invalid series line counted", err)
@@ -928,4 +977,45 @@ func closedOddsFixture(t *testing.T) (*pgxpool.Pool, context.Context, prediction
 		t.Fatal(err)
 	}
 	return pool, ctx, p, kickoff
+}
+
+func TestSeparateBO2NeedsDrawEvenWhenPickingWinner(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	start := now.Add(time.Hour)
+	m.Format = competition.SeriesFormat{Kind: competition.FixedMaps, Size: 2}
+	m.ScheduledAt, m.Maps = &start, nil
+	if _, err := pg.NewCompetitionRepository(pool).SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	odds := pg.NewOddsRepository(pool)
+	p := prediction.Poll{ID: common.NewPollID(), ChatID: common.ChatID{Value: -883}, MatchID: m.ID,
+		FirstTeamID: m.FirstTeam.ID, SecondTeamID: m.SecondTeam.ID, OddsMode: prediction.OddsSeparate, OddsFinal: true,
+		ClosesAt: start, Status: prediction.PollOpen, Odds: &prediction.OddsSnapshot{ObservedAt: now, FixtureID: "fixture", Bookmaker: "test",
+			FormatKind: m.Format.Kind, FormatSize: 2, Prices: map[string]int{"2:0": 260, "1:1": 300, "0:2": 350}}}
+	for i, s := range m.Format.PossibleScores() {
+		p.Options = append(p.Options, prediction.Option{Index: i, Score: s})
+	}
+	if _, err := pg.NewPredictionRepository(pool).SavePoll(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	vote := prediction.Vote{PollID: p.ID, UserID: common.UserID{Value: 80}, DisplayName: "Player", OptionIndex: 0, VotedAt: now}
+	if err := odds.SaveOddsVote(ctx, p.ChatID, vote); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM poll_option WHERE poll_id=$1 AND first_score=1 AND second_score=1", p.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := odds.ActiveOddsContests(ctx, p.ChatID); err != nil || len(active) != 0 {
+		t.Fatal("draw missing from active contest", err)
+	}
+	vote.OptionIndex = 2
+	vote.VotedAt = now.Add(time.Second)
+	if err := odds.SaveOddsVote(ctx, p.ChatID, vote); !errors.Is(err, prediction.ErrOddsContestClosed) {
+		t.Fatal("unpriced draw allowed vote change", err)
+	}
+	var index int
+	if err := pool.QueryRow(ctx, "SELECT option_index FROM odds_prediction_vote WHERE poll_id=$1 AND user_id=$2", p.ID.Value, vote.UserID.Value).Scan(&index); err != nil || index != 0 {
+		t.Fatal("prior selection lost", err)
+	}
 }
