@@ -15,7 +15,7 @@ import (
 func (r *PredictionRepository) PendingPublications(ctx context.Context) ([]common.PollID, error) {
 	rows, err := r.pool.Query(ctx, `SELECT a.poll_id FROM match_poll_attempt a JOIN match_poll p ON p.id=a.poll_id
  WHERE a.publication IS NOT NULL AND p.status='OPEN' AND p.telegram_poll_id IS NULL AND p.telegram_message_id IS NULL
- AND p.closes_at>clock_timestamp() ORDER BY p.closes_at FOR UPDATE OF p SKIP LOCKED`)
+ AND p.closes_at>clock_timestamp() ORDER BY p.closes_at,p.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,13 @@ func matchesPrices(p prediction.Poll, pub prediction.Publication) bool {
 		p.Odds.FixtureID == pub.Odds.FixtureID && maps.Equal(p.Odds.Prices, pub.Odds.Prices)
 }
 
-// Called under WithPollLock. Never query a provider or send a replacement.
+// Candidate discovery cannot hold locks across the individual recovery transactions.
+func (r *PredictionRepository) WithPendingPublication(ctx context.Context, id common.PollID, apply func(context.Context, prediction.Poll) error) error {
+	return r.withLockedPoll(ctx, id.Value, `p.id=$1 AND p.status='OPEN' AND p.telegram_poll_id IS NULL
+ AND p.telegram_message_id IS NULL AND p.closes_at>clock_timestamp()`, "FOR UPDATE OF p SKIP LOCKED", apply)
+}
+
+// Called under WithPendingPublication. Never query a provider or send a replacement.
 func (r *PredictionRepository) RestorePublication(ctx context.Context, p prediction.Poll) (*prediction.Poll, error) {
 	if !InTransaction(ctx) {
 		return nil, errors.New("missing recovery transaction")
@@ -76,7 +82,7 @@ func (r *PredictionRepository) RestorePublication(ctx context.Context, p predict
 	var messageID int64
 	var at time.Time
 	err := db.QueryRow(ctx, `SELECT token::text,telegram_poll_id,telegram_message_id,acknowledged_at,publication
- FROM match_poll_attempt WHERE poll_id=$1 AND publication IS NOT NULL FOR UPDATE`, p.ID.Value).Scan(&token, &telegramID, &messageID, &at, &pub)
+ FROM match_poll_attempt WHERE poll_id=$1 AND publication IS NOT NULL FOR UPDATE SKIP LOCKED`, p.ID.Value).Scan(&token, &telegramID, &messageID, &at, &pub)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

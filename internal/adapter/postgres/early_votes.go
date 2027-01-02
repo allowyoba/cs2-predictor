@@ -51,10 +51,13 @@ func (r *PredictionRepository) WithPendingPoll(ctx context.Context, id common.Po
 }
 
 func (r *PredictionRepository) withQueuedVotes(ctx context.Context, key any, filter, lock string, apply func(context.Context, prediction.Poll) error) error {
+	filter += " AND EXISTS (SELECT FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id)"
+	return r.withLockedPoll(ctx, key, filter, "FOR NO KEY UPDATE OF p"+lock, apply)
+}
+
+func (r *PredictionRepository) withLockedPoll(ctx context.Context, key any, filter, lock string, apply func(context.Context, prediction.Poll) error) error {
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
-		row := executor(ctx, r.pool).QueryRow(ctx, pollSelect+" WHERE "+filter+`
- AND EXISTS (SELECT FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id)
- FOR NO KEY UPDATE OF p`+lock, key)
+		row := executor(ctx, r.pool).QueryRow(ctx, pollSelect+" WHERE "+filter+" "+lock, key)
 		poll, err := r.scanPoll(ctx, row)
 		if err != nil || poll == nil {
 			return err
