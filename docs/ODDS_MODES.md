@@ -179,3 +179,16 @@ In Mini App, select a managed group and open **Predictions → Game and tourname
 scoring**. Each inherited value shows the effective parent scale. Only enabled
 games and active subscriptions for upcoming or running tournaments are editable.
 A change saves one selection at a time and leaves other groups untouched.
+
+## Personal comparisons with AI
+
+Personal results compare a player's points with AI on shared polls. The AI
+total includes eligible polls the player skipped within each qualifying chat.
+The query groups by chat before merging results. A match published in two
+groups can therefore contribute twice, each time under its own poll rules.
+
+All-time and tournament comparisons use one SQL statement. Day, month and
+year comparisons first read group time zones, then pass local calendar bounds
+to one grouped query. The database test checks the number of statements,
+including batched queries, and compares individual groups across the date
+line. These reads use saved forecasts and never request a new AI prediction.

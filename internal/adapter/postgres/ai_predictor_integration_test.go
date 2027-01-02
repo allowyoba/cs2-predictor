@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	pg "cybersport-predictor/internal/adapter/postgres"
 	"cybersport-predictor/internal/domain/aipredictor"
@@ -928,6 +930,13 @@ func TestAIRegistrationIsSpecificToEachPoll(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT (SELECT attempts FROM ai_prediction_attempt WHERE match_id=$1),count(*) FROM ai_poll_entry WHERE match_id=$1", m.ID.Value).Scan(&attempts, &entries); err != nil || attempts != 1 || entries != 2 {
 		t.Fatalf("attempts=%d entries=%d err=%v", attempts, entries, err)
 	}
+	run("UPDATE match_poll SET status='CLOSED' WHERE match_id=$1", m.ID.Value)
+	run("UPDATE esport_match SET status='FINISHED',first_score=2,second_score=1 WHERE id=$1", m.ID.Value)
+	run("DELETE FROM pending_match_settlement WHERE match_id=$1", m.ID.Value)
+	run("UPDATE telegram_chat SET timezone='Pacific/Kiritimati' WHERE id=-901")
+	run("UPDATE telegram_chat SET timezone='Pacific/Honolulu' WHERE id=-902")
+	checkComparisonScopes(t, ctx, pool, user, m, start)
+
 }
 
 func TestAIContextRankingCutoff(t *testing.T) {
@@ -962,3 +971,53 @@ func TestAIContextRankingCutoff(t *testing.T) {
 		}
 	}
 }
+
+func checkComparisonScopes(t *testing.T, ctx context.Context, pool *pgxpool.Pool, user common.UserID, m competition.Match, start time.Time) {
+	t.Helper()
+	cfg := pool.Config()
+	trace := new(comparisonTrace)
+	cfg.ConnConfig.Tracer = trace
+	measured, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer measured.Close()
+	repo := pg.NewScoringRepository(measured)
+	east, west := common.ChatID{Value: -901}, common.ChatID{Value: -902}
+	for _, tc := range []struct {
+		period scoring.StatsPeriod
+		chats  []common.ChatID
+		count  int64
+	}{
+		{scoring.AllTime(), []common.ChatID{east, west}, 1},
+		{scoring.ForEvent(m.EventID).ForChat(&west), []common.ChatID{west}, 1},
+		{scoring.AllTime().ForGame(competition.GameDota2), nil, 1},
+		{scoring.ForDay(start.In(chat.ZoneOrDefault("Pacific/Kiritimati"))).ForGame(competition.GameCS2), []common.ChatID{east}, 2},
+		{scoring.ForDay(start.In(chat.ZoneOrDefault("Pacific/Honolulu"))), []common.ChatID{west}, 2},
+	} {
+		trace.queries.Store(0)
+		got, err := repo.UserAIComparisonsByChat(ctx, user, tc.period)
+		if err != nil || len(got) != len(tc.chats) {
+			t.Fatalf("period %s: got %d chats, want %d: %v", tc.period.Kind, len(got), len(tc.chats), err)
+		}
+		if n := trace.queries.Load(); n != tc.count {
+			t.Fatalf("period %s: %d reads, want %d", tc.period.Kind, n, tc.count)
+		}
+		for _, id := range tc.chats {
+			group, err := repo.AIComparisons(ctx, id, tc.period)
+			if err != nil || group.Users[user] == nil || got[id] == nil || *got[id] != *group.Users[user] || got[id].Common != 1 || got[id].Predictions != 1 {
+				t.Fatalf("period %s: group mismatch: %v", tc.period.Kind, err)
+			}
+		}
+	}
+}
+
+type comparisonTrace struct{ voteTrace }
+
+func (*comparisonTrace) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+func (c *comparisonTrace) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {
+	c.queries.Add(1)
+}
+func (*comparisonTrace) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
