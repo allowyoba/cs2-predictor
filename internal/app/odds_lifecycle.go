@@ -174,18 +174,20 @@ func (s *OddsLifecycle) refresh(ctx context.Context, now time.Time) error {
 	}
 	return refreshErr
 }
+func oddsCandidate(m *competition.Match, now time.Time) bool {
+	return m != nil && m.ParticipantsKnown() && m.ScheduledAt != nil && m.Status == competition.MatchNotStarted &&
+		m.ActualStartedAt == nil && m.ScheduledAt.After(now) && prediction.OddsWindow(*m.ScheduledAt, now) != 0
+}
+
 func (s *OddsLifecycle) refreshOne(ctx context.Context, w prediction.OddsWork, now time.Time) error {
 	m, err := s.Catalog.FindMatch(ctx, w.MatchID)
 	if err != nil {
 		return err
 	}
-	if m == nil || !m.ParticipantsKnown() || m.ScheduledAt == nil || m.Status != competition.MatchNotStarted {
+	if !oddsCandidate(m, now) {
 		return nil
 	}
 	window := prediction.OddsWindow(*m.ScheduledAt, now)
-	if window == 0 {
-		return nil
-	}
 	event, err := s.Catalog.FindEvent(ctx, m.EventID)
 	if err != nil {
 		return err

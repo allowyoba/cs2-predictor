@@ -78,18 +78,29 @@ func (p *Provider) MatchOdds(ctx context.Context, m competition.Match, game comp
 }
 
 func pricedSnapshot(priced []fixture, chosen fixture, m competition.Match, sport int, now time.Time, reversed bool, bookie string) (*prediction.OddsSnapshot, string) {
-	for _, f := range priced {
-		if f.ID != chosen.ID || f.Status != 0 || f.Sport != sport || !f.Start.After(now) {
+	var pricedMatch *fixture
+	for i := range priced {
+		f := &priced[i]
+		if f.ID != chosen.ID || f.Sport != sport {
 			continue
 		}
-		// Recheck orientation against this payload: names and schedule can be corrected.
-		_, rev, count := matchingFixture([]fixture{f}, m, sport)
-		if count != 1 || rev != reversed {
-			return nil, "fixture_changed"
+		if pricedMatch != nil {
+			return nil, "fixture_ambiguous"
 		}
-		return snapshot(f, bookie, m.Format, reversed)
+		pricedMatch = f
 	}
-	return nil, "priced_fixture_missing"
+	if pricedMatch == nil {
+		return nil, "priced_fixture_missing"
+	}
+	f := *pricedMatch
+	if f.Tournament != chosen.Tournament || f.Status != 0 || !f.Start.After(now) {
+		return nil, "fixture_changed"
+	}
+	_, rev, reason := matchingFixture([]fixture{f}, m, sport)
+	if reason != "" || rev != reversed {
+		return nil, "fixture_changed"
+	}
+	return snapshot(f, bookie, m.Format, reversed)
 }
 
 func normalize(s string) string {
@@ -101,28 +112,51 @@ func normalize(s string) string {
 	}, s)
 }
 
-func matchingFixture(fixtures []fixture, m competition.Match, sport int) (fixture, bool, int) {
+func (f fixture) orientation(first, second string) (reversed, matches bool) {
+	a := normalize(f.First)
+	if a != first && a != second {
+		return false, false
+	}
+	b := normalize(f.Second)
+	return a == second, a == first && b == second || a == second && b == first
+}
+
+func matchingFixture(fixtures []fixture, m competition.Match, sport int) (fixture, bool, string) {
 	first, second := normalize(m.FirstTeam.Name), normalize(m.SecondTeam.Name)
 	if first == "" || second == "" || first == second {
-		return fixture{}, false, 0
+		return fixture{}, false, "fixture_invalid"
 	}
 	var found fixture
-	reversed := false
-	count := 0
+	var reversed, matched, scheduled, pair bool
 	for _, f := range fixtures {
-		if f.Sport != sport || f.Status != 0 || f.Start.Sub(*m.ScheduledAt) > 30*time.Minute || m.ScheduledAt.Sub(f.Start) > 30*time.Minute {
+		if f.Sport != sport || f.Status != 0 {
 			continue
 		}
-		providerFirst, providerSecond := normalize(f.First), normalize(f.Second)
-		direct := providerFirst == first && providerSecond == second
-		reverse := providerFirst == second && providerSecond == first
-		if direct || reverse {
-			found = f
-			reversed = reverse
-			count++
+		inWindow := f.Start.Sub(*m.ScheduledAt).Abs() <= 30*time.Minute
+		scheduled = scheduled || inWindow
+		reverse, sameTeams := f.orientation(first, second)
+		if !sameTeams {
+			continue
 		}
+		pair = true
+		if !inWindow {
+			continue
+		}
+		if matched {
+			return fixture{}, false, "fixture_ambiguous"
+		}
+		found, reversed, matched = f, reverse, true
 	}
-	return found, reversed, count
+	switch {
+	case matched:
+		return found, reversed, ""
+	case pair:
+		return fixture{}, false, "fixture_schedule_mismatch"
+	case scheduled:
+		return fixture{}, false, "fixture_teams_unmatched"
+	default:
+		return fixture{}, false, "fixture_missing"
+	}
 }
 
 // The ids were checked against /v4/markets; map markets are deliberately excluded.

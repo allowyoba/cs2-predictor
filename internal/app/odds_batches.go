@@ -11,18 +11,7 @@ import (
 )
 
 func (s *OddsLifecycle) refreshBatches(ctx context.Context, work []prediction.OddsWork, now time.Time, provider prediction.OddsBatchProvider) error {
-	groups := map[competition.GameCode][]competition.Match{}
-	var batchErr error
-	for _, w := range work {
-		m, game, err := s.batchCandidate(ctx, w)
-		if err != nil {
-			batchErr = errors.Join(batchErr, err)
-			continue
-		}
-		if m != nil {
-			groups[game] = append(groups[game], *m)
-		}
-	}
+	groups, batchErr := s.oddsGroups(ctx, work)
 	order := make([]competition.GameCode, 0, len(groups))
 	for _, game := range competition.Games {
 		if len(groups[game]) > 0 {
@@ -42,25 +31,57 @@ func (s *OddsLifecycle) refreshBatches(ctx context.Context, work []prediction.Od
 	}
 	return batchErr
 }
-func (s *OddsLifecycle) batchCandidate(ctx context.Context, w prediction.OddsWork) (*competition.Match, competition.GameCode, error) {
-	m, err := s.Catalog.FindMatch(ctx, w.MatchID)
-	if err != nil {
-		return nil, "", err
+
+func (s *OddsLifecycle) oddsGroups(ctx context.Context, work []prediction.OddsWork) (map[competition.GameCode][]competition.Match, error) {
+	seen := make(map[common.MatchID]bool, len(work))
+	ids := make([]common.MatchID, 0, len(work))
+	for _, item := range work {
+		if !seen[item.MatchID] {
+			seen[item.MatchID] = true
+			ids = append(ids, item.MatchID)
+		}
 	}
-	if m == nil || !m.ParticipantsKnown() || m.ScheduledAt == nil || m.Status != competition.MatchNotStarted {
-		return nil, "", nil
+	matches, err := loadMatchBatch(ctx, s.Catalog, ids)
+	if err != nil && s.Log != nil {
+		s.Log.Warn("odds batch lookup failed, retrying individual matches", "reason", common.OperationalFailure(err))
 	}
-	if prediction.OddsWindow(*m.ScheduledAt, s.Clock.Now()) == 0 {
-		return nil, "", nil
+	groups := map[competition.GameCode][]competition.Match{}
+	games := map[common.EventID]competition.GameCode{}
+	var failures error
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		m, loaded := matches[id]
+		if !loaded {
+			m, err = s.Catalog.FindMatch(ctx, id)
+			if err != nil {
+				failures = errors.Join(failures, err)
+				continue
+			}
+		}
+		if !oddsCandidate(m, s.Clock.Now()) {
+			continue
+		}
+		game, known := games[m.EventID]
+		if !known {
+			event, err := s.Catalog.FindEvent(ctx, m.EventID)
+			if err != nil {
+				failures = errors.Join(failures, err)
+				continue
+			}
+			if event == nil {
+				continue
+			}
+			game = event.Game
+			games[m.EventID] = game
+		}
+		groups[game] = append(groups[game], *m)
 	}
-	e, err := s.Catalog.FindEvent(ctx, m.EventID)
-	if err != nil {
-		return nil, "", err
+	for _, matches := range groups {
+		sort.SliceStable(matches, func(i, j int) bool { return matches[i].ScheduledAt.Before(*matches[j].ScheduledAt) })
 	}
-	if e == nil {
-		return nil, "", nil
-	}
-	return m, e.Game, nil
+	return groups, failures
 }
 
 func lookupOddsBatch(ctx context.Context, provider prediction.OddsBatchProvider, matches []competition.Match, game competition.GameCode) (map[common.MatchID]*prediction.OddsSnapshot, map[common.MatchID]string, error) {
