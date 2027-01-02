@@ -41,7 +41,8 @@ func (r *OddsRepository) saveOddsVote(ctx context.Context, chat common.ChatID, v
 	var superseded bool
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
-		if _, err := ex.Exec(ctx, `SELECT id FROM match_poll WHERE id=$1 FOR UPDATE`, v.PollID.Value); err != nil {
+		// Serialize vote changes and closure without blocking the next receipt’s foreign key check.
+		if _, err := ex.Exec(ctx, `SELECT id FROM match_poll WHERE id=$1 FOR NO KEY UPDATE`, v.PollID.Value); err != nil {
 			return err
 		}
 		if err := checkOddsEligibility(ctx, ex, chat, v, updateID != nil); err != nil {

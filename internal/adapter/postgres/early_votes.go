@@ -45,7 +45,7 @@ func (r *PredictionRepository) WithTelegramPoll(ctx context.Context, telegramID 
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		row := executor(ctx, r.pool).QueryRow(ctx, pollSelect+` WHERE p.telegram_poll_id=$1
  AND EXISTS (SELECT FROM early_telegram_vote v WHERE v.telegram_poll_id=$1)
- FOR UPDATE OF p`, telegramID)
+ FOR NO KEY UPDATE OF p`, telegramID)
 		poll, err := r.scanPoll(ctx, row)
 		if err != nil || poll == nil {
 			return err
