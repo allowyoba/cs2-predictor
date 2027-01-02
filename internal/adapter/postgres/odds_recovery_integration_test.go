@@ -4,14 +4,18 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	pg "cybersport-predictor/internal/adapter/postgres"
+	"cybersport-predictor/internal/domain/prediction"
+	"cybersport-predictor/internal/platform/common"
 )
 
 type oddsRecoveryTrace struct {
@@ -112,5 +116,74 @@ func TestParallelOddsRecovery(t *testing.T) {
 	var revisions int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM odds_vote_revision WHERE poll_id=$1", p.ID.Value).Scan(&revisions); err != nil || revisions != 0 {
 		t.Fatal("unexpected duplicate revision", err)
+	}
+}
+
+func TestOddsReceiptDuringVote(t *testing.T) {
+	pool, ctx, p, start := closedOddsFixture(t)
+	repo := pg.NewOddsRepository(pool)
+	receive := func(id int64) error {
+		at := start.Add(-time.Second)
+		lease, err := pg.NewUpdateDeduplicator(pool).Begin(ctx, id, &at)
+		if err != nil {
+			return err
+		}
+		incoming, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		v := prediction.Vote{PollID: p.ID, UserID: common.UserID{Value: id}, DisplayName: "Player", OptionIndex: 0, VotedAt: at}
+		return repo.EnqueueOddsVote(incoming, 1, id, lease.Token, p.ChatID, v)
+	}
+	if err := receive(1001); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := repo.ApplyOddsVote(pg.WithTx(ctx, tx), 1, 1001); err != nil {
+		t.Fatal(err)
+	}
+	if err := receive(1002); err != nil {
+		t.Fatal("second receipt blocked by first vote", err)
+	}
+	for _, lock := range []string{"FOR NO KEY UPDATE", "FOR UPDATE"} {
+		_, err := pool.Exec(ctx, "SELECT id FROM match_poll WHERE id=$1 "+lock+" NOWAIT", p.ID.Value)
+		var busy *pgconn.PgError
+		if !errors.As(err, &busy) || busy.Code != "55P03" {
+			t.Fatalf("expected conflicting %s lock", lock)
+		}
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const key = "mixed-receipts"
+	if _, err := pool.Exec(ctx, "UPDATE match_poll SET telegram_poll_id=$2 WHERE id=$1", p.ID.Value, key); err != nil {
+		t.Fatal(err)
+	}
+	polls := pg.NewPredictionRepository(pool)
+	accepted, err := polls.EnqueueTelegramVote(ctx, 1, key, prediction.TelegramVote{UserID: common.UserID{Value: 1004}, UpdateID: 1004, ReceivedAt: start.Add(-time.Second), OptionIDs: []int{1}, DisplayName: "Player"})
+	if !accepted || err != nil {
+		t.Fatal("native vote missing", err)
+	}
+	entered := false
+	err = polls.WithTelegramPoll(ctx, key, func(context.Context, prediction.Poll) error {
+		entered = true
+		return receive(1003)
+	})
+	if !entered || err != nil {
+		t.Fatal("receipt blocked by native vote", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE telegram_odds_vote_inbox SET retry_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RecoverOddsVotes(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	var votes, left int
+	err = pool.QueryRow(ctx, `SELECT count(*),(SELECT count(*) FROM telegram_odds_vote_inbox)
+ FROM odds_prediction_vote WHERE poll_id=$1 AND voted_at=$2`, p.ID.Value, start.Add(-time.Second)).Scan(&votes, &left)
+	if err != nil || votes != 3 || left != 0 {
+		t.Fatal("lost receipts after rollback", votes, left, err)
 	}
 }

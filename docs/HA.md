@@ -176,7 +176,11 @@ Game runs without Telegram, provider or AI credentials. API owns
 recover-odds-votes with the verified bot ID. Each Gateway claims up to
 32 due receipts with SKIP LOCKED. It releases the connection before
 applying votes. A retry requires the same unexpired 30-second lease.
-The immediate webhook path can still consume its own receipt. Deletion
+The immediate webhook path can still consume its own receipt.
+Both vote writers take FOR NO KEY UPDATE on the poll. This allows the
+foreign key check for a new odds receipt while keeping vote changes,
+closure and settlement mutually exclusive. Receipt time still determines
+eligibility. A queued receipt alone does not grant points. Deletion
 and the vote commit together, so only one transaction can win. Verify
 this timer before replacing game. Compact recovers votes inline before
 advancing odds. On rollback restore the previous game credentials and
