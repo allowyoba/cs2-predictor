@@ -181,7 +181,13 @@ bot needs no database change. Use a separate database for another bot.
 Game owns recover-odds-votes. Before the first binding it leaves receipts
 untouched. Once bound it can drain the inbox even while every Gateway
 is offline. Each Game replica claims up to
-32 due receipts with SKIP LOCKED. It releases the connection before
+32 due receipts with SKIP LOCKED. Within the first 128 due receipts per
+bot, each poll gets one turn before another receives a second turn.
+After a two-second timeout the worker skips further receipts for that poll
+in the current pass. They remain durable and become eligible after lease
+expiry. Other polls can use the remaining ten-second batch budget. A backlog
+beyond the lookahead or several blocked polls can still delay recovery.
+The worker releases the connection before
 applying votes. A retry requires the same unexpired 30-second lease.
 The immediate webhook path can still consume its own receipt.
 Both vote writers take FOR NO KEY UPDATE on the poll. This allows the

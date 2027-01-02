@@ -87,19 +87,30 @@ func (r *OddsRepository) RecoverOddsVotes(ctx context.Context, botID int64) erro
 func (r *OddsRepository) recoverOddsVotes(ctx context.Context, botID *int64) error {
 	work, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	rows, err := r.pool.Query(work, `WITH pending AS (
- SELECT bot_id,update_id FROM telegram_odds_vote_inbox
+	// Rank only a bounded prefix. Lock the selected receipts, not the entire lookahead.
+	rows, err := r.pool.Query(work, `WITH candidates AS (
+ SELECT bot_id,update_id,poll_id,retry_at FROM telegram_odds_vote_inbox
  WHERE bot_id=COALESCE($1::bigint,(SELECT bot_id FROM game_bot_identity)) AND retry_at<=now()
- ORDER BY retry_at,update_id LIMIT 32 FOR UPDATE SKIP LOCKED
- )
+ ORDER BY retry_at,update_id LIMIT 128
+ ), ranked AS (
+ SELECT *,row_number() OVER (PARTITION BY poll_id ORDER BY retry_at,update_id) AS turn FROM candidates
+ ), pending AS (
+ SELECT v.bot_id,v.update_id,r.turn,r.retry_at FROM ranked r
+ JOIN telegram_odds_vote_inbox v USING(bot_id,update_id)
+ WHERE v.retry_at<=now()
+ ORDER BY r.turn,r.retry_at,r.update_id LIMIT 32 FOR UPDATE OF v SKIP LOCKED
+ ), leased AS (
  UPDATE telegram_odds_vote_inbox v SET retry_at=now()+interval '30 seconds'
- FROM pending p WHERE v.bot_id=p.bot_id AND v.update_id=p.update_id RETURNING v.bot_id,v.update_id,v.retry_at`, botID)
+ FROM pending p WHERE v.bot_id=p.bot_id AND v.update_id=p.update_id
+ RETURNING v.bot_id,v.update_id,v.poll_id,v.retry_at,p.turn,p.retry_at AS due
+ ) SELECT bot_id,update_id,poll_id,retry_at FROM leased ORDER BY turn,due,update_id`, botID)
 	if err != nil {
 		return err
 	}
 	type claim struct {
 		BotID int64
 		ID    int64
+		Poll  uuid.UUID
 		Until time.Time
 	}
 	claims, err := pgx.CollectRows(rows, pgx.RowToStructByPos[claim])
@@ -107,12 +118,20 @@ func (r *OddsRepository) recoverOddsVotes(ctx context.Context, botID *int64) err
 		return err
 	}
 	var failures []error
+	stalled := make(map[uuid.UUID]bool)
 	for _, c := range claims {
 		if work.Err() != nil {
 			return work.Err()
 		}
+		if stalled[c.Poll] {
+			continue
+		}
 		item, stop := context.WithTimeout(work, 2*time.Second)
 		err := r.applyOddsVote(item, c.BotID, c.ID, &c.Until)
+		// A slow poll keeps its leases for the next sweep. Other polls can still run.
+		if err != nil && errors.Is(item.Err(), context.DeadlineExceeded) {
+			stalled[c.Poll] = true
+		}
 		stop()
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, prediction.ErrOddsContestClosed) && !errors.Is(err, prediction.ErrOddsVoteSuperseded) {
 			failures = append(failures, err)

@@ -206,3 +206,68 @@ func TestOddsReceiptDuringVote(t *testing.T) {
 		t.Fatal("lost receipts after rollback", votes, left, err)
 	}
 }
+
+func TestOddsRecoveryFairness(t *testing.T) {
+	pool, ctx, busy, start := closedOddsFixture(t)
+	other := busy
+	other.ID = common.NewPollID()
+	other.ChatID = common.ChatID{Value: -884}
+	if _, err := pool.Exec(ctx, "INSERT INTO telegram_chat(id,title) VALUES(-884,'Independent')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.NewPredictionRepository(pool).SavePoll(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	repo := pg.NewOddsRepository(pool)
+	if err := repo.BindGameBot(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range []prediction.Poll{busy, other} {
+		n := 32
+		if i == 1 {
+			n = 1
+		}
+		_, err := pool.Exec(ctx, `INSERT INTO telegram_odds_vote_inbox(bot_id,update_id,poll_id,chat_id,user_id,option_index,display_name,received_at,retry_at)
+ SELECT 1,i+$4::int,$1,$2,i+$4::int,0,'Fixture',$3,now() FROM generate_series(1,$5::int) i`, p.ID.Value, p.ChatID.Value, start.Add(-time.Second), i*32, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertVotes := func(want int) {
+		t.Helper()
+		var votes, independent, pending int
+		err := pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE poll_id=$1 AND voted_at=$2),
+    (SELECT count(*) FROM telegram_odds_vote_inbox) FROM odds_prediction_vote`, other.ID.Value, start.Add(-time.Second)).Scan(&votes, &independent, &pending)
+		if err != nil || votes != want || independent != 1 || pending != 33-want {
+			t.Fatalf("votes=%d independent=%d pending=%d err=%v", votes, independent, pending, err)
+		}
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err = tx.Exec(ctx, "SELECT id FROM match_poll WHERE id=$1 FOR UPDATE", busy.ID.Value); err != nil {
+		t.Fatal(err)
+	}
+	limit, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	err = repo.RecoverGameOddsVotes(limit)
+	if limit.Err() != nil {
+		t.Error("one busy poll exhausted the recovery window")
+	}
+	if err == nil {
+		t.Error("poll lock timeout was not reported")
+	}
+	assertVotes(1)
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE telegram_odds_vote_inbox SET retry_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RecoverGameOddsVotes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertVotes(33)
+}
