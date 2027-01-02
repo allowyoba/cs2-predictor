@@ -14,6 +14,7 @@ import (
 	"cybersport-predictor/internal/domain/scoring"
 	"cybersport-predictor/internal/platform/common"
 	"errors"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"io"
 	"log/slog"
 	"testing"
@@ -877,25 +878,9 @@ func TestDualStandingsCorrectResultWithoutChargingMissingOutcome(t *testing.T) {
 }
 
 func TestClosedContestReplaysOnlyAuthorizedPreStartReceipts(t *testing.T) {
-	pool, ctx, m := normalizationFixture(t)
-	polls := pg.NewPredictionRepository(pool)
+	pool, ctx, p, kickoff := closedOddsFixture(t)
 	odds := pg.NewOddsRepository(pool)
 	dedup := pg.NewUpdateDeduplicator(pool)
-	kickoff := time.Now().UTC().Truncate(time.Microsecond).Add(-10 * time.Minute)
-	m.ActualStartedAt = &kickoff
-	m.Score = &competition.MatchScore{First: 2}
-	m.Status = competition.MatchFinished
-	if _, err := pg.NewCompetitionRepository(pool).SaveMatch(ctx, m); err != nil {
-		t.Fatal(err)
-	}
-	q := &prediction.OddsSnapshot{ObservedAt: kickoff.Add(-time.Hour), FixtureID: "fixture", Bookmaker: "test", FormatKind: m.Format.Kind, FormatSize: m.Format.Size, Prices: map[string]int{"2:0": 250, "2:1": 350, "0:2": 450, "1:2": 550}}
-	p := prediction.Poll{ID: common.NewPollID(), ChatID: common.ChatID{Value: -883}, MatchID: m.ID, FirstTeamID: m.FirstTeam.ID, SecondTeamID: m.SecondTeam.ID, OddsMode: prediction.OddsSeparate, Odds: q, OddsFinal: true, ClosesAt: *m.ScheduledAt, BotManagedDeadline: true, Status: prediction.PollClosed}
-	for i, s := range m.Format.PossibleScores() {
-		p.Options = append(p.Options, prediction.Option{Index: i, Score: s})
-	}
-	if _, err := polls.SavePoll(ctx, p); err != nil {
-		t.Fatal(err)
-	}
 	v := prediction.Vote{PollID: p.ID, UserID: common.UserID{Value: 42}, DisplayName: "Player", OptionIndex: 0, VotedAt: kickoff.Add(-time.Second)}
 	if err := odds.SaveOddsVote(ctx, p.ChatID, v); !errors.Is(err, prediction.ErrOddsContestClosed) {
 		t.Fatal("direct post-close write accepted", err)
@@ -921,4 +906,26 @@ func TestClosedContestReplaysOnlyAuthorizedPreStartReceipts(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT option_index,(SELECT count(*) FROM prediction_vote) FROM odds_prediction_vote WHERE poll_id=$1`, p.ID.Value).Scan(&option, &native); err != nil || option != 0 || native != 0 {
 		t.Fatal("incorrect replay or native vote mutation", err)
 	}
+}
+
+func closedOddsFixture(t *testing.T) (*pgxpool.Pool, context.Context, prediction.Poll, time.Time) {
+	t.Helper()
+	pool, ctx, m := normalizationFixture(t)
+	polls := pg.NewPredictionRepository(pool)
+	kickoff := time.Now().UTC().Truncate(time.Microsecond).Add(-10 * time.Minute)
+	m.ActualStartedAt = &kickoff
+	m.Score = &competition.MatchScore{First: 2}
+	m.Status = competition.MatchFinished
+	if _, err := pg.NewCompetitionRepository(pool).SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	q := &prediction.OddsSnapshot{ObservedAt: kickoff.Add(-time.Hour), FixtureID: "fixture", Bookmaker: "test", FormatKind: m.Format.Kind, FormatSize: m.Format.Size, Prices: map[string]int{"2:0": 250, "2:1": 350, "0:2": 450, "1:2": 550}}
+	p := prediction.Poll{ID: common.NewPollID(), ChatID: common.ChatID{Value: -883}, MatchID: m.ID, FirstTeamID: m.FirstTeam.ID, SecondTeamID: m.SecondTeam.ID, OddsMode: prediction.OddsSeparate, Odds: q, OddsFinal: true, ClosesAt: *m.ScheduledAt, BotManagedDeadline: true, Status: prediction.PollClosed}
+	for i, s := range m.Format.PossibleScores() {
+		p.Options = append(p.Options, prediction.Option{Index: i, Score: s})
+	}
+	if _, err := polls.SavePoll(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	return pool, ctx, p, kickoff
 }

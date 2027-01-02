@@ -167,7 +167,11 @@ follow the producer revision in PostgreSQL. Retain one collector until
 provider usage and freshness have been measured under failover.
 
 Game runs without Telegram, provider or AI credentials. API owns
-recover-odds-votes under a shared lock with the verified bot ID. Verify
+recover-odds-votes with the verified bot ID. Each Gateway claims up to
+32 due receipts with SKIP LOCKED. It releases the connection before
+applying votes. A retry requires the same unexpired 30-second lease.
+The immediate webhook path can still consume its own receipt. Deletion
+and the vote commit together, so only one transaction can win. Verify
 this timer before replacing game. Compact recovers votes inline before
 advancing odds. On rollback restore the previous game credentials and
 verify its odds lifecycle before stopping the new API timer. Match the compact settings
