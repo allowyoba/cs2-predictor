@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"cybersport-predictor/internal/adapter/pandascore"
 	pg "cybersport-predictor/internal/adapter/postgres"
 	"cybersport-predictor/internal/app"
@@ -105,6 +107,34 @@ func TestAsyncMapRefresh(t *testing.T) {
 	if err != nil || claimed == nil {
 		t.Fatal("claim", err)
 	}
+	corrected := append([]competition.MapScore(nil), claimed.Maps...)
+	corrected[1].Second = 11
+	expire()
+	if err := repo.FinishMapRefresh(ctx, m.ID, token, corrected); err == nil {
+		t.Fatal("expired correction accepted")
+	}
+	check(2)
+	claim := func() uuid.UUID {
+		t.Helper()
+		expire()
+		match, id, err := repo.ClaimMapRefresh(ctx, time.Hour)
+		if err != nil || match == nil {
+			t.Fatal("reclaim", err)
+		}
+		return id
+	}
+	token = claim()
+	if err := repo.FinishMapRefresh(ctx, m.ID, token, corrected); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.FinishMapRefresh(ctx, m.ID, token, claimed.Maps); err == nil {
+		t.Fatal("replayed correction accepted")
+	}
+	updated, err := repo.FindMatch(ctx, m.ID)
+	if err != nil || updated == nil || len(updated.Maps) != 2 || updated.Maps[1].Second != 11 || len(updated.Streams) != 1 {
+		t.Fatal("correction lost", err)
+	}
+	token = claim()
 	m.FirstTeam, m.SecondTeam = m.SecondTeam, m.FirstTeam
 	save()
 	if err := repo.FinishMapRefresh(ctx, m.ID, token, claimed.Maps); err == nil {

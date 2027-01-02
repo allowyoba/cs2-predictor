@@ -33,7 +33,7 @@ func (p *Provider) MapScores(ctx context.Context, m competition.Match) ([]compet
 		return nil, err
 	}
 	results := mapGameScores(games, first, second)
-	if !competition.CompleteMaps(results, m.Score) {
+	if !m.Format.CompleteMaps(results, m.Score) {
 		return nil, nil
 	}
 	return results, nil
