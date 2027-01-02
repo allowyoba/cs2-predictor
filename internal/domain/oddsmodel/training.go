@@ -32,12 +32,13 @@ func ExportTraining(w io.Writer, history []Match, since time.Time) error {
 			return
 		}
 		recentFirst, recentSecond := rating.recent[match.First], rating.recent[match.Second]
+		prices := match.prematchPrices(match.Format.PossibleScores())
 		writeErr = encoder.Encode(trainingExample{
 			StartsAt: match.StartedAt, AvailableAt: match.AvailableAt, Format: match.Format.Kind,
 			Size: match.Format.Size, First: match.Final.First, Second: match.Final.Second,
 			MapChance: rating.mapProbability(match), RecentChance: logistic(recentFirst.strength - recentSecond.strength),
 			FirstMaps: rating.teams[match.First].maps, SecondMaps: rating.teams[match.Second].maps,
-			MarketPrices: match.MarketPrices, FreshMarket: match.hasFreshMarket(),
+			MarketPrices: prices, FreshMarket: prices != nil && match.hasFreshMarket(),
 		})
 	})
 	return writeErr
