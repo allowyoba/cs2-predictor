@@ -4325,9 +4325,20 @@
     const exactTiebreak = switchRow({ kind: 'exact-tiebreak', on: chat.exact_tiebreak === true }, (on) => patch({ exact_tiebreak: on }), t('ui.exact_tiebreak'));
     const quietSilent = switchRow({ kind: 'quiet-silent', on: chat.quiet_silent === true }, (on) => patch({ quiet_silent: on }), t('ui.quiet_silent'));
     const aiRanked = switchRow({ kind: 'ai-ranked', on: chat.ai_benchmark_ranked === true }, (on) => patch({ai_benchmark_ranked: on}), t('ui.ai_ranked'));
-    const scoring = settingSelect(card, 'scoring-mode-' + chat.id, 'ui.scoring_mode', chat.points_mode || 'current', {
+    const scales = {
       current: 'ui.scoring_mode_current', distance: 'ui.scoring_mode_distance', exact: 'ui.scoring_mode_exact', series: 'ui.scoring_mode_series',
-    }, (value) => patch({ points_mode: value }));
+    };
+    const scoring = settingSelect(card, 'scoring-mode-' + chat.id, 'ui.scoring_mode', chat.points_mode || 'current', scales,
+      (value) => patch({ points_mode: value }));
+    const scopes = chat.points_scopes || [];
+    const gameScales = new Map(scopes.filter(s => !s.event).map(s => [s.game, s.mode]));
+    const overrides = scopes.map(({ game, event, name, mode }) => {
+      const parent = (event && gameScales.get(game)) || chat.points_mode || 'current';
+      const label = event ? gameLabel(game) + ' · ' + name : gameLabel(game);
+      return settingSelect(card, 'scale-' + chat.id + '-' + (event || game), 'ui.scoring_mode', mode || 'inherit',
+        { inherit: 'ui.scale_inherit', ...scales }, value => patch({ points_scope: { game, event, mode: value } }),
+        label, t(scales[parent]));
+    });
     const notificationMode = settingSelect(card, 'notification-mode-' + chat.id, 'ui.notification_mode', String(chat.notification_mode ?? 0), {
       0: 'ui.notification_mode_0', 1: 'ui.notification_mode_1', 2: 'ui.notification_mode_2', 3: 'ui.notification_mode_3',
     }, (value) => patch({ notification_mode: Number(value) }));
@@ -4390,7 +4401,9 @@
     card.append(
       section('games', 'ui.game_settings', [topTier, publication, ...gameControls]),
       section('polls', 'ui.poll_settings', [
-        scoring, el('p', 'field-hint', t('ui.scoring_hint')), exactTiebreak, pollMediaSetting(chat, patch),
+        scoring, el('p', 'field-hint', t('ui.scoring_hint')),
+        overrides.length && section('scales', 'ui.scale_scopes', [el('p', 'field-hint', t('ui.scale_help')), ...overrides]),
+        exactTiebreak, pollMediaSetting(chat, patch),
         ...(grouped.get('polls') || []), el('p', 'field-hint', t('ui.poll_options_hint')),
         categorySection('ai', [aiRanked]), section('odds', 'ui.odds_section', oddsControls),
       ]),
@@ -4424,14 +4437,14 @@
     return from && to && from !== to ? from + '–' + to : t('ui.not_set');
   }
 
-  function settingSelect(card, id, labelKey, current, choices, write) {
+  function settingSelect(card, id, labelKey, current, choices, write, labelText, inherited) {
     const row = el('div', 'setting-row setting-select');
-    const label = el('label', null, t(labelKey));
+    const label = el('label', null, labelText || t(labelKey));
     const select = el('select');
     select.id = id;
     label.htmlFor = id;
     for (const [value, key] of Object.entries(choices)) {
-      const option = el('option', null, t(key));
+      const option = el('option', null, value === 'inherit' && inherited ? t(key) + ' · ' + inherited : t(key));
       option.value = value;
       option.selected = value === current;
       select.append(option);

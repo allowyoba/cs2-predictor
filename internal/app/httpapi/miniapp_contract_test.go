@@ -131,8 +131,9 @@ func sampleSettings() settingsDTO {
 			ID: -100, Title: "Прогнозы", Locale: "RU", Timezone: "Europe/Moscow",
 			PreviewMatchID: "11111111-1111-1111-1111-111111111111", StreamLanguage: "RU", TopTierOnly: true, PreferHLTVFlag: true,
 			QuietFrom: 60, QuietTo: 480, CanManage: true,
-			Games:  []gameToggleDTO{{Game: "CS2", Enabled: true, AutoSubscribe: true}},
-			Notify: []switchDTO{{Category: "matches", Kind: "digests", On: true}},
+			PointsScopes: []pointsScopeDTO{{Game: "CS2", Mode: "series"}},
+			Games:        []gameToggleDTO{{Game: "CS2", Enabled: true, AutoSubscribe: true}},
+			Notify:       []switchDTO{{Category: "matches", Kind: "digests", On: true}},
 		}},
 	}
 }
