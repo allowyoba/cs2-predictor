@@ -113,13 +113,13 @@ func oddsTargets(matches []competition.Match, fixtures []fixture, sport int, now
 			quotes[m.ID] = nil
 			continue
 		}
-		chosen, reversed, count := matchingFixture(fixtures, m, sport)
-		if count != 1 {
+		chosen, reversed, reason := matchingFixture(fixtures, m, sport)
+		if reason == "" && (strings.TrimSpace(chosen.ID) == "" || chosen.Tournament <= 0 || !chosen.Start.After(now)) {
+			reason = "fixture_invalid"
+		}
+		if reason != "" {
 			if reasons != nil {
-				reasons[m.ID] = "fixture_missing"
-				if count > 1 {
-					reasons[m.ID] = "fixture_ambiguous"
-				}
+				reasons[m.ID] = reason
 			}
 			quotes[m.ID] = nil
 			continue
@@ -129,9 +129,12 @@ func oddsTargets(matches []competition.Match, fixtures []fixture, sport int, now
 	return targets
 }
 func (p *Provider) applyQuotes(targets []quoteTarget, priced []fixture, sport int, now, observedAt time.Time, quotes map[common.MatchID]*prediction.OddsSnapshot, reasons map[common.MatchID]string) {
+	if observedAt.After(now) {
+		now = observedAt
+	}
 	for _, target := range targets {
 		// A slow response must not turn a live price into a pre-match quote.
-		if !observedAt.Before(*target.match.ScheduledAt) || !observedAt.Before(target.fixture.Start) {
+		if observedAt.IsZero() || !observedAt.Before(*target.match.ScheduledAt) || !observedAt.Before(target.fixture.Start) {
 			quotes[target.match.ID] = nil
 			if reasons != nil {
 				reasons[target.match.ID] = "market_unavailable"
@@ -175,7 +178,7 @@ func (p *Provider) cachedTournament(ctx context.Context, sport, id int, now, cut
 }
 func (p *Provider) cacheTournament(ctx context.Context, sport, id int, priced []fixture, now, observedAt time.Time) error {
 	if observedAt.IsZero() {
-		// Caches without timestamps may serve quotes but cannot refresh their expiry.
+		// Do not manufacture freshness for undated boards.
 		return nil
 	}
 	expires := observedAt.Add(oddsCacheTTL)

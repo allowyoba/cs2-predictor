@@ -204,3 +204,22 @@ func TestMarketPreviewOnlyForOptedInActiveAudience(t *testing.T) {
 		t.Fatal("stale team order")
 	}
 }
+
+func TestScoringAndPreviewAttemptBucketsAreIndependent(t *testing.T) {
+	pool, ctx, m := normalizationFixture(t)
+	at := time.Now().UTC().Truncate(15 * time.Minute)
+	for _, store := range []*pg.OddsRepository{pg.NewMarketPreviews(pool, "test"), pg.NewOddsRepository(pool)} {
+		for _, reason := range []string{"quote_found", "quota_exhausted", "provider_deferred"} {
+			for range 2 {
+				if err := store.RecordOddsAttempt(ctx, m.ID, 4, reason, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	var scoring, market, throttled int
+	err := pool.QueryRow(ctx, `SELECT sum(attempts) FILTER(WHERE reason='scoring:quote_found'),sum(attempts) FILTER(WHERE reason='market:quote_found'),sum(attempts) FILTER(WHERE reason NOT LIKE '%:quote_found') FROM match_odds_attempt WHERE match_id=$1`, m.ID.Value).Scan(&scoring, &market, &throttled)
+	if err != nil || scoring != 2 || market != 2 || throttled != 4 {
+		t.Fatal(scoring, market, throttled, err)
+	}
+}

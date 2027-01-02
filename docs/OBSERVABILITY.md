@@ -512,7 +512,27 @@ For odds, compare `poll_odds_policy.state` with the latest
 `match_odds_search.checked_at`, `search_window` and quote presence. That
 table stores the latest search only. Join `match_odds_attempt` for 15-minute
 rollups of unmatched or ambiguous fixtures, unavailable markets, exhausted
-quota and provider deferrals.
+quota and provider deferrals. New reasons start with `scoring:` for the
+competition or `market:` for optional market previews. Unprefixed historical
+entries cannot reliably distinguish these paths. Compare market attempts
+with `market_odds_search` and `poll_market_preview`. For new market attempts, `fixture_missing` means no scheduled
+fixture for the game within 30 minutes. `fixture_teams_unmatched` means
+that window contained other pairings. `fixture_schedule_mismatch` means
+the same team names appeared only outside the window. None of these
+outcomes confirms that a team alias is valid. A changed fixture can indicate a revised start,
+tournament, status or team orientation. Count API usage separately in
+`provider_request_budget` because matches can share one cached response.
+
+```sql
+SELECT g.code, m.series_kind, m.series_size, a.reason,
+       count(DISTINCT a.match_id) AS fixtures, sum(a.attempts) AS attempts
+FROM match_odds_attempt a
+JOIN esport_match m ON m.id=a.match_id
+JOIN tournament_event e ON e.id=m.event_id
+JOIN game g ON g.id=e.game_id
+WHERE a.last_at >= now() - interval '30 days'
+GROUP BY 1,2,3,4 ORDER BY 1,2,3,4;
+```
 
 ## Republish a saved tournament recap
 

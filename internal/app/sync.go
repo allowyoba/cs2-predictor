@@ -582,27 +582,37 @@ func (s *CompetitionSynchronization) finishMatchBatch(ctx context.Context, repor
 }
 
 func (s *CompetitionSynchronization) loadPreviousMatches(ctx context.Context, batch []competition.Match) map[common.MatchID]*competition.Match {
-	catalog, ok := s.Catalog.(interface {
-		FindMatchesByIDs(context.Context, []common.MatchID) ([]competition.Match, error)
-	})
-	if !ok || len(batch) < 2 {
-		return nil
-	}
 	ids := make([]common.MatchID, 0, len(batch))
-	previous := make(map[common.MatchID]*competition.Match, len(batch))
 	for _, match := range batch {
 		ids = append(ids, match.ID)
-		previous[match.ID] = nil
+	}
+	previous, err := loadMatchBatch(ctx, s.Catalog, ids)
+	if err != nil {
+		s.Log.Warn("batch match lookup failed, falling back to individual lookups", "error", err)
+	}
+	return previous
+}
+
+// A nil map requests individual lookups. A nil entry means the match was absent.
+func loadMatchBatch(ctx context.Context, source competition.Catalog, ids []common.MatchID) (map[common.MatchID]*competition.Match, error) {
+	catalog, ok := source.(interface {
+		FindMatchesByIDs(context.Context, []common.MatchID) ([]competition.Match, error)
+	})
+	if !ok || len(ids) < 2 {
+		return nil, nil
 	}
 	matches, err := catalog.FindMatchesByIDs(ctx, ids)
 	if err != nil {
-		s.Log.Warn("batch match lookup failed, falling back to individual lookups", "error", err)
-		return nil
+		return nil, err
+	}
+	previous := make(map[common.MatchID]*competition.Match, len(ids))
+	for _, id := range ids {
+		previous[id] = nil
 	}
 	for i := range matches {
 		previous[matches[i].ID] = &matches[i]
 	}
-	return previous
+	return previous, nil
 }
 
 func compareMatchResultPriority(a, b competition.Match) int {

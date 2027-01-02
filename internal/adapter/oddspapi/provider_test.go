@@ -115,7 +115,7 @@ func TestNoPricesFromSuspendedMarketOrAmbiguousFixture(t *testing.T) {
 	now := time.Now()
 	m := competition.Match{ScheduledAt: &now, FirstTeam: &competition.Team{Name: "A"}, SecondTeam: &competition.Team{Name: "B"}}
 	f = fixture{ID: "f", First: "A", Second: "B", Sport: 17, Start: now}
-	if _, _, count := matchingFixture([]fixture{f, f}, m, 17); count != 2 {
+	if _, _, reason := matchingFixture([]fixture{f, f}, m, 17); reason != "fixture_ambiguous" {
 		t.Fatal("ambiguous fixture accepted")
 	}
 }
@@ -306,6 +306,64 @@ func TestCacheAgeByResponseType(t *testing.T) {
 		raw, seen, err := p.cachedResponseSince(context.Background(), tc.key, now, time.Time{})
 		if err != nil || (len(raw) > 0) != tc.hit || (tc.hit && !seen.Equal(at)) {
 			t.Fatalf("cache age: %+v %v %v", tc, seen, err)
+		}
+	}
+}
+
+func TestRepricedFixtureMustStillBeUniqueAndPrematch(t *testing.T) {
+	now := time.Date(2026, 12, 1, 13, 0, 0, 0, time.UTC)
+	start := now.Add(20 * time.Minute)
+	match := competition.Match{ID: common.NewMatchID(), ScheduledAt: &start, FirstTeam: &competition.Team{Name: "A"}, SecondTeam: &competition.Team{Name: "B"}, Format: competition.SeriesFormat{Kind: competition.BestOf, Size: 1}}
+	line := market{Active: true, Outcomes: map[string]outcome{}}
+	for _, key := range []string{"171", "172"} {
+		line.Outcomes[key] = outcome{Players: map[string]selection{"0": {Active: true, Price: 1.9}}}
+	}
+	f := fixture{ID: "one", Tournament: 1, Sport: 17, Start: start, First: "A", Second: "B", Odds: map[string]bookmaker{"book": {Active: true, Markets: map[string]market{"171": line}}}}
+	early, changed := f, f
+	early.Start = now.Add(time.Minute)
+	changed.Tournament = 2
+	provider := Provider{Bookmaker: "book"}
+	seen := early.Start
+	for _, tc := range []struct {
+		name  string
+		rows  []fixture
+		at    time.Time
+		valid bool
+	}{
+		{"before corrected start", []fixture{early}, seen.Add(-time.Second), true},
+		{"at corrected start", []fixture{early}, seen, false},
+		{"after corrected start", []fixture{early}, seen.Add(time.Second), false},
+		{"changed tournament", []fixture{changed}, seen, false},
+		{"duplicate", []fixture{f, f}, seen, false},
+		{"unknown time", []fixture{f}, time.Time{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			quotes := map[common.MatchID]*prediction.OddsSnapshot{}
+			reasons := map[common.MatchID]string{}
+			provider.applyQuotes([]quoteTarget{{match: match, fixture: f}}, tc.rows, 17, now, tc.at, quotes, reasons)
+			if q, ok := quotes[match.ID]; !ok || (q != nil) != tc.valid || (reasons[match.ID] == "") != tc.valid {
+				t.Fatal("incorrect board admission")
+			}
+		})
+	}
+}
+
+func TestMissingFixtureReasonsDoNotRelaxMatching(t *testing.T) {
+	now := time.Now()
+	m := competition.Match{ScheduledAt: &now, FirstTeam: &competition.Team{Name: "A"}, SecondTeam: &competition.Team{Name: "B"}}
+	other := fixture{Sport: 17, Start: now, First: "A", Second: "C"}
+	moved := fixture{Sport: 17, Start: now.Add(31 * time.Minute), First: "B", Second: "A"}
+	for _, tc := range []struct {
+		fixtures []fixture
+		reason   string
+	}{
+		{nil, "fixture_missing"},
+		{[]fixture{other}, "fixture_teams_unmatched"},
+		{[]fixture{other, moved}, "fixture_schedule_mismatch"},
+		{[]fixture{moved, other}, "fixture_schedule_mismatch"},
+	} {
+		if _, _, reason := matchingFixture(tc.fixtures, m, 17); reason != tc.reason {
+			t.Errorf("reason %s, want %s", reason, tc.reason)
 		}
 	}
 }
