@@ -61,6 +61,7 @@ services:
     command: ["data"]
     environment:
       <<: *database
+      PANDASCORE_MAP_SCORES_ENABLED: "true"
       PANDASCORE_TOKEN: fixture-token
       PANDASCORE_BASE_URL: http://mock:8090
       VALVE_VRS_ENABLED: "true"

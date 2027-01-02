@@ -154,6 +154,7 @@
           ansible.builtin.assert:
             that:
               - "('job=\"market-previews\"' in item.stdout) == (item.item == 'data')"
+              - "('job=\"cs2-map-refresh\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"enrichment-valve-vrs\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"enrichment-opendota-rankings\"' in item.stdout) == (item.item == 'data')"
               - "('job=\"roster-sync\"' in item.stdout) == (item.item == 'data')"

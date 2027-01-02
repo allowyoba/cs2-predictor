@@ -2,11 +2,11 @@ package pandascore
 
 import (
 	"context"
-	"cybersport-predictor/internal/domain/competition"
 	"errors"
 	"sort"
 	"strconv"
-	"time"
+
+	"cybersport-predictor/internal/domain/competition"
 )
 
 type mapGameDTO struct {
@@ -17,70 +17,26 @@ type mapGameDTO struct {
 	Map      namedDTO    `json:"map"`
 	Scores   []resultDTO `json:"rounds_score"`
 }
-type mapsCacheEntry struct {
-	Results []competition.MapScore
-	Until   time.Time
-}
 
-func (p *Provider) mapScores(ctx context.Context, m competition.Match) []competition.MapScore {
-	if !p.config.MapScoresEnabled || m.Status != competition.MatchFinished || !m.ParticipantsKnown() {
-		return nil
+func (p *Provider) MapScores(ctx context.Context, m competition.Match) ([]competition.MapScore, error) {
+	if !p.config.MapScoresEnabled || m.Status != competition.MatchFinished || !m.ParticipantsKnown() || m.Score == nil || !m.Format.IsFinalScore(*m.Score) {
+		return nil, nil
 	}
-	key := m.ID.Value.String() + ":" + m.FirstTeam.ID.Value.String() + ":" + m.SecondTeam.ID.Value.String()
-	if m.Score != nil {
-		key += ":" + m.Score.String()
+	id, e := strconv.ParseInt(m.ExternalID, 10, 64)
+	first, e1 := strconv.ParseInt(m.FirstTeam.ExternalID, 10, 64)
+	second, e2 := strconv.ParseInt(m.SecondTeam.ExternalID, 10, 64)
+	if e != nil || id <= 0 || e1 != nil || e2 != nil || first <= 0 || second <= 0 || first == second {
+		return nil, errors.New("invalid map identifiers")
 	}
-	result, _, _ := p.mapsFetch.Do(key, func() (any, error) {
-		now := p.now()
-		if cached, ok := p.cachedMapScores(key, now); ok {
-			return cached, nil
-		}
-		return p.fetchMapScores(ctx, m, key, now), nil
-	})
-	scores, _ := result.([]competition.MapScore)
-	return scores
-}
-
-func (p *Provider) cachedMapScores(key string, now time.Time) ([]competition.MapScore, bool) {
-	p.mapsMu.Lock()
-	defer p.mapsMu.Unlock()
-	for cachedKey, cached := range p.maps {
-		if !now.Before(cached.Until) {
-			delete(p.maps, cachedKey)
-		}
-	}
-	cached, ok := p.maps[key]
-	return cached.Results, ok
-}
-
-func (p *Provider) fetchMapScores(ctx context.Context, m competition.Match, key string, now time.Time) []competition.MapScore {
-	games, err := fetchPages[mapGameDTO](ctx, p, "/csgo/matches/"+m.ExternalID+"/games", -1)
-	ttl := 15 * time.Minute
-	var results []competition.MapScore
+	games, err := fetchPages[mapGameDTO](ctx, p, "/csgo/matches/"+strconv.FormatInt(id, 10)+"/games", -1)
 	if err != nil {
-		if !errors.Is(err, ErrRequestBudget) {
-			p.log.Warn("map scores unavailable", "error", err)
-		}
-		ttl = time.Hour
-	} else {
-		first, err1 := strconv.ParseInt(m.FirstTeam.ExternalID, 10, 64)
-		second, err2 := strconv.ParseInt(m.SecondTeam.ExternalID, 10, 64)
-		if err1 == nil && err2 == nil {
-			results = mapGameScores(games, first, second)
-		}
-		if completeMaps(results, m.Score) {
-			ttl = 24 * time.Hour
-		} else {
-			results = nil
-		}
+		return nil, err
 	}
-	p.mapsMu.Lock()
-	defer p.mapsMu.Unlock()
-	if p.maps == nil {
-		p.maps = map[string]mapsCacheEntry{}
+	results := mapGameScores(games, first, second)
+	if !competition.CompleteMaps(results, m.Score) {
+		return nil, nil
 	}
-	p.maps[key] = mapsCacheEntry{Results: results, Until: now.Add(ttl)}
-	return results
+	return results, nil
 }
 func mapGameScores(games []mapGameDTO, first, second int64) []competition.MapScore {
 	sort.Slice(games, func(i, j int) bool { return games[i].Position < games[j].Position })
@@ -97,30 +53,4 @@ func mapGameScores(games []mapGameDTO, first, second int64) []competition.MapSco
 		out = append(out, competition.MapScore{Position: game.Position, Name: game.Map.Name, First: a, Second: b})
 	}
 	return out
-}
-
-func (p *Provider) optionalMapScores(ctx context.Context, m competition.Match, game competition.GameCode) []competition.MapScore {
-	if game != competition.GameCS2 {
-		return nil
-	}
-	return p.mapScores(ctx, m)
-}
-
-// Only a complete snapshot may replace previously confirmed maps.
-func completeMaps(maps []competition.MapScore, score *competition.MatchScore) bool {
-	if score == nil || len(maps) == 0 || len(maps) != score.First+score.Second {
-		return false
-	}
-	var wins competition.MatchScore
-	for i, m := range maps {
-		if m.Position != i+1 || m.First < 0 || m.Second < 0 || m.First == m.Second {
-			return false
-		}
-		if m.First > m.Second {
-			wins.First++
-		} else {
-			wins.Second++
-		}
-	}
-	return wins == *score
 }
