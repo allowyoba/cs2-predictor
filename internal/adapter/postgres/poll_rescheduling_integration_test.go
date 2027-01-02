@@ -247,12 +247,18 @@ func TestPollDeadlineClaimsAndVoteRecovery(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE deadline_response SET available_at=now()"); err != nil {
 		t.Fatal(err)
 	}
+	if ok, err := catalog.PollDeadlineCurrent(ctx, firstBatch[0].Check, now); err != nil || ok {
+		t.Fatal("expired owner accepted before reclaim", err)
+	}
+	if err := catalog.AckDeadlineResponse(ctx, firstBatch[0].Check); err == nil {
+		t.Fatal("expired owner removed queued answer")
+	}
 	secondBatch, err := restarted.ClaimDeadlineResponses(ctx, 4)
 	if err != nil || len(secondBatch) != 1 || secondBatch[0].Check.Attempt != 2 {
 		t.Fatal("deadline recovery", err)
 	}
-	if err := catalog.AckDeadlineResponse(ctx, firstBatch[0].Check); err != nil {
-		t.Fatal(err)
+	if err := catalog.AckDeadlineResponse(ctx, firstBatch[0].Check); err == nil {
+		t.Fatal("previous attempt acknowledged replacement")
 	}
 	if ok, err := catalog.PollDeadlineCurrent(ctx, firstBatch[0].Check, now); err != nil || ok {
 		t.Fatal("expired owner accepted", err)

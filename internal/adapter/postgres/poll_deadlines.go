@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"cybersport-predictor/internal/domain/competition"
@@ -78,10 +79,10 @@ func (r *CompetitionRepository) PollDeadlineCurrent(ctx context.Context, check c
 	err := executor(ctx, r.pool).QueryRow(ctx, `SELECT EXISTS(
  SELECT 1 FROM esport_match m JOIN match_poll p ON p.match_id=m.id
  WHERE m.id=$1 AND m.event_id=$2 AND m.version=$3 AND m.poll_checked_deadline=$4 AND m.deadline_revision=$6
- AND ($7::int=0 OR EXISTS (SELECT 1 FROM deadline_response r WHERE r.match_id=m.id AND r.revision=$6 AND r.attempts=$7 AND r.deadline>now()))
+ AND ($7::int=0 OR EXISTS (SELECT 1 FROM deadline_response r WHERE r.match_id=m.id AND r.revision=$6 AND r.attempts=$7 AND r.deadline=$4 AND r.match_version=$3 AND r.available_at>clock_timestamp() AND r.deadline>clock_timestamp()))
  AND (m.poll_schedule_observed_at IS NULL OR m.poll_schedule_observed_at<=$5)
  AND m.status IN ('NOT_STARTED','POSTPONED') AND p.status='OPEN' AND p.bot_managed_deadline
- AND p.telegram_message_id IS NOT NULL AND p.closes_at=$4)`, check.MatchID.Value, check.EventID.Value, check.Version, check.Deadline, observed, check.Revision, check.Attempt).Scan(&current)
+ AND p.telegram_message_id IS NOT NULL AND p.closes_at=$4 FOR UPDATE OF m,p)`, check.MatchID.Value, check.EventID.Value, check.Version, check.Deadline, observed, check.Revision, check.Attempt).Scan(&current)
 	return current, err
 }
 
@@ -134,6 +135,11 @@ func (r *CompetitionRepository) ClaimDeadlineResponses(ctx context.Context, limi
 }
 
 func (r *CompetitionRepository) AckDeadlineResponse(ctx context.Context, check competition.MatchDeadlineCheck) error {
-	_, err := executor(ctx, r.pool).Exec(ctx, `DELETE FROM deadline_response WHERE match_id=$1 AND revision=$2 AND attempts=$3`, check.MatchID.Value, check.Revision, check.Attempt)
+	tag, err := executor(ctx, r.pool).Exec(ctx, `DELETE FROM deadline_response
+ WHERE match_id=$1 AND revision=$2 AND attempts=$3 AND attempts>0 AND match_version=$4 AND deadline=$5
+ AND available_at>clock_timestamp() AND deadline>clock_timestamp()`, check.MatchID.Value, check.Revision, check.Attempt, check.Version, check.Deadline)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errors.New("deadline response lease lost")
+	}
 	return err
 }
