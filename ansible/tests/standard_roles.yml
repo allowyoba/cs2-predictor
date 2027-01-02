@@ -1,0 +1,66 @@
+---
+- name: Admit the grouped plan before changing any running component
+  ansible.builtin.include_role:
+    name: pool_budget
+  vars:
+    pool_sizes: "{{ grouped_caps }}"
+    pool_instances: "{{ grouped_caps.keys() | list }}"
+
+- name: Stop standalone owners before grouping
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['stop'] + standalone_roles }}"
+  changed_when: true
+
+- name: Start grouped roles on the existing database
+  ansible.builtin.command:
+    argv: "{{ grouped_args + ['up', '--wait', '--no-deps', 'game', 'data'] }}"
+  changed_when: true
+
+- name: Read grouped role timers and pool limits
+  ansible.builtin.command:
+    argv: "{{ grouped_args + ['exec', '-T', item, 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
+  loop: [game, data]
+  register: grouped_metrics
+  changed_when: false
+  no_log: true
+
+- name: Require each grouped process to retain its original job registrations
+  ansible.builtin.assert:
+    that:
+      - (item.stdout | regex_findall(timer_pattern) | sort) == (expected | regex_findall(timer_pattern) | sort)
+      - (item.stdout | regex_findall(timer_pattern) | length) > 1
+      - (item.stdout | regex_findall('(?m)^database_pool_max_connections ([0-9]+)$')) == [grouped_caps[group] | string]
+  vars:
+    pair: "{{ ['game', 'scheduler'] if item.item == 'game' else ['data', 'intelligence'] }}"
+    group: "{{ pair | join('-') }}"
+    expected: "{{ job_metrics.results | selectattr('item', 'in', pair) | map(attribute='stdout') | join('\n') }}"
+  loop: "{{ grouped_metrics.results }}"
+  no_log: true
+
+- name: Drain grouped roles before rollback
+  ansible.builtin.command:
+    argv: "{{ grouped_args + ['stop', 'game', 'data'] }}"
+  changed_when: true
+
+- name: Restore standalone roles and check readiness
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['up', '--wait', '--no-deps'] + standalone_roles }}"
+  changed_when: true
+
+- name: Read restored role registrations
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', item, 'curl', '-fsS', 'http://localhost:8080/metrics'] }}"
+  loop: "{{ standalone_roles }}"
+  register: restored_metrics
+  changed_when: false
+  no_log: true
+
+- name: Verify the original roles regained their own timers and pool limits
+  ansible.builtin.assert:
+    that:
+      - (item.stdout | regex_findall(timer_pattern) | sort) == (original | regex_findall(timer_pattern) | sort)
+      - (item.stdout | regex_findall('(?m)^database_pool_max_connections ([0-9]+)$')) == [pool_sizes[item.item] | string]
+  vars:
+    original: "{{ job_metrics.results | selectattr('item', 'equalto', item.item) | map(attribute='stdout') | first }}"
+  loop: "{{ restored_metrics.results }}"
+  no_log: true

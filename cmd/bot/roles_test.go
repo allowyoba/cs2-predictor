@@ -90,3 +90,20 @@ func TestDeclaredProviderJobs(t *testing.T) {
 		}
 	}
 }
+
+func TestStandardRoleOwnership(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"enrichment-valve-vrs", "enrichment-cache-hltv", "shadow-PROPLINE"}
+	for _, m := range regexp.MustCompile(`runBackground(?:After)?\("([^"]+)"`).FindAllSubmatch(src, -1) {
+		names = append(names, string(m[1]))
+	}
+	for _, name := range names {
+		if roleGameScheduler.runs(name) != (roleGame.runs(name) || roleScheduler.runs(name)) ||
+			roleDataIntelligence.runs(name) != (roleData.runs(name) || roleIntelligence.runs(name)) {
+			t.Errorf("wrong standard owner for %s", name)
+		}
+	}
+}

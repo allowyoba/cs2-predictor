@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -510,6 +511,36 @@ func TestSchedulerUsesOnlyOperationalSettings(t *testing.T) {
 		t.Setenv("TELEGRAM_BOT_TOKEN", "")
 		if _, err := LoadSchedulerConfig(); err == nil {
 			t.Fatal("scheduler needs Telegram for commands and webhook checks")
+		}
+	})
+}
+
+func TestStandardRoleConfig(t *testing.T) {
+	withEnv(t, map[string]string{"TELEGRAM_BOT_TOKEN": "fixture", "TELEGRAM_WEBHOOK_SECRET": "unused", "OPENROUTER_API_KEY": " fixture ", "PANDASCORE_TOKEN": "fixture", "DATABASE_POOL_SIZE": ""}, func() {
+		t.Setenv("DIGEST_CHECK_DELAY_MS", "12345")
+		game, err := LoadGameSchedulerConfig()
+		if err != nil || game.DatabasePoolSize != 20 || game.Telegram.Token == "" || game.Telegram.WebhookSecret != "" || game.OpenRouterAPIKey != "" || game.PandaScore.Token != "" || game.DigestCheckDelay.Milliseconds() != 12345 {
+			t.Fatal("game scheduler config", err)
+		}
+		data, err := LoadDataConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		both, err := LoadDataIntelligenceConfig()
+		if err != nil || both.Telegram.Token != "" || both.OpenRouterAPIKey != "fixture" || both.DatabasePoolSize != data.DatabasePoolSize+1 {
+			t.Fatal("combined collector config", err)
+		}
+		t.Setenv("DATABASE_POOL_SIZE", strconv.Itoa(data.DatabasePoolSize-1))
+		if _, err := LoadDataIntelligenceConfig(); err == nil {
+			t.Fatal("missing AI lock capacity")
+		}
+		t.Setenv("OPENROUTER_API_KEY", "")
+		if cfg, err := LoadDataIntelligenceConfig(); err != nil || cfg.OpenRouterAPIKey != "" {
+			t.Fatal("AI must be optional", err)
+		}
+		t.Setenv("DATABASE_POOL_SIZE", "19")
+		if _, err := LoadGameSchedulerConfig(); err == nil {
+			t.Fatal("undersized game scheduler")
 		}
 	})
 }
