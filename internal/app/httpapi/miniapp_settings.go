@@ -83,6 +83,7 @@ type chatSettingsDTO struct {
 	// has no quiet window at all.
 	QuietFrom             int                    `json:"quiet_from"`
 	QuietTo               int                    `json:"quiet_to"`
+	PointsScopes          []pointsScopeDTO       `json:"points_scopes,omitempty"`
 	PointsMode            competition.PointsMode `json:"points_mode"`
 	NotificationMode      chat.NotificationMode  `json:"notification_mode"`
 	EventTableMode        chat.EventTableMode    `json:"event_table_mode"`
@@ -487,6 +488,7 @@ type chatPatch struct {
 	PreferHLTVFlag            *bool                   `json:"prefer_hltv_flags"`
 	QuietFrom                 *int                    `json:"quiet_from"`
 	QuietTo                   *int                    `json:"quiet_to"`
+	PointsScope               *pointsScopeDTO         `json:"points_scope"`
 	PointsMode                *competition.PointsMode `json:"points_mode"`
 	NotificationMode          *chat.NotificationMode  `json:"notification_mode"`
 	EventTableMode            *chat.EventTableMode    `json:"event_table_mode"`
@@ -551,7 +553,7 @@ func getChatSettingsHandler(deps MiniAppDeps, store MiniAppSettings, switches co
 			http.Error(w, "chat not found", http.StatusNotFound)
 			return
 		}
-		view, err := chatSettingsView(r.Context(), switches, *settings)
+		view, err := managedSettingsView(r.Context(), store, switches, *settings)
 		if err != nil {
 			miniAppError(w, deps.Log, "group settings unavailable", err)
 			return
@@ -637,7 +639,7 @@ func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switc
 		if updated == nil || !updated.Active {
 			return errChatSettingsNotFound
 		}
-		view, err = chatSettingsView(txCtx, switches, *updated)
+		view, err = managedSettingsView(txCtx, store, switches, *updated)
 		return err
 	})
 	return view, err
@@ -645,6 +647,14 @@ func updateManagedChatSettings(ctx context.Context, store MiniAppSettings, switc
 
 //nolint:gocyclo // a patch of N independent optional fields is N independent branches; splitting it would only move the same count into helpers that each read worse
 func applyChatPatch(ctx context.Context, store MiniAppSettings, switches common.NotifySwitchboard, settings chat.Settings, patch chatPatch) error {
+	if patch.PointsScope != nil {
+		other := patch
+		other.PointsScope = nil
+		if other != (chatPatch{}) {
+			return errInvalidSetting
+		}
+		return applyPointsScope(ctx, store, settings.ChatID, *patch.PointsScope)
+	}
 	if patch.OddsPreset != nil {
 		policy, points, err := prediction.OddsPreset(*patch.OddsPreset)
 		if err != nil || patch.OddsPolicy != nil || patch.PointsMode != nil {

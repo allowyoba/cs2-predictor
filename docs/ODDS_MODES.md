@@ -174,3 +174,8 @@ matches the parent. Changing the group preset preserves these selections.
 The bot refreshes unsent drafts before publication. Published polls and pending
 delivery confirmations retain their original scale. Overrides affect points
 only. Odds publication and ranking visibility remain group settings.
+
+In Mini App, select a managed group and open **Predictions → Game and tournament
+scoring**. Each inherited value shows the effective parent scale. Only enabled
+games and active subscriptions for upcoming or running tournaments are editable.
+A change saves one selection at a time and leaves other groups untouched.

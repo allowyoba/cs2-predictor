@@ -47,6 +47,7 @@ try {
   const dashboardScopes = [];
   let autoSubscribe = true;
   let pollMediaMode;
+  const pointsScopes = [{ game: 'DOTA2', mode: 'series' }, { game: 'DOTA2', event: 'cup', name: 'Cup <A>', mode: '' }];
   let oddsPolicy = { enabled: false, mode: 'INFO', rankings: 'BOTH', primary: 'ODDS' };
   let quiet = { quiet_from: 1380, quiet_to: 510, quiet_silent: true };
   const holidayNotify = ['holiday_new_year', 'holiday_christmas', 'holiday_victory_day'].map((kind) => ({ kind, category: 'holidays', on: false }));
@@ -316,8 +317,13 @@ try {
         const entry = holidayNotify.find((entry) => entry.kind === savedNotify.kind);
         assert.ok(entry, 'unknown holiday preference'); entry.on = savedNotify.on;
       }
+      if (route.request().method() === 'PATCH' && route.request().postDataJSON().points_scope) {
+        const scope = route.request().postDataJSON().points_scope;
+        assert.deepEqual(scope, { game: 'DOTA2', event: 'cup', mode: scope.mode });
+        pointsScopes[1].mode = scope.mode === 'inherit' ? '' : scope.mode;
+      }
       return route.fulfill({ json: { id: -556, title: 'Other Chat', locale: 'EN', timezone: 'UTC', notify: [...holidayNotify, { kind: "model_odds", category: "polls", on: false }], can_start_setup: setupAllowed, ...quiet,
-        preview_match_id: 'card-fixture', poll_media_mode: pollMediaMode, odds_policy: oddsPolicy,
+        points_scopes: pointsScopes, preview_match_id: 'card-fixture', poll_media_mode: pollMediaMode, odds_policy: oddsPolicy,
         games: [{ game: 'DOTA2', enabled: true, auto_subscribe: autoSubscribe }] } });
     }
     if (routePath.endsWith('/me/settings')) {
@@ -1172,6 +1178,19 @@ try {
   assert.equal(changedSettings, beforeReview, 'no PATCH while waiting for approval');
   const pollsSection = page.locator('[data-settings-section="-556:polls"]');
   if (!await pollsSection.evaluate((section) => section.open)) await pollsSection.locator('summary').first().click();
+  const scales = pollsSection.locator('[data-settings-section="-556:scales"]');
+  await scales.locator('summary').click();
+  const cup = scales.locator('#scale--556-cup');
+  assert.match(await cup.locator('option:checked').textContent(), /Inherit.*Series/i);
+  for (const mode of ['exact', 'inherit']) {
+    const saved = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chats/-556/settings'));
+    await cup.selectOption(mode);
+    assert.equal((await saved).status(), 200);
+    await page.waitForFunction(value => document.querySelector('#scale--556-cup')?.value === value && !document.querySelector('#scale--556-cup').disabled, mode);
+    assert.equal(pointsScopes[0].mode, 'series');
+    assert.equal(pointsScopes[1].mode, mode === 'inherit' ? '' : mode);
+  }
+  await scales.locator('summary').click();
   const cardMode = pollsSection.locator('select[id^="poll-card-mode-"]');
   const cardImage = pollsSection.locator('img.poll-media-preview');
   const saveCard = pollsSection.getByRole('button', { name: 'Save card appearance' });
@@ -1192,7 +1211,7 @@ try {
   assert.ok(await playbackHint.isVisible());
   assert.equal(await cardMode.getAttribute('aria-describedby'), await playbackHint.getAttribute('id'));
   assert.equal(animationPreviews, 0);
-  const scoring = pollsSection.getByLabel('Points system', { exact: true });
+  const scoring = pollsSection.getByLabel('Group scoring', { exact: true });
   const previousViewport = page.viewportSize();
   for (const width of [320, 360, 390, 412, 430]) {
     await page.setViewportSize({ width, height: 844 });

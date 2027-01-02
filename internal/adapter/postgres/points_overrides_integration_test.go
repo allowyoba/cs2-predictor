@@ -46,6 +46,10 @@ func TestPointsOverrideSnapshot(t *testing.T) {
 	set(cs, m.EventID, competition.PointsExact, true)
 	set(cs, m.EventID, competition.PointsExact, false)
 	refresh(competition.PointsExact)
+	scopes, err := chats.PointsScopes(ctx, id)
+	if err != nil || len(scopes) != 3 || scopes[0].Game != cs || scopes[0].Mode != competition.PointsSeries || scopes[1].EventID != m.EventID || scopes[1].Mode != competition.PointsExact || scopes[2].Game != dota {
+		t.Fatal("incorrect editable scopes", err)
+	}
 	games, event, err := chats.PointsOverrides(ctx, id, m.EventID)
 	if err != nil || event != competition.PointsExact || games[cs] != competition.PointsSeries || games[dota] != competition.PointsDistance {
 		t.Fatal("wrong scopes", err)
@@ -80,4 +84,8 @@ func TestPointsOverrideSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	set(cs, none, competition.PointsSeries, false)
+	scopes, err = chats.PointsScopes(ctx, id)
+	if err != nil || len(scopes) != 1 || scopes[0].Game != dota {
+		t.Fatal("disabled game visible", err)
+	}
 }

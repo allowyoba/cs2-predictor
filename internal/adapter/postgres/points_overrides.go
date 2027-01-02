@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"cybersport-predictor/internal/domain/chat"
 	"cybersport-predictor/internal/domain/competition"
 	"cybersport-predictor/internal/platform/common"
 	"github.com/google/uuid"
@@ -68,4 +69,37 @@ func (r *ChatRepository) SetPointsOverride(ctx context.Context, id common.ChatID
  ON CONFLICT(chat_id,game_id,event_id) DO UPDATE SET points_mode=excluded.points_mode
  WHERE chat_points_override.points_mode<>excluded.points_mode RETURNING 1
  ) SELECT * FROM removed UNION ALL SELECT * FROM saved`, id.Value, game, optionalEvent(event), mode)
+}
+
+// Fetch enabled games and editable tournaments together, including inherited rows.
+func (r *ChatRepository) PointsScopes(ctx context.Context, id common.ChatID) ([]chat.PointsScope, error) {
+	rows, err := executor(ctx, r.pool).Query(ctx, `WITH scopes AS (
+ SELECT game_id,NULL::uuid event_id,'' AS name FROM chat_enabled_game WHERE chat_id=$1
+ UNION ALL
+ SELECT e.game_id,e.id,e.name FROM event_subscription s
+ JOIN tournament_event e ON e.id=s.event_id
+ JOIN chat_enabled_game eg ON eg.chat_id=s.chat_id AND eg.game_id=e.game_id
+ WHERE s.chat_id=$1 AND s.active AND e.status IN ('UPCOMING','RUNNING') AND (e.ends_at IS NULL OR e.ends_at>now())
+ )
+ SELECT g.code,s.event_id,s.name,COALESCE(o.points_mode,'') FROM scopes s
+ JOIN game g ON g.id=s.game_id
+ LEFT JOIN chat_points_override o ON o.chat_id=$1 AND o.game_id=s.game_id AND o.event_id IS NOT DISTINCT FROM s.event_id
+ ORDER BY g.code,s.event_id IS NOT NULL,s.name,s.event_id`, id.Value)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []chat.PointsScope
+	for rows.Next() {
+		var scope chat.PointsScope
+		var event *uuid.UUID
+		if err := rows.Scan(&scope.Game, &event, &scope.EventName, &scope.Mode); err != nil {
+			return nil, err
+		}
+		if event != nil {
+			scope.EventID.Value = *event
+		}
+		result = append(result, scope)
+	}
+	return result, rows.Err()
 }
