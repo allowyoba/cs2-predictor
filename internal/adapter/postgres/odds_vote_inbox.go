@@ -39,7 +39,7 @@ func (r *OddsRepository) ApplyOddsVote(ctx context.Context, botID, updateID int6
 		if err != nil {
 			return err
 		}
-		outcome = r.saveOddsVote(tx, chat, v, true)
+		outcome = r.saveOddsVote(tx, chat, v, &updateID)
 		if errors.Is(outcome, prediction.ErrOddsVoteSuperseded) || errors.Is(outcome, prediction.ErrOddsContestClosed) {
 			return nil
 		}

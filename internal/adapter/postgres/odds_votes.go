@@ -14,57 +14,73 @@ func (r *ChatRepository) OddsLeaderboardPeriod(ctx context.Context, id common.Ch
 	return NewOddsRepository(r.pool).OddsLeaderboardPeriod(ctx, id, p)
 }
 func (r *OddsRepository) SaveOddsVote(ctx context.Context, chat common.ChatID, v prediction.Vote) error {
-	return r.saveOddsVote(ctx, chat, v, false)
+	return r.saveOddsVote(ctx, chat, v, nil)
 }
-func (r *OddsRepository) saveOddsVote(ctx context.Context, chat common.ChatID, v prediction.Vote, replay bool) error {
+
+func newerTelegramUpdate(incoming, stored *int64) bool {
+	return incoming != nil && stored != nil && *incoming > *stored
+}
+
+func checkOddsEligibility(ctx context.Context, ex dbtx, chat common.ChatID, v prediction.Vote, replay bool) error {
+	var eligible bool
+	err := ex.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM match_poll p JOIN telegram_chat c ON c.id=p.chat_id JOIN poll_odds_policy op ON op.poll_id=p.id JOIN poll_odds_snapshot os ON os.poll_id=p.id JOIN esport_match m ON m.id=p.match_id JOIN poll_option_odds o ON o.poll_id=p.id AND o.option_index=$3 WHERE p.id=$1 AND p.chat_id=$2 AND c.active
+ AND (p.status='OPEN' OR ($5 AND p.status='CLOSED' AND p.bot_managed_deadline
+ AND LEAST(p.closes_at,m.actual_started_at)<=now()))
+ AND op.mode='SEPARATE' AND op.state='READY' AND `+completeSeriesOptions+` AND os.observed_at<=$4 AND p.closes_at>$4 AND m.scheduled_at=p.closes_at AND (m.status='NOT_STARTED' OR ($5 AND m.status IN ('RUNNING','FINISHED') AND m.actual_started_at IS NOT NULL))
+ AND COALESCE(m.actual_started_at,m.scheduled_at)>$4 AND m.series_kind=os.format_kind AND m.series_size=os.format_size AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=1 AND t.team_id=p.first_team_id) AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=2 AND t.team_id=p.second_team_id))`, v.PollID.Value, chat.Value, v.OptionIndex, v.VotedAt, replay).Scan(&eligible)
+	if err != nil {
+		return err
+	}
+	if !eligible {
+		return prediction.ErrOddsContestClosed
+	}
+	return nil
+}
+
+func (r *OddsRepository) saveOddsVote(ctx context.Context, chat common.ChatID, v prediction.Vote, updateID *int64) error {
 	var superseded bool
 	err := RunInTx(ctx, r.pool, func(ctx context.Context) error {
 		ex := executor(ctx, r.pool)
 		if _, err := ex.Exec(ctx, `SELECT id FROM match_poll WHERE id=$1 FOR UPDATE`, v.PollID.Value); err != nil {
 			return err
 		}
-		var eligible bool
-		err := ex.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM match_poll p JOIN telegram_chat c ON c.id=p.chat_id JOIN poll_odds_policy op ON op.poll_id=p.id JOIN poll_odds_snapshot os ON os.poll_id=p.id JOIN esport_match m ON m.id=p.match_id JOIN poll_option_odds o ON o.poll_id=p.id AND o.option_index=$3 WHERE p.id=$1 AND p.chat_id=$2 AND c.active
- AND (p.status='OPEN' OR ($5 AND p.status='CLOSED' AND p.bot_managed_deadline
- AND LEAST(p.closes_at,m.actual_started_at)<=now()))
- AND op.mode='SEPARATE' AND op.state='READY' AND `+completeSeriesOptions+` AND os.observed_at<=$4 AND p.closes_at>$4 AND m.scheduled_at=p.closes_at AND (m.status='NOT_STARTED' OR ($5 AND m.status IN ('RUNNING','FINISHED') AND m.actual_started_at IS NOT NULL))
- AND COALESCE(m.actual_started_at,m.scheduled_at)>$4 AND m.series_kind=os.format_kind AND m.series_size=os.format_size AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=1 AND t.team_id=p.first_team_id) AND EXISTS(SELECT 1 FROM match_team t WHERE t.match_id=m.id AND t.position=2 AND t.team_id=p.second_team_id))`, v.PollID.Value, chat.Value, v.OptionIndex, v.VotedAt, replay).Scan(&eligible)
-		if err != nil {
-			return err
-		}
-		if !eligible {
-			return prediction.ErrOddsContestClosed
-		}
-		if _, err := ex.Exec(ctx, `INSERT INTO telegram_user(id,username,display_name,created_at,updated_at) VALUES($1,$2,$3,now(),now()) ON CONFLICT(id) DO UPDATE SET username=excluded.username,display_name=excluded.display_name,updated_at=now()`, v.UserID.Value, v.Username, v.DisplayName); err != nil {
+		if err := checkOddsEligibility(ctx, ex, chat, v, updateID != nil); err != nil {
 			return err
 		}
 		// A delayed callback can still be the last valid choice after a kickoff correction.
 		var last time.Time
 		var option int
-		err = ex.QueryRow(ctx, `SELECT voted_at,option_index FROM odds_prediction_vote WHERE poll_id=$1 AND user_id=$2`, v.PollID.Value, v.UserID.Value).Scan(&last, &option)
+		var previousID *int64
+		err := ex.QueryRow(ctx, `SELECT voted_at,option_index,telegram_update_id FROM odds_prediction_vote WHERE poll_id=$1 AND user_id=$2`, v.PollID.Value, v.UserID.Value).Scan(&last, &option, &previousID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		at := v.VotedAt.Truncate(time.Microsecond)
-		if !last.IsZero() {
-			if at.Equal(last) {
-				superseded = option != v.OptionIndex
-				return nil
-			}
+		// Timestamps define eligibility. Only compare Telegram IDs within the same instant.
+		if at.Equal(last) && !newerTelegramUpdate(updateID, previousID) {
+			superseded = option != v.OptionIndex
+			return nil
+		}
+		if !last.IsZero() && !at.Equal(last) {
 			if at.Before(last) {
 				superseded = true
-				last, option = at, v.OptionIndex
+				last, option, previousID = at, v.OptionIndex, updateID
 			}
-			if _, err = ex.Exec(ctx, `INSERT INTO odds_vote_revision(poll_id,user_id,voted_at,option_index)
- VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, v.PollID.Value, v.UserID.Value, last, option); err != nil {
+			if _, err = ex.Exec(ctx, `INSERT INTO odds_vote_revision(poll_id,user_id,voted_at,option_index,telegram_update_id)
+ VALUES ($1,$2,$3,$4,$5) ON CONFLICT (poll_id,user_id,voted_at) DO UPDATE
+ SET option_index=excluded.option_index,telegram_update_id=excluded.telegram_update_id
+ WHERE odds_vote_revision.telegram_update_id<excluded.telegram_update_id`, v.PollID.Value, v.UserID.Value, last, option, previousID); err != nil {
 				return err
 			}
 			if superseded {
 				return nil
 			}
 		}
-		_, err = ex.Exec(ctx, `INSERT INTO odds_prediction_vote(poll_id,user_id,option_index,voted_at) VALUES($1,$2,$3,$4)
- ON CONFLICT(poll_id,user_id) DO UPDATE SET option_index=excluded.option_index,voted_at=excluded.voted_at`, v.PollID.Value, v.UserID.Value, v.OptionIndex, at)
+		if _, err := ex.Exec(ctx, `INSERT INTO telegram_user(id,username,display_name,created_at,updated_at) VALUES($1,$2,$3,now(),now()) ON CONFLICT(id) DO UPDATE SET username=excluded.username,display_name=excluded.display_name,updated_at=now()`, v.UserID.Value, v.Username, v.DisplayName); err != nil {
+			return err
+		}
+		_, err = ex.Exec(ctx, `INSERT INTO odds_prediction_vote(poll_id,user_id,option_index,voted_at,telegram_update_id) VALUES($1,$2,$3,$4,$5)
+ ON CONFLICT(poll_id,user_id) DO UPDATE SET option_index=excluded.option_index,voted_at=excluded.voted_at,telegram_update_id=excluded.telegram_update_id`, v.PollID.Value, v.UserID.Value, v.OptionIndex, at, updateID)
 		return err
 	})
 	if err == nil && superseded {
