@@ -851,16 +851,20 @@ func (s *CompetitionSynchronization) processMatchWithPrevious(ctx context.Contex
 		previous != nil && previous.PollScheduleObservedAt != nil && previous.PollScheduleObservedAt.After(observedAt) {
 		return nil
 	}
+	saved, games, err := s.saveReconciledMatch(ctx, previous, incoming)
+	if err != nil {
+		return err
+	}
+	return s.reactToSavedMatch(ctx, saved, previous, games)
+}
+
+func (s *CompetitionSynchronization) saveReconciledMatch(ctx context.Context, previous *competition.Match, incoming competition.Match) (competition.Match, []competition.GameResult, error) {
 	incoming = reconcileTeamOrder(previous, incoming)
 	incoming = reconcileMapScores(previous, incoming)
 	games := incoming.GameResults
 	incoming.GameResults = nil
-	incoming, err := s.saveMatchSnapshot(ctx, previous, incoming)
-	if err != nil {
-		return err
-	}
-
-	return s.reactToSavedMatch(ctx, incoming, previous, games)
+	saved, err := s.saveMatchSnapshot(ctx, previous, incoming)
+	return saved, games, err
 }
 
 func (s *CompetitionSynchronization) reactToSavedMatch(ctx context.Context, incoming competition.Match, previous *competition.Match, games []competition.GameResult) error {

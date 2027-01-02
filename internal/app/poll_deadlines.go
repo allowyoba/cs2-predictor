@@ -51,7 +51,7 @@ func (s *CompetitionSynchronization) CheckPollDeadlines(ctx context.Context) {
 	now := s.Clock.Now()
 	pending, err := s.DeadlineChecks.PollDeadlineCheckPending(ctx, now, now.Add(deadlineCheckLead))
 	if err != nil {
-		s.Log.Warn("could not find polls needing a schedule check", "error", err)
+		s.Log.Warn("could not find polls needing a schedule check", "reason", common.OperationalFailure(err))
 		return
 	}
 	if !pending {
@@ -87,7 +87,7 @@ func (s *CompetitionSynchronization) fetchDeadlineChecks(ctx context.Context, ch
 	for range checks {
 		r := <-results
 		if r.err != nil {
-			s.Log.Warn("poll deadline check failed", "error", r.err)
+			s.Log.Warn("poll deadline check failed", "reason", common.OperationalFailure(r.err))
 			continue
 		}
 		if err := s.deliverDeadline(ctx, r.check, r.match, observedAt); err != nil {
@@ -98,17 +98,45 @@ func (s *CompetitionSynchronization) fetchDeadlineChecks(ctx context.Context, ch
 }
 
 func (s *CompetitionSynchronization) applyCurrentDeadline(ctx context.Context, check competition.MatchDeadlineCheck, match competition.Match, observedAt time.Time) error {
-	current, err := s.DeadlineChecks.PollDeadlineCurrent(ctx, check, observedAt)
-	if err != nil || !current {
+	var react func(context.Context) error
+	err := inTransaction(ctx, s.RunTx, func(tx context.Context) error {
+		current, err := s.DeadlineChecks.PollDeadlineCurrent(tx, check, observedAt)
+		if err != nil {
+			return err
+		}
+		if current {
+			if err := s.DeadlineChecks.NotePollScheduleObserved(tx, match.ID, observedAt); err != nil {
+				return err
+			}
+			if match.Status == competition.MatchNotStarted || match.Status == competition.MatchPostponed {
+				if err := s.applyDeadlineCheck(tx, check, match); err != nil {
+					return err
+				}
+			} else {
+				previous, err := s.Catalog.FindMatch(tx, match.ID)
+				if err != nil {
+					return err
+				}
+				saved, games, err := s.saveReconciledMatch(tx, previous, match)
+				if err != nil {
+					return err
+				}
+				react = func(ctx context.Context) error { return s.reactToSavedMatch(ctx, saved, previous, games) }
+			}
+			if err := s.DeadlineChecks.CompletePollDeadlineCheck(tx, match.ID, check.Deadline); err != nil {
+				return err
+			}
+		}
+		if s.DeadlineResponses != nil {
+			return s.DeadlineResponses.AckDeadlineResponse(tx, check)
+		}
+		return nil
+	})
+	// Compact may contact Telegram only after the schedule and acknowledgement commit.
+	if err != nil || react == nil {
 		return err
 	}
-	if err := s.DeadlineChecks.NotePollScheduleObserved(ctx, match.ID, observedAt); err != nil {
-		return err
-	}
-	if err := s.applyDeadlineCheck(ctx, check, match); err != nil {
-		return err
-	}
-	return s.DeadlineChecks.CompletePollDeadlineCheck(ctx, match.ID, check.Deadline)
+	return react(ctx)
 }
 
 func (s *CompetitionSynchronization) checkPollDeadline(ctx context.Context, check competition.MatchDeadlineCheck) (match competition.Match, resultErr error) {
@@ -139,25 +167,22 @@ func (s *CompetitionSynchronization) checkPollDeadline(ctx context.Context, chec
 }
 
 func (s *CompetitionSynchronization) applyDeadlineCheck(ctx context.Context, check competition.MatchDeadlineCheck, match competition.Match) error {
-	if match.Status == competition.MatchNotStarted || match.Status == competition.MatchPostponed {
-		if match.ActualStartedAt != nil || (match.Status == competition.MatchNotStarted && match.ScheduledAt == nil) {
-			return nil
-		}
-		previous, err := s.Catalog.FindMatch(ctx, match.ID)
-		if err != nil || previous == nil {
-			return err
-		}
-		// The deadline lookup changes scheduling only. Catalog enrichment and
-		// participant corrections belong to the full match sync.
-		updated := *previous
-		updated.ScheduledAt, updated.Status = match.ScheduledAt, match.Status
-		if !pollScheduleChanged(previous, updated) && (updated.ScheduledAt == nil || updated.ScheduledAt.Equal(check.Deadline)) {
-			return nil
-		}
-		_, err = s.saveMatchSnapshot(ctx, previous, updated)
+	if match.ActualStartedAt != nil || (match.Status == competition.MatchNotStarted && match.ScheduledAt == nil) {
+		return nil
+	}
+	previous, err := s.Catalog.FindMatch(ctx, match.ID)
+	if err != nil || previous == nil {
 		return err
 	}
-	return s.processMatch(ctx, match)
+	// The deadline lookup changes scheduling only. Catalog enrichment and
+	// participant corrections belong to the full match sync.
+	updated := *previous
+	updated.ScheduledAt, updated.Status = match.ScheduledAt, match.Status
+	if !pollScheduleChanged(previous, updated) && (updated.ScheduledAt == nil || updated.ScheduledAt.Equal(check.Deadline)) {
+		return nil
+	}
+	_, err = s.saveMatchSnapshot(ctx, previous, updated)
+	return err
 }
 
 func (s *CompetitionSynchronization) notePollSchedule(ctx context.Context, match competition.Match) error {
@@ -236,13 +261,7 @@ func (s *CompetitionSynchronization) applyBeforeDeadline(ctx context.Context, ch
 		if !s.Clock.Now().Before(check.Deadline) {
 			return nil
 		}
-		if err := s.applyCurrentDeadline(ctx, check, m, observed); err != nil {
-			return err
-		}
-		if s.DeadlineResponses != nil {
-			return s.DeadlineResponses.AckDeadlineResponse(ctx, check)
-		}
-		return nil
+		return s.applyCurrentDeadline(ctx, check, m, observed)
 	})
 	return err
 }

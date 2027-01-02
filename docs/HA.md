@@ -254,6 +254,11 @@ the existing 20-second window and at most one external retry. The response
 is shared by match across chats. A queued answer suppresses another fetch.
 Game checks every second and compact also triggers consumption on receipt.
 Claims expire after two seconds, with three local attempts before expiry.
+The consumer checks the response lease before applying a change and again
+at acknowledgement using the database clock. Schedule updates, poll deadlines
+and acknowledgement share a transaction. Losing the lease rolls back the
+change and leaves the response available for local recovery. Compact sends
+Telegram reactions only after commit.
 Responses expire at the original deadline. A newer revision or changed
 match version invalidates the response. Poll closure never waits for Data.
 Check counts without reading payloads.
