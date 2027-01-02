@@ -14,7 +14,7 @@ Never combine an all-in-one process and split roles on the same database.
 | `api` | Webhook, Mini App and operations | Local database and player activity samples |
 | `delivery` | Operations only | Outbox, poll publication, closure, cancellation, recovery, menu cleanup, topic schedules, annual elections and crest emoji upload |
 | `worker` | Operations only | Result acknowledgement, digests, holiday greetings and tournament previews |
-| `game` | Operations only | Apply match snapshots, handle tournament reactions, queue closures, manage internal odds and reconcile settlements |
+| `game` | Operations only | Apply match snapshots, handle tournament reactions, queue closures, recover both vote queues, manage internal odds and reconcile settlements |
 | `scheduler` | Operations only | Plan digests and confirmations, monitor health, register commands, configure the menu and announce releases |
 | `data` | Operations only | Logo mirroring, rankings and startup cache refresh, PandaScore events, match snapshots and rosters, OddsPapi market previews and shadow collection for PropLine, MoviOdds and OddsLink |
 | `intelligence` | Operations only | AI forecasts when OPENROUTER_API_KEY is set |
@@ -172,8 +172,15 @@ Regular and full sweep times, pending retries and interrupted full sweeps
 follow the producer revision in PostgreSQL. Retain one collector until
 provider usage and freshness have been measured under failover.
 
-Game runs without Telegram, provider or AI credentials. API owns
-recover-odds-votes with the verified bot ID. Each Gateway claims up to
+Game runs without Telegram, provider or AI credentials. Migration 191
+adds a single bot identity for the split deployment. Gateway records the
+numeric ID returned by getMe before serving requests. Concurrent gateways
+must agree. A different ID stops startup. A token rotation for the same
+bot needs no database change. Use a separate database for another bot.
+
+Game owns recover-odds-votes. Before the first binding it leaves receipts
+untouched. Once bound it can drain the inbox even while every Gateway
+is offline. Each Game replica claims up to
 32 due receipts with SKIP LOCKED. It releases the connection before
 applying votes. A retry requires the same unexpired 30-second lease.
 The immediate webhook path can still consume its own receipt.
@@ -181,13 +188,18 @@ Both vote writers take FOR NO KEY UPDATE on the poll. This allows the
 foreign key check for a new odds receipt while keeping vote changes,
 closure and settlement mutually exclusive. Receipt time still determines
 eligibility. A queued receipt alone does not grant points. Deletion
-and the vote commit together, so only one transaction can win. Verify
-this timer before replacing game. Compact recovers votes inline before
-advancing odds. On rollback restore the previous game credentials and
-verify its odds lifecycle before stopping the new API timer. Match the compact settings
+and the vote commit together, so only one transaction can win.
+
+For a split upgrade apply migration 191, start the new Game and roll one
+Gateway. Check that game_bot_identity contains one row and verify the
+Game timer before retiring the last old Gateway. For a single Gateway,
+allow one recovery interval after replacement. On rollback restore the
+previous API timer before reverting Game. Leave the additive table in
+place. Compact continues to use its verified ID inline before advancing
+odds and does not depend on the split binding. Match the compact settings
 for rankings, polls, timeouts, operator notifications and Mini App links.
 Reserve at least 12 database connections for game (the default). Add this
-pool to the total before split deployment. Verify all nine game jobs with reminders enabled and
+pool to the total before split deployment. Verify all eleven game jobs with reminders enabled and
 absence of public routes. Stop game before restoring an older scheduler
 that owns these timers. Publication repair runs in delivery.
 Vote intake still runs in API.

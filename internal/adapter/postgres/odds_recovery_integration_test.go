@@ -76,8 +76,27 @@ func TestParallelOddsRecovery(t *testing.T) {
 	exec(`INSERT INTO telegram_odds_vote_inbox(bot_id,update_id,poll_id,chat_id,user_id,option_index,display_name,received_at,retry_at)
  SELECT 2,update_id,poll_id,chat_id,user_id,1,display_name,received_at,retry_at FROM telegram_odds_vote_inbox WHERE update_id=1`)
 	done := make(chan error, len(workers))
-	for _, worker := range workers {
-		go func() { done <- worker.RecoverOddsVotes(ctx, 1) }()
+	if err := workers[0].RecoverGameOddsVotes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 65)
+	for _, worker := range workers[:2] {
+		go func() { done <- worker.BindGameBot(ctx, 1) }()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, invalid := range []int64{0, -1, 2} {
+		if err := workers[2].BindGameBot(ctx, invalid); err == nil {
+			t.Fatal("accepted invalid or conflicting gateway")
+		}
+	}
+	// Mixed versions can briefly overlap when ownership moves to Game.
+	go func() { done <- workers[0].RecoverOddsVotes(ctx, 1) }()
+	for _, worker := range workers[1:] {
+		go func() { done <- worker.RecoverGameOddsVotes(ctx) }()
 	}
 	for range workers {
 		if err := <-done; err != nil {
@@ -87,7 +106,7 @@ func TestParallelOddsRecovery(t *testing.T) {
 	check(65, 0)
 	recoverOnce := func() {
 		t.Helper()
-		if err := workers[0].RecoverOddsVotes(ctx, 1); err != nil {
+		if err := workers[0].RecoverGameOddsVotes(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}

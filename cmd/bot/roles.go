@@ -22,8 +22,10 @@ func (r runtimeRole) owns(owner runtimeRole) bool { return r == roleAll || r == 
 
 func (r runtimeRole) runs(name string) bool {
 	switch name {
-	case "recover-odds-votes", "database-state", "player-activity":
-		return r.runsAPIJob(name)
+	case "database-state", "player-activity":
+		return r.owns(roleAPI)
+	case "recover-odds-votes":
+		return r == roleGame
 	case "crest-cache":
 		return r == roleAPI
 	case "topic-schedules", "annual-election", "menu-cleanup", "crest-emoji", "outbox", "repair-poll-publications", "close-due-polls":
@@ -50,9 +52,4 @@ func (r runtimeRole) runs(name string) bool {
 	default:
 		return false
 	}
-}
-
-func (r runtimeRole) runsAPIJob(name string) bool {
-	// Compact recovers inline before advancing the odds lifecycle.
-	return r == roleAPI || (r == roleAll && name != "recover-odds-votes")
 }

@@ -517,6 +517,11 @@ func run() error {
 		if botUser.Username == nil || *botUser.Username == "" {
 			return fmt.Errorf("bot account has no username set")
 		}
+		if role == roleAPI {
+			if err := oddsRepo.BindGameBot(ctx, botUser.ID); err != nil {
+				return fmt.Errorf("bind game bot: %w", err)
+			}
+		}
 		var pollEnrichment telegram.PollEnrichmentSources
 		if cfg.Enrichment.ValveVRSEnabled || cfg.Enrichment.HLTVEnabled || cfg.Enrichment.OpenDotaEnabled {
 			pollEnrichment.Rankings = enrichmentRepo
@@ -622,6 +627,11 @@ func run() error {
 		if !cfg.SchedulingEnabled || !role.runs("apply-match-snapshots") {
 			return
 		}
+		runBackground("recover-odds-votes", time.Minute, func(ctx context.Context) {
+			if err := oddsRepo.RecoverGameOddsVotes(ctx); err != nil {
+				log.Warn("odds vote recovery failed", "reason", common.OperationalFailure(err))
+			}
+		})
 		runBackground("recover-poll-votes", cfg.SyncPollCloseDelay, synchronizer.RecoverPollVotes)
 		runBackground("event-reactions", 5*time.Second, synchronizer.ProcessEventReactions)
 		runBackground("apply-poll-deadlines", time.Second, synchronizer.ApplyDeadlineResponses)
@@ -799,11 +809,6 @@ func run() error {
 	runBackground("player-activity", 15*time.Minute, sampleActivity)
 
 	if cfg.SchedulingEnabled {
-		runBackground("recover-odds-votes", time.Minute, func(ctx context.Context) {
-			if err := oddsRepo.RecoverOddsVotes(ctx, botUser.ID); err != nil {
-				log.Warn("odds vote recovery failed", "reason", common.OperationalFailure(err))
-			}
-		})
 		startIntelligence(httpClient)
 	}
 	mux := httpapi.NewRouter(httpapi.RouterDeps{

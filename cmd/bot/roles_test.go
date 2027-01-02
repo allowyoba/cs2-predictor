@@ -57,8 +57,8 @@ func TestEveryTimerHasOneSplitOwner(t *testing.T) {
 			continue
 		}
 		if name == "recover-odds-votes" {
-			if owners != 1 || !roleAPI.runs(name) || roleAll.runs(name) {
-				t.Fatal("only split API may schedule odds vote recovery")
+			if owners != 1 || !roleGame.runs(name) || roleAll.runs(name) {
+				t.Fatal("only split game may schedule odds vote recovery")
 			}
 			continue
 		}

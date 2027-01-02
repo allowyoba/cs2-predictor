@@ -175,7 +175,7 @@
               - "('job=\"reconcile-event-completions\"' in item.stdout) == (item.item == 'game')"
               - "('job=\"reconcile-event-offers\"' in item.stdout) == (item.item == 'game')"
               - "('job=\"odds-lifecycle\"' in item.stdout) == (item.item == 'game')"
-              - "('job=\"recover-odds-votes\"' in item.stdout) == (item.item == 'api')"
+              - "('job=\"recover-odds-votes\"' in item.stdout) == (item.item == 'game')"
               - "('job=\"close-due-polls\"' in item.stdout) == (item.item == 'delivery')"
               - "('job=\"apply-match-snapshots\"' in item.stdout) == (item.item == 'game')"
               - "('job=\"shadow-PROPLINE\"' in item.stdout) == (item.item == 'data')"
@@ -198,6 +198,14 @@
               - "('job=\"player-activity\"' in item.stdout) == (item.item == 'api')"
           loop: "{{ job_metrics.results }}"
           no_log: true
+        - name: Verify both gateways bound the fixture identity for Game
+          ansible.builtin.command:
+            argv: >-
+              {{ pool_psql_argv + ['-c', "SELECT count(*) FROM game_bot_identity WHERE bot_id=100001"] }}
+          register: game_binding
+          failed_when: game_binding.stdout != '1'
+          changed_when: false
+
         - name: Wait for both aggregate snapshots on the shared database
           ansible.builtin.command:
             argv: >-
