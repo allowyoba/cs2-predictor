@@ -42,10 +42,19 @@ func (r *PredictionRepository) EnqueueTelegramVote(ctx context.Context, botID in
 
 // Load the poll once under the same row lock as closure and settlement.
 func (r *PredictionRepository) WithTelegramPoll(ctx context.Context, telegramID string, apply func(context.Context, prediction.Poll) error) error {
+	return r.withQueuedVotes(ctx, telegramID, `p.telegram_poll_id=$1`, "", apply)
+}
+
+// A busy poll keeps its durable receipts for the next sweep.
+func (r *PredictionRepository) WithPendingPoll(ctx context.Context, id common.PollID, apply func(context.Context, prediction.Poll) error) error {
+	return r.withQueuedVotes(ctx, id.Value, `p.id=$1 AND p.status IN ('OPEN','CLOSED')`, " SKIP LOCKED", apply)
+}
+
+func (r *PredictionRepository) withQueuedVotes(ctx context.Context, key any, filter, lock string, apply func(context.Context, prediction.Poll) error) error {
 	return RunInTx(ctx, r.pool, func(ctx context.Context) error {
-		row := executor(ctx, r.pool).QueryRow(ctx, pollSelect+` WHERE p.telegram_poll_id=$1
- AND EXISTS (SELECT FROM early_telegram_vote v WHERE v.telegram_poll_id=$1)
- FOR NO KEY UPDATE OF p`, telegramID)
+		row := executor(ctx, r.pool).QueryRow(ctx, pollSelect+" WHERE "+filter+`
+ AND EXISTS (SELECT FROM early_telegram_vote v WHERE v.telegram_poll_id=p.telegram_poll_id)
+ FOR NO KEY UPDATE OF p`+lock, key)
 		poll, err := r.scanPoll(ctx, row)
 		if err != nil || poll == nil {
 			return err

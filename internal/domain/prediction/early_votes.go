@@ -24,6 +24,7 @@ type earlyTelegramVoteRepository interface {
 	// BufferEarlyVote returns false when publication won the race.
 	BufferEarlyVote(ctx context.Context, telegramPollID string, vote TelegramVote) (bool, error)
 	ReplayEarlyVotes(ctx context.Context, telegramPollID string, apply func(context.Context, []TelegramVote) error) error
+	WithPendingPoll(context.Context, common.PollID, func(context.Context, Poll) error) error
 	PollsWithEarlyVotes(context.Context, *common.PollID) ([]common.PollID, error)
 	EarlyVoteAllowed(context.Context, common.MatchID, time.Time) (bool, error)
 }
@@ -93,7 +94,7 @@ func (s *Service) RecoverEarlyVotes(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return errors.Join(append(failures, err)...)
 			}
-			if err := s.withCurrentPoll(ctx, id, s.applyEarlyVotes); err != nil {
+			if err := repo.WithPendingPoll(ctx, id, s.applyEarlyVotes); err != nil {
 				failures = append(failures, fmt.Errorf("poll %s: %w", id.Value, err))
 			}
 		}

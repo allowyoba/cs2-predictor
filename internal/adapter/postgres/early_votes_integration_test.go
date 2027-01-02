@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	pg "cybersport-predictor/internal/adapter/postgres"
 	"cybersport-predictor/internal/app"
 	"cybersport-predictor/internal/domain/chat"
@@ -426,23 +428,18 @@ func testEarlyTelegramVoteReplay(t *testing.T, replayFails bool) {
 	}
 }
 
-func TestEarlyVoteRecoveryContinuesPastFailingPage(t *testing.T) {
+func recoveryPageFixture(t *testing.T) (*pgxpool.Pool, context.Context) {
+	t.Helper()
 	pool, ctx, match := normalizationFixture(t)
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO telegram_chat(id,locale,timezone,title)
 		SELECT -10000-n,'EN','UTC','Recovery fixture' FROM generate_series(1,65) n;
-		ALTER TABLE prediction_vote ADD CONSTRAINT reject_recovery_page CHECK (user_id <> 41)
 	`); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote DROP CONSTRAINT reject_recovery_page"); err != nil {
-			t.Error(err)
-		}
-	})
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,status,closes_at)
-		SELECT lpad(to_hex(n),32,'0')::uuid,-10000-n,$1,'recovery-'||n,'OPEN',now()+interval '1 hour'
+		INSERT INTO match_poll(id,chat_id,match_id,telegram_poll_id,status,closes_at,bot_managed_deadline)
+		SELECT lpad(to_hex(n),32,'0')::uuid,-10000-n,$1,'recovery-'||n,'OPEN',now()+interval '1 hour',true
 		FROM generate_series(1,65) n
 	`, match.ID.Value); err != nil {
 		t.Fatal(err)
@@ -457,6 +454,20 @@ func TestEarlyVoteRecoveryContinuesPastFailingPage(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	return pool, ctx
+}
+
+func TestEarlyVoteRecoveryContinuesPastFailingPage(t *testing.T) {
+	pool, ctx := recoveryPageFixture(t)
+	if _, err := pool.Exec(ctx, `ALTER TABLE prediction_vote ADD CONSTRAINT reject_recovery_page CHECK (user_id <> 41)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, "ALTER TABLE prediction_vote DROP CONSTRAINT reject_recovery_page"); err != nil {
+			t.Error(err)
+		}
+	})
 	service := prediction.NewService(pg.NewPredictionRepository(pool), nil, common.SystemUTCClock())
 	if err := service.RecoverEarlyVotes(ctx); err == nil {
 		t.Fatal("expected failures from the first page")
@@ -467,5 +478,43 @@ func TestEarlyVoteRecoveryContinuesPastFailingPage(t *testing.T) {
 		       (SELECT count(*) FROM prediction_vote WHERE user_id=42)
 	`).Scan(&pending, &recovered); err != nil || pending != 64 || recovered != 1 {
 		t.Fatalf("pending=%d, recovered=%d, error=%v", pending, recovered, err)
+	}
+}
+
+func TestEarlyVoteRecoverySkipsLockedPage(t *testing.T) {
+	pool, ctx := recoveryPageFixture(t)
+	service := prediction.NewService(pg.NewPredictionRepository(pool), nil, common.SystemUTCClock())
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, "SELECT id FROM match_poll ORDER BY id LIMIT 64 FOR UPDATE")
+	if err != nil || tag.RowsAffected() != 64 {
+		t.Fatal("failed to hold first page", err)
+	}
+	sweep, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := service.RecoverEarlyVotes(sweep); err != nil {
+		t.Fatal("blocked by first page", err)
+	}
+	check := func(want int) {
+		t.Helper()
+		var pending, votes, history, independent int
+		err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM early_telegram_vote),count(*),
+ (SELECT count(*) FROM prediction_vote_revision),count(*) FILTER(WHERE user_id=42) FROM prediction_vote`).Scan(&pending, &votes, &history, &independent)
+		if err != nil || pending != 65-want || votes != want || history != want || independent != 1 {
+			t.Fatalf("pending=%d votes=%d revisions=%d independent=%d err=%v", pending, votes, history, independent, err)
+		}
+	}
+	check(1)
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := service.RecoverEarlyVotes(ctx); err != nil {
+			t.Fatal(err)
+		}
+		check(65)
 	}
 }

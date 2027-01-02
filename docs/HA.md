@@ -178,6 +178,12 @@ numeric ID returned by getMe before serving requests. Concurrent gateways
 must agree. A different ID stops startup. A token rotation for the same
 bot needs no database change. Use a separate database for another bot.
 
+Game scans pending native votes in pages of 64 polls. It locks and reads
+each eligible poll in one statement with SKIP LOCKED. A busy poll keeps
+its receipts until another sweep, while the cursor advances to later pages.
+Interactive votes still use the blocking path with the webhook time limit.
+Closure and settlement keep their existing locks and deadline checks.
+
 Game owns recover-odds-votes. Before the first binding it leaves receipts
 untouched. Once bound it can drain the inbox even while every Gateway
 is offline. Each Game replica claims up to
