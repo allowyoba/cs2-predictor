@@ -182,7 +182,7 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 		t.Fatal(err)
 	}
 
-	for _, code := range []string{"invalid_answer", "save_error", "provider_rejected", "timeout", "output_limit", "choice_count", "content_filtered"} {
+	for _, code := range []string{"invalid_answer", "save_error", "provider_rejected", "timeout", "output_limit", "choice_count", "incomplete_response", "content_filtered"} {
 		rollback := errors.New("retry fixture")
 		err := pg.RunInTx(ctx, pool, func(tx context.Context) error {
 			id := matches[3].ID
@@ -201,7 +201,7 @@ func checkVirtualParticipant(t *testing.T, mode competition.PointsMode) {
 			for _, candidate := range batch {
 				if candidate.MatchID == id {
 					found = true
-					if candidate.FastRetry != (code == "timeout" || code == "output_limit") {
+					if candidate.FastRetry != (code == "timeout" || code == "output_limit" || code == "incomplete_response" || code == "choice_count") {
 						return fmt.Errorf("incorrect retry profile for %s", code)
 					}
 				} else if candidate.FastRetry {
