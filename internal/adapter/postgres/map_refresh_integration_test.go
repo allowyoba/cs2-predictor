@@ -95,6 +95,21 @@ func TestAsyncMapRefresh(t *testing.T) {
 		}
 	}
 	check(1)
+	retention := pg.NewRetentionRepository(pool)
+	clean := func(want int64) {
+		t.Helper()
+		n, err := retention.DeleteExpiredProviderState(ctx, time.Now())
+		if err != nil || n != want {
+			t.Fatal("unexpected expired rows", n, err)
+		}
+		check(1)
+	}
+	clean(0)
+	exec("UPDATE cs2_map_refresh SET claimed_at=now()-interval '8 days'")
+	clean(0)
+	exec("UPDATE cs2_map_refresh SET next_at=now()-interval '1 minute'")
+	clean(1)
+	clean(0)
 	expire := func() {
 		exec("UPDATE cs2_map_refresh SET claimed_at=now()-interval '2 hours',next_at=now()-interval '1 minute'")
 	}
@@ -170,5 +185,31 @@ func TestOptionalMapsProtectResultBudget(t *testing.T) {
 		if ok, err := budget.Reserve(ctx, "key", deadline); err != nil || !ok {
 			t.Fatal("result or deadline blocked", err)
 		}
+	}
+}
+
+func BenchmarkMapRefreshHistory(b *testing.B) {
+	pool, ctx, _ := normalizationFixture(b)
+	_, err := pool.Exec(ctx, `
+ INSERT INTO esport_match(id,event_id,provider_id,external_id,status,series_kind,series_size,first_score,second_score,result_observed_at)
+ SELECT gen_random_uuid(),event_id,provider_id,i::text,'FINISHED',series_kind,3,2,0,
+ now()-i*interval '1 hour' FROM esport_match CROSS JOIN generate_series(1,30000) i;
+ ANALYZE esport_match;`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	repo := pg.NewCompetitionRepository(pool)
+	probe := func() {
+		m, _, err := repo.ClaimMapRefresh(ctx, 48*time.Hour)
+		if err != nil || m != nil {
+			b.Fatal("unexpected claim without subscriptions", err)
+		}
+	}
+	for range 8 {
+		probe()
+	}
+	b.ResetTimer()
+	for range b.N {
+		probe()
 	}
 }
