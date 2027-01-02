@@ -6,6 +6,11 @@
     pool_sizes: "{{ grouped_caps }}"
     pool_instances: "{{ grouped_caps.keys() | list }}"
 
+- name: Verify identical vote workload in phase 1
+  ansible.builtin.import_tasks: vote_load.yml
+  vars:
+    load_phase: 1
+
 - name: Stop standalone owners before grouping
   ansible.builtin.command:
     argv: "{{ compose_args + ['stop'] + standalone_roles }}"
@@ -37,6 +42,11 @@
   loop: "{{ grouped_metrics.results }}"
   no_log: true
 
+- name: Verify identical vote workload in phase 2
+  ansible.builtin.import_tasks: vote_load.yml
+  vars:
+    load_phase: 2
+
 - name: Drain grouped roles before rollback
   ansible.builtin.command:
     argv: "{{ grouped_args + ['stop', 'game', 'data'] }}"
@@ -64,3 +74,7 @@
     original: "{{ job_metrics.results | selectattr('item', 'equalto', item.item) | map(attribute='stdout') | first }}"
   loop: "{{ restored_metrics.results }}"
   no_log: true
+- name: Verify identical vote workload in phase 3
+  ansible.builtin.import_tasks: vote_load.yml
+  vars:
+    load_phase: 3

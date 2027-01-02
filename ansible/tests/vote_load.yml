@@ -1,0 +1,91 @@
+---
+- name: Sample shared request ledgers before admission
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      CREATE TABLE lab_usage_{{ load_phase }} AS
+      SELECT coalesce(sum(attempts),0) AS attempts,(SELECT count(*) FROM pandascore_request) AS sports
+      FROM provider_request_budget;
+  changed_when: true
+
+- name: Submit four concurrent streams before poll binding
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '1', 'batch', load_phase | string] }}"
+  register: load_latency
+  changed_when: true
+
+- name: Verify receipts and atomically expose the disposable poll to Game
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      BEGIN;
+      CREATE TABLE lab_batch_{{ load_phase }} AS
+        SELECT v.user_id,v.update_id,v.option_index,r.received_at
+        FROM early_telegram_vote v JOIN telegram_vote_receipt r USING(update_id)
+        WHERE v.telegram_poll_id='lab-load-{{ load_phase }}' AND r.received_at=v.received_at
+          AND v.update_id=v.user_id AND v.option_index=v.user_id%2;
+      SELECT count(DISTINCT user_id) FROM lab_batch_{{ load_phase }};
+      INSERT INTO telegram_chat(id,title) VALUES(-99200{{ load_phase }},'Load');
+      INSERT INTO tournament_event(id,game_id,provider_id,external_id,name,status)
+        SELECT gen_random_uuid(),g.id,p.id,'lab-load-{{ load_phase }}','Load','RUNNING'
+        FROM game g CROSS JOIN data_provider p WHERE g.code='CS2' AND p.code='PANDASCORE';
+      INSERT INTO esport_match(id,event_id,provider_id,external_id,status,series_kind,series_size,scheduled_at)
+        SELECT gen_random_uuid(),id,provider_id,external_id,'NOT_STARTED','BEST_OF',3,now()+interval '1 hour'
+        FROM tournament_event WHERE external_id='lab-load-{{ load_phase }}';
+      INSERT INTO match_poll(id,chat_id,match_id,status,closes_at,telegram_poll_id,telegram_message_id,bot_managed_deadline)
+        SELECT gen_random_uuid(),-99200{{ load_phase }},id,'OPEN',scheduled_at,external_id,1,true
+        FROM esport_match WHERE external_id='lab-load-{{ load_phase }}';
+      INSERT INTO poll_option(poll_id,option_index,first_score,second_score)
+        SELECT p.id,i,2,i FROM match_poll p CROSS JOIN generate_series(0,1) i
+        WHERE telegram_poll_id='lab-load-{{ load_phase }}';
+      COMMIT;
+  register: load_buffer
+  failed_when: load_buffer.rc != 0 or load_buffer.stdout != '32'
+  changed_when: true
+
+- name: Wait for recovery without another webhook
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT count(*) FROM match_poll p JOIN prediction_vote v ON v.poll_id=p.id
+      WHERE p.telegram_poll_id='lab-load-{{ load_phase }}';
+  register: load_drain
+  until: load_drain.stdout == '32'
+  retries: 20
+  delay: 1
+  changed_when: false
+
+- name: Replay the entire batch after binding
+  ansible.builtin.command:
+    argv: "{{ compose_args + ['exec', '-T', 'mock', 'python', '/vote.py', '1', 'batch', load_phase | string] }}"
+  register: replay_latency
+  changed_when: false
+
+- name: Require each original time and exactly one revision per choice
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT count(DISTINCT v.user_id) FROM match_poll p JOIN prediction_vote v ON v.poll_id=p.id
+      JOIN lab_batch_{{ load_phase }} b USING(user_id,option_index)
+      JOIN telegram_vote_watermark w ON w.poll_id=p.id AND w.user_id=b.user_id AND w.update_id=b.update_id
+      WHERE p.telegram_poll_id='lab-load-{{ load_phase }}' AND v.voted_at=b.received_at
+      AND (SELECT count(*) FROM prediction_vote_revision WHERE poll_id=p.id)=32
+      AND EXISTS(SELECT FROM prediction_vote_revision h WHERE h.poll_id=p.id AND h.user_id=v.user_id
+                 AND h.option_index=v.option_index AND h.recorded_at=b.received_at)
+      AND NOT EXISTS(SELECT FROM early_telegram_vote WHERE telegram_poll_id=p.telegram_poll_id);
+  register: load_final
+  failed_when: load_final.rc != 0 or load_final.stdout != '32'
+  changed_when: false
+
+- name: Sample shared request ledger changes including background jobs
+  ansible.builtin.command:
+    argv: "{{ pool_psql_argv }}"
+    stdin: |
+      SELECT (SELECT coalesce(sum(attempts),0) FROM provider_request_budget)-attempts,
+             (SELECT count(*) FROM pandascore_request)-sports FROM lab_usage_{{ load_phase }};
+  register: load_usage
+  changed_when: false
+
+- name: Report aggregate admission and replay timings
+  ansible.builtin.debug:
+    msg: "phase={{ load_phase }} intake {{ load_latency.stdout }} replay {{ replay_latency.stdout }} budget_delta|panda_rows_delta={{ load_usage.stdout }}"
