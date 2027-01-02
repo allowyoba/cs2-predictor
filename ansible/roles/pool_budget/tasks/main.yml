@@ -6,7 +6,9 @@
       - pool_sizes is mapping
       - pool_instances | difference(pool_sizes.keys() | list) | length == 0
       - "'all' not in pool_instances or pool_instances == ['all']"
-      - pool_instances | select('equalto', 'scheduler') | list | length <= 1
+      - pool_instances | select('in', ['scheduler', 'game-scheduler']) | list | length <= 1
+      - "'game-scheduler' not in pool_instances or 'game' not in pool_instances"
+      - "'data-intelligence' not in pool_instances or pool_instances | intersect(['data', 'intelligence']) | length == 0"
       - pool_headroom is integer and pool_headroom > 0
 
 - name: Validate the connection cap for each role

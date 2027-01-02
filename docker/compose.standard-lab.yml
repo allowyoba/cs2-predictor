@@ -1,0 +1,15 @@
+# Isolated override for compose.roles.yml, never for the production stack.
+services:
+  game:
+    command: ["game-scheduler"]
+    environment:
+      TELEGRAM_BOT_TOKEN: "100001:fixture-token"
+      TELEGRAM_BASE_URL: http://mock:8090/scheduler
+  data:
+    command: ["data-intelligence"]
+    environment:
+      OPENROUTER_API_KEY: local-fixture
+  scheduler:
+    profiles: ["standalone"]
+  intelligence:
+    profiles: ["standalone"]

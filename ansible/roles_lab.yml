@@ -302,6 +302,13 @@
           register: replay_vote
           failed_when: replay_vote.rc != 0 or replay_vote.stdout != first_vote.stdout
           changed_when: false
+        - name: Validate grouped roles and restore independent services
+          ansible.builtin.import_tasks: tests/standard_roles.yml
+          vars:
+            grouped_args: "{{ compose_args + ['-f', playbook_dir + '/../docker/compose.standard-lab.yml'] }}"
+            grouped_caps: {api: 10, worker: 4, delivery: 22, game-scheduler: 20, maintenance: 4, data-intelligence: 14, media: 0}
+            standalone_roles: [game, scheduler, data, intelligence]
+            timer_pattern: '(?m)^scheduled_job_runs_total[{]job="([^"]+)",result="timeout"[}]'
         - name: Exercise result recovery after abrupt worker loss
           ansible.builtin.import_tasks: tests/worker_recovery.yml
         - name: Replay an uncertain match poll after replacing delivery

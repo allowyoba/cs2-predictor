@@ -63,7 +63,7 @@ func run() error {
 	remoteMedia := false
 	if len(args) > 0 {
 		switch runtimeRole(args[0]) {
-		case roleMedia, roleAll, roleAPI, roleDelivery, roleGame, roleWorker, roleScheduler, roleMaintenance, roleIntelligence, roleData:
+		case roleMedia, roleAll, roleAPI, roleDelivery, roleGame, roleWorker, roleScheduler, roleMaintenance, roleIntelligence, roleData, roleGameScheduler, roleDataIntelligence:
 			role = runtimeRole(args[0])
 			remoteMedia = len(args) == 2 && args[1] == "--media" && (role == roleAPI || role == roleDelivery || role == roleScheduler)
 			if len(args) != 1 && !remoteMedia {
@@ -100,6 +100,10 @@ func run() error {
 		load = app.LoadAPIConfig
 	case roleScheduler:
 		load = app.LoadSchedulerConfig
+	case roleGameScheduler:
+		load = app.LoadGameSchedulerConfig
+	case roleDataIntelligence:
+		load = app.LoadDataIntelligenceConfig
 	case roleGame:
 		load = app.LoadGameConfig
 	case roleData:
@@ -444,12 +448,15 @@ func run() error {
 			runBackgroundAfter("market-previews", time.Minute, 0, previews.RefreshPreviews)
 		}
 	}
-	if role == roleMaintenance || role == roleIntelligence || role == roleData {
+	if role == roleMaintenance || role == roleIntelligence || role == roleData || role == roleDataIntelligence {
 		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Gateway: readinessGateway, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
 		return serveRole(ctx, role, cfg.Port, mux, log, func() {
 			switch role {
-			case roleData:
+			case roleData, roleDataIntelligence:
 				startData(newClient(), nil)
+				if role.owns(roleIntelligence) {
+					startIntelligence(newClient())
+				}
 			case roleIntelligence:
 				startIntelligence(newClient())
 			default:
@@ -503,7 +510,7 @@ func run() error {
 	var pollGateway *telegram.PollGateway
 	var crests *telegram.CrestEmojis
 	var deliveryGateway prediction.Gateway = queuedOnlyGateway{}
-	if role != roleGame {
+	if !role.splitGame() {
 		texts, err = telegram.LoadTexts()
 		if err != nil {
 			return fmt.Errorf("load i18n texts: %w", err)
@@ -602,7 +609,7 @@ func run() error {
 	predictionService.PublicationAllowed = publication.Allowed
 	predictionService.DeliveryLock = clusterLock
 
-	if role == roleGame || role == roleAPI {
+	if role.splitGame() || role == roleAPI {
 		predictionService.RequestPublication = outbox.RequestMatchPoll
 	}
 	scheduledLock := pg.NewScheduledLock(pool)
@@ -614,7 +621,7 @@ func run() error {
 		Outbox: outbox, Switches: chats, Lock: scheduledLock, Clock: clock, Metrics: metrics, Log: log,
 		MatchSyncColdInterval: cfg.SyncMatchesColdInterval, MatchSyncInterval: cfg.SyncMatchesDelay,
 	}
-	if role == roleGame || role == roleDelivery {
+	if role.splitGame() || role == roleDelivery {
 		synchronizer.PollClosures = catalog
 	}
 
@@ -652,9 +659,14 @@ func run() error {
 		}
 
 	}
-	if role == roleGame {
+	if role.splitGame() {
 		mux := httpapi.NewRouter(httpapi.RouterDeps{InternalOnly: true, Registry: registry, Pool: pg.PrimaryProbe{Pool: pool}, Metrics: metrics, Log: log, Version: version, Commit: commit, BuildTime: buildTime})
-		return serveRole(ctx, role, cfg.Port, mux, log, startGame)
+		return serveRole(ctx, role, cfg.Port, mux, log, func() {
+			startGame()
+			if role.schedules() {
+				startScheduler(telegram.NewClient(telegramConfig, newClient()))
+			}
+		})
 	}
 	membership := telegram.NewMembershipAdapter(telegramClient)
 	authorization := chat.NewAuthorizationService(chats, membership)

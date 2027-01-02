@@ -846,3 +846,28 @@ an idempotent setting to be applied again. The lock does not fence Telegram.
 On rollback keep migration 184. If an older binary or an operator changed
 settings outside this mechanism, expire only the affected bot's non-cooldown
 rows before restarting the current scheduler. Preserve any active cooldown.
+
+### Grouped processes on the isolated standard stack
+
+Run `ROLE_TEST_IMAGE=<local-image> bash scripts/media-tls-lab.sh`.
+Use the lab override only with the disposable database and mock endpoints.
+The standard layout keeps API, Worker, Maintenance, Delivery and Media
+separate. Media retains its own resource limit and has no database pool.
+
+| Command | Credentials | Lab pool cap |
+| --- | --- | ---: |
+| game-scheduler | Telegram client token, no webhook secret | 20 |
+| data-intelligence | Data credentials and optional OpenRouter key | 14 |
+
+With one API the configured caps total 74 connections, down from 77.
+These are admission limits. Measure actual contention, memory, deadlines
+and provider usage under equal load before a production rollout.
+
+Check writable capacity with the complete replica list first. Stop the
+four independent owners before starting either group. Keep the same
+database and queues. Compare each process's registered timers with the
+union of its predecessors and verify the pool gauges. On mismatch, stop
+both groups before restoring the four original roles and check readiness,
+timer ownership and caps again. Never overlap this layout with compact
+mode or run a second scheduler. A grouped process restart affects both
+owners. The production default remains compact.

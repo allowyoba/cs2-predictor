@@ -713,7 +713,9 @@ func loadWatchdogInterval(cfg *Config) error {
 	return nil
 }
 
-func LoadDataConfig() (Config, error) {
+func LoadDataConfig() (Config, error)             { return loadCollectors(false) }
+func LoadDataIntelligenceConfig() (Config, error) { return loadCollectors(true) }
+func loadCollectors(intelligence bool) (Config, error) {
 	cfg, err := loadBackgroundConfig()
 	if err != nil {
 		return Config{}, err
@@ -740,6 +742,24 @@ func LoadDataConfig() (Config, error) {
 		}
 		sources += 4
 	}
+	sources += enrichmentSessions(&cfg)
+	if intelligence {
+		cfg.OpenRouterAPIKey = strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
+		if cfg.OpenRouterAPIKey != "" {
+			sources++
+		}
+	}
+	if os.Getenv("DATABASE_POOL_SIZE") == "" {
+		cfg.DatabasePoolSize = max(6, sources+2)
+	}
+	if cfg.DatabasePoolSize <= sources {
+		return Config{}, fmt.Errorf("data pool needs at least %d connections", sources+1)
+	}
+	return cfg, nil
+}
+
+func enrichmentSessions(cfg *Config) int {
+	sources := 0
 	if cfg.Enrichment.OddsPAPIKey != "" {
 		sources++
 	}
@@ -752,13 +772,7 @@ func LoadDataConfig() (Config, error) {
 	if cfg.Enrichment.HLTVEnabled {
 		sources += 2
 	}
-	if os.Getenv("DATABASE_POOL_SIZE") == "" {
-		cfg.DatabasePoolSize = max(6, sources+2)
-	}
-	if cfg.DatabasePoolSize <= sources {
-		return Config{}, fmt.Errorf("data pool needs at least %d connections", sources+1)
-	}
-	return cfg, nil
+	return sources
 }
 
 func LoadIntelligenceConfig() (Config, error) {
@@ -912,6 +926,20 @@ func LoadDeliveryConfig() (Config, error) {
 	}
 	return cfg, nil
 }
+func LoadGameSchedulerConfig() (Config, error) {
+	// Preserve both pool allowances until a smaller peak is measured.
+	cfg, err := loadMatchBackground("game-scheduler", 20)
+	if err != nil {
+		return Config{}, err
+	}
+	for _, load := range []func(*Config) error{loadHTTP, loadTelegramClient, loadMiniAppURL, loadMonitors, loadDigestInterval} {
+		if err := load(&cfg); err != nil {
+			return Config{}, err
+		}
+	}
+	return cfg, nil
+}
+
 func LoadGameConfig() (Config, error) { return loadMatchBackground("game", 12) }
 func loadMatchBackground(role string, minimum int) (Config, error) {
 	cfg, err := loadBackgroundConfig()
